@@ -1637,17 +1637,21 @@ Nothing is wrong. A correction is shown before it is saved. Copy the command und
 
 ### `gw client icp`: "Which of these are targets, and which never?"
 
-Something in those lines could say no, or is a word gw doesn't know: "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which market it is about, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` for no limit:
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which of the markets are wanted, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
 ```bash
 gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
 ```
 
-It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market in each bullet, then run `gw client icp <id> --refresh`.
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
 
 ### `gw client icp`: "How the onboarding agent read the client's lines"
 
-Nothing is wrong. The research agent read lines gw can't be sure of. Each is shown whole, with what the agent made of it. Check that it is what the client means; your yes approves them all. If one is wrong, correct the part it sets with `--set`. `only in words` names what no play filters by.
+Nothing is wrong. The research agent read lines gw can't be sure of. Each is shown whole, with what the agent made of it. Check that it is what the client means; your yes approves them all. If one is wrong, correct the part it sets with `--set`. `in words only` names what no play filters by, and `left out, and kept in words only` is a line with no target and no "never" in it.
+
+### `gw client icp`: "… is a target only because the agent read this line so"
+
+The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us through 2024 and we have since handed it to a reseller" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
 
 ### `gw client icp`: "No company in Clay has an industry by the name in …"
 

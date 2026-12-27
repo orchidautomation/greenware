@@ -490,6 +490,9 @@ Of what was stated, only 46 of its 100 past wins (46%) fit.
 
 Never: nothing is ruled out.
 
+What gw read by itself:
+  target: 200-2,000 employees
+
 Option 1:  gw client icp acme --accept --expect ${hash}
 Option 2:  gw client icp acme --accept --expect ${hash} --set rule=stated
 To correct a part and see what that saves:  gw client icp acme --set size=50-1,000
@@ -645,7 +648,7 @@ test("lines in doubt are one question, answered in one command, and never saved 
   expect(approvedProfile(f, "acme")).toBeNull();
   // The page prints the client's lines whole, the question and the command.
   const out = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "icp", "acme"], { env: { ...process.env, GW_HOME: f.root, COLUMNS: "200", NO_COLOR: "1" } as Record<string, string> }).stdout.toString();
-  expect(out).toContain(`Which of these are targets, and which never?\n  HVAC and field services contractors in the US, 200-2,000 employees\n  Canada: none\nTo answer, and see what that saves:\n  ${command}\n`);
+  expect(out).toContain(`Which of these are targets, and which never?\n  HVAC and field services contractors in the US, 200-2,000 employees\n  Canada: none\nTo answer ("any" where there is no limit, "none" where nothing is ruled out), and see what that saves:\n  ${command}\n`);
   expect(out).toContain("Never: not settled for the lines below.");
   expect(out).not.toContain("(recommended)");
   icpPart.accept(f, "acme", { ...answer, expect: p.hash }, "dana");
@@ -662,7 +665,7 @@ test("a doubtful block beside limits that are plain still stops the page, and as
   await collect(f);
   const d = icpDecision(f, "acme")!;
   // The plain limits are read, and the widening these wins suggest waits for the answer.
-  expect([d.targets, d.options, d.accept, d.question]).toEqual(["200–2,000 employees; United States; Field Services", [], null, { lines: [{ heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", command: 'gw client icp acme --set never="<what is ruled out>"' }]);
+  expect([d.targets, d.options, d.accept, d.question]).toEqual(["200–2,000 employees; United States; Field Services", [], null, { lines: [{ heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set never="<what is ruled out>"' }]);
   expect(() => yes(f)).toThrow("Which are targets, and which never?");
   yes(f, { never: "Family shops" });
   expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: ["Graveyard: Family shops", "exclude Family shops"] });

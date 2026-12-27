@@ -171,6 +171,7 @@ export function sizeWords(s: SizeRange): string {
   return s.min !== null ? `${n(s.min)} or more employees` : `up to ${n(s.max!)} employees`;
 }
 
+export const andList = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 export const orList = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
 
 /** The spelling a person sees for each key. */

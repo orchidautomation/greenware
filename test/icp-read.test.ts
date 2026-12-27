@@ -35,26 +35,43 @@ test("a market the words rule out, or may, is never a target and never suggested
   expect(wrong).toEqual([]);
 });
 
-/** Ordinary profiles: every one has to be read in full, with nothing left in doubt. */
-const ORDINARY: Array<[text: string, limits: string]> = [
+/** Bare lists of markets and sizes: every one has to be read in full, with nothing left in doubt. */
+const LISTS: Array<[text: string, limits: string]> = [
   ["Construction companies in the United States with 50 to 500 employees", `50-500 | ${US} | ${CO}`],
-  ["We sell to construction and retail companies in the US and Canada", ` | ${US},${CA} | ${CO},${RE}`],
-  ["US-based construction firms, 51-500 employees", `51-500 | ${US} | ${CO}`],
-  ["Our ideal customers are retail businesses headquartered in Canada.", ` | ${CA} | ${RE}`],
-  ["Mid-market construction companies in the US, 200-2,000 employees", `200-2000 | ${US} | ${CO}`],
   ["Construction or retail, 50+ employees, US and Canada", `50-null | ${US},${CA} | ${CO},${RE}`],
-  ["We focus on the construction industry in North America, typically 100 to 1,000 employees", `100-1000 | ${US},${CA} | ${CO}`],
   ["Industries: construction, retail\nGeography: US, Canada\nEmployees: 50-500", `50-500 | ${US},${CA} | ${CO},${RE}`],
-  ["**Industry:** Construction\n**HQ country:** United States\n**Company size:** 50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["**Industry:** Construction\n**Country:** United States\n**Company size:** 50-500 employees", `50-500 | ${US} | ${CO}`],
   ["## Target\n- Construction\n- United States\n- 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["**Ideal customers**\n- Construction\n- Retail\n\n**Locations**\n- Canada", ` | ${CA} | ${CO},${RE}`],
+  ["**Ideal customers**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
   ["| Attribute | Value |\n|---|---|\n| Industry | Construction |\n| Employees | 50-500 |\n| Country | US |", `50-500 | ${US} | ${CO}`],
   ["no more than 500 employees, construction", `null-500 | | ${CO}`],
   ["Less than 500 employees, no fewer than 50 employees", "50-499 | | "],
-  ["We sell to construction companies in the\nUnited States with 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["Construction and retail companies with 50-500 employees that are based\nin the United States or Canada.", `50-500 | ${US},${CA} | ${CO},${RE}`],
   ["Construction\nUnited States\n50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["VP Operations at US construction companies with 50-500 employees", `50-500 | ${US} | ${CO}`],
+];
+/** Each relates its markets to somebody: who sells, who buys, where who is. Only a person or an agent can tell which. */
+const RELATED = [
+  "We are based in Canada and sell to construction companies in the United States, 50-500 employees.",
+  "We are based in Canada and sell to construction companies",
+  "We sell software to retail companies",
+  "Software for construction companies",
+  "Retail software companies",
+  "Construction companies with retail customers",
+  "Construction companies whose customers are in retail",
+  "Construction in retail",
+  "Retail construction companies",
+  "Construction with Canada",
+  "Based in Canada. Construction, 50-500 employees",
+  "HQ: Canada\nIndustry: Construction",
+  "Our office: Canada\nRetail, 50-500 employees",
+  "We sell to construction and retail companies in the US and Canada",
+  "US-based construction firms, 51-500 employees",
+  "Mid-market construction companies in the US, 200-2,000 employees",
+  "Commercial construction companies in the US",
+  "VP Operations at US construction companies with 50-500 employees",
+  "Construction, serving Canada",
+  "## Company profile\n- Canada\n- Retail",
+  "## Customers\n- Retail",
+  "## About\n- Canada",
 ];
 const limitsOf = ({ size, countries, industries }: ReturnType<typeof read>["rule"]) => `${size ? `${size.min}-${size.max}` : ""} | ${countries ?? ""} | ${industries ?? ""}`.replace(/ \|  \|/, " | |");
 
@@ -62,8 +79,9 @@ test("a block with any word or sign that could deny, limit or doubt gives no tar
   const plain = "Construction, 50-500 employees, United States";
   const words = "no not none never nor avoid avoids except excluding but only unless without instead outside maybe perhaps later someday stretch if until former non ex anti stop stopped lost skip reject zero".split(" ");
   for (const w of words) expect([w, isKnownWord(w), denies(`${w} x`)]).toEqual([w, false, true]);
-  const signs = ["✗", "✘", "❌", "🚫", "👎", "✓", "?", "~~", "=", "[x]", "→", "\u200b", "🇨🇦"];
+  const signs = ["✗", "✘", "❌", "🚫", "👎", "✓", "small", "small fit", "?", "~~", "=", "[x]", "→", "\u200b", "🇨🇦"];
   for (const x of ["❌", "✗", "👎", "🚫", "?", "~~"]) expect([x, doubtfulSign(`Canada ${x}`)]).toEqual([x, true]);
+  for (const x of ["-", "–", "—"]) for (const text of [`${plain}\nCanada: ${x}`, `| Country | Fit | Accounts |\n|---|---|---|\n| Canada | ${x} | 12 |`]) expect([text, limitsOf(read(text).rule)]).toEqual([text, " | | "]);
   for (const x of [...words, ...signs]) {
     for (const text of [`${plain}\n${x} Canada`, `${plain}\nCanada ${x}`, `${plain}\nCanada: ${x}`, `${plain}\n- Canada\n  - ${x}`, `| Country | Accounts |\n|---|---|\n| Canada | ${x} |`, `${x}\n${plain}`, `${plain}\n\n(${x})`]) {
       const { rule, doubt } = read(text);
@@ -92,10 +110,18 @@ test("a \"no\" that points at nothing in its own block puts the whole text in do
   for (const no of ["We no longer sell to these.", "None of the above", "👎"]) expect([no, read(`## Target\n- Construction\n- Canada\n\n## Notes\n${no}`).rule.countries]).toEqual([no, null]);
 });
 
-test("ordinary profiles with no such word are read in full", () => {
-  for (const [text, limits] of ORDINARY) {
+test("a bare list of markets and sizes is read in full, and one word that relates them to anybody makes it a question", () => {
+  for (const [text, limits] of LISTS) {
     const { rule, unread, doubt } = read(text);
-    expect([text, limitsOf(rule), unread, doubt, bars(...rule.also).unsettled]).toEqual([text, limits, {}, [], []]);
+    expect([text, limitsOf(rule), unread, doubt, rule.also]).toEqual([text, limits, {}, [], []]);
+  }
+  for (const text of RELATED) {
+    const { rule, doubt } = read(text);
+    expect([text, limitsOf(rule), doubt.flatMap((d) => d.lines)]).toEqual([text, " | | ", text.split("\n").filter((l) => !l.startsWith("#"))]);
+  }
+  // Beside any market of a list that is plain.
+  for (const word of "we our us sell sells selling serve serving buy from to for by whose who that their based headquartered located client customers".split(" ").filter((w) => w !== "us")) {
+    for (const text of [`Construction, Canada, 50-500 employees, ${word}`, `${word} Canada, construction, 50-500 employees`, `Construction ${word} Canada`]) expect([text, limitsOf(read(text).rule)]).toEqual([text, " | | "]);
   }
   // The template's blank labels say nothing, and "us" is a word.
   expect(read("- Firmographics (industry, headcount, geography, revenue):\n- Disqualifiers:")).toEqual({ rule: { size: null, countries: null, industries: null, also: [] }, unread: {}, doubt: [] });
@@ -157,7 +183,7 @@ test("a saved sentence reads back as its rule, and one somebody changed by hand 
   expect(rule.also).toEqual(["exclude agencies", "exclude schools", "exclude Canada", long, "Tech: has a fleet"]);
   const { also: _, ...limits } = rule;
   expect(read(ruleSentence({ ...rule, also: rule.also.filter((x) => x !== long) })).rule).toEqual({ ...limits, also: rule.also.filter((x) => x !== long) });
-  for (const [text] of [...ORDINARY, ...RULED_OUT]) {
+  for (const [text] of [...LISTS, ...RULED_OUT]) {
     const { rule: before, doubt } = read(text);
     if (!doubt.length) expect([text, read(ruleSentence(before)).rule]).toEqual([text, before]);
   }

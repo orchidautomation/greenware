@@ -188,3 +188,40 @@ export const TEN: Profile[] = [
     limits: "20-500 | United States | accounting,law practice", never: [],
   },
 ];
+
+/** One of the ten, with a market given up in words no list of gw's holds. */
+export const RESELLER = `${TEN[8]!.text} Canada was a push for us through 2024 and we have since handed it to a reseller.`;
+/** What a real model wrote for four of them from the stage's own prompt, on 2026-12-27. The last read RESELLER. */
+export const BY_A_MODEL: Array<{ of: number; clauses: Entry[] }> = [
+  { of: 1, clauses: [
+    { quote: "Commercial HVAC and construction contractors", means: "target", industries: ["Construction"] },
+    { quote: "in the US", means: "target", countries: ["United States"] },
+    { quote: "20-200 employees", means: "target", size: "20-200" },
+    { quote: "No residential-only shops", means: "never", about: ["industries"] },
+  ] },
+  { of: 2, clauses: [
+    { quote: "Mid-market manufacturers", means: "target", industries: ["Industrial Manufacturing"] },
+    { quote: "200-2,000 employees", means: "target", size: "200-2,000" },
+    { quote: "in the US", means: "target", countries: ["United States"] },
+    { quote: "Canada", means: "target", countries: ["Canada"] },
+    { quote: "Exclude government", means: "never", industries: ["Government Administration"] },
+    { quote: "non-profits", means: "never", industries: ["Nonprofit Organization Management"] },
+  ] },
+  { of: 7, clauses: [
+    { quote: "Logistics", means: "target", industries: ["Logistics and Supply Chain"] },
+    { quote: "Transportation", means: "target", industries: ["Transportation"] },
+    { quote: "50-1,000 employees", means: "target", size: "50-1,000" },
+    { quote: "US", means: "target", countries: ["United States"] },
+    { quote: "Canada", means: "target", countries: ["Canada"] },
+    { quote: "Disqualifiers", means: "never" },
+    { quote: "Freight brokers under 20 people", means: "never", about: ["industries", "size"] },
+    { quote: "Current customers", means: "never" },
+  ] },
+  { of: 8, clauses: [
+    { quote: "Construction companies", means: "target", industries: ["Construction"] },
+    { quote: "with 51-500 employees", means: "target", size: "51-500" },
+    { quote: "in the United States", means: "target", countries: ["United States"] },
+    { quote: "general contractors and specialty trades", means: "target", industries: ["Construction"] },
+    { quote: "Canada was a push for us through 2024 and we have since handed it to a reseller", means: "never", countries: ["Canada"] },
+  ] },
+];

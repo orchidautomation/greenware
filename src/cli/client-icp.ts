@@ -1,7 +1,7 @@
 import type { SheetSection } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
-import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
+import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, noes, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
 import { printable, shellArg } from "../core/printable.ts";
 import type { Parsed } from "./args.ts";
 import type { Io } from "./drive.ts";
@@ -21,26 +21,43 @@ function corrections(given: readonly string[]): Record<string, string> {
   return out;
 }
 
-/** The client's own lines, whole: the question about the ones nobody has settled, or what the agent made of each. */
+/** The client's own lines, whole: the question about the ones nobody has settled, and what was made of the others. */
 function showLines(d: IcpDecision): void {
+  let last: string | null = null;
+  // A heading several lines share is printed once.
   const headed = (heading: string | null, lines: readonly string[]) => {
-    if (heading) say(`${heading}:`, "  ", dim);
+    if (heading && heading !== last) say(`${heading}:`, "  ", dim);
+    last = heading;
     for (const x of lines) say(x, heading ? "    " : "  ");
   };
   if (d.question) {
     console.log("");
     console.log(bold(d.question.asks));
     for (const x of d.question.lines) headed(x.heading, x.lines);
-    console.log("To answer, and see what that saves:");
+    say(`To answer (${d.question.fill}), and see what that saves:`);
     console.log(`  ${d.question.command}`);
   }
-  if (!d.lines.length) return;
-  console.log("");
-  say("How the onboarding agent read the client's lines. gw can't confirm it, so compare each:", "", bold);
-  for (const x of d.lines) {
-    headed(x.heading, [x.line]);
-    for (const y of x.says) say(`→ ${y}`, x.heading ? "      " : "    ");
+  // The ones to check first stand just above the yes, and only there.
+  const read = d.lines.filter((x) => x.by === "agent" && !x.check);
+  if (read.length) {
+    last = null;
+    console.log("");
+    say(`How the onboarding agent read ${d.lines.some((x) => x.check) ? "the other lines" : "the client's lines"}. gw can't confirm it, so compare each:`, "", bold);
+    for (const x of read) {
+      headed(x.heading, [x.line]);
+      for (const y of x.says) say(`→ ${y}`, x.heading ? "      " : "    ");
+    }
   }
+  const alone = d.lines.filter((x) => x.by === "gw");
+  if (!alone.length) return;
+  console.log("");
+  say("What gw read by itself:", "", bold);
+  const groups = new Map<string, string[]>();
+  for (const x of alone) {
+    const under = `${x.says.join("; ")}${x.heading ? `, under "${x.heading}"` : ""}`;
+    groups.set(under, [...(groups.get(under) ?? []), x.line.replace(/^[-•*–]\s+/, "")]);
+  }
+  for (const [under, lines] of groups) say(`${under}: ${lines.join(" / ")}`, "  ");
 }
 
 const MARKS = { confirmed: "✓", proposed: "?", gap: "–" } as const;
@@ -50,10 +67,11 @@ const say = (text: string, indent = "", paint = (x: string) => x) => {
 };
 
 /** The client's own words beside the limits: which of them nothing checks, and how the standard says to apply the rule. */
-function showWords(d: Pick<IcpDecision, "words" | "unchecked" | "how">, indent = ""): void {
+function showWords(d: Pick<IcpDecision, "words" | "unchecked" | "how">, indent = "", lines = false, more = false): void {
   const quiet = d.words.filter((x) => !d.unchecked.includes(x));
-  if (quiet.length) say(`Kept as stated, and in no filter: ${quiet.join("; ")}.`, indent);
-  if (d.unchecked.length) say(`gw can't check this, so plays may still find such companies: ${d.unchecked.join("; ")}.`, indent);
+  if (lines && (quiet.length || more)) say("What else the lines below say is kept in words, and in no filter.", indent);
+  else if (quiet.length) say(`Kept as stated, and in no filter: ${quiet.join("; ")}.`, indent);
+  if (d.unchecked.length) say(`gw can't check this, so plays may still find such companies: ${noes(d.unchecked).join("; ")}.`, indent);
   if (d.how) say(`How to apply it, as set before and kept: ${d.how}`, indent);
 }
 
@@ -72,8 +90,9 @@ function showDecision(d: IcpDecision): void {
   console.log("");
   // Every limit, the missing ones too: "140 companies match" doesn't say which.
   if (d.targets) say(`${d.accept || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
+  if (d.across) say(d.across);
   say(`Never: ${d.never}.`);
-  showWords(d);
+  showWords(d, "", d.lines.length > 0 && !d.question, d.lines.some((x) => x.says.some((y) => /^in words only|^left out, and/.test(y))));
   showLines(d);
   if (d.checks.length) {
     console.log("");
@@ -132,7 +151,7 @@ function showPreview(cid: string, p: Preview, set: Record<string, string>): void
   console.log("");
   say(p.sentence, "  ");
   say(`${p.count.toLocaleString("en-US")} ${p.count === 1 ? "company in Clay matches" : "companies in Clay match"} it. Its share of the past wins is counted at the next reading.`, "  ", dim);
-  say(`Plays target: ${p.targets}. Never: ${p.never}.`, "  ");
+  say(`Plays target: ${p.targets}.${p.across ? ` ${p.across}` : ""} Never: ${p.never}.`, "  ");
   showWords(p, "  ");
   if (p.unsaid.length) say(`Neither a target nor ruled out, though the client's lines name ${p.unsaid.length === 1 ? "it" : "them"}: ${p.unsaid.map((x) => `"${x}"`).join(", ")}.`, "  ", yellow);
   if (p.words.length && set.also === undefined) say(`To change what is kept in words, give all of it again with --set also="…".`, "  ", dim);
