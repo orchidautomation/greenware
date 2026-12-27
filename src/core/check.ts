@@ -200,7 +200,7 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
   const est = creditEstimate(f, live.play);
   const n = (x: number) => (Math.round(x * 10) / 10).toLocaleString("en-US");
   const kept = approvedCosts(f, live.play);
-  const costs = est?.source === "measured" ? kept ?? liveCostsOf(f, live.play) : null;
+  const costs = kept ?? (est?.source === "measured" ? liveCostsOf(f, live.play) : null);
   const told = costs?.record ? { run: costs.record, month: "why" in costs.month ? null : costs.month.cost } : null;
   const [perRun, runSaid] = told ? [told.run.high, `${kept ? "what Gate B said" : "what its tests come to"}: ${creditWords(told.run, " a run", n)}`] : [!est || est.atLeast ? null : est.total, `the ~${est?.total}/run estimate`];
   const planned = told ? null : planEstimate(f, live.play)?.perMonth ?? null;
