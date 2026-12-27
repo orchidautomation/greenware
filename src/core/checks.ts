@@ -414,13 +414,22 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const nodeTests = rowless ? checked.filter((e) => isCommand(e, "workflows", "nodes", "test") && e.args.includes(wf)) : [];
   if (!receipts.length && !nodeTests.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
-  const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
+  const Runs = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) });
+  const completed = Runs.safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
   const nodesOf = (runId: string) => (clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]).json as { nodes?: RunNode[] } | undefined)?.nodes ?? [];
-  /** The members whose latest node test only simulated Clay completed, and why real Clay would fail it. */
+  // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
+  let ended: string[] = [];
+  if (nodeTests.length && f.config.clay === "twin") {
+    const every = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--snapshot-id", snap.snapshotId, "--limit", "100"]);
+    const runs = Runs.safeParse(every.json);
+    if (every.exitCode || !runs.success) return ["Could not read the Clay runs on the reviewed snapshot"];
+    ended = runs.data.data.filter((r) => r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId);
+  }
+  /** The members whose latest node test proves nothing, and why. */
   const badTests = new Map(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))).flatMap((id) => {
-    const why = unprovenNodeTest(f, id, validRuns, nodesOf);
+    const why = unprovenNodeTest(f, id, ended, nodesOf);
     return why === undefined ? [] : [[id, why] as const];
   }));
   const exercised = new Set(target.nodeIds.filter((id) => !badTests.has(id) && nodeTests.some((e) => e.args.includes(id))));

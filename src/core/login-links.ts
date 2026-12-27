@@ -13,7 +13,7 @@ const MENTION = /(?:login|test)\.salesforce\.com/i;
 /** Only the address, as a base that a path is added to. */
 const BASE = new RegExp(`^\\s*${HOST}\\/?\\s*$`, "i");
 /** A path the sign-in host does answer: tokens, identity and sign-in itself. */
-const ANSWERS = "(?:services|id|secur|setup|\\?|\\.well-known|login)";
+const ANSWERS = "(?:services|id|secur|setup|saml|packaging|\\?|\\.well-known|login)";
 const RECORD_PATH = new RegExp(`^\\/(?!${ANSWERS})`, "i");
 /** The address with a record's path already on it: what follows is a value, or Lightning's own path. */
 const TEMPLATE_LINK = new RegExp(`${HOST}\\/(?!${ANSWERS})(?:lightning\\/|[^\\s"'<>|)]*\\{\\{)`, "i");
@@ -154,6 +154,15 @@ function makesLink(s: readonly Token[], known: Known): boolean {
 }
 const servicesNext = (s: readonly Token[], at: number) => is(s[at], "+") && s[at + 1]?.kind === "string" && !RECORD_PATH.test(`/${s[at + 1]!.text}`);
 
+/** Whether a statement gives this name a value read out of something else, like a sign-in's answer: `base = r["instance_url"]`. */
+function takesAnother(s: readonly Token[], name: string, known: Known): boolean {
+  const at = s.findIndex((t, i) => t.kind === "name" && t.text === name && is(s[i + 1], "=") && !is(s[i - 1], ".", "(", ","));
+  if (at < 0) return false;
+  const value = s.slice(at + 2);
+  return !value.some((_, i) => addressAt(value, i, known) !== null) && value.some((t, i) => t.kind === "string" &&
+    ((is(value[i - 1], "[") && i > 1 && !is(value[i - 2], "context")) || (is(value[i - 1], "(") && is(value[i - 2], "get") && !is(value[i - 4], "context"))));
+}
+
 interface Read { link: boolean; outputs: Set<string> }
 
 /** What a code step does with the sign-in address: whether it makes a record's link of it, and which outputs pass it on. */
@@ -169,7 +178,7 @@ function readCode(code: string, inputs: ReadonlySet<string>): Read {
   const outputs = new Set<string>();
   for (let grew = true; grew;) {
     const before = names.size + outputs.size;
-    for (const s of list) {
+    for (const [line, s] of list.entries()) {
       for (let i = 0; i < s.length; i++) {
         const end = addressAt(s, i, known);
         if (end === null || lookedAt(s, i, end)) continue;
@@ -191,7 +200,10 @@ function readCode(code: string, inputs: ReadonlySet<string>): Read {
         }
         const mark = s[from - 1];
         const target = s[from - 2];
-        if (is(mark, "=", ":=") && target?.kind === "name") names.add(target.text);
+        if (is(mark, "=", ":=") && target?.kind === "name") {
+          // Signed in there, then given the org's own address: which one a link gets isn't certain.
+          if (!list.slice(line + 1).some((later) => takesAnother(later, target.text, known))) names.add(target.text);
+        }
         else if (is(mark, "=") && is(target, "]") && s[from - 3]?.kind === "string") outputs.add(s[from - 3]!.text);
         else if (is(mark, ":") && target?.kind === "string") outputs.add(target.text);
       }

@@ -370,6 +370,19 @@ test("a step real Clay would fail says so on the step that calls it: through fun
     const shown = clay("workflows", "runs", "get", id, "--nodes").nodes.find((n: Json) => n.nodeId === step);
     expect({ what, ...shown }).toMatchObject({ what, status, simulatorNote: note, clayWouldFail: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required") });
   }
+  // A Repeat that ignores errors goes on without the items real Clay would fail, so it is marked only when none is left.
+  const some = { nodeType: "code", name: "Some", code: 'def handler(context):\n    return {"v": "x" if context.item == "a" else None}\n', outputSchema: { v: "string" }, listMode: true };
+  for (const [listFailureMode, list, marked] of [["ignore_errors", ["a", "b"], false], ["ignore_errors", ["b", "c"], true], [undefined, ["a", "b"], true]] as const) {
+    const fn = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+    fn.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: fn.start, path: "$.list" }, incomingEdges: [{ sourceNode: fn.start }] });
+    const d = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+    d.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, incomingEdges: [{ sourceNode: d.start }] });
+    d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputSchema: inputs({ list: pin(d.start, "$.list", "array") }), inputMappingConfig: { list: ref("{{list}}") }, incomingEdges: [{ sourceNode: d.start }] });
+    const [id] = run(d.wf, [{ inputs: { list } }]) as [string];
+    for (const n of clay("workflows", "runs", "get", id, "--nodes").nodes as Json[]) {
+      expect({ list, name: n.nodeName, marked: n.clayWouldFail !== undefined, note: n.simulatorNote }).toEqual({ list, name: n.nodeName, marked, note: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP") });
+    }
+  }
   // Nothing is marked where real Clay would run it too.
   const d = draft(takes);
   d.node({ nodeType: "code", name: "Fine", code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });

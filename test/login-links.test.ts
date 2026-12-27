@@ -23,6 +23,9 @@ test("a record's link on the sign-in address is refused however the code falls b
     `return {"link": "${LOGIN}/" + id}`,
     `return {"link": f"${LOGIN}/{id}"}`,
     `return {"link": f"{x or '${LOGIN}'}/{id}"}`,
+    // Given another value that is no answer of anything, or an answer before it falls back.
+    `base = x or "${LOGIN}"\nbase = base.rstrip("/")\nreturn {"link": base + "/" + id}`,
+    `base = context.get_input("r")["instance_url"]\nif not base:\n    base = "${LOGIN}"\nreturn {"link": base + "/" + id}`,
     `BASE = "${LOGIN}"\nbase = x or BASE\nreturn {\n    "text": "New lead",\n    "link": base + "/" + id,\n}`,
   ]) expect([body, ...errors(code("Build links", X + body))]).toEqual([body, expect.stringMatching(/^"Build links" makes a record's link on Salesforce's sign-in address.*https:\/\/<company>\.my\.salesforce\.com .*send the record's ID with no link/)]);
 });
@@ -56,6 +59,10 @@ test("what isn't surely a record's link on that address passes", () => {
     `login = "${LOGIN}"\nreturn {"text": f"Sign in at {login}. The lead is {id}."}`,
     `base = "${LOGIN}"\nreturn {"token_url": base + "/services/oauth2/token"}`,
     `return {"token_url": f"{x or '${LOGIN}'}/services/oauth2/token"}`,
+    `return {"sso": f"${LOGIN}/saml/{id}"}`,
+    `return {"install": f"${LOGIN}/packaging/installPackage.apexp?p0={id}"}`,
+    `base = "${LOGIN}"\nr = context.get_input("signed_in")\nbase = r["instance_url"]\nreturn {"link": base + "/" + id}`,
+    `base = x or "${LOGIN}"\nr = context.get_input("signed_in")\nif r:\n    base = r.get("instance_url")\nreturn {"link": f"{base}/{id}"}`,
     `other = "${LOGIN}"\nreturn {"link": x + "/" + id}`,
     `return {"text": """never closed ${LOGIN}/`,
   ]) expect([body, ...errors(code("Links", X + body))]).toEqual([body]);

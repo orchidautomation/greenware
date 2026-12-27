@@ -82,18 +82,21 @@ export function unprovenRowErrors(id: string, rowIds: readonly string[], nodeIds
 }
 
 /**
- * Why a node's latest test on this draft proves nothing: real Clay would fail it. `runIds` are newest first, and
- * `read` gives a run's nodes. Only simulated Clay completes such a step, so on live Clay nothing is read.
+ * Why a node's latest test on this draft proves nothing: it failed, or real Clay would fail it. `runIds` are newest
+ * first, finished or failed, and `read` gives a run's nodes. Only simulated Clay completes a step real Clay would fail,
+ * so on live Clay nothing is read.
  */
 export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<string>, read: (runId: string) => readonly RunNode[]): string | undefined {
   if (f.config.clay !== "twin") return undefined;
   for (const runId of runIds) {
     const n = read(runId).find((x) => x.nodeId === nodeId && ["completed", "failed"].includes(x.status ?? ""));
-    if (n) return n.clayWouldFail;
+    // Its error can hold a row's own values, so it is named by its run and never repeated.
+    if (n?.status === "failed") return `its latest node test on this draft failed (gw clay workflows runs get ${runId} --nodes says why), so an earlier one that passed no longer counts`;
+    if (n) return n.clayWouldFail === undefined ? undefined : `only simulated Clay completed its node test. ${n.clayWouldFail}`;
   }
   return undefined;
 }
-export const nodeTestError = (id: string, why: string) => `verification.json: ${id} can't pass on its node test, which only simulated Clay completed. ${why}. ${FIX_STEP}`;
+export const nodeTestError = (id: string, why: string) => `verification.json: ${id} can't pass: ${why}. ${FIX_STEP}`;
 
 export function reportHash(f: Factory, ref: PlayRef): string {
   return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));

@@ -436,3 +436,25 @@ test("a function can't leave Build with a record's link on Salesforce's sign-in 
   expect(p.stage).toBe("build");
   expect(p.attempts.at(-1)!.errors).toEqual([expect.stringMatching(/^"Normalize domain" makes a record's link on Salesforce's sign-in address/)]);
 }, 60_000);
+
+test("a function member whose latest node test failed isn't tested, though an earlier one passed (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  startedByHand(ref);
+  const tests = (...domains: unknown[]): Runner => ({ name: "node tests", async runStage() {
+    const b = json(ref, "build.json");
+    const call = (...args: string[]) => expect(clayx(["workflows", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
+    call("graph", "get", b.workflowId, "--mode", "full");
+    call("nodes", "test", b.workflowId, b.nodes[1].id, "--inputs", '{"domain":"acme.com"}');
+    for (const domain of domains) call("nodes", "test", b.workflowId, b.nodes[0].id, "--inputs", JSON.stringify({ domain }));
+    const verdict = { status: "passed", nodeId: b.nodes[0].id, evidence: "graph read-back" };
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: json(ref, "snapshot.json").snapshotId, realRecordsTested: 0, verdicts: [{ id: "A1", ...verdict }, { id: "A2", ...verdict }, { id: "A3", status: "unverified", evidence: "No holdout" }] }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } });
+  const refused = await runCurrentStage(t.f, ref, { runner: tests("acme.com", 5) });
+  expect(refused.stage).toBe("verify");
+  expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: its latest node test on this draft failed/);
+  expect((await runCurrentStage(t.f, ref, { runner: tests(5, "acme.com") })).stage).toBe("gate_b");
+}, 60_000);

@@ -788,7 +788,7 @@ verification.json: A1 can't pass on row tdr_4: only simulated Clay completed "En
 
 The assertion passed on a run that only simulated Clay finishes. On real Clay the run stops at that step, so the step proves nothing, and neither does any step after it in that run ("an earlier step" in the message). The step can sit inside a function the play calls: the message then says `inside the function: <step>`.
 
-A pass that rests on `nodes test` is refused the same way ("can't pass on its node test, which only simulated Clay completed"). The latest test of that step on the draft counts, so a new test with the value filled in settles it. For a function play the message is "Verify can't count a function group member as tested: …".
+A pass that rests on `nodes test` is refused the same way ("only simulated Clay completed its node test"), also when the test starts from a run real Clay would not have finished (`--source-run`). The latest test of that step on the draft counts, so a new test with the value typed in (`--inputs`) settles it. If the latest one failed, the message is "its latest node test on this draft failed", and an earlier pass no longer counts. For a function play the message is "Verify can't count a function group member as tested: …".
 
 Fix what the text after `REAL CLAY WOULD FAIL THIS STEP` names, usually an input the step reads but never declares, or a trigger field the test record doesn't hold.
 
