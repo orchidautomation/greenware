@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AUDIENCES_FILE, TARGETS_FILE } from "../src/core/audience-resolution.ts";
 import { lostRecipes, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
+import { showJson } from "../src/cli/views.ts";
 import { advance, gateBMessage } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { matchFilter, RECORDS } from "../src/clay/twin-records.ts";
@@ -68,14 +69,15 @@ describe("gw show says what each audience's filter says, and what follows only w
   const or = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", items });
 
   const UNKNOWN = "Fit: gw can't say whom this reaches or leaves out, because Clay's help doesn't say what a list of values does there";
+  const out = (values: string, field = "email") => `Fit, left out where ${field} is exactly: ${values} (other capitals may still be reached)`;
   const odd = (...values: string[]) => `Fit: gw can't say whom this reaches or leaves out by ${values.map((v) => JSON.stringify(v)).join(", ")}, because only a whole address or domain says who it is`;
   const CASES: ReadonlyArray<[what: string, role: string | undefined, filter: unknown, said: string[]]> = [
-    ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", b), leaf("email", "NotContain", "c@x.example")), [`Fit, left out: ${a}`, `Fit, left out where email contains: ${b}, c@x.example`, 'Fit: country is "United States"']],
-    ["only who it leaves out", "source", group(not(a)), [`Fit, left out: ${a}`]],
+    ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", b), leaf("email", "NotContain", "c@x.example")), [out(a), `Fit, left out where email contains: ${b}, c@x.example`, 'Fit: country is "United States"']],
+    ["only who it leaves out", "source", group(not(a)), [out(a)]],
     ["a company left out with every address of its own", "source", group(leaf("domain", "NotContain", "globex.example")), ["Fit, left out where domain contains: globex.example"]],
     ["a deal's field, which Clay names by its own id", "source", group({ ...leaf("f_0abc123", "Equal", "Won"), dataPath: ["opportunity", "field", "f_0abc123"] }), ['Fit: Parent company [opportunity.f_0abc123] is "Won"']],
-    ["only whom it reaches", "source", group(leaf("email", "Equal", a)), [`Fit, reached: ${a}`]],
-    ["a suppression list that is one person", "suppression", group(leaf("email", "Equal", a)), [`Fit, left out: ${a}`]],
+    ["only whom it reaches", "source", group(leaf("email", "Equal", a)), ["Fit, reached where email is exactly: a@x.example (other capitals may not be reached)"]],
+    ["a suppression list that is one person", "suppression", group(leaf("email", "Equal", a)), [out(a)]],
     ["either of two, which lets everyone through", "source", or(not(a), not(b)), [`Fit: email is not "${a}" or email is not "${b}"`]],
     ["an or inside an and", "source", group(us, or(not(a), us)), [`Fit: country is "United States" and (email is not "${a}" or country is "United States")`]],
     ["a suppression list with another condition", "suppression", group(leaf("country", "Equal", "Canada"), leaf("email", "Equal", a)), [`Fit: country is "Canada" and email is "${a}"`]],
@@ -84,11 +86,14 @@ describe("gw show says what each audience's filter says, and what follows only w
     ["an owner, who is on many records", "source", group(leaf("owner_email", "NotEqual", a), leaf("Account owner", "NotEqual", "Jo Smith")), [`Fit: owner_email is not "${a}" and Account owner is not "Jo Smith"`]],
     ["a part of a name", "source", group(leaf("domain", "NotContain", "acme")), ['Fit: domain does not contain "acme"', odd("acme")]],
     ["a company's name, which may be two", "source", group(leaf("company_name", "NotEqual", "Globex, Initech")), ['Fit: company_name is not "Globex, Initech"', odd("Globex, Initech")]],
-    ["a name beside an address", "source", group(not(a), not(`Bo <${b}>`), leaf("email", "NotContain", `${b}/${a}`)), [`Fit, left out: ${a}`, `Fit: email is not "Bo <${b}>" and email does not contain "${b}/${a}"`, odd(`Bo <${b}>`, `${b}/${a}`)]],
+    ["a name beside an address", "source", group(not(a), not(`Bo <${b}>`), leaf("email", "NotContain", `${b}/${a}`)), [out(a), `Fit: email is not "Bo <${b}>" and email does not contain "${b}/${a}"`, odd(`Bo <${b}>`, `${b}/${a}`)]],
     ["two domains that read as a page", "source", group(leaf("domain", "NotEqual", "x.example/y.example")), ['Fit: domain is not "x.example/y.example"', odd("x.example/y.example")]],
     ["a space beside an address", "source", group(not(` ${a}`)), [`Fit: email is not " ${a}"`, odd(` ${a}`)]],
     ["a domain where emails are", "source", group(not("x.example")), ['Fit: email is not "x.example"', odd("x.example")]],
-    ["a page of one person", "source", group(leaf("linkedin_url", "NotEqual", "https://linkedin.com/in/bo-smith")), ["Fit, left out: https://linkedin.com/in/bo-smith"]],
+    ["capitals", "source", group(not("Ada@Northwind.example"), not("Ravi@Globex.example")), [out("Ada@Northwind.example, Ravi@Globex.example")]],
+    ["a domain where names are", "source", group(leaf("company", "NotEqual", "globex.example"), not(a)), [out("globex.example", "company"), out(a)]],
+    ["a page where domains are", "source", group(leaf("domain", "NotEqual", "https://www.globex.example/about")), [out("https://www.globex.example/about", "domain")]],
+    ["a page of one person", "source", group(leaf("linkedin_url", "NotEqual", "https://linkedin.com/in/bo-smith")), [out("https://linkedin.com/in/bo-smith", "linkedin_url")]],
     ["several in one text", "source", group(us, not(`${a}, ${b}`)), [`Fit: country is "United States" and email is not "${a}, ${b}"`, UNKNOWN]],
     ["several in one text to reach", "source", group(leaf("email", "Equal", `${a}; ${b}`)), [`Fit: email is "${a}; ${b}"`, UNKNOWN]],
     ["a suppression audience that is one text", "suppression", group(leaf("domain", "Equal", "x.example|y.example")), ['Fit: domain is "x.example|y.example"', UNKNOWN]],
@@ -108,10 +113,31 @@ describe("gw show says what each audience's filter says, and what follows only w
     ["a list of one", "source", group(leaf("email", "NotEqual", [a])), [`Fit: email is not "${a}"`, UNKNOWN]],
     ["a list to reach", "source", group(leaf("email", "Equal", [a, b])), [`Fit: email is "${a}", "${b}"`, UNKNOWN]],
     ["a suppression audience that is a list", "suppression", group(leaf("email", "Equal", [a, b])), [`Fit: email is "${a}", "${b}"`, UNKNOWN]],
-    ["a person beside a list", "source", group(not(a), leaf("domain", "NotEqual", ["x.example", "y.example"])), [`Fit, left out: ${a}`, 'Fit: domain is not "x.example", "y.example"', UNKNOWN]],
+    ["a person beside a list", "source", group(not(a), leaf("domain", "NotEqual", ["x.example", "y.example"])), [out(a), 'Fit: domain is not "x.example", "y.example"', UNKNOWN]],
     ["any of a list, which Clay takes", "source", group(leaf("title", "ContainAny", ["VP", "Head"])), ['Fit: title contains any of "VP", "Head"']],
   ];
   for (const [what, role, filter, said] of CASES) test(what, () => expect(audienceLines("Fit", role, filter, (id) => (id === "f_0abc123" ? "Parent company" : undefined))).toEqual(said));
+
+  test("capitals in the condition or in the stored record only: the line says what is compared, and no one is said to be left out", () => {
+    const own = (operator: string, value: string) => ({ type: "BinOp", key: "email", dataPath: ["contact_entity_field_values", "field", "email"], operator, value, entityType: "CONTACT" });
+    const all = matchFilter("people", group()).length;
+    const lower = group(own("NotEqual", "ada@northwind.example"), own("NotEqual", "ravi@globex.example"));
+    const upper = group(own("NotEqual", "Ada@Northwind.example"), own("NotEqual", "Ravi@Globex.example"));
+    expect([matchFilter("people", lower).length, matchFilter("people", upper).length]).toEqual([all - 2, all]);
+    expect(audienceLines("Fit", "source", upper)).toEqual([out("Ada@Northwind.example, Ravi@Globex.example")]);
+    expect(audienceLines("Fit", "suppression", group(own("Equal", "Ada@Northwind.example")))).toEqual([out("Ada@Northwind.example")]);
+
+    const ada = RECORDS.people.find((r) => r.fields.email === "ada@northwind.example")!;
+    ada.fields.email = "Ada@Northwind.example";
+    try {
+      expect(matchFilter("people", lower)).toHaveLength(all - 1);
+      expect(audienceLines("Fit", "source", lower)).toEqual([out("ada@northwind.example, ravi@globex.example")]);
+      expect(matchFilter("people", group(own("Equal", "ada@northwind.example")))).toHaveLength(0);
+      expect(audienceLines("Fit", "source", group(own("Equal", "ada@northwind.example")))).toEqual(["Fit, reached where email is exactly: ada@northwind.example (other capitals may not be reached)"]);
+    } finally {
+      ada.fields.email = "ada@northwind.example";
+    }
+  });
 
   test("whole at the gate: the plan's audiences, a recipe it reuses, and a saved audience it cites", async () => {
     t = await factoryAtGateA();
@@ -126,8 +152,10 @@ describe("gw show says what each audience's filter says, and what follows only w
     const said = lines();
     expect(said).toContain(`[GREENWARE] fit (source), left out where email contains: ${many.join(", ")}`);
     expect(said).toContain('[GREENWARE] fit (source): country is "United States"');
-    expect(said).toContain("Said no, recipe audience.suppression.no (suppression), left out: initech.example");
+    expect(said).toContain("Said no, recipe audience.suppression.no (suppression), left out where Domain [domain] is exactly: initech.example (other capitals may still be reached)");
     expect(said).toContain('Fit, recipe audience.source.fit (source): company_name is not "Globex"');
+    // The same words for an agent: gw show --json.
+    expect(showJson(t.f, loadPlay(t.f, ref)).gate!.summary.join("\n")).toContain("left out where Domain [domain] is exactly: initech.example (other capitals may still be reached)");
     // What names nobody takes no line: Greenware's own status field, and every record.
     expect(said.filter((l) => /every record|Status is/.test(l))).toEqual([]);
     expect(said).toContain("saved audience audseg_gone999 (source): gw can't read whom it names here; run gw client refresh acme, or look in Clay");
