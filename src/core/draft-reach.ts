@@ -1125,9 +1125,12 @@ export interface Check {
   from?: { name: string; nodeType: string };
   /**
    * The setting it reads, as it is called where it is: a gate's `mode` may read `run_mode`. `step` is where a person finds
-   * it, and there is none when whatever calls the function gives it. Missing when the draft doesn't show one such place.
+   * it, and there is none when whatever calls the function gives it: `call` is then the step whose call does. Missing when
+   * the draft doesn't show one such place.
    */
-  setting?: { key: string; step?: string };
+  setting?: { key: string; step?: string; call?: string };
+  /** The step that calls the function that place is in, when it is in one. */
+  in?: string;
 }
 
 /** Where the value of a gate's input comes from. */
@@ -1161,6 +1164,13 @@ function checksOf(way: Way, e: Route): Check[] {
       ...readFrom(gate, input, way.draft),
     };
   });
+}
+
+/** A check in the function that `n` calls, as it is seen from where `n` is: a value the function is given may be set by this call, or by what calls the function `n` is in. */
+function fromCall(c: Check, n: Raw, draft: Draft): Check {
+  if (!c.setting || c.setting.step || c.setting.call) return { ...c, in: c.in ?? nameOf(n) };
+  const up = readFrom(n, c.setting.key, draft).setting;
+  return { ...c, setting: up && !up.step ? up : { key: c.setting.key, call: nameOf(n) } };
 }
 
 /** Those of a shut route's checks that keep it shut. */
@@ -1209,10 +1219,11 @@ function shutIn(way: Way | null, facts: DraftFacts, seen: readonly string[]): Ma
       const held = shutIn(inner, facts, [...seen, fn]);
       for (const x of inner?.steps ?? []) {
         const off = held.get(idOf(x));
-        if (off?.within) within.push(...off.within.map((w) => ({ ...w, id: `${id}/${w.id}` })));
+        const seenHere = (checks: Check[]) => checks.map((c) => fromCall(c, n, way.draft));
+        if (off?.within) within.push(...off.within.map((w) => ({ ...w, id: `${id}/${w.id}`, checks: seenHere(w.checks) })));
         if (!off?.checks.length || off.inside) continue;
         const writes = writesOf(x, { ...facts, switches: [] }, NOTHING_FIXED, []).filter((w) => isKnown(w) || leavesClay(w));
-        if (writes.length) within.push({ id: `${id}/${idOf(x)}`, name: nameOf(x), writes, checks: off.checks });
+        if (writes.length) within.push({ id: `${id}/${idOf(x)}`, name: nameOf(x), writes, checks: seenHere(off.checks) });
       }
     }
     if (within.length) out.set(id, { checks: within[0]!.checks, inside: nameOf(n), within });

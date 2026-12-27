@@ -184,21 +184,26 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
     const all = names(x.steps.map((s) => quote(s.name)));
     const never = `${all}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: `;
     const writes = x.steps.filter((s) => s.write);
-    const writing = names(writes.map((s) => quote(s.name)));
+    // Build can't change a function: all it has is what the call passes, for whatever the check holds off in there.
+    const acts = x.inside ? x.steps : writes;
+    const writing = names(acts.map((s) => quote(s.name)));
+    const key = c.setting?.key ?? c.input;
     // What golive.md sets the run mode this gate reads to; one in another step counts only when no edit says "live".
     const own = modes.filter((m) => m.step === c.from?.name);
     // golive.md itself is at fault, so nothing Build does opens the gate. When it says "live", the gate is, and Build has it.
     const wrong = own.length || !sets ? (own.length ? own : modes).find((m) => m.value !== LIVE_RUN) : undefined;
-    if (writes.length && wrong) {
+    if (acts.length && wrong) {
       return `${never}golive.md sets ${wrong.input} to ${JSON.stringify(wrong.value)}, and ${quote(c.gate)} asks for ${c.onDefault ? "something else" : JSON.stringify(c.wanted)}. ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md set ${wrong.input} to ${LIVE_RUN}`)}`;
     }
     const opens = own.some((m) => m.value === LIVE_RUN);
     const rule = switches.find((s) => !s.input);
     const fix = [
-      ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : all} off that route`] : []),
-      ...(!writes.length ? [] : [opens ? `${writing}: have ${quote(c.gate)} lead there when ${c.input} is Equal "${LIVE_RUN}", the value golive.md sets`
+      ...(acts.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${acts.length ? "any such step" : all} off that route`] : []),
+      ...(!acts.length ? [] : [x.inside && c.held === LIVE_RUN ? `${writing}: the call already passes "${LIVE_RUN}", and ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md give ${quote(x.inside).replaceAll('"', "'")} the ${key} that the check in its function asks for`)}`
+        : x.inside && sets ? `${writing}: have ${quote(x.inside)} pass ${sets.input} from ${quote(sets.step)}${key === sets.input ? "" : ` as its ${key}`}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}`
+        : opens ? `${writing}: have ${quote(c.gate)} lead there when ${c.input} is Equal "${LIVE_RUN}", the value golive.md sets`
         : sets ? `${writing}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}`
-        : rule ? `${writing}: golive.md turns ${quote(rule.step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s`
+        : rule && !x.inside ? `${writing}: golive.md turns ${quote(rule.step)} on, so reach ${acts.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s`
         : `${writing}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`]),
     ];
     return `${never}${heldBy(c)}${opens ? "" : ", and golive.md doesn't change that"}. ${fix.join(". ")}`;
@@ -218,10 +223,11 @@ function offOf(shut: Shut | undefined): Off {
   if (!checks.length) return { why: "the values in the draft hold it off", how: "To turn it on later, change in Clay what holds it off, then publish there" };
   const input = (c: Check) => `\`${(c.setting?.key ?? c.input).replace(/\s+/g, " ").replaceAll("`", "'").slice(0, 80)}\``;
   const needs = (c: Check) => opensWith(c) ?? `anything but ${said(c.wanted)}`;
-  const inIt = (step: string) => `${quote(step)}${shut!.inside ? ` of the function ${quote(shut!.inside)} calls` : ""}`;
+  const inIt = (step: string, c: Check) => `${quote(step)}${c.in ? ` of the function ${quote(c.in)} calls` : ""}`;
+  const at = (c: Check) => (c.setting?.step ? `in ${inIt(c.setting.step, c)}` : `where ${quote(c.setting?.call ?? c.gate)} calls its function${c.in ? `, in the function ${quote(c.in)} calls` : ""}`);
   // The name a check has for a value may be its own, so only a setting that is there is named. Without one, the check itself says where to look.
-  const set = checks.flatMap((c) => (c.setting ? [`${input(c)} to ${needs(c)} ${c.setting.step ? `in ${inIt(c.setting.step)}` : `where ${quote(shut!.inside ?? c.gate)} calls its function`}`] : []));
-  const look = checks.filter((c) => !c.setting).map((c) => `look at where ${inIt(c.gate)} gets ${input(c)} from, and make it ${needs(c)} there`);
+  const set = checks.flatMap((c) => (c.setting ? [`${input(c)} to ${needs(c)} ${at(c)}`] : []));
+  const look = checks.filter((c) => !c.setting).map((c) => `look at where ${inIt(c.gate, c)} gets ${input(c)} from, and make it ${needs(c)} there`);
   const turn = [...(set.length ? [`set ${[...new Set(set)].join(" and ")}`] : []), ...new Set(look)].join(" and ");
   // A run has one mode: turning this one on would turn off what needs "live".
   const mode = checks.find(otherMode);
