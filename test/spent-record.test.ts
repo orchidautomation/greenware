@@ -36,7 +36,12 @@ const gw = (...args: string[]) => {
   const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], { stdin: "ignore", env: { ...process.env, GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(t.f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } as Record<string, string> });
   return { code: r.exitCode, out: `${r.stdout}`, all: `${r.stdout}${r.stderr}`.replace(/\s+/g, " ") };
 };
-const gateLine = (play: PlayRef, gate: "A" | "B" = "B") => gateReviewLines(t.f, loadPlay(t.f, play), gate)[0]!;
+/** The first thing a gate says under its workspace: the first line of READ THIS FIRST, or the workspace when nothing stands there. */
+const gateLine = (play: PlayRef, gate: "A" | "B" = "B") => {
+  const all = gateReviewLines(t.f, loadPlay(t.f, play), gate);
+  const line = all[all.findIndex((l) => l.text === "READ THIS FIRST") + 1]!;
+  return { ...line, text: line.text.trim() };
+};
 
 /** The ways a ledger that still reads comes to hold less. `backup` is what it held when the backup was made. */
 const LOSSES: Record<string, (backup: Buffer) => void> = {

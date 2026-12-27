@@ -233,7 +233,7 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
   ] }));
   const errors = (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
   /** What Gate B shows of the play, in its opening and in the review file. */
-  lastGateB = () => ({ opening: confirmedLines(f, loadPlay(f, ref)), review: gateReviewLines(f, loadPlay(f, ref), "B"), short: confirmedInShort(confirmedChecks(f, ref)!) });
+  lastGateB = () => ({ opening: confirmedLines(f, loadPlay(f, ref)), review: gateReviewLines(f, loadPlay(f, ref), "B").map((l) => ({ ...l, text: l.text.slice(2) })), short: confirmedInShort(confirmedChecks(f, ref)!) });
   return errors;
 }
 let lastGateB: () => { opening: string[]; review: { text: string; tone?: string }[]; short: string[] };

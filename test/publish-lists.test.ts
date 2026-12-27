@@ -33,7 +33,7 @@ import { optOutLineErrors, optOutLines } from "../src/core/opt-out-lines.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBReport, gateReviewLines } from "../src/core/review.ts";
+import { gateBReport, gateReviewLines as shownAtGate } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { readSuppressionCsv, saveSuppressionList, stepNamedFor, suppressionCode, suppressionListHash } from "../src/core/suppression.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -43,6 +43,8 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { agreeing, approveShown, decideConfirmed as decideGate, decideShown, endShell, type TempFactory, tempFactory } from "./helpers.ts";
 import { addWorkflow, clonePlay, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, type TwinNode, twinState } from "./twin-post-publish.ts";
+
+const gateReviewLines = (...of: Parameters<typeof shownAtGate>) => shownAtGate(...of).map((l) => ({ ...l, text: l.text.trim() })); // a gate indents what stands under a heading
 
 // What is checked before a play goes live (ORCHID-762): the snapshot read is the play's own, a function play's opt-out
 // lists are recorded and checked like a workflow's, and so are the lists of every workflow the draft calls.
@@ -1610,7 +1612,7 @@ test("Gate B and Publish read the rule again on the draft as it goes live", asyn
 
 test("Gate B names whom people it stops still reach, what the test rows showed, and the step no test ran", async () => {
   await functionAtGateB(holding);
-  const lines = () => gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text).filter((x) => /opt-out list/i.test(x));
+  const lines = () => gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text).filter((x) => /opt-out list/i.test(x) && !x.startsWith("The steps that were built"));
   expect(snapshotOf(f, fn)!.listTests).toEqual({ lists: { customers: { cleared: 3, listed: 0, unread: 0, unchecked: {} } }, untested: ["nd_out"] });
   expect(lines()).toEqual([`Opt-out lists this function applies: customers${BY}`, "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "Stopped by the opt-out list": only people an opt-out list stops get to it']);
   signSnapshot(f, fn, (s) => void Object.assign(s.appliedLists!.customers!, { reaches: ["Tell sales"] }));
@@ -1730,7 +1732,7 @@ test("rows the list couldn't look up are stopped, and Gate B counts them apart f
   const { play } = await functionAtGateB({ ...holding, email: '{"h": "", "q": "a@old.example"}.get(domain[0], "reader@" + domain)' });
   expect(play.stage).toBe("gate_b");
   const { listTests } = snapshotOf(f, fn)!;
-  const said = gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text).filter((x) => /opt-out list|Rows with/i.test(x));
+  const said = gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text).filter((x) => /opt-out list|Rows with/i.test(x) && !x.startsWith("The steps that were built"));
   expect([listTests, said]).toEqual([
     { lists: { customers: { cleared: 1, listed: 1, unread: 0, unchecked: { "no email": 1 } } } },
     [`Opt-out lists this function applies: customers${BY}`, "Rows with no email, or one that can't be read, are stopped too", "Opt-out list customers in 3 test rows: 1 cleared, 1 on the list, 1 it couldn't check (no email: 1)"],

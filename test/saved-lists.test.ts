@@ -76,7 +76,7 @@ const said = (run: () => unknown): string => {
   }
   return "";
 };
-const lines = (f: Factory, gate: "A" | "B", of = ref) => gateReviewLines(f, loadPlay(f, of), gate).map((x) => x.text);
+const lines = (f: Factory, gate: "A" | "B", of = ref) => gateReviewLines(f, loadPlay(f, of), gate).map((x) => x.text.trim());
 const waive = { waiveGold: "The twin has no holdout data" };
 const approveB = (f: Factory, more: Partial<GateDecision> = {}) => decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...more });
 

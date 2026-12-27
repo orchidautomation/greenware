@@ -261,23 +261,24 @@ export function wrapReflow(s: string, width = termWidth(), indent = 0): string[]
 /**
  * One line of text as the rows it takes on a screen `width` columns wide, by what the terminal really draws (a wide
  * character is two columns). Nothing is dropped or shortened: a word longer than a row goes on in the next one. The rows
- * after the first hang `indent` further in.
+ * after the first hang `indent` further in. The first `kept` characters stay as they are, however the rest wraps: a line
+ * number and the indentation behind it.
  */
-export function wrapColumns(text: string, width: number, indent = 0): string[] {
+export function wrapColumns(text: string, width: number, indent = 0, kept = 0): string[] {
   const room = Math.max(2, width);
   const line = text.replace(/\t/g, "  ").trimEnd();
   if (Bun.stringWidth(line) <= room) return [line]; // fits: kept as written, aligned columns included
   const own = /^ */.exec(line)![0];
-  const lead = own.slice(0, Math.floor(room / 2));
+  const first = kept > own.length && kept <= room / 2 ? line.slice(0, kept) : own;
   const rows: string[] = [];
-  let row = lead;
+  let row = first.slice(0, Math.floor(room / 2));
   let empty = true;
   const end = () => {
     rows.push(row.trimEnd());
     row = `${own}${" ".repeat(indent)}`.slice(0, Math.floor(room / 2));
     empty = true;
   };
-  for (const word of line.trim().split(/\s+/).filter(Boolean)) {
+  for (const word of line.slice(first.length).trim().split(/\s+/).filter(Boolean)) {
     if (!empty && Bun.stringWidth(`${row} ${word}`) > room) end();
     if (!empty) row += " ";
     for (const { segment } of new Intl.Segmenter().segment(word)) {

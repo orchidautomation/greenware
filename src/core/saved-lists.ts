@@ -225,6 +225,17 @@ function ownLines(f: Factory, play: PlayState, gate: "A" | "B"): ListLine[] {
   ];
 }
 
+/** What a yes at Gate B says of each saved list the workflow doesn't apply and nobody decided about as it is now. */
+export function undecidedAtB(f: Factory, play: PlayState): string[] {
+  if (play.deliverable !== "workflow") return [];
+  const { snap } = readSnapshot(f, play);
+  const built = snap ? builtLists(f, play, snap) : null;
+  return !built?.sends ? [] : built.without.filter((x) => !listProblem(f, play.client, x)).map((x) => {
+    const was = play.withoutLists?.[x];
+    return `Approving also says that the saved opt-out list ${x} doesn't apply to this play, ${was ? `which has changed since ${was.by} decided that` : "which nobody has decided yet"}: ${built.unsure ? "Greenware can't tell whether the workflow applies it" : "people on it can be contacted"}`;
+  });
+}
+
 /** The saved lists the steps of a draft don't hold, by what Build recorded of it. */
 function builtLists(f: Factory, play: PlayState, snap: NonNullable<ReturnType<typeof readSnapshot>["snap"]>) {
   const held = Object.keys(snap.suppressionHashes ?? {});
