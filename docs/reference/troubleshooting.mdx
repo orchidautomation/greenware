@@ -19,7 +19,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
 | `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
 | `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
-| `79` | The play's test credit limit. | [`budget_exhausted`](#budget_exhausted-exit-79), [`budget_would_exceed`](#budget_would_exceed-exit-79), [`budget_unverifiable`](#budget_unverifiable-exit-79), [`budget_unbounded`](#budget_unbounded-exit-79) |
+| `79` | The play's test credit limit. | [`budget_exhausted`](#budget_exhausted-exit-79), [`budget_would_exceed`](#budget_would_exceed-exit-79), [`sample_full`](#sample_full-exit-79), [`budget_unverifiable`](#budget_unverifiable-exit-79), [`budget_unbounded`](#budget_unbounded-exit-79) |
 | `82` | Clay couldn't confirm the workspace. | [`workspace_check_unavailable`](#workspace_check_unavailable-exit-82) |
 | `124` | `gw wait` timed out, and the play still runs. Run it again. | – |
 
@@ -1320,6 +1320,20 @@ The play's test runs have spent `maxCreditsPerPlay`. The message says how much o
 ### `budget_would_exceed` (exit 79)
 
 The call starts more rows than fit. Before a first run of the draft has completed at a cost Clay has settled, that is more than one row (0 credits counts as settled about a minute after the run finished); after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
+
+For Verify, the message may name what this round of tests may use instead of the whole limit: the first round uses at most half of what is left, so another fits after a repair. At `0` Verify finishes, and Gate B prints the `gw test-more` command that goes on.
+
+### `sample_full` (exit 79)
+
+Verify tests [a sample of the source](/guides/running-plays#a-sample-of-the-source), and this call would test more different real records than one round may. `runsThatFit` is how many more it may add. To have more tested, run the `gw test-more` command at Gate B: it starts another round on the same draft and keeps what is proven. To have certain records tested, reject with `--to verify --rows <ids>`: rows you require are never held back.
+
+### `gw test-more` says the play isn't waiting at Gate B
+
+It goes on only with a workflow that waits at Gate B, or that Verify stopped on (`blocked` or `manual`). `gw show <play>` says where the play is and what to run there.
+
+### "A1 is proven on this draft already"
+
+After `gw test-more`, Verify's report took back a check that was proven on the same draft. Verify gets one retry with this message. If it stops again, run `gw test-more` once more: what was proven still stands.
 
 ### `budget_unverifiable` (exit 79)
 

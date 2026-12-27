@@ -1,4 +1,4 @@
-import { creditsSpent, readMeter } from "./meter.ts";
+import { creditLimit, creditsSpent, readMeter } from "./meter.ts";
 import type { Factory } from "./factory.ts";
 import { readLedger } from "./ledger.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -31,7 +31,7 @@ export function shortLedger(f: Factory, play: PlayState): string | null {
   const from = missing.length ? `Clay call from ${ref}'s ${builds} ${missing[0]!.startedAt.slice(0, 16).replace("T", " ")} UTC` : "";
   if (!lost.length) return from ? `${file} holds no ${from}, though ${missing.length > 1 ? "they" : "it"} succeeded: what was spent then isn't known` : null;
   const said = (ledgerOnly: boolean) => {
-    const spent = creditsSpent(readMeter(f, play, f.config.clay, { ledgerOnly }), play.spend, f.config.maxCreditsPerPlay).total;
+    const spent = creditsSpent(readMeter(f, play, f.config.clay, { ledgerOnly }), play.spend, creditLimit(f, play)).total;
     const open = readLedger(f, play.client, undefined, ledgerOnly ? [] : lost).interrupted.filter((c) => c.play === ref).length;
     return `${count(Math.round(spent * 10) / 10, "credit")} spent and ${count(open, "unanswered call")}`;
   };

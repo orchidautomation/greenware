@@ -133,6 +133,10 @@ export interface PlayMeter {
   buildTests?: { ts: number; runId?: string; lost?: true }[];
 }
 
+/** The most the play's tests may cost: the factory's limit, and what a person added to this play with `gw test-more --credits`. */
+export const creditLimit = (f: Factory, play: Pick<PlayState, "testCredits">): number =>
+  f.config.maxCreditsPerPlay + (play.testCredits ?? []).reduce((n, x) => n + x.credits, 0);
+
 export const costOf = (c: RunCost | null): number => (c ? c.data + (c.action ?? 0) : 0);
 
 /**

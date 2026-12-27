@@ -12,6 +12,7 @@ import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
 import { errorShown } from "./secrets.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { sampleLines } from "./test-sample.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
 
 /**
@@ -204,10 +205,10 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
  * What every screen that opens with Gate B's first line prints (ORCHID-782): the line, then, straight after it, the warning
  * that test rows failed or runs couldn't be read, when there is one. Empty without a readable report.
  */
-export function confirmedOpening(f: Factory, play: PlayState): string[] {
+export function confirmedOpening(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c)];
+  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c), ...sampleLines(f, play, c.realRecords, c.by.unverified, opts)];
   return [confirmedLine(c), ...warnings.filter((x): x is string => x !== null)];
 }
 
@@ -262,7 +263,7 @@ function meantToStop(f: Factory, play: PlayState): string[] {
 export function confirmedLines(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const opening = confirmedOpening(f, play);
+  const opening = confirmedOpening(f, play, opts);
   const stops = meantToStop(f, play);
   if (c.by.records.length) return [...opening, ...stops];
   const others = otherCounts(c, false);

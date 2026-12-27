@@ -952,6 +952,16 @@ Each `Qn: …` answer in the comment gets a line saying whether it was applied. 
 
 Segment and function plays go back to Spec from Gate A and to Build from Gate B. `--to decompose|spec` works at their Gate A; `--approve`, `--rows` and Gate B's `--to` apply only to workflows, so a native deliverable always needs a fresh review.
 
+### gw test-more
+
+```bash
+gw test-more <client>/<play> [--credits <n>] [--no-run | --detach] [--json]
+```
+
+Goes on testing the draft that waits at Gate B, or that Verify stopped on. The checks proven on this draft stay proven, with the runs behind them, and Verify spends only on the others. It uses no build loop. `--credits` adds that many credits to what this play's tests may use, on top of `maxCreditsPerPlay` and for this play only.
+
+When a limit ended the tests, Gate B prints the command with the number that is needed ([a sample of the source](/guides/running-plays#a-sample-of-the-source)). It works on workflows only. It is a person's command: inside a stage session it is refused (exit `1`). When Verify waits for a ruling, `gw accept` comes first.
+
 ### gw accept
 
 ```bash

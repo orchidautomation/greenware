@@ -27,7 +27,7 @@ export { maestroName };
 /** Commands the maestro runs without asking: read the play, record the user's answers. */
 export const MAESTRO_ALLOWED = ["Read", "Glob", "Grep", ...["show", "questions", "status", "logs", "answer"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]), "Bash(gw clay-read *)"];
 /** Commands that change a gate or restart work: always the user's call, confirmed in the permission prompt. */
-export const MAESTRO_ASK = ["approve", "reject", "reopen", "accept", "retry", "stop", "action", "retire", "todo"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]);
+export const MAESTRO_ASK = ["approve", "reject", "reopen", "accept", "test-more", "retry", "stop", "action", "retire", "todo"].flatMap((c) => [`Bash(gw ${c})`, `Bash(gw ${c} *)`]);
 
 /** The built-in tools `--restricted` strips that the maestro re-enables with `--tools`; Write, Edit and web stay off. */
 const MAESTRO_TOOLS = ["Read", "Glob", "Grep", "Bash"];

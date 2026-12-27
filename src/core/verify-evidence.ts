@@ -457,7 +457,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   if (!snap || v.snapshotId !== snap.snapshotId) return ["Verify needs the engine-recorded draft snapshot"];
   const feedback = play.gateFeedback;
   const tested = snap;
-  const latest = Math.max(Date.parse(feedback?.at ?? tested.takenAt), Date.parse(tested.takenAt));
+  // `gw test-more` goes on with the same draft: the runs behind what it has proven still count.
+  const cutoff = feedback?.goesOn ? feedback.goesOn.since : feedback?.at;
+  const latest = Math.max(Date.parse(cutoff ?? tested.takenAt), Date.parse(tested.takenAt));
   const receipts = new Map<string, string>();
   /** Every test run this play ever started, whenever that was: the ones on this draft are read below, cited or not. */
   const started = testRunsOf(f, play, Date.parse(tested.takenAt));
@@ -549,6 +551,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       set.add(rowId);
       byNode.set(n.nodeId, set);
     }
+  }
+  for (const x of feedback?.goesOn?.proven ?? []) {
+    if (v.verdicts.find((y) => y.id === x.id)?.status === "unverified") errors.push(`verification.json: ${x.id} is proven on this draft already (${x.status}${x.rowIds.length ? `, rows ${x.rowIds.join(", ")}` : ""}): keep that verdict and its runs, or mark it failed when a new run shows it is wrong`);
   }
   for (const id of feedback?.rowIds ?? []) if (!covered.has(id)) errors.push(`Gate feedback requires a fresh test run on row ${id}`);
   const contract = readJson(join(playDir(f, play), "contract.json"), Contract);

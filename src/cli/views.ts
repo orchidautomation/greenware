@@ -13,6 +13,7 @@ import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../c
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
+import { creditLimit } from "../core/meter.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
 import { type PlanAudience, planAudiencesSinceGateA } from "../core/plan-audiences.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
@@ -88,7 +89,7 @@ function credits(f: Factory, play: PlayState) {
     assumed: s.assumed,
     /** Runs of the workflow that no test call of the play started. Not in `spent`. */
     others: s.others,
-    cap: f.config.maxCreditsPerPlay,
+    cap: creditLimit(f, play),
   };
 }
 
