@@ -2,7 +2,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, lstatSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { diskProblem, isThere } from "./disk.ts";
-import { appendJsonl, badFileError, nowIso, readFile, readJson, readText, slugify, UsageError, writeAtomic } from "./fsutil.ts";
+import { appendJsonl, badFileError, isTempOf, nowIso, readFile, readJson, readText, slugify, UsageError, writeAtomic } from "./fsutil.ts";
 import { type Factory, FactoryError, findClient, loadClient, newIdProblem, resolveClient } from "./factory.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { ensureSigningKey, hasFactorySecret, secretHelp, secretHint, verifyRecord } from "./integrity.ts";
@@ -62,11 +62,13 @@ const LOST = "is missing, though the rest of the play is there. Restore it from 
 /** A start cut short was never in git; the same words finish it, whichever id the play was to have. */
 const UNSAVED = "If git has no state.json for it, give gw idea the same words again and it finishes this play.";
 
-/** The words in a play folder that holds nothing but them: gw idea was stopped after its first write. Null for any other folder. */
+/** The words in a play folder that holds nothing else of a play: gw idea was stopped after its first write. Null for any other folder. */
 function onlyIdea(f: Factory, ref: PlayRef): string | null {
   const dir = playDir(f, ref);
   const path = join(dir, "idea.md");
-  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile() || readdirSync(dir).length !== 1) return null;
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return null;
+  // The next write is state.json's: stopped in it, gw leaves that file under its temp name.
+  if (readdirSync(dir, { withFileTypes: true }).some((x) => x.name !== "idea.md" && !(x.isFile() && ["idea.md", "state.json"].some((of) => isTempOf(x.name, of))))) return null;
   return readText(path);
 }
 

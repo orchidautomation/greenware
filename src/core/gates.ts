@@ -458,7 +458,7 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     if (problem) return snapshotMismatch(f, ref, problem);
   }
   const setup = workflowA ? setupProblem(f, ref) : null;
-  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
+  if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where, setup) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
   const a = Approval.safeParse(raw);
   if (!a.success || a.data.gate !== gate) return `${file} isn't a Gate ${gate} approval this version of gw reads; review and approve Gate ${gate} again`;
   if (a.data.decision !== "approved") return `Gate ${gate} was ${a.data.decision === "rejected" ? "rejected" : "not approved"}; review and approve it`;
@@ -2253,6 +2253,16 @@ const reportRulings = (rulings: AnswerRuling[], say: ((line: string) => void) | 
 function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`Gate ${gate}: nothing was approved, because ${refString(play)} is damaged (${damage.problem}). next: gw doctor`);
+  // Publish goes by Gate A's record too, so an approval without one would only stop the play there.
+  if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && !loadApproval(f, play, "A")) {
+    throw new FactoryError(`Gate B: nothing was approved, because the record of its Gate A approval (approvals/A.json) is ${existsSync(approvalPath(f, play, "A")) ? "damaged" : "missing"}. Restore the file from git and approve again, or have the play planned and approved at Gate A again: ${backToGateA(play)}`);
+  }
+}
+
+/** From Gate B back to a Gate A approval. gw reopen takes only a play that has stopped, and a function's Gate B rejection goes to Build, not Plan. */
+export function backToGateA(play: PlayState): string {
+  const ref = refString(play);
+  return play.deliverable === "workflow" ? `gw reject ${ref} --gate B --to plan --comment "<what changed>"` : `gw stop ${ref} --comment "Gate A no longer holds" && gw reopen ${ref} --gate A --comment "<what changed>"`;
 }
 
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
