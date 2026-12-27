@@ -7,7 +7,7 @@ import { confirmedLines, confirmedOpening } from "../core/confirmed.ts";
 import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
-import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
+import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { cutLine, loadCounts, utc } from "../core/cuts.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
@@ -675,7 +675,8 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
-  const play = loadPlay(f, ref);
+  const saved = loadPlay(f, ref);
+  const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);

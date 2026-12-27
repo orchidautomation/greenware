@@ -2,8 +2,8 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { canBeMadeBy, CLOCKS_APART_MS } from "../src/clay/made-by.ts";
-import { addResource, loadResources, type ResourceKind } from "../src/clay/resources.ts";
+import { canBeMadeBy, CLOCKS_APART_MS, foundLine, whyNot } from "../src/clay/made-by.ts";
+import { addResource, dropPendingResource, loadResources, type ResourceKind } from "../src/clay/resources.ts";
 import { retirePlay } from "../src/core/actions.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { appendJsonl } from "../src/core/fsutil.ts";
@@ -27,17 +27,27 @@ const at = (ms: number) => new Date(Date.parse(SENT) + ms).toISOString();
 
 describe("canBeMadeBy", () => {
   const read = (live: unknown[] = [], get?: Record<string, unknown>) => (args: string[]) => (args[1] === "get" ? get : { scope: "live", data: live });
-  const why = (kind: ResourceKind, row: Record<string, unknown>, since: string | undefined = SENT, r = read()) => {
-    const x = canBeMadeBy({ kind, row: { id: "x_1", name: "one", ...row }, since, read: r });
+  const why = (kind: ResourceKind, row: Record<string, unknown>, since: string | undefined = SENT, r = read(), until: string | undefined = at(5000)) => {
+    const x = canBeMadeBy({ kind, row: { id: "x_1", name: "one", ...row }, since, until, read: r });
     return "unread" in x ? "unread" : (x.found.why ?? "ours");
   };
 
-  test("the age counts for every kind, two minutes either way", () => {
+  test("only what was made while the create could have been running is ours, two minutes either way, whatever its kind", () => {
     for (const kind of ["workflow", "audience", "field", "signal", "schedule", "alert", "routine", "function"] as const) {
       const row = kind === "workflow" ? { publishedSnapshotId: null } : {};
       expect([kind, why(kind, { ...row, createdAt: at(1000) }), why(kind, { ...row, createdAt: at(-CLOCKS_APART_MS) }), why(kind, { ...row, createdAt: at(-CLOCKS_APART_MS - 1) })]).toEqual([kind, "ours", "ours", "older"]);
-      if (kind !== "workflow") expect([kind, why(kind, {}), why(kind, { createdAt: at(0) }, "not a time")]).toEqual([kind, "undated", "undated"]);
+      expect([kind, why(kind, { ...row, createdAt: at(5000 + CLOCKS_APART_MS) }), why(kind, { ...row, createdAt: at(5000 + CLOCKS_APART_MS + 1) }), why(kind, { ...row, createdAt: at(3 * 24 * 3600_000) })]).toEqual([kind, "ours", "later", "later"]);
+      if (kind !== "workflow") expect([kind, why(kind, {}), why(kind, { createdAt: at(0) }, "not a time"), why(kind, { createdAt: at(0) }, SENT, read(), "not a time")]).toEqual([kind, "undated", "send time unknown", "send time unknown"]);
     }
+  });
+
+  test("a person reads which of the two times is unknown", () => {
+    const line = (row: Record<string, unknown>, since: string | undefined) => {
+      const x = canBeMadeBy({ kind: "signal", row: { id: "x_1", name: "one", ...row }, since, until: at(5000), read: read() });
+      return "found" in x ? `${foundLine(x.found)}, and ${whyNot(x.found)}` : "";
+    };
+    expect(line({ createdAt: "2025-01-01T00:00:00.000Z" }, undefined)).toBe('"one" (x_1), created 2025-01-01 00:00 UTC, and Greenware has no record of when this call was sent');
+    expect(line({ runStatus: "Active" }, SENT)).toBe('"one" (x_1), created at a time Clay doesn\'t say, active, and Clay doesn\'t say when it was created');
   });
 
   test("a workflow that runs, or that Clay doesn't say doesn't, is never ours", () => {
@@ -62,19 +72,21 @@ const KINDS = [
 ] as const;
 
 describe("retiring a play after an unclear create", () => {
-  function unclear([kind, args, list, , more]: (typeof KINDS)[number], row: string) {
+  /** `row`: what else Clay shows of the "Tier" it lists. `others`: more rows of that list. */
+  function unclear([kind, args, list, , more]: (typeof KINDS)[number], row: string, others = "") {
     t = tempFactory();
     const { f } = t;
     f.config.clay = "live";
     const client = loadClient(f, "acme");
     const play = createPlay(f, "acme", "watch accounts", { id: "watch" });
     setStatus(f, loadPlay(f, play), "stopped", "done with it");
-    process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"${list}") case "$3" in update) echo '{"ok":true}';; *) echo '{"data":[{"id":"x_1","name":"Tier"${row}}]}';; esac;;
+    process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"${list}") case "$3" in update) echo '{"ok":true}';; *) echo '{"data":[{"id":"x_1","name":"Tier"${row}}${others}]}';; esac;;
 "signals pause"|"schedules update") echo '{"id":"x_1"}';;`);
     appendJsonl(ledgerPath(f, "acme"), { ts: at(5000), play: refString(play), stage: "build", mode: "live", args, class: "build", exitCode: 81, callId: "c1", unanswered: true });
     addResource(f, client, { kind, id: `pending:${kind}:Tier`, name: "Tier", pending: true, call: "c1", since: SENT, play: refString(play), stage: "build", createdAt: at(5000), workspaceId: "ws_demo", mode: "live", ...more });
     const changes = () => (existsSync(join(f.root, "clay-calls.txt")) ? readFileSync(join(f.root, "clay-calls.txt"), "utf8").split("\n") : []).filter((c) => /pause|update|archive|delete/.test(c));
-    return { f, client, retire: () => retirePlay(f, play, true).join(" "), changes };
+    const ledger = () => readFileSync(ledgerPath(f, "acme"), "utf8");
+    return { f, client, play, ledger, retire: (confirm = true) => retirePlay(f, play, confirm).join(" "), changes };
   }
 
   for (const k of KINDS) {
@@ -96,12 +108,62 @@ describe("retiring a play after an unclear create", () => {
       else expect(changes()).toEqual([]);
     });
 
+    test(`a ${kind} of the person's own, named by a wrong id, is refused with nothing recorded and never touched`, () => {
+      const theirs = ',{"id":"x_2","name":"Client renewal alerts","runStatus":"Active","status":"active","enabled":true}';
+      const { f, client, ledger, retire, changes } = unclear(k, "", theirs);
+      const before = ledger();
+      const use = (id: string) => () => recordAnswer(f, "acme", "c1", "happened", { by: "pat", use: id });
+      expect(use("x_2")).toThrow(`Clay shows the ${kind} "Client renewal alerts" (x_2), created at a time Clay doesn't say, active, and the create asked for one named "Tier". Greenware doesn't use it. Nothing was recorded. If the create made nothing: gw client resolve-call acme c1 did-not-happen`);
+      // Something of another kind, or nothing at all.
+      expect(use("y_9")).toThrow(`Clay lists no ${kind} with the id "y_9", and the create was for a ${kind} named "Tier". Nothing was recorded.`);
+      expect(ledger()).toBe(before);
+      // An answer an earlier gw took without looking: the name still has to be the one asked for.
+      appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: "c1", ts: at(9000), outcome: "happened", by: "pat", use: "x_2" });
+      expect(retire()).toContain('x_2 is called "Client renewal alerts" there, not "Tier". Nothing was done to it');
+      expect([changes(), loadResources(f, client).map((r) => r.pending)]).toEqual([[], [true]]);
+      const right = recordAnswer(f, "acme", "c1", "happened", { by: "pat", use: "x_1" });
+      expect(right.tells).toContain(`Greenware will use the ${kind} "Tier" (x_1), created at a time Clay doesn't say. If that isn't what the create made, say so before anything else runs for this play: gw client resolve-call acme c1 did-not-happen`);
+      // It can still be taken back.
+      recordAnswer(f, "acme", "c1", "did-not-happen", { by: "pat" });
+      retire();
+      expect([changes(), loadResources(f, client)]).toEqual([[], []]);
+    });
+
+    test(`a ${kind} Clay can't show is not recorded, and one made after the create had ended is asked about`, () => {
+      const { f, ledger, retire, changes } = unclear(k, `,"createdAt":"${at(3 * 24 * 3600_000)}"`);
+      const before = ledger();
+      const fake = process.env.GW_CLAY_BIN;
+      process.env.GW_CLAY_BIN = join(f.root, "no-such-clay");
+      expect(() => recordAnswer(f, "acme", "c1", "happened", { by: "pat", use: "x_1" })).toThrow(/Greenware couldn't look "x_1" up in Clay\. .*Try again when Clay answers\. Nothing was recorded\./);
+      expect(ledger()).toBe(before);
+      process.env.GW_CLAY_BIN = fake;
+      const said = retire();
+      expect(said).toContain("and it was created after this call had ended. Nothing was done to it. If that is what the create made: gw client resolve-call acme c1 happened --use x_1. If it isn't");
+      expect(changes()).toEqual([]);
+    });
+
     test(`one ${kind} that isn't the play's stays as it is`, () => {
       const { f, client, retire, changes } = unclear(k, "");
       retire();
       recordAnswer(f, "acme", "c1", "did-not-happen", { by: "pat" });
       retire();
       expect([changes(), loadResources(f, client)]).toEqual([[], []]);
+    });
+  }
+
+  for (const [kind, , list, cleanup, more] of KINDS) {
+    test(`a ${kind} is shown under the name Clay has now, before and as it is retired`, () => {
+      const { f, client, play, retire, changes } = unclear(KINDS[1], "", "");
+      dropPendingResource(f, client, loadResources(f, client)[0]!);
+      addResource(f, client, { kind, id: "x_1", name: "Tier", play: refString(play), stage: "build", createdAt: at(0), workspaceId: "ws_demo", mode: "live", ...more });
+      const answers = (rows: string) => void (process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"${list}") case "$3" in update) echo '{"ok":true}';; *) ${rows};; esac;;\n"signals pause"|"schedules update") echo '{"id":"x_1"}';;`));
+      answers("exit 5");
+      expect(retire(false)).toContain("x_1 (its name in Clay couldn't be read; Greenware recorded it as Tier)");
+      if (cleanup) expect(() => retire()).toThrow(`Greenware couldn't read what Clay calls ${kind} x_1 now`);
+      expect(changes()).toEqual([]);
+      answers(`echo '{"data":[{"id":"x_1","name":"Client renewal alerts"}]}'`);
+      for (const confirm of [false, true]) expect(retire(confirm)).toContain("x_1 (Client renewal alerts; Greenware recorded it as Tier)");
+      expect(changes()).toEqual(cleanup ? [expect.stringContaining(cleanup)] : []);
     });
   }
 

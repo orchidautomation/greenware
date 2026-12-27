@@ -6,7 +6,9 @@ import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
+import { loadResources } from "../src/clay/resources.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
+import { messageNow } from "../src/core/confirmed.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
@@ -375,6 +377,7 @@ describe("a person's own workflow of the same name", () => {
     ["older", old, "was there before this call"],
     ["older and live", (w: Twin) => (old(w), live(w)), "published was there before this call"],
     ["new and live", live, "Greenware never takes over a published workflow"],
+    ["made by hand days later", (w: Twin) => void (w.createdAt = new Date(Date.now() + 3 * DAY).toISOString()), "it was created after this call had ended"],
     ["of an unknown time", (w: Twin) => void (w.createdUnknown = true), "Clay doesn't say when it was created"],
     ["not known to be unpublished", (w: Twin) => void (w.publicationUnknown = "everywhere"), "Clay doesn't say whether it is published"],
   ] as const) {
@@ -391,7 +394,7 @@ describe("a person's own workflow of the same name", () => {
       expect(held.statusMessage).toContain(says);
       expect(held.statusMessage).toContain(`"Closed-won lookalikes" (${own})`);
       expect(owned()).not.toContain(own);
-      if (what !== "of an unknown time") {
+      if (what !== "of an unknown time" && what !== "made by hand days later") {
         expect(held.statusMessage).not.toContain("--use");
         expect(() => say(id, "happened", undefined, own)).toThrow(`Greenware can't use ${own}`);
       }
@@ -417,7 +420,27 @@ describe("a person's own workflow of the same name", () => {
     expect(owned()).not.toContain(own);
   });
 
-  test("an id in the note under another name is used only once the person confirms that id, and a live one never", async () => {
+  const rename = (id: string) => editTwin(t.f, (s) => void ((s.workflows[id] as Twin & { name: string }).name = "Closed-won lookalikes"));
+
+  test("one made by hand days later doesn't hide the one the call made", async () => {
+    await midBuild();
+    const own = theirs((w) => void (w.createdAt = new Date(Date.now() + 3 * DAY).toISOString()));
+    const id = cutOff(CREATE, true);
+    const { uses } = say(id, "happened");
+    expect(uses).toBeDefined();
+    expect(uses!.id).not.toBe(own);
+  });
+
+  test("a wrong name given only inside the call's input is refused too, by the hash the ledger keeps", async () => {
+    await midBuild();
+    const other = theirs(() => {}, "Client renewals");
+    const id = cutOff(["workflows", "create", "--input", '{"name":"made once"}'], false);
+    say(id, "happened");
+    expect(() => say(id, "happened", undefined, other)).toThrow("it has another name than the one Build asked for");
+    expect(readFileSync(ledgerPath(t.f, "acme"), "utf8")).not.toContain("made once");
+  });
+
+  test("an id under another name is never used: not from the note, and not when the person confirms it", async () => {
     await midBuild();
     const [liveOne, draft] = [theirs((w) => (old(w), live(w)), "Our live one"), theirs(() => {}, "Renamed")];
     const id = cutOff(CREATE, false);
@@ -426,8 +449,12 @@ describe("a person's own workflow of the same name", () => {
     expect((await goOn(runner)).statusMessage).toContain(`"Our live one" (${liveOne})`);
     expect(() => say(id, "happened", undefined, liveOne)).toThrow(`Greenware can't use ${liveOne}`);
     expect([runner.runs, owned().includes(liveOne)]).toEqual([0, false]);
-    // They rename the draft it made. Naming it in a second step is the confirmation.
-    expect(say(id, "happened", undefined, draft).uses).toMatchObject({ id: draft, name: "Renamed" });
+    // They renamed the draft it made. Refused with nothing recorded, and with the way to use it all the same.
+    const before = readFileSync(ledgerPath(t.f, "acme"), "utf8");
+    expect(() => say(id, "happened", undefined, draft)).toThrow(/"Renamed" \(wf_\w+\).*another name.*give it the name Build asked for again in Clay, then run this again/);
+    expect(readFileSync(ledgerPath(t.f, "acme"), "utf8")).toBe(before);
+    rename(draft);
+    expect(say(id, "happened", undefined, draft).uses).toMatchObject({ id: draft, name: "Closed-won lookalikes" });
     expect((await goOn(runner)).stage).toBe("verify");
     expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, id: draft });
   });
@@ -447,6 +474,7 @@ describe("a person's own workflow of the same name", () => {
     const [first, right] = [theirs(() => {}), theirs(() => {}, "The right one")];
     const id = cutOff(CREATE, false);
     expect(say(id, "happened").uses).toMatchObject({ id: first });
+    rename(right);
     expect(say(id, "happened", undefined, right).uses).toMatchObject({ id: right });
     expect(settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" }).said).toMatchObject({ [id]: { ids: [right] } });
     expect([owned().includes(first), owned().includes(right)]).toEqual([false, true]);
@@ -532,8 +560,14 @@ describe("what the answer's look in Clay says", () => {
     expect(() => say(id, "did-not-happen")).toThrow("already pinned to client beta");
     const held = settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
     expect(held.status).toBe("blocked");
-    expect(held.statusMessage).toContain("already pinned to client beta");
+    expect(held.statusMessage).toContain("already pinned to another client (gw doctor names it)");
     expect(held.statusMessage).not.toMatch(/didn't answer|When Clay answers/);
+    // The play's files go to git. The screen still names the client.
+    for (const file of ["state.json", "events.jsonl"]) expect(readFileSync(join(playDir(t.f, P), file), "utf8")).not.toContain("beta");
+    expect(messageNow(t.f, held)).toContain("already pinned to client beta");
+    // What Build is told can end up in them too.
+    const { stderr } = clay(CREATE);
+    expect(stderr).toContain("workspace_shared");
   });
 
   test("an audience no call of the play has named since can still be taken back", async () => {
@@ -544,6 +578,33 @@ describe("what the answer's look in Clay says", () => {
     // An edit that names another thing doesn't count.
     expect(clay(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"other"}']).exitCode).toBe(0);
     expect(say(id, "did-not-happen").second).toMatchObject({ by: "pat" });
+  });
+
+  for (const kept of ["this version", "an older gw"] as const) {
+    test(`the printed way to take it back works in the ledger of ${kept}, whose calls before the answer can't be read`, async () => {
+      const d = await midBuild();
+      const id = cutOff(KINDS["an audience"]!.args(d), true, kept);
+      const hidden = (words: string) => {
+        expect(clay(["workflows", "nodes", "update", d.wf, d.step, "--input", JSON.stringify({ description: words })]).exitCode).toBe(0);
+        rewrite(({ sent, ...e }) => (e.callId === id ? { sent, ...e } : e));
+      };
+      hidden("while nobody had answered");
+      const { tells } = say(id, "happened");
+      expect(tells).toContain(`gw client resolve-call acme ${id} did-not-happen`);
+      expect(say(id, "did-not-happen").second).toMatchObject({ by: "pat" });
+      expect(loadResources(t.f, loadClient(t.f, "acme")).some((r) => r.fromCall === id)).toBe(false);
+    });
+  }
+
+  test("one that can't be read counts from the first answer on, whatever was answered since", async () => {
+    const d = await midBuild();
+    const id = cutOff(KINDS["an audience"]!.args(d), true);
+    const made = say(id, "happened").uses!.id;
+    settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+    expect(clay(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"may name it"}']).exitCode).toBe(0);
+    rewrite(({ sent, ...e }) => (e.callId === id ? { sent, ...e } : e));
+    expect(() => say(id, "did-not-happen")).toThrow("has worked on it since, so that answer is final");
+    expect(loadResources(t.f, loadClient(t.f, "acme")).some((r) => r.id === made)).toBe(true);
   });
 
   test("an audience used only inside an input the ledger leaves out counts as worked on, so its answer stays", async () => {

@@ -154,6 +154,8 @@ export interface LedgerResolution {
   use?: string;
   /** The one gw said it will use when the answer was given. It uses no other without asking. */
   showed?: string;
+  /** When the call was first answered, on an answer that took the place of that one. Read from the earlier line, never written here. */
+  firstAt?: string;
 }
 
 export interface ResolvedCall extends LedgerStart {
@@ -256,7 +258,7 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
       const first = resolutions.get(r.data.callId);
       if (!first) resolutions.set(r.data.callId, r.data);
       // Written only right after a read of Clay that didn't bear the first answer out, so the last one counts.
-      else if (r.data.clayShows) again.set(r.data.callId, r.data);
+      else if (r.data.clayShows) again.set(r.data.callId, { ...r.data, firstAt: first.ts });
       else if (corrects(first, r.data.outcome) && !corrections.has(r.data.callId)) corrections.set(r.data.callId, r.data);
       continue;
     }

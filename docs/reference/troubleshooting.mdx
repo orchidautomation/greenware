@@ -2021,10 +2021,11 @@ Before the stage starts again, Greenware reads Clay for what the call made. The 
 
 - **Nothing**, or only one that **was there before this call**: the call never reached Clay, or what it made is gone. Record `did-not-happen`.
 - **A published workflow**, or one of which **Clay doesn't say whether it is published**: Greenware never takes it over, because Build would edit it and Publish would replace what runs. Record `did-not-happen`. If the message names a draft that you published yourself, that one stays as it is too.
-- **Several**, one with **another name**, or one of which **Clay doesn't say when it was created**: confirm the right one with `happened --use <id>`. If none is, record `did-not-happen`.
+- **Several**, one of which **Clay doesn't say when it was created**, or one **created after this call had ended**: confirm the right one with `happened --use <id>`. If none is, record `did-not-happen`.
+- One with **another name**: Greenware doesn't use it. If it is what the call made and somebody renamed it, give it the first name again in Clay, then run the `--use` command. If not, record `did-not-happen`.
 - **One that nobody has confirmed**: Clay couldn't be read when you answered. Confirm it with the command, or record `did-not-happen`.
 
-Greenware reads Clay once more before it takes your next answer. The earlier ones stay in the ledger, and the last one counts. After "has worked on it since", the answer is final.
+Greenware reads Clay once more before it takes your next answer. The earlier ones stay in the ledger, and the last one counts. After "has worked on it since", the answer is final. A call of the play that Greenware can't read (an older one kept no trace of what it named) counts only when it came after your first answer.
 
 "was there before this call" goes by the creation time Clay gives, two minutes either way. If this computer's clock is further ahead than that, a workflow the call did make looks older. Record `did-not-happen`: Build makes a new one, and you can delete the unused draft in Clay.
 
@@ -2032,7 +2033,7 @@ When the workflow a step, a trigger or test rows were for is no longer in Clay, 
 
 "Greenware couldn't look it up" means that Clay didn't answer. Nothing was started; run `gw retry <client>/<play>` when it does.
 
-"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
+"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. The play's own files say "another client", because they go to git; your screen and `gw doctor` name it. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
 
 For an edit, nothing in Clay says whether it was this call, so the answer is final. If the change isn't there, make it in Clay yourself, then `gw retry <client>/<play>`.
 
@@ -2042,7 +2043,13 @@ For an edit, nothing in Clay says whether it was this call, so the answer is fin
 Unconfirmed signal create named "Funding rounds": it holds "Funding rounds" (sig_abc123), created at a time Clay doesn't say, and Clay doesn't say when it was created. Nothing was done to it. If that is what the create made: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --use sig_abc123. If it isn't: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then run this again.
 ```
 
-A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay says that it was created after the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
+A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay made it while the call could have been running, two minutes either way. The message says what doesn't fit: Clay doesn't say when it was created, it was created after the call had ended, or Greenware has no record of when the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
+
+`--use` looks the id up in Clay first. "the create asked for one named …" or "Clay lists no … with the id" means that you named something else, so nothing was recorded.
+
+### "Greenware couldn't read what Clay calls … now"
+
+`gw retire` shows each thing under the name it has in Clay now, and next to it the one Greenware recorded when they differ. Clay didn't answer for this one, so nothing was changed. Run `gw retire <client>/<play>` again when Clay answers, and check the names before you add `--confirm`.
 
 An entry with no call to record says to give that one another name in Clay, if it isn't the play's.
 

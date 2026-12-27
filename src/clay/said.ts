@@ -15,7 +15,7 @@ import { isPublishCall, type LedgerCall, ledgerPath, type LedgerResolution, type
 import { type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { classify } from "./classes.ts";
-import { canBeMadeBy, type Found } from "./made-by.ts";
+import { canBeMadeBy, confirmable, type Found, likeliest } from "./made-by.ts";
 import type { FactoryResource, ResourceKind } from "./resources.ts";
 
 /** One word of a call after its command: a flag with its value, or an argument. */
@@ -62,11 +62,11 @@ interface Sending { path: string[]; parts: CallPart[]; stdin?: string; isFile: (
 const flagOf = (parts: CallPart[], flag: string): string | undefined => parts.flatMap((x) => ("flag" in x && x.flag === flag ? [x.value ?? ""] : [])).at(-1);
 const wordsOf = (parts: CallPart[]): string[] => parts.flatMap((x) => ("word" in x ? [x.word] : []));
 
-/** What to look for in Clay to see whether a call was carried out: a step's name, a trigger's type, or each test row's data. */
+/** What to look for in Clay to see whether a call was carried out: the name of a step, a workflow or an audience, a trigger's type, or each test row's data. */
 function leftBehind(c: Sending): string[] {
   const command = c.path.join(" ");
   const value = (flag: string) => (flagOf(c.parts, flag) === "-" ? c.stdin : flagOf(c.parts, flag));
-  if (command === "workflows nodes create" || command === "workflows nodes insert") {
+  if (command === "workflows nodes create" || command === "workflows nodes insert" || Object.hasOwn(REGISTERED, command)) {
     const input = parsed(value("--input") ?? "");
     const name = flagOf(c.parts, "--name") ?? (isObject(input) ? input.name : undefined);
     return typeof name === "string" && name ? [name] : [];
@@ -225,6 +225,9 @@ const wordsIn = (note: string | undefined): string[] => note?.match(/[A-Za-z][A-
 /** The ids a note names of the kind these rows have. */
 const notedIds = (note: string | undefined, prefixes: string[]): string[] => [...new Set(wordsIn(note).filter((w) => prefixes.includes(w.split("_")[0]!)))];
 
+/** When it ended, or the latest it can still have been running. */
+const endedBy = (c: SaidCall): string | undefined => ("phase" in c && c.phase === "started" ? c.deadline : c.ts);
+
 const listOf = (c: SaidCall): string[] => (kindOf(c) === "workflow" ? ["workflows", "list"] : ["audiences", "list", "--entity-type", c.args[c.args.indexOf("--entity-type") + 1] ?? ""]);
 const notAll = (list: string[]): string => `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list`;
 
@@ -245,6 +248,10 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
     const rows = clay.rows(list);
     if (!rows) return unread(clay, notAll(list));
     const name = nameIn(c);
+    // The ledger leaves out a name given inside an input, and keeps a hash of it. Null: neither is there.
+    const hashed = c.sent?.key === keyName(f.root) ? c.sent!.left?.[0] : undefined;
+    const named = (r: Record<string, unknown>): boolean | null =>
+      name !== undefined ? r.name === name : hashed ? keyedHash(f.root, `${c.callId}\n${String(r.name)}`) === hashed : null;
     const own = clay.owned.filter((r) => r.kind === kind && !r.pending && r.play === c.play && !r.fromCall && r.name === name && Date.parse(r.createdAt) >= Date.parse(c.ts));
     // One that this very call made and gw registered, just before it was cut off.
     if (own.length === 1 && rows.some((r) => r.id === own[0]!.id)) return { state: "seen", ids: [own[0]!.id], own: true };
@@ -255,18 +262,18 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
     for (const r of rows) {
       const isNoted = noted.includes(r.id as string);
       // An id goes into the commands gw prints, so anything but a plain one is left out.
-      if (typeof r.id !== "string" || !/^[\w-]+$/.test(r.id) || !(isNoted || (!use && name !== undefined && r.name === name && !others.has(r.id)))) continue;
-      const j = canBeMadeBy({ kind, row: r, since: sentAt(c), read: clay.json });
+      if (typeof r.id !== "string" || !/^[\w-]+$/.test(r.id) || !(isNoted || (!use && named(r) && !others.has(r.id)))) continue;
+      const j = canBeMadeBy({ kind, row: r, since: sentAt(c), until: endedBy(c), read: clay.json });
       if ("unread" in j) return unread(clay, j.unread);
       if (others.has(r.id)) j.found.why = "another play's";
-      // The person confirmed this very id: its name and an unknown time no longer count, its age and being published do.
-      else if (use) j.found.why = j.found.why === "undated" ? undefined : j.found.why;
-      else if (isNoted && r.name !== name) j.found.why ??= "another name";
+      else if (isNoted && (use ? named(r) === false : !named(r)) && (!j.found.why || confirmable(j.found.why))) j.found.why = "another name";
+      // The person confirmed this very id, so only what they alone can tell stops counting.
+      else if (use && confirmable(j.found.why)) j.found.why = undefined;
       found.push(j.found);
     }
     const could = found.filter((x) => x.why !== "older");
     if (!could.length) return { state: "none", ...(found.length ? { older: found } : {}) };
-    const picked = noted.length ? found.filter((x) => noted.includes(x.id)) : could;
+    const picked = noted.length ? found.filter((x) => noted.includes(x.id)) : likeliest(could);
     if (picked.length === 1 && !picked[0]!.why) return { state: "seen", ids: [picked[0]!.id], found: picked[0]! };
     return { state: "several", ids: could.map((x) => x.id), found: could };
   }
@@ -324,7 +331,7 @@ export const madeBy = (c: SaidCall, id: string, owned: FactoryResource[]): Facto
   const type = c.args.indexOf("--entity-type");
   return { kind: kindOf(c)!, id, name: nameIn(c) ?? id, ...(type >= 0 ? { entityType: c.args[type + 1] } : {}), createdAt: c.ts, stage: c.stage, play: c.play, mode: c.mode as "live" | "twin", fromCall: c.callId };
 };
-export const isRegistered = (c: SaidCall): boolean => kindOf(c) !== undefined;
+export const isRegistered = (c: { args: string[] }): boolean => kindOf(c) !== undefined;
 
 export type Before =
   /** Sent, and carried out as a person recorded. `changed`: this call asks for something else of the same name. */

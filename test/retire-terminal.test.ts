@@ -73,12 +73,14 @@ test("a retire that stops partway has already retired the play, and resumes with
   const { f, client, play } = stopped();
   f.config.clay = "live";
   for (const id of ["audseg_1", "audseg_2"]) addResource(f, client, { kind: "audience", id, name: `[GREENWARE] ${id}`, play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") if [ "$3" = audseg_2 ]; then echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1; fi; echo '{"ok":true}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences archive") if [ "$3" = audseg_2 ]; then echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1; fi; echo '{"ok":true}';;`);
   expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped at audiences archive audseg_2");
   expect(loadPlay(f, play).status).toBe("retired");
   expect(() => resetForRetry(f, play)).toThrow("is retired");
   expect(loadResources(f, client).filter((r) => r.retiredAt).map((r) => r.id)).toEqual(["audseg_1"]);
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") echo '{"ok":true}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences archive") echo '{"ok":true}';;`);
   const resumed = retirePlay(f, play, true).join(" ");
   expect(resumed).toContain("Already retired: 1 resource(s)");
   expect(resumed).toContain("1 action(s)");
@@ -90,7 +92,8 @@ test("a resource Clay no longer has counts as already retired, so retire finishe
   f.config.clay = "live";
   addResource(f, client, { kind: "field", id: "audf_mine", name: "[GREENWARE] Mine", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
   addResource(f, client, { kind: "audience", id: "audseg_gone", name: "[GREENWARE] Gone", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences fields") case "$3" in segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences fields") case "$3" in list|segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
 "audiences archive") echo '{"error":{"code":"not_found","message":"audience audseg_gone not found"}}' >&2; exit 6;;`);
   expect(runPersonAction(f, play, ["audiences", "fields", "delete", "audf_mine", "--entity-type", "companies"], true).exitCode).toBe(0);
   const out = retirePlay(f, play, true).join(" ");
