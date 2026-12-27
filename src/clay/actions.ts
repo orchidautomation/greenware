@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
 import { loadApproval } from "../core/gates.ts";
-import { livePlay } from "../core/live-plays.ts";
+import { livePlay, signedWorkflows, targetOf } from "../core/live-plays.ts";
 import { listPlays, playDir, playDirs, type PlayRef, readEvents, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
 import { resourcesNow, saidAgainst } from "./answers.ts";
+import { workflowLiveness } from "./liveness.ts";
 import { type FactoryResource, loadResources, workflowScope } from "./resources.ts";
 
 type TargetKind = "audience" | "field" | "signal" | "schedule" | "workflow";
@@ -71,28 +72,49 @@ export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[]
   });
   const unknown = owned.some(({ resource: r, keep }) => !keep && !r.retiredAt && (r.kind === "audience" || r.kind === "field")) ? withoutSetup(f, ref) : null;
   if (unknown) {
-    const { name, live } = unknown;
-    throw new FactoryError(
-      `${name} ${live ? "is live" : "is past Gate A"} and has no setup.json, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${name}/setup.json from git, then run this again. Without a copy, ${
-        live ? `look in Clay which audiences and fields ${name} uses before you archive or hide any there yourself`
-          : `a person has Gate A write it again (the steps are under "setup.json isn't valid JSON" at https://docs.greenware.sh/reference/troubleshooting) or, if ${name} isn't going on, stops it: gw stop ${name} --comment "<why>"`
-      }.`,
-    );
+    const { name, runs, way } = unknown;
+    throw new FactoryError(`${name} ${runs}, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${name}/setup.json from git, then run this again. Without a copy, ${way}`);
   }
   return owned;
 }
 
 /**
- * Another workflow play of the client that uses things in Clay, and whose record of what is gone: one that is live, or one
- * in flight whose Gate A was approved. One a person stopped uses nothing until it goes on; a live one runs whatever its status.
+ * Another workflow play of the client that uses things in Clay, and whose record of what is gone: one that still runs there,
+ * whatever its status, or one in flight whose Gate A was approved. One a person stopped uses nothing until it goes on.
+ * Whether one that was published still runs is asked of Clay: published.json stays when somebody unpublishes it.
  */
-function withoutSetup(f: Factory, ref: PlayRef): { name: string; live: boolean } | null {
+function withoutSetup(f: Factory, ref: PlayRef): { name: string; runs: string; way: string } | null {
   for (const play of listPlays(f, ref.client)) {
     if (play.id === ref.id || play.deliverable !== "workflow" || play.status === "retired" || existsSync(join(playDir(f, play), "setup.json"))) continue;
-    const live = livePlay(f, play) !== null;
-    if (live || (play.status !== "stopped" && gateAWasApproved(f, play))) return { name: refString(play), live };
+    const name = refString(play);
+    const published = livePlay(f, play);
+    const running = published && stillRuns(f, ref, play, targetOf(published)?.workflowId);
+    if (running) {
+      return { name, runs: `${running.unread ? "was published" : "is live"} and has no setup.json${running.unread ? `, and gw couldn't read in Clay whether it still runs (${running.unread})` : ""}`,
+        way: `look in Clay which audiences and fields ${name} uses before you archive or hide any there yourself. ${running.unread ? `Once Clay shows that ${name} is unpublished and has no live triggers, run this again.` : `If ${name} shouldn't run any more: ${running.blocker} Then run this again.`}` };
+    }
+    if (play.status !== "stopped" && play.status !== "done" && gateAWasApproved(f, play)) {
+      return { name, runs: "is past Gate A and has no setup.json",
+        way: `a person has Gate A write it again (the steps are under "setup.json isn't valid JSON" at https://docs.greenware.sh/reference/troubleshooting) or, if ${name} isn't going on, stops it: gw stop ${name} --comment "<why>".` };
+    }
   }
   return null;
+}
+
+/** What keeps a published play's workflow running in Clay, or why that can't be read. Null only when Clay shows every one of its workflows unpublished, with no live trigger. */
+function stillRuns(f: Factory, ref: PlayRef, play: PlayRef, recorded: string | undefined): { blocker?: string; unread?: string } | null {
+  const client = loadClient(f, ref.client);
+  const ids = new Set([...(recorded ? [recorded] : []), ...signedWorkflows(f, play), ...workflowScope(f, client, play).ids]);
+  if (!ids.size) return { unread: "no record names its workflow" };
+  try {
+    for (const id of ids) {
+      const { blocker } = workflowLiveness(f, ref, client, id, "");
+      if (blocker) return { blocker };
+    }
+    return null;
+  } catch (e) {
+    return { unread: (e as Error).message.replace(/\s+/g, " ").trim().replace(/\.$/, "") };
+  }
 }
 
 /** By its history or, when that is gone, its signed record: a play Gate A only ever rejected has made nothing. */

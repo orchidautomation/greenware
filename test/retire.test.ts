@@ -3,14 +3,16 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ownedResources } from "../src/clay/actions.ts";
 import { clayx } from "../src/clay/clayx.ts";
+import { injectFault } from "../src/clay/twin-faults.ts";
 import { addResource, loadResources, type ResourceKind } from "../src/clay/resources.ts";
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acquireLease } from "../src/core/lease.ts";
-import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
 import { decideConfirmed, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { clonePlay, publishedPlay, unpublish } from "./twin-post-publish.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -125,7 +127,8 @@ test("a live play without its setup.json stops a neighbour's cleanup, which coul
   // Not live yet: nothing runs on what it reuses, and Gate A writes the file.
   expect(ownedResources(f, play).find(({ resource: r }) => r.id === "fld_reused")?.keep).toBeNull();
   writeJson(join(playDir(f, other), "published.json"), { workflowId: "wf_other", publishedAt: "2026-01-03T00:00:00.000Z" });
-  const says = /acme\/other is live and has no setup\.json, so gw can't tell which of acme\/watch's audiences and fields it uses: restore plays\/acme\/other\/setup\.json from git, then run this again\. Without a copy, look in Clay/;
+  // Clay has no such workflow to show, so nobody can tell that it stopped: not said to be live, and still refused.
+  const says = /acme\/other was published and has no setup\.json, and gw couldn't read in Clay whether it still runs \(Cannot verify publication status for owned workflow wf_other\..*\), so gw can't tell which of acme\/watch's audiences and fields it uses: restore plays\/acme\/other\/setup\.json from git, then run this again\. Without a copy, look in Clay .* Once Clay shows that acme\/other is unpublished and has no live triggers, run this again\./;
   for (const confirm of [false, true]) expect(() => retirePlay(f, play, confirm)).toThrow(says);
   expect(() => runPersonAction(f, play, ["audiences", "archive", privateAudience], true)).toThrow(says);
   expect(() => runPersonAction(f, play, ["audiences", "fields", "delete", privateField, "--entity-type", "companies"], true)).toThrow(says);
@@ -134,11 +137,41 @@ test("a live play without its setup.json stops a neighbour's cleanup, which coul
   writeFileSync(record, was);
   expect(ownedResources(f, play).find(({ resource: r }) => r.id === "fld_reused")?.keep).toContain("used by another play (acme/other)");
   rmSync(record);
-  setStatus(f, other, "stopped"); // stopped, but it still runs in Clay
+  setStatus(f, other, "stopped"); // stopped, but it may still run in Clay
   expect(() => ownedResources(f, play)).toThrow(says);
   setStatus(f, other, "retired");
   expect(() => ownedResources(f, play)).not.toThrow();
 });
+
+test("two finished plays that both lost their setup.json retire, one after the other, once Clay shows both unpublished (ORCHID-787)", async () => {
+  t = tempFactory();
+  const f = t.f;
+  const first = await publishedPlay(f);
+  const second = clonePlay(f, first.ref, "second");
+  const client = loadClient(f, "acme");
+  const made = { stage: "gate_a", play: "acme/second", createdAt: "2026-01-01" } as const;
+  addResource(f, client, { ...made, kind: "workflow", id: second.workflowId, name: "Second" });
+  const opts = { factory: f, client, stage: "gate_a" as const, play: second.ref, mode: "twin" as const };
+  const created = clayx(["audiences", "create", "--entity-type", "companies", "--name", "[GREENWARE] Second", "--filter", '{"type":"GroupOp","combinationMode":"And","items":[]}'], opts);
+  expect(created.exitCode).toBe(0);
+  const plays = [{ ref: first.ref, wf: first.workflowId }, { ref: second.ref, wf: second.workflowId }];
+  for (const { ref } of plays) rmSync(join(playDir(f, ref), "setup.json"));
+  const [a, b] = plays as [(typeof plays)[0], (typeof plays)[0]];
+  const refused = (x: PlayRef, by: PlayRef, wf: string) =>
+    expect(() => retirePlay(f, x, false)).toThrow(new RegExp(`${refString(by)} is live and has no setup\\.json, so gw can't tell which of ${refString(x)}'s .* If ${refString(by)} shouldn't run any more: Unpublish workflow ${wf} in Clay first`));
+  refused(a.ref, b.ref, b.wf);
+  refused(b.ref, a.ref, a.wf);
+  // Only what Clay shows counts: an answer it doesn't give is not "unpublished".
+  for (const { wf } of plays) unpublish(f, wf);
+  injectFault(f.root, { command: "workflows get", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 1 });
+  expect(() => ownedResources(f, a.ref)).toThrow(/acme\/second was published and has no setup\.json, and gw couldn't read in Clay whether it still runs \(.*try later/);
+  for (const { ref } of plays) {
+    expect(retirePlay(f, ref, false).join("\n")).toContain("Archive audience");
+    expect(retirePlay(f, ref, true).at(-1)).toContain("The play is retired");
+    expect(loadPlay(f, ref).status).toBe("retired");
+  }
+  expect(loadResources(f, client).filter((r) => (r.kind === "audience" || r.kind === "field") && r.play && !r.retiredAt).map((r) => r.name)).toEqual(expect.not.arrayContaining(["[GREENWARE] Second"]));
+}, 60_000);
 
 test("so does a play in flight past Gate A, until it is stopped, or Gate A has written the file again (ORCHID-787)", async () => {
   t = await factoryAtGateA();

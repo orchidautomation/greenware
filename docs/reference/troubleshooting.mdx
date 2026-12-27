@@ -2999,12 +2999,13 @@ The same message can name another play of the same client: approving would chang
 ### "is live and has no setup.json"
 
 ```txt
-gw: acme/news-lookalikes-01 is live and has no setup.json, so gw can't tell which of acme/watch-01's audiences and fields it uses: restore plays/acme/news-lookalikes-01/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields acme/news-lookalikes-01 uses before you archive or hide any there yourself.
+gw: acme/news-lookalikes-01 is live and has no setup.json, so gw can't tell which of acme/watch-01's audiences and fields it uses: restore plays/acme/news-lookalikes-01/setup.json from git, then run this again. Without a copy, look in Clay which audiences and fields acme/news-lookalikes-01 uses before you archive or hide any there yourself. If acme/news-lookalikes-01 shouldn't run any more: Unpublish workflow wf_abc123 in Clay first: the Clay CLI has no unpublish command. Never delete it as a substitute. Then run this again.
 ```
 
 `gw retire` and `gw action` archive a play's audiences and hide or delete its fields, but keep what another play uses. `setup.json` says what that is, and the named play's is gone. Nothing was changed. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then run the command again. Without a copy:
 
-- **`is live and has no setup.json`:** `gw` goes on refusing while that play is live, also when it is `stopped` in Greenware, because its workflow still runs. Look in Clay which audiences and fields the workflow uses, and archive or hide the others there yourself. Leave the play you wanted to retire `stopped`, and pause its signals with `gw action <client>/<play> --confirm -- signals pause <signal>`. Once the live play is itself unpublished and retired, `gw` stops refusing.
+- **`is live and has no setup.json`:** `gw` goes on refusing while that play is live, also when it is `stopped` in Greenware, because its workflow still runs. Look in Clay which audiences and fields the workflow uses, and archive or hide the others there yourself. Leave the play you wanted to retire `stopped`, and pause its signals with `gw action <client>/<play> --confirm -- signals pause <signal>`. If the live play shouldn't run any more, unpublish its workflow in Clay and take off its live triggers. `gw` asks Clay each time, so it stops refusing at once, and two finished plays that both lost the file can then be retired one after the other.
+- **`was published and has no setup.json, and gw couldn't read in Clay whether it still runs`:** the brackets say what Clay answered. `gw` treats the play as live until Clay shows that its workflow is unpublished and has no live triggers. Settle that (a login, a network error) and run the command again.
 - **`is past Gate A and has no setup.json`:** the play is still in flight. Have Gate A write the file again, with [these steps](#setupjson-isnt-valid-json). If that play isn't going on, stop it: `gw stop <client>/<play> --comment '<why>'`.
 
 `Cannot verify setup.json for …` is the same stop for a play whose file was edited: restore it, or undo the edit.

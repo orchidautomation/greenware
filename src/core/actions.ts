@@ -3,6 +3,7 @@ import { clayReads, clayx, type ClayCallResult, errorEnvelope, lookAtPending, na
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
 import { carryOut, contradicted, followed, lateLine } from "../clay/answers.ts";
 import { classify } from "../clay/classes.ts";
+import { workflowLiveness } from "../clay/liveness.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { type FactoryResource, loadResources, markResourceRetired, workflowScope } from "../clay/resources.ts";
 import { sha256 } from "./fsutil.ts";
@@ -13,7 +14,6 @@ import { checkedStart } from "./live-lists.ts";
 import { ownJudgment } from "./said-done.ts";
 import { readLedger } from "./ledger.ts";
 import { appendEvent, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
-import type { ClientConfig } from "./schemas.ts";
 
 export interface PersonActionOptions {
   /** Ids the person acknowledged the factory doesn't own (`gw action --acknowledge-unowned <id>`). */
@@ -22,26 +22,6 @@ export interface PersonActionOptions {
   agreed?: string;
   /** Prints what is said without a question. */
   say?: (line: string) => void;
-}
-
-/**
- * Whether Clay still serves a workflow: published, or with live trigger assignments. Reads Clay; throws
- * when either answer can't be verified. `consequence` ends the message: what was not done.
- */
-function workflowLiveness(f: Factory, ref: PlayRef, client: ClientConfig, id: string, consequence: string): { blocker?: string } {
-  const read = { factory: f, client, stage: "human" as const, play: ref, mode: f.config.clay };
-  const result = clayx(["workflows", "get", id], read);
-  const wf = result.json as { id?: string; publishedSnapshotId?: string | null } | undefined;
-  if (result.exitCode !== 0 || wf?.id !== id || wf.publishedSnapshotId === undefined) {
-    throw new FactoryError(`Cannot verify publication status for owned workflow ${id}. ${consequence} ${result.stderr.trim()}`);
-  }
-  if (wf.publishedSnapshotId !== null) return { blocker: `Unpublish workflow ${id} in Clay first: the Clay CLI has no unpublish command. Never delete it as a substitute.` };
-  const triggers = clayx(["workflows", "triggers", "list", "--workflow-id", id, "--scope", "live"], read);
-  const live = triggers.json as { scope?: string; data?: unknown[] } | undefined;
-  if (triggers.exitCode !== 0 || live?.scope !== "live" || !Array.isArray(live.data)) {
-    throw new FactoryError(`Cannot verify live trigger assignments for ${id}. ${consequence} ${triggers.stderr.trim()}`);
-  }
-  return live.data.length ? { blocker: `Remove the live trigger assignments for workflow ${id} in Clay first.` } : {};
 }
 
 function failure(args: string[], result: ClayCallResult, exitCode: number, code: string, message: string): ClayCallResult {
