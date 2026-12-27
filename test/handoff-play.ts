@@ -53,7 +53,7 @@ export function handoffPlay({ extra = [], big = false, companyOwner = false, noR
     row("Live handoff?", "conditional", [...sends, after].join(", ")),
     ...extra.map((x) => row(x.name, x.type ?? "tool", after, x.gets)),
   ].join("\n")]);
-  if (!noRep) edit("plan/prereqs.json", ['"records": [],', `"records": [],\n  "ownerFrom": [{ "on": "${companyOwner ? "companies" : "deals"}", "field": "${companyOwner ? "sfdc_owner_id" : "owner_id"}" }],`]);
+  if (!noRep) edit("plan/prereqs.json", ['"records": [],', `"records": [],\n  "ownerFrom": [{ "on": "${companyOwner ? "companies" : "deals"}", "field": "${companyOwner ? "sfdc_owner_id" : "owner_id"}" }],\n  "repRecords": ["audseg_closedwon45d"],`]);
   const first = `const find = code("find", "${FIND_NODE}", { owner_id: pin(owner, "$.owner_id") }, who_py, outputs, [{ sourceNode: owner }]);
 const look = node("look", { nodeType: "tool", name: "Look them up", inputSchema: { type: "object", properties: { look_up: pin(find, "$.look_up") } }, tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql", actionPackageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", inputMappingConfig: { soql_query: ref("SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'") } }], incomingEdges: [{ sourceNode: find }] });
 const who = code("who", "${WHO_NODE}", { owner_id: pin(owner, "$.owner_id"), crm: { type: "object", sourceNodeId: look, sourcePath: "$" } }, who_py, outputs, [{ sourceNode: look }]);

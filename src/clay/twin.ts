@@ -20,7 +20,7 @@ import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type Fie
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
-import { COMPANY_OWNERS, DEFAULT_WORKSPACE, ownRead, REALISTIC, startingState, statePath, wantedWorkspace, worldOf } from "./twin-world/index.ts";
+import { COMPANY_OWNERS, DEFAULT_WORKSPACE, ownRead, REALISTIC, SOURCE_FILTER, startingState, statePath, wantedWorkspace, worldOf } from "./twin-world/index.ts";
 
 /**
  * A stateful digital twin of the Clay Workflows CLI (StrongDM's "digital twin" idea).
@@ -379,6 +379,8 @@ function readInput(raw: string | undefined, cwd: string): unknown {
 /** Whether a workspace starts with the saved audience and fields that were recorded. */
 const isSeeded = (workspace: string): boolean => workspace === "seeded" || workspace === COMPANY_OWNERS;
 const SEEDED_AUDIENCE_ID = "audseg_closedwon45d";
+/** What it holds: every company, as it was recorded, or in the workspace of ORCHID-793 those with a won deal. */
+const seededFilter = (workspace: string): object => (workspace === COMPANY_OWNERS ? SOURCE_FILTER : { type: "GroupOp", combinationMode: "And", items: [] });
 
 function readFailure(raw: string, e: unknown): string {
   const err = e as NodeJS.ErrnoException;
@@ -798,7 +800,7 @@ export class ClayTwin {
     if (seed) {
       if (key !== "audiences get") return unsupported("changing a recorded audience");
       const get = readJson(join(fixtureDir, "audiences_get.json"), z.object({ stdout: Resource })).stdout;
-      return get.id === id ? ok(get) : unsupported(`reading the filter of recorded audience ${id}`);
+      return get.id === id ? ok(s.workspace === COMPANY_OWNERS ? { ...get, filter: SOURCE_FILTER } : get) : unsupported(`reading the filter of recorded audience ${id}`);
     }
     const index = s.audiences.findIndex(a => a?.id === id);
     const audience = s.audiences[index];
@@ -881,7 +883,7 @@ export class ClayTwin {
       if (!audience && !(isSeeded(s.workspace) && audienceId === SEEDED_AUDIENCE_ID)) return fail(6, "not_found", "No audience with id " + audienceId);
       if (audience && audience.entityType !== "companies") return invalid("--audience-id must be a companies audience");
       try {
-        const members = audience ? matchFilter("companies", audience.filter, (e) => this.fieldTypes(s, e)) : RECORDS.companies.map((r) => r.id);
+        const members = matchFilter("companies", audience?.filter ?? seededFilter(s.workspace), (e) => this.fieldTypes(s, e));
         ids = ids.filter((id) => members.includes(id));
       } catch (e) {
         if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
@@ -960,7 +962,7 @@ export class ClayTwin {
         const seeded = isSeeded(s.workspace) && audienceId === SEEDED_AUDIENCE_ID;
         if (!audience && !seeded) return fail(6, "not_found", "No audience with id " + audienceId);
         const saved = (audience?.entityType ?? "companies") as EntityType;
-        ids = matchFilter(saved, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }, (e) => this.fieldTypes(s, e));
+        ids = matchFilter(saved, audience?.filter ?? seededFilter(s.workspace), (e) => this.fieldTypes(s, e));
       } else ids = filter === undefined ? RECORDS[entityFlag as EntityType].map((r) => r.id) : matchFilter(entityFlag as EntityType, filter, (e) => this.fieldTypes(s, e));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
@@ -1037,7 +1039,7 @@ export class ClayTwin {
     const entity = (audience?.entityType ?? "companies") as EntityType;
     let total: number;
     try {
-      total = matchFilter(entity, audience?.filter ?? { type: "GroupOp", combinationMode: "And", items: [] }, (e) => this.fieldTypes(s, e)).length;
+      total = matchFilter(entity, audience?.filter ?? seededFilter(s.workspace), (e) => this.fieldTypes(s, e)).length;
     } catch (e) {
       if (e instanceof InvalidScope) return fail(2, "validation_error", e.message);
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);

@@ -65,6 +65,21 @@ acme's deals in Clay have no owner field, so the owners come from the company fi
 - Clay gives at most 1,000 owners here. With more, the page says that the list isn't complete, and what the others own is held.
 - Greenware says that deals have no owner field only when all their fields are Clay's own. With other fields it says `None of the 17 fields of acme's deals in Clay is named like an owner`, and Gate A has the command that names one, in case a field holds the owner under another name.
 
+#### An owner with nearly every company
+
+A CRM often gives every new account to one default user. Greenware can't know whether that is a person, so it says how much they own and asks, on the client page and at the Gate A of a play that meets them:
+
+```text
+Is owner 005SIM000000099AAA a person? It owns 96% of all companies: often a default owner, not a person (1,640 companies, 0 with a won deal and 0 with an open one).
+```
+
+It asks from half of all companies on, when the client has at least 100. Until you answer, what that owner has is held, also when somebody was named for them before the companies were counted. You answer once:
+
+- **Not a person:** `gw client reps acme --rep '005SIM000000099AAA = not a person'`. Their companies stay held, and nobody asks again.
+- **Somebody works them all:** end the answer with `a person`: `005SIM000000099AAA = Riley Novak, riley@acme.example, active, a person`. A name without that saves nothing.
+
+Gate A then says how many companies are held, or go to that person.
+
 #### When only you can say which field holds the owner
 
 A deal field such as `Assigned Rep` may hold the owner, or somebody else. Greenware doesn't guess then. It names every field that could hold the owner, on deals and on companies, and recommends none:
@@ -91,13 +106,14 @@ Your yes covers that field. When the client's owners come from another one after
 
 A query or a filter that asks deals for an owner field they don't have is sent back, at Plan and at Build. Greenware reads only queries and filters for that, never a sentence, a comment or a prompt. When no step of the draft names the field, Gate B says that it can't tell, and the play goes on.
 
-Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`.
+Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`: one owner has 96% of the companies, fifty others share the rest, and three companies have no owner.
 
 | The record's owner | What happens |
 |---|---|
 | On the list, active | They get it |
 | Left, and someone takes over | That person gets it. The workflow records who it came from |
 | Left, and nobody takes over | Held, with the reason |
+| Not a person, or an owner with nearly every company whom nobody answered for | Held, with the reason |
 | Left, and the person who takes over left too | Held, with the reason. It is never passed on a second time: name someone who still works there |
 | Not on the list | Held, with the owner ID |
 | Blank | Held: "this record has no owner" |
@@ -107,11 +123,19 @@ A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It
 
 ### If you skip it, Gate A asks
 
-The client page asks nothing about owners who have no name: it has one line for all of them. A play that hands work to reps asks at Gate A about every owner who isn't on the list, each with their won and open deals:
+The client page asks nothing about owners who have no name: it has one line for all of them. A play that hands work to reps asks at Gate A about the owners who aren't on the list, each with their won and open deals:
 
 ```text
 1. Who are these deal owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. 005SIM000000106AAA (26 won, 15 open), 005SIM000000103AAA (17 won, 8 open)
 ```
+
+When the owners come from companies, a client can have a hundred of them. The plan names the audiences whose records go to their owners (`repRecords` in `prereqs.json`), Greenware counts whose records they hold today (free), and the question is about those owners alone, the ones with the most records first:
+
+```text
+1. Who are these account owners? … 005SIM000000002AAA (1 record in this play; 1 company, 1 with a won deal and 1 with an open one), 005SIM000000001AAA (1 record in this play; 3 companies, 1 with a won deal and 0 with an open one). The other 49 account owners aren't needed for this play
+```
+
+What a later record's owner has is held until they are on the list. When Greenware can't tell whose records the play has, because the plan doesn't say, an audience is empty or Clay can't count, it says why and asks about all of them. One question names at most 20 owners: the others stay held until you add them with `gw client reps`.
 
 When the list hands work to nobody yet, the gate starts with that, and with the two ways forward:
 

@@ -742,6 +742,8 @@ export type OwnerFrom = z.infer<typeof OwnerFrom>;
 export const Prereqs = z.object({
   /** For a play that hands work to reps: every field it reads a record's owner from, as a fact Plan states instead of prose the engine reads (ORCHID-793). */
   ownerFrom: z.array(OwnerFrom).min(1).optional(),
+  /** For the same play: the audiences whose records go to their owners, by the name in `audiences` or the ID of an existing one. Gate A asks about those owners alone. Left out where the records come from anywhere else. */
+  repRecords: z.array(z.string().trim().min(1)).min(1).optional(),
   fieldBudgetRequest: z.string().trim().min(1).optional(),
   /** New fields that duplicate a mapped client field, each with the reason a person approves at Gate A (ORCHID-286). */
   fieldMapRequest: z.array(z.object({ field: GreenwareName, concept: FieldConcept, reason: z.string().trim().min(1) })).optional(),

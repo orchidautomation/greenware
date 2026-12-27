@@ -2598,6 +2598,20 @@ Somebody chose another field, or Clay's fields changed, after you approved the p
 
 `Greenware can't tell from the draft that it reads a record's owner from …` at Gate B refuses nothing: no step names the field, for example because a function reads it. Look at who gets the tested rows.
 
+### "Greenware can't tell which account owners this play's records have"
+
+```txt
+Greenware can't tell which account owners this play's records have (the plan doesn't say which audiences hold them), so it asks about all of them
+```
+
+Nothing is wrong with the client's list. The brackets say why: the plan names no audience in `repRecords`, an audience is empty today or none of its records has an owner, Clay gives no filter for one, or its counts failed or don't add up. Answer for the owners you know, or put them on the list with `gw client reps <client>`; the others stay held. When the records do come from an audience, `gw reject <client>/<play> --gate A --comment 'Name the audience whose records go to their owners'` has the plan name it.
+
+`prereqs.json: repRecords names "…", which is no audience of this plan` is for the planner, which tries again.
+
+### "owns 96% of all companies: often a default owner, not a person"
+
+One owner has at least half of the client's companies. Greenware holds them until you say which it is: `gw client reps <client> --rep '<owner ID> = not a person'`, or, when somebody works all of them, `<owner ID> = <name>, <work email>, active, a person`. See [an owner with nearly every company](/cookbook/route-to-reps#an-owner-with-nearly-every-company).
+
 ### "The page has no line "reps.…" to correct"
 
 The client page has one line for all owners Clay has no name for, so there is nothing to correct for one of them. Say who they are with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.

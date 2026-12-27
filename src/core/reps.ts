@@ -44,7 +44,12 @@ const Rep = z.object({
   /** Null only for someone who left and whom nobody named. */
   name: z.string().min(1).nullable(),
   email: z.string().min(3).nullable(),
-  status: z.enum(["active", "left"]),
+  /** `not a person`: a default or system user of the CRM. What it owns is held, and nobody is asked about it again. */
+  status: z.enum(["active", "left", "not a person"]),
+  /** A person said that somebody works this, though the owner has most of the client's companies (`FoundOwner.share`). */
+  person: z.literal(true).optional(),
+  /** They have most of the companies, and nobody said whether that is a person: held, and asked about like an owner who isn't on the list. Worked out at each save. */
+  unsure: z.literal(true).optional(),
   /** Who gets the accounts of someone who left. */
   replacedBy: OwnerId.optional(),
   /** What Clay said otherwise when this was confirmed: whom it named (`whoKey`), and what stood behind it (`Behind`). A person has settled that much, so it is asked again only once more stands behind it. */
@@ -54,7 +59,7 @@ const Rep = z.object({
   /** The person who confirmed this entry, and when. */
   by: z.string().min(1),
   at: z.string().min(1),
-}).refine((r) => r.status === "left" || (r.name && r.email), { message: "an active rep needs a name and a work email" });
+}).refine((r) => r.status !== "active" || (r.name && r.email), { message: "an active rep needs a name and a work email" });
 export type Rep = z.infer<typeof Rep>;
 
 const Count = z.number().int().nonnegative();
@@ -75,6 +80,10 @@ const FoundOwner = z.object({
   open: Count,
   /** How many companies have them as the owner, where that is what Clay holds (`found.source`), and how many of those have a won or an open deal, where that was counted. Companies, never deals: `won` and `open` are 0 then. */
   companies: z.object({ all: Count, won: Count.optional(), open: Count.optional() }).optional(),
+  /** How many of one play's records they have (play-owners.ts). Only on the owners of that play, never saved. */
+  here: Count.optional(),
+  /** The percentage of all the client's companies they have, set from LARGE_SHARE on: such an owner is often the CRM's default user, and only a person can say. */
+  share: z.number().int().min(1).max(100).optional(),
   /** Who Clay says this is, when all it says agrees: a proposal until a person confirms it. */
   name: z.string().min(1).optional(),
   email: z.string().min(3).optional(),
@@ -127,27 +136,33 @@ export function loadReps(f: Factory, clientId: string): RepsRecord {
 
 /** One ID for one owner: Salesforce writes the same ID with 15 characters or with 18. */
 export const ownerKey = (id: string): string => (/^005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/.test(id) ? id.slice(0, 15) : id);
+/** Every way one owner's ID may be written in a record. */
+export const ownerSpellings = (id: string): string[] => [...new Set([id, ownerKey(id), in18(id)])];
 const sameOwner = (a: string, b: string) => ownerKey(a) === ownerKey(b);
 export const repOf = (reps: readonly Rep[], ownerId: string): Rep | undefined => reps.find((r) => sameOwner(r.ownerId, ownerId));
 export const repName = (r: Pick<Rep, "name" | "ownerId">): string => r.name ?? `owner ${r.ownerId}`;
 
 /** Who gets a rep's accounts: the rep, the one named to take over, or nobody and why. It never goes past the person named. */
 export function handsTo(reps: readonly Rep[], rep: Rep): { to: Rep } | { held: string } {
-  if (rep.status === "active") return { to: rep };
+  if (rep.status === "not a person") return { held: `owner ${rep.ownerId} isn't a person` };
+  const unsaid = (x: Rep) => `nobody has said whether owner ${x.ownerId} is a person`;
+  if (rep.status === "active") return rep.unsure ? { held: unsaid(rep) } : { to: rep };
   const next = rep.replacedBy ? repOf(reps, rep.replacedBy) : undefined;
   if (!next) return { held: `${repName(rep)} left and nobody is named to take over` };
+  if (next.unsure) return { held: `${repName(rep)} left, and ${unsaid(next)}, who was to take over` };
+  if (next.status === "not a person") return { held: `${repName(rep)} left, and owner ${next.ownerId}, who was to take over, isn't a person` };
   return next.status === "active" ? { to: next } : { held: `${repName(rep)} left, and so did ${repName(next)}, who was to take over` };
 }
 
-/** The reps who left and whose accounts reach nobody. */
+/** The reps who left and whose accounts reach nobody: somebody has to say who takes over. */
 export const heldReps = (reps: readonly Rep[]): { rep: Rep; why: string }[] => reps.flatMap((rep) => {
   const h = handsTo(reps, rep);
-  return "held" in h ? [{ rep, why: h.held }] : [];
+  return "held" in h && rep.status === "left" ? [{ rep, why: h.held }] : [];
 });
 
-/** Owners of won or open deals that no entry covers, the busiest first. What Clay calls one counts only when it reads as a name: "Sam Idris (left)" is a question for a person. */
-export const unknownOwners = (r: RepsRecord): FoundOwner[] => (r.found?.owners ?? []).filter((o) => !repOf(r.reps, o.ownerId))
-  .map((o) => (o.name && notAName(o.name) ? { ownerId: o.ownerId, won: o.won, open: o.open, ...(o.companies ? { companies: o.companies } : {}), ...(o.says ? { says: o.says } : {}) } : o));
+/** Owners of won or open deals that no entry covers, the busiest first, and those with so many of the companies that a person has to say whether they are one. What Clay calls one counts only when it reads as a name: "Sam Idris (left)" is a question for a person. */
+export const unknownOwners = (r: RepsRecord): FoundOwner[] => (r.found?.owners ?? []).filter((o) => { const rep = repOf(r.reps, o.ownerId); return !rep || rep.unsure; })
+  .map((o) => { if (!o.share && !(o.name && notAName(o.name))) return o; const { name: _n, email: _e, from: _f, active: _a, ...bare } = o; return bare; });
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What Clay says of who an owner is
@@ -207,7 +222,7 @@ export function partlySaid(o: FoundOwner): { name: string | null; email: string 
 
 /** Why Clay names nobody for some owners who aren't on the list, for the person who is asked who they are; null when it names somebody for each. */
 export function namelessLine(r: RepsRecord): string | null {
-  const n = unknownOwners(r).filter((o) => !candidatesOf(o).length);
+  const n = unknownOwners(r).filter((o) => !o.share && !candidatesOf(o).length);
   if (!n.length) return null;
   const them = n.length === 1 ? "that ID" : "those IDs";
   return `Clay gave no name for ${n.length === 1 ? `owner ${n[0]!.ownerId}` : `${n.length} ${ownerWord(r.found)}s`}: ${r.found!.source ? "Greenware reads only the owner's ID from a company" : "the deals it holds have only the owner's ID"}, and ${r.found!.users ? `none of its users is linked to ${them}` : `it couldn't say whether one of its users is linked to ${them}`}. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you`;
@@ -243,6 +258,8 @@ const isSettled = (rep: Pick<Rep, "despite">, x: { c: Candidate; by: Behind[] })
 
 /** Reps on the list of whom Clay now says something else than they were confirmed with, or more than before. What a person settled isn't among it. */
 export const changedReps = (r: RepsRecord): { rep: Rep; now: Candidate[] }[] => r.reps.flatMap((rep) => {
+  // unknownOwners asks about those already.
+  if (rep.unsure) return [];
   const now = againstList(rep, r.found).filter((x) => !isSettled(rep, x)).map((x) => x.c);
   return now.length ? [{ rep, now }] : [];
 });
@@ -324,10 +341,17 @@ export const codeHash = (code: string): string => sha256([code.replace(/\r\n/g, 
 /** The hash of the code the list makes now, or null before there is a list. */
 export const currentRepsHash = (r: RepsRecord): string | null => r.versions.at(-1)?.hash ?? null;
 
+/** The share of the client's companies an owner has, where it is so large that they are often no person; else undefined. */
+export const shareOf = (found: Found, ownerId: string): number | undefined => found?.owners.find((x) => sameOwner(x.ownerId, ownerId))?.share;
+/** What is said of such an owner wherever a person is asked about them. gw says it, and decides nothing. */
+export const shareSays = (share: number): string => `owns ${share}% of all companies: often a default owner, not a person`;
+
 /** Write the list and its code step together. Only inside the client's lock. */
 function save(f: Factory, clientId: string, next: Partial<Omit<RepsRecord, "versions" | "mac">>, before: RepsRecord): RepsRecord {
   const dir = dirOf(f, clientId);
-  const { reps, found, chosen, choices } = { ...before, ...next };
+  const { reps: said, found, chosen, choices } = { ...before, ...next };
+  // Whatever a person said before these counts were known, nothing goes to an owner of most companies until they say it is somebody.
+  const reps = said.map(({ unsure: _, ...rep }): Rep => (rep.status === "active" && !rep.person && shareOf(found, rep.ownerId) ? { ...rep, unsure: true } : rep));
   const code = whoCode(reps);
   const hash = codeHash(code);
   const receives = reps.flatMap((r) => { const h = handsTo(reps, r); return "to" in h ? [{ ownerId: r.ownerId, to: h.to.ownerId, name: h.to.name!, email: h.to.email! }] : []; });
@@ -347,7 +371,9 @@ export interface RepSaid {
   ownerId: string;
   name: string | null;
   email: string | null;
-  status: "active" | "left";
+  status: Rep["status"];
+  /** They said that this is a person, though the owner has most of the companies. */
+  person?: true;
   /** Whoever takes over, as typed. */
   next: string | null;
 }
@@ -356,6 +382,10 @@ export const REP_FORM = '"Riley Novak, riley@acme.example, active", or for someo
 const LEFT = /^(?:(?:has|they|they've|she|he)\s+)*left(?:\s+(?:the\s+)?(?:company|team))?$/i;
 const TAKES_OVER = /^(?:(?:replaced|covered)\s+by\s+|now\s+)?(.+?)(?:\s+(?:takes?|taking|took)\s+over)?$/i;
 const NOBODY = /^(?:nobody|no[\s-]?one|none|hold(?:\s+(?:their|the|all))?(?:\s+(?:accounts?|work|rows|deals))?)$/i;
+/** The answer for a default or system user of the CRM. */
+export const NOT_A_PERSON = "not a person";
+const IS_PERSON = "a person";
+const NO_PERSON = /^(?:(?:it'?s|it is|is|this is)\s+)?not[\s-]+a[\s-]+(?:real\s+)?person(?:\s*:\s*hold (?:these|them|it))?$/i;
 const clean = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/^["'`]+|["'`.]+$/g, "").trim();
 
 /** Words that say someone is gone, or that nobody is sure. In a name they may still be a surname, which quotes settle. */
@@ -368,14 +398,15 @@ const notAName = (name: string): string | null => notNameLike(name) ?? (GONE_OR_
 
 /** What a person's words say in full: these words, and no others, save it as it reads. */
 export function repWords(s: RepSaid): string {
-  if (s.status === "active") return `${notAName(s.name!) ? `"${s.name}"` : s.name}, ${s.email}, active`;
+  if (s.status === "not a person") return NOT_A_PERSON;
+  if (s.status === "active") return `${notAName(s.name!) ? `"${s.name}"` : s.name}, ${s.email}, active${s.person ? `, ${IS_PERSON}` : ""}`;
   return [s.name, s.email, "left", `${s.next ?? "nobody"} takes over`].filter(Boolean).join(", ");
 }
 const same = (a: string, b: string) => { const flat = (s: string) => visible(s).replace(/\s+/g, " ").trim().replace(/\.$/, "").toLowerCase(); return flat(a) === flat(b); };
 /** Whether the words already say everything they save, so there is nothing to show back. */
 export const saysInFull = (s: RepSaid, words: string): boolean => same(repWords(s), words);
 /** What saving it would mean, as it is shown before anything is: what happens to the person's work comes first. */
-export const repReading = (s: RepSaid): string => (s.status === "active"
+export const repReading = (s: RepSaid): string => (s.status === "not a person" ? `owner ${s.ownerId} isn't a person, and what it owns is held` : s.status === "active"
   ? `${s.name} still works there and gets the work, at ${s.email} (owner ${s.ownerId})`
   : `${s.name ?? `owner ${s.ownerId}`} left, and ${s.next ? `${s.next} gets their work` : "nobody gets their work: it is held"}${s.name ? ` (owner ${s.ownerId})` : ""}`);
 
@@ -388,8 +419,11 @@ export function readRep(ownerId: string, text: string): RepSaid {
   // "left; Riley" can't reach here from a gate, where a semicolon ends an answer, but "Name <address>" can.
   const typed = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",");
   const parts = typed.map(clean).filter(Boolean);
+  if (parts.length === 1 && NO_PERSON.test(parts[0]!)) return { ownerId, name: null, email: null, status: "not a person", next: null };
+  if (parts.some((p) => NO_PERSON.test(p))) bad(`"${NOT_A_PERSON}" is the whole answer, with no name or address`);
   const at = parts.findIndex((p) => LEFT.test(p));
-  const who = (at < 0 ? parts : parts.slice(0, at)).filter((p) => !/^active$/i.test(p));
+  const person = parts.some((p) => new RegExp(`^${IS_PERSON}$`, "i").test(p));
+  const who = (at < 0 ? parts : parts.slice(0, at)).filter((p) => !new RegExp(`^(?:active|${IS_PERSON})$`, "i").test(p));
   const emails = who.filter((p) => p.includes("@"));
   const names = who.filter((p) => !p.includes("@"));
   if (emails.length > 1 || names.length > 1) bad("that is more than one name or address");
@@ -400,7 +434,7 @@ export function readRep(ownerId: string, text: string): RepSaid {
   if (odd) bad(`"${name!.slice(0, 80)}" ${odd}`);
   if (at < 0) {
     if (!name || !email) bad(`${name ? "the work email" : email ? "the name" : "the name and work email"} is missing`);
-    const said: RepSaid = { ownerId, name, email, status: "active", next: null };
+    const said: RepSaid = { ownerId, name, email, status: "active", next: null, ...(person ? { person: true as const } : {}) };
     const doubt = notAName(name!);
     if (doubt && !typed.some((p) => same(p, `"${name}"`))) throw new FactoryError(`Owner ${ownerId}: "${name}" ${doubt}, and that would save them as active, so nothing was saved. If they left, write "left, Riley Novak takes over" or "left, nobody takes over". If it is the full name of someone who works there, put it in quotes: ${ownerId} = ${repWords(said)}`);
     return said;
@@ -425,6 +459,7 @@ export function repAnswer(text: string): { name: string | null; email: boolean; 
   let over = false;
   const parts = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",").map(clean).filter(Boolean);
   for (const p of parts) {
+    if (out.status === "active" && p.toLowerCase() === IS_PERSON && p === parts.at(-1)) continue;
     if (out.status === "active" || over) return null;
     if (out.status === "left") {
       if (!nextOne(p)) return null;
@@ -458,7 +493,13 @@ function withSaid(reps: readonly Rep[], found: Found, said: readonly RepSaid[], 
     if (said.filter((x) => sameOwner(x.ownerId, s.ownerId)).length > 1) throw new FactoryError(`Owner ${s.ownerId} is there twice. Say each owner once.`);
     const was = repOf(out, s.ownerId);
     const o = found?.owners.find((x) => sameOwner(x.ownerId, s.ownerId));
-    const rep: Rep = { ownerId: was?.ownerId ?? s.ownerId, name: s.name ?? was?.name ?? o?.name ?? null, email: s.email ?? was?.email ?? o?.email ?? null, status: s.status, by, at };
+    const nobody = s.status === "not a person";
+    const rep: Rep = { ownerId: was?.ownerId ?? s.ownerId, name: nobody ? null : (s.name ?? was?.name ?? o?.name ?? null), email: nobody ? null : (s.email ?? was?.email ?? o?.email ?? null), status: s.status, by, at };
+    if (s.status === "active" && (s.person || (was?.person && was.name === rep.name && was.email === rep.email))) rep.person = true;
+    // Said once more, with the share in front of them: a name typed in a hurry never hands anyone most of the CRM.
+    if (o?.share && rep.status === "active" && !rep.person) {
+      throw new FactoryError(`Owner ${s.ownerId} ${shareSays(o.share)}. Nothing was saved. If it isn't one, say: ${s.ownerId} = ${NOT_A_PERSON}. If ${s.name} really gets all of that: ${s.ownerId} = ${repWords({ ...s, person: true })}`);
+    }
     const linked = !!o && candidatesOf(o).some((c) => c.users && samePerson(rep, c));
     // Whether a user is missed is asked of the rep as they were: whoever confirms them again has seen that.
     const despite = againstList(was?.linked ? { ...rep, linked: true } : rep, seen).map(({ c, by: kinds }) => ({ who: whoKey(c), by: kinds }));
@@ -473,6 +514,8 @@ function withSaid(reps: readonly Rep[], found: Found, said: readonly RepSaid[], 
     if (fits.length > 1) throw new FactoryError(`"${s.next}" is the name of ${fits.length} reps on the list. Say who takes over by owner ID or email.`);
     if (!next) throw new FactoryError(`"${s.next}" isn't on the rep list, so nobody can take over from owner ${s.ownerId} yet. Add them first, with their owner ID, name and work email.`);
     if (sameOwner(next.ownerId, s.ownerId)) throw new FactoryError(`Owner ${s.ownerId} can't take over from themselves. Name someone else.`);
+    if (next.status === "not a person") throw new FactoryError(`Owner ${next.ownerId} isn't a person, so it can't take over from owner ${s.ownerId}. Name someone who is active.`);
+    if (next.unsure) throw new FactoryError(`Nobody has said whether owner ${next.ownerId} is a person, so they can't take over from owner ${s.ownerId} yet: it ${shareSays(shareOf(found, next.ownerId)!)}.`);
     if (next.status === "left") throw new FactoryError(`${repName(next)} left too, so they can't take over from owner ${s.ownerId}. Name someone who is active.`);
     put({ ...repOf(out, s.ownerId)!, replacedBy: next.ownerId });
   }
@@ -644,6 +687,9 @@ type Read = (calls: string[][]) => Promise<ClayCallResult[]>;
 interface Owners { owners: Map<string, FoundOwner & { says: OwnerSays[] }>; noOwner: number; partial: boolean; problems: string[] }
 /** That records hold something in the owner field that is no owner ID, as a field with names does. */
 const notIds = (n: number, what: string, label: string): string[] => (n ? [`${n.toLocaleString("en-US")} ${n === 1 ? `${what} has` : `${what === "deal" ? "deals" : "companies"} have`} something in ${label} that isn't an owner ID, such as a name. The rep list goes by owner ID, so a play holds ${n === 1 ? "it" : "them"}`] : []);
+/** From this percentage of all companies on, whoever owns them may be nobody: a rep doesn't work half of a CRM. Never asked of a handful of companies. */
+const LARGE_SHARE = 50;
+const ENOUGH_COMPANIES = 100;
 
 /** The owners of the client's won and open deals, from the deals themselves. Why it couldn't, when it couldn't. */
 async function ownersOnDeals(clientId: string, picked: OwnerFields, read: Read): Promise<Owners | string> {
@@ -725,6 +771,11 @@ async function ownersOnCompanies(clientId: string, picked: OwnerFields, dealFiel
     owners.set(ownerKey(id), o);
     written.set(ownerKey(id), [...(written.get(ownerKey(id)) ?? []), id]);
   }
+  // Clay's own count of the companies, where the list doesn't add up to it.
+  const every = partial ? ((await read([["audiences", "records", "search-count", "--entity-type", "companies"]]))[0]!.json as { count?: unknown } | undefined)?.count : undefined;
+  const counted = [...owners.values()].reduce((n, o) => n + o.companies!.all, noOwner);
+  const all = Number.isSafeInteger(every) ? Math.max(every as number, counted) : counted;
+  if (all >= ENOUGH_COMPANIES) for (const o of owners.values()) { const share = Math.floor((o.companies!.all * 100) / all); if (share >= LARGE_SHARE) o.share = share; }
   const problems = [...(partial ? [`Clay gave only the first ${MAX_OWNERS} owners of ${clientId}'s companies, those with the most: the list isn't complete, and what the others own is held`] : []), ...notIds(odd, "company", picked.label)];
   const has = (id: string) => dealFields.some((x) => text(x.id) === id);
   const most = [...owners.entries()].sort((a, b) => b[1].companies!.all - a[1].companies!.all).slice(0, MAX_COUNTED);
@@ -852,11 +903,12 @@ const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 /** What an owner owns, in the unit it was counted in: deals, or companies where the deals don't say who owns them. */
-export function dealsOf(o: Pick<FoundOwner, "won" | "open" | "companies"> | undefined): string {
+export function dealsOf(o: Pick<FoundOwner, "won" | "open" | "companies" | "share" | "here"> | undefined): string {
   if (!o) return "no won or open deals";
+  if (o.here) return `${o.here.toLocaleString("en-US")} ${o.here === 1 ? "record" : "records"} in this play; ${dealsOf({ ...o, here: undefined })}`;
   if (!o.companies) return `${o.won} won and ${plural(o.open, "open deal")}`;
   const { all, won, open } = o.companies;
-  return `${all === 1 ? "1 company" : `${all.toLocaleString("en-US")} companies`}${won === undefined ? "" : `, ${won.toLocaleString("en-US")} with a won deal and ${open!.toLocaleString("en-US")} with an open one`}`;
+  return `${all === 1 ? "1 company" : `${all.toLocaleString("en-US")} companies`}${won === undefined ? "" : `, ${won.toLocaleString("en-US")} with a won deal and ${open!.toLocaleString("en-US")} with an open one`}${o.share ? `, ${o.share}% of all companies` : ""}`;
 }
 /** The same for an owner ID, which the last read may not have met. */
 export function ownsOf(found: Found, ownerId: string): string {
@@ -872,6 +924,7 @@ export function untilChosen(reps: readonly Rep[], rep: Rep): string {
 
 /** One entry in a line, as the list and the sheet show it. */
 export function repLine(reps: readonly Rep[], rep: Rep): string {
+  if (rep.status === "not a person") return "not a person, so what it owns is held";
   const who = `${repName(rep)}${rep.email ? `, ${rep.email}` : ""}`;
   if (rep.status === "active") return `${who}, active`;
   const h = handsTo(reps, rep);
@@ -890,7 +943,7 @@ export function sheetKeys(ids: readonly string[]): Map<string, string> {
   const long = ids.map((id) => (clash(ids, id) ? in18(id) : id));
   return new Map(ids.map((id, i) => [id, clash(long, long[i]!) ? `${id}.${ids.filter((x) => x.toLowerCase() === id.toLowerCase()).sort().indexOf(id) + 1}` : long[i]!]));
 }
-const keysOf = (r: RepsRecord) => sheetKeys([...r.reps.map((x) => x.ownerId), ...unknownOwners(r).map((x) => x.ownerId)]);
+const keysOf = (r: RepsRecord) => sheetKeys([...r.reps.map((x) => x.ownerId), ...unknownOwners(r).filter((x) => !repOf(r.reps, x.ownerId)).map((x) => x.ownerId)]);
 
 const UNKNOWN_STILL_THERE = "not known whether they still work there";
 /** An owner as Clay gives them, and what it can't say. */
@@ -947,7 +1000,7 @@ function section(f: Factory, clientId: string): SheetSection | null {
   const facts: SheetFact[] = [
     ...(open ? [{ key: OWNER_FIELD, says: "Which field holds the owner of a record isn't chosen", evidence: `${choiceSays(clientId, open)}. Every play goes by the one you choose`, state: "gap" as const, asOf: "",
       ask: { question: `Which field holds the owner a play hands a record to? ${choiceSays(clientId, open)}`, options: [...open.map((x) => `${fieldSpec(x)} ("${x.label.replaceAll('"', "'")}")`), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: fieldSpec(open[0]!), meanwhile: "held" as const } }] : []),
-    ...r.reps.map((rep): SheetFact => {
+    ...r.reps.filter((x) => !x.unsure).map((rep): SheetFact => {
       const key = keys.get(rep.ownerId)!;
       const line = repSays(r.reps, rep);
       const evidence = `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`;
@@ -959,8 +1012,14 @@ function section(f: Factory, clientId: string): SheetSection | null {
       return { key, says: line, evidence, state: "confirmed", asOf: rep.at,
         ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "left, Riley Novak takes over", meanwhile: "held" } } : {}) };
     }),
-    ...unknown.filter((o) => !nameless(o)).map((o): SheetFact => {
-      const key = keys.get(o.ownerId)!;
+    ...unknown.filter((o) => o.share || !nameless(o)).map((o): SheetFact => {
+      const listed = repOf(r.reps, o.ownerId);
+      const key = keys.get(listed?.ownerId ?? o.ownerId)!;
+      if (o.share) {
+        const named = listed ? `The list says ${repLine(r.reps, listed)}. ` : candidatesOf(o).length ? `Clay says ${candidatesLine(candidatesOf(o))}. ` : "";
+        return { key, says: `Owner ${o.ownerId} ${shareSays(o.share)}. What it owns is held until somebody says which`, evidence: `${named}${dealsOf(o)}`, state: "gap", asOf: r.found!.at,
+          ask: { question: `Is owner ${o.ownerId} a person? It ${shareSays(o.share)} (${dealsOf({ ...o, share: undefined })}). ${named}Write "${NOT_A_PERSON}" to hold these, or "Riley Novak, riley@acme.example, active, ${IS_PERSON}"`, options: [NOT_A_PERSON, HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: `${ANSWER_FORM}, ${IS_PERSON}`, meanwhile: "held" } };
+      }
       const doubt = doubtOf(o);
       if (doubt.length) {
         const why = doubt.length > 1 ? `Clay names ${doubt.length} people` : "Clay has them as not active";
@@ -969,7 +1028,7 @@ function section(f: Factory, clientId: string): SheetSection | null {
       }
       return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at, ...(o.active ? {} : { stillThere: `${o.name} (${o.ownerId})` }) };
     }),
-    ...unnamedLine(clientId, unknown.filter(nameless), r.found!),
+    ...unnamedLine(clientId, unknown.filter((o) => !o.share && nameless(o)), r.found!),
     ...(r.found && (r.found.source || chosenHere(r)) ? [{ key: "owners-from", says: whyFrom(clientId, r)!, evidence: "Which field each of Clay's records names its owner in", state: "proposed" as const, settled: true, asOf: r.found.at }] : []),
   ];
   // Counts and dates move on their own; what a person approves is who each owner is.

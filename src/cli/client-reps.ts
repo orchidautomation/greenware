@@ -1,6 +1,6 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
-import { type AffectedPlay, candidatesLine, changedReps, choiceSays, dealsOf, doubtOf, fieldSpec, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, ownsOf, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen, whyFrom } from "../core/reps.ts";
+import { type AffectedPlay, candidatesLine, changedReps, choiceSays, dealsOf, doubtOf, fieldSpec, handsTo, heldReps, loadReps, namelessLine, NOT_A_PERSON, openChoice, ownerKey, ownsOf, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, shareSays, unknownOwners, untilChosen, whyFrom } from "../core/reps.ts";
 import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
@@ -17,6 +17,8 @@ export interface RepsOptions {
   /** `<owner ID>=<name, work email, active>`, or `<owner ID>=left, <who> takes over`. */
   rep: string[];
   by: string;
+  /** Told, before Clay is read, what is being read: a client with many owners takes a while. */
+  say?: (line: string) => void;
 }
 
 export interface RepsView {
@@ -54,7 +56,9 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
   // Saved only from words that say all of it, so a slip like "Sam Idris (left)" is read by a person before it counts.
   const unsaid = typed.filter((x) => !saysInFull(x.rep, x.words)).map((x) => x.rep);
   if (unsaid.length) throw new FactoryError(`${readsAs(unsaid)}. Nothing was saved yet. If that is right: gw client reps ${clientId}${acceptCommand}${said.map((x) => ` --rep ${quoteArg(`${x.ownerId} = ${repWords(x)}`)}`).join("")}`);
-  const problems = o.ownerFrom ? await repsPart.collect(f, client, { choose: { field: o.ownerFrom, by: o.by } }) : o.refresh || (!before.found && !said.length) ? await repsPart.collect(f, client) : [];
+  const reads = !!o.ownerFrom || o.refresh || (!before.found && !said.length);
+  if (reads) o.say?.(`Reading in Clay who owns ${clientId}'s records (free). With many owners this can take a few minutes…`);
+  const problems = reads ? await repsPart.collect(f, client, o.ownerFrom ? { choose: { field: o.ownerFrom, by: o.by } } : {}) : [];
   const named = new Set(said.map((s) => ownerKey(s.ownerId)));
   const all = [...(o.accept ? proposedReps(before).filter((p) => !named.has(ownerKey(p.ownerId))) : []), ...said];
   // What this very command read first was never shown, so it settles nothing: it is printed below, and asked.
@@ -77,7 +81,7 @@ export function renderReps(clientId: string, v: RepsView): string {
     lines.push(table(["OWNER ID", "NAME", "WORK EMAIL", "NOW", found?.source ? "OWNS" : "DEALS", "CONFIRMED"], [
       ...reps.map((r) => [r.ownerId, r.name ?? "", r.email ?? "", gets(r.ownerId), deals(r.ownerId), `${r.by}, ${r.at.slice(0, 10)}`]),
       // The mark is in a column that is never cut: --accept below would save them as active.
-      ...unknown.map((o) => [o.ownerId, o.name ?? partlySaid(o)?.name ?? "?", o.email ?? partlySaid(o)?.email ?? "?", o.name && o.email && !o.active ? "held *" : "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}` : partlySaid(o) ? "no: from Clay" : "no"]),
+      ...unknown.filter((o) => !reps.some((r) => ownerKey(r.ownerId) === ownerKey(o.ownerId))).map((o) => [o.ownerId, o.name ?? partlySaid(o)?.name ?? "?", o.email ?? partlySaid(o)?.email ?? "?", o.name && o.email && !o.active ? "held *" : "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}` : partlySaid(o) ? "no: from Clay" : "no"]),
     ]));
   } else lines.push(found ? `No ${found.source ? "company" : "won or open deal"} of ${clientId} has an owner.` : `${clientId} has no rep list yet.`);
   const why = whyFrom(clientId, v.record);
@@ -88,6 +92,7 @@ export function renderReps(clientId: string, v: RepsView): string {
     lines.push("", "Choose the field once, and every play of this client goes by it. One of:", ...open.map((x) => `  gw client reps ${clientId} --owner-from ${quoteArg(fieldSpec(x))}   # "${x.label}", on ${x.on}`));
   }
   for (const p of v.problems) lines.push(`! ${p}.`);
+  for (const o of unknown) if (o.share) lines.push(`! Owner ${o.ownerId} ${shareSays(o.share)}. What it owns is held until you say which. If it isn't one: gw client reps ${clientId} --rep '${o.ownerId} = ${NOT_A_PERSON}'. If somebody works all of it: gw client reps ${clientId} --rep '${o.ownerId} = <name, work email>, active, a person'`);
   for (const h of heldReps(reps)) lines.push(`! ${h.why}, so what they own is held. Who takes over? gw client reps ${clientId} --rep '${h.rep.ownerId} = left, <who> takes over'`);
   for (const o of unknown) { const all = doubtOf(o); if (all.length) lines.push(`! Clay ${all.length > 1 ? `names ${all.length} people for owner ${o.ownerId}` : `has who owns ${o.ownerId} as not active`}: ${candidatesLine(all)}. What they own is held until you say who it is.`); }
   for (const { rep, now } of changedReps(v.record)) lines.push(`! Changed: the list says ${rep.ownerId} is ${repLine(reps, rep)}, and Clay now says ${candidatesLine(now)}. ${untilChosen(reps, rep)}. Say who it is, or the same again to keep it: gw client reps ${clientId} --rep '${rep.ownerId} = <name, work email, active>'`);
@@ -98,7 +103,7 @@ export function renderReps(clientId: string, v: RepsView): string {
   if (proposedReps(v.record).length) lines.push("", "Nothing uses the names Clay gave until you say they are right. This says that each of them still works there and gets the work:", nextCommand(`gw client reps ${clientId} --accept --expect ${proposalsHash(v.record)}`, "save the names Clay gave, as active"));
   const nameless = namelessLine(v.record);
   if (nameless) lines.push(`${nameless}.`);
-  const blank = unknown.find((o) => !o.name || !o.email);
+  const blank = unknown.find((o) => !o.share && (!o.name || !o.email));
   if (blank) lines.push("", 'For someone who left, write "left, " and who takes over.', nextCommand(`gw client reps ${clientId} --rep '${blank.ownerId} = <name, work email, active>'`));
   return lines.join("\n");
 }

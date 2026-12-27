@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type Factory, loadClient } from "../../core/factory.ts";
 import { type Deal, enterWorld, type TwinWorld } from "../twin-records.ts";
 import { AUDIENCES, DEAL_FIELDS, FIELDS } from "./audiences.ts";
-import { COMPANY_OWNERS, companyOwnersWorld, OWNER_FIELD, usersRead } from "./company-owners.ts";
+import { COMPANY_OWNERS, companyOwnersWorld, OWNER_FIELD, SOURCE_FILTER, usersRead } from "./company-owners.ts";
 import { crmOf } from "./crm.ts";
 import { type Company, generated, type Person, STATED } from "./generate.ts";
 
@@ -13,7 +13,7 @@ import { type Company, generated, type Person, STATED } from "./generate.ts";
  * crm.ts gives the simulated CRM the same accounts, and key.ts holds the right answers. twin.ts loads it through the functions below and needs nothing else from here.
  */
 export const REALISTIC = "realistic";
-export { COMPANY_OWNERS };
+export { COMPANY_OWNERS, SOURCE_FILTER };
 
 const DAY = 24 * 3600_000;
 const midnight = (now: number) => Math.floor(now / DAY) * DAY;

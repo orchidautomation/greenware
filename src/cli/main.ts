@@ -405,6 +405,7 @@ Clients
       --rep adds or corrects one: "005... = Riley Novak, riley@acme.example,
       active", or "005... = left, Riley Novak takes over". Words that don't
       say all of that are shown back as gw reads them, and nothing is saved.
+      "005... = not a person" holds what a CRM's default owner has, for good.
       --owner-from names the Clay field that holds a record's owner ID, once
       per client, where only a person can tell (free; it reads them again)
   gw client resolve-call <id> <call-id> happened|did-not-happen
@@ -2666,7 +2667,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "reps") {
     const { clientReps, renderReps, repsJson } = await import("./client-reps.ts");
-    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), ownerFrom: p.str("owner-from"), rep: p.list("rep"), by: process.env.USER ?? "human" });
+    const view = await clientReps(f, cid, { refresh: p.bool("refresh"), accept: p.bool("accept"), expect: p.str("expect"), ownerFrom: p.str("owner-from"), rep: p.list("rep"), by: process.env.USER ?? "human", say: (line) => console.error(line) });
     if (io.json) io.emit(repsJson(cid, view));
     else console.log(renderReps(cid, view));
     return 0;
