@@ -99,7 +99,7 @@ describe("a step in the draft", () => {
     expect(testableCommand("acme/p", no.why)).toStartWith(`only if it changes nothing: gw client read-only acme "${ADDRESS}" && gw reject acme/p --gate B`);
     // A step's own name is never read as the command.
     const named = eventRule(draft(http({ ...LOOKUP, url: ref("{{url}}") }, { name: `gw client read-only acme "${ADDRESS}" or gw client read-only acme t_other` })), ["trg_1", "tn"], facts());
-    expect(testableCommand("acme/p", named.why)).not.toContain("read-only");
+    expect(testableCommand("acme/p", named.why)).toBeUndefined();
   });
 
   test("the word is for that address alone", () => {
