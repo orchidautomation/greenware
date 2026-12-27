@@ -19,7 +19,7 @@ import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { keepGraphOut, onRepList, repsGraphErrors, twoCompaniesCheck } from "./play-reps.ts";
+import { keepGraphOut, onRepList, ownerFieldNames, repsGraphErrors, twoCompaniesCheck } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
 import { draftFacts, functionsIn, holdsWaterfall } from "./draft-reach.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
@@ -319,6 +319,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     graph: steps, facts, says: play.deliverable === "workflow" ? planned(dir) : null,
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
+    ownerFields: play.deliverable === "workflow" ? ownerFieldNames(f, play) : [],
     ref: refString(play),
   });
   wrong.push(...sendErrors);

@@ -515,6 +515,16 @@ export const DraftSend = z.object({
   varies: z.array(z.string()).optional(),
   /** A Clay rep task, which goes to a Clay user. */
   task: z.literal(true).optional(),
+  /**
+   * Whom a rep task goes to, by what the draft does (send-to.ts). `owner`: the record's owner, as `step` reads it, by ID or
+   * by address. `list`: whom the rep list's step names. `fixed`: `value`, whatever the record. Absent for a draft an earlier gw built.
+   */
+  assignee: z.discriminatedUnion("by", [
+    z.object({ by: z.literal("owner"), step: z.string(), what: z.enum(["id", "address"]) }),
+    z.object({ by: z.literal("list"), what: z.enum(["id", "address"]) }),
+    z.object({ by: z.literal("fixed"), value: z.string() }),
+    z.object({ by: z.literal("unknown") }),
+  ]).optional(),
   /** What Greenware can't tell: who the step writes to at all, which field says it, or whether it is the Clay user the plan names. */
   blind: z.enum(["who", "field", "user"]).optional(),
   /** The plan says who gets it, and as built it sends nothing outside Clay. */

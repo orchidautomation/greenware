@@ -34,7 +34,7 @@ import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan
 import { type BuiltStep, type BuiltSteps, byDeclaration, matchSteps, type PlannedStep, plannedSteps, reasonsIn, type StepMatch, weightOf } from "./plan-match.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { playDir, refString, type Reading } from "./play.ts";
-import { companiesGivenLine, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { companiesGivenLine, leftOwnerLines, nothingHandedOff, ownerFieldMovedLine, ownersFromLine, ownerUnseenLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { acceptedDefaults, assumedAnswers, assumedBy, changeAssumed, loadQuestions } from "./questions.ts";
 import { readinessWarning } from "./readiness.ts";
 import { currentReading } from "./reading.ts";
@@ -587,6 +587,8 @@ export interface GateBFacts {
   trusts: string | null;
   /** The field that says who owns a record is another one than the plan was made with: this draft may name the wrong owners. */
   ownerMoved?: string | null;
+  /** Rep tasks that go to an owner who left, against what was planned for one (play-reps.ts). */
+  leftOwner?: string[];
   /** What the draft and its tests show of who owns a record, and of the people with several companies. */
   owners?: ReviewLine[];
 }
@@ -1274,7 +1276,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.ownerMoved ? [line(x.ownerMoved, "bad")] : []), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...(x.ownerMoved ? [line(x.ownerMoved, "bad")] : []), ...(x.leftOwner ?? []).map((l) => line(l, "bad")), ...newer({ moved: x.decided }), ...unshown(x), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
@@ -1288,7 +1290,7 @@ function blockB(x: GateBFacts): GateBlock {
     details,
     ...(yes ? { yes: plainLine(yes) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
-    ...besides([...(x.ownerMoved ? ["who owns a record is read from another field now"] : []), ...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
+    ...besides([...(x.ownerMoved ? ["who owns a record is read from another field now"] : []), ...(x.leftOwner?.length ? ["a rep task can go to an owner who left"] : []), ...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
   };
 }
 
@@ -1573,7 +1575,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       ...capsOf(f, play), untested: untestedSteps(f, play),
       got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
-      ownerMoved: ownerFieldMovedLine(f, play), owners: ownersAtB(f, play),
+      ownerMoved: ownerFieldMovedLine(f, play), leftOwner: leftOwnerLines(f, play), owners: ownersAtB(f, play),
     };
   }
   const cuts = all && play.deliverable === "workflow" ? readCutCounts(dir) : { cuts: [], problem: null };

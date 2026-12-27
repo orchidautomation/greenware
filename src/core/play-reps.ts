@@ -111,6 +111,9 @@ function ownerFieldsOf(f: Factory, play: PlayRef): OwnerFrom[] {
   return planFrom(playDir(f, play)) ?? (from ? [{ on: from.on, field: from.field }] : []);
 }
 
+/** The same by their own names, for a reader of the draft (send-to.ts). */
+export const ownerFieldNames = (f: Factory, play: PlayRef): string[] => ownerFieldsOf(f, play).map((x) => x.field);
+
 export function repsPrompt(f: Factory, play: PlayState): string {
   if (play.deliverable !== "workflow") return "";
   if (play.stage === "plan") {
@@ -1061,6 +1064,33 @@ function namesField(n: BuiltNode, field: string): boolean {
 export function ownerUnseenLine(f: Factory, play: PlayState): string | null {
   const unseen = play.deliverable === "workflow" ? snapshotOf(f, play)?.ownerFieldUnseen : undefined;
   return unseen?.length ? `Greenware can't tell from the draft that it reads a record's owner from ${and(unseen)}: no step names that field. Look at who gets the tested rows before you say yes` : null;
+}
+
+/** A sentence that says what happens with the work of a rep who left. */
+const A_REP = "\\b(?:owners?|reps?|AEs?|account executives?|sellers?|sales ?(?:person|people))\\b";
+const LEFT = new RegExp(`${A_REP}[^.;]{0,60}\\b(?:left(?! (?:out|over|in|for|to|blank|empty|unset|as|without)\\b)|leaves|departed|no longer (?:works?|with|at|here|there|active|employed)|inactive|deactivated|not active)\\b|\\b(?:departed|inactive|former|deactivated)\\b[^.;]{0,20}${A_REP}`, "i");
+const ELSE = /\b(?:takes? over|took over|taking over|successors?|replacements?|reassign(?:s|ed)?|instead|manager|some(?:body|one) else|another (?:rep|AE|owner|person)|held)\b/i;
+/** What the play promised of the work of an owner who left: the list Gate A showed, or else the plan's own sentence. */
+function promisedForLeft(f: Factory, play: PlayState): string | null {
+  const list = usesReps(f, play) ? readable(f, play.client) : null;
+  for (const rep of list && typeof list !== "string" ? list.reps : []) {
+    const h = handsTo(list && typeof list !== "string" ? list.reps : [], rep);
+    if (rep.status === "left" && "to" in h) return `${repName(rep)} left, and by your rep list every account they own goes to ${repName(h.to)}`;
+  }
+  for (const file of ["plan.md", "spec.md", "contract.json"]) {
+    const path = join(playDir(f, play), file);
+    if (!existsSync(path)) continue;
+    const said = readFileSync(path, "utf8").split(/\n|(?<=[.!?])\s|"/).map((x) => inOneLine(x).replace(/^[\s\-*|#>]+|[\s|]+$/g, "")).find((x) => LEFT.test(x) && ELSE.test(x) && !/\beven (?:if|when)\b/i.test(x));
+    if (said) return `${file} says: ${said.replace(/[.\s]+$/, "").slice(0, 300)}`;
+  }
+  return null;
+}
+/** Gate B's first lines on each rep task that gives an owner's work to that owner, where the play promised something else for one who left. */
+export function leftOwnerLines(f: Factory, play: PlayState): string[] {
+  const tasks = play.deliverable === "workflow" ? (snapshotOf(f, play)?.sends ?? []).filter((x) => x.assignee?.by === "owner") : [];
+  const promised = tasks.length ? promisedForLeft(f, play) : null;
+  if (!promised) return [];
+  return tasks.map((x) => `"${x.step}" doesn't do what was planned for an owner who left. ${upper(promised)}. This task goes to the owner that "${(x.assignee as { step: string }).step}" gives, who may be the one who left. To change it: gw reject ${refString(play)} --gate B --to plan --comment ${quoteArg(inOneLine(`"${x.step}": give the work to whom the rep list names, in Slack or the CRM`))}`);
 }
 
 /** Why a real row was held, by how its `reason` reads. */

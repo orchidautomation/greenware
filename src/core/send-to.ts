@@ -1,11 +1,11 @@
 import { type DraftFacts, draftRoutes, fixedField, isKnown, leavesClay, stepWrites } from "./draft-reach.ts";
 import { namesSend } from "../clay/action-reach.ts";
-import type { Factory } from "./factory.ts";
+import { type Factory, FactoryError } from "./factory.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
 import { type BuiltNode, builtNodes, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, type PlanGraphNode, planGraph } from "./plan-graph.ts";
 import { type PlayRef, playDir } from "./play.ts";
-import { isWho, WHO_NODE } from "./reps.ts";
+import { isWho, loadReps, ownerKey, WHO_NODE } from "./reps.ts";
 import type { DraftSend } from "./schemas.ts";
 import { oneLine, quoteArg } from "./reasons.ts";
 import { holdsSecret } from "./secrets.ts";
@@ -200,6 +200,8 @@ export interface SendsOf {
   settings?: readonly string[];
   /** Whether a fixed value is somebody on the client's rep list. */
   onList?: (value: string) => boolean;
+  /** The fields the plan reads a record's owner from, by their own names. */
+  ownerFields?: readonly string[];
 }
 
 const REPLAN = "To change the plan, a person runs: ";
@@ -261,7 +263,7 @@ function stepErrors(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<st
   const names = (x: unknown) => typeof x !== "object" && (gets.says.split(/[\s,;()]+/).some((w) => w.toLowerCase() === String(x).toLowerCase()) || norm(gets.says.replace(/^fixed:/i, "")) === norm(String(x)));
   const setting = (x: Field) => !!x.straight && nodes.find((y) => y.id === x.straight!.from)?.name === SETTINGS_NODE && !!d.settings?.includes(x.straight.path.replace(/^\$\./, ""));
   if (isRecord(n.raw.repTask)) {
-    if (gets.kind === "fixed") return userOf(n) ? [] : [`gives its rep task to a Clay user who changes from row to row, and the plan says ${gets.says}`];
+    if (gets.kind === "fixed") return userOf(d, n) ? [] : [`gives its rep task to a Clay user who changes from row to row, and the plan says ${gets.says}`];
     return isTask(null, gets.says) ? [] : [REP_TASK(n.name).replace(/^"[^"]*" /, "")];
   }
   if (gets.kind === "user") return ["isn't a Clay rep task, and the plan says a Clay user gets it"];
@@ -339,8 +341,61 @@ const theField = (d: SendsOf, n: BuiltNode, c: Call, gets?: Gets | null): Field 
   const field = to ? c.fields.find((x) => x.key === to.field) : gets?.field ? byName(c, gets.field) : undefined;
   return field && fixedField(d.graph, n.raw, field.key) !== "" ? field : undefined;
 };
-/** The one Clay user a rep task goes to, by id. */
-const userOf = (n: BuiltNode): string | null => (isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) && typeof n.raw.repTask.assignee.userId === "string" ? n.raw.repTask.assignee.userId : null);
+/** The input that says whom a rep task goes to, when its settings leave that to one: Clay takes a user's ID or a member's email there. */
+const ASSIGNEE = ["assignee", "assigneeId"];
+/** The one Clay user a rep task goes to, whatever the row, by id or email. */
+function userOf(d: Pick<SendsOf, "graph">, n: BuiltNode): string | null {
+  const said = isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) ? n.raw.repTask.assignee : null;
+  if (!said) return null;
+  const value = said.type === "input" ? ASSIGNEE.map((x) => fixedField(d.graph, n.raw, x)).find((x) => x !== undefined) : said.userId;
+  return (typeof value === "string" || typeof value === "number") && String(value).trim() ? String(value).trim() : null;
+}
+
+/** The CRMs' own fields for a record's owner. */
+const CRM_OWNERS = ["OwnerId", "hubspot_owner_id"];
+const escaped = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * Whom a rep task goes to, by what the draft does. It is the record's owner only where a step can be seen to read one of
+ * the owner fields and hand it on: a path that ends in it, code that gives what it read there, or the very value that
+ * WHO_NODE is given as the owner, from a step that reads that field. A name alone ("Account owner", `owner_id`) shows nothing.
+ */
+function assigneeOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string>, n: BuiltNode): NonNullable<DraftSend["assignee"]> {
+  const fixed = userOf(d, n);
+  if (fixed) return { by: "fixed", value: fixed };
+  const at = isRecord(n.raw.repTask) && isRecord(n.raw.repTask.assignee) && n.raw.repTask.assignee.type === "input" ? ASSIGNEE.flatMap((x) => callsOf(n).calls.flatMap((c) => c.fields.filter((y) => y.key === x)))[0]?.straight ?? ASSIGNEE.map((x) => pinOf(isRecord(n.raw.inputSchema) ? n.raw.inputSchema[x] : null)).find((x) => x) : null;
+  if (!at) return { by: "unknown" };
+  const fields = [...new Set([...(d.ownerFields ?? []), ...CRM_OWNERS])].map((x) => x.split(".").at(-1)!);
+  const field = `(?:${fields.map(escaped).join("|")})`;
+  const read = `(?:(?:\\.get|get_input)\\(\\s*["']${field}["']|\\[\\s*["']${field}["']\\s*\\])`;
+  const isOwners = (p: Pin) => nodes.some((y) => who.has(y.id) && (({ from, path }) => from === p.from && path === p.path)(pinOf(propsOf(y).owner_id) ?? { from: "", path: "" }));
+  const follow = (p: Pin, met: ReadonlySet<string>): "id" | "address" | "list-id" | "list-address" | null => {
+    if (who.has(p.from)) return ANSWER.test(p.path) ? (p.path.endsWith("_email") ? "list-address" : "list-id") : null;
+    const step = nodes.find((y) => y.id === p.from);
+    if (!step || met.has(step.id)) return null;
+    const kind = nodeKind(step.type);
+    if (kind === "tool" || kind === "trigger") {
+      if (new RegExp(`(?:^|\\.)${field}$`).test(p.path)) return "id";
+      if (/(?:^|\.)Owner\.Email$/.test(p.path)) return "address";
+      return isOwners(p) && new RegExp(`(?<!\\w)${field}(?!\\w)`).test(JSON.stringify(step.raw.tools ?? null)) ? "id" : null;
+    }
+    // A merge or an agent hands on what it got under any name.
+    if (kind !== "code") return null;
+    const code = typeof step.raw.code === "string" ? step.raw.code.replace(/^\s*#.*$/gm, "") : "";
+    const key = /^\$\.(\w+)$/.exec(p.path)?.[1];
+    if (!key) return null;
+    // What it gives under that name: one of its inputs as it is, or what it read in the owner's field.
+    const all = [...code.matchAll(new RegExp(`["']${key}["']\\s*:\\s*([^\\n]*)`, "g"))];
+    const given = all.length === 1 ? all[0]![1]! : "";
+    const input = /^context\.get_input\(\s*["'](\w+)["']\s*\)(?:\s*or\s*(?:""|''|None))?\s*(?:[,}]|$)/.exec(given)?.[1];
+    const from = input ? pinOf(propsOf(step)[input]) : null;
+    if (from && (code.match(/\breturn\b/g) ?? []).length === 1) return follow(from, new Set([...met, step.id]));
+    return new RegExp(`^[^,}]*${read}`).test(given) || (isOwners(p) && new RegExp(read).test(code)) ? "id" : null;
+  };
+  const found = follow(at, new Set());
+  if (!found) return { by: "unknown" };
+  const what = found.endsWith("address") ? ("address" as const) : ("id" as const);
+  return found.startsWith("list") ? { by: "list", what } : { by: "owner", step: nodes.find((y) => y.id === at.from)!.name, what };
+}
 
 /** What a step uses for who gets it, in words, whether the record's owner is among it, and what Greenware can't tell. */
 function usesOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string>, n: BuiltNode, gets: Gets | null): Omit<DraftSend, "id" | "step" | "says"> {
@@ -356,7 +411,7 @@ function usesOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string
     const to = recipientOf(c);
     const field = theField(d, n, c, gets);
     const values = c.fields.map((x) => ({ x, ...valueOf(d, nodes, who, n, x, x === field ? !!to || gets?.kind === "fixed" : !!to && IS_RECORD.test(c.action) && "short") }));
-    const own = values.filter(({ x, owner: o }) => o || x === field || (task && x.key === "assigneeId"));
+    const own = values.filter(({ x, owner: o }) => o || x === field || (task && ASSIGNEE.includes(x.key)));
     const named = values.find(({ x }) => !to && x === field);
     // Where neither Greenware nor the plan knows which field says who gets it, each of them may be it: all are shown. Of a step that reaches nobody, those that hold somebody.
     const shown = gets?.kind === "nobody" ? values.filter((v) => v.holds && v.holds !== "maybe") : named ? [named] : (to || task) && own.length ? own : values;
@@ -373,10 +428,10 @@ function usesOf(d: SendsOf, nodes: readonly BuiltNode[], who: ReadonlySet<string
     if (c.fn ? !(gets?.kind === "rep" && sureInside(d, c)) : !seen) blind = "who";
     else if (!c.fn && !named && (!to || (!field && !IS_RECORD.test(c.action)))) blind ??= "field";
   }
-  const user = userOf(n);
+  const user = task ? userOf(d, n) : null;
   if (user) uses.push(`the Clay user ${user}`);
   if (task && user ? gets?.kind === "fixed" && !gets.says.split(/[\s,;()]+/).includes(user) : task && !uses.length) blind = user ? "user" : "who";
-  return { uses: [...new Set(uses)], ...(also.length ? { also: [...new Set(also)] } : {}), ...(varies.length ? { varies: [...new Set(varies)] } : {}), ...(owner ? { owner: true as const } : {}), ...(noOwner ? { noOwner: true as const } : {}), ...(task ? { task: true as const } : {}), ...(blind ? { blind } : {}) };
+  return { uses: [...new Set(uses)], ...(also.length ? { also: [...new Set(also)] } : {}), ...(varies.length ? { varies: [...new Set(varies)] } : {}), ...(owner ? { owner: true as const } : {}), ...(noOwner ? { noOwner: true as const } : {}), ...(task ? { task: true as const, assignee: assigneeOf(d, nodes, who, n) } : {}), ...(blind ? { blind } : {}) };
 }
 const UNREADABLE = "a value Greenware can't read";
 const wordsOf = (key: string) => key.split("|").at(-1)!.replace(/([a-z0-9])([A-Z])/g, "$1 $2").toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).join(" ");
@@ -554,8 +609,23 @@ type Known = Pick<DraftSend, "step" | "says" | "task"> & { /** The field the pla
 /** Each step that acts outside Clay once the play is live, with who gets it: as planned at Gate A, and as built at Gate B. */
 export function sendLines(f: Factory, play: PlayRef, gate: "A" | "B"): SendLine[] {
   const known = gate === "A" ? plannedSends(playDir(f, play)) : builtSends(shownSnapshot(f, play));
-  const lines = linesOf(known);
+  const lines = linesOf(known, namedOn(f, play.client));
   return lines.length ? [{ text: "Once live, this acts outside Clay:", tone: "heading" }, ...lines.map((x) => ({ ...x, text: `  ${x.text}` }))] : [];
+}
+
+/** Who the client's rep list says an ID or an address is, or null. */
+function namedOn(f: Factory, clientId: string): (value: string) => string | null {
+  return (value) => {
+    let reps: ReturnType<typeof loadReps>["reps"];
+    try {
+      reps = loadReps(f, clientId).reps;
+    } catch (e) {
+      if (e instanceof FactoryError) return null; // a list nobody can read names nobody, and its own line says so
+      throw e;
+    }
+    const rep = reps.find((x) => ownerKey(x.ownerId) === ownerKey(value) || x.email === value.toLowerCase());
+    return rep?.name ? `${rep.name}${rep.status === "left" ? ", who left" : ""}` : null;
+  };
 }
 
 function plannedSends(dir: string): Known[] {
@@ -571,19 +641,21 @@ function plannedSends(dir: string): Known[] {
 }
 
 function builtSends(snap: ReturnType<typeof shownSnapshot>): Known[] {
-  if (snap?.sends) return snap.sends.map((x) => ({ ...x, built: x }));
+  // Where no step names the owner's field, nothing the draft holds is known to be the record's owner (ownerUnseenLine).
+  const plain = (all: string[]) => (snap?.ownerFieldUnseen ? all.map((x) => x.replace(/the record's owner \((`[^`]*` of "[^"]*")\)/g, "$1")) : all);
+  if (snap?.sends) return snap.sends.map((x) => ({ ...x, built: { ...x, uses: plain(x.uses), ...(x.also ? { also: plain(x.also) } : {}) } }));
   // Built by a gw that didn't record it: the steps are known, and what they use isn't.
   return Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.nodeType !== "trigger" && !nodeReach(n.nodeType ?? "", n.tools).inside).map(([, n]) => ({ step: n.name, says: null }));
 }
 
 /** The one place that says who gets what, for both gates. Steps nobody gets anything from, as far as anyone can tell, share a line. */
-export function linesOf(known: readonly Known[]): SendLine[] {
+export function linesOf(known: readonly Known[], named: (value: string) => string | null = () => null): SendLine[] {
   const silent = known.filter((x) => x.says && readGets(x.says)?.kind === "nobody" && !x.but && !x.built?.uses.length);
   // A plan written before it had to say: one line, with every step in it.
   const unsaid = known.filter((x) => !x.says && !x.but && !x.built);
   const [these, only] = silent.length === 1 ? ["this", "reads or saves"] : ["these", "read or save"];
   return [
-    ...known.filter((x) => !silent.includes(x) && (unsaid.length < 2 || !unsaid.includes(x))).map(lineOf),
+    ...known.filter((x) => !silent.includes(x) && (unsaid.length < 2 || !unsaid.includes(x))).map((x) => lineOf(x, named)),
     ...(unsaid.length > 1 ? [{ text: `${unsaid.map((x) => x.step).join(", ")} → may send or write. The plan doesn't say who gets it, and Greenware didn't check it.`, tone: "warn" as const }] : []),
     // At Gate B only the steps Greenware can't see into are left here, and only the plan says that they send nothing.
     // Short, because on the board each wrapped row pushes Verify's verdict further down the panel. What to do comes first, because the watch pane cuts a line at its edge.
@@ -599,19 +671,31 @@ const BLIND = {
   user: "Greenware can't tell whether that is the person the plan names.",
 };
 
-function lineOf({ step, says, field, task, but, built }: Known): SendLine {
+/** Whom a built rep task goes to: one statement, of what the draft does. */
+function taskGoes(a: DraftSend["assignee"], named: (value: string) => string | null): string {
+  const unchecked = (what: "id" | "address") => `Greenware didn't check that this ${what === "id" ? "ID is a Clay user" : "address is a Clay user's"}.`;
+  switch (a?.by) {
+    case "owner": return `the owner${a.what === "id" ? " ID" : "'s email address"} that "${a.step}" gives for each record. Your rep list isn't used, so it can go to someone who left. ${unchecked(a.what)}`;
+    case "list": return `whoever your rep list names for each record, by their ${a.what === "id" ? "owner ID" : "email address"}. ${unchecked(a.what)}`;
+    case "fixed": { const who = named(a.value); return `always the same person, whatever the record: the Clay user ${a.value}${who ? ` (${who}, by your rep list)` : ""}.`; }
+    default: return "Greenware can't tell from the draft who gets it.";
+  }
+}
+
+function lineOf({ step, says, field, task, but, built }: Known, named: (value: string) => string | null): SendLine {
   if (but === "after") return { text: `${step} → nobody itself, says the plan. The steps after it are listed on their own.` };
   if (but) return { text: `${step} → nobody, says the plan, and the plan's own words for it say that it may send. Check what it does.`, tone: "warn" };
   const gets = says ? readGets(says) : null;
   const changes = task && gets && gets.kind !== "fixed";
-  const to = !says ? (built ? "" : "may send or write") : changes ? "a Clay user, not checked against your rep list" : gets?.kind === "nobody" ? "nobody, says the plan" : `${says}${field ? ` (in \`${field}\`)` : ""}${gets?.kind === "rep" && !built ? ", as the client's rep list says, or nobody" : ""}`;
+  if (task && built && !built.idle && gets?.kind !== "fixed") return { text: `${step} → ${taskGoes(built.assignee, named)}${says ? "" : " The plan doesn't say who gets it."}`, tone: "warn" };
+  const to = !says ? (built ? "" : "may send or write") : changes ? "a Clay user, who may change with each record" : gets?.kind === "nobody" ? "nobody, says the plan" : `${says}${field ? ` (in \`${field}\`)` : ""}${gets?.kind === "rep" && !built ? ", as the client's rep list says, or nobody" : ""}`;
   if (built?.idle) return { text: `${step} → ${to}, says the plan. As built, it sends nothing outside Clay.` };
   const warnings = [
     ...(says ? [] : ["The plan doesn't say who gets it, and Greenware didn't check it."]),
     ...(gets?.kind === "nobody" ? ["Greenware can't tell whether it only reads."] : []),
     ...(built?.blind && gets?.kind !== "nobody" ? [BLIND[built.blind]] : []),
     ...(built?.owner && says && !changes ? ["Not checked against your rep list."] : []),
-    ...(changes ? ["Check in Clay who that is: the confirmed list holds CRM owners."] : []),
+    ...(changes ? ["Your rep list isn't used, so it can go to someone who left."] : []),
     ...(built?.also ? [`It also holds ${built.also.join(", ")}: check whether they get it too.`] : []),
   ];
   // Said without a warning: a subject or a body that changes by row is what most messages have.
