@@ -15,7 +15,7 @@ import { argsHash, createApprovedSignals, ENGINE_SIGNAL_BY, engineSignalLines, r
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
-import { approvalPath, decideGate, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -25,7 +25,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 
@@ -63,11 +63,11 @@ test("approving Gate A has the engine create the signal paused, once, from the h
   t = tempFactory({ gold: true });
   const ref = await atGate("sig-happy");
   // Gate A shows exactly what approving pre-authorizes, and asks no --ack-todo for it.
-  const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text);
-  const at = lines.indexOf("Approving also has the engine create this signal paused, once, before Build (prereqs.json signals):");
+  const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim());
+  const at = lines.lastIndexOf("Approving also has the engine create this signal paused, once, before Build (prereqs.json signals):");
   expect(at).toBeGreaterThan(-1);
-  expect(lines[at + 1]).toBe('  signal.news: News "[GREENWARE] sig-happy: funding news" watching [GREENWARE] sig-happy: qualified, weekly');
-  expect(lines[at + 2]).toBe(`    clay signals create --type News --name '[GREENWARE] sig-happy: funding news' --input '{"entityType":"ACCOUNT","segmentIds":["audience:[GREENWARE] sig-happy: qualified"]}' --schedule weekly`);
+  expect(lines[at + 1]).toBe('signal.news: News "[GREENWARE] sig-happy: funding news" watching [GREENWARE] sig-happy: qualified, weekly');
+  expect(lines[at + 2]).toBe(`clay signals create --type News --name '[GREENWARE] sig-happy: funding news' --input '{"entityType":"ACCOUNT","segmentIds":["audience:[GREENWARE] sig-happy: qualified"]}' --schedule weekly`);
   expect(lines[at + 3]).toContain("Its price is unknown until it's created: read it in Clay, then decide whether to resume it");
   expect(lines[at + 3]).toContain("gw action acme/sig-happy --confirm -- signals resume <its td_ id>");
   expect(lines[at + 4]).toContain("one more Clay prompt (aar_…)");
@@ -342,7 +342,7 @@ function engineCreate(ref: PlayRef, args: string[], claimFor = args) {
 
 type Config = Record<string, any>;
 const external = (ref: PlayRef) => loadSetup(t.f, ref)!.external.find((x) => x.key === "signal.news")!;
-const gateA = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n");
+const gateA = (ref: PlayRef) => gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim()).join("\n");
 const approve = (ref: PlayRef) => decideGate(t.f, ref, { gate: "A", decision: "approved" });
 const build = (ref: PlayRef) => advance(t.f, ref, { runner: new ScriptedRunner("engine-signal"), maxSteps: 1 });
 
@@ -385,7 +385,7 @@ for (const [field, change] of Object.entries(CHANGES)) {
     expect(shown).not.toContain("(already created)");
     expect(shown).toContain("(CHANGED since its signal was made)");
     expect(shown).toContain(`was: clay signals create --type News --name '[GREENWARE] sig-change: funding news' --input '{"entityType":"ACCOUNT","segmentIds":["audience:[GREENWARE] sig-change: qualified"]}' --schedule weekly`);
-    expect(shown.split("\n").find((l) => l.startsWith("    now: "))).not.toBe(shown.split("\n").find((l) => l.startsWith("    was: "))!.replace("was:", "now:"));
+    expect(shown.split("\n").find((l) => l.startsWith("now: "))).not.toBe(shown.split("\n").find((l) => l.startsWith("was: "))!.replace("was:", "now:"));
     expect(shown).toContain(`The old signal (${value}, trigger ${triggerId}) is still in Clay, unchanged`);
     const keep = `gw todo done acme/sig-change signal.news --value "${value}"`;
     expect(shown).toContain(keep);
@@ -436,7 +436,7 @@ test("or the person keeps the old one for the new plan: their word is recorded, 
   for (const stage of ["build", "verify", "audit"]) expect([stage, prompts[stage]]).toEqual([stage, expect.stringMatching(kept)]);
   expect(engineSignalLines(t.f, ref).join()).toMatch(kept);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "Simulated Clay has too few records", ackTodos: personTodos(t.f, ref).filter((x) => !x.done).map((x) => x.key) });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "Simulated Clay has too few records", ackTodos: personTodos(t.f, ref).filter((x) => !x.done).map((x) => x.key) });
   await advance(t.f, ref, { runner, maxSteps: 30 });
   expect(prompts.document).toMatch(kept);
   expect(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8")).toMatch(kept);
@@ -485,6 +485,30 @@ test("a sig_ id a person recorded survives an unchanged replan; a changed config
   expect(gateA(ref)).toContain("(CHANGED since its signal was made)");
   expect(() => approve(ref)).toThrow(`signals delete ${trigger}`);
   // Only theirs: the engine never made one beside it.
+  expect(sent("signals create")).toHaveLength(1);
+});
+
+test("a damaged setup.json never leads to a second signal: Gate A refuses, and without a copy the person names theirs first", async () => {
+  t = tempFactory({ gold: true });
+  const { ref, value } = await byHand("sig-cut");
+  replanned(ref);
+  const p = join(playDir(t.f, ref), "setup.json");
+  const whole = readFileSync(p, "utf8");
+  for (const left of ["{}", "null", JSON.stringify({ ...JSON.parse(whole), external: [] }), whole.slice(0, 300)]) {
+    writeFileSync(p, left);
+    expect(() => approve(ref)).toThrow(/nothing was approved, because acme\/sig-cut is damaged .*which signals acme\/sig-cut already has in Clay/);
+  }
+  expect(() => createApprovedSignals(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }))).toThrow("isn't valid JSON");
+  expect(sent("signals create")).toHaveLength(1);
+  savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" });
+
+  // The documented steps: the file out of the way, approve without running on, name the signal, then run.
+  rmSync(p);
+  approve(ref);
+  expect(external(ref)).toMatchObject({ status: "pending" });
+  recordPersonTodoDone(t.f, ref, "signal.news", { value, by: "dana" });
+  await build(ref);
+  expect(external(ref)).toMatchObject({ status: "done", value });
   expect(sent("signals create")).toHaveLength(1);
 });
 
@@ -578,6 +602,8 @@ test("a signal deleted in Clay under an unchanged plan is created again on the p
   const again = "gw todo recreate acme/sig-deleted signal.news";
   replanned(ref);
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("is still in Clay, so it isn't created again");
+  // A password typed where the signal's key goes is never printed back.
+  expect(() => recreateSignal(t.f, ref, "password: hunter2-Zk9", "dana")).toThrow("has no signal … in its plan. Its signals: signal.news");
   injectFault(t.f.root, { command: "signals get", kind: "error", exitCode: 4, code: "rate_limited", message: "slow down" });
   expect(() => recreateSignal(t.f, ref, "signal.news", "dana")).toThrow("Clay couldn't say whether");
   const first = claim().triggerId!;

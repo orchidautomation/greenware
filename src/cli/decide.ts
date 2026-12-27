@@ -5,14 +5,22 @@
  */
 import type { Factory } from "../core/factory.ts";
 import { FactoryError } from "../core/factory.ts";
+import { resultsLine } from "../core/gate-b-ways.ts";
+import { playDamage } from "../core/inbox.ts";
 import type { RunInspection } from "../core/lease.ts";
-import { type Next, nextStep } from "../core/next.ts";
+import { type Next, nextStep, showFirst } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, refString } from "../core/play.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { ListChanged } from "../core/setup.ts";
+import { isSampleLine } from "../core/test-sample.ts";
+import { flagWords, GO_ON, type TypedFlag } from "../core/typed-flags.ts";
+import { commandOf } from "./args.ts";
 import { docsFor } from "./docs-links.ts";
 import type { Io } from "./drive.ts";
 import { forReader } from "./next-words.ts";
+import { printLine, wasRead } from "./raw-output.ts";
 import { dim, green, headline, nextLine, red, termWidth, truncate, visibleLength, wrapCommand, wrapHanging, wrapReflow, yellow } from "./format.ts";
 
 /** `✓ <what was recorded>`, cut to the width. */
@@ -83,7 +91,7 @@ export function whereLine(play: PlayState, n?: Next, width = termWidth()): strin
  * whole on its own line, still pasteable. With no command (a finished play) it points at `gw show`.
  */
 export function nextFor(play: PlayState, step: Next, width = termWidth()): string {
-  const n = forReader(step);
+  const n = forReader(showFirst(step));
   if (!n.command) return nextLine(`gw show ${refString(play)}`);
   const alts = (n.alternatives ?? []).filter((a) => a.command);
   const head = `${n.reason} → ${n.command}`;
@@ -120,6 +128,8 @@ export function nextFor(play: PlayState, step: Next, width = termWidth()): strin
 /**
  * The rest of the engine's status message after its first clause (requirements, gold data still missing, a
  * credit warning), dimmed and wrapped so nothing a person decides on is hidden; warnings are red.
+ * Past `max` parts the rest is counted, except a part that names a flag: the decision needs it, so it is
+ * always here, and before how much was tested (ORCHID-799). Those lines are always here too, and take no other's place.
  * The full text stays in `gw show`.
  */
 export function detailLines(play: PlayState, width = termWidth(), max = 5): string[] {
@@ -130,25 +140,44 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
     else parts.push(piece);
   }
   // Wrapped, not cut: these can carry the exact flag or file the decision needs.
-  const lines = parts.slice(0, max).flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
-  if (parts.length > max) lines.push(dim(`  · ${parts.length - max} more: gw show ${refString(play)}`));
+  const flag = (x: string) => /(^|\s)--[a-z]/.test(x);
+  const sample = parts.findIndex(isSampleLine);
+  const needed = sample < 0 ? [] : parts.slice(sample).filter((x) => flag(x) && !isSampleLine(x));
+  const ordered = sample < 0 ? parts : [...parts.slice(0, sample), ...needed, ...parts.slice(sample).filter((x) => !needed.includes(x))];
+  const first = new Set(ordered.filter((x) => !isSampleLine(x)).slice(0, max));
+  const kept = ordered.filter((x) => first.has(x) || flag(x) || isSampleLine(x));
+  const lines = kept.flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
+  if (parts.length > kept.length) lines.push(dim(`  · ${parts.length - kept.length} more: gw show ${refString(play)}`));
   return lines;
 }
 
 /** The lines after the `✓` line: where the play is now, any secondary detail (dimmed), and `next:`. */
-export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: number; log: string }; width?: number } = {}): string[] {
+export function landedText(play: PlayState, n: Next, opts: { detached?: { pid: number | null; log: string }; width?: number } = {}): string[] {
   const width = opts.width ?? termWidth();
   if (opts.detached) {
-    return [`${refString(play)} is running in the background ${dim(`(pid ${opts.detached.pid})`)}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
+    return [`${refString(play)} is running in the background${opts.detached.pid ? ` ${dim(`(pid ${opts.detached.pid})`)}` : ""}`, dim(truncate(`log: ${opts.detached.log}`, width)), nextLine(`gw wait ${refString(play)}`)];
   }
-  return [whereLine(play, n, width), ...detailLines(play, width), nextFor(play, n, width)];
+  if (play.stage === "gate_b" && play.status === "gate") {
+    // What was confirmed on real records is never cut to the width, and neither is why nothing was (ORCHID-782).
+    const first = (play.statusMessage ?? "").split(" · ")[0]!.replace(/^Gate B: /, "");
+    return [...wrapReflow(`${refString(play)} is ${statusPhrase(play)}${first ? `: ${first}` : ""}`, width).map(yellow), ...detailLines(play, width, 8), nextFor(play, n, width)];
+  }
+  const results = play.status === "done" ? (n.results ?? []).map((c) => resultsLine(c, true)) : [];
+  return [whereLine(play, n, width), ...detailLines(play, width), ...results, nextFor(play, n, width)];
+}
+
+/** A step's command with how the refused one was to go on (`--no-run`), where it takes that: pasted, it holds back the same. */
+function goingOn(command: string, typed: readonly TypedFlag[]): string {
+  const last = command.split(" && ").at(-1)!;
+  const takes = last.startsWith("gw ") ? commandOf(last.slice(3).split(" "))?.spec.boolean : undefined;
+  return `${command}${flagWords(typed.filter(([name]) => (GO_ON as readonly string[]).includes(name) && takes?.includes(name)))}`;
 }
 
 /**
  * A refusal from the engine, for a person: the one `gw:` line on stderr (unchanged, so scripts and `--json`
- * see what they always did) and `next:` on stdout, from where the play actually is. Anything else is rethrown.
+ * see what they always did) and `next:` on stdout, from where the play actually is, going on as `typed` says. Anything else is rethrown.
  */
-export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunInspection): number {
+export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, typed: readonly TypedFlag[] = [], run?: RunInspection): number {
   if (io.json || !(e instanceof FactoryError) || (e as { code?: unknown }).code !== undefined) throw e;
   let play: PlayState;
   try {
@@ -159,13 +188,22 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, run?: RunI
   // The refusal is the answer; a next step that can't be worked out (the artifact the refusal names is unreadable) points at gw show.
   let next: string;
   try {
-    next = nextFor(play, nextStep(f, play, run));
+    // Nothing else can be offered on a damaged play, and its refusal can say so itself.
+    if (playDamage(f, play)) next = e.message.endsWith("next: gw doctor") ? "" : nextLine("gw doctor");
+    else {
+      const step = nextStep(f, play, run);
+      const kept = <T extends { command: string | null }>(x: T): T => (x.command ? { ...x, command: goingOn(x.command, typed) } : x);
+      const n = { ...kept(step), ...(step.alternatives ? { alternatives: step.alternatives.map(kept) } : {}) };
+      // The approval that was refused, with what it needs added, rather than one that would be refused the same way.
+      next = nextFor(play, e instanceof ListChanged && e.command ? { ...n, command: e.command } : n);
+    }
   } catch {
     next = nextLine(`gw show ${refString(play)}`);
   }
-  console.error(`gw: ${e.message}`);
+  printLine(2, `gw: ${e.message}`);
   if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
-  io.print(next);
+  if (next) io.print(next);
+  if (wasRead(2)) refusalPrinted(e);
   return 1;
 }
 

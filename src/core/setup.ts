@@ -2,24 +2,34 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } from "../clay/clayx.ts";
+import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPending, reconcilePending } from "../clay/clayx.ts";
+import { carryOut, saidOfNamed } from "../clay/answers.ts";
+import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
+import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readJson, sha256 } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256, zodIssues } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { audienceReach } from "./live-lists.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
+import { visible } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
-import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
+import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingLine, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
+import { type GivenValue, seenInDraft } from "./draft-values.ts";
+import { type GateDecision, loadApproval } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
+import { printable } from "./printable.ts";
+import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, type PlayState, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
+import { shownSnapshot } from "./snapshot.ts";
+import { ANSWER, bringsOf, SECRET_PLACE, UNSAID } from "./todo-values.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 /**
@@ -31,7 +41,41 @@ import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 export function loadPrereqs(dir: string): Prereqs | null {
   const p = join(dir, "prereqs.json");
-  return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
+  return existsSync(p) ? readJson(p, Prereqs, isJson(readFile(p)) ? "Replan with a canonical DSL query and AST for each saved cut, then approve again." : againFrom(dir)) : null;
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How to get a cut-short file of the plan back: from git, or by planning again, with the command gw takes from where the play is now. */
+function againFrom(dir: string): string {
+  let state: { client?: unknown; id?: unknown; stage?: unknown; status?: unknown } = {};
+  try {
+    state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as typeof state;
+  } catch {}
+  const { stage, status } = state;
+  const ref = `${String(state.client)}/${String(state.id)}`;
+  // A published play is never planned again: that would only build a second workflow (gw reopen refuses it).
+  const over = status === "done" ? "finished" : status === "retired" ? "retired" : null;
+  if (over || stage === "document" || existsSync(join(dir, "published.json"))) {
+    return `Restore it from git${over ? "" : `, then gw retry ${ref}`}. ${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+  }
+  const again = '--comment "write the damaged file again"';
+  // What gw retry and gw reopen take is a play that has stopped.
+  const stop = ["blocked", "manual", "stopped"].includes(String(status)) ? "" : `gw stop ${ref}${status === "running" ? " --force" : ""} --comment "a file of the plan is damaged" && `;
+  const way = stage === "gate_a" && status === "gate" ? `gw reject ${ref} --gate A --to plan ${again}`
+    : stage === "gate_b" && status === "gate" ? `gw reject ${ref} --gate B --to plan ${again}`
+    : stage === "gate_a" ? `${stop}gw retry ${ref} --from plan`
+    : ["build", "verify", "audit", "gate_b", "publish"].includes(String(stage)) ? `${stop}gw reopen ${ref} --gate A ${again}`
+    : status === "running" ? `${stop}gw retry ${ref}`
+    : `gw ${status === "ready" ? "run" : "retry"} ${ref}`;
+  return `Restore it from git, or have it written again: ${way}`;
 }
 
 /**
@@ -42,7 +86,7 @@ export function loadPrereqs(dir: string): Prereqs | null {
  */
 export type PersonTodo = Prereqs["external"][number] & {
   done: boolean; engine?: Prereqs["signals"][number]; savedLists?: string[]; readAsLaunch?: true;
-  required: boolean; reason?: string; connection?: string; setting?: OpenTodo["setting"];
+  required: boolean; reason?: string; connection?: string; setting?: OpenTodo["setting"]; brings?: OpenTodo["brings"];
 };
 
 /**
@@ -53,22 +97,37 @@ const SAVE_ALL_LISTS = new Set(["suppression.save", "suppression.lists"]);
 
 /**
  * The lists that satisfy a to-do about saving suppression lists, when they are all saved: `suppression.save`
- * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one. Anything else
- * (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
- * saved lists applies none, or a list it names is not saved yet.
+ * and `suppression.lists` name every list the plan applies, `suppression.<name>` that one, and its text can name more.
+ * Anything else (`suppression`, `suppression.dnc-sync`) is a person's own task. Null when the key isn't one, a plan without
+ * saved lists applies none, its text asks for more than saving, or a list it names is not saved yet.
  */
-function listsSavedFor(key: string, lists: { needed: string[]; missing: string[] }): string[] | null {
-  if (!lists.needed.length) return null;
-  const named = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
-  return named.length && named.every((n) => !lists.missing.includes(n)) ? named : null;
+function listsSavedFor({ key, what }: Pick<Prereqs["external"][number], "key" | "what">, lists: { needed: string[]; missing: string[] }): string[] | null {
+  const byKey = SAVE_ALL_LISTS.has(key) ? lists.needed : lists.needed.filter((n) => key === `suppression.${n}`);
+  const byText = byKey.length ? listsToSave(what, lists.needed) : null;
+  if (!byText) return null;
+  const named = lists.needed.filter((n) => byKey.includes(n) || byText.includes(n));
+  return named.every((n) => !lists.missing.includes(n)) ? named : null;
 }
 
-const SAVE_WORDS = new Set("save saved the your this all both of for as and a an client client's play play's plan plan's suppression list lists csv file files gw --csv".split(" "));
-/** Whether a to-do asks for nothing but saving the lists: that they are saved proves only that (as readProvesIt, owed.ts). */
-const asksOnlyToSave = (what: string, names: readonly string[]): boolean => {
-  const words = what.toLowerCase().split(/[^\w'’-]+/).filter(Boolean).map((w) => w.replace("’", "'"));
-  return words.includes("save") && words.every((w) => SAVE_WORDS.has(w) || names.includes(w));
-};
+/**
+ * The lists a to-do asks to save, when saving them is all it asks: that they are saved proves only that (as readProvesIt,
+ * owed.ts). Read as one whole sentence, "Save <these lists> [as CSV] [for this client]". Null for any other: one more
+ * word, in any script, may ask for something the engine can't see.
+ */
+function listsToSave(what: string, needed: readonly string[]): string[] | null {
+  const text = what.toLowerCase().replaceAll("’", "'").replace(/\s+/g, " ").replace(/\.$/, "").trim();
+  const m = /^save ((?:(?:the|your|this|all|both|a) )*)((?:client's|play's|plan's) )?(.*?)(?: as (?:a )?csv(?: files?)?)?(?: for (?:the|this|your) (?:client|play|plan))?$/.exec(text);
+  if (!m) return null;
+  const said = m[3]!.replace(/ ?\b(?:csv )?(?:lists?|files?)$/, "").replace(/ ?\bsuppression$/, "").replace(/^suppression\b ?/, "");
+  const named = said ? said.split(/, and |, | and /).map((n) => n.replace(/^the /, "")) : [];
+  if (!named.every((n) => needed.includes(n))) return null;
+  if (named.length) return / both /.test(` ${m[1]}`) && named.length !== 2 ? null : named;
+  // "the lists" is every list. What names none of them has to say "lists": "Save the file" could be any file.
+  if (!/\blists?$/.test(m[3]!) && !/\bsuppression (?:csv )?files?$/.test(m[3]!)) return null;
+  if (/ both /.test(` ${m[1]}`) && needed.length !== 2) return null;
+  // One list, named by nothing but the to-do's key.
+  return /\b(?:lists|files)$/.test(m[3]!) || / (?:all|both) /.test(` ${m[1]}`) ? [...needed] : [];
+}
 
 type Recorded = SetupRecord["external"][number];
 type Asked = Pick<Prereqs["external"][number], "key" | "what">;
@@ -171,10 +230,10 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
   return prereqs.external.map((x) => {
     const engine = prereqs.signals.find((s) => s.key === x.key);
     const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
-    const savedLists = !todo.setting && asksOnlyToSave(x.what, lists.needed) ? listsSavedFor(x.key, lists) : null;
+    const savedLists = todo.setting ? null : listsSavedFor(x, lists);
     const due = dueBy(todo, raw);
-    const { reason, connection, setting, required } = todo;
-    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
+    const { reason, connection, setting, required, brings } = todo;
+    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), ...(brings ? { brings } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
   });
 }
 
@@ -198,36 +257,171 @@ export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
  * snapshot, which the draft doesn't hold, or a connection, a list or an account the live workflow can't work without
  * (owed.ts). Gate B and Publish both refuse on it, naming all of it at once. The person may publish without the last
  * kind: `acked` holds the keys they named in --ack-todo. `after` is the way on when the draft must be built again,
- * `again` when it needn't be.
+ * `again` when it needn't be. `without` says how to publish without the last kind where --ack-todo can't be given.
  */
-export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string } = {}): string | null {
-  const recorded = loadSetup(f, ref)?.external ?? [];
+export function goLiveProblem(f: Factory, ref: PlayRef, after: string, opts: { acked?: readonly string[]; again?: string; without?: (keys: string[]) => string; read?: string | null } = {}): string | null {
   const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
   const open = owedTodos(f, ref).filter((x) => x.holds && (x.needsValue || !opts.acked?.includes(x.key)));
-  const late = [...todos.values()].filter((x) => {
-    const r = recorded.find((s) => s.key === x.key);
-    return !x.engine && (x.setting || x.readAsLaunch) && x.done && !!r?.value && !!r.doneAt && Date.parse(r.doneAt) >= Date.parse(snapshotAt);
-  });
-  if (!open.length && !late.length) return null;
+  const lacking = missingValues(f, ref);
+  const missing = lacking.filter((x) => x.how !== "unread");
+  const unread = opts.read === undefined ? [] : lacking.filter((x) => x.how === "unread");
+  const again = opts.again ?? "approve again";
+  if (!open.length && !missing.length) return unread.length ? `gw couldn't read the draft in Clay to see whether it holds ${unread.map((x) => x.name).join(" and ")}${opts.read ? ` (${opts.read})` : ""}. Once Clay answers, ${again}` : null;
   const line = (x: OwedTodo) => {
     const s = todos.get(x.key)?.setting;
-    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}): ${x.command}${x.needsValue ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
+    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}${x.brings === "unsaid" ? `; ${UNSAID}` : x.brings === "secret" ? `; ${SECRET_PLACE}` : ""}): ${x.command}${x.needsValue || opts.without ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
   };
-  const rebuild = late.length > 0 || open.some((x) => x.needsValue);
-  const way = rebuild ? after : opts.again ?? "approve again";
+  const rebuild = missing.length > 0 || open.some((x) => x.needsValue);
+  const way = rebuild ? after : again;
   const parts = [
     open.length && `${open.length === 1 ? "one thing only you can supply is" : `${open.length} things only you can supply are`} still missing: ${open.map(line).join("; ")}`,
-    late.length && `${late.map((x) => x.setting?.name ?? x.key).join(", ")} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the draft doesn't hold ${late.length === 1 ? "it" : "them"}`,
+    ...missingWords(missing, "draft"),
   ].filter(Boolean);
-  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}`;
+  const free = opts.without ? open.filter((x) => !x.needsValue).map((x) => x.key) : [];
+  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}${missing.filter((x) => x.notNeeded).map((x) => `. If ${notNeededWhen(x)}: ${x.notNeeded}, then ${again}`).join("")}${free.length ? `. ${opts.without!(free)}` : ""}`;
 }
 
-/** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
+/** A value a person gave that the workflow doesn't show it holds. */
+export interface MissingValue {
+  key: string;
+  /** Its setting's name, else its key. */
+  name: string;
+  value: string;
+  /** When it was recorded. */
+  at: string;
+  /** `late`: recorded after the draft was built, and not found in it. `unseen`: looked for, and not found. `unread`: nobody has looked yet. */
+  how: "late" | "unseen" | "unread";
+  /** Says that no step has to hold it. Null for a setting: the workflow reads that one from its settings step. */
+  notNeeded: string | null;
+}
+
+/** Every value a person gave, as a step would hold it. One they said the workflow doesn't need isn't looked for. */
+export function givenValues(f: Factory, ref: PlayRef): GivenValue[] {
+  const lines = new Map(playSettings(f, ref).map((s) => [s.key, settingLine(s)]));
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  return personTodos(f, ref).flatMap((x) => {
+    const r = recorded.find((s) => s.key === x.key);
+    return x.engine || !x.done || !r?.value || r.noValue ? [] : [{ key: x.key, value: r.value, ...(lines.has(x.key) ? { line: lines.get(x.key)! } : {}) }];
+  });
+}
+
+/**
+ * The values the tested draft, or the workflow published from it, isn't shown to hold. Only a value found in its steps
+ * counts as held (draft-values.ts). The time it was recorded can say that it came too late, never that it is there.
+ */
+export function missingValues(f: Factory, ref: PlayRef): MissingValue[] {
+  const snap = shownSnapshot(f, ref);
+  if (!snap) return [];
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
+  return givenValues(f, ref).flatMap((g) => {
+    const seen = seenInDraft(f, ref, snap.snapshotId, g);
+    if (seen) return [];
+    const at = recorded.find((s) => s.key === g.key)!.doneAt ?? "";
+    const setting = todos.get(g.key)!.setting;
+    return [{ key: g.key, name: setting?.name ?? g.key, value: g.value, at, how: Date.parse(at) >= Date.parse(snap.takenAt) ? "late" as const : seen === false ? "unseen" as const : "unread" as const, notNeeded: setting ? null : `gw todo done ${refString(ref)} ${g.key} --no-value` }];
+  });
+}
+
+const them = (xs: readonly unknown[]) => (xs.length === 1 ? "it" : "them");
+
+/** What is wrong with these values, one sentence for each way: they came too late, or gw can't find them. */
+export function missingWords(missing: readonly MissingValue[], where: "draft" | "live workflow"): string[] {
+  const late = missing.filter((x) => x.how === "late");
+  const unseen = missing.filter((x) => x.how === "unseen");
+  const names = (xs: readonly MissingValue[]) => xs.map((x) => x.name).join(", ");
+  return [
+    ...(late.length ? [`${names(late)} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the ${where} doesn't hold ${them(late)}`] : []),
+    ...(unseen.length ? [`gw can't see ${names(unseen)} in the ${where}: no step holds ${unseen.map((x) => `"${x.value}"`).join(" or ")} as you gave ${them(unseen)}`] : []),
+  ];
+}
+
+/** When a person may say that no step has to hold the value. */
+export const notNeededWhen = (x: MissingValue): string =>
+  x.how === "unseen" ? `a step holds ${x.name} in another form, or the workflow doesn't need it` : `the workflow doesn't need ${x.name}, because you did it in Clay yourself`;
+
+/** Sends the draft back to Build for the values recorded since: from Gate B a rejection, once that gate is approved a reopening. */
+export const rebuildCommand = (play: PlayState): string => play.stage === "publish" ? `gw reopen ${refString(play)} --gate B --comment "use the values I supplied"` : `gw reject ${refString(play)} --gate B --to build --comment "use the values I supplied"`;
+
+/** The values the draft waiting at Gate B or Publish isn't shown to hold. A play that goes to Build again gets them there. */
+export function draftLacks(f: Factory, play: PlayState): MissingValue[] {
+  return play.deliverable === "workflow" && ["verify", "audit", "gate_b", "publish"].includes(play.stage) ? missingValues(f, play).filter((x) => x.how !== "unread") : [];
+}
+
+/** To-dos an older gw recorded done without a value, whose plan doesn't say whether they bring one back: nobody was asked. */
+export function doneWithoutValue(f: Factory, ref: PlayRef): PersonTodo[] {
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  return personTodos(f, ref).filter((x) => {
+    const r = recorded.find((s) => s.key === x.key);
+    return x.done && bringsOf(x) === "unsaid" && !!r?.doneBy && r.doneBy !== CHECKED_BY && r.value === null && !r.noValue;
+  });
+}
+
+/** How a stop at Publish on what a person owes reads. */
+export const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built|gw can't see .* in the draft)/;
+
+/** Why Publish stops on what only a person can supply, and the commands that work there. */
+export interface PublishStop {
+  problem: string;
+  /** Records the first thing still missing. Null when all of it is recorded and only the draft doesn't hold it. */
+  record: string | null;
+  /** Puts the values recorded since the draft was built into it. Null when a retry is enough. */
+  rebuild: string | null;
+  /** Says that a value recorded since then needn't be in the draft: one per value, for those that aren't settings. */
+  notNeeded: string[];
+  /** Goes back to Gate B, the one place where a person can say to publish without these. Null when none may stay open. */
+  without: { keys: string[]; command: string } | null;
+}
+
+/**
+ * What stops an approved workflow at Publish: something the person still owes, which they didn't say at Gate B to publish
+ * without. An approval given under an older gw, whose Gate B didn't ask, stops here too. It is never taken as that yes.
+ */
+export function publishStop(f: Factory, play: PlayState): PublishStop | null {
+  if (play.deliverable !== "workflow" || play.stage !== "publish") return null;
+  const ref = refString(play);
+  const acked = loadApproval(f, play, "B")?.acknowledgedTodos ?? [];
+  const reopen = (words: string) => `gw reopen ${ref} --gate B --comment "${words}"`;
+  const rebuild = rebuildCommand(play);
+  const around = (keys: string[]) => reopen(`publish without ${keys.join(" and ")}`);
+  const problem = goLiveProblem(f, play, `run ${rebuild}: Build puts them in, and Verify tests that draft`, {
+    acked, again: `gw retry ${ref}`,
+    without: (keys) => `To publish without ${keys.join(" and ")} instead, go back to Gate B and approve there with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}: ${around(keys)}`,
+  });
+  if (!problem) return null;
+  const open = owedTodos(f, play).filter((x) => x.holds && (x.needsValue || !acked.includes(x.key)));
+  const free = open.filter((x) => !x.needsValue).map((x) => x.key);
+  return { problem, record: open[0]?.command ?? null, rebuild: problem.includes(rebuild) ? rebuild : null, notNeeded: draftLacks(f, play).flatMap((x) => x.notNeeded ?? []), without: free.length ? { keys: free, command: around(free) } : null };
+}
+
+/**
+ * The engine-signed setup record for a play; an unsigned or edited one is ignored. One that isn't JSON throws: read as
+ * "nothing made", it would have gw make a second signal beside the one a person recorded there. So does a signed one this
+ * gw can't read, or another play's.
+ */
 export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");
   if (!existsSync(p)) return null;
-  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-  return verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
+  const text = readFile(p);
+  if (!isJson(text)) throw new FactoryError(unsettledSetup(p, ref, NOT_JSON));
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  if (!raw || !verifyRecord(f.root, raw)) return null;
+  const r = readSetup(raw, ref);
+  if (typeof r === "string") throw new FactoryError(unsettledSetup(p, ref, r));
+  return r;
+}
+
+const unsettledSetup = (path: string, ref: PlayRef, problem: string) =>
+  `${path}${problem.replace(/^setup\.json/, "")}, so gw can't know any more which signals ${refString(ref)} already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled. Restore it from git`;
+
+/**
+ * Throws for a setup.json the engine won't read, however it was damaged. Gate A writes it anew from what the last one says
+ * the play has in Clay: read as "nothing made", approving would make a second signal. After Gate A the next run stops on
+ * it, so every view says so first. Only for a play whose Gate A was approved before: until then nothing is recorded in it.
+ */
+export function requireSetup(f: Factory, ref: PlayRef): void {
+  const problem = hasFactorySecret(f.root) ? setupProblem(f, ref) : null; // without the secret no record can be read, and the gate says so
+  if (problem) throw new FactoryError(unsettledSetup(join(playDir(f, ref), "setup.json"), ref, problem));
 }
 
 /**
@@ -236,20 +430,52 @@ export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
  */
 export function setupProblem(f: Factory, ref: PlayRef): string | null {
   const p = join(playDir(f, ref), "setup.json");
-  return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
+  return existsSync(p) ? setupTextProblem(f, ref, readFileSync(p, "utf8")) : null;
+}
+
+/**
+ * What the approved setup uses because it has the name the plan asks for, or was created with it. Not a saved audience the
+ * plan names by its id: that one was chosen for what it is, and reviewed as such at Gate A.
+ */
+export function namedInSetup(f: Factory, ref: PlayRef): { kind: "field" | "audience"; id: string; name: string }[] {
+  const setup = loadSetup(f, ref);
+  if (!setup) return [];
+  const planned = (rawPrereqs(playDir(f, ref)) as { audiences?: unknown } | null)?.audiences;
+  const byId = new Set([...setup.existingAudiences, ...(Array.isArray(planned) ? planned : []).map((a) => (a as { id?: unknown } | null)?.id)]);
+  const named = (kind: "field" | "audience", of: Record<string, string>) => Object.entries(of).map(([key, id]) => ({ kind, id, name: key.replace(/^(people|companies):/, "") }));
+  return [...named("field", setup.fields), ...named("audience", setup.audiences).filter((a) => !byId.has(a.id))];
+}
+
+const NO_JSON = "isn't valid JSON (cut short, or edited by hand?)";
+/** What every message about a setup.json that isn't JSON says. */
+const NOT_JSON = `setup.json ${NO_JSON}`;
+
+/** Signed, with something in it of a type this gw doesn't take, as when a newer gw wrote it: `NOT_READ`, and what it is. */
+const NOT_READ = "setup.json isn't a setup record this version of gw reads";
+/** Signed for another play, whose folder it was copied from. */
+const NOT_OURS = "setup.json is another play's record";
+/** Whether a message names a setup.json whose content can't be put right by hand: only the file itself, from git, helps. */
+export const setupLost = (message: string): boolean => [NOT_JSON, NOT_READ, NOT_OURS].some((x) => message.includes(x));
+
+/** A record whose signature holds, or what is wrong with it for this play. */
+function readSetup(signed: unknown, ref: PlayRef): SetupRecord | string {
+  const r = SetupRecord.safeParse(signed);
+  if (!r.success) return `${NOT_READ} (${printable(zodIssues(r.error))})`;
+  return r.data.play === undefined || r.data.play === refString(ref) ? r.data : `${NOT_OURS} (${printable(r.data.play)})`;
 }
 
 /** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
-function setupTextProblem(f: Factory, text: string): string | null {
+function setupTextProblem(f: Factory, ref: PlayRef, text: string): string | null {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return `setup.json isn't valid JSON (edited by hand?)`;
+    return NOT_JSON;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
   if (!verifyRecord(f.root, raw as Record<string, unknown>)) return unverifiedRecordProblem(f.root, "setup.json");
-  return SetupRecord.safeParse(raw).success ? null : `setup.json is signed but isn't a setup record this version of gw reads`;
+  const r = readSetup(raw, ref);
+  return typeof r === "string" ? r : null;
 }
 
 /** The longest value `gw todo done --value` takes: an id or a short name, never a document. */
@@ -262,6 +488,8 @@ export interface TodoDone {
   at: string;
   /** The value recorded before, when the to-do was already done (a re-record replaces it). */
   previous?: string | null;
+  /** The person said that no step has to hold the value, which stays on record, or that there is none. */
+  noValue?: true;
 }
 
 /**
@@ -271,7 +499,7 @@ export interface TodoDone {
  * setup.json whose signature fails (a forged file is never re-signed), a key the record doesn't list, and a gate_a
  * to-do (approving Gate A is what confirms those).
  */
-export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by: string; vouched?: Vouched }): TodoDone {
+export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by: string; vouched?: Vouched; noValue?: boolean }): TodoDone {
   const where = refString(ref);
   refuseSecrets(opts.value, "--value", opts.vouched);
   const p = join(playDir(f, ref), "setup.json");
@@ -283,8 +511,8 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     throw new FactoryError(`${where} has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve ${where} --gate A${ack}), then record the to-do.`);
   }
   const text = readFileSync(p, "utf8");
-  const problem = setupTextProblem(f, text);
-  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then run the command again.`}`);
+  const problem = setupTextProblem(f, ref, text);
+  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where, problem) : `Copy the original .greenware/secret in (see above), then run the command again.`}`);
   const raw = JSON.parse(text) as Record<string, unknown> & { external: Array<Record<string, unknown>> };
   const setup = SetupRecord.parse(raw);
   const entry = setup.external.find((x) => x.key === key);
@@ -293,36 +521,40 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     throw new FactoryError(`${where} has no to-do ${key}. ${keys.length ? `Its to-dos: ${keys.join(", ")}.` : "It lists no to-dos a person records after Gate A."}`);
   }
   if (entry.neededBy === "gate_a") throw new FactoryError(`${key} is a Gate A to-do: approving Gate A is what records it done, so there's nothing to record.`);
-  const value = opts.value == null ? null : opts.value.trim();
-  if (value !== null) {
+  // Recorded for what the plan asks now, which after a replan can differ from what this record was opened for.
+  const asked = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key);
+  const asks = asked ? asksNow(f, ref)(asked) : undefined;
+  const answers = entry.status === "done" && !!asked && !!asks && ["same", "unknown"].includes(standing(entry, asked, asks));
+  // A value on record stays there: --no-value only says that no step has to hold it, and a later Build still gets it.
+  const value = opts.value != null ? opts.value.trim() : answers && !asks?.signal ? entry.value : null;
+  if (opts.value != null && value !== null) {
     if (!value) throw new FactoryError("--value is empty; leave it out when the to-do has no value.");
     if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value)) throw new FactoryError("--value must be one line of plain text (an id, a name or a URL).");
     if (value.length > TODO_VALUE_MAX) throw new FactoryError(`--value is ${value.length} characters; it takes at most ${TODO_VALUE_MAX} (an id, a name or a URL).`);
   }
-  const setting = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key)?.setting;
+  const setting = asked?.setting;
   if (setting) {
-    if (value === null) throw new FactoryError(`${key} is a value the workflow needs (${setting.name}), so it needs --value: ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
+    if (opts.value == null || value === null) throw new FactoryError(`${key} is a value the workflow needs (${setting.name}), so it needs --value: ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
     const bad = settingValueProblem(setting.kind, value);
     if (bad) throw new FactoryError(`${key}: ${bad}. ${setting.name} is ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
   }
-  // Recorded for what the plan asks now, which after a replan can differ from what this record was opened for.
-  const asked = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key);
-  const asks = asked ? asksNow(f, ref)(asked) : undefined;
   if (asks?.signal && value === null) throw new FactoryError(`${key} stands for a signal, so it needs --value "<its sig_ id>": the workflow listens to that id. Nothing was recorded.`);
   const engine = asks?.signal && value !== null ? loadPrereqs(playDir(f, ref))?.signals.find((s) => s.key === key) : undefined;
   const kept = engine && opts.by !== ENGINE_SIGNAL_BY ? keptSignal(f, ref, engine, value!, !pastGateA(f, ref)) : undefined;
   // The signal this one takes the place of stays in Clay, so it stays on file.
   const replaced = engine && entry.status === "done" && entry.value && entry.value !== value ? [{ key, id: entry.value }] : [];
   const oldSignals = [...(setup.oldSignals ?? []), ...replaced].filter((x) => x.id !== value);
-  const by = opts.by.trim() || "human";
-  const at = nowIso();
-  const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}) };
+  // The same value again is the record there already is: it wasn't given later than it was.
+  const again = answers && value !== null && value === entry.value && !!entry.doneBy && !!entry.doneAt;
+  const by = again ? entry.doneBy! : opts.by.trim() || "human";
+  const at = again ? entry.doneAt! : nowIso();
+  const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}), ...(opts.noValue ? { noValue: true as const } : {}) };
   // Under the play's lease (re-entrant for an engine caller that holds it), so no run starts and rewrites setup.json
   // between the read above and this write. Every other field stays exactly as the engine signed it.
   withPlayLease(f, ref, () => {
     const current = readFileSync(p, "utf8");
     if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
-    const external = raw.external.map(({ kept: was, ...x }) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at, ...(kept ? { kept } : {}) } : was ? { ...x, kept: was } : x));
+    const external = raw.external.map(({ kept: was, noValue: _n, ...x }) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at, ...(opts.noValue ? { noValue: true } : {}), ...(kept ? { kept } : {}) } : { ...x, ...(was ? { kept: was } : {}), ...(_n ? { noValue: _n } : {}) }));
     const { oldSignals: _, ...rest } = raw;
     writeSignedRecord(f, p, "setup.json", { ...rest, external, ...(oldSignals.length ? { oldSignals } : {}) });
     appendEvent(f, ref, "note", { todoDone: done });
@@ -334,23 +566,28 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
 /** Forget what setup.json records for a signal's to-do, so the engine creates the signal again (recreateSignal, which holds the play's lease). */
 export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
   const problem = setupProblem(f, ref);
-  if (problem) throw new FactoryError(`${problem}, so nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(refString(ref)) : "Copy the original .greenware/secret in, then run the command again."}`);
+  if (problem) throw new FactoryError(`${problem}, so nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(refString(ref), problem) : "Copy the original .greenware/secret in, then run the command again."}`);
   const setup = loadSetup(f, ref);
   if (!setup) return;
   const external = setup.external.map((x) => (x.key === key ? { key: x.key, what: x.what, neededBy: x.neededBy, status: "pending" as const, value: null } : x));
   writeSignedRecord(f, join(playDir(f, ref), "setup.json"), "setup.json", { ...setup, external } as unknown as Record<string, unknown>);
 }
 
-/** How to recover a setup.json whose signature fails. */
-export const SETUP_REPAIR = (where: string) =>
-  `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
+/** An agent may read this, so it doesn't ask for the file to be moved: a person's steps are in the docs. */
+export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay for the signals this play already has, because which ones they are and what was recorded with gw todo done are lost with the file (answers given with gw client resolve-call are in the ledger and still count): the steps are under "setup.json isn\'t valid JSON" at https://docs.greenware.sh/reference/troubleshooting';
+
+/** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said. */
+export const SETUP_REPAIR = (where: string, problem: string) =>
+  setupLost(problem)
+    ? `Restore it from git, then gw retry ${where}. ${SETUP_WITHOUT_COPY}`
+    : `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
 
 /**
  * `gw todo done`: a person at the terminal records their to-do done. Refused inside a play stage (an agent never
  * marks a person's to-do done), on a retired play, and while the play's run is live (Build reads and rewrites
  * setup.json).
  */
-export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by?: string; vouched?: Vouched }): TodoDone {
+export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts: { value?: string | null; by?: string; vouched?: Vouched; noValue?: boolean }): TodoDone {
   if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
     throw new FactoryError("gw todo done is the person's word that they did their to-do: it requires a person at the terminal, outside a play stage.");
   }
@@ -358,7 +595,22 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   assertNotRetired(play, "record a to-do");
   const run = inspectRun(f, play);
   if (run.state === "live") throw new FactoryError(`${refString(ref)} has a live run (${run.reason}); record the to-do once it stops: gw wait ${refString(ref)}.`);
-  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched });
+  // "--value --no-value" is a value left out, not one that reads like a flag.
+  if (/^--(?:value|no-value|not-a-secret|json)\b/.test(opts.value?.trim() ?? "")) throw new FactoryError(`--value has no value: "${opts.value!.trim()}" is a flag. Give the value, or say there is none with --no-value. Nothing was recorded.`);
+  if (opts.value != null && opts.noValue) throw new FactoryError("--value and --no-value say opposite things: give the value, or say there is none. Nothing was recorded.");
+  const todo = loadSetup(f, ref) ? personTodos(f, ref).find((x) => x.key === key) : undefined;
+  // Asked once, never taken in silence: a value nobody gave would be missing from the workflow without a word.
+  const again = `gw todo done ${refString(ref)} ${key}`;
+  // Closed with an answer already: the same command again is that answer, not a new question.
+  const before = loadSetup(f, ref)?.external.find((x) => x.key === key);
+  const answered = todo?.done && opts.value == null && !opts.noValue && !!before && (before.value !== null || !!before.noValue);
+  if (todo && !answered && opts.value == null && !opts.noValue && bringsOf(todo) === "unsaid") {
+    throw new FactoryError(`${key}: is there a value to give? It asks: "${oneLineOf(todo.what)}". Nothing was recorded. With the value: ${again} ${ANSWER}. If there is none, because you did it in Clay yourself: ${again} --no-value. ${SECRET_PLACE[0]!.toUpperCase()}${SECRET_PLACE.slice(1)}`);
+  }
+  if (todo && opts.value != null && bringsOf(todo) === "secret") {
+    throw new FactoryError(`${key} asks for a secret, and gw keeps none: ${SECRET_PLACE}. Nothing was recorded. Once it is in Clay: ${again}`);
+  }
+  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue || (answered && !!before.noValue) });
 }
 
 const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }> = {
@@ -425,12 +677,32 @@ function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[
 }
 
 const FieldId = z.string().regex(/\S/);
-const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional() })) });
+const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional(), createdAt: z.unknown().optional() })) });
 const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataType: z.string().optional(), entityType: z.string().optional() });
 
 const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
 
-export class FieldBudgetError extends FactoryError {}
+/** One thing an approval needs the person to take on, given by typing its word, or a reason when there is no word. */
+export interface ApprovalStep {
+  key: string;
+  /** What it means for them, before they are asked. */
+  lines: string[];
+  ask: string;
+  word: string | null;
+  /** The reason gw writes itself, naming exactly what is accepted: typing accept gives it. */
+  ready?: string;
+  /** What it adds to the approval. */
+  gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "confirmed" | "ackLive" | "ackNoStandards">;
+}
+
+/** An approval refused for want of something only a read of Clay shows. The popup and the board ask `step` and approve again. */
+export class StepNeeded extends FactoryError {
+  constructor(message: string, readonly step?: ApprovalStep) {
+    super(message);
+  }
+}
+
+export class FieldBudgetError extends StepNeeded {}
 
 /** A saved audience whose filter differs from the one the play's plan reviewed. */
 interface AudienceChange {
@@ -439,6 +711,23 @@ interface AudienceChange {
   entityType: "people" | "companies";
   saved: unknown;
   reviewed: unknown;
+  /** The saved filter is the same short filter as an older gw wrote it, with text for a value of another type. */
+  textForm?: boolean;
+}
+
+/** Gate A shows something else than what the person said yes to: nothing was approved, and `why` says what changed, without the new list. */
+export class ListChanged extends FactoryError {
+  /** `command` approves the gate as it is now, where the refusal prints one. */
+  constructor(readonly why: string, message: string, readonly command?: string) {
+    super(message);
+  }
+}
+
+/** A saved audience approving would change, as Clay holds it now, and the lines that show the change. */
+export interface SavedAudienceChange extends AudienceChange {
+  lines: string[];
+  /** Of those lines, what says which live plays it starts or feeds, and what nobody could check about them. */
+  reach: string[];
 }
 
 /** Other plays of the client that run on an audience: changing its filter changes theirs too. */
@@ -455,6 +744,14 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
 export interface AudienceConsent {
   /** `--update-audience`: the saved audiences the person lets this approval change to the reviewed filter. */
   updateAudiences?: string[];
+  /** The new fields the gate's list showed for the plan's field-budget request. Approving accepts exactly those; a token typed with --waive-field-budget works as before. */
+  shownFields?: readonly string[];
+  /** Whether the person was shown this change as Clay holds it now. A filter someone edited since is never replaced on a yes to the old one. */
+  wasShown?: (change: SavedAudienceChange) => boolean | "reach";
+  /** Put these changes on the gate's list, and give the command that approves with them: a refusal shows both. */
+  showInstead?: (changes: SavedAudienceChange[]) => string;
+  /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
+  preview?: (changes: SavedAudienceChange[]) => void;
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
   report?: (line: string) => void;
 }
@@ -482,6 +779,7 @@ export function applySetup(
   const play = loadPlay(f, ref);
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "gate_a" as const, play: ref, mode: f.config.clay };
+  if (!consent.preview) carryOut(f, client);
   // A Clay call that did not succeed stops Gate A before anything is approved.
   const failed = (args: string[], r: { exitCode: number; stderr: string }): never => {
     let msg = r.stderr.trim();
@@ -509,19 +807,24 @@ export function applySetup(
   const wanted = new Map(prereqs.fields.map((f) => [fieldKey(f.entityType, f.name), f]));
   const shared = sharedFilterErrors(planned, refString(ref));
   if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
-  const symbolicFilter = (a: Prereqs["audiences"][number]): { field: string; value: string } | null => {
-    if (typeof a.filter !== "string") return null;
-    const [, field, value] = /^field:(.+?)=(.*)$/.exec(a.filter)!;
-    return { field: field!, value: value! };
+  const mistyped = fieldFilterErrors(planned);
+  if (mistyped.length) throw new FactoryError(`${mistyped.join(" ")} Reject and replan. No prerequisites were created.`);
+  /** A name isn't enough to use something that a person said isn't the play's: the play would write into it, or change it. */
+  const refuseTheirs = (kind: "field" | "audience", row: { id: string; name: string; createdAt?: unknown }) => {
+    const why = saidOfNamed(f, client, ref, kind, row);
+    if (why) throw new FactoryError(`${why}. So Gate A doesn't use it for the ${kind} of that name in the plan. No prerequisites were created. Have Plan use another name: gw reject ${refString(ref)} --gate A --to plan --comment "give the ${kind} another name"`);
   };
-  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string): unknown => {
+  const symbolicFilter = (a: Prereqs["audiences"][number]) => fieldFilter(a.filter);
+  /** The filter Clay gets. `asText` is how a short filter was written before ORCHID-747, whatever the field's type. */
+  const filterFor = (a: Prereqs["audiences"][number], fieldId?: string, asText = false): unknown => {
     const symbolic = symbolicFilter(a);
     if (!symbolic) return a.filter;
     const dp = DATA_PATH[a.entityType];
+    const type = asText ? "text" : wanted.get(fieldKey(a.entityType, symbolic.field))!.dataType;
     return {
       type: "GroupOp",
       combinationMode: "And",
-      items: [{ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], operator: "Equal", value: symbolic.value, entityType: dp.entity }],
+      items: fieldConditions(type, symbolic.value)!.map((c) => ({ type: "BinOp", key: fieldId, dataPath: [dp.path, "field", fieldId], ...c, entityType: dp.entity })),
     };
   };
 
@@ -531,10 +834,10 @@ export function applySetup(
   const saved = new Map<string, string>();
   const symbolicReuse: Array<{ a: Prereqs["audiences"][number]; id: string }> = [];
   const reused: AudienceChange[] = [];
-  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown) => {
+  const reuse = (a: Prereqs["audiences"][number], id: string, live: unknown, reviewed: unknown, textForm = false) => {
     if (!live || typeof live !== "object") throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: Clay returned no filter for audience ${id}. No prerequisites were created.`);
     if (reused.some((r) => r.id === id && !sameFilter(r.reviewed, reviewed))) throw new FactoryError(`prereqs.json: two entries give audience ${id} different filters; it has one. No prerequisites were created.`);
-    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed });
+    if (!reused.some((r) => r.id === id)) reused.push({ id, name: a.name, entityType: a.entityType, saved: live, reviewed, textForm });
     saved.set(a.entityType + ":" + a.name, id);
   };
   for (const entityType of ["people", "companies"] as const) {
@@ -546,7 +849,7 @@ export function applySetup(
       const tolerance = verifyAudienceCut(a, call);
       if (tolerance) {
         consent.report?.(`${JSON.stringify(a.name)}: ${tolerance}`);
-        appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
+        if (!consent.preview) appendEvent(f, ref, "note", { boundaryTolerance: { audience: a.name, detail: tolerance } }, "gate_a");
       }
       const symbolic = symbolicFilter(a);
       if (symbolic && !wanted.has(fieldKey(entityType, symbolic.field))) {
@@ -554,6 +857,8 @@ export function applySetup(
       }
       const match = a.id ? { id: a.id } : existing.find((candidate) => candidate.name === a.name);
       if (!match) continue;
+      // One the plan names by its id was chosen for what it is, and is reviewed as such.
+      if (!a.id) refuseTheirs("audience", { createdAt: undefined, ...match, name: a.name });
       if (symbolic) {
         symbolicReuse.push({ a, id: match.id });
         continue;
@@ -570,10 +875,10 @@ export function applySetup(
   for (const fld of prereqs.fields) {
     const pending = pendingResource(f, client, "field", fld.name, refString(ref));
     if (!pending || pending.entityType !== fld.entityType) continue;
-    const read = reconcilePending(o, pending);
+    const read = consent.preview ? lookAtPending(o, pending) : reconcilePending(o, pending);
     if (read.state === "refused") failed(["audiences", "fields", "list"], read.result);
-    if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.ids.join(", ")}) after an earlier create failed; a person removes the duplicates. No prerequisites were created.`);
-    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.`);
+    if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.found.map(foundLine).join("; ")}) after an earlier create got no clear answer. No prerequisites were created. ${read.ask}.`);
+    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.${read.ask ? ` ${read.ask}.` : ""}`);
   }
 
   for (const entityType of ["people", "companies"] as const) {
@@ -586,6 +891,7 @@ export function applySetup(
       const key = fieldKey(entityType, row.name);
       const field = wanted.get(key);
       if (!field) continue;
+      refuseTheirs("field", row);
       if (row.dataType !== field.dataType || (ids.has(key) && ids.get(key) !== row.id)) {
         throw new FactoryError(`Cannot reuse ${key}: expected a single ${field.dataType} field. No prerequisites were created.`);
       }
@@ -598,12 +904,19 @@ export function applySetup(
   let waiver: Approval["fieldBudgetWaiver"];
   // The budget counts what this play already created (an earlier attempt, or a replan) plus what it creates now,
   // so a retry after a failed approval still needs, and still records, the waiver.
-  if (total.length > limit) {
+  if (total.length > limit && !consent.preview) {
     const why = `Field budget ${total.length}/${limit} for ${refString(ref)}; fields: ${total.join(", ")}${fresh.length ? ` (new: ${fresh.join(", ")})` : ""}.`;
     if (!prereqs.fieldBudgetRequest) throw new FieldBudgetError(`${why} Reject and replan: reuse fields or include a fieldBudgetRequest in prereqs.json. No prerequisites were created.`);
     const token = sha256([refString(ref), client.clayWorkspaceId ?? "", artifactHash, JSON.stringify({ limit, total })]);
-    if (waiveFieldBudget !== token) {
-      throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`);
+    const shown = waiveFieldBudget === undefined && total.every((x) => consent.shownFields?.includes(x));
+    if (waiveFieldBudget !== token && !shown) {
+      throw new FieldBudgetError(`${why} Request: ${prereqs.fieldBudgetRequest}. To waive this exact proposal, approve with --waive-field-budget ${token}. No prerequisites were created.`, {
+        key: "field-budget",
+        lines: [`This play would have ${total.length} new fields in Clay (${total.join(", ")}); the limit is ${limit} a play. The plan's reason: ${prereqs.fieldBudgetRequest}`],
+        ask: `Type over limit to create ${total.length} fields`,
+        word: "over limit",
+        gives: () => ({ waiveFieldBudget: token }),
+      });
     }
     waiver = { limit, newFields: total, playFields: total, token };
   } else if (waiveFieldBudget !== undefined) {
@@ -615,7 +928,8 @@ export function applySetup(
     const fieldId = ids.get(fieldKey(a.entityType, symbolic.field));
     // No field id means no filter to compare or update to.
     if (!fieldId) throw new FactoryError(`Gate A can't reuse ${JSON.stringify(a.name)}: it already exists, but this play hasn't created the field "${symbolic.field}" it filters on. Choose a new audience name in Plan. No prerequisites were created.`);
-    reuse(a, id, (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter, filterFor(a, fieldId));
+    const live = (call(["audiences", "get", id]) as { filter?: unknown } | undefined)?.filter;
+    reuse(a, id, live, filterFor(a, fieldId), sameFilter(live, filterFor(a, fieldId, true)));
   }
 
   // A saved audience changes only when the person names it: show what would be replaced, and both sizes, first.
@@ -627,26 +941,43 @@ export function applySetup(
   for (const r of reused) {
     if (consented.has(r.id) && sameFilter(r.saved, r.reviewed)) consent.report?.(`audience ${JSON.stringify(r.name)} (${r.id}) already has the reviewed filter; nothing to update`);
   }
-  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map((c) => {
+  const withLines = (c: AudienceChange) => {
     const size = (scope: string[]) => {
       const n = (call(["audiences", "records", "search-count", "--entity-type", c.entityType, ...scope]) as { count?: unknown } | undefined)?.count;
       if (typeof n !== "number") throw new FactoryError(`Gate A can't count audience ${c.id} (${c.name}), so it can't show what the change does. No prerequisites were created.`);
       return n;
     };
-    const savedCount = size(["--audience-id", c.id]);
+    // Clay may not count text against a field of another type. The change only corrects that, so the count isn't needed to judge it.
+    const uncounted = c.textForm && clayx(["audiences", "records", "search-count", "--entity-type", c.entityType, "--audience-id", c.id], o).exitCode !== 0;
+    const savedCount = uncounted ? null : size(["--audience-id", c.id]);
     const reviewedCount = size(["--filter", JSON.stringify(c.reviewed)]);
     const others = otherPlaysUsing(f, ref, c.id);
+    const reach = audienceReach(f, ref.client, "Gate A", ["audiences", "update", c.id, "--filter", JSON.stringify(c.reviewed)]).lines.map(visible);
     const lines = [
-      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount === null ? "(can't be counted)" : savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
+      ...(c.textForm ? ["  the same cut, which an older Greenware saved with its value as text: the reviewed filter gives it in the field's own type"] : []),
       ...filterDiff(c.saved, c.reviewed),
       ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
-      ...audienceReach(f, ref.client, "Gate A", ["audiences", "update", c.id, "--filter", JSON.stringify(c.reviewed)]).lines.map((l) => `  ${l}`),
-    ];
-    return { ...c, savedCount, reviewedCount, lines };
-  });
-  if (changes.some((c) => !consented.has(c.id))) {
-    throw new FactoryError(`Gate A won't change a saved audience without your consent. The saved filter differs from the reviewed AST:\n${changes.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, approve again with ${changes.map((c) => `--update-audience ${c.id}`).join(" ")}. Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut). No prerequisites were created.`);
+      ...reach.map((l) => `  ${l}`),
+    ].map(visible);
+    return { ...c, savedCount, reviewedCount, lines, reach };
+  };
+  const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map(withLines);
+  if (consent.preview) {
+    consent.preview(changes);
+    return { fieldBudgetWaiver: undefined, tableConsent: undefined, undoAudienceUpdates: () => null };
   }
+  /** The refusal to change a saved audience the person hasn't said yes to as it is now: `why`, the change as it is now, and the command that agrees to it. */
+  const ask = (why: string, now: SavedAudienceChange[]) => {
+    const command = consent.showInstead?.(now);
+    // A short place shows the reason alone, so it leaves out the words that lead in to the change.
+    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
+  };
+  const reachMoved = (c: AudienceChange) => `The live plays that the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) starts or feeds changed after you were shown them, so its filter wasn't replaced and nothing was approved. This is the change now:`;
+  const movedSince = (c: AudienceChange) => `Someone changed the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) in Clay after you were shown it, so its filter wasn't replaced and nothing was approved. This is the change now:`;
+  if (changes.some((c) => !consented.has(c.id))) throw ask("Gate A won't change a saved audience without your consent. No prerequisites were created. The saved filter differs from the reviewed AST:", changes);
+  const moved = changes.find((c) => consent.wasShown && consent.wasShown(c) !== true);
+  if (moved) throw ask(consent.wasShown!(moved) === "reach" ? reachMoved(moved) : movedSince(moved), changes);
 
   // Existing tables.
   const uses = prereqs.existingTables;
@@ -704,6 +1035,11 @@ export function applySetup(
     const r = clayx(["audiences", "get", id], o);
     return r.exitCode === 0 ? (r.json as { filter?: unknown } | undefined)?.filter : undefined;
   };
+  /** A filter in a message or the play's history: itself, or the file on this machine that has it when it lists opt-outs. */
+  const filterSaid = (filter: unknown): string => {
+    const kept = keepFilter(f.root, filter);
+    return kept.hash ? `the filter in ${keptAt(f.root, kept.hash)}` : JSON.stringify(filter);
+  };
   const undoAudienceUpdates = (): string | null => {
     const stuck = updated.splice(0).filter((c) => {
       // An update that failed may still have landed, and one Clay refused changed nothing: read before writing back.
@@ -717,13 +1053,14 @@ export function applySetup(
       return !restored;
     });
     if (!stuck.length) return null;
-    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${JSON.stringify(c.saved)}, or approve Gate A again to finish the change.`).join(" ");
+    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${filterSaid(c.saved)}, or approve Gate A again to finish the change.`).join(" ");
   };
   const created: string[] = [];
   const fields: Record<string, string> = {};
   const audiences: Record<string, string> = {};
   const audienceCounts: Record<string, number | null> = {};
   const audienceFilters: Record<string, unknown> = {};
+  const audienceFilterHashes: Record<string, string> = {};
   const audienceKey = (a: Prereqs["audiences"][number]) =>
     prereqs.audiences.some((other) => other.entityType !== a.entityType && other.name === a.name) ? fieldKey(a.entityType, a.name) : a.name;
   try {
@@ -763,13 +1100,19 @@ export function applySetup(
 
     // Consented updates come after every create, so the least can fail once a saved filter has changed.
     for (const c of changes) {
+      // Read once more right before the write: a colleague's edit made since is theirs, and the person hasn't seen it.
+      const fresh = readFilter(c.id);
+      if (!fresh || typeof fresh !== "object") throw new FactoryError(`Clay didn't show the saved filter of audience ${JSON.stringify(c.name)} (${c.id}) right before it was to be replaced, so it was left as it is and nothing was approved. Approve again in a moment.`);
+      if (sameFilter(fresh, c.reviewed)) continue; // someone already made the same change
+      if (canonical(fresh) !== canonical(c.saved)) throw ask(movedSince(c), changes.map((x) => (x.id === c.id ? withLines({ ...x, saved: fresh }) : x)));
       // Written ahead, so the replaced filter is on record even if gw is stopped mid-approval.
-      appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: c.saved, to: c.reviewed, savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
+      const [from, to] = [keepFilter(f.root, c.saved), keepFilter(f.root, c.reviewed)];
+      appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: from.shown, to: to.shown, ...(from.hash ? { fromHash: from.hash } : {}), ...(to.hash ? { toHash: to.hash } : {}), savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
       updated.push(c);
       const { args, result } = updateFilter(c.id, c.reviewed);
       if (result.exitCode !== 0) failed(args, result);
       const live = readFilter(c.id);
-      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${JSON.stringify(live ?? null)}. Gate A is not approved.`);
+      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${filterSaid(live ?? null)}. Gate A is not approved.`);
     }
 
     // The real size of each audience, next to what Plan expected (counts are free reads).
@@ -778,7 +1121,9 @@ export function applySetup(
       if (!id) continue;
       const savedAudience = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
       if (!savedAudience?.filter || typeof savedAudience.filter !== "object") throw new FactoryError(`Clay returned no filter for audience ${id} (${a.name}); Gate A is not approved.`);
-      audienceFilters[audienceKey(a)] = savedAudience.filter;
+      const kept = keepFilter(f.root, savedAudience.filter);
+      audienceFilters[audienceKey(a)] = kept.shown;
+      if (kept.hash) audienceFilterHashes[audienceKey(a)] = kept.hash;
       const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
       const n = (r.json as { count?: unknown } | undefined)?.count;
       audienceCounts[audienceKey(a)] = r.exitCode === 0 && typeof n === "number" ? n : null;
@@ -796,12 +1141,14 @@ export function applySetup(
       return b.doneBy === ENGINE_SIGNAL_BY && readSignalClaim(f, ref, x.key)?.triggerId ? undefined : b;
     };
     const setup = SetupRecord.parse({
+      play: refString(ref),
       appliedAt: nowIso(),
       mode: f.config.clay,
       workspaceId: client.clayWorkspaceId ?? null,
       fields,
       audiences,
       audienceFilters,
+      ...(Object.keys(audienceFilterHashes).length ? { audienceFilterHashes } : {}),
       existingAudiences,
       audienceCounts,
       records,
@@ -822,7 +1169,9 @@ export function applySetup(
     const why = e instanceof Error ? e.message : String(e);
     if (created.length) appendEvent(f, ref, "note", { setupPartial: { created, error: why } }, "gate_a");
     const left = created.length ? ` Already created in Clay before it failed (nothing is approved; the next approval reuses them): ${created.join("; ")}.` : "";
-    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(`${why}${left}${stuck ? ` ${stuck}` : ""}`);
+    const whole = `${why}${left}${stuck ? ` ${stuck}` : ""}`;
+    if (e instanceof ListChanged) throw new ListChanged(e.why, whole, e.command);
+    throw new (e instanceof ClayUnavailableError ? ClayUnavailableError : FactoryError)(whole);
   }
   return { fieldBudgetWaiver: waiver, tableConsent, undoAudienceUpdates };
 }

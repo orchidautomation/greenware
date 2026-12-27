@@ -11,7 +11,7 @@ Publishing isn't the end of a play. People opt out, someone edits the workflow i
 | check everything live in Clay now | `gw check --all` |
 | stop a live play now | `gw pause acme/lookalikes-01` |
 | start it again | `gw resume acme/lookalikes-01` |
-| change it | `gw idea acme "change acme/lookalikes-01: only US accounts"` |
+| change it | `gw idea acme 'change acme/lookalikes-01: only US accounts'` |
 
 Pausing is the one change to a live workflow that takes a single step. Everything else goes through a play and its two gates, or your own hands in Clay.
 
@@ -169,7 +169,7 @@ Would start:
 
 Start these 2 again? [y/N] › y
 
-✓ Resumed acme/lookalikes-01. Clay shows all 2 things that start it live again.
+✓ Resumed acme/lookalikes-01, so it is sending again. Clay shows all 2 things that start it live again.
 ```
 
 It starts only what `gw pause` stopped, and leaves the rest alone, with the reason:
@@ -215,7 +215,7 @@ The record of what was paused is signed and stays on the machine that paused it 
 A finished play is never edited in place. Say what should change, and Greenware starts a new play for it, with its own gates:
 
 ```bash
-gw idea acme "change acme/lookalikes-01: only US accounts"
+gw idea acme 'change acme/lookalikes-01: only US accounts'
 ```
 
 1. Approve the new play at Gate A and Gate B as usual.

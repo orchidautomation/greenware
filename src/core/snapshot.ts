@@ -94,6 +94,12 @@ export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
 }
 
 /**
+ * For a view, which says `readSnapshot`'s problem once in its own place: the play's own snapshot, or null. What decides
+ * something reads snapshotOf, which throws.
+ */
+export const shownSnapshot = (f: Factory, ref: PlayRef): SnapshotRecord | null => readSnapshot(f, ref).snap;
+
+/**
  * The snapshot a live play's opt-out lists and settings are read from: its own, and also of the workflow it published
  * and of the version that went live. `problem`: there is a file, and it can't be used.
  */

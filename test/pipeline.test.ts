@@ -2,15 +2,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
+import { holdDrafts } from "../src/core/draft-lock.ts";
 import { acceptFindings, advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Contract } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, metered } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, metered, type TempFactory, tempFactory } from "./helpers.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 
 let t: TempFactory;
@@ -47,7 +47,7 @@ describe("the full factory on the Clay twin", () => {
     let play = await advance(t.f, ref, { runner: scripted });
     expect(play.stage).toBe("gate_b");
     expect(play.status).toBe("gate");
-    expect(play.statusMessage).toContain("1 assertion unverified"); // no gold data, so the backtest is unverified, shown at Gate B
+    expect(play.statusMessage).toContain("1 not confirmed"); // no gold data, so the backtest is unverified, shown at Gate B
     const dir = playDir(t.f, ref);
     const snap = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
     expect(snap.workflowId).toStartWith("wf_");
@@ -58,11 +58,12 @@ describe("the full factory on the Clay twin", () => {
     expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
     expect(play.spend.estimatedActionCredits).toBe(snap.estimatedCredits.action);
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("done");
     const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
-    expect(published.publishedSnapshotId).toBe(snap.snapshotId);
+    // The tested draft, with golive.md's one edit on top.
+    expect(published.goLive).toMatchObject({ testedSnapshotId: snap.snapshotId, edits: [{ readBack: "live" }] });
     expect(published.sequencesLaunched).toBe(false);
     expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("--no-launch-sequences");
     expect(existsSync(join(dir, "deliverables", "README.md"))).toBe(true);
@@ -164,7 +165,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
     try {
       const play = await advance(t.f, ref, { runner: scripted });
@@ -172,7 +173,7 @@ describe("the full factory on the Clay twin", () => {
       expect(play.status).toBe("done");
       const published = JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8"));
       const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
-      expect(published.publishedSnapshotId).toBe(snap.snapshotId);
+      expect(published.goLive).toMatchObject({ testedSnapshotId: snap.snapshotId, edits: [{ readBack: "live" }] });
       const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8");
       expect(ledger).toContain('"approvals","approve"');
     } finally {
@@ -192,6 +193,31 @@ describe("the full factory on the Clay twin", () => {
     expect(r0.stderr).toContain("Gate B is not approved");
     expect(clayx(["approvals", "approve", req], { ...o, stage: "verify" }).stderr).toContain("Verify may not approve credit spend");
     expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
+    // The approval is what puts the workflow live, so it waits for a test elsewhere that counts on nothing being live.
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    const approve = () => clayx(["approvals", "approve", req], { ...o, stage: "publish", draftWaitMs: 0 });
+    const published = () => (clayx(["workflows", "get", snap.workflowId], { ...o, stage: "publish" }).json as { publishedSnapshotId: string | null }).publishedSnapshotId;
+    // Gate B isn't enough: the request has to be one that this play's own publish got.
+    expect(approve().stderr).toContain("Greenware has no record that approval request");
+    process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+    try {
+      expect(clayx(["workflows", "publish", snap.workflowId, "--no-launch-sequences"], { ...o, stage: "publish" }).stderr).toContain(req);
+    } finally {
+      delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    }
+    // With all of that in place it is still only the Publish stage's to approve, and nobody saves a rule for it.
+    for (const stage of ["build", "verify", "audit", "document"] as const) expect([stage, clayx(["approvals", "approve", req], { ...o, stage }).exitCode]).toEqual([stage, 77]);
+    expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
+    expect(published()).toBeNull();
+    const hold = holdDrafts(t.f, "acme", "test", ["wf_other", "signals"], 0);
+    if ("busy" in hold) throw new Error("nothing else holds it");
+    expect(approve().stderr).toContain("draft_busy");
+    expect(published()).toBeNull();
+    // A test that saves nothing to Audiences doesn't mind.
+    hold.narrow(["wf_other"]);
+    expect(approve().stderr).toBe("");
+    expect(published()).toBe(snap.snapshotId);
+    hold.release();
   }, 30_000);
 
   test("gw accept: a person accepts what Audit stopped on and the play goes to Gate B, noted there", async () => {
@@ -393,7 +419,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
     // Someone edits the draft after approval (in the Clay UI, say).
     const b = JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8"));

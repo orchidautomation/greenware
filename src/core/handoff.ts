@@ -2,8 +2,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadApproval } from "./gates.ts";
 import { measuredLine } from "./credits.ts";
+import { liveCostLinesOf } from "./gate-block.ts";
 import { writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
+import { firstLiveCheck } from "./gate-steps.ts";
 import { playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -55,6 +57,8 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       ...(routine ? [`- Routine: ${out.routineName} (${out.routineId}), registered from that function`] : []),
       `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). That source workflow was not published.`,
       `- Measured credits per run: ${measuredLine(f, play)}`,
+      "- What it costs once live:",
+      ...liveCostLinesOf(f, play).map((l) => `  - ${l.text}`),
       `- ${approved}`,
       "",
       "## Check it",
@@ -76,6 +80,8 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
     const out = record(dir, "published.json");
     lines = [
       `- Search: ${out.searchId}, ${out.count} records, stopped because ${out.stoppedBecause}`,
+      ...(out.mayBeMissing ? [`- Up to ${out.mayBeMissing} records may be missing: Clay gave no answer to a page of that size, so it may count against the quota without its records.`] : []),
+      ...(out.paidNotHere ? [`- ${out.paidNotHere} records were paid for from the quota and aren't in these results: \`results.json\` was moved or changed since they were saved.`] : []),
       `- ${approved}; ran at ${out.ranAt}`,
       "- Nothing was written to Clay. The records are in this play's folder only.",
       "",
@@ -93,5 +99,6 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       `Nothing in Clay needs cleaning up. ${retire}`,
     ];
   }
-  writeAtomic(join(dir, "ops.md"), `# Operations\n\n${lines.join("\n")}\n`);
+  const check = play.deliverable === "function" || play.deliverable === "routine" ? firstLiveCheck(f, play, "a workflow that calls the function", `${gw} workflows runs list <workflowId>`) : "";
+  writeAtomic(join(dir, "ops.md"), `# Operations\n\n${lines.join("\n")}\n${check}`);
 }

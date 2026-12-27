@@ -2,20 +2,22 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
+import { inspectRun, unrun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
-import type { PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom, type GateReplan, gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
+import { costDrivers, creditEstimate, measuredCredits, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
+import { runCost } from "../core/run-cost.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { readSnapshot } from "../core/snapshot.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
-import { type NowOptions, nowLines, stoppedBanner } from "./now.ts";
+import { gateDetail, type NowOptions, nowLines, stoppedBanner } from "./now.ts";
 import { localClock, localDay, localDayKey, zoneName } from "./time.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
@@ -24,8 +26,14 @@ export interface BoardRow {
   ref: string;
   play: PlayState;
   cells: string[];
-  /** Minutes the play has been waiting on a human (questions, gate, manual, blocked), else null. */
+  /** Set when approving its gate would be refused until it is planned again. */
+  replan: GateReplan | null;
+  /** Its state says running, but the process that ran it is gone (its tab was closed, Herdr was stopped): it stopped. */
+  dead: boolean;
+  /** Minutes the play has been waiting on a human (questions, gate, manual, blocked, a run that died), else null. */
   waitingMin: number | null;
+  /** What the play costs and has spent. */
+  credits: { perRun: number | null; /** The average of its tests, and not an estimate. */ tested: boolean; atLeast: boolean; spent: number };
 }
 
 export interface BoardModel {
@@ -34,18 +42,60 @@ export interface BoardModel {
   counts: { running: number; questions: number; gates: number; stopped: number; done: number };
   oldestWaitMin: number | null;
   creditsSpent: number;
-  /** Sum of the plays' per-run credits: measured where a test run completed, else estimated. Plays with neither add nothing. */
-  creditsEstimatedPerRun: number;
-  /** A fan-out play with nothing measured is in the sum: its estimate is a per-item floor, so the total is "at least". */
-  creditsAtLeast: boolean;
+  /** What a run of each play costs, added up: the average of its tests, else the estimate. In words, null while no play has a figure. */
+  creditsPerRun: string | null;
   /** Plays a file keeps gw from showing. They have no row: the board names them, and gw doctor says what to do. */
   damaged: PlayDamage[];
 }
 
-function waitingSince(f: Factory, play: PlayState): string | null {
+function waitingSince(f: Factory, play: PlayState, dead: boolean): string | null {
+  if (dead) return play.updatedAt;
   if (!["waiting_human", "gate", "manual", "blocked"].includes(play.status) && !play.attention) return null;
   const ev = [...readEvents(f, play)].reverse().find((e) => e.type === "status.changed" && (e.data.to === play.status || e.data.to === "running"));
   return ev?.ts ?? play.updatedAt;
+}
+
+/** What `gw show` and the inbox call stopped partway or not started: nobody runs it (ORCHID-781). Asked at every refresh, so it starts no `ps`. */
+export const runDied = (f: Factory, play: PlayState): boolean => (play.status === "running" && inspectRun(f, play, { ps: false }).state === "stale") || unrun(f, play);
+
+/** One play's row. Throws when one of the files it's made from can't be read. */
+function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
+  const dead = runDied(f, play);
+  const since = waitingSince(f, play, dead);
+  const estimate = creditEstimate(f, play);
+  return {
+    ref: refString(play),
+    play,
+    dead,
+    cells: stageCells(play, dead),
+    replan: gateReplan(f, play),
+    waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null,
+    credits: { perRun: estimate?.total ?? null, tested: estimate?.source === "measured", atLeast: Boolean(estimate?.atLeast), spent: spentCredits(f, play).total },
+  };
+}
+
+/** `at least ~14 cr/run, average of the tests`: what the sum is made of, and that it is only the least when a play has no figure, or only a floor. */
+function perRunOf(credits: BoardRow["credits"][], total: number): string | null {
+  const known = credits.filter((c) => c.perRun !== null);
+  if (!known.length) return null;
+  const tested = known.filter((c) => c.tested).length;
+  const least = known.length < credits.length || known.some((c) => c.atLeast);
+  return `${least ? "at least " : ""}~${total} cr/run, ${tested === known.length ? "average of the tests" : tested ? "tests and estimates" : "estimated"}`;
+}
+
+/** The board's totals over its rows. */
+function boardModel(rows: BoardRow[], questions: number, damaged: PlayDamage[]): BoardModel {
+  const by = (...statuses: string[]) => rows.filter((r) => !r.dead && statuses.includes(r.play.status)).length;
+  const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
+  const sum = (of: (c: BoardRow["credits"]) => number) => Math.round(rows.reduce((n, r) => n + of(r.credits), 0) * 10) / 10;
+  return {
+    rows,
+    damaged,
+    counts: { running: by("running", "ready"), questions, gates: by("gate"), stopped: by("manual", "blocked", "stopped") + rows.filter((r) => r.dead).length, done: by("done") },
+    oldestWaitMin: waits.length ? Math.max(...waits) : null,
+    creditsSpent: sum((c) => c.spent),
+    creditsPerRun: perRunOf(rows.map((r) => r.credits), sum((c) => c.perRun ?? 0)),
+  };
 }
 
 /**
@@ -55,39 +105,29 @@ function waitingSince(f: Factory, play: PlayState): string | null {
 export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
   const damaged = damagedPlays(f, client);
   const bad = new Set(damaged.map((d) => d.ref));
-  const rows: BoardRow[] = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p)))).map((play) => {
-    const since = waitingSince(f, play);
-    return { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
+  let questions = 0;
+  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f, { ps: false }).flatMap((play) => {
+    try {
+      const row = boardRow(f, play, now);
+      if (play.status === "waiting_human") questions += openQuestions(loadQuestions(f, play)).length;
+      return [row];
+    } catch (e) {
+      damaged.push(damageFrom(f, play, e)); // a file went bad since damagedPlays looked
+      return [];
+    }
   });
-  const estimates = rows.map((r) => creditEstimate(f, r.play));
-  const by = (s: string) => rows.filter((r) => r.play.status === s).length;
-  const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
-  return {
-    rows,
-    damaged,
-    counts: {
-      running: by("running") + by("ready"),
-      questions: rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0),
-      gates: by("gate"),
-      stopped: by("manual") + by("blocked") + by("stopped"),
-      done: by("done"),
-    },
-    oldestWaitMin: waits.length ? Math.max(...waits) : null,
-    creditsSpent: Math.round(rows.reduce((n, r) => n + spentCredits(f, r.play).total, 0) * 10) / 10,
-    creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
-    creditsAtLeast: estimates.some((e) => e?.atLeast),
-  };
+  return boardModel(rows, questions, damaged);
 }
 
 /**
  * The row the board's cursor starts on (ORCHID-303): the first play with questions or at a gate, else one that
- * stopped on a failure (manual, blocked), else a running one, else the most recently active (its last update).
+ * stopped on a failure (manual, blocked, a run that died), else a running one, else the most recently active (its last update).
  * 0 on an empty board.
  */
 export function initialSelection(rows: BoardRow[]): number {
-  const first = (statuses: string[]) => rows.findIndex((r) => statuses.includes(r.play.status));
+  const status = (r: BoardRow) => (r.dead ? "manual" : r.play.status);
   for (const statuses of [["waiting_human", "gate"], ["manual", "blocked"], ["running", "ready"]]) {
-    const i = first(statuses);
+    const i = rows.findIndex((r) => statuses.includes(status(r)));
     if (i >= 0) return i;
   }
   return rows.reduce((best, r, i) => (Date.parse(r.play.updatedAt) > Date.parse(rows[best]!.play.updatedAt) ? i : best), 0);
@@ -95,7 +135,7 @@ export function initialSelection(rows: BoardRow[]): number {
 
 /** The refs of the board's running plays (the header's "running" count: running or about to run its next stage). */
 export function runningRefs(rows: BoardRow[]): string[] {
-  return rows.filter((r) => r.play.status === "running" || r.play.status === "ready").map((r) => r.ref);
+  return rows.filter((r) => !r.dead && (r.play.status === "running" || r.play.status === "ready")).map((r) => r.ref);
 }
 
 export const DETAIL_TABS = ["Now", "Spec", "Plan", "Graph", "Contract", "Review", "Log", "Cost"] as const;
@@ -222,8 +262,8 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
       if (!raw) return [{ text: "No contract yet. Spec writes it; it is frozen at Gate A.", tone: "dim" }];
       try {
         const c = Contract.parse(JSON.parse(raw));
-        const mark = { pending: "·", claimed: "·", passed: "✓", failed: "✗", unverified: "?" } as const;
-        const tone = { pending: "dim", claimed: "dim", passed: "good", failed: "bad", unverified: "warn" } as const;
+        const mark = { pending: "·", claimed: "·", passed: "✓", step_tested: "◇", failed: "✗", unverified: "?" } as const;
+        const tone = { pending: "dim", claimed: "dim", passed: "good", step_tested: "warn", failed: "bad", unverified: "warn" } as const;
         return c.assertions.flatMap((a) => [
           { text: `${mark[a.status]} ${a.id} [${a.kind}] ${a.statement}`, tone: tone[a.status] },
           ...(a.verdictEvidence ? [{ text: `    ${a.verdictEvidence}`, tone: "dim" as const }] : []),
@@ -235,7 +275,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Review": {
       const g = play.status === "gate" ? stageDef(play.stage).gate : null;
       if (!g) return [{ text: "Nothing to review: this play is not waiting at a gate.", tone: "dim" }];
-      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g)];
+      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g).map(gateDetail)];
     }
     case "Log": {
       // Local time, the same clock as Now, with a heading naming the day and zone whenever the day changes,
@@ -267,15 +307,14 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
+        { text: `Per run:           ${runCost(creditEstimate(f, play)) ?? unknownCost(f, play)}` },
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
       const { snap, problem } = readSnapshot(f, play);
       if (snap || problem) lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: snap ? `${snap.workflowId} @ ${snap.snapshotId}` : `not known: ${problem}` });
-      const plan = read(dir, "plan.md");
-      const m = plan ? /^## Cost estimate\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(plan) : null;
-      if (m) lines.push({ text: "" }, { text: "What the plan says drives cost", tone: "heading" }, markdownBlock(m[1]!, width));
+      const drivers = costDrivers(read(dir, "plan.md") ?? "", !!measuredCredits(f, play));
+      if (drivers) lines.push({ text: "" }, { text: "What the plan says drives cost", tone: "heading" }, markdownBlock(drivers, width));
       return lines;
     }
   }

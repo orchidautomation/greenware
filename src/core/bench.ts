@@ -7,10 +7,13 @@ import type { Runner } from "../runner/types.ts";
 import { agentSettings } from "./agents.ts";
 import { creditEstimate, planEstimate } from "./credits.ts";
 import { advance } from "./engine.ts";
+import { pendingWait } from "./wait-out.ts";
 import { addClient, type Factory, FactoryError, initFactory, loadFactory, PACKAGE_ROOT } from "./factory.ts";
-import { decideGate, gateBStandards } from "./gates.ts";
+import { decideGate, gateBCoverage, gateBStandards, needsReason, reviewGate } from "./gates.ts";
+import { WITHOUT_RESULTS } from "./own-reason.ts";
+import { readyReason } from "./ready-reason.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
-import { pipelineFor } from "./pipeline.ts";
+import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "./play.ts";
 import { acceptAllDefaults } from "./questions.ts";
 import { pendingBuildTodos } from "./setup.ts";
@@ -251,14 +254,16 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
       else if (play.status === "gate") {
         const workflow = play.deliverable === "workflow";
         if (play.stage === "gate_a") {
-          const why = "gw bench: replayed play without holdouts";
           // A person-owned to-do Build needs is acknowledged, not done: Build then stops on it (blocked), which the bench reports.
           const ackTodos = workflow ? pendingBuildTodos(f, ref).map((x) => x.key) : [];
-          decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: why } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
+          decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: WITHOUT_RESULTS } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
         } else {
-          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { acceptUnverified: "gw bench: replayed play without holdouts" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
+          // Whatever the play and its gold data, a check nothing or only a step test confirmed needs a reason here.
+          const checked = workflow || buildsFunction(play.deliverable);
+          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", expectedArtifactHash: reviewGate(f, ref, "B").hash, ...(checked && gateBCoverage(f, ref).requiresAcceptance ? { acceptUnverified: readyReason("--accept-unverified", needsReason(gateBCoverage(f, ref))["--accept-unverified"]) } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
         }
-      } else if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });
+      } else if (pendingWait(play)) return { play, error: play.statusMessage }; // a trial measures; it doesn't sit an outage out
+      else if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });
       else return { play };
     } catch (e) {
       return { play: loadPlay(f, ref), error: (e as Error).message.split("\n")[0]! };
@@ -338,7 +343,7 @@ async function runTrial(t: {
         const mine = ran.filter((a) => a.stage === stage);
         const costs = results.filter((e) => e.stage === stage).map((e) => (e.data as { costUsd?: unknown }).costUsd).filter((c): c is number => typeof c === "number");
         const verification = stage === "verify" ? Verification.safeParse(readJsonOrNull(join(playDir(measuredF, ref), "verification.json"))) : undefined;
-        const count = (status: "passed" | "failed" | "unverified") => (verification?.success ? verification.data.verdicts.filter((v) => v.status === status).length : 0);
+        const count = (status: "passed" | "step_tested" | "failed" | "unverified") => (verification?.success ? verification.data.verdicts.filter((v) => v.status === status).length : 0);
         const plan = stage === "plan" ? planEstimate(measuredF, ref) : null;
         const built = stage === "build" ? creditEstimate(measuredF, ref) : null;
         return {
@@ -349,7 +354,7 @@ async function runTrial(t: {
           costUsd: costs.length ? round(costs.reduce((a, b) => a + b, 0), 6) : null,
           wallMs: mine.reduce((ms, a) => ms + Math.max(0, Date.parse(a.endedAt ?? a.startedAt) - Date.parse(a.startedAt)), 0),
           buildLoops: stage === "build" ? play.buildLoops - mark.buildLoops : null,
-          verdicts: verification?.success ? { passed: count("passed"), failed: count("failed"), unverified: count("unverified") } : null,
+          verdicts: verification?.success ? { passed: count("passed"), stepTested: count("step_tested"), failed: count("failed"), unverified: count("unverified") } : null,
           creditsPerRun: plan ? plan.perRun : built && built.source !== "plan" ? built.total : null,
           creditsPerMonth: plan ? plan.perMonth : null,
         };
@@ -414,7 +419,7 @@ function stageRows(settings: Factory, measured: StageId[], trials: BenchTrial[])
       costUsd: costs.length ? round(costs.reduce((a, b) => a + b, 0), 6) : null,
       wallMs: mine.reduce((n, s) => n + s.wallMs, 0),
       buildLoops: stage === "build" ? { total: loops.reduce((a, b) => a + b, 0), mean: mean(loops) } : null,
-      verdicts: stage === "verify" && verdicts.length ? { passed: sum(verdicts, "passed"), failed: sum(verdicts, "failed"), unverified: sum(verdicts, "unverified") } : null,
+      verdicts: stage === "verify" && verdicts.length ? { passed: sum(verdicts, "passed"), stepTested: sum(verdicts, "stepTested"), failed: sum(verdicts, "failed"), unverified: sum(verdicts, "unverified") } : null,
       credits:
         stage === "plan" || stage === "build"
           ? { meanPerRun: mean(mine.map((s) => s.creditsPerRun).filter((c): c is number => c !== null)), meanPerMonth: mean(mine.map((s) => s.creditsPerMonth).filter((c): c is number => c !== null)) }

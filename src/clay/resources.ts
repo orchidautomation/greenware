@@ -1,9 +1,9 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
-import { FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
+import { badFileError, FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
 import { verifyRecord } from "../core/integrity.ts";
-import { acquireLease, newRunId } from "../core/lease.ts";
+import { acquireLease, clearingHint, holderName, newRunId } from "../core/lease.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
 import { readSnapshot } from "../core/snapshot.ts";
 import type { ClientConfig } from "../core/schemas.ts";
@@ -37,6 +37,13 @@ export interface FactoryResource {
    * back by exact name and adopts it (replacing this entry) or drops the entry.
    */
   pending?: true;
+  /** While pending: the create. `since`: when it was sent, kept afterwards for a person who corrects what it made. */
+  call?: string;
+  since?: string;
+  /** The call that made it, when gw never saw the answer and a person recorded that it happened (said.ts). */
+  fromCall?: string;
+  /** When gw took it for what `fromCall` made. */
+  takenAt?: string;
   /** Set once the resource was archived, hidden, paused or deleted (or Clay no longer has it): retire skips it. */
   retiredAt?: string;
 }
@@ -48,7 +55,14 @@ export function resourcesPath(f: Factory, clientId: string): string {
 /** Every resource the factory created for this client. Migrates the S8 `audiences.json` on first read. */
 export function loadResources(f: Factory, client: ClientConfig): FactoryResource[] {
   const p = resourcesPath(f, client.id);
-  if (existsSync(p)) return (JSON.parse(readFileSync(p, "utf8")) as { resources?: FactoryResource[] }).resources ?? [];
+  if (existsSync(p)) {
+    try {
+      return (JSON.parse(readFileSync(p, "utf8")) as { resources?: FactoryResource[] }).resources ?? [];
+    } catch (e) {
+      // Not "or move it aside": without it gw no longer knows what it made in this workspace, so it would change and clean up nothing of it.
+      throw badFileError(p, e, "Restore it from git");
+    }
+  }
   const legacy = join(clientDir(f, client.id), "audiences.json");
   if (!existsSync(legacy)) return [];
   const old = (JSON.parse(readFileSync(legacy, "utf8")) as { audiences?: Array<Omit<FactoryResource, "kind">> }).audiences ?? [];
@@ -70,7 +84,7 @@ function withRegistryLock<T>(f: Factory, clientId: string, fn: () => T): T {
   const deadline = Date.now() + LOCK_WAIT_MS;
   let lease = acquireLease(f, ref, newRunId());
   while ("busy" in lease) {
-    if (Date.now() > deadline) throw new FactoryError(`The resource registry of client ${clientId} is locked by pid ${lease.busy.pid} on ${lease.busy.host}; try again in a moment.`);
+    if (Date.now() > deadline) throw new FactoryError(`The resource registry of client ${clientId} is locked by ${holderName(lease.busy)}. ${clearingHint(lease.busy) ?? "Try again in a moment"}.`);
     Atomics.wait(sleeper, 0, 0, 20);
     lease = acquireLease(f, ref, newRunId());
   }
@@ -108,6 +122,17 @@ export function pendingResource(f: Factory, client: ClientConfig, kind: Resource
 /** Drop a pending entry: read-back showed Clay never created it. */
 export function dropPendingResource(f: Factory, client: ClientConfig, pending: FactoryResource): void {
   updateResources(f, client, (all) => all.filter((x) => !sameResource(x, pending)));
+}
+
+/** Something taken for what a create made, as an open question again: a person named another one (answers.ts). */
+export function reopened(taken: FactoryResource, call: string): FactoryResource {
+  const { fromCall: _fromCall, takenAt: _takenAt, ...rest } = taken;
+  return { ...rest, id: `pending:${taken.kind}:${taken.name || taken.createdAt}`, pending: true, call };
+}
+
+/** Forget what a call was taken to have made: a person said that it was another one, or none. Nothing in Clay changes. */
+export function forgetMadeBy(f: Factory, client: ClientConfig, callId: string, keep?: string): void {
+  if (loadResources(f, client).some((x) => x.fromCall === callId && x.id !== keep)) updateResources(f, client, (all) => all.filter((x) => x.fromCall !== callId || x.id === keep));
 }
 
 /** Mark a resource retired (archived, hidden, paused, deleted, or already gone) so a retire rerun skips it. */

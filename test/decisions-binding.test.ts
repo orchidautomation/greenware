@@ -5,7 +5,7 @@ import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-430: Gate A compares the client's checked decisions live against the plan's snapshot.
 let t: TempFactory;
@@ -30,9 +30,10 @@ test("a checked decision recorded after the plan was written stops Gate A", asyn
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
 });
 
-test("an unrelated decision recorded after the plan was written does not stop Gate A", async () => {
+test("an unrelated decision recorded after the plan was written is named once to somebody who opened no review, and does not stop Gate A", async () => {
   const ref = await gateA();
   decide(t.f, "acme", { key: "outreach.sequencer", value: "instantly", by: "sam" });
+  expect(() => readBy(() => decideGate(t.f, ref, { gate: "A", decision: "approved" }))).toThrow('NOT IN THIS PLAY: the client\'s decision outreach.sequencer: "instantly", which the plan was made without');
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
 });

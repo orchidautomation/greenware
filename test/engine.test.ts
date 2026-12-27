@@ -3,13 +3,13 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, resetForRetry, RunSupersededError, stopPlay } from "../src/core/engine.ts";
 import { acquireLease, bootId, breakLease, hostName, leasePath, pidAlive, procStartTime } from "../src/core/lease.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 import { spawnDriver, stranger, until } from "./run-helpers.ts";
 
 // Several tests here run real gw driver processes; bun's 5 s default is too tight when the machine is busy.
@@ -248,7 +248,7 @@ describe("run ownership", () => {
     savePlay(t.f, {
       ...loadPlay(t.f, ref),
       status: "running",
-      attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, errors: [], runner: "headless", runId: "r-old", owner: { pid: dead, host: hostName() } }],
+      attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, ledger: LEDGER_START, errors: [], runner: "headless", runId: "r-old", owner: { pid: dead, host: hostName() } }],
     });
     const stopped = stopPlay(t.f, ref, { comment: "pausing" });
     expect(stopped.status).toBe("stopped");
@@ -364,7 +364,7 @@ describe("ORCHID-423: a rebooted host or a reused pid never wedges a play or sig
       ...loadPlay(t.f, ref),
       stage: "decompose",
       status: "running",
-      attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, errors: [], runner: "headless", runId: "r-old", owner: { pid: childPid, host: hostName(), bootId: bootId(), start: childStart }, childPid, childStart }],
+      attempts: [{ stage: "decompose", attempt: 1, startedAt: ts, ledger: LEDGER_START, errors: [], runner: "headless", runId: "r-old", owner: { pid: childPid, host: hostName(), bootId: bootId(), start: childStart }, childPid, childStart }],
     });
   }
 

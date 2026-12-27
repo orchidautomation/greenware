@@ -9,17 +9,22 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
+import { join } from "node:path";
+import { gateBNeeds } from "./owed.ts";
 import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
+import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { cutShort, inspectRun } from "./lease.ts";
+import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease, unrun } from "./lease.ts";
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
-import { nextStep } from "./next.ts";
+import { ledgerPath } from "./ledger.ts";
+import { nextStep, publishNeeds, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlaysWithProblems, refString } from "./play.ts";
+import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
+import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
@@ -64,7 +69,12 @@ export interface InboxItem {
 export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
   try {
     requireFiles(f, play);
-    nextStep(f, play);
+    // What its credits on the board come from, so `gw doctor` finds every play the board leaves out. Not read here: every
+    // list asks this of every play.
+    requireReadable(join(playDir(f, play), "plan.md"));
+    requireReadable(ledgerPath(f, play.client));
+    // Every refresh of the board asks this of every play, so it starts no `ps`.
+    nextStep(f, play, play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined);
     return null;
   } catch (e) {
     return damageFrom(f, play, e);
@@ -90,10 +100,16 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
 function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
-  const step = nextStep(f, play);
+  const step = showFirst(nextStep(f, play));
   // One command fits here: a choice between two is made in gw show, which names each case.
   const next = step.when ? `gw show ${ref}` : (step.command ?? undefined);
   const title = stageDef(play.stage).title;
+  /** A process has it and was found not to answer (silent.ts), one whose lock file can't be read included. */
+  const silentItem = (run: RunInspection): InboxItem[] => {
+    const lease = run.state === "live" ? run.lease : run.lease ? null : unreadLease(leasePath(f, play));
+    const stop = lease && stopCommand({ ref: play, lease });
+    return lease && knownSilent(f, play, lease) ? [{ ...base, key: `stopped:${ref}:silent`, kind: "stopped", title: `${title}: ${silentTitle(lease)}`, facts: `${lease.runId}:${lease.heartbeatAt}`, ...(stop ? { next: stop } : {}) }] : [];
+  };
   switch (play.status) {
     case "waiting_human": {
       if (isHeld(play)) {
@@ -108,7 +124,7 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     {
       // A gate its approval would refuse (ORCHID-565) says so, so nobody reviews what only a replan can fix.
       const replan = gateReplan(f, play);
-      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : "review and decide"}`;
+      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : gateBNeeds(f, play)?.short ?? "review and decide"}`;
       const kept = play.stage === "gate_b" ? keptDraftShort(readSnapshot(f, play).snap?.keptDraft) : null;
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: kept ? `${title}: ${kept}` : title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
@@ -118,10 +134,19 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     case "running": {
       // The process running it died: nothing moves until someone retries it.
       const run = inspectRun(f, play);
+      const silent = silentItem(run);
+      if (silent.length || run.state === "live") return silent;
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
-    case "ready":
-      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+    case "ready": {
+      const run = inspectRun(f, play);
+      const silent = silentItem(run);
+      if (silent.length || run.state === "live") return silent;
+      // An upgrade can find an approved play that only a person gets further, before it has run and said so.
+      const needs = publishNeeds(f, play);
+      if (needs) return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `${title}: ${needs}`, next }];
+      return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : unrun(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} hasn't started, and nothing is running it`, next }] : [];
+    }
     default:
       return [];
   }
@@ -152,8 +177,9 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
   const { plays, problems } = listPlaysWithProblems(f, opts.client);
   const fromPlays = inOnePass(f, () => plays.flatMap((p) => {
+    const damage = playDamage(f, p);
+    if (damage) return [damagedItem(damage)];
     try {
-      requireFiles(f, p);
       return [...playItems(f, p), ...staleItems(f, p)];
     } catch (e) {
       return [damagedItem(damageFrom(f, p, e))];

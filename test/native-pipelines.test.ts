@@ -64,7 +64,7 @@ test("gw publishes the tested group after explicit Gate B, without publishing it
   expect(show.next.review).toContain("build.json");
   expect(existsSync(join(dir, "published.json"))).toBe(false);
   expect(loadPlay(t.f, ref).attempts.map((a) => a.stage)).toEqual(["decompose", "spec", "build", "verify"]);
-  gw("function", "approve", name, "--gate", "B", "--accept-unverified", "Fixture holdout is unverified");
+  gw("function", "approve", name, "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A3");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done" });
   const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
   expect(out.functionId).toBeTruthy();
@@ -135,7 +135,8 @@ test("gw runs a routine play to done: the tested group is published as a functio
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(loadPlay(t.f, ref).statusMessage).toContain("registering it as a routine");
   expect(runPersonAction(t.f, ref, ["routines", "create", "workflow", "wf_demo", "--name", "Normalize domains"], true).stderr).toContain("routine_register_denied");
-  gw("routine", "approve", name, "--gate", "B", "--accept-unverified", "Fixture holdout is unverified");
+  gw("routine", "show", name);
+  gw("routine", "approve", name, "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A3");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done", deliverable: "routine" });
   const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
   expect(out).toMatchObject({ deliverable: "routine", routineId: `workflow:${out.functionId}`, routineName: "Normalize domains" });

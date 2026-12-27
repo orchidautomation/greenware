@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { nextFor } from "../src/cli/decide.ts";
-import { nextStep, renderNext } from "../src/core/next.ts";
+import { detailLines, nextFor } from "../src/cli/decide.ts";
+import { boundTo, nextStep, renderNext, showFirst } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState, StageId } from "../src/core/schemas.ts";
@@ -83,13 +83,13 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   const unverified = play("gate_b", "gate", "Gate B");
   expect(nextStep(t!.f, unverified)).toMatchObject({ action: "reject_gate", command: `gw reject acme/${unverified.id} --gate B --to verify --comment "<why>"`, needsHuman: true });
   const b = play("gate_b", "gate", "Gate B");
-  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", evidence: "x" }] }));
+  writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", confirmedBy: "records", evidence: "x" }] }));
   writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
   const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
   const nb = nextStep(t!.f, verified);
   expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B --ack-no-standards`, needsHuman: true });
   expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
-  expect(nb.reason).toContain("every unverified assertion");
+  expect(nb.reason).toContain("every assertion that isn't confirmed on real records");
 });
 
 test("manual and blocked plays: accept or reopen at Verify/Audit, reword a non-workflow, re-approve Gate A, else fix and retry", () => {
@@ -227,4 +227,31 @@ test("renderNext is one line: reason → command, alternatives after · or", () 
   expect(renderNext({ action: "approve_gate", command: "gw approve a/b --gate A", needsHuman: true, reason: "R", alternatives: [{ action: "reject_gate", command: "gw reject a/b --gate A", needsHuman: true, reason: "changes" }] })).toBe(
     "next: R → gw approve a/b --gate A · or gw reject a/b --gate A (changes)",
   );
+});
+
+test("where the gate's review isn't shown, the next step is gw show: an approval stands only with the hash of what was shown", () => {
+  const reject = { action: "reject_gate", command: "gw reject a/b --gate B", needsHuman: true, reason: "changes" } as const;
+  const bare = { action: "approve_gate", command: 'gw approve a/b --gate B --ack-no-standards', needsHuman: true, reason: "R", alternatives: [reject, { ...reject, action: "approve_gate", command: "gw approve a/b --gate B --accept-unverified x" }] } as const;
+  expect(showFirst({ ...bare, alternatives: [...bare.alternatives] })).toEqual({ ...bare, command: "gw show a/b", alternatives: [reject] });
+  const seen = boundTo({ ...bare, alternatives: [reject] }, "abc");
+  expect(seen.command).toEndWith(" --expect abc");
+  expect(showFirst(seen)).toEqual(seen);
+  expect(showFirst({ ...reject })).toEqual(reject);
+});
+
+test("a long gate message is shortened, but never by a line that names a flag the decision needs (ORCHID-799)", () => {
+  const facts = [1, 2, 3, 4].map((n) => `fact ${n} about the tests`);
+  const p = play("gate_b", "gate", ["Gate B: nothing confirmed", ...facts, "still live next to this one: approve with --ack-live wf_1", "one more fact"].join(" · "));
+  const lines = detailLines(p, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim());
+  expect(lines).toEqual([...facts.slice(0, 3).map((x) => `· ${x}`), "· still live next to this one: approve with --ack-live wf_1", `· 2 more: gw show acme/${p.id}`]);
+  // What approving needs stands before how much was tested, however late the message says it; the way to test more stays too.
+  const [tested, stopped] = ["Tested on a sample: 9 of the 4,000 people in the source.", "Testing stopped at the most records one round may test, with A4 not proven. To test it too and keep what is proven: gw test-more acme/x --credits 20"];
+  const at = play("gate_b", "gate", ["Gate B: 2 of 4 checks", "It stopped at \"Enrich\"", tested, stopped, ...facts, '--accept-unverified "<reason>" required', "still live next to this one: approve with --ack-live wf_1"].join(" · "));
+  expect(detailLines(at, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim())).toEqual([
+    '· It stopped at "Enrich"', '· --accept-unverified "<reason>" required', "· still live next to this one: approve with --ack-live wf_1", `· ${tested}`, `· ${stopped}`, `· 4 more: gw show acme/${at.id}`,
+  ]);
+  // How much was tested takes no other note's place: five notes and both lines are all there.
+  const notes = ["1 failed: A3", "A4 failed in an earlier test", "the plan compares with a list, which Publish refuses", "golive.md can't be applied as written", "fact 1 about the tests"];
+  const all = play("gate_b", "gate", ["Gate B: 2 of 4 checks", notes[0], tested, stopped, ...notes.slice(1)].join(" · "));
+  expect(detailLines(all, 200, 5).map((l) => l.replace(/\x1b\[\d+m/g, "").trim()).sort()).toEqual([...notes, tested, stopped].map((x) => `· ${x}`).sort());
 });

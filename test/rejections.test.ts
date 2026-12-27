@@ -3,7 +3,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { FactoryError } from "../src/core/factory.ts";
-import { correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
+import { correctReading, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, loadReading, type PlayRef, playDir, readingLines, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, loadQuestions } from "../src/core/questions.ts";
@@ -13,7 +13,7 @@ import type { StageId } from "../src/core/schemas.ts";
 import { verifyRows } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -91,7 +91,7 @@ test("a Gate A rejection to Research takes Qn lines as the person's own answers,
 test("gw show's way to change an assumed answer at Gate A is a rejection to Research", async () => {
   const ref = await atGateA();
   const { changeAssumed } = await import("../src/core/questions.ts");
-  expect(changeAssumed(loadPlay(t.f, ref), "Q1")).toBe('gw reject acme/rej --gate A --to research --comment "Q1: <your answer>"');
+  expect(changeAssumed(t.f, loadPlay(t.f, ref), "Q1")).toBe('gw reject acme/rej --gate A --to research --comment "Q1: <your answer>"');
   expect(nextStep(t.f, loadPlay(t.f, ref)).reason).toContain("--to research");
 });
 
@@ -398,7 +398,7 @@ test("Gate B's hint offers approval only for a verified report; otherwise it sen
   const next = nextStep(t.f, play);
   expect(next.action).toBe("reject_gate");
   expect(next.command).toContain("--gate B --to verify");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("verified report");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow("verified report");
 }, 40_000);
 
 function gw(...args: string[]) {

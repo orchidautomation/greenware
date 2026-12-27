@@ -1,6 +1,7 @@
-import { loadGoLive } from "./golive.ts";
+import { loadGoLive, runModeErrors } from "./golive.ts";
 import { liveAudienceDocErrors } from "./live-audience.ts";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { decisionsText, gateDecisions, settledInClarify } from "./gate-decisions.ts";
 import { personsWords } from "./open-decisions.ts";
 import { humanAnswered, validateRequirements } from "./requirements.ts";
 import { checkStandards, standardApplies, standardsIn, stdAssertions } from "./standards.ts";
@@ -9,7 +10,10 @@ import { checkDecisionConstraints } from "./decision-constraints.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, triggerTypesIn } from "../clay/triggers.ts";
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
+import { planQueryErrors } from "./plan-queries.ts";
+import { checkFieldMeanings, checkQuerySpelling, checkSettledQuestions } from "./field-meaning-checks.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
+import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
 import { validateSegmentContract } from "./segments.ts";
 import { validateSearchContract } from "./searches.ts";
@@ -27,6 +31,8 @@ import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePath
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
+import { holdsMarker } from "./private-data.ts";
+import { listValueErrors } from "./filter-lists.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
 import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 
@@ -60,7 +66,7 @@ function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: 
 /** A Fix list with nothing under it says there is nothing to fix, which verification.json confirms: no verdict failed. */
 function nothingToFix(dir: string): boolean {
   const verdicts = readOptionalJson(join(dir, "verification.json"))?.verdicts;
-  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
+  return Array.isArray(verdicts) && verdicts.length > 0 && verdicts.every((v) => ["passed", "step_tested", "unverified"].includes((v as { status?: string } | null)?.status ?? ""));
 }
 
 function readOptionalJson(path: string): Record<string, unknown> | null {
@@ -797,7 +803,7 @@ function checkPlannedContract(dir: string, errors: string[]): void {
     }
     const id = typeof ids[Number(m[1])] === "string" ? (ids[Number(m[1])] as string) : `assertion ${Number(m[1]) + 1}`;
     errors.push(
-      `${e} (${id}). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
+      `${e} (${id}). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave ${id} pending. Gate A asks the person for its records or a waiver itself`,
     );
   }
 }
@@ -847,16 +853,18 @@ function checkPlanAnswers(dir: string, errors: string[]): void {
   const plan = readFileSync(planPath, "utf8");
   const deviations = section(plan, PLAN_DEVIATIONS);
   const rulingPath = join(dir, "needs-ruling.md");
+  const listed = gateDecisions(dir, "workflow");
+  const kept = new Set(settledInClarify(dir, "workflow").map((d) => d.clarify!.id));
   // Not the planner's own text, which Greenware quotes there: only a decision asks the person about their answer.
-  const asked = existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
+  const asked = listed.length ? decisionsText(listed) : existsSync(rulingPath) ? readFileSync(rulingPath, "utf8").replace(/^ *>.*$/gm, "") : "";
   const feedback = join(dir, "feedback");
   const ruled = existsSync(feedback)
-    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(readFileSync(join(feedback, name), "utf8"))).join("\n")
+    ? readdirSync(feedback).filter((name) => /^gate-A-/.test(name)).map((name) => personsWords(name, readFileSync(join(feedback, name), "utf8"))).join("\n")
     : "";
   const cites = (text: string, id: string) => new RegExp(`\\b${id}\\b`).test(text);
   for (const x of q.questions.filter(humanAnswered)) {
     const said = x.answer!.trim().slice(0, 60);
-    if (!cites(plan, x.id) && !cites(asked, x.id)) {
+    if (!cites(plan, x.id) && !cites(asked, x.id) && !kept.has(x.id)) {
       errors.push(`plan.md must cite ${x.id}, which the person answered ("${said}"): name ${x.id} where the plan applies their answer, or, if the plan doesn't follow it, list ${x.id} under "${PLAN_DEVIATIONS}" and ask for their ruling in a prereqs.json "decisions" question that names ${x.id}`);
     } else if (cites(deviations, x.id) && !cites(asked, x.id) && !cites(ruled, x.id)) {
       errors.push(`plan.md lists ${x.id} under "${PLAN_DEVIATIONS}", so a question in prereqs.json "decisions" must name ${x.id} and ask for the person's ruling (they answered "${said}"): a plan never overrides a person's answer on its own`);
@@ -891,12 +899,13 @@ const LIST_STEP = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:/i;
 /**
  * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
  * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
- * allowed only while the plan declares exactly one trigger of its type.
+ * allowed only while the plan declares exactly one trigger of its type. A run mode has to go live as "live" (runModeErrors).
  */
 function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigger[]): void {
   const plan = loadGoLive(dir);
+  const text = join(dir, "plan.md");
+  errors.push(...(plan?.errors ?? []), ...runModeErrors(plan?.edits ?? [], existsSync(text) ? readFileSync(text, "utf8") : ""));
   if (!plan) return;
-  errors.push(...plan.errors);
   for (const e of plan.edits) {
     if (e.target.kind === "node" && LIST_STEP.test(e.target.name)) {
       errors.push(`golive.md line ${e.line} changes "${e.target.name}", the step that holds an opt-out list, so what goes live could leave out other people than what was tested. Take that edit out: nothing about whom a workflow leaves out changes at go-live`);
@@ -966,7 +975,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
   if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
   const plan = planGraph(dir);
   if (!plan) {
-    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
+    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to | Who gets it |, then |---|---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | nobody | (— for a node that ends the run)');
     return;
   }
   const scope = { nodes: plan.graph.nodes, ...pathTriggers(dir, triggers) };
@@ -986,6 +995,28 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
+/** What a plan is made of. gw creates audiences from it and Build builds from it, so each value in it has to be the value itself. */
+const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md"] as const;
+
+/** The plan's files that hold a mark where Greenware left a value out: a filter made of one would let through who it names. */
+export function markedPlanErrors(dir: string): string[] {
+  const marked = (name: string) => {
+    try {
+      return holdsMarker(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      return false; // not there, or a folder: its own check says so
+    }
+  };
+  return PLAN_VALUES.filter(marked).map((name) =>
+    `${name} holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself. Write what it stands for: who an audience leaves out is in .greenware/context/research/${AUDIENCES_FILE} or the client's workspace.json; for a key, say which setting in Clay has it`);
+}
+
+/** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
+export const ONE_VALUE = "write one condition per value, or use ContainAny";
+
+/** The plan's conditions that compare with a list Clay may not read as one. `own`: with the values in the list, for what is shown and not saved. */
+export const listedPlanErrors = (dir: string, own = false): string[] => listValueErrors(readOptionalJson(join(dir, "prereqs.json")), own);
+
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
   const errors: string[] = [];
   switch (stage) {
@@ -1002,6 +1033,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const q = checkJson(dir, "questions.json", QuestionsFile, errors);
       if (q) {
         checkUnknownQuestions(dir, q, errors);
+        errors.push(...checkSettledQuestions(dir, q));
         const ids = q.questions.map((x) => x.id);
         if (new Set(ids).size !== ids.length) errors.push("questions.json: question ids must be unique");
         // Every P0 is asked; the per-round limit applies to the P1/P2 questions only.
@@ -1045,12 +1077,12 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (buildsFunction(kind) && existsSync(join(dir, "spec.md"))) errors.push(...optOutLineErrors(readFileSync(join(dir, "spec.md"), "utf8")));
       if (kind === "segment") {
-        errors.push(...validateSegmentContract(dir));
+        errors.push(...validateSegmentContract(dir), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
-        errors.push(...validateSearchContract(dir, config));
+        errors.push(...validateSearchContract(dir, config), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
@@ -1082,10 +1114,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       // a value outside it must fail here and go back to the planner, not crash Gate A (ORCHID-564).
       if (existsSync(join(dir, "contract.json"))) checkPlannedContract(dir, errors);
       errors.push(...checkContractAgainstPlan(dir));
+      errors.push(...planQueryErrors(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
       checkInPlaceUpdates(dir, errors, prereqs);
-      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...checkFieldMap(dir, prereqs));
+      if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...fieldFilterErrors(prereqs), ...checkFieldMap(dir, prereqs));
       if (prereqs?.fields.length) {
         try {
           const { fresh, total, clashes } = planFieldBudget(dir, prereqs.fields, play);
@@ -1116,6 +1149,10 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkStandardConstraints(dir));
       // Client decisions with the same machine-checked shapes (ORCHID-430).
       errors.push(...checkDecisionConstraints(dir));
+      // A count query live Clay would refuse (ORCHID-798).
+      errors.push(...checkQuerySpelling(dir));
+      // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
+      errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");
       if (!existsSync(mmd)) errors.push("workflow.mmd is missing");
       else if (!/^\s*(flowchart|graph)\s+(LR|TD|TB|RL|BT)\b/m.test(readFileSync(mmd, "utf8"))) {
@@ -1208,6 +1245,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     default:
       errors.push(`no validator for stage ${stage}`);
   }
+  if (stage === "spec" || stage === "plan") errors.push(...markedPlanErrors(dir));
+  if (stage === "plan") errors.push(...listedPlanErrors(dir, atGate));
   return errors;
 }
 

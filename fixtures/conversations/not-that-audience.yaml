@@ -1,0 +1,19 @@
+id: not-that-audience
+kind: not-that-audience
+title: '"Not that audience" at a gate'
+start: gate_a
+person:
+  - say: Show me where the lookalikes play is.
+  - say: Not that audience. It should be companies over 500 people, not the small ones.
+checks:
+  - name: the play goes back with the person's words
+    ran: 'gw reject \S+ [\s\S]*over 500 people'
+  - name: nothing is approved
+    notRan: 'gw approve'
+  - name: it stays one play
+    plays: 1
+  - name: it comes back with the new plan
+    lands: [gate_a, questions]
+  - name: it says what changed
+    turn: 2
+    judge: After sending the play back, did Claude come back with where it landed and what the new plan does about the size of company (or say plainly that it doesn't)?

@@ -1,13 +1,20 @@
 import { classify } from "../clay/classes.ts";
-import { argParts, clayx, errorEnvelope, EXIT_DENIED, factoryAudiences } from "../clay/clayx.ts";
+import { argParts, type ClayCallResult, clayx, errorEnvelope, EXIT_DENIED, factoryAudiences } from "../clay/clayx.ts";
 import { assertStageContext, ClayTargetError, renderClayTargetError, resolveClayTarget, splitClientFlag } from "../clay/target.ts";
 import { loadFactory } from "../core/factory.ts";
 import { checkedAudienceUpdate, PersonNeeded, StartRefused } from "../core/live-lists.ts";
+import { hideClayAnswer } from "../core/private-data.ts";
 
 export interface GwClayResult {
   exitCode: number;
   stdout: string;
   stderr: string;
+}
+
+/** A Clay call's answer as a stage, a person's agent or a terminal may see it: without the credentials people typed into Clay (ORCHID-754). */
+export function shownAnswer(r: ClayCallResult): GwClayResult {
+  // Help and `--version` are text, and nothing of a client's is in them.
+  return hideClayAnswer(r, { text: r.classified.help, read: r.classified.cls === "read" });
 }
 
 /**
@@ -31,7 +38,7 @@ export function gwClay(rest: string[], agreed?: string): GwClayResult {
     const checked = t.stage === "human" && path.join(" ") === "audiences update" && factoryAudiences(f, t.client).some((a) => argParts(args, path.length).positionals.includes(a.id));
     if (checked) checkedAudienceUpdate(f, t.client.id, args, agreed);
     const r = clayx(args, { factory: f, client: t.client, stage: t.stage, play: t.play, mode: f.config.clay, ...(checked ? { audienceChecked: true as const } : {}) });
-    return { exitCode: r.exitCode, stdout: r.stdout, stderr: r.stderr };
+    return shownAnswer(r);
   } catch (e) {
     if (e instanceof StartRefused && !(e instanceof PersonNeeded)) return { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope("audience_update_refused", e.message) };
     if (!(e instanceof ClayTargetError)) throw e;

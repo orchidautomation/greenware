@@ -21,12 +21,13 @@ const wf = gw("workflows", "create", "--name", "Closed-won lookalikes (CSV)").id
 const trig = gw("workflows", "triggers", "create", wf, "--input", file("trigger", { triggerType: "csv_upload" }));
 const node = (n: string, spec: Record<string, unknown>) => gw("workflows", "nodes", "create", wf, "--input", file(n, spec)).nodeId as string;
 const sim = node("similar", { nodeType: "tool", name: "Find similar companies", tools: tool("find-similar-companies", { domain: ref("{{domain}}"), limit: lit(25) }), incomingEdges: [{ sourceNode: trig.workflowNodeId }] });
-// The search returns a list. One company of it goes on: the closest one with a domain.
+// The search returns a list. One company of it goes on: the closest one with a domain. Simulated Clay holds no company
+// like the CSV's own rows, so the row's account goes on then, and the steps after the check still run.
 const pick = node("pick", {
   nodeType: "code",
   name: "Closest company",
-  code: 'def handler(context):\n    found = [c for c in context.get_input("companies") or [] if c.get("domain")]\n    return {"domain": found[0]["domain"] if found else ""}\n',
-  inputSchema: { companies: { type: "array", sourceNodeId: sim, sourcePath: "$.result.companies" } },
+  code: 'def handler(context):\n    found = [c for c in context.get_input("companies") or [] if c.get("domain")]\n    return {"domain": found[0]["domain"] if found else context.get_input("account") or ""}\n',
+  inputSchema: { companies: { type: "array", sourceNodeId: sim, sourcePath: "$.result.companies" }, account: { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: "$.domain" } },
   outputSchema: { domain: "string" },
   incomingEdges: [{ sourceNode: sim }],
 });

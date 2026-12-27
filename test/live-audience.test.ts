@@ -1,20 +1,22 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
+import { RECORDS } from "../src/clay/twin-records.ts";
 import { snapshotOf } from "../src/core/checks.ts";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
-import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { blockLines, gateBlock, liveCostsOf, marked } from "../src/core/gate-block.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -50,7 +52,7 @@ function editTwinAudience(id: string, change: (a: Record<string, unknown>) => Re
  * Runs the lookalikes play to Gate B. Build points the trigger at the cut Gate A created (the scripted build leaves
  * it on no audience); `afterBuild` stands for what a person does in Clay before Gate B.
  */
-async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) {
+async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void, runsOn?: string) {
   const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
@@ -62,7 +64,7 @@ async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) 
     if (pointed) return;
     pointed = true;
     const graph = call(ctx.play, "human", ["workflows", "graph", "get", JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId, "--mode", "full"]).json as { summary: { triggers: { id: string }[] } };
-    const r = call(ctx.play, "build", ["workflows", "triggers", "update", graph.summary.triggers[0]!.id, "--input", JSON.stringify({ segmentId: audienceId })]);
+    const r = call(ctx.play, "build", ["workflows", "triggers", "update", graph.summary.triggers[0]!.id, "--input", JSON.stringify({ segmentId: runsOn ?? audienceId })]);
     expect(r.exitCode).toBe(0);
     afterBuild?.(ctx.play, audienceId);
   };
@@ -71,7 +73,7 @@ async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) 
   return { ref, play, audienceId };
 }
 
-const showText = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).join("\n");
+const showText = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => marked(l).text).join("\n");
 
 describe("Gate B compares the audience that will run with the plan's (ORCHID-299)", () => {
   test("the plan's own audience, unchanged: Gate B names it from Clay and flags nothing", async () => {
@@ -94,7 +96,63 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
     expect(text).toContain(`! ${said}`);
     expect(text).toContain(`    Audience in Clay: "${RENAMED}" (${audienceId}) · 0 records`);
     // Shown, not blocked: the person approves the audience that will run.
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true })).not.toThrow();
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true })).not.toThrow();
+  }, 240_000);
+
+  test("an approval that was only recorded is finished on the audience's size as it is now: grown since, it is asked again", async () => {
+    t = tempFactory();
+    const { ref, play } = await toGateB(undefined, "audseg_closedwon45d");
+    const yes = { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true } as const;
+    // As a gw killed right after recording the approval leaves it.
+    decideShown(t.f, ref, yes);
+    savePlay(t.f, play);
+    RECORDS.companies.push({ ...RECORDS.companies[0]!, id: 199 });
+    try {
+      const back = await advance(t.f, ref, { runner: scripted, maxSteps: 0 });
+      expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
+      expect(back.statusMessage).toContain("runs on: 3 records → 4 records");
+      expect(showText(ref)).toContain("(audseg_closedwon45d) · 4 records");
+      // Clay away while it is counted: publishing is next, so the approval ends and the person is asked again.
+      decideShown(t.f, ref, yes);
+      savePlay(t.f, play);
+      injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
+      expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).statusMessage).toContain("it no longer applies: Clay is unavailable, so what the gate showed can't be checked: clay audiences records search-count failed (exit 5)");
+      expect(loadApproval(t.f, ref, "B")?.voided).toBeDefined();
+      clearFaults(t.f.root);
+      decideShown(t.f, ref, yes);
+      savePlay(t.f, play);
+      expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).stage).toBe("publish");
+    } finally {
+      RECORDS.companies.pop();
+    }
+  }, 240_000);
+
+  test("the cost goes by the audience the draft names once golive.md is applied, and the plan's numbers only by the plan's own", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB(undefined, "audseg_closedwon45d");
+    const pass = () => liveCostsOf(t.f, loadPlay(t.f, ref)).pass;
+    expect(pass()).toMatchObject({ runs: 40, by: "expects", how: ", for the 40 companies the plan expects (it takes 3 now)" });
+    // Another audience at go-live: 5,000 there, and the plan's source still holds 3.
+    editTwinAudience("none", (a) => a, { ...JSON.parse(readFileSync(twinState(), "utf8")).audiences.find((a: { name?: string } | null) => a?.name === PLANNED), id: "audseg_big", name: "Everybody" });
+    appendFileSync(join(playDir(t.f, ref), "golive.md"), '- trigger audience_scheduled segmentId: "audseg_closedwon45d" → "audseg_big"\n');
+    gateBAudienceNote(t.f, ref, (args) => call(ref, "human", args));
+    const file = join(playDir(t.f, ref), LIVE_AUDIENCE_FILE);
+    const rec = JSON.parse(readFileSync(file, "utf8"));
+    expect(rec.audiences.map((a: { audienceId: string }) => a.audienceId)).toEqual(["audseg_big"]);
+    const holds = (count: number | null) => writeFileSync(file, JSON.stringify({ ...rec, audiences: [{ ...rec.audiences[0], count }] }));
+    holds(5000);
+    expect(pass()).toMatchObject({ runs: 5000, by: "today", how: ", for the 5,000 companies it takes now" });
+    expect(blockLines(gateBlock(t.f, loadPlay(t.f, ref), "B")).map((l) => l.text).join("\n")).toContain("It reaches 5,000 companies now, in \"Everybody\"");
+    holds(null);
+    expect(pass()).toEqual({ why: "Clay gave no count of its audience, and that isn't known to be the plan's", then: expect.stringContaining("Open its audience in Clay") });
+    // With a waterfall in the draft, Clay's estimate is only an average of its providers.
+    expect(liveCostsOf(t.f, loadPlay(t.f, ref)).record!.atLeast).toEqual([]);
+    const { signRecord } = await import("../src/core/integrity.ts");
+    const snapshot = join(playDir(t.f, ref), "snapshot.json");
+    const { mac: _mac, ...raw } = JSON.parse(readFileSync(snapshot, "utf8"));
+    Object.values(raw.draftNodes as Record<string, { nodeType?: string }>).find((n) => n.nodeType === "tool")!.nodeType = "waterfall";
+    writeFileSync(snapshot, JSON.stringify(signRecord(t.f.root, raw)));
+    expect(liveCostsOf(t.f, loadPlay(t.f, ref)).record!.atLeast).toEqual([expect.stringContaining("takes the average of a waterfall's providers")]);
   }, 240_000);
 
   test("a trigger on an audience the plan doesn't name, or one Clay no longer has, is flagged", async () => {
@@ -129,16 +187,25 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
 });
 
 describe("Document describes the audience the published workflow runs on (ORCHID-299)", () => {
-  test("Document is blocked when Clay can't be read, then must name the live audience, not the plan's", async () => {
+  test("Document waits when Clay can't be read, then must name the live audience, not the plan's", async () => {
     t = tempFactory();
     const { ref, audienceId } = await toGateB((_, id) => editTwinAudience(id, (a) => ({ ...a, name: RENAMED })));
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
-    // Clay unreachable when Document starts: the stage stops instead of writing docs from the plan.
-    injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
-    let play = await advance(t.f, ref, { runner: scripted, maxSteps: 10 });
-    expect(play).toMatchObject({ stage: "document", status: "blocked" });
-    expect(play.statusMessage).toContain(`Document needs the live trigger and its audience, but cannot count audience ${audienceId} (search-count exit 5)`);
+    // Clay unreachable when Document starts: the stage waits instead of writing docs from the plan.
+    injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset", times: 2 });
+    let written = 0;
+    const unread = runner({ document: () => void written++ });
+    let play = await advance(t.f, ref, { runner: unread, maxSteps: 10 });
+    expect(play).toMatchObject({ stage: "document", status: "ready", wait: { kind: "network", source: "clay" } });
+    expect(JSON.stringify(readEvents(t.f, ref))).toContain(`Document needs the live trigger and its audience, but cannot count audience ${audienceId} (search-count exit 5)`);
+    // The next try reads Clay again before any agent starts: still unreachable, still nothing written from the plan.
+    play = await advance(t.f, ref, { runner: unread, maxSteps: 10 });
+    expect(play).toMatchObject({ stage: "document", status: "ready", wait: { kind: "network", tries: 2 } });
+    expect(written).toBe(0);
+    expect(existsSync(join(playDir(t.f, ref), "deliverables", "README.md"))).toBe(false);
+    // The record says the read failed and names no audience, so Gate B's earlier read isn't passed off as this one.
+    expect(recordedAudiences(playDir(t.f, ref))).toMatchObject({ at: "document", audiences: [], error: expect.stringContaining("cannot count audience") });
 
     // The first attempt writes the README from the plan alone (no live audience): validation names each missing fact.
     // The retry is the scripted agent as the prompt asks, copying them from audience-live.json.
@@ -148,7 +215,6 @@ describe("Document describes the audience the published workflow runs on (ORCHID
       const p = join(ctx.dir, "deliverables", "README.md");
       writeFileSync(p, readFileSync(p, "utf8").replace(/\nRuns on the saved audience[\s\S]*?(?=\n## Cost)/, ""));
     };
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: runner({ document }), maxSteps: 10 });
     expect(play).toMatchObject({ stage: "document", status: "done" });
     const firstErrors = play.attempts.filter((x) => x.stage === "document" && x.outcome === "flawed").at(-1)!.errors.join(" ");

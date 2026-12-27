@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as briefs from "../src/core/briefs.ts";
 import { checkAll, checkClient, checkProblems, checkCachePath, schedulePeriodHours, uncheckedPlays } from "../src/core/check.ts";
-import { creditEstimate } from "../src/core/credits.ts";
+import { creditEstimate, planVolume } from "../src/core/credits.ts";
 import { clientDir, type Factory, loadFactory } from "../src/core/factory.ts";
 import { injectFault, clearFaults } from "../src/clay/twin-faults.ts";
 import { INBOX_KINDS, inboxLine, listInbox } from "../src/core/inbox.ts";
@@ -121,19 +121,20 @@ test("spend: runs cost well over the per-run estimate", () => {
   checkClient(t.f, "acme");
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
-  expect(item!.title).toStartWith(`2 runs cost ~${est.total! * 8} credits, 4.0× the ~${est.total}/run measured in tests`);
+  expect(item!.title).toStartWith(`2 runs cost ~${est.total! * 8} credits, 3.5× what Gate B said: about 14 to 16 credits a run`);
   expect(item!.next).toBe(`gw clay --client acme workflows analysis runs ${wf}`);
 });
 
 test("spend: each run on estimate, but far more runs than the month was planned for", () => {
   const est = creditEstimate(t.f, ref)!;
-  // A run is one record: each costs what Gate A priced, yet the volume is many months' worth.
-  const many = Math.ceil((est.perMonth! * 3) / est.total!);
+  // A run is one record: each costs what the tests did, yet there are many months' worth of them. This draft names no
+  // audience, so Gate B couldn't say what a month costs, and the runs are held against the plan's.
+  const many = planVolume(t.f, ref)! * 3;
   addRuns(t.f, wf, Array.from({ length: many }, () => ({ status: "completed" as const, credits: est.total! })));
   checkClient(t.f, "acme");
   const [item] = listInbox(t.f);
   expect(item!.kind).toBe("spend");
-  expect(item!.title).toMatch(new RegExp(`credits since \\d{4}-\\d\\d-\\d\\d, \\d+(\\.\\d)?× the ~${est.perMonth}/month projected from tests$`));
+  expect(item!.title).toMatch(/^\d+ runs for ~\d+ credits since \d{4}-\d\d-\d\d, \d+(\.\d)?× the plan's 33 runs a month$/);
 });
 
 test("spend: runs on estimate within the month's volume raise nothing", () => {
@@ -157,6 +158,32 @@ test("quiet: a weekly schedule that hasn't run for weeks", () => {
   addRuns(t.f, wf, [{ status: "completed" }]);
   checkClient(t.f, "acme", { now: new Date(Date.now() + 3 * 86_400_000) });
   expect(kinds()).toEqual([]);
+});
+
+test("quiet: a schedule counts from its start date, and nothing is said before it (ORCHID-793)", () => {
+  const at = (days: number) => new Date(Date.now() + days * 86_400_000);
+  const start = at(30).toISOString();
+  schedule(t.f, wf, "weekly", { startDate: start });
+  for (const days of [15, 29, 31, 43]) {
+    checkClient(t.f, "acme", { now: at(days) });
+    expect([days, kinds()]).toEqual([days, []]);
+  }
+  checkClient(t.f, "acme", { now: at(46) });
+  expect(listInbox(t.f)[0]).toMatchObject({ kind: "quiet", title: `no run since its schedule started on ${start.slice(0, 10)}; it runs weekly` });
+  // A date alone is a day in the schedule's own zone, which can come half a day after it does in UTC.
+  schedule(t.f, wf, "hourly", { startDate: at(30).toISOString().slice(0, 10), timezone: "Pacific/Honolulu" });
+  checkClient(t.f, "acme", { now: new Date(`${at(30).toISOString().slice(0, 10)}T09:00:00Z`) });
+  expect(kinds()).toEqual([]);
+  // One more than 30 days ahead is named, as it may be mistyped, and only until it is near.
+  schedule(t.f, wf, "weekly", { startDate: at(400).toISOString().slice(0, 10) });
+  checkClient(t.f, "acme", { now: at(0) });
+  expect(listInbox(t.f)[0]).toMatchObject({ kind: "quiet", title: expect.stringMatching(new RegExp(`^its schedule starts only on ${at(400).toISOString().slice(0, 10)}, in (400|401) days`)) });
+  checkClient(t.f, "acme", { now: at(371) });
+  expect(kinds()).toEqual([]);
+  // A run of its own counts from then on, as before.
+  schedule(t.f, wf, "weekly", { startDate: "2026-11-01" });
+  checkClient(t.f, "acme", { now: at(15) });
+  expect(listInbox(t.f)[0]!.title).toStartWith("no run since it was published on");
 });
 
 test("a read that fails leaves the play 'could not check', never clean", () => {

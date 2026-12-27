@@ -3,6 +3,8 @@ import { type Factory, findClient, findFactoryRoot, loadFactory } from "../core/
 import { nextStep } from "../core/next.ts";
 import { playDirs, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { NOT_A_SECRET } from "../core/secrets.ts";
+import { canVouch } from "../core/typed-flags.ts";
 import { SPECS, UsageError } from "./args.ts";
 import { statusPhrase } from "./decide.ts";
 import { forReader } from "./next-words.ts";
@@ -36,7 +38,7 @@ export function gateMissing(f: Factory, play: PlayState, cmd: string, argv: read
   const gate = play.status === "gate" ? (play.stage === "gate_a" ? "A" : play.stage === "gate_b" ? "B" : null) : null;
   if (gate) {
     const comment = cmd === "reject" && !argv.some((a) => /^--comment(=|$)/.test(a)) ? ' --comment "<what to change>"' : "";
-    return new UsageError(`Missing --gate: ${ref} is at Gate ${gate}.\nnext: ${gwCommand([cmd, ...argv, "--gate", gate])}${comment}`);
+    return new UsageError(`Missing --gate: ${ref} is at Gate ${gate}.\nnext: ${gwCommand([cmd, ...argv.filter((a) => a !== NOT_A_SECRET || canVouch(comment)), "--gate", gate])}${comment}`);
   }
   let step: string | null = null;
   try {

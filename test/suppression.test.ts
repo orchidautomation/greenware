@@ -5,7 +5,7 @@ import { clientDir, FACTORY_GITIGNORE } from "../src/core/factory.ts";
 import { importGoldCsv } from "../src/core/gold.ts";
 import { createPlay } from "../src/core/play.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
-import { isOlderCode, listIdentity, MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, readValue, refreshListCode, saveSuppressionList, suppressionCode, suppressionListHash, suppressionLists, suppressionListSince, unsavedStandardsLists } from "../src/core/suppression.ts";
+import { isOlderCode, listFingerprint, listIdentity, MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, readValue, refreshListCode, saveSuppressionList, suppressionCode, suppressionListHash, suppressionLists, suppressionListSince, unsavedStandardsLists } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -138,6 +138,7 @@ test("a saved list reads names and quotes around an address as the list step doe
 
 test("the code an earlier gw saved is the same list, and is brought up to date before Build copies it", () => {
   t = tempFactory();
+  createPlay(t.f, "acme", "x"); // the first play makes the secret a list's recorded hash is keyed with
   for (const [name, kind, value] of [["a", "email", "ann@old.example"], ["b", "domain", "old.example"]] as const) {
     const older = readFileSync(join(import.meta.dir, `../fixtures/suppression-older/${kind}.py`), "utf8");
     const list = { name, kind, values: [value], skipped: 0, source: "c.csv" };
@@ -148,9 +149,11 @@ test("the code an earlier gw saved is the same list, and is brought up to date b
     writeFileSync(file, older);
     utimesSync(file, 1_700_000_000, 1_700_000_000);
     // A play that is live with it holds the current list, and one with other entries doesn't.
-    expect([suppressionListHash(t.f, "acme", name), listIdentity(now)]).toEqual([hash, hash]);
-    expect(listIdentity(older.replace(value, `x${value}`))).not.toBe(hash!);
-    expect(listIdentity(now.replace("listed = key in SUPPRESSED", "listed = False"))).not.toBe(hash!);
+    expect([suppressionListHash(t.f, "acme", name), listFingerprint(t.f, now), listFingerprint(t.f, older)]).toEqual([hash, hash, hash]);
+    expect(listFingerprint(t.f, older.replace(value, `x${value}`))).not.toBe(hash!);
+    expect(listFingerprint(t.f, now.replace("listed = key in SUPPRESSED", "listed = False"))).not.toBe(hash!);
+    // An earlier gw recorded a plain hash, which is answered in kind.
+    expect(suppressionListHash(t.f, "acme", name, listIdentity(now))).toBe(listIdentity(older));
     refreshListCode(t.f, "acme");
     expect(readFileSync(file, "utf8")).toBe(now);
     // The list didn't change, so nobody is told that it did.

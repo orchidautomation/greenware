@@ -2,9 +2,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { isSharedLedgerField } from "../core/field-budget.ts";
-import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
+import { loadApproval } from "../core/gates.ts";
+import { livePlay } from "../core/live-plays.ts";
+import { listPlays, playDir, playDirs, type PlayRef, readEvents, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
+import { resourcesNow, saidAgainst } from "./answers.ts";
 import { type FactoryResource, loadResources, workflowScope } from "./resources.ts";
 
 type TargetKind = "audience" | "field" | "signal" | "schedule" | "workflow";
@@ -45,17 +48,18 @@ export function workflowOwner(f: Factory, clientId: string, id: string): string 
   return null;
 }
 
-export function ownedResources(f: Factory, ref: PlayRef) {
+/** `also`: what the play would take besides, once a person confirms it. */
+export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[] = []) {
   const client = loadClient(f, ref.client);
   const reused = new Map<string, string>();
   for (const other of playDirs(f, ref.client)) {
     if (other.id === ref.id || !existsSync(join(playDir(f, other), "setup.json"))) continue;
     const setup = loadSetup(f, other);
-    if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}; check which resources it uses before cleanup.`);
+    if (!setup) throw new FactoryError(`Cannot verify setup.json for ${refString(other)}, so gw can't tell which audiences and fields it uses: restore plays/${refString(other)}/setup.json from git or undo the edit, then run this again.`);
     for (const id of Object.values(setup.fields)) reused.set(`field:${id}`, refString(other));
     for (const id of [...Object.values(setup.audiences), ...setup.existingAudiences]) reused.set(`audience:${id}`, refString(other));
   }
-  return loadResources(f, client).filter((r) => r.play === refString(ref)).map((r) => {
+  const owned = [...resourcesNow(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
     if ((r.workspaceId && r.workspaceId !== client.clayWorkspaceId) || (r.mode && r.mode !== f.config.clay)) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }
@@ -65,7 +69,35 @@ export function ownedResources(f: Factory, ref: PlayRef) {
       : r.kind === "audience" ? recipeAudienceKeep(f, ref.client, r.id, ref) : null;
     return { resource: r, keep };
   });
+  const unknown = owned.some(({ resource: r, keep }) => !keep && !r.retiredAt && (r.kind === "audience" || r.kind === "field")) ? withoutSetup(f, ref) : null;
+  if (unknown) {
+    const { name, live } = unknown;
+    throw new FactoryError(
+      `${name} ${live ? "is live" : "is past Gate A"} and has no setup.json, so gw can't tell which of ${refString(ref)}'s audiences and fields it uses: restore plays/${name}/setup.json from git, then run this again. Without a copy, ${
+        live ? `look in Clay which audiences and fields ${name} uses before you archive or hide any there yourself`
+          : `a person has Gate A write it again (the steps are under "setup.json isn't valid JSON" at https://docs.greenware.sh/reference/troubleshooting) or, if ${name} isn't going on, stops it: gw stop ${name} --comment "<why>"`
+      }.`,
+    );
+  }
+  return owned;
 }
+
+/**
+ * Another workflow play of the client that uses things in Clay, and whose record of what is gone: one that is live, or one
+ * in flight whose Gate A was approved. One a person stopped uses nothing until it goes on; a live one runs whatever its status.
+ */
+function withoutSetup(f: Factory, ref: PlayRef): { name: string; live: boolean } | null {
+  for (const play of listPlays(f, ref.client)) {
+    if (play.id === ref.id || play.deliverable !== "workflow" || play.status === "retired" || existsSync(join(playDir(f, play), "setup.json"))) continue;
+    const live = livePlay(f, play) !== null;
+    if (live || (play.status !== "stopped" && gateAWasApproved(f, play))) return { name: refString(play), live };
+  }
+  return null;
+}
+
+/** By its history or, when that is gone, its signed record: a play Gate A only ever rejected has made nothing. */
+const gateAWasApproved = (f: Factory, play: PlayRef): boolean =>
+  loadApproval(f, play, "A")?.decision === "approved" || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
 
 /** Whose a target is: this play's, another play's (`play` names it), or nobody's the factory knows. */
 function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { state: "mine" | "other" | "unowned"; play?: string } {
@@ -74,7 +106,7 @@ function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { st
     const owner = workflowOwner(f, ref.client, id);
     return owner === me ? { state: "mine" } : owner ? { state: "other", play: owner } : { state: "unowned" };
   }
-  const entry: FactoryResource | undefined = loadResources(f, loadClient(f, ref.client)).find((r) => r.kind === kind && r.id === id);
+  const entry: FactoryResource | undefined = resourcesNow(f, loadClient(f, ref.client)).find((r) => r.kind === kind && r.id === id);
   if (entry?.play === me) return { state: "mine" };
   return entry?.play ? { state: "other", play: entry.play } : { state: "unowned" };
 }
@@ -102,6 +134,10 @@ function inputAudienceIds(args: string[], from: number): string[] | null {
   return ids;
 }
 
+const CLIENTS_OWN = "If you checked in Clay that it's the client's and you mean to";
+/** Where the way on is written. Never the ready command: the person may have said a moment ago that it isn't the play's. */
+const SEE_FLAG = "see --acknowledge-unowned in gw help action.";
+
 export function personActionDenial(f: Factory, ref: PlayRef, path: string[], args: string[], acknowledged: readonly string[] = []): string | null {
   const command = path.join(" ");
   if (!(command in PERSON_ACTIONS) || args.includes("--") || !path.every((word, i) => args[i] === word)) {
@@ -116,13 +152,15 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
     const mine = new Set<string>();
     const setup = loadSetup(f, ref);
     for (const id of [...Object.values(setup?.audiences ?? {}), ...(setup?.existingAudiences ?? [])]) mine.add(id);
-    const registry = loadResources(f, loadClient(f, ref.client)).filter((r) => r.kind === "audience" && !r.pending);
+    const registry = resourcesNow(f, loadClient(f, ref.client)).filter((r) => r.kind === "audience" && !r.pending);
     for (const r of registry) if (r.play === refString(ref)) mine.add(r.id);
     for (const id of ids) {
       if (mine.has(id)) continue;
       const owner = registry.find((r) => r.id === id)?.play;
       if (owner) return `Refusing ${command}: its --input watches audience ${id}, which belongs to ${owner}, not ${refString(ref)}.`;
       if (!acknowledged.includes(id)) {
+        const said = saidAgainst(f, ref, "audience", id);
+        if (said) return `Refusing ${command}: its --input watches audience ${id}, and ${said}. ${CLIENTS_OWN} watch it, ${SEE_FLAG}`;
         return `Refusing ${command}: its --input watches audience ${id}, which isn't one this play created or its approved plan reuses as existing. If you checked in Clay that it is the client's and you mean to watch it, repeat with --acknowledge-unowned ${id}.`;
       }
     }
@@ -149,6 +187,9 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
   const own = ownership(f, ref, target.kind, target.id);
   if (own.state === "other") return `Refusing to change ${target.kind} ${target.id}: it belongs to ${own.play}, not ${refString(ref)}.`;
   if (own.state === "unowned" && !acknowledged.includes(target.id)) {
+    // Never the way around it here: the person may have said so a moment ago, while this was running.
+    const said = saidAgainst(f, ref, target.kind, target.id);
+    if (said) return `Refusing to change ${target.kind} ${target.id}: ${said}. It stays as it is. ${CLIENTS_OWN} change it, ${SEE_FLAG}`;
     return `${target.kind} ${target.id} wasn't created by this factory for ${refString(ref)}. If you checked in Clay that it is the client's and you mean to change it, repeat with --acknowledge-unowned ${target.id}.`;
   }
   return null;

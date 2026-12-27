@@ -1,8 +1,8 @@
-import { cpSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideConfirmed as decideGate, decideShown } from "./helpers.ts";
 import { liveSiblingsAtGateB } from "../src/core/live-workflows.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import type { Machine } from "../src/core/notice-channels.ts";
@@ -30,7 +30,7 @@ export async function publishedPlay(f: Factory, id = "lookalikes"): Promise<{ re
   await advance(f, ref, { runner: scripted });
   // A second published play of the same job would stay live next to the first: keep both, as a person can.
   const ackLive = liveSiblingsAtGateB(f, ref).map((s) => s.id);
-  decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...(ackLive.length ? { ackLive } : {}) });
+  decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ...(ackLive.length ? { ackLive } : {}) });
   const play = await advance(f, ref, { runner: scripted });
   if (play.status !== "done") throw new Error(`expected the play to publish, got ${play.stage}/${play.status}: ${play.statusMessage}`);
   const pub = JSON.parse(readFileSync(join(playDir(f, ref), "published.json"), "utf8")) as { workflowId: string; publishedSnapshotId: string; publishedAt: string };
@@ -117,7 +117,7 @@ export function liveSnapshot(f: Factory, ref: PlayRef, workflowId: string, snaps
 }
 
 type TwinTrigger = { id: string; nodeId?: string; triggerType: string; status: string; settings: Record<string, unknown> };
-type TwinNode = Record<string, unknown> & { id: string; name: string; nodeType: string };
+export type TwinNode = Record<string, unknown> & { id: string; name: string; nodeType: string };
 type Graph = { nodes: TwinNode[]; triggers: TwinTrigger[] };
 type FullWorkflow = { id: string; name: string; publishedSnapshotId: string | null; nodes: TwinNode[]; triggers: TwinTrigger[]; publishedGraphs: Record<string, Graph>; budgetId: string | null; onNodeFailure: string | null; snapshots: unknown[] };
 type FullState = { seq: number; workflows: Record<string, FullWorkflow>; runs: Record<string, Record<string, unknown>>; sequences: Record<string, unknown>; routines: Record<string, unknown>; lifecycles?: { schedules: Record<string, unknown> } };
@@ -189,6 +189,11 @@ export function clonePlay(f: Factory, of: PlayRef, id: string, after = 1000): { 
     s.workflows[workflowId] = renamed;
   });
   signSnapshot(f, ref, (s) => Object.assign(s, JSON.parse(JSON.stringify({ ...s, play: `${ref.client}/${id}`, workflowId }).replaceAll("trg_twin", `trg_${id}`))));
+  const setup = join(playDir(f, ref), "setup.json");
+  if (existsSync(setup)) {
+    const { mac: _, ...record } = JSON.parse(readFileSync(setup, "utf8")) as Record<string, unknown>;
+    writeFileSync(setup, JSON.stringify(signRecord(f.root, { ...record, play: `${ref.client}/${id}` })));
+  }
   writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...from, workflowId, publishedAt: new Date(Date.parse(from.publishedAt) + after).toISOString() }));
   return { ref, workflowId };
 }

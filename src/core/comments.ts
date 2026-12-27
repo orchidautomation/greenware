@@ -11,7 +11,7 @@
 /** Commands that only show things: whatever follows a `#` changes nothing, so it is dropped. */
 const READS: ReadonlySet<string> = new Set([
   "status", "show", "questions", "logs", "wait", "board", "models", "blueprints", "blueprint show", "bench list", "version", "help", "doctor", "inbox",
-  "client status", "client list", "client decisions", "client callers", "client audience list", "skills status", "herdr doctor",
+  "client status", "client sheet", "client list", "client decisions", "client callers", "client audience list", "skills status", "herdr doctor",
 ]);
 
 /** `gw doctor` ends with the first fix and one of these, whichever command that fix is. */
@@ -33,7 +33,9 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
     "the next stage run also removes them",
     "installs the pinned Clay CLI",
     "installs the pinned Clay CLI, then run gw start again",
-    "adds the missing lines at the end and changes nothing else",
+    "adds the missing lines at the end, with the other fixes gw doctor lists",
+    "adds the missing lines at the end and takes the private data out of those event logs, with the other fixes gw doctor lists",
+    "takes the private data out of those event logs, then commit them",
     "finishes the Clay setup",
   ],
   start: ["in your own terminal", "sets up the rest", "set up your own factory and first client"],
@@ -43,7 +45,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "herdr setup --chrome": ["to add them later"],
   "herdr setup --toasts": ["to add them later"],
   "herdr setup --chrome --toasts": ["to add them later"],
-  "herdr open": ["its Herdr tab runs it", "its agent needs you"],
+  "herdr open": ["its Herdr tab runs it", "starts it: nothing is running it", "goes on in a new tab: its window is paused", "its agent needs you"],
 
   pause: ["once that is fixed"],
   "pause --also": ["also stops what is named above"],
@@ -59,9 +61,12 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "client functions --accept-proposal": [START, "function shortlist"],
   "client standards --accept": [START, "every play follows them from then on", "after reviewing the proposal", "standards"],
   "client suppression --csv": [START, "suppression lists", "save the suppression list it needs"],
+  "client reps --accept --expect": ["save the names Clay gave, as active"],
   "client gold --audience": [START, "holdouts"],
   "client gold --csv": [START, "holdouts"],
   "client precedent --forget": DOCTOR,
+  "client reps --accept": ["confirm the names Clay gave"],
+  "client reps --rep": ["or: left, Riley Novak takes over"],
   "client audience forget": ["drop a recipe no play should reuse"],
   check: ["find calls from plays published before Greenware recorded them", "after a re-publish: each caller whose function changed since Gate B"],
   "bench run": ["replay it on the twin"],

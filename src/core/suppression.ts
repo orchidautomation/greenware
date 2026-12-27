@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from "nod
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
+import { fingerprintOf, isKeyed } from "./integrity.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 
@@ -311,14 +312,20 @@ export function planListsMissing(f: Factory, play: PlayRef): { needed: string[];
   return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
 }
 
-/** Which list is saved under a name, by its generated code (listIdentity) or its CSV when there is none. Null when absent. */
-export function suppressionListHash(f: Factory, clientId: string, name: string): string | null {
+/** `listIdentity`, keyed: it goes into files a factory commits, and a plain hash of a list of one gives that one away. */
+export const listFingerprint = (f: Factory, script: string): string => fingerprintOf(f.root, listIdentity(script));
+
+/**
+ * Which list is saved under a name, by its generated code (listFingerprint) or its CSV when there is none. Null when
+ * absent. `like` is a recorded hash to answer in the same form: an earlier gw recorded a plain one.
+ */
+export function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
   const dir = join(clientDir(f, clientId), "suppression");
-  const py = join(dir, `${name}.py`);
-  if (existsSync(py)) return listIdentity(readFileSync(py, "utf8"));
-  const csv = join(dir, `${name}.csv`);
-  if (existsSync(csv)) return sha256([readFileSync(csv, "utf8")]);
-  return null;
+  const at = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null);
+  const [code, csv] = [at(`${name}.py`), at(`${name}.csv`)];
+  const identity = code !== null ? listIdentity(code) : csv !== null ? sha256([csv]) : null;
+  if (identity === null) return null;
+  return like !== undefined && !isKeyed(like) ? identity : fingerprintOf(f.root, identity);
 }
 
 /** When a saved list last changed, or undefined when it isn't there: the same list saved again leaves its code as it was. */
@@ -330,14 +337,14 @@ export function suppressionListSince(f: Factory, clientId: string, name: string)
   }
 }
 
-/** Current hashes of every factory suppression list a play's plan applies (empty when it uses none). */
-export function planSuppressionHashes(f: Factory, play: PlayRef): Record<string, string> {
+/** Current hashes of every factory suppression list a play's plan applies (empty when it uses none), each in the form `recorded` has it. */
+export function planSuppressionHashes(f: Factory, play: PlayRef, recorded?: Record<string, string>): Record<string, string> {
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
   if (!existsSync(plan) || !planDescribesData(dir)) return {};
   const names = planSuppressionLists(readFileSync(plan, "utf8")).sort();
   const out: Record<string, string> = {};
-  for (const name of names) out[name] = suppressionListHash(f, play.client, name) ?? "missing";
+  for (const name of names) out[name] = suppressionListHash(f, play.client, name, recorded && (recorded[name] ?? "")) ?? "missing";
   return out;
 }
 
@@ -345,7 +352,7 @@ export function planSuppressionHashes(f: Factory, play: PlayRef): Record<string,
 export function suppressionListDrift(f: Factory, play: PlayRef, recorded: Record<string, string> | undefined): string[] {
   if (!recorded) return [];
   return Object.entries(recorded)
-    .filter(([name, builtHash]) => (suppressionListHash(f, play.client, name) ?? "missing") !== builtHash)
+    .filter(([name, builtHash]) => (suppressionListHash(f, play.client, name, builtHash) ?? "missing") !== builtHash)
     .map(([name]) => name)
     .sort();
 }

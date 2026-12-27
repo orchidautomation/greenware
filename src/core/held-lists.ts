@@ -9,7 +9,7 @@ import type { GoLiveEdit } from "./golive.ts";
 import { type Called, listEditErrors, listInput, listPaths, ANSWER, listUse, lookups, OLDER_ANSWER, withEdits } from "./list-use.ts";
 import { calledVersions, type Read, undeclared } from "./list-reads.ts";
 import type { SnapshotRecord } from "./schemas.ts";
-import { isOlderCode, listIdentity, listKind, namedLists, stepNamedFor, suppressionListHash, suppressionLists } from "./suppression.ts";
+import { isOlderCode, listFingerprint, listKind, namedLists, stepNamedFor, suppressionListHash, suppressionLists } from "./suppression.ts";
 
 /**
  * Which opt-out lists a workflow's own steps hold (ORCHID-762). A list is known current, known old, or not known. The
@@ -17,7 +17,7 @@ import { isOlderCode, listIdentity, listKind, namedLists, stepNamedFor, suppress
  * not known, and whoever asks says so and puts it to a person.
  */
 export interface StepLists {
-  /** Each list a step holds, by its identity (listIdentity): the saved list's own when they hold the same entries (suppressionListHash). */
+  /** Each list a step holds, by its fingerprint (listFingerprint): the saved list's own when they hold the same entries (suppressionListHash). */
   hashes: Record<string, string>;
   /** Steps that may hold a list, and nobody can tell which or in what version. */
   unknown: string[];
@@ -113,7 +113,7 @@ export function stepLists(f: Factory, client: string, graphs: readonly unknown[]
     }
     for (const name of names) {
       each[i]!.lists.push(name);
-      const hash = listIdentity(script);
+      const hash = listFingerprint(f, script);
       if (isOlderCode(script)) older.add(name);
       // Two versions or two steps of one list: the one that isn't the saved list is what counts.
       if (out.hashes[name] === undefined || out.hashes[name] === suppressionListHash(f, client, name)) out.hashes[name] = hash;

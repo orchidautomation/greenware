@@ -1,14 +1,16 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
+import { clayText } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isSharedLedgerField } from "./field-budget.ts";
-import { nowIso, readFile, writeAtomic, zodIssues } from "./fsutil.ts";
+import { nowIso, readFile, removeFile, writeAtomic, zodIssues } from "./fsutil.ts";
+import { canonical } from "./integrity.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { FieldConcept, type Prereqs } from "./schemas.ts";
 import { conflictLine, confirmSaved, withClientLock } from "./standards.ts";
-import { readWorkspaceFacts } from "./workspace.ts";
+import { readElsewhere, readWorkspaceFacts } from "./workspace.ts";
 
 /**
  * A client's field map (ORCHID-286): which of the client's own Audiences fields holds each concept, recorded once
@@ -120,6 +122,8 @@ export interface FieldDecision {
   writable?: boolean;
   note?: string;
   by?: string;
+  /** What to say when several entities have the field: how this caller's words name one. Unset: the `--entity` flag. */
+  ambiguous?: (entities: FieldEntity[]) => string;
 }
 
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
@@ -139,6 +143,10 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
   const map = loadFieldMap(f, clientId);
   const stamp = { ...(d.note?.trim() ? { note: d.note.trim() } : {}), by: d.by ?? process.env.USER ?? "human", at: nowIso() };
   const save = (entry: FieldEntry) => {
+    // The same decision again is no new one: when it was made is what says whether a play was planned with it (decided.ts).
+    const { at: _, by: __, ...says } = entry;
+    const had = map[d.concept];
+    if (had && canonical({ ...had, at: undefined, by: undefined }) === canonical(says)) return { concept: d.concept, entry: had };
     saveFieldMap(f, clientId, { ...map, [d.concept]: entry });
     confirmSaved(clientId, "fields.yaml", key, entry, loadFieldMap(f, clientId)[d.concept]);
     return { concept: d.concept, entry };
@@ -148,7 +156,10 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
     return save({ none: d.note?.trim() || "no field in this workspace", ...stamp });
   }
   if (d.entity !== undefined && !(FIELD_ENTITIES as readonly string[]).includes(d.entity)) throw new FactoryError(`--entity must be one of ${FIELD_ENTITIES.join(", ")}`);
-  const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
+  const file = join(clientDir(f, clientId), "workspace.json");
+  const facts = readWorkspaceFacts(file);
+  const elsewhere = readElsewhere(f, clientId, file);
+  if (elsewhere) throw new FactoryError(`gw can't look up a field for ${clientId} in its workspace.json: ${elsewhere}. Run gw client refresh ${clientId}, then decide again.`);
   if (!facts) throw new FactoryError(`${clientId} has no readable workspace facts. Run gw client refresh ${clientId}, then decide again.`);
   const all = FIELD_ENTITIES.filter((t) => !d.entity || t === d.entity).flatMap((entityType) => (facts.fields[entityType] ?? []).map((field) => ({ entityType, ...field })));
   const byId = all.filter((x) => x.id === value);
@@ -162,6 +173,7 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
   }
   if (found.length > 1) {
     const entities = [...new Set(found.map((x) => x.entityType))];
+    if (entities.length > 1 && d.ambiguous) throw new FactoryError(d.ambiguous(entities));
     throw new FactoryError(
       entities.length > 1
         ? `"${value}" is a field of ${entities.join(" and ")}; add --entity ${entities.join("|")}`
@@ -172,7 +184,7 @@ function decideFieldLocked(f: Factory, clientId: string, d: FieldDecision): { co
   if (field.name.startsWith("[GREENWARE] ")) throw new FactoryError(`"${field.name}" is a field Greenware created; the map records the client's own fields.`);
   const other = mappedFields(map).find(([concept, e]) => concept !== d.concept && e.id === field.id && e.entityType === field.entityType);
   if (other) throw new FactoryError(`"${field.name}" is already mapped as fields.${other[0]}. Map it once, or set that entry to "none" first.`);
-  return save({ entityType: field.entityType, id: field.id, name: field.name, dataType: field.dataType, writable: Boolean(d.writable), ...stamp });
+  return save({ entityType: field.entityType, id: field.id, name: clayText(field.name) || field.id, dataType: field.dataType, writable: Boolean(d.writable), ...stamp });
 }
 
 /**
@@ -215,7 +227,7 @@ export function fieldMapStatus(f: Factory, clientId: string): FieldMapStatus {
       ? mapped.flatMap(([concept, m]) => {
           const now = facts.fields[m.entityType]?.find((x) => x.id === m.id);
           if (!now) return [{ concept, why: `"${m.name}" (${m.id}) is no longer in the workspace` }];
-          return now.name === m.name ? [] : [{ concept, why: `"${m.name}" is now named "${now.name}"` }];
+          return clayText(now.name) === clayText(m.name) ? [] : [{ concept, why: `"${m.name}" is now named "${now.name}"` }];
         })
       : [],
   };
@@ -264,33 +276,33 @@ export function proposeFieldMap(f: Factory, clientId: string, agentFile: string,
     const key = `${want.entityType}:${want.id}`;
     if (!FieldConcept.safeParse(concept).success || current[concept] || !field || field.name.startsWith("[GREENWARE] ") || taken.has(key)) continue;
     taken.add(key);
-    map[concept] = { entityType: want.entityType, id: field.id, name: field.name, dataType: field.dataType, writable: false, by: "onboarding", at: nowIso() };
+    map[concept] = { entityType: want.entityType, id: field.id, name: clayText(field.name) || field.id, dataType: field.dataType, writable: false, by: "onboarding", at: nowIso() };
   }
   if (!Object.keys(map).length) return [];
-  writeAtomic(proposalPath(f, clientId), `# Onboarding's proposal. Review it, then: gw client research ${clientId} --accept-proposal\n${stringify({ fields: map })}`);
+  withClientLock(f, clientId, () => writeAtomic(proposalPath(f, clientId), `# Onboarding's proposal. Review it, then: gw client research ${clientId} --accept-proposal\n${stringify({ fields: map })}`));
   return mappedFields(map).map(([concept, m]) => describeProposed(concept, m));
 }
 
-/** Adopt or discard fields.proposed.yaml. What a person already decided stands. */
-export function resolveFieldProposal(f: Factory, clientId: string, action: "accept" | "discard"): string {
-  return withClientLock(f, clientId, () => resolveFieldProposalLocked(f, clientId, action));
+/** Adopt or discard fields.proposed.yaml. What a person already decided stands. `page`: the proposal as a person was shown it, and which concepts of it: what the file holds by then is not adopted unseen. */
+export function resolveFieldProposal(f: Factory, clientId: string, action: "accept" | "discard", page?: { shown: FieldMap; only: (concept: string) => boolean }): string {
+  return withClientLock(f, clientId, () => resolveFieldProposalLocked(f, clientId, action, page));
 }
 
-function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accept" | "discard"): string {
+function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accept" | "discard", page?: { shown: FieldMap; only: (concept: string) => boolean }): string {
   const path = proposalPath(f, clientId);
   if (!existsSync(path)) throw new FactoryError(`No fields.proposed.yaml to ${action}: run \`gw client research ${clientId}\` first.`);
   if (action === "discard") {
-    rmSync(path);
+    removeFile(path);
     return "discarded fields.proposed.yaml; fields.yaml is unchanged";
   }
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("accepting a field map needs a person at the terminal, outside a play stage.");
-  const { map: proposed, problem } = parseFieldMap(readFileSync(path, "utf8"));
+  const { map: waiting, problem } = parseFieldMap(readFileSync(path, "utf8"));
   if (problem) throw new FactoryError(`clients/${clientId}/fields.proposed.yaml can't be read: ${problem}. Fix it or discard it.`);
   const map = loadFieldMap(f, clientId);
   const taken = new Set(mappedFields(map).map(([, m]) => `${m.entityType}:${m.id}`));
   const adopted: string[] = [];
-  for (const [concept, e] of Object.entries(proposed)) {
-    if (map[concept] || (isMapped(e) && taken.has(`${e.entityType}:${e.id}`))) continue;
+  for (const [concept, e] of Object.entries(page?.shown ?? waiting)) {
+    if ((page && !page.only(concept)) || map[concept] || (isMapped(e) && taken.has(`${e.entityType}:${e.id}`))) continue;
     map[concept] = { ...e, by: process.env.USER ?? "human", at: nowIso() };
     adopted.push(isMapped(e) ? describeProposed(concept, e) : `${concept} → no field`);
   }
@@ -298,7 +310,7 @@ function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accep
     saveFieldMap(f, clientId, map);
     confirmSaved(clientId, "fields.yaml", "the accepted proposal", map, loadFieldMap(f, clientId));
   }
-  rmSync(path);
+  if (!page || Bun.deepEquals(page.shown, waiting)) removeFile(path); // a newer one waits to be shown
   return adopted.length ? `accepted fields.proposed.yaml into fields.yaml: ${adopted.join("; ")}` : "fields.yaml already decides everything proposed; removed fields.proposed.yaml";
 }
 

@@ -1,0 +1,23 @@
+Say how you read the client's customer profile. A play filters companies by it, so a market read wrongly sends outreach to companies the client ruled out. gw checks your reading against the words, and a person compares every line of it with the client's own before anything uses it.
+
+The words to read: {{words}}
+
+The names to use: `{{factsDir}}/clay-names.json` holds the industries and countries the client's companies have in Clay.
+
+Write one entry for each thing the client wants or rules out:
+- `quote`: the words that say it, copied exactly from one line. Quote each thing by itself, and no word twice: "Retail companies in the US, not Canada" is three (`Retail companies`, `in the US`, `not Canada`).
+- `means`:
+  - `target`: it names a size, country or industry the client wants.
+  - `never`: it rules something out or puts it off, in any words or signs: "exclude", "not a fit", "none", "we lose in Canada", "Canada is a stretch", "maybe later", ❌, a line struck through.
+- `industries`, `countries`: for a target, every name from `clay-names.json` that the quote means; a country may also be one the file doesn't have. For a `never`, only names it rules out as a whole: "no residential builders" doesn't rule out Construction.
+- `size`: the number of employees, as the quote gives it ("50-500", "200+", "under 20"). Never work one out from words or from revenue.
+- `about`: when the market has no name in `clay-names.json`, which of `industries`, `countries` or `size` it is about. Don't pick a name that is only close: a person is asked instead.
+
+Before you write a target, read its whole line, the headings and bullets above it, the lines nested under it and the lines after it:
+- Account for every "no" and every word or sign of doubt with a `never` that quotes it, even one that rules out no market ("They have no in-house IT team"). A target is refused while one near it isn't accounted for.
+- When a "no" stands apart from what it is about ("We don't sell to these.", "Avoid" at the head of a column, 👎), quote the "no" and give the `industries`, `countries` or `size` it means. Those are never targets.
+- Leave out everything else (buyers, technology, revenue, signals, descriptions): gw shows the person what you left out.
+
+When you aren't sure whether the client wants a market or rules it out, say `never`.
+
+Shape: `{"clauses":[{"quote":"Retail companies","means":"target","industries":["Retail"]},{"quote":"in the US","means":"target","countries":["United States"]},{"quote":"with 50-500 employees","means":"target","size":"50-500"},{"quote":"Exclude dropshippers","means":"never","about":["industries"]}]}`

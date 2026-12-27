@@ -15,7 +15,9 @@
  * text and no faster, and a rule runs only when the text holds one of its cues.
  */
 import { FactoryError } from "./fsutil.ts";
-import { printable } from "./printable.ts";
+import { printable, quoted } from "./printable.ts";
+import { ESCAPES, oneLine } from "./reasons.ts";
+import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
   /** Named for a person: "a Slack token". */
@@ -31,6 +33,7 @@ export interface Finding {
 
 /** The text as the rules read it: one kind of space, dash and line end, and nothing invisible. */
 export function plain(text: string): string {
+  if (/^[\t\n\x20-\x7e]*$/.test(text)) return text; // nothing here to make plain
   return text
     .normalize("NFC") // a Mac may write ñ as n and a mark
     .replace(/[\uff01-\uffee\u{1d400}-\u{1d7ff}]+/gu, (wide) => wide.normalize("NFKC"))
@@ -187,6 +190,26 @@ const PLACEHOLDER = /^(?:[<[{(].*|[*•x.…_-]+|\$.*|%.*%|redacted|your[_-].*)$
 /** Stand-ins in a copied command: `user:password`, `USER:API_TOKEN`. */
 const STAND_IN = /^(?:(?:my|your|the)?[-_]?(?:pass(?:word|wd)?|pwd|secret|token|api[-_]?key)|[A-Z]+(?:_[A-Z]+)+)$/i;
 
+/** A whole value in brackets, with or without space around it: `<hunter2>`, `<<hunter2>>`, `< hunter2 >`, `([hunter2])`. Brackets inside a value are part of it. */
+const IN_BRACKETS = /(?<![^\s"'“‘«„:=|,;])(["'“‘«„]?)([<[{(]{1,3})([ \t]{0,3})([^\s<>[\]{}()"'“”‘’`]{4,400})([ \t]{0,3})([>\]})]{1,3})(?![^\s"'”’»|,;.!?])(?![ \t]*[:=])/g;
+/** A stand-in with a digit in it: `<password1>`, `<api_key_2>`, `<abc123>`, `<min8chars>`, `<xxxx1234>`. */
+const STANDS_IN = [
+  /(?:^|[-_])(?:pass(?:word|wd|phrase|code)?|pwd|secret|token|key|value|field|string|text|name|user(?:name)?|login|account|client|option|step|version|var|variable|param|placeholder|example|sample|column|input|output|node|line|number|code|chars?)[-_]?\d{1,2}$/i,
+  /^(?:abc|xyz|foo|bar|test|demo|dummy|example|sample|x{2,}|•+)[-_]?\d{0,8}$/i,
+  /^(?:(?:at[-_]?least|min(?:imum)?|max(?:imum)?)[-_]?)?\d{1,3}\+?[-_]?(?:char(?:acter)?|digit|letter|symbol|word)s?(?:[-_]?(?:min|max|long|minimum|maximum))?$/i,
+];
+/**
+ * Brackets make a stand-in of a word, and hide nothing of a password: `<your password>`, but not `<Summer2026!>`. They
+ * become spaces, in front of a quote before them, so the word stays where it was. Two curly pairs, `{{…}}`, are a merge tag.
+ */
+function withoutBrackets(text: string): string {
+  return text.replace(IN_BRACKETS, (all: string, quote: string, open: string, before: string, inner: string, after: string, close: string) =>
+    !open.startsWith("{{") && !STANDS_IN.some((x) => x.test(inner)) && (/^\d{6,}$/.test(inner) || strength(inner) > 0 || looksGenerated(inner))
+      ? " ".repeat(open.length + before.length) + quote + inner + " ".repeat(after.length + close.length)
+      : all,
+  );
+}
+
 /** What follows "password:" when it says something about passwords and doesn't give one away. */
 const NOT_A_PASSWORD = new Set(
   (
@@ -206,10 +229,11 @@ const QUANTITY = /^[~<>≥≤+$€£]{0,2}\d[\d.,]*(?:[-/]\d[\d.,]*){0,2}(?:%|x|
 const EMAIL_OR_LINK = /:\/\/|^www\.|@[A-Za-z0-9-]+\.[A-Za-z]/i;
 const LETTERS = /^\p{L}+(?:[-/&+.,'’]\p{L}+)*$/u;
 
-const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
+export const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i;
 /** Clay's own ids, which plays are full of: `wf_0t…`, `audseg_0t…`, `t_0s…`. */
-const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
-const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
+export const CLAY_ID = /^[a-z]{1,8}_0[a-z0-9]+$/i;
+/** A record in the client's CRM. */
+export const SALESFORCE_ID = /^[0a][A-Za-z0-9]{2}[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?$/;
 
 /** Digits, but a name ("SOC2", "Okta/Auth0", "B2B-SaaS"), or before more words a phrase with a small number ("top-10 banks"). */
 function isName(value: string, wordFollows: boolean): boolean {
@@ -220,7 +244,7 @@ function isName(value: string, wordFollows: boolean): boolean {
 }
 
 /** A run of `mixed` or more letters and digits together: what a generated token has and a hyphenated phrase or a name doesn't. */
-function looksGenerated(value: string, mixed = 10): boolean {
+export function looksGenerated(value: string, mixed = 10): boolean {
   if (PLACEHOLDER.test(value) || /^https?:\/\//i.test(value)) return false;
   return value.split(/[^A-Za-z0-9]+/).some((run) => (run.length >= mixed && /[0-9]/.test(run) && /[A-Za-z]/.test(run)) || run.length >= 28);
 }
@@ -234,7 +258,7 @@ const isNamedKey = (value: string) => looksGenerated(value) || UUID.test(value);
 const isBareKey = (value: string) => !CLAY_ID.test(value) && !/^0x[0-9a-f]+$/i.test(value) && (looksGenerated(value, 20) || (UUID.test(value) && /^[_-][A-Za-z0-9]{4}/.test(value.slice(36))));
 
 /** How much a value looks like a password by itself: 3 `Summer2026!`, 2 `Winter2026`, 1 `hunter2`, 0 anything else. */
-function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
+export function strength(raw: string, wordFollows = false): 0 | 1 | 2 | 3 {
   const value = raw.replace(/[.,;:?)\]'"’]+$/, "");
   const bare = value.replace(/!+$/, "");
   if (value.length < 6 || !/[0-9]/.test(value) || !/\p{L}/u.test(value)) return 0;
@@ -324,9 +348,23 @@ function* inColumns(text: string): Generator<{ kind: string; start: number; end:
 /** Enough to refuse a text and to blank a command; a paste with more is one big secret. */
 const MOST = 100;
 
-/** Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. */
+/** Any shape's cue: one look for all of them, since most text has none. */
+const ANY_CUE = new RegExp(SHAPES.flatMap(([cues]) => cues).map((cue) => cue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"));
+
+/**
+ * Every secret `pasted` seems to hold, in the order the rules found them; of two at one place, the surer. Read as it is
+ * written first, so reading past brackets can only find more.
+ */
 export function findSecrets(pasted: string): Finding[] {
   const text = plain(pasted);
+  const bare = withoutBrackets(text);
+  const found = secretsIn(text);
+  if (bare !== text) for (const x of secretsIn(bare)) if (found.length < MOST && !found.some((y) => y.start < x.end && x.start < y.end)) found.push(x);
+  return found;
+}
+
+/** The same, with every bracket read as part of the text. */
+export function secretsIn(text: string): Finding[] {
   const lower = text.toLowerCase();
   const has = (...cues: readonly string[]) => cues.some((cue) => lower.includes(cue));
   const found: Finding[] = [];
@@ -336,7 +374,7 @@ export function findSecrets(pasted: string): Finding[] {
   /** The place of a match's value, which every rule here ends with. */
   const place = (m: RegExpMatchArray, value: string): [number, number] => [m.index! + m[0].length - value.length, m.index! + m[0].length];
 
-  for (const [cues, shape, kind] of SHAPES) if (has(...cues)) for (const m of text.matchAll(shape)) add(kind, true, m.index, m.index + m[0].length);
+  if (ANY_CUE.test(lower)) for (const [cues, shape, kind] of SHAPES) if (has(...cues)) for (const m of text.matchAll(shape)) add(kind, true, m.index, m.index + m[0].length);
   if (has("://")) for (const m of text.matchAll(URL_LOGIN)) if (!PLACEHOLDER.test(m[1]!) && !STAND_IN.test(m[1]!)) add("a URL with a password in it", true, m.index, m.index + m[0].length);
   if (has("authorization")) {
     for (const m of text.matchAll(AUTH_HEADER)) {
@@ -425,11 +463,15 @@ export const SECRET_CODE = "contains_secret";
 /** The flag that says a person or an agent has read the line and it holds no secret. */
 export const NOT_A_SECRET = "--not-a-secret";
 
-/** What a person or an agent said about text that looked like it holds a secret, and the command that says it. */
+/** The command some words were typed in: what the person said about a secret in them, and what a refusal may print of it. */
 export interface Vouched {
+  /** Every flag as typed, so a command printed in its place keeps them (typed-flags.ts). */
+  typed?: readonly TypedFlag[];
   /** `--not-a-secret`: they read the line, and it holds none. */
   notASecret?: boolean;
   goOn?: string;
+  /** The words weren't typed: they are in a file, which `what` names, and stay there. What a person does next. */
+  inFile?: string;
   /** Told which words `--not-a-secret` let through ("--comment"), for the play's record. Never the words. */
   used?: (what: string) => void;
 }
@@ -452,6 +494,7 @@ export function refuseSecrets(text: string | null | undefined, what: string, opt
   // In one line of text its number says nothing, except where the person is asked to read it again.
   const holds = certain.length && !plain(text!).includes("\n") ? inWords([...new Set(told.map((x) => x.kind))]) : whatAndWhere(told);
   const onward = certain.length ? "" : opts.goOn ? ` If you have read it there and it is no secret, go on with ${NOT_A_SECRET}.\nnext: ${opts.goOn}` : " If it is no secret, say it in other words.";
+  if (opts.inFile) throw new SecretError(`${what} looks like it holds ${holds}, so nothing was accepted. ${opts.inFile}${onward}`);
   throw new SecretError(`${what} looks like it holds ${holds}, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login.${onward}`);
 }
 
@@ -496,6 +539,54 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
   return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
 }
 
+/** What stands where something was left out. */
+export const HIDDEN = "…";
+
+/** Words that turn a sentence round: "x-check: not found" must never read "x-check: … found". */
+const TURNS = new Set("not no never none nothing nobody neither nor cannot can't won't don't doesn't isn't mustn't without unless except only must may nicht kein keine nie niemals ohne nur".split(" "));
+const hide = (value: string) => value.split(/(\s+)/).map((w) => (/^\s*$/.test(w) || TURNS.has(w.toLowerCase().replace(/’/g, "'").replace(/^[("']+|[)"',.:;!?]+$/g, "")) ? w : HIDDEN)).join("").replace(/…(?:\s+…)+/g, HIDDEN);
+/** `?key=…&next=…`: every value of a link's query, whatever its name. */
+const QUERY_VALUE = /((?:[?&#]|\\u0026)(?:amp;)?[A-Za-z0-9_.~%[\]-]{1,80}=)([^\s&#"'<>\\)]+)/g;
+/** A field that signs in, by its name: any `X-…` header, and names such as `Authorization`, `auth_token`, `api-key`. */
+export const SIGNS_IN = `(?:x-[a-z0-9-]{1,60}|(?:set-)?cookie|(?:[a-z0-9]{1,30}[-_]){0,4}(?:auth|authorization|token|api[-_]?key|access[-_]?key|secret|session(?:[-_]?id)?|signature|credentials?|passw(?:or)?d|pwd)(?:[-_][a-z0-9]{1,30}){0,3})`;
+/** `"X-Auth": "…"`, also with its quotes escaped or as a pair. */
+const QUOTED_FIELD = new RegExp(`(?<![A-Za-z0-9_-])((\\\\?["'])${SIGNS_IN}\\2\\s{0,5}(?::|=>?|,)\\s{0,5}b?)(?:(\\\\?["'])((?:(?!\\3)[^\\n]){0,4000})(\\3|$)|([^\\s,}\\])]{1,4000}))`, "gim");
+/** `X-Auth: …` on a line of its own or in a sentence: with the word before a token (`Bearer …`), or the value alone on the next line. Words after it that mix letters with digits are more of it. */
+const BARE_FIELD = new RegExp(`(?<![A-Za-z0-9_?&#;-])(${SIGNS_IN}[ \\t]{0,5}(?:=>|:=|[:=])(?:[ \\t]{0,5}\\n(?=[ \\t]{0,20}(?=\\S{0,200}\\d)\\S{1,4000}[ \\t]*(?:\\n|$)))?[ \\t]{0,20})((?:bearer|basic|token|digest|apikey)[ \\t]{1,5})?([^\\s,;}\\])"']{1,4000})((?:[ \\t]{1,3}(?=[^\\s\\d]{0,60}\\d)(?=[^\\sa-z]{0,60}[a-z])[^\\s,;}\\])"']{2,400}){0,8})`, "gi");
+/** `password "…"`, with nothing between the two. */
+const SPACED_FIELD = /(?<![A-Za-z0-9_-])((?:pass(?:word|wd|phrase|code)|pwd|secret|token|(?:api|access)[ _-]?key)[ \t]{1,5}(["'`]))([^"'`\n]{1,400})(?=\2)/gi;
+const COOKIES = /(?<![A-Za-z0-9_-])((?:set-)?cookie["']?[ \t]{0,5}[:=][ \t]{0,5})[\w.$-]{1,200}=[^\s;"'}]{0,4000}(?:;[ \t]{0,5}[\w.$-]{1,200}=[^\s;"'}]{0,4000}){0,200}/gi;
+/** A generated run of letters and digits standing alone: a key that is missing, one Clay calls invalid, or a part of a link's path. */
+const GENERATED = /(?<![A-Za-z0-9_~+=-])[A-Za-z0-9_~+=-]{16,4000}/g;
+
+/** `user:password@host`, with or without `https://` before it. One pass over each word. */
+const withoutLogins = (text: string) => text.replace(/[^\s"'<>]+/g, (word) => {
+  const at = word.lastIndexOf("@");
+  return at > 0 && word.slice(0, at).includes(":") && /[\w[]/.test(word[at + 1] ?? "") ? `${HIDDEN}${word.slice(at)}` : word;
+});
+
+/** `text` (as `plain` gives it) without what may sign in: a link's query, a login before a host, a field that holds a token, a generated key. Its lines stay. */
+const signedOut = (text: string): string => withoutLogins(text)
+  .replace(COOKIES, `$1${HIDDEN}`)
+  .replace(QUOTED_FIELD, (_all, name: string, _q, quote: string | undefined, value: string | undefined, end: string | undefined, alone: string | undefined) => (quote ? `${name}${quote}${hide(value!)}${end || quote}` : `${name}${hide(alone!)}`))
+  .replace(BARE_FIELD, (_all, name: string, _kind, value: string, more: string) => `${name}${hide(value)}${hide(value) === HIDDEN ? "" : more}`)
+  .replace(SPACED_FIELD, (_all, name: string, _q, value: string) => `${name}${hide(value)}`)
+  .replace(QUERY_VALUE, (_all, name: string, value: string) => `${name}${hide(value)}`)
+  .replace(GENERATED, (x) => (looksGenerated(x, 16) && !UUID.test(x) && !CLAY_ID.test(x) && !SALESFORCE_ID.test(x) ? HIDDEN : x));
+
+/**
+ * An error Clay or a step gave, on one line and without what may sign in: a step's error often repeats the call it made.
+ * Null when something that looks like a secret is left even so, or when nothing is left to read.
+ */
+export function masked(text: string): string | null {
+  // The escape codes go first, whole: without its escape character, a window title in one would read as words.
+  const shown = hideSecrets([oneLine(signedOut(plain(text.replace(ESCAPES, ""))))])[0] ?? null;
+  return shown?.includes(HIDDEN) && !/[\p{L}\p{N}]/u.test(shown) ? null : shown;
+}
+
+/** An error as it may be saved and shown: on one line, without control characters. What looks like a secret is never kept. */
+export const errorShown = (text: string): string => masked(text) ?? "its error holds what looks like a secret, so it isn't shown here";
+
 /**
  * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong
  * to it is a guess: only flag names, a gate, a question id, and the command with the client or play it starts with are kept.
@@ -506,4 +597,9 @@ export function hideSecrets(args: readonly string[]): (string | null)[] {
   const first = start < 0 ? args.length : start;
   const safe = holdsSecret(args.slice(0, first)) ? 0 : first;
   return args.map((a, i) => (i < safe || a.replace(FLAG, "") === "" || /^(?:[AB]|Q\d{1,3})$/.test(a) ? a : null));
+}
+
+/** `gw idea acme "<idea>"`, the idea quoted so the shell passes on every character of it. One that may hold a secret is not repeated. */
+export function ideaCommandLine(client: string, idea: string): string {
+  return findSecrets(idea).length ? `gw idea ${client} - ${NOT_A_SECRET}` : `gw idea ${client} ${quoted(idea)}`;
 }

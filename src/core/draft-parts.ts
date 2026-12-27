@@ -1,8 +1,9 @@
-import { type DraftParts, type SnapshotRecord } from "./schemas.ts";
-import { sha256 } from "./fsutil.ts";
-import { edgesContent, stepContent } from "./graph-diff.ts";
-import { canonical } from "./integrity.ts";
+import type { DraftFreeze } from "./freeze.ts";
+import type { DraftParts, SnapshotRecord } from "./schemas.ts";
+import { edgesContent, matchesEdges, matchesFingerprint, stepContent } from "./graph-diff.ts";
+import { canonical, fingerprintOf } from "./integrity.ts";
 import { oneLine } from "./reasons.ts";
+import { changedSettings } from "./trigger-record.ts";
 
 /**
  * A draft in the parts a person knows it by: its steps, its triggers, how the steps are connected and grouped, and the
@@ -10,36 +11,50 @@ import { oneLine } from "./reasons.ts";
  * sits on the canvas is not part of it, and neither is what Clay rewrites by itself (graph-diff.ts).
  */
 
-type Read = Pick<SnapshotRecord, "draftNodes" | "triggerSettings" | "workflowSettings">;
+/** What was read of a draft (freeze.ts `readDraftFreeze`), as far as its parts need it. */
+type Read = Pick<DraftFreeze, "parts" | "graph" | "rawTriggers" | "workflowSettings">;
+type Settings = Record<string, unknown>;
 
-const print = (x: unknown) => sha256([canonical(x)]).slice(0, 16);
 const EDGES = "(edges)";
 const GROUPS = "(groups)";
 const SETTINGS = "(settings)";
 const TRIGGER = "trigger:";
 
-const around = (d: Read): DraftParts => ({
-  ...Object.fromEntries(Object.entries(d.triggerSettings ?? {}).map(([id, x]) => [`${TRIGGER}${id}`, { name: String(x.triggerType ?? ""), hash: print(x) }])),
-  [SETTINGS]: { name: "", hash: print(d.workflowSettings ?? null) },
-});
-
-/** The parts of the graph as it was read from Clay (`workflows graph get --mode full`), with the settings read beside it. */
-export function draftParts(graph: unknown, d: Read): DraftParts {
-  const g = graph as { nodes?: Record<string, unknown>[]; summary?: { edges?: unknown; nodeGroups?: { id?: unknown; nodes?: { id?: unknown }[] }[] } };
+/**
+ * The parts of the graph as it was read from Clay (`workflows graph get --mode full`), with the settings read beside it.
+ * Each is a fingerprint under the factory's secret: snapshot.json is committed, and a plain hash would let anyone try
+ * values for what its record of the draft leaves out.
+ */
+export function draftParts(root: string, graph: unknown, triggers: Record<string, Settings>, workflowSettings: Settings): DraftParts {
+  const print = (x: unknown) => fingerprintOf(root, canonical(x));
+  const g = graph as { nodes?: Settings[]; summary?: { edges?: unknown; nodeGroups?: { id?: unknown; nodes?: { id?: unknown }[] }[] } };
   const groups = (g.summary?.nodeGroups ?? []).map((x) => [String(x.id), (x.nodes ?? []).map((n) => String(n.id)).sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   return {
     ...Object.fromEntries((g.nodes ?? []).map((n) => [String(n.id ?? n.nodeId), { name: typeof n.name === "string" ? n.name : "", hash: print(stepContent(n)) }])),
     [EDGES]: { name: "", hash: print(edgesContent(g.summary?.edges ?? null)) },
     [GROUPS]: { name: "", hash: print(groups) },
-    ...around(d),
+    ...Object.fromEntries(Object.entries(triggers).map(([id, x]) => [`${TRIGGER}${id}`, { name: String(x.triggerType ?? ""), hash: print(x) }])),
+    [SETTINGS]: { name: "", hash: print(workflowSettings) },
   };
 }
 
-/** The same of a snapshot an earlier gw recorded, from the fingerprints it kept: a step's own holds its connections too. */
-const olderParts = (d: Read): DraftParts => ({
-  ...Object.fromEntries(Object.entries(d.draftNodes ?? {}).map(([id, n]) => [id, { name: id === EDGES ? "" : n.name, hash: n.hash }])),
-  ...around(d),
-});
+/**
+ * The parts of a snapshot an earlier gw recorded without them, for a comparison with the draft as it is `now`: a part its
+ * own fingerprints match is given the one it has now, and any other keeps the recorded one. A step's own fingerprint
+ * holds its connections and its place too. Groups weren't recorded.
+ */
+function olderParts(root: string, snap: SnapshotRecord, now: Read): DraftParts {
+  const nodes = new Map(((now.graph.nodes ?? []) as Settings[]).map((n) => [String(n.id ?? n.nodeId), n]));
+  const part = (id: string, name: string, same: boolean, hash = "") => [id, { name, hash: same ? now.parts[id]!.hash : `was:${hash}` }] as const;
+  const { [EDGES]: edges, ...steps } = snap.draftNodes ?? {};
+  return Object.fromEntries([
+    ...Object.entries(steps).map(([id, n]) => part(id, n.name, nodes.has(id) && matchesFingerprint(root, n.hash, nodes.get(id)!), n.hash)),
+    part(EDGES, "", edges !== undefined && matchesEdges(root, edges.hash, (now.graph.summary as { edges?: unknown } | undefined)?.edges)),
+    [GROUPS, now.parts[GROUPS]!],
+    ...Object.entries(snap.triggerSettings ?? {}).map(([id, was]) => part(`${TRIGGER}${id}`, String(was.triggerType ?? ""), id in now.rawTriggers && !changedSettings(root, id, { settings: was, hashes: snap.triggerHashes?.[id] }, now.rawTriggers[id]!).length)),
+    part(SETTINGS, "", canonical(snap.workflowSettings ?? null) === canonical(now.workflowSettings)),
+  ]);
+}
 
 /** Characters that show nothing by themselves, also the ones `oneLine` keeps for scripts and emoji that need them. */
 const BLANK = /[\p{Cf}\u034f\u115f\u1160\u17b4\u17b5\u2800\u3164\uffa0\ufe00-\ufe0f\u{e0100}-\u{e01ef}]/gu;
@@ -86,7 +101,7 @@ export function stepNamesChanged(was: DraftParts, now: DraftParts): string[] {
 }
 
 /** What is different in the draft since the snapshot was recorded, or null when that snapshot can't say. */
-export function changedSinceSnapshot(snap: SnapshotRecord, now: Read & { parts: DraftParts }): string[] | null {
+export function changedSinceSnapshot(root: string, snap: SnapshotRecord, now: Read): string[] | null {
   if (snap.draftParts) return partsChanged(snap.draftParts, now.parts);
-  return snap.draftNodes ? partsChanged(olderParts(snap), olderParts(now)) : null;
+  return snap.draftNodes ? partsChanged(olderParts(root, snap, now), now.parts) : null;
 }

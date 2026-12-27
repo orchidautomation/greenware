@@ -13,6 +13,7 @@ Today is {{today}}. Client id: `{{client}}`. Domain: **{{domain}}**.
   - `audiences.json`: how many company, people and deal records Clay Audiences holds (the CRM sync lands here), plus every saved audience with its description. Saved audiences show which segments the team already works (customers, recent wins, event queues), and they're the suppression and seed lists later plays should reuse. Name the important ones by id in CLAUDE.md under Existing work.
   - `workflows.json` and `diagrams/*.mmd`: the Clay Workflows that already exist, with names, descriptions and graphs. Name prefixes like `[LIVE]`, `[DRAFT]` and `[TEST]` encode the team's conventions. The graphs show their real suppression rules, CRM objects, routing and providers.
   - `budgets.json`: Clay credit budgets that can be assigned.
+  - `stated-profile.md`: the customer profile this client states today, word for word, when it states one. `clay-names.json`: the industry and country names its companies have in Clay. Both are for Output 5.
 - Current client context: {{currentContext}}
 - Factory knowledge (read the parts you need; cite file and section):
   - `{{knowledgeDir}}/02-practitioner-patterns.md`: what practitioners build, failure modes, "context files are the moat" (§2.9), routing and tiering (§2.8), suppression before credits (§2.4)
@@ -60,6 +61,8 @@ Stage agents read this every time, so make it dense, factual and actionable. Sta
 - `## Budget`: the monthly credit allowance if known (usually unknown **(confirm)**), and whether any Clay budgets are assignable.
 - `## Sources`: one line per source, as a URL or a Clay command, with the date. Mark facts you inferred rather than read as **(confirm)** where they appear.
 
+A fact has one home. The rules in Output 3 are what plays are held to, so in `## ICP`, `## Personas` and `## Suppression` give the evidence and detail behind them, and never a second wording of a rule that could come to disagree with it: name the rule instead (`rule: standards.md reach.company.exclude`). The same goes for which field holds what (Output 4).
+
 Use bullet facts, not prose. Write "unknown" rather than leaving anything blank; a line ending in a bare colon fails validation.
 
 ## Output 2: `{{workDir}}/brief.md` (the research brief, for the GTM engineer, not for agents)
@@ -84,6 +87,9 @@ Shape: `{"standards":[{"key":"customer.definition","rule":"…one or two sentenc
 Which of the client's own Audiences fields already holds a concept, so plays use it instead of creating a duplicate. Read `{{factsDir}}/audience-fields.json` (skip this file if it's missing). The common concepts are `icp_score` (ICP or fit score), `tier` (account tier), `owner` (account owner), `lifecycle_stage`, `customer` (customer flag) and `do_not_contact`; add another only when the client clearly has a field every play should reuse. Propose a field only when its name, or the evidence you read, shows it holds that concept. When unsure, leave the concept out. Never propose a `[GREENWARE]` field.
 
 Shape: `{"fields":{"icp_score":{"entityType":"companies","id":"<the field's id, copied exactly>"}}}`. `entityType` is `companies`, `people` or `deals`. Every proposal is recorded read-only; only a person makes a field writable.
+
+## Output 5: `{{workDir}}/icp-reading.json` (how you read the client's customer profile)
+{{icpReading}}
 
 A deterministic validator checks CLAUDE.md and brief.md for these exact headings, at least one URL or `clay ` command under each `## Sources`, no empty sections and no unfilled template lines:
 {{headings}}

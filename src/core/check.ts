@@ -11,13 +11,16 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { creditEstimate } from "./credits.ts";
+import { creditEstimate, planEstimate, planVolume } from "./credits.ts";
+import { liveCostsOf } from "./gate-block.ts";
+import { creditWords } from "./live-cost.ts";
 import { calledFunctions, checkWorkflowFunction, driftSummary, REFRESH_FIX } from "./function-contracts.ts";
 import { currentFunction, loadFunctionRecord, type RecordedFunction, recordedChange } from "./function-records.ts";
 import { type Factory, listClients } from "./factory.ts";
 import { writeJson } from "./fsutil.ts";
 import type { InboxItem } from "./inbox.ts";
 import { activeAck, itemFacts, loadAcks } from "./inbox-acks.ts";
+import { damageFrom } from "./gate-replan.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
 import type { StepLists } from "./held-lists.ts";
 import { heldNow, liveNow } from "./live-lists.ts";
@@ -28,7 +31,9 @@ import { type LiveState, loadPause, type PauseRecord, provenPause } from "./paus
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { quoted, shellArg } from "./printable.ts";
 import { visible } from "./reasons.ts";
-import { loadSetup } from "./setup.ts";
+import { noteDraftValues } from "./draft-values.ts";
+import { givenValues, loadSetup, missingValues } from "./setup.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /** Pages of the workspace's runs read for their credits (100 runs each). Past that, a play's other runs are priced at the mean of its own. */
 const CREDIT_PAGES = 100;
@@ -38,6 +43,8 @@ const RECENT = 5;
 export const SPEND_RATIO = 1.5;
 /** A schedule is quiet when nothing ran for this many periods. */
 const QUIET_PERIODS = 2;
+/** Days ahead from which a schedule's start date is named: it may be a typing mistake. */
+const FAR_START = 30;
 const HOUR = 3_600_000;
 
 /** One play's result: the items it raised, or why it could not be checked (never read as "all clear"). */
@@ -179,21 +186,27 @@ export function runCredits(read: ReadJson, from: number): RunCredits {
 }
 
 /**
- * Spend against what the test runs measured (or, for a play none was measured for, Clay's estimate). A run is one
- * workflow run for one input record, so two comparisons: what the runs since publish cost against the per-run figure
- * times the runs observed, and that total against the monthly figure, prorated over the window (at least a week,
- * so one early batch isn't read as a month's overspend). The worse of the two is reported. The estimate of a
- * fan-out graph is a per-item floor, so there is nothing to compare a run with until one was measured. Every run in
- * the window counts; the detail says how many had their own credits read.
+ * Spend against what Gate B said it would be (`liveCostsOf`), or, for a play none was measured for, the estimate. A run
+ * is one workflow run for one input record, so two comparisons: what the runs since publish cost against the most a
+ * record was said to cost, times the runs observed, and that total against the most a month was, prorated over the
+ * window (at least a week, so one early batch isn't read as a month's overspend). Where Gate B couldn't tell what a month
+ * costs, the number of runs is held against the plan's. The worse of the two is reported. The estimate of a fan-out graph
+ * is a per-item floor, so there is nothing to compare a run with until one was measured. Every run in the window counts;
+ * the detail says how many had their own credits read.
  */
 function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], credits: RunCredits, now: Date): Pick<InboxItem, "title" | "facts" | "detail"> | null {
   const est = creditEstimate(f, live.play);
   if (!est) return null;
-  const perRun = est.atLeast ? null : est.total;
-  const measured = est.source === "measured";
+  const n = (x: number) => (Math.round(x * 10) / 10).toLocaleString("en-US");
+  const costs = est.source === "measured" ? liveCostsOf(f, live.play) : null;
+  const told = costs?.record ? { run: costs.record, month: "why" in costs.month ? null : costs.month.cost } : null;
+  const [perRun, runSaid] = told ? [told.run.high, `what Gate B said: ${creditWords(told.run, " a run", n)}`] : [est.atLeast ? null : est.total, `the ~${est.total}/run estimate`];
+  const planned = told ? null : planEstimate(f, live.play)?.perMonth ?? null;
+  const [perMonth, monthSaid] = told ? [told.month?.high ?? null, told.month && `what Gate B said: ${creditWords(told.month, " a month", (x) => n(Math.round(x)))}`] : [planned, `the ~${planned}/month estimate`];
+  const volume = told && !told.month ? planVolume(f, live.play) : null;
   const from = windowStart(live, now);
   const window = runs.filter((r) => r.status !== "cancelled" && (!r.createdAt || Date.parse(r.createdAt) >= from));
-  if (!window.length || (!perRun && !est.perMonth)) return null;
+  if (!window.length || (!perRun && !perMonth && !volume)) return null;
   const known = credits();
   let priced = window.flatMap((r) => known?.get(r.runId) ?? []);
   if (!priced.length) {
@@ -204,9 +217,12 @@ function spendItem(f: Factory, read: ReadJson, live: LivePlay, runs: Run[], cred
   }
   const spent = Math.round((priced.reduce((a, b) => a + b, 0) / priced.length) * window.length);
   const days = Math.max(7, (now.getTime() - from) / DAY);
+  const share = Math.min(days, 30) / 30;
+  const since = `since ${day(new Date(from).toISOString())}`;
   const checks = [
-    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${plural(window.length, "run")} cost ~${spent} credits, ${times(r)}× the ~${perRun}/run ${measured ? "measured in tests" : "estimate"}` } : null,
-    est.perMonth ? { ratio: spent / ((est.perMonth * Math.min(days, 30)) / 30), title: (r: number) => `~${spent} credits since ${day(new Date(from).toISOString())}, ${times(r)}× the ~${est.perMonth}/month ${measured ? "projected from tests" : "estimate"}` } : null,
+    perRun ? { ratio: spent / (perRun * window.length), title: (r: number) => `${plural(window.length, "run")} cost ~${spent} credits, ${times(r)}× ${runSaid}` } : null,
+    perMonth ? { ratio: spent / (perMonth * share), title: (r: number) => `~${spent} credits ${since}, ${times(r)}× ${monthSaid}` } : null,
+    volume ? { ratio: window.length / (volume * share), title: (r: number) => `${plural(window.length, "run")} for ~${spent} credits ${since}, ${times(r)}× the plan's ${plural(Math.round(volume), "run")} a month` } : null,
   ].filter((c): c is NonNullable<typeof c> => !!c && Number.isFinite(c.ratio));
   const worst = checks.sort((a, b) => b.ratio - a.ratio)[0];
   if (!worst || worst.ratio < SPEND_RATIO) return null;
@@ -332,6 +348,15 @@ export function checkPlay(f: Factory, live: LivePlay, now: Date = new Date(), re
   return done(state.publishedSnapshotId, [...drift.notes, ...drift.unread], drift.unread);
 }
 
+/** When a schedule starts, or null without a date. One with no offset is in the schedule's own zone, so it counts from when that hour has come everywhere. */
+function scheduleStart(config: unknown): number | null {
+  const start = (config as { value?: { startDate?: unknown } } | null)?.value?.startDate;
+  if (typeof start !== "string") return null;
+  const zoned = /(?:Z|[+-]\d\d:?\d\d)$/i.test(start) && start.includes("T");
+  const at = Date.parse(zoned ? start : `${start.includes("T") ? start : `${start}T00:00:00`}Z`);
+  return Number.isNaN(at) ? null : zoned ? at : at + 12 * HOUR;
+}
+
 /** A schedule that should have run and didn't, or one that has ended. */
 function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pick<InboxItem, "title" | "facts" | "since"> | null {
   const scheduled = state.triggers.filter((t) => t.status === "live" && schedulePeriodHours(t.settings.scheduleConfig) !== null);
@@ -343,13 +368,26 @@ function quietItem(live: LivePlay, state: LiveState, runs: Run[], now: Date): Pi
     const end = ended.map((t) => String(endOf(t))).sort().at(-1)!;
     return { title: `its schedule ended on ${day(end)}, so nothing starts it on time any more`, facts: `ended:${end}`, since: end };
   }
-  const period = Math.min(...scheduled.filter((t) => !ended.includes(t)).map((t) => schedulePeriodHours(t.settings.scheduleConfig)!));
   const last = runs[0]?.createdAt ?? null;
-  const from = last ?? live.publishedAt;
-  if (now.getTime() - Date.parse(from) <= period * HOUR * QUIET_PERIODS + HOUR) return null;
+  // Each schedule is late by its own clock: from its last run, or from its start date when that is later (ORCHID-793).
+  const [late] = scheduled.filter((t) => !ended.includes(t)).map((t) => {
+    const period = schedulePeriodHours(t.settings.scheduleConfig)!;
+    const start = scheduleStart(t.settings.scheduleConfig);
+    const from = last ?? live.publishedAt;
+    const starts = start !== null && start > Date.parse(from);
+    return { period, from: starts ? new Date(start).toISOString() : from, starts };
+  }).filter((x) => now.getTime() - Date.parse(x.from) > x.period * HOUR * QUIET_PERIODS + HOUR).sort((x, y) => x.period - y.period);
+  if (!late) {
+    // Nothing is late before a schedule starts, so a mistyped year would never be said: a far start is, with its date.
+    const far = scheduled.map((t) => scheduleStart(t.settings.scheduleConfig)).filter((x) => x !== null && x > now.getTime() + FAR_START * DAY).sort((x, y) => x! - y!).at(-1);
+    if (!far) return null;
+    const on = new Date(far).toISOString();
+    return { since: live.publishedAt, facts: `starts:${on}`, title: `its schedule starts only on ${day(on)}, in ${Math.round((far - now.getTime()) / DAY)} days; until then nothing starts it on time` };
+  }
+  const { period, from, starts } = late;
   return {
     since: from, facts: runs[0]?.runId ?? "none",
-    title: last ? `no run since ${day(last)}; it runs ${periodWords(period)}` : `no run since it was published on ${day(live.publishedAt)}; it runs ${periodWords(period)}`,
+    title: `no run since ${starts ? `its schedule started on ${day(from)}` : last ? day(last) : `it was published on ${day(live.publishedAt)}`}; it runs ${periodWords(period)}`,
   };
 }
 
@@ -410,6 +448,9 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
     const why = `couldn't read ${workflowId}'s graph to compare the functions it calls: ${(e as Error).message}`;
     return { items: [], notes: [why], unread: [why], functions: [] };
   }
+  // The live workflow's steps, just read: whether they hold the values a person gave (gw show and gw recheck say it).
+  const built = shownSnapshot(f, play);
+  if (built && missingValues(f, play).length) noteDraftValues(f, play, built.snapshotId, graph, givenValues(f, play));
   const called = calledFunctions(graph);
   const items: InboxItem[] = [];
   const notes: string[] = [];
@@ -496,7 +537,10 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {
-      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message });
+      const lost = setupLoss(f, live);
+      // Left out of the comparison below, where silence would read as "writes nowhere another play does".
+      const overlaps = lost && lives.length > 1 ? { unread: [lost] } : {};
+      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message.replaceAll(`${f.root}/`, ""), ...overlaps });
     }
   }
   // A play whose own state can't be read may still run in Clay: named here, or nobody would know it isn't watched.
@@ -528,12 +572,29 @@ function waiting(f: Factory, client: string, plays: PlayCheck[], now: Date): Pic
   return { ...(Object.keys(found).length ? { found } : {}), ...(cannot ? { unreadSince: before?.unreadSince ?? now.toISOString() } : {}) };
 }
 
+/** That a live play's overlaps can't be told, because its setup.json, which names the fields it writes, can't be read; null when it can, or there is none. The file comes first: a terminal cuts the line. */
+function setupLoss(f: Factory, live: LivePlay): string | null {
+  try {
+    loadSetup(f, live.play);
+    return null;
+  } catch (e) {
+    const { file, problem } = damageFrom(f, live.play, e);
+    return `${file} can't be read, so its overlaps with the client's other live plays couldn't be checked: ${problem.replace(`${file} `, "it ")}. Restore it from git`;
+  }
+}
+
 /** Compare where the plays that are running write. One alone has nothing to overlap with, so nothing is read for it. */
 function addOverlaps(f: Factory, read: ReadJson, running: Array<{ live: LivePlay; snapshotId: string; check: PlayCheck }>): void {
   if (running.length < 2) return;
-  const fields = new Map(running.flatMap(({ live }) => Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const)));
+  const lost = new Map(running.map(({ live }) => [live.ref, setupLoss(f, live)]));
+  const fields = new Map(running.flatMap(({ live }) => (lost.get(live.ref) ? [] : Object.entries(loadSetup(f, live.play)?.fields ?? {}).map(([name, id]) => [id, name] as const))));
   const writes: Writes[] = [];
   for (const { live, snapshotId, check } of running) {
+    const unreadable = lost.get(live.ref);
+    if (unreadable) {
+      check.unread = [...(check.unread ?? []), unreadable];
+      continue;
+    }
     try {
       writes.push({ ref: live.ref, publishedAt: live.publishedAt, to: writesOf(readSnapshotGraph(read, live.workflowId, snapshotId).nodes, fields) });
     } catch (e) {

@@ -3,13 +3,12 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { nextStep } from "../src/core/next.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /** S7: Publish records only what Clay confirms, retries after a crash never publish twice, and every route ends with a handoff. */
 
@@ -36,7 +35,7 @@ async function toPublish(): Promise<ReturnType<typeof createPlay>> {
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   return ref;
 }
 
@@ -164,7 +163,10 @@ for (const route of ROUTES) {
     writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
     const ref = createPlay(t.f, "acme", route.idea, { id: "native-01" });
     gw(route.kind, "run", "acme/native-01");
-    for (const gate of route.gates) gw(route.kind, "approve", "acme/native-01", "--gate", gate, ...(gate === "B" ? ["--accept-unverified", "Fixture holdout is unverified"] : []));
+    for (const gate of route.gates) {
+      gw(route.kind, "show", "acme/native-01");
+      gw(route.kind, "approve", "acme/native-01", "--gate", gate, ...(gate === "B" ? ["--accept-unverified", "Accepted without confirmation on real records: A3"] : []));
+    }
     expect(loadPlay(t.f, ref).status).toBe("done");
     const dir = playDir(t.f, ref);
     const read = (file: string) => (existsSync(join(dir, file)) ? JSON.parse(readFileSync(join(dir, file), "utf8")) : null);

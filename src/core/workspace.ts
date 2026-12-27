@@ -1,8 +1,12 @@
+import { readingPart } from "./reading-progress.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
+import { readHere } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
+import { filtersMissing, keepFacts, rawFacts } from "./kept-filter.ts";
+import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { loadPlay, playDir, playDirs, refString } from "./play.ts";
@@ -30,8 +34,9 @@ function errorCode(stderr: string): { code?: string; message?: string } {
 
 function errorMessage(stderr: string, exitCode: number): string {
   const parsed = errorCode(stderr);
-  if (parsed.message) return parsed.message;
-  const trimmed = stderr.trim();
+  // Hidden before it is cut: half a key reads as a word.
+  if (parsed.message) return hideClayText(parsed.message);
+  const trimmed = hideClayText(stderr.trim());
   return trimmed ? trimmed.slice(0, 200) : `exit ${exitCode}`;
 }
 
@@ -241,13 +246,24 @@ function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: st
 }
 
 export async function refreshWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
+  const done = readingPart("its fields and saved audiences");
+  try {
+    return await readWorkspace(f, clientId);
+  } finally {
+    done();
+  }
+}
+
+async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
   const client = loadClient(f, clientId);
   const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
   const counts = ["companies", "people", "deals"];
   const lists = ["companies", "people"];
   const fieldTypes = ["companies", "people", "deals"];
   const path = join(clientDir(f, clientId), "workspace.json");
-  const prior = readWorkspaceFacts(path);
+  const saved = readWorkspaceFacts(path);
+  // Nothing of another workspace is carried over.
+  const prior = saved && readHere(client, saved.workspaceId ?? undefined) ? saved : null;
   const priorByEntity = new Map<string, Map<string, WorkspaceAudience>>();
   if (prior) {
     for (const [entityType, list] of Object.entries(prior.audiences)) {
@@ -371,7 +387,7 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
     entry.filter = body?.filter ?? null;
     if (typeof body?.updatedAt === "string" && body.updatedAt.length > 0) entry.updatedAt = body.updatedAt;
     if (body?.description !== undefined && (typeof body.description === "string" || body.description === null)) {
-      entry.description = body.description;
+      entry.description = body.description === null ? null : hideClayText(body.description);
     }
     if (typeof body?.entityType === "string" && body.entityType !== item.entityType) {
       const msg = `entity-type mismatch: expected ${item.entityType}, got ${body.entityType}`;
@@ -441,7 +457,8 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
   warnings.push(...duplicatePredicateWarnings(facts.audiences));
   if (warnings.length > 0) facts.warnings = warnings;
 
-  writeJson(path, facts);
+  // Filters with opt-outs in them are counted in the committed file; everything below works on Clay's own.
+  writeJson(path, keepFacts(f.root, path, facts));
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;
@@ -470,18 +487,26 @@ export function workspaceFileProblem(path: string): string | null {
 export function readWorkspaceFacts(path: string): WorkspaceFacts | null {
   if (!existsSync(path)) return null;
   const parsed = WorkspaceFactsSchema.safeParse((() => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return undefined; } })());
-  return parsed.success ? parsed.data : null;
+  return parsed.success ? rawFacts(path, parsed.data) : null;
+}
+
+/** Why a valid workspace.json isn't this client's any more: it is of another workspace than the client is pinned to now, or doesn't say of which. */
+export function readElsewhere(f: Factory, clientId: string, path: string): string | null {
+  const facts = readWorkspaceFacts(path);
+  if (!facts || readHere(loadClient(f, clientId), facts.workspaceId ?? undefined)) return null;
+  return facts.workspaceId ? "it was read from another Clay workspace than the client is pinned to now" : "it doesn't say which Clay workspace it was read from";
 }
 
 /**
  * Before a stage reads the client's facts: a workspace.json that is missing, or fails the schema (hand-written,
- * stale format), is collected from Clay. A bad file with Clay unreachable stops the stage with one plain
- * sentence; a missing one lets the stage run with the facts unknown (the rules say so and name the command).
+ * stale format) or holds another workspace's facts, is collected from Clay. A bad file with Clay unreachable stops the
+ * stage with one plain sentence; a missing one lets the stage run with the facts unknown (the rules say so and name the command).
  */
 export async function ensureWorkspaceFacts(f: Factory, clientId: string): Promise<void> {
   const path = join(clientDir(f, clientId), "workspace.json");
-  const problem = workspaceFileProblem(path);
-  if (!problem && existsSync(path)) return;
+  const problem = workspaceFileProblem(path) ?? readElsewhere(f, clientId, path);
+  // On another machine the committed file counts who a filter names: read the filters again.
+  if (!problem && existsSync(path) && !filtersMissing(path)) return;
   try {
     await refreshWorkspace(f, clientId);
   } catch (e) {

@@ -5,16 +5,22 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { pauseArgs } from "../src/clay/live-pause.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
-import { addResource } from "../src/clay/resources.ts";
+import { addResource, loadResources, resourcesPath } from "../src/clay/resources.ts";
+import { appendJsonl } from "../src/core/fsutil.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { pauseCommand, pauseLines, previewLines, resumeCommand } from "../src/cli/pause.ts";
+import { advance } from "../src/core/engine.ts";
+import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { clientDir, type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { loadPause, pausePath, provenPause } from "../src/core/pause-record.ts";
 import { type AlsoStarts, pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
-import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { checkClient } from "../src/core/check.ts";
+import { runPublish } from "../src/core/checks.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { addRuns, addWorkflow, clonePlay, editPublished, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, twinState } from "./twin-post-publish.ts";
 
 // gw pause and gw resume (ORCHID-762), on the twin: a play is published once, and each test changes a copy of its factory.
@@ -44,7 +50,7 @@ beforeEach(() => {
 afterAll(() => copies.forEach((x) => rmSync(x, { recursive: true, force: true })));
 
 const status = (id: string) => Object.values(twinState(f).workflows).flatMap((w) => [...w.triggers, ...(w.publishedGraphs[w.publishedSnapshotId ?? ""]?.triggers ?? [])]).find((t) => t.id === id)?.status;
-const sent = () => readFileSync(join(clientDir(f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args?: string[]; class?: string; denied?: string | null; confirmedBy?: string; exitCode?: number }).filter((l) => l.args?.join(" ").includes('"status":') && l.exitCode !== undefined);
+const sent = () => readFileSync(join(clientDir(f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args?: string[]; class?: string; denied?: string | null; confirmedBy?: string; exitCode?: number }).filter((l) => l.args?.slice(0, 3).join(" ") === "workflows triggers update" && l.exitCode !== undefined);
 const o = () => ({ factory: f, client: loadClient(f, "acme"), stage: "human" as const, mode: "twin" as const, play: ref });
 const text = (lines: string[]) => lines.join("\n");
 /** A Clay schedule this login made. `play`: the play the registry says made it. */
@@ -336,7 +342,7 @@ test("resume starts only what the pause stopped: a trigger someone had paused st
 test("resume shows what changed since the pause, step by step", async () => {
   await pausePlay(f, ref);
   republishWith(f, wf, (g) => {
-    g.nodes[0]!.tools = [];
+    g.nodes.find((n) => n.name === "Find similar companies")!.tools = [];
     g.triggers[0]!.settings.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "hourly" } };
   });
   const p = await previewResume(f, ref);
@@ -674,6 +680,60 @@ test("gw resume starts nothing without a person's yes at a terminal", async () =
   expect(await run({ yes: false, tty: false })).toMatchObject({ code: 1, out: expect.stringContaining("a person says yes to this at a terminal") });
   for (const answer of ["", "n", null]) expect((await run({ yes: false, tty: true, answer })).code).toBe(1);
   expect(status(trigger)).toBe("paused");
-  expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes.") });
+  expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes, so it is sending again.") });
   expect(status(trigger)).toBe("live");
+});
+
+test("after a reboot, gw resume goes on with the interrupted Build and leaves the paused live play paused", async () => {
+  await pausePlay(f, ref);
+  const cut = createPlay(f, "acme", "lookalikes off last 45 days of closed-won", { id: "cut-off" });
+  const runner = new ScriptedRunner("lookalikes");
+  await advance(f, cut, { runner });
+  acceptAllDefaults(f, cut);
+  await advance(f, cut, { runner });
+  approveShown(f, cut);
+  // The machine went down during Build: the play says it runs, and no process has it.
+  savePlay(f, { ...loadPlay(f, cut), stage: "build", status: "running" });
+  const before = sent().length;
+
+  const env: Record<string, string | undefined> = { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_SCENARIO: "lookalikes", GW_NO_UPDATE_CHECK: "1" };
+  for (const k of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) delete env[k];
+  const p = Bun.spawn([process.execPath, join(import.meta.dir, "..", "src", "cli", "main.ts"), "resume"], { env, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  expect([code, err.includes("gw:")]).toEqual([0, false]);
+  expect(out).toContain("resuming acme/cut-off (Build): its run died");
+  expect(out.match(/^resuming /gm)).toHaveLength(1);
+  expect(loadPlay(f, cut)).toMatchObject({ stage: "gate_b", status: "gate" });
+  // Nothing asked Clay to start the live play again: only its name with gw resume does.
+  expect(status(trigger)).toBe("paused");
+  expect(sent()).toHaveLength(before);
+  expect(provenPause(f, ref)?.starts.map((x) => x.id)).toEqual([trigger]);
+}, 60_000);
+
+test("a saved answer that the schedule isn't the play's counts before anything is paused, also when the registry hasn't followed it (ORCHID-787)", async () => {
+  const c1 = { ts: "2026-12-01T00:00:01Z", play: "acme/lookalikes", stage: "human", mode: "twin", args: ["schedules", "create", "--input", '{"name":"Digest"}'], class: "gated", exitCode: 81, callId: "c1", unanswered: true };
+  for (const use of [undefined, "11111111-0000-4000-8000-0000000000aa"]) {
+    addSchedule(`Start ${wf}`);
+    writeFileSync(resourcesPath(f, "acme"), JSON.stringify({ resources: [...loadResources(f, loadClient(f, "acme")).filter((r) => r.kind !== "schedule"), { kind: "schedule", id: DIGEST, name: "Digest", createdAt: "2026-12-01T00:00:01Z", stage: "human", play: "acme/lookalikes", fromCall: "c1", takenAt: "2026-12-01T00:00:02Z" }] }));
+    appendJsonl(ledgerPath(f, "acme"), { ...c1, callId: use ? "c2" : "c1" });
+    if (use) writeFileSync(resourcesPath(f, "acme"), readFileSync(resourcesPath(f, "acme"), "utf8").replace('"c1"', '"c2"'));
+    appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: use ? "c2" : "c1", ts: new Date().toISOString(), outcome: use ? "happened" : "did-not-happen", by: "pat", ...(use ? { use } : {}) });
+    const r = await pausePlay(f, ref);
+    // It names the play's workflow, so a person is asked, as about any schedule that isn't the play's own.
+    expect(r).toMatchObject({ proven: false, also: [{ kind: "schedule", id: DIGEST, play: null }] });
+    expect(scheduleStatus()).toBe("active");
+    expect(loadResources(f, loadClient(f, "acme")).some((x) => x.id === DIGEST)).toBe(false);
+  }
+});
+
+test("Publish stops before Clay is changed when a saved answer comes too late: the play already changed something with it (ORCHID-787)", () => {
+  const signal = { kind: "signal" as const, id: "sig_theirs", name: "Funding", createdAt: "2026-12-01T00:00:01Z", stage: "human", play: "acme/lookalikes", fromCall: "c1", takenAt: "2026-12-01T00:00:02Z" };
+  addResource(f, loadClient(f, "acme"), signal);
+  const line = { play: "acme/lookalikes", stage: "human", mode: "twin", class: "gated" };
+  appendJsonl(ledgerPath(f, "acme"), { ...line, ts: "2026-12-01T00:00:01Z", args: ["signals", "create", "--name", "Funding"], exitCode: 81, callId: "c1", unanswered: true });
+  appendJsonl(ledgerPath(f, "acme"), { ...line, ts: "2026-12-01T00:00:05Z", args: ["signals", "update", "sig_theirs"], exitCode: 0, callId: "c2" });
+  appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: "c1", ts: new Date().toISOString(), outcome: "did-not-happen", by: "pat" });
+  const before = readFileSync(ledgerPath(f, "acme"), "utf8");
+  expect(runPublish(f, loadPlay(f, ref))).toMatchObject({ ok: false, error: expect.stringMatching(/that call c1 made nothing, but Greenware had taken the signal sig_theirs for it, and acme\/lookalikes has changed something in Clay with it since\..*stop it \(gw stop acme\/lookalikes\) and give the idea to a new one/) });
+  expect(readFileSync(ledgerPath(f, "acme"), "utf8")).toBe(before);
 });

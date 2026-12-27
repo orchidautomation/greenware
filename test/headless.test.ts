@@ -11,7 +11,7 @@ import { interactiveClaudeArgs, typedLaunchLine } from "../src/runner/herdr.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { FactoryConfig, STAGES } from "../src/core/schemas.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Every test here runs real subprocesses (claude stand-ins, a gw driver); bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -383,7 +383,7 @@ const f = loadFactory(${JSON.stringify(t.f.root)});
 const ref = { client: "acme", id: "p1" };
 const lease = acquireLease(f, ref, "run-torn");
 if ("busy" in lease) throw new Error("busy");
-savePlay(f, { ...loadPlay(f, ref), status: "running", attemptSeq: 1, attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date().toISOString(), errors: [], runner: "headless", runId: "run-torn" }] });
+savePlay(f, { ...loadPlay(f, ref), status: "running", attemptSeq: 1, attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date().toISOString(), ledger: ${JSON.stringify(LEDGER_START)}, errors: [], runner: "headless", runId: "run-torn" }] });
 process.on("SIGTERM", () => {
   const play = loadPlay(f, ref);
   ${outcome === "flawed, then a second attempt"

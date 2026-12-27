@@ -77,7 +77,7 @@ test("gw client list keeps the other clients when one's client.yaml is invalid",
   expect(rows[1].damaged).toBeUndefined();
 });
 
-test("gw show: a dead run is not running, and `approve with` is the gate's whole command", async () => {
+test("gw show: a dead run is not running, and its last line is the gate's whole command", async () => {
   t = tempFactory();
   const dead = createPlay(t.f, "acme", "one", { id: "dead" });
   savePlay(t.f, { ...loadPlay(t.f, dead), status: "running" });
@@ -89,13 +89,14 @@ test("gw show: a dead run is not running, and `approve with` is the gate's whole
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   const shown = gw("show", "acme/gated").out;
-  const command = shown.match(/approve with: gw (.+--expect [0-9a-f]+)$/m)?.[1];
-  // No gold data in this factory, so the gate refuses an approval without a waiver.
-  expect(command).toContain('--waive-gold "<your reason>"');
+  const command = shown.trimEnd().match(/\nnext: gw (.+--expect [0-9a-f]+)$/)?.[1];
+  // No gold data in this factory: the list says so, and approving goes ahead without it.
+  expect(shown.replace(/\s+/g, " ")).toContain("Approving also accepts: no gold data: A2");
+  expect(command).not.toContain("<");
   const [name, ...args] = command!.match(/"[^"]*"|\S+/g)!;
   expect(parseCommand(name!, args, () => new Error("no subcommand") as never).str("expect")).toMatch(/^[0-9a-f]+$/);
-  // Pasted with a reason filled in, it approves.
-  const pasted = gw(name!, ...args.map((a) => (a.startsWith('"') ? "no closed-won data yet" : a)), "--no-run");
+  // Pasted as it is, it approves.
+  const pasted = gw(name!, ...args, "--no-run");
   expect([pasted.code, pasted.err]).toEqual([0, ""]);
   expect(shown).not.toMatch(/or: gw [^#\n]*\(/); // the reason is a comment, so the line pastes
 });

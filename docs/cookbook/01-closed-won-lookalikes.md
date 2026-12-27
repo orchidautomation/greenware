@@ -8,7 +8,7 @@ description: Weekly net-new accounts that look like recent wins, scored on ICP, 
 ## The raw idea
 
 ```bash
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 ```
 
 Type it the way the client said it. `gw idea` stops when Clarify has questions for you. `gw questions acme/lookalikes-01` (or `gw show`) prints how Decompose read the idea, including the blueprint it matched, so you can correct it:
@@ -23,19 +23,19 @@ results:  Audiences: pending_ae_review; Rep task to seed AE
 If the reading is wrong ("no, route to whoever owns the territory, not the seed's AE"), correct it while Clarify is waiting on you (or at Gate A, with the same command):
 
 ```bash
-gw answer acme/lookalikes-01 reading "candidates go to the territory owner of the candidate, not the seed's AE"
+gw answer acme/lookalikes-01 reading 'candidates go to the territory owner of the candidate, not the seed'\''s AE'
 ```
 
-The correction is recorded as an answered P0 question in your words, which Research, Spec and Plan all read, and Decompose runs again with it, so the deliverable (workflow, segment, function, routine or one-off search), the blueprint and the destination are recomputed. The reading shows them (`makes: workflow (blueprint lookalikes)`). Once Gate A is approved, use `gw reopen` instead; a rejection at Gate A with `gw reject … --gate A --to decompose --comment "<the correction>"` does the same as the command above.
+The correction is recorded as an answered P0 question in your words, which Research, Spec and Plan all read, and Decompose runs again with it, so the deliverable (workflow, segment, function, routine or one-off search), the blueprint and the destination are recomputed. The reading shows them (`makes: workflow (blueprint lookalikes)`). Once Gate A is approved, use `gw reopen` instead; a rejection at Gate A with `gw reject … --gate A --to decompose --comment '<the correction>'` does the same as the command above.
 
 ## Client setup this play needs
 
 | What | Why | How |
 |---|---|---|
-| `customer.definition` standard | Lookalikes surface your own customers more often than you'd think, especially acquired brands | `gw client standard acme customer.definition --rule "…" --golden "companies:<id>=excluded as customer"` (see [Golden records](06-golden-records-and-holdouts.md)) |
+| `customer.definition` standard | Lookalikes surface your own customers more often than you'd think, especially acquired brands | `gw client standard acme customer.definition --rule '…' --golden 'companies:<id>=excluded as customer'` (see [Golden records](06-golden-records-and-holdouts.md)) |
 | `icp.company.default` standard | The hard ICP filters run before anything paid | Copy `~/.greenware/app/examples/client/standards.sh`, change the rules to match your client, then `bash standards.sh acme` |
 | A closed-won holdout | The temporal backtest needs labeled wins Verify can see and Build can't | `gw client gold acme closed_won --audience "<audience-id>"` |
-| `routing.owner` decision | Who gets the review card | `gw client decide acme routing.owner "seed account owner"` |
+| `routing.owner` decision | Who gets the review card | `gw client decide acme routing.owner 'seed account owner'` |
 
 Save the closed-won cut as a segment in Clay first (companies with a closed-won deal in the last 12 months). It's free and changes no records. Then find its id and export it:
 
@@ -44,7 +44,7 @@ gw clay --client acme audiences list --entity-type companies   # the segment's i
 gw client gold acme closed_won --audience "<audience-id>"      # writes clients/acme/gold/closed_won.jsonl
 ```
 
-The name matters. The contract names the holdout file it needs (here `gold/closed_won.csv`, which `closed_won.jsonl` satisfies), and Gate A refuses to approve until a file of that name exists. Gate A prints the exact name if yours differs. No CRM audience? `gw client gold acme closed_won --csv <closed-won export>` does the same from a file.
+The name matters. The contract names the holdout file it needs (here `gold/closed_won.csv`, which `closed_won.jsonl` satisfies), and Gate A lists it as missing, with the exact name, until a file of that name exists. Approving with the command Gate A prints accepts that: Verify then can't prove that check, and Gate B asks you why. No CRM audience? `gw client gold acme closed_won --csv <closed-won export>` does the same from a file.
 
 ## What Clarify asks, and good answers
 
@@ -68,7 +68,7 @@ Good answers are specific enough to become a rule node:
 - **Q1:** "US and Canada billing country, 50–1,000 employees, B2B software or fintech. Exclude agencies, education and government." Name the field if you know it ("billing country, not person location").
 - **Q2:** "No for now." The competitor variant adds a Claygent call per seed. Turn it on in a second play once the base play has earned its keep.
 
-Agent answers are worth reading: Q3 and Q4 cite where the answer came from. If a citation is wrong, answer the question yourself (`gw answer acme/lookalikes-01 Q3 "Stage = Closed Won and Amount >= 10000"`).
+Agent answers are worth reading: Q3 and Q4 cite where the answer came from. If a citation is wrong, answer the question yourself (`gw answer acme/lookalikes-01 Q3 'Stage = Closed Won and Amount >= 10000'`).
 
 ## What Gate A should show
 
@@ -114,8 +114,8 @@ A2 is the one that matters. It asks a question you can't fake: if you had run th
 
 **The counts and the cost.** `gw show` prints both before you approve. In a practice run:
 
-- `source audseg_closedwon45d: 3 records (plan expected ~40 seeds)`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
-- `credits    ~40/run planned · 0 of 500 spent in tests (hard cap)`: the price is the planner's guess, and nothing is refused on it. The 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
+- `Clay has 3 records in audseg_closedwon45d (source); the plan expected ~40 seeds`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
+- `A month, once it is on: about 1,300 credits a month and 40 a run, by the plan. An estimate: …`: the price is the planner's guess, and nothing is refused on it. `One scheduled pass` is that month shared over its weekly passes. `Testing, once: up to 500 metered credits`: the 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
 
 Approve:
 
@@ -123,14 +123,14 @@ Approve:
 gw approve acme/lookalikes-01 --gate A
 ```
 
-With no `closed_won` holdout on file, Gate A refuses: `gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`. Import it (above), or approve without it and say why: `gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"`.
+With no `closed_won` holdout on file, Gate A lists it: `no gold data: A2: provide gold/closed_won.csv …`. Import it (above), or accept it, with the command `gw show` ends with: Verify then can't prove A2, and Gate B asks you why.
 
 ## What Verify proves
 
 Verify is a separate agent. It never sees the builder's reasoning, and it is the only stage that can read `gold/`. It tests the exact draft snapshot on real records, checks the graph assertions, and runs the backtest against your holdout. From a practice run's `verification.md`:
 
 ```text
-Snapshot snap_twin25 verified on 3 real-origin rows.
+Snapshot snap_twin27 verified on 3 real-origin rows.
 
 | id | verdict |
 |---|---|
@@ -139,37 +139,38 @@ Snapshot snap_twin25 verified on 3 real-origin rows.
 | A3 | passed |
 | A4 | passed |
 
-45 combined data and action credits.
+42 combined data and action credits.
 ```
 
-A2 came back **unverified** because the holdout was waived at Gate A. Gate B shows this (`1 assertion unverified · holdout A2 waived at Gate A · --accept-unverified "<reason>" required`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment "closed_won holdout added; run A2"`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified "<reason>"`.
+A2 came back **unverified** because its gold data was missing at Gate A. Gate B's verdict opens with `Nothing was confirmed on real records: 0 of 4 checks, though 3 real records were tested`, because simulated Clay made up what the lookalike search found, and names the check (`NOT PROVEN: A2`). `YOUR ANSWER` asks for your yes to it (`--accept-unverified 'Accepted without confirmation on real records: A2'`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment 'closed_won holdout added; run A2'`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, run the approve command `gw show` prints, or say why in your own words: `gw approve acme/lookalikes-01 --gate B --accept-unverified '<reason>'`.
 
 ## The commands, in order
 
 ```bash
 gw client standards acme                       # what every plan must map
 gw client gold acme closed_won --audience "<audience-id>"   # or --csv <export>
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 gw questions acme/lookalikes-01                # the reading, the matched blueprint and the open questions
-gw answer acme/lookalikes-01 Q1 "US + Canada billing country, 50-1000 employees, B2B software"
+gw answer acme/lookalikes-01 Q1 'US + Canada billing country, 50-1000 employees, B2B software'
 gw answer acme/lookalikes-01 --defaults        # the rest take their defaults
 gw show acme/lookalikes-01                     # Gate A: read plan.md, contract.json, workflow.mmd
 gw approve acme/lookalikes-01 --gate A         # Build → Verify → Audit, stops at Gate B
-                                               # (no holdout: add --waive-gold "<reason>")
+                                               # (no holdout: Gate B asks for a reason)
 gw show acme/lookalikes-01                     # Gate B: read verification.md
 gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequences) → Document
-                                               # (holdout waived: add --accept-unverified "<reason>";
+                                               # (no holdout data: run the command gw show printed;
                                                #  no client standards yet: add --ack-no-standards)
 gw board                                       # or gw status
 ```
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line and `gw board`, and approve the gates with these two lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line and `gw board`, and approve the gates with these lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --waive-gold "practice run"
-gw approve acme/lookalikes-01 --gate B --accept-unverified "practice run" --ack-no-standards
+gw approve acme/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
+gw show acme/lookalikes-01
+gw approve acme/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 ```
 
 ## Cost levers
@@ -185,6 +186,6 @@ gw approve acme/lookalikes-01 --gate B --accept-unverified "practice run" --ack-
 | What you see | What it means | What to do |
 |---|---|---|
 | Customers in the output | `customer.definition` misses acquired brands, or the resolver matched a stale account | A golden record for the brand it missed; suppress on every account sharing the domain or LinkedIn |
-| A2 fails at 30–40% | The similarity basis is wrong for this client (size and industry rarely suffice) | A failed assertion sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. A design problem won't be fixed in Build, so the play stops for you (`manual`). Then replan: `gw reopen acme/lookalikes-01 --gate A --comment "similarity on tech stack + business model"` |
+| A2 fails at 30–40% | The similarity basis is wrong for this client (size and industry rarely suffice) | A failed assertion sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds. A design problem won't be fixed in Build, so the play stops for you (`manual`). Then replan: `gw reopen acme/lookalikes-01 --gate A --comment 'similarity on tech stack + business model'` |
 | The plan asks for the approval re-entry as a second workflow | The workspace doesn't allow two triggers on one workflow | Agree to it at Gate A, or ask for one trigger now and the re-entry as a follow-up play |
-| `needs-ruling.md` at Gate A | The planner hit a decision that's yours | `gw approve … --gate A --comment "<rulings>"` (see [Reopening a gate](07-reopen-gates-with-rulings.md)) |
+| `needs-ruling.md` at Gate A | The planner hit a decision that's yours | `gw approve … --gate A --comment '<rulings>'` (see [Reopening a gate](07-reopen-gates-with-rulings.md)) |

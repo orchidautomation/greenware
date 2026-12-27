@@ -232,6 +232,7 @@ test("Build can test one persisted node or sandbox code, but spends only within 
   expect(clayx(["workflows", "runs", "test", wf], o).stderr).toContain("stage_permission_denied");
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows code") echo '{"success":true,"output":{"ok":true}}';;
   "workflows runs") echo '{"data":[]}';;`);
+  writeFileSync(join(playDir(t.f, play), "handler.py"), "def handler(context):\n    return {'ok': True}\n");
   const live = { ...o, mode: "live" as const };
   const active = acquireLease(t.f, { ...play, id: `${play.id}.build-test` }, newRunId());
   if ("busy" in active) throw new Error("unexpected Build lease");
@@ -249,6 +250,7 @@ test("a pending Build node test blocks more Build spending until Clay settles it
   const { o, play, wf } = setup();
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = get ]]; then
       echo '{"runId":"wfr_partial","workflow":{"id":"${wf}"},"status":"running","dataCreditsUsed":0,"actionCreditsUsed":0}'
@@ -257,11 +259,15 @@ test("a pending Build node test blocks more Build spending until Clay settles it
   "approvals get")
     if [[ "$3" = aar_partial ]]; then
       echo '{"action":"workflows.run","decision":null,"input":{"workflowId":"${wf}","input":{"startingNodeId":"nd_1","inputs":{}}}}'
+    elif [[ "$3" = aar_odd ]]; then
+      echo '{"action":"constructor","decision":null,"input":{"workflowId":"${wf}","input":{"undefined":"nd_1"}}}'
     else echo '{"action":"workflows.run","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":{}}}}'; fi;;
   "approvals approve") echo '{"result":{"workflowRun":{"id":"wfr_partial"}}}';;
 `);
   const live = { ...o, mode: "live" as const };
   expect(clayx(["approvals", "approve", "aar_full"], live).stderr).toContain("only a pending single-node test");
+  // An action named like a built-in property is refused like any other unknown one.
+  expect(clayx(["approvals", "approve", "aar_odd"], live).stderr).toContain("only a pending single-node test");
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("approvals approve");
   expect(clayx(["approvals", "approve", "aar_partial"], live).exitCode).toBe(0);
   expect(metered(t.f, play, "live").buildTestPending).toBe("wfr_partial");
@@ -275,6 +281,7 @@ test("a person can approve only their draft's pending test-data operation and th
   t.f.config.maxCreditsPerPlay = 5;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = get ]]; then echo '{"runId":"wfr_human","workflow":{"id":"${wf}"},"status":"completed","dataCreditsUsed":0,"actionCreditsUsed":5}';
     else echo '{"data":[]}'; fi;;
@@ -289,6 +296,8 @@ test("a person can approve only their draft's pending test-data operation and th
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_foreign", confirmed: false }).stderr).toContain("not this play's draft");
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_delete", confirmed: false }).stderr).toContain("not test-data run");
   expect(manageTestData(t.f, play, { operation: "delete", approvalId: "aar_delete", confirmed: false }).stderr).toContain("person_confirmation_required");
+  // The person started this one, and Clay held it.
+  appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: "2026-11-27T00:00:00Z", play: `acme/${play.id}`, stage: "human", mode: "live", args: ["workflows", "test-data", "run", wf, "--rows=wfts_1"], class: "spend", exitCode: 1, denied: null, started: [], heldRequest: "aar_own" })}\n`);
   expect(manageTestData(t.f, play, { operation: "run", approvalId: "aar_own", confirmed: false }).exitCode).toBe(0);
   const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((line) => JSON.parse(line));
   expect(ledger.find((entry) => entry.args?.[1] === "approve" && entry.args?.[2] === "aar_own")?.testRuns)

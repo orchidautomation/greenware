@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { buildStopBeforeAgent, reasonHolds, settledItems } from "../src/core/blocked-build.ts";
 import { acceptFindings, advance } from "../src/core/engine.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { checkOwedTodos, owedTodos } from "../src/core/owed.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -17,7 +17,7 @@ import { loadSetup, personTodos, playSettings, recordPersonTodoDone } from "../s
 import { inventedRows, personRowUses, rememberedInvented, rememberInvented } from "../src/core/test-rows.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -55,7 +55,7 @@ function replanned(ref: PlayRef, change: (todo: Raw) => void = () => {}): void {
 }
 
 const owner = { key: "owner.email", what: "The fallback owner's email", neededBy: "launch", setting: { name: "owner_email", where: "HubSpot > Settings > Users", kind: "text" } };
-const connect = { key: "crm.connect", what: "Connect Attio and confirm it is the production workspace", neededBy: "launch", reason: "connection_missing", connection: "attio" };
+const connect = { key: "crm.connect", what: "Connect Attio and confirm it is the production workspace", neededBy: "launch", reason: "connection_missing", connection: "attio", brings: "nothing" };
 
 describe("a value a person recorded", () => {
   const recorded = async (todo: Raw, value: string | null) => {
@@ -163,7 +163,7 @@ test("--ack-todo covers the draft it was given for: back at Gate B, the to-do ho
   approve(ref);
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackTodos: ["slack.channel"], acceptUnverified: "simulated Clay has no history", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackTodos: ["slack.channel"], acceptUnverified: "simulated Clay has no history", ackNoStandards: true });
   expect(owedTodos(t.f, ref)[0]).toMatchObject({ acknowledged: true });
   savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_b", status: "gate" });
   expect(owedTodos(t.f, ref)[0]).toMatchObject({ holds: true, acknowledged: false });
