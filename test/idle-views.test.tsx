@@ -8,6 +8,7 @@ import { createServer } from "node:net";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { Changes, type See, seeBoard, seePlay, seePlays } from "../src/core/changes.ts";
+import { damagedPlays } from "../src/core/inbox.ts";
 import { acquireLease, inspectRun } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { Herdr } from "../src/herdr/cli.ts";
@@ -15,6 +16,7 @@ import { paneFocused } from "../src/herdr/socket.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { App } from "../src/tui/App.tsx";
 import { keepItems, keepModel } from "../src/tui/keep.ts";
+import { loadBoard } from "../src/tui/model.ts";
 import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -265,7 +267,7 @@ const newPlan = () => fs.writeFileSync(file("p-01", "plan.md"), fs.readFileSync(
 
 test("a says so when another play has an unreadable file, and still opens on this play's review as it is on disk", async () => {
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), newPlan()));
-  expect(frame).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor");
+  expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
   expect(frame).toContain("cost: ~777/run");
 });
@@ -275,7 +277,7 @@ test("the same when the unreadable file is another play's questions, which the b
     () => (unreadable(file("p-02", "questions.json")), newPlan()),
     () => void savePlay(t.f, { ...loadPlay(t.f, { client: "acme", id: "p-02" }), stage: "clarify", status: "waiting_human" }),
   );
-  expect(frame).toContain("Can't read plays/acme/p-02/questions.json. next: gw doctor");
+  expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   expect(frame).toContain("Type approve to confirm");
   expect(frame).toContain("cost: ~777/run");
 });
@@ -289,7 +291,7 @@ test("another play's unreadable file hides no change of this one: its new state 
 
 test("nor does it block approving this play after its record was saved again", async () => {
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), statusMessage: "Saved again" })), undefined, 80);
-  expect(frame).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor"); // whole, at 80 columns
+  expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor"); // whole, at 80 columns
   expect(frame).toContain("Type approve to confirm");
   await setup!.mockInput.typeText("approve");
   setup!.mockInput.pressEnter();
@@ -304,7 +306,7 @@ test("while another play has an unreadable file, the board goes on showing chang
   for (let i = 0; i < 5; i++) s.mockInput.pressKey("l"); // to the Review tab
   expect(await frameNow()).toContain("what you are approving");
   unreadable(file("p-02", "plan.md"));
-  expect(await frameNow()).toContain("Can't read plays/acme/p-02/plan.md. next: gw doctor");
+  expect(await frameNow()).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
   newPlan();
   expect(await frameNow()).toContain("cost: ~777/run");
   savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" });
@@ -312,7 +314,40 @@ test("while another play has an unreadable file, the board goes on showing chang
   expect(frame).toContain("Stopped elsewhere");
   expect(frame).toContain("✗ 1 stopped");
   fs.rmdirSync(file("p-02", "plan.md"));
-  expect(await frameNow()).not.toContain("Can't read");
+  expect(await frameNow()).not.toContain("damaged");
+});
+
+test("a play that was damaged comes back by itself, mended in place too, and the only play there is isn't called none", async () => {
+  t = await factoryAtGateA();
+  const state = file("p-01", "state.json");
+  const was = realRead(state, "utf8");
+  const s = await board(20);
+  fs.writeFileSync(state, "{");
+  appendEvent(t.f, P, "note", {});
+  const frame = await frameNow();
+  expect(frame).toContain("1 damaged play, not listed: acme/p-01. next: gw doctor");
+  expect(frame).toContain("acme/p-01 can't be read: ");
+  expect(frame).not.toContain("No plays yet");
+  await Bun.sleep(100);
+  factoryReads();
+  await Bun.sleep(200);
+  expect(factoryReads()).toEqual([]); // damaged and unchanged: nothing to read
+  fs.writeFileSync(state, was);
+  const back = await frameNow();
+  expect(back).not.toContain("damaged");
+  expect(back).toContain("▸ acme/p-01");
+  s.mockInput.pressKey("a");
+  expect(await frameNow()).toContain("Type approve to confirm");
+});
+
+test("a play the board leaves out for its plan or its client's ledger is one gw doctor names", async () => {
+  t = await factoryAtGateA();
+  createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
+  unreadable(file("p-02", "plan.md"));
+  const left = () => [loadBoard(t.f).damaged.map((d) => d.ref), damagedPlays(t.f).map((d) => d.ref)];
+  expect(left()).toEqual([["acme/p-02"], ["acme/p-02"]]);
+  unreadable(join(t.f.root, "clients", "acme", "ledger.jsonl"));
+  expect(left()).toEqual([["acme/p-01", "acme/p-02"], ["acme/p-01", "acme/p-02"]]);
 });
 
 test("whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen", async () => {
@@ -374,7 +409,10 @@ test("whenever the plan is rewritten while a opens the prompt, nobody approves a
 
 test("a file of this play that can't be read never leads to an approval; once it reads again, a shows it as it is now", async () => {
   const frame = await pressA(() => unreadable(file("p-01", "plan.md")));
-  expect(frame).toContain("Not opened. Can't read plays/acme/p-01/plan.md. next: gw doctor");
+  expect(frame).toContain("1 damaged play, not listed: acme/p-01. next: gw doctor");
+  expect(frame).toContain("✗ acme/p-01 is damaged. next: gw doctor"); // what a did
+  expect(frame).toContain("acme/p-01 can't be read: ");
+  expect(frame).not.toContain("decided or answered");
   expect(frame).not.toContain("Type approve to confirm");
   const s = setup!;
   const plan = fs.readFileSync(join(import.meta.dir, "..", "fixtures", "scripted", "lookalikes", "plan", "plan.md"), "utf8");
@@ -407,7 +445,7 @@ test("a on the client panel goes to the play's review first; a client file that 
 });
 
 test("an unreadable contract at the gate: typing approve decides nothing", async () => {
-  await pressA(() => unreadable(file("p-01", "contract.json")));
+  expect(await pressA(() => unreadable(file("p-01", "contract.json")))).toContain("Not opened. Can't read plays/acme/p-01/contract.json. next: gw doctor");
   await setup!.mockInput.typeText("approve");
   setup!.mockInput.pressEnter();
   await Bun.sleep(100);

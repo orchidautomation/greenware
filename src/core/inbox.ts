@@ -9,16 +9,19 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
+import { join } from "node:path";
 import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
+import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
 import { cutShort, inspectRun } from "./lease.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
+import { ledgerPath } from "./ledger.ts";
 import { nextStep } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlaysWithProblems, refString } from "./play.ts";
+import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
@@ -57,6 +60,10 @@ export interface InboxItem {
 export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
   try {
     requireFiles(f, play);
+    // What its credits on the board come from, so `gw doctor` finds every play the board leaves out. Not read here: every
+    // list asks this of every play.
+    requireReadable(join(playDir(f, play), "plan.md"));
+    requireReadable(ledgerPath(f, play.client));
     nextStep(f, play);
     return null;
   } catch (e) {

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { readJson } from "../core/fsutil.ts";
-import type { PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -54,11 +54,19 @@ function waitingSince(f: Factory, play: PlayState): string | null {
 export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardModel {
   const damaged = damagedPlays(f, client);
   const bad = new Set(damaged.map((d) => d.ref));
-  const rows: BoardRow[] = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p)))).map((play) => {
-    const since = waitingSince(f, play);
-    return { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
+  const read = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p)))).flatMap((play) => {
+    try {
+      const since = waitingSince(f, play);
+      const row: BoardRow = { ref: refString(play), play, cells: stageCells(play), waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null };
+      const questions = play.status === "waiting_human" ? openQuestions(loadQuestions(f, play)).length : 0;
+      return [{ row, questions, estimate: creditEstimate(f, play), spent: spentCredits(f, play).total }];
+    } catch (e) {
+      damaged.push(damageFrom(f, play, e)); // a file went bad since damagedPlays looked
+      return [];
+    }
   });
-  const estimates = rows.map((r) => creditEstimate(f, r.play));
+  const rows = read.map((r) => r.row);
+  const estimates = read.map((r) => r.estimate);
   const by = (s: string) => rows.filter((r) => r.play.status === s).length;
   const waits = rows.map((r) => r.waitingMin).filter((x): x is number => x !== null);
   return {
@@ -66,13 +74,13 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
     damaged,
     counts: {
       running: by("running") + by("ready"),
-      questions: rows.reduce((n, r) => n + (r.play.status === "waiting_human" ? openQuestions(loadQuestions(f, r.play)).length : 0), 0),
+      questions: read.reduce((n, r) => n + r.questions, 0),
       gates: by("gate"),
       stopped: by("manual") + by("blocked") + by("stopped"),
       done: by("done"),
     },
     oldestWaitMin: waits.length ? Math.max(...waits) : null,
-    creditsSpent: Math.round(rows.reduce((n, r) => n + spentCredits(f, r.play).total, 0) * 10) / 10,
+    creditsSpent: Math.round(read.reduce((n, r) => n + r.spent, 0) * 10) / 10,
     creditsEstimatedPerRun: Math.round(estimates.reduce((n, e) => n + (e?.total ?? 0), 0) * 10) / 10,
     creditsAtLeast: estimates.some((e) => e?.atLeast),
   };
