@@ -3442,10 +3442,25 @@ The plan says that a rep gets this step's work, and only Greenware's own step ma
 | `takes who gets it in …, and the plan says in …` | Greenware knows this tool's field, and the plan names another |
 | `always sends to …, whatever the row` | A message to the prospect takes their own address from the row |
 | `the plan's "Who gets it" column doesn't say who gets it` | Build added a step that sends. Take it out, or reopen Gate A so the plan names it |
-| `the plan says nobody gets anything from it` | The step sends or writes outside Clay after all. Same as above |
 | `To change the plan, a person runs: gw reopen …` | The end of any message whose cause may be the plan. When Build stops, `gw show` offers the same command, with `gw retry` for when the plan is right |
 | `doesn't hold the code Greenware wrote` | The step was changed. Only a person changes who gets what, with `gw client reps` |
 | `doesn't get the CRM's own answer` | Pin its input `crm` to the whole output (`$`) of the CRM lookup |
+
+### Build is `flawed`: "the plan says nobody gets anything from it"
+
+```txt
+"Check the account": the plan says nobody gets anything from it, and it is an agent (c_123) that can use the MCP server "company-mail", and Greenware can't tell what that does. Take that out of the step: Clay's own research, enrichment and lookups, and an HTTP call fixed at GET, only read. If the step needs it, only a new plan can settle that: in "## Graph", the row of "Check the account" says under "Who gets it" who or what gets something from it, never `nobody`
+```
+
+The plan says that a step only reads, and Build gave it something that can send, or that Greenware can't read: an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call that isn't fixed at GET, or a function or subworkflow Clay doesn't show. Gate A told you that nothing leaves Clay there, and your saved opt-out lists may not be checked before it.
+
+You don't have to do anything. Build tries again without it. If the step still holds it, the play goes back to Plan by itself, once, and Gate A shows you the new plan with the reason:
+
+```txt
+! The approved plan said that nobody gets anything from "Check the account", and what Build made of it can reach somebody. Plan wrote it again; your earlier answers are kept.
+```
+
+If you know that a function or an agent only reads, say so with [`gw client read-only`](/reference/cli#gw-client-read-only), and Build accepts it. If the new plan ends the same way, the play stops at Build, and `gw show` gives the command that reopens Gate A. `Clay gave no answer about it just now, so Greenware can't check that yet` means that a read failed. Nothing is wrong with the plan, and Build's next try reads it again.
 
 ### "the draft still hands work to a rep who left after it was built"
 

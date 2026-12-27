@@ -271,13 +271,6 @@ export function listsSinceGateB(f: Factory, play: PlayState, approved: Readonly<
   return `this ${deliverable === "workflow" ? "workflow" : "function"} doesn't apply every saved opt-out list, and ${approved ? `since you approved, ${news.join(", ")}` : `your approval doesn't say which ones you were shown (${news.map((x) => x.split(" ")[0]).join(", ")})`}.`;
 }
 
-/** Why a draft whose plan says that nothing leaves Clay can't go on without the client's lists: a step of it calls a function nobody can read. */
-export function unseenListErrors(f: Factory, play: PlayState, unseen: readonly string[], held: readonly string[]): string[] {
-  if (play.deliverable !== "workflow" || !unseen.length) return [];
-  const lists = planLists(f, play).idle.filter((x) => !held.includes(x));
-  return lists.length ? [`${quotes(unseen)} ${unseen.length === 1 ? "calls a function" : "call functions"} Greenware can't read, so ${unseen.length === 1 ? "it" : "they"} may reach somebody, and no step applies the saved opt-out list${lists.length === 1 ? "" : "s"} ${names(lists)}. Put ${lists.map((x) => `"${listStep(x)}"`).join(" and ")} with a rule before ${unseen.length === 1 ? "it" : "them"}, and record that in planDeltas. Or a person has the plan changed: gw reopen ${refString(play)} --gate A --comment "${APPLY(lists)}"`] : [];
-}
-
 /** A workflow past Plan, or live, that doesn't apply lists the client has saved, and that no person decided about. */
 export interface WithoutLists {
   play: PlayState;

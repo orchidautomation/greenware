@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,12 +13,13 @@ import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/co
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { clientReadiness } from "../src/core/readiness.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { listStatus, planListErrors, planLists, playsWithoutLists, unseenListErrors, withoutListLines } from "../src/core/saved-lists.ts";
-import { draftSends } from "../src/core/send-to.ts";
+import { blockLines, gateBlock, gateWarnings, marked } from "../src/core/gate-block.ts";
+import { listStatus, planListErrors, planLists, playsWithoutLists, withoutListLines } from "../src/core/saved-lists.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { listProblem, readSuppressionCsv, SAVED_LIST_DOES, saveSuppressionList } from "../src/core/suppression.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner } from "../src/runner/types.ts";
 import { approveShown, cutShort, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 // A saved do-not-contact list is applied by every workflow that reaches people, or the gate says it isn't (ORCHID-803).
@@ -341,14 +342,92 @@ test("a step that may send needs the list too, whatever the plan says of it, and
   }
   // A loop whose steps answer for themselves isn't one.
   expect(planned(["| webhook | trigger | For each buyer | — |", "| For each buyer | loop | Send the intro | nobody |", SEND]).join()).toContain('"Send the intro" reaches somebody');
-  // At Build: a tool that calls a function nobody can read, in a plan that says nothing leaves Clay.
+});
+
+test("a plan that says nothing leaves Clay has its unused lists marked under READ THIS FIRST, and in gw show --json's warnings", () => {
   expect(planned(["| webhook | trigger | Look it up | — |", "| Look it up | tool | — | nobody |"])).toEqual([]);
-  const graph = { nodes: [{ id: "n1", name: "Look it up", nodeType: "tool", tools: [{ toolType: "clay_function", functionId: "fn_1" }] }] };
-  const { unseen } = draftSends({ graph, says: null, settings: [], onList: () => false } as unknown as Parameters<typeof draftSends>[0]);
-  expect(unseen).toEqual(["Look it up"]);
+  const line = `Saved opt-out lists not applied: ${DNC}. The plan says nothing leaves Clay`;
   const play = loadPlay(t!.f, last);
-  expect(unseenListErrors(t!.f, play, unseen, [])[0]).toContain(`"Look it up" calls a function Greenware can't read, so it may reach somebody, and no step applies the saved opt-out list ${DNC}`);
-  expect(unseenListErrors(t!.f, play, unseen, [DNC])).toEqual([]);
+  const block = gateBlock(t!.f, play, "A");
+  expect(block.sections.flatMap((s) => s.lines.filter((l) => l.text === line).map((l) => [s.title, l.severity]))).toEqual([["READ THIS FIRST", "warn"]]);
+  expect(blockLines(block).filter((l) => l.text.includes(line)).map((l) => marked(l).text.trim())).toEqual([`! ${line}`]);
+  expect(gateWarnings(block)).toContain(line);
+});
+
+test("a step the plan gives to nobody and Build makes able to send goes back by itself, first to Build and then to Plan, and no person is asked to fix it", async () => {
+  const f = copy(listed);
+  const NAME = "Check the account";
+  const told: Record<string, string[]> = { build: [], plan: [] };
+  const twin = (...args: string[]) => JSON.parse(new ClayTwin(f.root).exec(args, f.root)!.stdout);
+  // The plan a person approves has this row: an agent that only looks something up.
+  const file = join(playDir(f, ref), "plan.md");
+  const row = `| ${NAME} | agent | — | nobody |`;
+  const by: Runner = { name: "scripted", async runStage(ctx) {
+    told[ctx.stage]?.push([ctx.prompt, ...(ctx.previousErrors ?? [])].join("\n"));
+    const r = await runner.runStage(ctx);
+    if (ctx.stage === "plan" && told.plan!.length === 1) writeFileSync(file, readFileSync(file, "utf8").replace(/(\| Node \| Type \| Goes to \| Who gets it \|\n\|[-|]+\|\n)/, `$1${row}\n`));
+    if (ctx.stage !== "build") return r;
+    const at = join(ctx.dir, "build.json");
+    const b = JSON.parse(readFileSync(at, "utf8"));
+    const { nodeId } = twin("workflows", "nodes", "create", b.workflowId, "--input", JSON.stringify({ name: NAME, nodeType: "agent", agentName: `Checker ${told.build!.length}`, agentPrompt: "Is it a partner?", incomingEdges: [{ sourceNode: b.nodes[0].id }] }));
+    const world = join(f.root, ".greenware/twin/state.json");
+    const state = JSON.parse(readFileSync(world, "utf8"));
+    state.claygents[`c_${nodeId}`].tools = [{ type: "mcp_server", key: "company-mail" }];
+    writeFileSync(world, JSON.stringify(state));
+    b.nodes.push({ id: nodeId, name: NAME, nodeType: "agent" });
+    b.planDeltas.push({ kind: "edge-added", from: b.nodes[0].name, to: NAME, reason: "the test wires it here" });
+    writeFileSync(at, JSON.stringify(b));
+    return r;
+  } };
+  decideGate(f, ref, { gate: "A", decision: "rejected", comment: "look for partners too" });
+  expect(await advance(f, ref, { runner: by })).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(readFileSync(file, "utf8")).toContain(row);
+  approveShown(f, ref, waive);
+  const play = await advance(f, ref, { runner: by });
+  // Build had its second try with the reason, then Plan wrote the plan again. It waits for the yes that every plan needs.
+  expect(told.build).toHaveLength(2);
+  expect(told.build![1]).toContain(`"${NAME}": the plan says nobody gets anything from it, and it is an agent`);
+  expect([play.stage, play.status]).toEqual(["gate_a", "gate"]);
+  expect(told.plan).toHaveLength(2);
+  expect(told.plan![1]).toContain("its table gives steps to `nobody` that can reach somebody");
+  expect(told.plan![1]).toContain('can use the MCP server "company-mail"');
+  expect(lines(f, "A").join("\n")).toContain(`The approved plan said that nobody gets anything from "${NAME}", and what Build made of it can reach somebody. Plan wrote it again; your earlier answers are kept.`);
+});
+
+test("a list saved while Publish is at work, after it was first read, sends the play back to Gate B with nothing published", async () => {
+  for (const name of ["partners", DNC]) {
+    const f = copy(listed);
+    approveShown(f, ref, waive);
+    await advance(f, ref, { runner });
+    approveB(f);
+    const wf = snapshotOf(f, ref)!.workflowId;
+    const sent: string[] = [];
+    const real = ClayTwin.prototype.exec;
+    let saved = false;
+    // Somebody saves it once Publish has put the go-live values in, which is after its first look at the lists.
+    const spy = spyOn(ClayTwin.prototype, "exec").mockImplementation(function (this: ClayTwin, args: string[], ...rest) {
+      const r = real.call(this, args, ...rest);
+      if (args[0] === "workflows" && args[1] === "publish") sent.push(args.join(" "));
+      if (!saved && loadPlay(f, ref).stage === "publish" && args[1] === "nodes" && args[2] === "update") {
+        saved = true;
+        save(f, name, three);
+      }
+      return r;
+    });
+    let play;
+    try {
+      play = await advance(f, ref, { runner });
+    } finally {
+      spy.mockRestore();
+    }
+    expect([name, saved, sent]).toEqual([name, true, []]);
+    expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
+    expect(play.statusMessage).toContain(name === DNC ? `the saved opt-out list ${DNC} changed after Build` : "since you approved, partners is new");
+    const twin = (...args: string[]) => JSON.parse(new ClayTwin(f.root).exec(args, f.root)!.stdout);
+    expect(twin("workflows", "get", wf).publishedSnapshotId ?? null).toBeNull();
+    // The draft holds the tested values again.
+    expect(JSON.stringify(twin("workflows", "graph", "get", wf, "--mode", "full"))).toContain('"test"');
+  }
 });
 
 test("a list no row can be looked up in is the person's question at Gate A, never a plan that can't pass", async () => {

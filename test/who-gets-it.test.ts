@@ -274,11 +274,11 @@ test("the commands these messages print run as they are", async () => {
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "plan", status: "ready" });
 });
 
-test("a step the plan gives nobody, that takes the record's owner, gets a line of its own", async () => {
+test("a step that only reads, or that Greenware can't see into, and takes the record's owner gets a line of its own", async () => {
   const to = `to: pin(owner, "$.Owner.Email")`;
   const { atB } = await toGateB({ noRep: true, extra: [
     { name: "Check the address", gets: "nobody", spec: tool("http-api-v2", HTTP, to, `method: lit("GET"), url: ref("https://hooks.example/notify?to={{to}}")`) },
-    { name: "Look at the table", gets: "nobody", spec: `inputSchema: { type: "object", properties: { ${to} } }, tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{to}}") } }]` },
+    { name: "Look at the table", gets: "a system: the table", spec: `inputSchema: { type: "object", properties: { ${to} } }, tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{to}}") } }]` },
     { name: "Research them", type: "agent", gets: "nobody", spec: `agentName: "Research", agentPrompt: "Write to {{to}} about this", inputSchema: { type: "object", properties: { ${to} } }` },
   ] });
   const own = 'the record\'s owner (`$.Owner.Email` of "Account owner")';

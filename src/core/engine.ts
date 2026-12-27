@@ -27,6 +27,7 @@ import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planListErrors } from "./saved-lists.ts";
+import { nobodySends } from "./send-to.ts";
 import { listProblems, planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { audienceMapNote, audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
@@ -111,6 +112,7 @@ import { untestedBecause } from "./untested.ts";
 import { failedOnDisk, failedPrompt, failedSoFar } from "./failed-checks.ts";
 import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
+import { andList } from "./icp-rule.ts";
 import { sizeSearch } from "./searches.ts";
 import { settleSaid } from "./said-done.ts";
 import { afterDeath, blockedIfOpen, clayTrouble, clearUntold, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
@@ -1350,6 +1352,8 @@ const wholeTargetsPrompt = (dir: string, stage: StageId) =>
 /** What a play that went back to Plan by itself needs of every plan after it. */
 function replannedPrompt(play: PlayState): string {
   if (!play.replanned) return "";
+  const nobody = nobodySends(play.replanned.errors);
+  if (nobody.length) return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and Build couldn't finish on it: its table gives steps to \`nobody\` that can reach somebody. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. For each step below, either plan it with what only reads (say in \`## Primitives\` which action), or write in "Who gets it" who or what gets something from it. When any step reaches somebody, every saved opt-out list needs its step and rule before it. What the check said:\n\n${nobody.map((x) => `- ${x.error}`).join("\n")}\n`;
   return `\n\n## Why this plan is written again\n\nThe person had approved this plan, and no Build could finish on it: golive.md didn't say how what it holds off in tests is switched on after Gate B. Greenware sent it back, not the person. Keep everything else as they approved it, and ask them nothing they have already answered. Write golive.md so that its edits open each of these, and make plan.md agree with it. What the check said:\n\n${play.replanned.errors.map((e) => `- ${e.split(". A person runs: ")[0]}`).join("\n")}\n`;
 }
 
@@ -1909,6 +1913,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (play.stage === "clarify") restoreFollowUpRound(f, play);
     const flawed = trailingFlawed(loadPlay(f, ref));
     const repeated = repeatsLastFailure(loadPlay(f, ref), errors);
+    // Build was told to take out what can send and couldn't, so the plan is what is wrong: Plan says who gets it.
+    const able = play.stage === "build" && (repeated !== null || flawed >= f.config.maxStageAttempts) ? nobodySends(errors) : [];
+    const back = able.length ? replanByItself(f, ref, `The approved plan said that nobody gets anything from ${andList(able.map((x) => `"${x.step}"`))}, and what Build made of ${able.length === 1 ? "it" : "them"} can reach somebody. Plan wrote it again; your earlier answers are kept.`, able.map((x) => x.error)) : null;
+    if (back) return back;
     if (repeated !== null) return setStatus(f, play, "manual", `${def.title} failed validation ${flawed} times: attempt ${attempt} failed with the same errors as attempt ${repeated}, so another attempt on the same inputs can't pass: ${errors[0]} (attempt ${attempt} of this visit, ${play.attemptSeq} total)`);
     if (flawed < f.config.maxStageAttempts) {
       appendEvent(f, ref, "stage.retry", { attempt: attempt + 1, errors }, play.stage);

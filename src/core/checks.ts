@@ -30,8 +30,8 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
-import { listsSinceGateB, unseenListErrors } from "./saved-lists.ts";
-import { listProblems } from "./suppression.ts";
+import { listsSinceGateB } from "./saved-lists.ts";
+import { listProblems, suppressionListDrift } from "./suppression.ts";
 import { withOutputs } from "./list-reads.ts";
 import { asideSteps, ListTests } from "./list-tests.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
@@ -316,7 +316,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     steps = read.json;
   }
   const facts = draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args)));
-  const { sends, errors: sendErrors, unseen } = draftSends({
+  const { sends, errors: sendErrors } = draftSends({
     graph: steps, facts, says: play.deliverable === "workflow" ? planned(dir) : null,
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
@@ -382,7 +382,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       graphBody = withOutputs(read, wf, graph.json);
     }
     lists = builtLists(f, play, graphBody, read, members ?? undefined, goLiveChanges);
-    wrong.push(...lists.errors, ...unseenListErrors(f, play, unseen, Object.keys(lists.hashes)));
+    wrong.push(...lists.errors);
   }
   if (wrong.length) return wrong;
   const called = [...new Set(Object.values(freeze.draftNodes).flatMap((n) => functionsIn(n.tools)))].map((id) => ({ id, holds: holdsWaterfall(id, facts) }));
@@ -822,6 +822,12 @@ export function pendingFunction(f: Factory, play: PlayState): string | null {
   return id && snap ? pendingText(play, snap, id, submittedLists(f, play, snap, "human")) : null;
 }
 
+/** What a list saved while Publish was at work means for the yes at Gate B, or null: one the draft doesn't hold, or a newer version of one it does. Read from the client's files, right before the call that publishes. */
+function listsJustSaved(f: Factory, play: PlayState, snap: SnapshotRecord, approval: Approval | null): string | null {
+  const old = suppressionListDrift(f, play, snap.suppressionHashes);
+  return listsSinceGateB(f, play, approval?.savedLists) ?? (old.length ? `the saved opt-out list${old.length === 1 ? "" : "s"} ${old.join(", ")} changed after Build, and the draft still holds ${old.length === 1 ? "the earlier one" : "the earlier ones"}.` : null);
+}
+
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
   const target = snap.functionTarget;
@@ -849,6 +855,8 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     }
     const list = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
     if (list.exitCode || (list.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return { ok: false, error: "The function draft changed after Gate B; re-verify and re-approve" };
+    const late = listsJustSaved(f, play, snap, approval);
+    if (late) return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${late}` };
     mkdirSync(dirname(journal), { recursive: true });
     writeFileSync(journal, JSON.stringify(submission), { flag: "wx", mode: 0o600 });
     const result = clayx(["workflows", "groups", "publish-as-function", snap.workflowId, target.groupId], {
@@ -1203,15 +1211,17 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const off = offUnseen(found, approval?.staysOff);
   // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
   const calls = off ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
-  // So is a list saved, or saved again, since they approved: this play doesn't apply it.
-  const unseen = off ?? (calls ? null : listsSinceGateB(f, play, approval?.savedLists));
-  if (unseen) {
+  /** Back to Gate B with nothing published, and with golive.md's edits out of the draft. */
+  const notCovered = (unseen: string): PublishResult => {
     const live = elsewhere();
     if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
     const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
     if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
     return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
-  }
+  };
+  // So is a list saved, or saved again, since they approved: this play doesn't apply it.
+  const unseen = off ?? (calls ? null : listsSinceGateB(f, play, approval?.savedLists));
+  if (unseen) return notCovered(unseen);
   if (calls) {
     const live = elsewhere();
     return { ok: false, error: live ? `${calls}. gw published nothing now. ${live}` : `${calls}. Nothing was published` };
@@ -1239,6 +1249,9 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
     publishing = prepared.goLiveSnapshotId;
     goingLive = prepared.applied;
   }
+  // Clay was asked a lot since the lists were read, and somebody may have saved one meanwhile.
+  const late = listsJustSaved(f, play, snap, approval);
+  if (late) return notCovered(late);
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
   // Workspaces that require approval for publishing answer with an approval request. Gate B is the

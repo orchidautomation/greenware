@@ -6,7 +6,7 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { draftFacts } from "../src/core/draft-reach.ts";
-import { declaredSends, draftSends, linesOf, planSendErrors, readGets, sendLines } from "../src/core/send-to.ts";
+import { declaredSends, draftSends, linesOf, nobodySends, planSendErrors, readGets, sendLines } from "../src/core/send-to.ts";
 import { onRepList, repsGraphErrors } from "../src/core/play-reps.ts";
 import { FIND_NODE, loadReps, readRep, saveReps, WHO_NODE, WHO_OUTPUTS, whoCode } from "../src/core/reps.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -133,7 +133,7 @@ test("any other step is shown with what it uses, and the record's owner in it is
   expect(shown(step({ e: pin("own", "$.lead_email") }, act("add-lead-to-campaign", { campaign_id: lit("7"), email: ref("{{e}}") })), "the prospect")).toEqual({ says: "the prospect", uses: ['`email` = `$.lead_email` of "Find the account"'] });
   // Who a table function or an agent writes to isn't in the step.
   expect(shown(step({ d: pin("own", "$.domain") }, { tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{d}}") } }] }), "a system: the notify table")).toEqual({ says: "a system: the notify table", uses: ['`domain` = `$.domain` of "Find the account"'], blind: "who" });
-  expect(shown(node("x", "agent", "x", [into("live", "live")], { d: pin("own", "$.domain") }, { agentPrompt: "Research {{d}}" }), "nobody").blind).toBe("who");
+  expect(shown(node("x", "agent", "x", [into("live", "live")], { d: pin("own", "$.domain") }, { agentPrompt: "Research {{d}}", agentClaygentId: "c_account", agentType: "account" }), "nobody").blind).toBe("who");
   expect(shown(step({}, { repTask: { taskType: "call", assignee: { type: "user", userId: "42" } } }), "a Clay user")).toEqual({ says: "a Clay user", uses: ["the Clay user 42"], task: true });
 });
 
@@ -168,10 +168,57 @@ test("a fixed recipient is the very one the plan names, and nobody on the rep li
   expect(own(RILEY)).toContain("who is on the client's rep list and may leave. To change the plan, a person runs: gw reopen acme/p-01 --gate A --comment '\"Second send\": say `rep`: they are on the rep list'");
 });
 
+test("a step the plan gives to nobody can hold only what reads, whatever else the plan has; the refusal says what to change and asks no person", () => {
+  const agent = (id: string, more: object = {}) => node("x", "agent", "Check the account", [into("own")], {}, { agentClaygentId: id, tools: [], ...more });
+  const tool = (extra: object) => node("x", "tool", "Check the account", [into("own")], {}, extra);
+  const claygent = (id: string, tools: object[], number = 1, more: object = {}) => ({ id, version: { id: `${id}_v${number}`, number }, prompt: "Is it a partner?", tools, ...more });
+  const known: Record<string, object> = {
+    c_mail: claygent("c_mail", [{ type: "mcp_server", key: "company-mail" }]), c_app: claygent("c_app", [{ type: "integration", key: "acme-score" }]), c_web: claygent("c_web", [{ type: "document_source" }, { type: "integration", key: "find-similar-companies" }], 1, { internetSearchEnabled: true }),
+    c_new: claygent("c_new", [], 3),
+  };
+  const read = (args: string[]) => (args[0] === "claygents" ? (known[args[2]!] ?? null) : null);
+  const of = (n: Json, more: Json[] = []) => sent([...base(), good(), n, ...more], {}, read).errors;
+  const http = (config: object) => tool(act("http-api-v2", config, "4299091f-3cd3-4d68-b198-0143575f471d"));
+  const able: [string, Json, string][] = [
+    ["an MCP server", agent("c_mail"), 'it is an agent (c_mail) that can use the MCP server "company-mail", and Greenware can\'t tell what that does.'],
+    ["an agent's tool nobody reviewed", agent("c_app"), "it is an agent (c_app) that can use \"acme-score\""],
+    ["an MCP server the step turns on", agent("c_web", { mcpServers: ["company-mail"] }), "a browser or an MCP server"],
+    ["an older version of an agent, whose tools Clay doesn't show", agent("c_new", { agentVersion: 2 }), "this step may use an older one"],
+    ["an agent Clay doesn't show", agent("c_gone"), "whose tools Clay didn't show"],
+    ["an action nobody reviewed", tool(act("acme-score", {}, "pkg_acme")), 'it runs the action "acme-score"'],
+    ["Clay's AI step with an MCP server", tool(act("use-ai", { useCase: lit("claygent"), mcpSettings: lit("[{\"server\":\"mail\"}]") }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57")), "it may write or send (use-ai)"],
+    ["an HTTP call that isn't GET", http({ url: lit("https://crm.example/notes"), method: lit("POST") }), "it can send to a web address"],
+    ["an HTTP call whose method a row gives", http({ url: lit("https://crm.example/notes"), method: ref("{{m}}") }), "it can send to a web address"],
+    ["a function nobody can read", tool({ tools: [{ toolType: "clay_function", tableId: "t_unknown" }] }), "it calls the table function t_unknown"],
+    ["a subworkflow nobody can read", node("x", "subworkflow_call", "Check the account", [into("own")], {}, { subworkflowId: "wf_unknown" }), "it calls the function wf_unknown"],
+  ];
+  for (const [what, n, why] of able) {
+    const errors = of(n);
+    expect([what, errors.length]).toEqual([what, 1]);
+    expect([what, errors[0]]).toEqual([what, expect.stringContaining(why)]);
+    expect(errors[0]).toStartWith('"Check the account": the plan says nobody gets anything from it, and it ');
+    expect(errors[0]).toContain('in "## Graph", the row of "Check the account" says under "Who gets it" who or what gets something from it, never `nobody`');
+    expect([what, /\bgw |person/.test(errors[0]!)]).toEqual([what, false]);
+    expect(nobodySends(errors)).toEqual([{ step: "Check the account", error: errors[0]! }]);
+  }
+  // What an ordinary play looks things up with.
+  const reads: [string, Json][] = [
+    ["Clay's own web research", agent("c_web")], ["an agent that was edited, at its current version", agent("c_new")], ["an agent with account context", agent("c_account", { agentType: "account", agentPrompt: "Research this account" })],
+    ["enrichment", tool(act("find-similar-companies", {}, "pkg_clay"))], ["a CRM lookup", tool(act("salesforce-lookup-via-soql", { soql_query: lit("SELECT Id FROM Account") }))],
+    ["Clay's AI step", tool(act("use-ai", { useCase: lit("claygent"), prompt: lit("Look the company up"), mcpSettings: lit(null) }, "67ba01e9-1898-4e7d-afe7-7ebe24819a57"))],
+    ["an HTTP GET", http({ url: lit("https://data.example/companies"), method: lit("GET") })], ["an HTTP GET with a row's value in its address", http({ url: ref("https://data.example/{{domain}}"), method: lit("GET") })],
+  ];
+  for (const [what, n] of reads) expect([what, of(n)]).toEqual([what, []]);
+  // A read that failed just now is no reason to change a plan.
+  const busy = sent([...base(), good(), tool({ tools: [{ toolType: "clay_function", tableId: "t_1" }] })], { "Check the account": "nobody" }, () => undefined).errors;
+  expect(busy.join()).toContain("Clay gave no answer about it just now, so Greenware can't check that yet");
+  expect(nobodySends(busy)).toEqual([]);
+});
+
 test("a step the plan doesn't list, or says sends nothing, stops Build; a plan from before the column stops nothing", () => {
   const nodes = [...base(), { ...task(pin("own", "$.owner_id")), name: "Create the task" }];
   expect(sent(nodes, { "Create the task": "" }).errors.join()).toMatch(/^"Create the task" acts outside Clay \(it .+\), and the plan's "Who gets it" column doesn't say who gets it\. Take the step out, or have the plan say who gets it\. To change the plan, a person runs: gw reopen acme\/p-01 --gate A --comment '"Create the task": say who gets what it sends'$/);
-  expect(sent(nodes, { "Create the task": "nobody" }).errors.join()).toContain("and the plan says nobody gets anything from it");
+  expect(sent(nodes, { "Create the task": "nobody" }).errors.join()).toStartWith('"Create the task": the plan says nobody gets anything from it, and it writes or sends outside Clay (create-object). Take that out of the step');
   expect(sent([...base(), { ...node("c", "code", "Send", [into("live", "live")], {}, { code: "x" }) }]).errors.join()).toContain('"Send" sends nothing outside Clay, and the plan says a rep gets it');
   const old = sent(nodes, {}, undefined, { old: true });
   expect(old.errors).toEqual([]);
@@ -246,8 +293,8 @@ test("a rep task goes to a Clay user: one the plan names, or one nobody checked"
 });
 
 const mail = (props: object, config: object) => step(props, act("send-email", config, "mail"));
-/** The line Gate B prints of a step that may be built this way. */
-const lineAt = (n: Json, gets: string) => { const { sends, errors } = sent([...base(), good(), { ...n, id: "x", name: "x" }], { x: gets }); expect(errors).toEqual([]); const built = sends.find((x) => x.step === "x")!; return linesOf([{ ...built, built }])[0]!; };
+/** The line Gate B prints of a step that may be built this way. One of nobody's that Build refuses is still in drafts an earlier gw built. */
+const lineAt = (n: Json, gets: string) => { const { sends, errors } = sent([...base(), good(), { ...n, id: "x", name: "x" }], { x: gets }); if (gets !== "nobody") expect(errors).toEqual([]); const built = sends.find((x) => x.step === "x")!; return linesOf([{ ...built, built }])[0]!; };
 
 test("a fixed password or key is never shown, in any field: only an address, an id or a web address's host is", () => {
   const KEY = ["Zk3mQ9xT", "7bLw2VnPq8"].join("");

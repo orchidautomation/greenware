@@ -2228,7 +2228,15 @@ Opt-out lists this plan checks before every step that contacts somebody, hands a
 
 That is what the plan says. Gate B reads the built steps ("applies" or "checks", above).
 
-Greenware takes what a step does from the plan's "Who gets it" column. A step that the plan says nobody gets anything from, and whose name says that it may send, needs the lists too. A plan that says it sends nothing outside Clay needs no list step, and both gates then say that the lists aren't applied. If Build then makes a step that calls a function Greenware can't read, Build is refused until the lists are in front of it.
+Greenware takes what a step does from the plan's "Who gets it" column. A step that the plan says nobody gets anything from, and whose name says that it may send, needs the lists too. A plan that says it sends nothing outside Clay needs no list step, and Gate A then says so under `READ THIS FIRST`:
+
+```text
+! Saved opt-out lists not applied: customers. The plan says nothing leaves Clay
+```
+
+Build holds every plan to that. A step that the plan says nobody gets anything from can only hold what reads: Clay's own web research, enrichment, lookups and an HTTP call fixed at GET. Build is refused when such a step holds an MCP server, a tool or an action Greenware hasn't reviewed, an HTTP call with any other method, or a function or subworkflow Greenware can't read. Build first tries to take it out. If it can't, the play goes back to Plan by itself, and the new plan comes to you at Gate A. A function or agent that you said only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), is fine as it is. Greenware can't see the tools of an agent with account context, so it lets that one through, and Gate B lists it as not checked.
+
+Publish reads your saved lists again right before it publishes. When you save a list after you approved Gate B, nothing is published, and the play goes back to Gate B, which says what changed.
 
 The rule after a list step has to read its `clear` and have a route of its own for everybody the list didn't clear. A rule that sends everyone to the same step is refused at Plan and at Build.
 
