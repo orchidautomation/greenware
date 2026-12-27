@@ -234,7 +234,7 @@ next: Gate A is your decision: review spec.md, contract.json, plan.md, …
   or gw reject acme/lookalikes-01 --gate A --comment "<your words>"
 ```
 
-Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
+Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming the changed files and, at the end, both hashes; the board and the Herdr popup pass the hash of what they showed you. At Gate A the hash also covers the list below: a missing file, a risk or a saved audience can change while the plan stays the same. Approving Gate A without `--expect` works when that list has nothing for you to accept. At Gate B the hash also covers what Clay shows of the draft's steps, and [approving reads them again](#what-approving-gate-b-checks).
 
 ```txt
 $ gw show acme/lookalikes-01
@@ -243,7 +243,7 @@ gate A hash 4bdb7d13…
 next: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 
 $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-gw: Gate A changed since you reviewed it: expected 4bdb7d13…, now 3e40f8e0…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints. Nothing was approved. This is what it needs now:
+gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 4bdb7d13…, and it is 3e40f8e0… now). Nothing was approved. This is what it needs now:
 …
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 3e40f8e0…
 To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
@@ -261,12 +261,23 @@ $ gw approve acme/lookalikes-01 --gate B --expect 4bdb7d13…
 gw: Gate B changed since you reviewed it. The client's decisions changed: contacts.do_not_contact is new: "northwind.example". This play was built before that decision, and approving again does not put it in the play. Only going back to Plan does: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact".
 Nothing was approved. The review now:
 …
-If you want it live as it is, without that change in it: gw approve acme/lookalikes-01 --gate B --expect 3e40f8e0…
+If you want it live as it is, without that decision in it: gw approve acme/lookalikes-01 --gate B --expect 3e40f8e0…
 ```
 
 Choose between the two commands. Approving again publishes the play that was already built and tested, **without** the new decision in it: here it could still contact Northwind. The `gw reject … --to plan` command has Plan, Build and Verify work with the decision and brings you back to Gate B. `verify.holdouts` is the exception: the gates read it themselves, so it counts without a replan, and the message suggests none.
 
 An approval that was already applied isn't touched by a later decision. Without `--expect`, `gw` compares with the review last shown since the play reached the gate.
+
+The review itself names every decision that came after the plan, at both gates, for as long as the play waits there. `gw show`, the board and the Herdr popup all print it near the top, whoever recorded the decision and whenever you open the review:
+
+```txt
+$ gw show acme/lookalikes-01
+…
+  NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", made after the plan
+  Approving goes ahead without it. Only going back to Plan puts it in: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact"
+```
+
+A decision that replaced another one also says what the plan went by. One that was set back to what it said when the play was planned isn't listed. If you approve Gate A without `--expect` and without having opened its review, the answer names the decision and the commands that put it in the play.
 
 ### One list and one command
 
@@ -1225,6 +1236,14 @@ The review now:
 If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 3849f2a4…
 ```
 
+The hash also covers how many records the plan's audiences hold. `gw` counts them again when the play reaches Gate B, and the review shows each one that moved with both numbers:
+
+```txt
+Counted again: source audience audseg_closedwon45d: 5,003 records now, 3 at Gate A (plan expected ~40 seeds)
+```
+
+An audience that holds as many as at Gate A is on one line, `Counted again, and as at Gate A: …`. For a play approved by an older `gw`, the line says that the approval of the plan doesn't say how many there were. Approving takes the number you see; to change who the play starts from, `gw reject <client>/<play> --gate B --to plan --comment "<why>"`. The approval keeps the numbers of the review you read, and no others.
+
 - **With `--expect <hash>`** only that review counts. The hash you read before doesn't work again while Clay shows something else.
 - **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. When nobody opened one since the play reached Gate B, the first approval is refused once, in a terminal, a script and the popup alike: it prints the whole review and the command with its `--expect`. So a script that approves runs `gw show` first. The answer then says which review the approval covered and when it was shown: `This approval covers the Gate B review shown at 2026-08-14 09:12 UTC, hash 3849f2a4…`. The play's `approvals/B.json` keeps both.
 - **When Clay gives no answer**, Greenware asks again after a short wait, up to four times and for about 10 seconds in all. If there is still none, the review names the part it couldn't read and has a hash of its own. Approving it means you approve without knowing what that part does, so a Clay that stays silent never leaves a play stuck.
@@ -1577,7 +1596,7 @@ next: Greenware was stopped before the decision on record moved the play: runnin
 ```
 
 - **Your answers at Clarify**: `gw run` goes on with them. They aren't asked again.
-- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. It does that only while the gate would show you what it showed you then: the files, the questions, the warnings, the limits in `factory.yaml`, the client's other plays, and the numbers of records, which are counted in Clay again: the plan's audiences, the audiences the triggers run on, and the records shared with other plays. Every client decision counts too: one added, changed or removed since your approval (`gw client decide`), such as a new do-not-contact list, asks you again, whatever it is about. If any of that changed, the play waits at the gate, says what changed and what you had said, and needs a new approval. A number that moved is shown with both values, such as `records in source audience audseg_closedwon45d: 40 records → 540 records`. A number that was `not known` when you approved and that Clay gives now is no change, unless it shows that two plays share people and the gate hadn't listed them as overlapping. A decision that came after the play was planned comes with [the command that makes it count](#a-client-decision-made-after-you-read-the-review).
+- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. It does that only while the gate would show you what it showed you then: the files, the questions, the warnings, the limits in `factory.yaml`, the client's other plays, and the numbers of records, which are counted in Clay again: the plan's audiences, the audiences the triggers run on, and the records shared with other plays. Every client decision counts too: one added, changed or removed since your approval (`gw client decide`), such as a new do-not-contact list, asks you again, whatever it is about. If any of that changed, the play waits at the gate, says what changed and what you had said, and needs a new approval. A number that moved is shown with both values, such as `records in source audience audseg_closedwon45d: 40 records → 540 records`. A number that was `not known` when you approved and that Clay gives now is no change, with two exceptions: it shows that two plays share people and the gate hadn't listed them as overlapping, or it is more than the plan expected of its source audiences (or the plan names no most, such as `25 or more`). A decision that came after the play was planned comes with [the command that makes it count](#a-client-decision-made-after-you-read-the-review).
 - **When Clay stops answering meanwhile**: at Gate A your approval stands, and `gw run` tries again. At Gate B it ends, the message says Clay is unavailable, and you approve again once it is back.
 - **Stopping the play** (`gw stop`) ends an approval that wasn't applied yet. After `gw retry` the play waits at the gate again, and your words stay on record.
 - **A rejection or a reopening**: `gw show` suggests the same command again, with your words in it.

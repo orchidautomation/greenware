@@ -324,6 +324,7 @@ test("a client decision added, changed or gone since an approval sends an interr
   for (const gate of ["A", "B"] as const) {
     const base = copy(at[gate === "A" ? "gateA" : "gateB"]);
     for (const [key, value] of [["accounts.never_contact", "initech.example"], ["routing.reps", "Dana Whitfield, Lee Moreno"], ["icp.employees", "200-2000"]] as const) decide(base, "acme", { key, value, by: "sam" });
+    gateReview(base, ref, gate);
     await killedAt(base, ref, `approvals/${gate}.json`, () => decideShown(base, ref, gate === "A" ? A : B));
     for (const [what, change, names] of cases) {
       const f = copy(base.root);

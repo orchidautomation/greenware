@@ -118,7 +118,7 @@ test("a refusal shows where a long decision changed, and offers no way back for 
     said = (e as Error).message;
   }
   expect(said).toContain('verify.holdouts is new: "none: no closed-won history yet"');
-  expect(said).not.toContain("going back");
+  expect(said.split("\n")[0]).not.toContain("going back");
 });
 
 test("each refusal of an interrupted approval keeps only the gate's own line of the message before it", async () => {

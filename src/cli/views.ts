@@ -11,6 +11,8 @@ import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger
 import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
+import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
+import { type PlanAudience, planAudiencesSinceGateA } from "../core/plan-audiences.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
@@ -169,7 +171,7 @@ export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   let now: ReturnType<typeof gateReview> = null;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
@@ -182,6 +184,8 @@ export function showJson(f: Factory, play: PlayState) {
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
+      decidedSincePlan: decidedSincePlan(f, play, gate),
+      ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
       summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       replan: replanJson(f, play),

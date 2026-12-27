@@ -2136,12 +2136,22 @@ The approval file was damaged (a full disk, a killed process, a bad merge), so t
 ### "Gate A changed since you reviewed it"
 
 ```txt
-gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
+gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 7c46…, and it is 9d12… now).
 ```
 
 `gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. At Gate A the message goes on with the list as it is now and the command that approves it. At Gate B, run `gw show` again, read the new review, and approve with the new hash.
 
 `The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Plan. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
+
+`The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
+
+### "NOT IN THIS PLAY: the client's decision …"
+
+```txt
+NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", made after the plan
+```
+
+Somebody recorded this decision (`gw client decide`) after the play was planned, so nothing in the play follows it. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review prints the line too. The play is then already building, so the command that follows stops it and opens Gate A again.
 
 `A yes covers the client's decisions too, and the gw that showed you this review didn't say so` appears once after an upgrade, when the client has decisions and you approve with a hash the older version printed. Approvals you gave before the upgrade still count.
 
@@ -2597,7 +2607,7 @@ Another terminal, popup or agent answered that question or decided that play whi
 ### "Greenware was stopped before it applied your approval, and it no longer applies"
 
 ```txt
-Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. … · It waits at the gate again · Gate A: review spec, contract and plan, then approve or reject …
+Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it. Changed: plan.md. … · It waits at the gate again · Gate A: review spec, contract and plan, then approve or reject …
 ```
 
 Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, a number of records (with what it was and what it is), a decision recorded, changed or removed with `gw client decide` (with its key), or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. If a decision changed, the message also has the command that goes back to Plan: approving again doesn't put the decision in the play. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).

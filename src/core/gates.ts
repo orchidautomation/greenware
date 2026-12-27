@@ -45,8 +45,9 @@ import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
-import { changedDecisions, changedParts, shownAtGate, shownChanged } from "./shown.ts";
-import { decidedChanges, decidedKeys, decidedNow, howToCount } from "./decided.ts";
+import { changedDecisions, changedParts, mostAtGate, numbersAtGate, shownAtGate, shownChanged } from "./shown.ts";
+import { decidedChanges, decidedKeys, decidedNow, decidedSinceLines, decidedSincePlan, goBack, howToCount, notInPlay } from "./decided.ts";
+import { audienceNumbers } from "./plan-audiences.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -185,6 +186,8 @@ export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = 
 const GatePreview = z.object({ hash: z.string(), files: z.record(z.string(), z.string()), at: z.string(), covers: Covered.optional(),
   /** The client's decisions as they were then (decided.ts). None in a preview an earlier gw kept. */
   decided: z.record(z.string(), z.string()).optional(),
+  /** Every number the review gave, as it gave it (shown.ts). */
+  numbers: z.record(z.string(), z.string()).optional(),
   /** The gate hash over those files and the client's settings, when `hash` covers more (Gate B's steps, as Clay shows them). */
   bound: z.string().optional() });
 type GatePreview = z.infer<typeof GatePreview>;
@@ -217,9 +220,28 @@ const coveredLine = ({ hash, at }: CoveredReview): string => `This approval cove
 function keepPreview(f: Factory, ref: PlayRef, gate: "A" | "B", shown: Omit<GatePreview, "at">): void {
   const kept = previews(f, ref, gate);
   // A view reads this again and again: it writes only what is new.
-  if (kept[0]?.hash === shown.hash || !hasFactorySecret(f.root)) return;
+  if ((kept[0]?.hash === shown.hash && canonical(kept[0].numbers ?? null) === canonical(shown.numbers ?? null)) || !hasFactorySecret(f.root)) return;
   writeSignedRecord(f, previewPath(f, ref, gate), "gate-preview.json", { previews: [{ ...shown, at: nowIso() }, ...kept.filter((x) => x.hash !== shown.hash)].slice(0, PREVIEW_KEEP) });
 }
+
+/** The numbers a review gives. Not worth losing the review for. */
+function numbersShown(f: Factory, play: PlayState, gate: "A" | "B"): Record<string, string> | undefined {
+  try {
+    return numbersAtGate(f, play, gate);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The plan's audiences that hold another number than in that review. */
+function movedSince(read: GatePreview | undefined, now: GateReview): string[] {
+  const then = read?.numbers;
+  return then ? Object.keys(now.audiences).filter((k) => then[k] !== now.audiences[k]).map((k) => `${k}: ${then[k] ?? "not listed"} → ${now.audiences[k]}`) : [];
+}
+
+/** The review an approval is about: the one with the hash it names, else the last one shown on this visit to the gate. */
+const reviewRead = (f: Factory, play: PlayState, gate: "A" | "B", expected?: string): GatePreview | undefined =>
+  expected === undefined ? previews(f, play, gate).slice(0, 1).find((x) => x.at >= (play.attempts.at(-1)?.endedAt ?? "")) : previews(f, play, gate).find((x) => x.hash === expected);
 
 /** A gate as it stands: what a surface shows, and the hash that approves exactly that. */
 export interface GateReview {
@@ -230,6 +252,8 @@ export interface GateReview {
   covers: Covered | null;
   /** The client's decisions. The hash holds them. */
   decided: Record<string, string>;
+  /** Gate B: how many records each audience of the plan holds. The hash holds them. */
+  audiences: Record<string, string>;
   /** Gate B: the draft's steps as Clay showed them for this hash, to show with it. */
   steps?: DraftSteps;
 }
@@ -237,6 +261,7 @@ export interface GateReview {
 /**
  * Read the gate once. The files come first, so one that changes while the list is read gives a hash no approval matches.
  * At Gate A the hash holds what a yes covers too: missing test data, a risk, a filter in Clay can change while every file stays the same.
+ * At Gate B it holds the numbers of the plan's audiences, which are counted again on the way there.
  * At both it holds the client's decisions: a yes says nothing about one the person made after the review they read. An
  * approval on record is bound to `gateHash` alone, so a later decision never ends one that was applied.
  */
@@ -245,8 +270,9 @@ function readGate(f: Factory, ref: PlayRef, gate: "A" | "B"): GateReview {
   const list = gate === "A" ? gateAList(f, loadPlay(f, ref)) : null;
   const covers = list && coveredBy(list);
   const decided = decidedNow(f, ref.client);
-  const more = [...(covers && !coversNothing(covers) ? [canonical(covers)] : []), ...(Object.keys(decided).length ? [`client decisions\n${canonical(decided)}`] : [])];
-  return { hash: more.length ? sha256([fp.hash, ...more]) : fp.hash, files: fp.files, list, covers, decided };
+  const audiences = gate === "B" ? audienceNumbers(playDir(f, ref)) : {};
+  const more = [...(covers && !coversNothing(covers) ? [canonical(covers)] : []), ...(Object.keys(decided).length ? [`client decisions\n${canonical(decided)}`] : []), ...(Object.keys(audiences).length ? [`plan audiences\n${canonical(audiences)}`] : [])];
+  return { hash: more.length ? sha256([fp.hash, ...more]) : fp.hash, files: fp.files, list, covers, decided, audiences };
 }
 
 /**
@@ -262,7 +288,7 @@ export function reviewGate(f: Factory, ref: PlayRef, gate: "A" | "B"): GateRevie
   const files = readGate(f, ref, gate);
   const opened = waits ? openSteps(f, play, files.hash) : null;
   const now: GateReview = opened ? { ...files, hash: opened.hash, steps: opened.list } : files;
-  keepPreview(f, ref, gate, { hash: now.hash, files: now.files, decided: now.decided, ...(now.covers ? { covers: now.covers } : {}), ...(opened ? { bound: files.hash } : {}) });
+  keepPreview(f, ref, gate, { hash: now.hash, files: now.files, decided: now.decided, numbers: numbersShown(f, play, gate), ...(now.covers ? { covers: now.covers } : {}), ...(opened ? { bound: files.hash } : {}) });
   return now;
 }
 
@@ -277,16 +303,16 @@ export function gateReview(f: Factory, ref: PlayRef, gate: "A" | "B"): GateRevie
 
 /**
  * What changed since the reviewer saw `expected`: the current hash, the bound files whose digest differs (or that
- * appeared/vanished), the client's decisions then and now, and whether a preview of that hash is on disk. No preview means the files can't be named.
+ * appeared/vanished), the client's decisions then and now, the plan's audiences that hold another number (Gate B), and whether a preview of that hash is on disk. No preview means the files can't be named.
  */
-export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean; covers: boolean; same: boolean; decided: { then?: Record<string, string>; now: Record<string, string> } } {
+export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expected: string): { current: string; files: string[]; previewFound: boolean; covers: boolean; same: boolean; decided: { then?: Record<string, string>; now: Record<string, string> }; moved: string[] } {
   const now = readGate(f, ref, gate);
   const preview = previews(f, ref, gate).find((x) => x.hash === expected);
   const files: string[] = [];
   if (preview) {
     for (const name of new Set([...Object.keys(preview.files), ...Object.keys(now.files)])) if (preview.files[name] !== now.files[name]) files.push(name);
   }
-  return { current: now.hash, files, previewFound: Boolean(preview), covers: Boolean(preview) && canonical(preview!.covers ?? null) !== canonical(now.covers), same: (preview?.bound ?? expected) === now.hash, decided: { then: preview?.decided, now: now.decided } };
+  return { current: now.hash, files, previewFound: Boolean(preview), covers: Boolean(preview) && canonical(preview!.covers ?? null) !== canonical(now.covers), same: (preview?.bound ?? expected) === now.hash, decided: { then: preview?.decided, now: now.decided }, moved: movedSince(preview, now) };
 }
 
 /** The approved meaning of a contract: assertion definitions without verdict fields, and the decisions put to the person. */
@@ -1567,7 +1593,9 @@ function asShown(f: Factory, state: PlayState, gate: "A" | "B", flags: ApprovalF
 /** The approval's flags with a yes to each consent Gate A still needs, and the sentence that says what those are: a refusal names all of it, and its command settles all of it. */
 function withMissingConsents(f: Factory, state: PlayState, gate: "A" | "B", given: ApprovalFlags): { flags: ApprovalFlags; also: string } {
   const { flags, shown } = asShown(f, state, gate, given);
-  const covers = shown.length ? ` A yes here also covers this:\n${shown.join("\n")}\n` : "";
+  // The command holds the hash of a review this refusal may be the first to show, so what a review names is named here.
+  const all = [...(given.expectedArtifactHash ? [] : decidedSinceLines(f, state, gate).map((l) => l.text)), ...shown];
+  const covers = all.length ? ` A yes here also covers this:\n${all.join("\n")}\n` : "";
   const missing = gate === "A" ? missingConsents(consentAsks(f, state), flags) : [];
   if (!missing.length) return { flags, also: covers };
   return {
@@ -1598,6 +1626,7 @@ function notShown(f: Factory, state: PlayState, d: GateDecision, given: Approval
   return new FactoryError(
     [
       n ? `Gate A needs your yes to ${n === 1 ? "one more thing" : `${n} more things`}, so nothing was approved. Approving ${approvingDoes(state, "A")}:` : `Gate A has something to show you before you say yes, so nothing was approved. Approving ${approvingDoes(state, "A")}:`,
+      ...(d.expectedArtifactHash ? [] : decidedSinceLines(f, state, "A").map((l) => l.text)),
       ...named.map((a) => `- ${a.text}`),
       ...shown,
       ...eitherWay(state, n === 1 && !shown.length, approveCommand(state, "A", { ...flags, ...withConsents(named, flags) }, d.comment, d.asIs === true)),
@@ -1613,14 +1642,15 @@ const takesRecommendations = (words: string | undefined): boolean => !words?.tri
  * and at Gate A shows the whole list as it is now with the command that approves that, so the next yes is to what they
  * just read. Nothing they typed about the old list is carried
  * over: a number or a name may mean something else now. How the play goes on after it (`--no-run`) is.
- * Without a hash only the client's decisions are asked about here, against the last review shown on this visit.
+ * Without a hash only the client's decisions, and at Gate B the plan's audiences, are asked about here, against the last review shown on this visit.
  */
 function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
-  const expected = d.expectedArtifactHash ?? previews(f, state, d.gate).slice(0, 1).find((x) => x.decided && x.at >= (state.attempts.at(-1)?.endedAt ?? ""))?.hash;
+  const read = reviewRead(f, state, d.gate, d.expectedArtifactHash);
+  const expected = d.expectedArtifactHash ?? (read?.decided && read.hash);
   if (expected === undefined) return;
-  const { files, previewFound, covers, same, decided } = gateChangesSince(f, state, d.gate, expected);
+  const { files, previewFound, covers, same, decided, moved } = gateChangesSince(f, state, d.gate, expected);
   const keys = decided.then ? decidedKeys(decided.then, decided.now) : [];
-  if (d.expectedArtifactHash === undefined && !keys.length) return;
+  if (d.expectedArtifactHash === undefined && !keys.length && !moved.length) return;
   const steps = listsSteps(f, state, d);
   if (d.gate === "B" && (same || (steps && !previewFound))) return;
   const now = readGate(f, state, d.gate);
@@ -1628,21 +1658,23 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
   if (expected === now.hash && known) return;
   // Shown by a gw that didn't bind the client's decisions to a review yet.
   const unsaid = previewFound && !decided.then && Object.keys(decided.now).length > 0;
+  const uncounted = d.gate === "B" && !!read && !read.numbers && Object.keys(now.audiences).length > 0;
   const count = howToCount(f, state, d.gate, keys, d.vouched?.typed);
   const what = [
+    keys.length ? `The client's decisions changed: ${decidedChanges(decided.then!, decided.now)}.` : unsaid ? "A yes covers the client's decisions too, and the gw that showed you this review didn't say so." : uncounted ? "A yes covers how many records the plan's audiences hold too, and the gw that showed you this review didn't say so." : "",
+    count && `${count}.`,
+    moved.length ? `The plan's audiences hold another number of records: ${moved.join("; ")}.` : "",
     files.length ? `Changed: ${files.join(", ")}.` : "",
     covers ? `What a yes covers changed${files.length ? " too" : ""}.` : "",
-    keys.length ? `The client's decisions changed: ${decidedChanges(decided.then!, decided.now)}.` : unsaid ? "A yes covers the client's decisions too, and the gw that showed you this review didn't say so." : "",
-    count && `${count}.`,
-    files.length || covers || keys.length || unsaid ? "" : previewFound ? "No bound file changed: the client's standards changed." : "No preview of that hash is recorded, so the changed files can't be named.",
+    files.length || covers || keys.length || moved.length || unsaid || uncounted ? "" : previewFound ? "No bound file changed: the client's standards changed." : "No preview of that hash is recorded, so the changed files can't be named.",
   ].filter(Boolean).join(" ");
-  const why = expected === now.hash ? `Gate A has no record of showing you its list with the hash ${expected}, so nobody can say what you read.` : `Gate ${d.gate} changed since you reviewed it${steps ? "" : `: expected ${expected}, now ${now.hash}`}. ${what}`;
-  const again = `Review it again with gw show ${refString(state)}, then approve with the hash it prints.`;
+  const why = expected === now.hash ? `Gate A has no record of showing you its list with the hash ${expected}, so nobody can say what you read.` : `Gate ${d.gate} changed since you reviewed it. ${what}`;
+  const again = `Review it again with gw show ${refString(state)}, then approve with the hash it prints${steps || expected === now.hash ? "" : ` (you gave ${expected}, and it is ${now.hash} now)`}.`;
   // Their files are as they were, so the review and the command that approves it can follow the reason at once.
-  if (d.gate === "B" && keys.length && !files.length && isGateApproved(f, state, "A")) {
+  if (d.gate === "B" && (keys.length || moved.length) && !files.length && isGateApproved(f, state, "A")) {
     const review = reviewGate(f, state, "B");
     const command = approveCommand(state, "B", { ...d, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
-    throw new ListChanged(why, [why, "Nothing was approved. The review now:", ...gateReviewLines(f, state, "B", review).map((l) => l.text), `If you want it live as it is, without that change in it: ${command}`].join("\n"), command);
+    throw new ListChanged(why, [why, "Nothing was approved. The review now:", ...gateReviewLines(f, state, "B", review).map((l) => l.text), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
   }
   if (d.gate === "B" || gateAArtifactProblem(f, state, state)) throw new ListChanged(why, `${why} ${again}`);
   const { hash, list } = reviewGate(f, state, "A");
@@ -1654,10 +1686,11 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
 /** Finishing an approval a kill cut short: the gate must still be, in all it shows, what the approval was given on. */
 function refuseIfNotAsApproved(f: Factory, state: PlayState, a: Approval, now: string): void {
   const shown = shownAtGate(f, state, a.gate);
-  const files = a.shown ? changedParts(a.shown, shown) : [];
+  const most = mostAtGate(f, state);
+  const files = a.shown ? changedParts(a.shown, shown, most) : [];
   const count = howToCount(f, state, a.gate, changedDecisions(files));
-  if (now !== a.artifactHash) throw new FactoryError(`Gate ${a.gate} changed since you reviewed it: expected ${a.artifactHash}, now ${now}. ${files.length ? `Changed: ${files.join(", ")}.` : "The approval doesn't say what it was given on, so what changed can't be named."}${count ? ` ${count}.` : ""} Review it again with gw show ${refString(state)}, then approve with the hash it prints.`);
-  const changed = shownChanged(a.shown, shown);
+  if (now !== a.artifactHash) throw new FactoryError(`Gate ${a.gate} changed since you reviewed it. ${files.length ? `Changed: ${files.join(", ")}.` : "The approval doesn't say what it was given on, so what changed can't be named."}${count ? ` ${count}.` : ""} Review it again with gw show ${refString(state)}, then approve with the hash it prints (the approval was for ${a.artifactHash}, and it is ${now} now).`);
+  const changed = shownChanged(a.shown, shown, most);
   if (changed) throw new FactoryError(`Gate ${a.gate}: ${changed}.${count ? ` ${count}.` : ""}`);
 }
 
@@ -2077,6 +2110,11 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   // Only what they typed now: a reason kept from an earlier approval is on the list, and a command doesn't say it for them.
   const flags: ApprovalFlags = { ...d, waiveGold: d.waiveGold === undefined ? undefined : waiveGold };
+  // The numbers the person read, before anything below counts again: the record says they saw these, and no others.
+  const opened = d.decision === "approved" && !d.recorded ? reviewRead(f, state, d.gate, d.expectedArtifactHash) : undefined;
+  const printed = d.decision === "approved" && !d.recorded ? opened?.numbers ?? numbersShown(f, state, d.gate) : undefined;
+  // Gate A takes a plain yes from somebody who opened no review: a decision made since the plan is then named in the answer.
+  const untold = d.gate === "A" && d.decision === "approved" && !d.byRuling && !d.recorded && !opened && d.expectedArtifactHash === undefined ? decidedSincePlan(f, state, "A").decisions : [];
   // Before their words are read: words about another list mean nothing here.
   if (d.decision === "approved" && !d.byRuling && !d.recorded) refuseIfMoved(f, state, d);
   if (d.decision === "approved" && !d.byRuling) {
@@ -2109,6 +2147,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.decision === "approved" && read && !d.byRuling && unanswered(read.open, read).length) {
     // Counts that only just became empty stay recorded, so the person is shown them; else the play is left as it was.
     if (!live?.justEmptied.length) live?.forget();
+    else reviewGate(f, state, d.gate);
     throw wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags);
   }
   // Who a client's reps are is saved on the client's own private list. From here on the approval says only that the list is used.
@@ -2249,7 +2288,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   /** Taken last, once setup has changed what the gate lists. Not worth refusing an approval for: without it, one cut short is asked again. */
   const shownNow = () => {
     try {
-      return shownAtGate(f, state, d.gate);
+      return shownAtGate(f, state, d.gate, printed);
     } catch {
       return undefined;
     }
@@ -2258,12 +2297,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (coversSteps) {
     // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't
     // shown. Last of all the checks, so a refusal for a missing flag never costs a second look.
-    const compared = comparedSteps(f, state, readGate(f, state, "B").hash, d.expectedArtifactHash);
+    // One a kill cut short was held against all else it showed above, so here only its steps are.
+    const read = d.recorded ? reviewRead(f, state, "B", d.expectedArtifactHash)?.bound : undefined;
+    const compared = comparedSteps(f, state, read ?? readGate(f, state, "B").hash, d.expectedArtifactHash);
     if (compared && "covers" in compared) covers = compared.covers;
     else if (compared) {
       const refused = compared;
       const files = readGate(f, ref, "B");
-      keepPreview(f, ref, "B", { hash: refused.hash, files: files.files, decided: files.decided, bound: files.hash });
+      keepPreview(f, ref, "B", { hash: refused.hash, files: files.files, decided: files.decided, numbers: numbersShown(f, state, "B"), bound: files.hash });
       throw new FactoryError(
         [
           refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
@@ -2444,6 +2485,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       if (said.rulings.length) for (const line of ["Build follows, on each open decision:", ...said.rulings.map((r) => `  ${r.question} → ${r.ruling}`)]) d.report?.(line);
       d.report?.(said.message);
     }
+    if (untold.length) for (const line of [...untold.map(notInPlay), goBack(loadPlay(f, ref), untold.map((x) => x.key))]) d.report?.(line);
     return approval;
   };
   const next = nextStage(gateStage, state.deliverable);
