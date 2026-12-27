@@ -11,7 +11,8 @@ import { advance } from "../src/core/engine.ts";
 import { decideGate, gateReview, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateReviewLines, gateSummary } from "../src/core/review.ts";
+import { marked } from "../src/core/gate-block.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -113,7 +114,7 @@ const read = () => {
 /** Panes nobody opened for a decision: the board, the watch pane, the popup's list of gates. */
 const panes = () => {
   const play = loadPlay(t.f, ref);
-  return [gateSummary(t.f, play, "B"), ...gateReviewLines(t.f, play, "B").map((l) => l.text)].join("\n");
+  return [gateReviewLines(t.f, play, "B").map((l) => l.text)].join("\n");
 };
 const approve = (hash?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, expectedArtifactHash: hash });
 /** The refusal, or "approved". */
@@ -157,7 +158,7 @@ test("nothing changed: an hour of open panes reads nothing from Clay and keeps n
   // Nobody opened a review: refused once, though nothing is news and Clay still shows what the play reached Gate B with.
   const unseen = outcome();
   expect(unseen).toStartWith("Gate B: nothing was approved, because you haven't been shown this review yet.\nThe review now:\n");
-  expect(unseen).toContain("Verification");
+  expect(unseen).toContain("\nVERDICT\n");
   expect(unseen).toMatch(/--expect [0-9a-f]{64}/);
   expect(outcome()).toBe("approved");
 });
@@ -220,7 +221,7 @@ test("a read that fails once is asked again: the review is the same one, and the
 });
 
 test("a listed sender that now sends something else, or somewhere else: refused, and the review says what is different", () => {
-  const step = (text: string, name: string) => text.split("\n").find((l) => l.startsWith(`  "${name}"`))!;
+  const step = (text: string, name: string) => text.split("\n").find((l) => l.replace(/^[ !]*/, "").startsWith(`"${name}"`))!;
   // Another action in the same column.
   column("slack-send-message");
   let was = read();
@@ -320,6 +321,20 @@ test("without a hash and with nobody ever shown a review: refused once, with wha
   expect(first).toStartWith("Gate B: nothing was approved, because you haven't been shown this review yet.\nThe review now:\n");
   expect(first).not.toContain("last shown"); // no review was ever shown, so none can differ
   expect(outcome()).toBe("approved");
+});
+
+test("a review printed in a refusal counts as shown, so its lines carry the marks every screen gives them", () => {
+  const marks = (refusal: string) => refusal.slice(refusal.indexOf("The review now:")).split("\n").filter((l) => /^ *! /.test(l));
+  const screen = () => gateReviewLines(t.f, loadPlay(t.f, ref), "B", reviewGate(t.f, ref, "B")).filter((l) => l.tone === "warn" || l.tone === "bad").map((l) => marked(l).text).filter((l) => /^ *! /.test(l));
+  // Nobody was shown one yet: the whole review.
+  const unseen = marks(outcome());
+  expect(unseen.length).toBeGreaterThan(2);
+  expect(unseen).toEqual(screen());
+  // Clay shows other steps than the one they read: those steps, and what is wrong with each.
+  const { hash } = read();
+  column("slack-send-message");
+  const news = marks(outcome(hash));
+  expect(news.some((l) => l.includes(POST))).toBe(true);
 });
 
 test("what is kept of the reviews is signed: a hand-edited one counts for nothing", () => {
@@ -422,12 +437,14 @@ test("an approval without a hash says which review it covered and when that was 
 });
 
 test("every approve command gw show prints at Gate B names the review it printed", () => {
-  const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/gates"], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, ".state"), NO_COLOR: "1", COLUMNS: "400" } });
-  const out = r.stdout.toString();
-  const hash = /gate B hash ([0-9a-f]{64})/.exec(out)![1]!;
-  const commands = out.split("\n").filter((l) => /gw approve acme\/gates/.test(l));
-  expect(commands.length).toBeGreaterThan(1);
-  for (const l of commands) expect(l).toContain(`--expect ${hash}`);
+  for (const more of [[], ["--details"]]) {
+    const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/gates", ...more], { cwd: t.f.root, env: { ...process.env, GREENWARE_STATE_DIR: join(t.f.root, ".state"), NO_COLOR: "1", COLUMNS: "400" } });
+    const out = r.stdout.toString();
+    const hash = /gate B hash ([0-9a-f]{64})/.exec(out)![1]!;
+    const commands = out.split("\n").filter((l) => /gw approve acme\/gates/.test(l));
+    expect(commands.length).toBeGreaterThan(0);
+    for (const l of commands) expect(l).toContain(`--expect ${hash}`);
+  }
 });
 
 test("a stage never opens a review: what it reads is no person's look", () => {

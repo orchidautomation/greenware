@@ -20,6 +20,18 @@ const planText = (f: Factory, ref: PlayRef): string => {
   return existsSync(path) ? readFileSync(path, "utf8") : "";
 };
 
+/** A price in credits, or a figure for a run or a month, in a plan's words. */
+const PRICED = /\d\s*k?\s*(?:data |action )?credits?\b|\d\s*k?\s*\/\s*(?:run|month|record)\b|\d\s*k? (?:a|per) month\b/i;
+
+/**
+ * What the plan says drives the cost, in its own words. Once a run was measured the lines that name a price are left out:
+ * they were a guess, and beside the measured cost they would be a second figure for the same thing.
+ */
+export function costDrivers(plan: string, measured: boolean): string {
+  const said = (costSection(plan) ?? "").trim();
+  return measured ? said.split("\n").filter((l) => !PRICED.test(l)).join("\n").trim() : said;
+}
+
 /** The body of plan.md's `## Cost estimate` section, or undefined when it has none. */
 const costSection = (plan: string): string | undefined => plan.split(/^## Cost estimate[ \t]*\r?$/m)[1]?.split(/^## /m)[0];
 
@@ -65,9 +77,9 @@ export function planVolume(f: Factory, ref: PlayRef): number | null {
   return plan && plan.perRun > 0 ? plan.perMonth / plan.perRun : null;
 }
 
+/** What the tests of the draft cost. What it costs once live is reckoned in one place, `liveCostsOf` in gate-block.ts. */
 export interface Measured extends MeasuredCredits {
-  /** The mean run times the plan's volume; null when the plan gives no volume. */
-  perMonth: number | null;
+  /** The plan's runs a month; null when it gives none. */
   volume: number | null;
 }
 
@@ -76,7 +88,7 @@ export function measuredCredits(f: Factory, ref: PlayRef): Measured | null {
   const m = measuredRuns(readMeter(f, ref, f.config.clay));
   if (!m) return null;
   const volume = planVolume(f, ref);
-  return { ...m, volume: volume === null ? null : Math.round(volume), perMonth: volume === null ? null : Math.round(m.total * volume) };
+  return { ...m, volume: volume === null ? null : Math.round(volume) };
 }
 
 export interface CreditEstimate {
@@ -88,7 +100,6 @@ export interface CreditEstimate {
   total: number | null;
   /** Clay's estimate of a fan-out graph is a per-item floor, not what a run costs. Never set on a measured figure. */
   atLeast: boolean;
-  perMonth: number | null;
   /** How many completed runs a measured figure is the mean of. */
   runs?: number;
   /** The draft's snapshot.json can't be used, so nothing here is known. */
@@ -101,20 +112,20 @@ const round = (n: number) => Math.round(n * 10) / 10;
 export function draftEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
   const own = readSnapshot(f, ref);
   // Said as unknown, never swapped for the plan's figure: gw show and gw next say what is wrong with the file.
-  if (own.problem) return { source: "draft", data: null, action: null, total: null, atLeast: false, perMonth: null, problem: own.problem };
+  if (own.problem) return { source: "draft", data: null, action: null, total: null, atLeast: false, problem: own.problem };
   const snap = own.snap?.estimatedCredits;
   if (!snap) return null;
-  return { source: "draft", data: snap.data, action: snap.action, total: snap.data !== null ? round(snap.data + (snap.action ?? 0)) : null, atLeast: snap.hasFanOut, perMonth: planEstimate(f, ref)?.perMonth ?? null };
+  return { source: "draft", data: snap.data, action: snap.action, total: snap.data !== null ? round(snap.data + (snap.action ?? 0)) : null, atLeast: snap.hasFanOut };
 }
 
 /** The best figure there is for a run: measured, else Clay's estimate of the draft, else the planner's. */
 export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
   const m = measuredCredits(f, ref);
-  if (m) return { source: "measured", data: m.data, action: m.action, total: m.total, atLeast: false, perMonth: m.perMonth, runs: m.runs };
+  if (m) return { source: "measured", data: m.data, action: m.action, total: m.total, atLeast: false, runs: m.runs };
   const draft = draftEstimate(f, ref);
   if (draft) return draft;
   const plan = planEstimate(f, ref);
-  return plan && { source: "plan", data: null, action: null, total: plan.perRun, atLeast: false, perMonth: plan.perMonth };
+  return plan && { source: "plan", data: null, action: null, total: plan.perRun, atLeast: false };
 }
 
 const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -164,12 +175,11 @@ export function othersLine(f: Factory, ref: PlayRef): string | null {
   return runs ? `${credits} credits in ${plural(runs, "other run")} of this workflow that no test call of the play started` : null;
 }
 
-/** What Gate B and ops.md say a run costs. */
+/** What the tests measured of a run, and nothing of what it costs once live. */
 export function measuredLine(f: Factory, ref: PlayRef): string {
   const m = measuredCredits(f, ref);
   if (!m) return "not measured (no whole test run of this draft has completed)";
-  const month = m.perMonth === null ? "no monthly figure, because the plan gives no volume" : `about ${m.perMonth} credits a month at the plan's ${plural(m.volume!, "run")} a month`;
-  return `${m.total} credits (${m.data} data + ${m.action ?? "no"} action), the mean of ${plural(m.runs, "completed test run")}${m.highest > m.total ? `, the costliest ${m.highest}` : ""}; ${month}`;
+  return `${m.total} credits (${m.data} data + ${m.action ?? "no"} action), the mean of ${plural(m.runs, "completed test run")}${m.highest > m.total ? `, the costliest ${m.highest}` : ""}`;
 }
 
 /** The full cost block for a gate: what is known about a run's cost, and, for a deliverable that Verify tests, the one limit on what tests may spend. */
@@ -209,19 +219,6 @@ export function costCaps(f: Factory, ref: PlayRef): { id: string; credits: numbe
 export function withoutCostCaps<T extends { id: string }>(f: Factory, ref: PlayRef, verdicts: readonly T[]): T[] {
   const caps = new Set(costCaps(f, ref).map((c) => c.id));
   return verdicts.filter((v) => !caps.has(v.id));
-}
-
-/** What the measured cost says about each cap a person set, for Gate B: one line per cap it is above. */
-export function costCapWarnings(f: Factory, ref: PlayRef): string[] {
-  const caps = costCaps(f, ref);
-  const m = caps.length ? measuredCredits(f, ref) : null;
-  if (!m) return [];
-  return caps.flatMap((c) => {
-    const measured = c.per === "run" ? m.total : m.perMonth;
-    return measured !== null && measured > c.credits
-      ? [`${c.id}: measured ${c.per === "run" ? "" : "about "}${measured} credits a ${c.per} (from ${plural(m.runs, "run")}), above the ${c.credits} a person set`]
-      : [];
-  });
 }
 
 /**
