@@ -489,16 +489,17 @@ test("an audience that a create of this play isn't known to have made is named a
   };
   claimLeft();
   madeAt(490);
-  refused(/\(audseg_lost\) already exists, and gw has no record that this play made it/);
+  refused(/\(audseg_lost\) already exists, and gw doesn't take it for what this play's save made: gw has no record that this play made it\./);
   createCutShort(500, -320, { play: "acme/other" });
   refused(/gw has no record that this play made it/);
+  // Two minutes either way are left for the clocks (made-by.ts).
   createCutShort(500, -320);
   madeAt(900);
-  refused(/it was made at 20.*not while this play was saving/);
-  madeAt(200);
-  refused(/it was made at 20.*not while this play was saving/);
+  refused(/it was there before this call/);
+  madeAt(100);
+  refused(/it was created after this call had ended/);
   writeFileSync(join(t.f.root, "made"), "");
-  refused(/Clay doesn't say when it was made/);
+  refused(/Clay doesn't say when it was created/);
   // A person recorded that the create didn't happen, so what is there is somebody else's.
   madeAt(490);
   appendFileSync(join(clientDir(t.f, ref.client), "ledger.jsonl"), `${JSON.stringify({ phase: "resolved", callId: "call-500--320", ts: new Date().toISOString(), outcome: "did-not-happen", by: "ana" })}\n`);

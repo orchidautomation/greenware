@@ -3207,7 +3207,7 @@ gw: Segment creation failed (exit 81): … Clay shows no audience named "[GREENW
 
 Run the approve command `gw show` prints again. This is also the whole fix when `gw approve` was stopped or the computer restarted in the middle of a save. Greenware keeps on record that it asked Clay for the segment, and when, so the next approval first looks the name up, with free reads:
 
-- **Clay has the audience this play made:** it is used, and no other is created. `gw` says so: `Clay already has "[GREENWARE] Closed-won Q4" (audseg_…) exactly as approved, from an earlier save of this play`. It counts as this play's only if Clay confirmed its id to `gw`, or if it is exactly as approved and was made while this play's own request could have been running.
+- **Clay has the audience this play made:** it is used, and no other is created. `gw` says so: `Clay already has "[GREENWARE] Closed-won Q4" (audseg_…) exactly as approved, from an earlier save of this play`. It counts as this play's only if Clay confirmed its id to `gw`, or if it is exactly as approved and was made while this play's own request could have been running, give or take 2 minutes.
 - **Clay has none:** one is created, but not while the earlier request may still be on its way. A request can run for 3 minutes, also after `gw` was stopped, and what it made can take 30 seconds more to show:
 
   ```txt
@@ -3219,7 +3219,7 @@ Otherwise nothing is created or changed, and the message says what to do:
 | Message | What to do |
 |---|---|
 | `Clay holds 2 audiences named "…"` | `gw` can't tell which one is this play's. Remove the extras in Clay, then approve again. |
-| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: `gw` has no record of making it, it was made at another time, or Clay doesn't say when. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
+| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: `gw` has no record of making it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
 | `The audience this play saved (…) is no longer in Clay, and another one named "…" already exists` | Somebody deleted this play's audience, and the other one is theirs. Reject Gate A with a new segment name. |
 | `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
 | `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |
