@@ -450,6 +450,17 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
   return { does: plainLine([...does, ...where].join(" · ")), warnings: warnings.map(plainLine) };
 }
 
+/** What a yes at Gate A covers with no question about it. The list shows it under its own headings, not as warnings. */
+function unasked(f: Factory, play: PlayState, opened?: GateAList | null): string[] {
+  let list: GateAList;
+  try {
+    list = opened ?? gateAList(f, play);
+  } catch {
+    return []; // the review says why the list can't be read
+  }
+  return [...list.accepts.map((x) => `Approving also accepts: ${x.what}`), ...(list.settled?.lines ?? []).map((x) => `Not asked, because the plan keeps the answer from Clarify: ${x}`), ...list.kept.map((x) => `Kept from an earlier approval: ${x.text}`)];
+}
+
 /**
  * Every line of the gate's review that warns, whole and all of them: what `gw show` marks and shortens, for whoever
  * explains the gate from `--json`. One that hangs under a plain line ("no assertion tests it") carries that line first.
@@ -459,11 +470,12 @@ export function gateWarnings(f: Factory, play: PlayState, gate: "A" | "B", opene
   try {
     const lines = gateReviewLines(f, play, gate, opened);
     const indent = (l: ReviewLine) => l.text.length - l.text.trimStart().length;
-    return lines.flatMap((l, i) => {
+    const warned = lines.flatMap((l, i) => {
       if (l.tone !== "warn" && l.tone !== "bad") return [];
       const over = lines.slice(0, i).reverse().find((x) => indent(x) < indent(l));
       return [`${over && !over.tone ? `${over.text.trim()} · ` : ""}${l.text.trim()}`];
     });
+    return gate === "A" ? [...warned, ...unasked(f, play, opened?.list)] : warned;
   } finally {
     shorten = true;
   }

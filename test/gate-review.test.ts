@@ -267,9 +267,10 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   const long = `${"many reasons ".repeat(20)}and the last word`;
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: long }));
   expect(missingWarnings(ref, "A")).toEqual([]);
-  const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
-  // A yes accepts the plan's own reason by itself, so it is on the gate's list instead of among the warnings, whole too.
   t.f.config.maxNewFieldsPerPlay = 0;
+  const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  // What a yes accepts without a question is no warning on the list, so it is named here, whole as on the gate's list.
+  expect(warnings.find((w) => w.startsWith("Approving also accepts: "))).toMatch(/over this factory's limit of 0: .*and the last word$/);
   expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain(long);
   const mine = warnings.filter((w) => w.startsWith("Q1 you: Only Canada"));
   expect(mine.length).toBeGreaterThan(0);
