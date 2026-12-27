@@ -1771,6 +1771,18 @@ The process that ran the stage died more than a day ago. The open board and `gw 
 
 Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then `gw retry <client>/<play>`: Greenware reads the workflow first, and doesn't publish it again when it's live.
 
+### "Greenware was cut off while it asked Clay to publish"
+
+```txt
+Publish: Greenware was cut off while it asked Clay to publish wf_123. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a "<happened or did-not-happen>"), then gw retry acme/lookalikes-01
+```
+
+`gw` was killed before Clay's answer to the publish was on record. Greenware read the workflow and it isn't live, but no Clay command lists the requests that wait for approval, so only you can see whether there is one. Do the three steps in the message. `gw retry` reads the workflow first: it records the publish when it's live, and publishes when it isn't.
+
+### "Greenware can't tell which Clay calls it made"
+
+Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. Look in Clay for drafts, nodes or runs the stage left there, then `gw retry <client>/<play>`.
+
 ### "may or may not have reached Clay"
 
 A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`.

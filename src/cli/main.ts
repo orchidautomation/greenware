@@ -1166,6 +1166,13 @@ async function main(argv: string[], io: Io): Promise<number> {
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
+      const failed = (x: PlayRef, e: unknown) => {
+        const c = classify(e);
+        console.error(`gw: ${refString(x)}: ${c.message}`);
+        if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
+        results.push({ command: "run", ref: refString(x), ok: false, error: { code: c.code, message: c.message, ...c.details } });
+        code = worse(code, c.exit);
+      };
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
@@ -1180,17 +1187,17 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           // Another process took it up first: nothing is wrong.
           if (e instanceof PlayBusyError && unasked) continue;
-          const c = classify(e);
-          console.error(`gw: ${refString(x)}: ${c.message}`);
-          if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
-          results.push({ command: "run", ref: refString(x), ok: false, error: { code: c.code, message: c.message, ...c.details } });
-          code = worse(code, c.exit);
+          failed(x, e);
         }
       }
       for (const x of listPlays(f).filter(sound)) {
-        leaveWaiting(f, x);
-        const run = inspectRun(f, x);
-        if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
+        try {
+          leaveWaiting(f, x);
+          const run = inspectRun(f, x);
+          if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
+        } catch (e) {
+          failed(x, e); // the other plays still get their process
+        }
       }
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
