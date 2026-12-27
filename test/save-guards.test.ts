@@ -279,6 +279,18 @@ test("a file changed, deleted or added on GitHub is left as it is there, and the
   expect(saveNow(f, ref).left).toBeUndefined();
 });
 
+test("once a play is merged, saving it again opens no pull request about nothing", async () => {
+  const f = await onGitHub(t.f);
+  approveA(f);
+  await sent(f, ref);
+  hub.merge(BRANCH);
+  hub.git(["branch", "-D", BRANCH], hub.bare); // as GitHub does, when it is set to
+  for (let i = 0; i < 2; i++) expect(saveLine(saveNow(f, ref))).toBe("Saved: pull request https://github.com/acme-gtm/factory/pull/1, merged");
+  expect(hub.state.pulls).toHaveLength(1);
+  put("plays/acme/p-01/note.md", "new\n");
+  expect(saveNow(f, ref).pullRequest).toMatchObject({ number: 2, state: "open" });
+});
+
 test("a play someone removed from GitHub isn't put back until the person asks", async () => {
   const f = await onGitHub(t.f);
   put("plays/acme/p-01/note.md", "new\n");

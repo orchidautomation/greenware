@@ -15,13 +15,21 @@ Choose once where plays are saved. `gw start` asks, and `gw save` shows the choi
 ```text
 $ gw save --to github --repo acme-gtm/factory
 ✓ Made the factory folder a git repository
-✓ Committed the factory as it is now, on main
-✓ Pushed it to github.com/acme-gtm/factory
+Goes to:      github.com/acme-gtm/factory, private
+Can read it:  sam, riley
+Sent now:     25 files: the factory's settings, 1 client (acme) and 1 play
+From then on: every play, when its idea is accepted, at both gates and when it is published
+All clients share this one repository: whoever can read it reads every client's plays.
+Only files Greenware writes are sent. Your other files in this folder stay here.
+Send it? [y/N] y
+✓ Sent 25 files to github.com/acme-gtm/factory
 ✓ Plays are saved to acme-gtm/factory from now on
 ✓ Each has its own branch, and a draft pull request from Gate A on. You merge it
 ```
 
-If the repository isn't there yet, add `--create` and `gw` makes it, private. If your factory folder has commits of its own and the repository is empty, `gw` prints the one `git push` for you to run first: it doesn't send history it never checked. Plays already there when you choose are saved at their next milestone, or all at once with `gw save --all`.
+Nothing is sent, and nothing is chosen, until you say yes. Without a terminal (an agent running it for you, say), `gw` prints the same lines and stops; the same command with `--confirm` is the yes. If the repository isn't there yet, add `--create` and `gw` makes it, private. Plays already there when you choose are saved at their next milestone, or all at once with `gw save --all`.
+
+**What goes to GitHub is only what `gw` puts there:** the files Greenware writes (`factory.yaml`, `.gitignore`, the guide for agents, your blueprints, each client's context, standards, decisions and answers, and the plays), in commits `gw` makes for GitHub. Other files in the folder stay on this computer. So does the folder's own git history, because an old commit can hold a file you have since deleted.
 
 ### What happens at each milestone
 
@@ -37,10 +45,12 @@ If the repository isn't there yet, add `--create` and `gw` makes it, private. If
 ```text
 $ gw approve acme/lookalikes-01 --gate A --no-run
 ✓ Approved Gate A for acme/lookalikes-01
-Saved: pull request https://github.com/acme-gtm/factory/pull/1
+Saved on this computer, and on its way to GitHub: github.com/acme-gtm/factory, branch greenware/acme/lookalikes-01
 acme/lookalikes-01 is ready to run Build: Gate A approved
 next: ready to run; stages take minutes, so detach and wait → gw run acme/lookalikes-01 --detach
 ```
+
+An approval never waits on GitHub: the play is saved on this computer, and sent in the background. `gw save` shows its pull request a few seconds later. If it didn't go out, the next `gw` command says so once, and the inbox keeps it.
 
 The pull request is written from the play's own files: what it does, who it is for, what it costs, who approved what, what was tested and what wasn't, and what was learned. You can change its title; `gw` rewrites its text. GitHub has no draft pull requests in a free account's private repositories, so there it is a normal one whose title starts with `Draft:`.
 
@@ -48,16 +58,18 @@ The pull request is written from the play's own files: what it does, who it is f
 
 ### After you merge one
 
-`gw` never merges. Merge a play's pull request when it is published, so `main` shows what is approved and live. Then:
+`gw` never merges. Merge a play's pull request when it is published, so `main` on GitHub shows what is approved and live. There is nothing to run afterwards: `gw` works from the files in your folder, and builds the next save on what GitHub has then. Two open plays of one client can both add to that client's answers and audiences, so GitHub may show a conflict on the second after you merge the first. `gw save <client>/<play>` for the second clears it.
+
+### A change made on GitHub stays
+
+If someone changed or deleted a file on GitHub since `gw` last saved it, `gw` leaves that file as it is there, saves the rest, and names it:
 
 ```text
-$ gw save --pull
-✓ main is up to date: every file was here already
-✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/1, merged
-✓ acme/lookalikes-02  Saved: pull request https://github.com/acme-gtm/factory/pull/2
+$ gw save acme/lookalikes-01
+✓ acme/lookalikes-01  Saved: pull request https://github.com/acme-gtm/factory/pull/2. But someone changed plays/acme/lookalikes-01/spec.md on GitHub, so gw left that file as it is there
 ```
 
-Use it instead of `git pull`, which stops because a merged play's files are already in your folder. It also brings the pull requests still open up to date. Two open plays of one client can both add to that client's answers and audiences, so GitHub may show a conflict on the second after you merge the first: this clears it.
+Your copy here doesn't change either. Compare the two: once both hold the same text, `gw` saves that file again. A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
 
 A client's own files (`CLAUDE.md`, standards, decisions), `factory.yaml` and blueprints are yours to change, so no milestone sends them. `gw save --files` puts them in one pull request of their own. Drafts you haven't taken yet (`*.proposed.*`, `blueprint.draft.md`, `scrub-report.md`) are left out.
 
@@ -74,7 +86,7 @@ Before you approve Gate B, `gw show` lists what this play leaves for the client'
   and shown again at the gate (2026-12-25) [lessons/lookalikes-01.md]
 ```
 
-Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one file per play. Every later play for the client reads them, and says which it used: Gate A prints `Builds on lesson lookalikes-01#2: …`, and its pull request names it too. Delete a line that no longer holds. This works whether or not plays are saved to git.
+Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one file per play. Every later play for the client reads them, and says which it used: Gate A prints `Builds on lesson lookalikes-01#2: …`, and its pull request names it too. Only lines you accepted at Gate B count: one that something else wrote into the file is not a lesson. Delete a line that no longer holds and it stays deleted, even when you approve Gate B again. This works whether or not plays are saved to git.
 
 ### The map for other agents
 
@@ -93,11 +105,12 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 
 ### What it refuses
 
-- **Private data.** Every file is checked before each commit for logins, keys, contact lists and the signing secret, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it.
+- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. If git has an older version of that file from an earlier save, `gw` says so.
+- **Files it can't read.** A PDF, a picture or a document can hold a contact list nobody can check, so one in a play's folder stops the save too. Move it out, or add it to `.gitignore`.
 - **A repository that isn't private.** `gw` asks GitHub before every push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
 - **A repository you didn't choose on this computer.** `factory.yaml` holds the choice, but a factory copied from someone else can't send your plays anywhere until you run `gw save --to github` yourself.
-- **Anything planted in the folder's git settings.** Hooks, filters, credential helpers and remotes in the factory's own `.git` are not used for these saves.
-- **Replacing work.** `gw` never force-pushes. Commits a colleague adds to a play's branch are kept, and if they changed the play's files, `gw` stops and names the file.
+- **Anything planted in the folder's git settings.** For these saves `gw` runs git in a private folder of its own, which never reads the factory's `.git/config`: no hook, filter, credential helper, include or remote in it can run or redirect anything.
+- **Replacing work.** `gw` never force-pushes, and never undoes [a change made on GitHub](#a-change-made-on-github-stays). Commits a colleague adds to a play's branch are kept.
 
 A save that fails never stops the play. `gw inbox` lists it as `unsaved` with the reason, and `gw` tries again at the next milestone, or when you run `gw save <client>/<play>`. [Every reason and its fix](/reference/troubleshooting#not-saved-yet-a-play-isnt-in-git-or-on-github).
 

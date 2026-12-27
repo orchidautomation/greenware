@@ -225,6 +225,13 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel): Del
   }
 
   const changes = [...put].filter(([path, x]) => (from.get(path) ?? null) !== x);
+  // The play's index page links its pull request, so it differs after every merge. Alone it isn't worth another one.
+  if (start === base && changes.length === 1 && changes[0]![0].startsWith("index/") && from.has(changes[0]![0])) {
+    const [[page]] = changes as [[string, string | null]];
+    if (p.wrote[page] === undefined) delete wrote[page];
+    else wrote[page] = p.wrote[page];
+    changes.length = 0;
+  }
   const done = { left: left.sort(), wrote };
   if (!changes.length && (start === base || start === tip)) {
     // The main branch has all of it, or the play's branch does: there is nothing to commit.
