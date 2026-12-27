@@ -2749,7 +2749,9 @@ gw: Gate A: nothing was approved, because acme/news-lookalikes-01 is damaged (pl
 
 The file was damaged after it was written (a disk error, a bad merge, a hand edit). At Gate A the same stop and the same steps hold for a file that is valid JSON but not what `gw` signed (`{}`, `null`, a hand edit): the message then says `setup.json failed signature verification (edited by hand?)` or `isn't a setup record (edited by hand?)`. It is the only place that says which signals you made yourself and which to-dos you recorded with `gw todo done`, so the play stops, at either gate and before any stage. Gate A isn't opened over it, because approving could make a second signal beside yours. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`, or approve if the play waits at a gate.
 
-`gw show <client>/<play>` still shows the play: its stage, idea and files, and which file is damaged.
+`setup.json isn't a setup record this version of gw reads (external.0.value: Invalid input: expected string, received number)` means that `gw` signed the file, but something in it has a type this version doesn't take. The brackets name the entry. If a teammate or another computer runs a newer `gw` on this factory, run `gw update` here first. Otherwise the steps are the same.
+
+`gw status`, `gw inbox`, `gw recheck` and the board show your other plays as usual and list this one as damaged, with its file. `gw show <client>/<play>` still shows the play: its stage, idea and files, and which file is damaged.
 
 Without a copy, have the file written again. First know what is lost with it:
 

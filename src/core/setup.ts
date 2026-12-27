@@ -10,7 +10,7 @@ import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readFile, readJson, sha256 } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256, zodIssues } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
@@ -25,6 +25,7 @@ import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverS
 import type { GateDecision } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
+import { printable } from "./printable.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
@@ -282,7 +283,10 @@ export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const text = readFile(p);
   if (!isJson(text)) throw new FactoryError(unsettledSetup(p, ref, NOT_JSON));
   const raw = JSON.parse(text) as Record<string, unknown>;
-  return raw && verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
+  if (!raw || !verifyRecord(f.root, raw)) return null;
+  const r = SetupRecord.safeParse(raw);
+  if (!r.success) throw new FactoryError(unsettledSetup(p, ref, unreadSetup(r.error)));
+  return r.data;
 }
 
 const unsettledSetup = (path: string, ref: PlayRef, problem: string) =>
@@ -324,6 +328,10 @@ const NO_JSON = "isn't valid JSON (cut short, or edited by hand?)";
 /** What every message about a setup.json that isn't JSON says; next.ts names the way on. */
 export const NOT_JSON = `setup.json ${NO_JSON}`;
 
+/** Signed, with something in it of a type this gw doesn't take, as when a newer gw wrote it: `NOT_READ`, and what it is. */
+export const NOT_READ = "setup.json isn't a setup record this version of gw reads";
+const unreadSetup = (e: z.ZodError) => `${NOT_READ} (${printable(zodIssues(e))})`;
+
 /** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
 function setupTextProblem(f: Factory, text: string): string | null {
   let raw: unknown;
@@ -334,7 +342,8 @@ function setupTextProblem(f: Factory, text: string): string | null {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
   if (!verifyRecord(f.root, raw as Record<string, unknown>)) return unverifiedRecordProblem(f.root, "setup.json");
-  return SetupRecord.safeParse(raw).success ? null : `setup.json is signed but isn't a setup record this version of gw reads`;
+  const r = SetupRecord.safeParse(raw);
+  return r.success ? null : unreadSetup(r.error);
 }
 
 /** The longest value `gw todo done --value` takes: an id or a short name, never a document. */
@@ -431,7 +440,7 @@ export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay 
 
 /** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said. */
 export const SETUP_REPAIR = (where: string, problem: string) =>
-  problem.startsWith(NOT_JSON)
+  problem.startsWith(NOT_JSON) || problem.startsWith(NOT_READ)
     ? `Restore it from git, then gw retry ${where}. ${SETUP_WITHOUT_COPY}`
     : `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
 

@@ -7,6 +7,7 @@ import * as fs from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadApproval } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { damagedPlays, listInbox } from "../src/core/inbox.ts";
 import type { Machine } from "../src/core/notice-channels.ts";
 import { notifyWaiting } from "../src/core/notices.ts";
@@ -167,6 +168,45 @@ describe("the way out: what gw doctor says to do about the ledger works, and the
       expect(loadApproval(t.f, P, "A")).toMatchObject({ decision: "approved" });
       expect(fs.readFileSync(ledger(), "utf8")).toStartWith(SPENT);
     });
+  }
+});
+
+test("a setup.json that is cut short, or holds a to-do of the wrong type: every list shows the other plays and names this play and file (ORCHID-787)", async () => {
+  t = await factoryAtGateA();
+  decideGate(t.f, P, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  // Waiting for a person, so that the inbox lists it.
+  savePlay(t.f, { ...createPlay(t.f, "acme", "the healthy play", { id: "fine" }), status: "blocked", statusMessage: "stopped" });
+  const file = join(playDir(t.f, P), "setup.json");
+  const whole = fs.readFileSync(file, "utf8");
+  const { mac: _, ...record } = JSON.parse(whole);
+  const external = [{ key: "signal.x", what: "a signal", neededBy: "launch", status: "done", value: 7 }];
+  const damages = [
+    { text: whole.slice(0, 200), says: "setup.json isn't valid JSON" },
+    { text: JSON.stringify(signRecord(t.f.root, { ...record, external })), says: "setup.json isn't a setup record this version of gw reads (external.0.value: " },
+  ];
+  const flat = (s: string) => s.replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ");
+  for (const { text, says } of damages) {
+    fs.writeFileSync(file, text);
+    // Still in flight, then retired: `gw show` reads the file of a play no list calls damaged any more.
+    savePlay(t.f, { ...loadPlay(t.f, P), stage: "build", status: "blocked", statusMessage: "stopped" });
+    for (const command of ["status", "inbox", "recheck"]) {
+      const { all } = gw(command);
+      expect({ command, all: flat(all) }).toEqual({ command, all: expect.stringContaining(`plays/acme/p-01/${says.slice(0, 30)}`) });
+      expect(all).not.toMatch(/internal error|"code":|invalid external/);
+      if (command !== "recheck") expect(all).toContain("acme/fine");
+    }
+    expect(damagedPlays(t.f)).toMatchObject([{ client: "acme", id: "p-01", file: "plays/acme/p-01/setup.json" }]);
+    const status = JSON.parse(gw("status", "--json").out);
+    expect(JSON.stringify(status)).toContain("fine");
+    const board = JSON.stringify(loadBoard(t.f));
+    expect(board).toContain("fine");
+    expect(board).toContain("plays/acme/p-01/setup.json");
+    for (const status of ["blocked", "retired"] as const) {
+      savePlay(t.f, { ...loadPlay(t.f, P), status });
+      const show = gw("show", "acme/p-01");
+      expect({ status, code: show.code, out: flat(show.out) }).toEqual({ status, code: 0, out: expect.stringContaining(`plays/acme/p-01/${says}`) });
+      expect(show.out).toContain("next: gw doctor");
+    }
   }
 });
 
