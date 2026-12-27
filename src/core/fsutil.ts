@@ -105,6 +105,9 @@ export function writeAtomic(path: string, content: string, mode?: number): void 
   renameSync(tmp, path);
 }
 
+/** Whether `name` is the temp file a killed `writeAtomic` left while writing the file `of` in the same folder. */
+export const isTempOf = (name: string, of: string): boolean => name.startsWith(`${of}.`) && /^\d+\.\d{13}\.tmp$/.test(name.slice(of.length + 1));
+
 export function writeJson(path: string, value: unknown): void {
   writeAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }

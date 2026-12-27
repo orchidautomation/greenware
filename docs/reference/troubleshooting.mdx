@@ -2854,9 +2854,26 @@ gw reopen acme/function-01 --gate B --comment 'Checked Clay: the group is still 
 
 A refusal that clearly changed nothing (a rate limit, a validation or auth error, a clayx denial) releases the journal at once, so `gw retry` is the whole fix: wait out the rate limit, then retry. If a search already paged records and then failed, it is never repeated: read the partial records in `deliverables/results.json`, or start a new play.
 
-### Gate A says a segment name is "reserved" or its create is "unconfirmed"
+### Saving a segment at Gate A was cut short, or Clay's answer never came
 
-A failed save claims the name before it calls Clay. When Clay refuses the create outright the claim is released; after an unknown outcome the next approval lists audiences by that exact name, adopts the one that matches the counted filter, and releases the claim when none exists. It stays only when Clay can't settle it: several audiences carry the name, or the list itself fails. Remove the extras in Clay and approve again.
+```txt
+gw: Segment creation failed (exit 81): … Clay shows no audience named "[GREENWARE] Closed-won Q4" yet, and nothing was approved. Approve again: gw looks for it first and creates it only if it still isn't there.
+```
+
+Run the approve command `gw show` prints again. This is also the whole fix when `gw approve` was stopped or the computer restarted in the middle of a save. Greenware keeps on record that it asked Clay for the segment, so the next approval first looks the name up, with free reads:
+
+- **Clay has it, exactly as approved:** it is used, and no other is created. `gw` says so: `Clay already has "[GREENWARE] Closed-won Q4" (audseg_…) exactly as approved, from an earlier save of this play`.
+- **Clay has none:** one is created. If the earlier save was seconds ago it may still be on its way, so `gw` first looks for it for up to 30 seconds.
+
+Otherwise nothing is created or changed, and the message says what to do:
+
+| Message | What to do |
+|---|---|
+| `Clay holds 2 audiences named "…"` | Remove the extras in Clay, then approve again. |
+| `An audience named "…" already exists` | It isn't this play's. Reject Gate A with a new segment name; the command is in the message. |
+| `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
+| `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |
+| `Another approval is saving a segment for …` | Wait for it to finish, then approve again. |
 
 ### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
 
