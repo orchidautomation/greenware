@@ -3,22 +3,23 @@
  * something this script made, by its exact id (clay.ts refuses anything else), and is written down before it is sent.
  */
 import { randomBytes } from "node:crypto";
-import { TEST_RUN_ACTIONS } from "../../src/clay/clayx.ts";
-import { type Answer, type Clay, data, heldId, list, type MadeThing, need, type Obj, obj, said, within } from "./clay.ts";
+import { definitelyNotAccepted, TEST_RUN_ACTIONS } from "../../src/clay/clayx.ts";
+import { type Answer, type Clay, data, gave, heldId, list, type MadeThing, need, next, type Obj, obj, said, within } from "./clay.ts";
+import type { Credits, Run } from "./credits.ts";
 import { leaf } from "./part-b.ts";
 import { type Check, NotRun, type Outcome, type Ran, type Recorder, StopPart, yes } from "./record.ts";
 
-/** The most Part C may cost, whatever Clay's prices turn out to be: a run that could take it past this isn't started. */
+/** No run is started that could take Part C past this by Clay's own prices. What Clay charges beyond its price shows only afterwards. */
 export const MOST_CREDITS = 6;
 /** Runs Part C may start: a row test, a step test, four posts to the webhook, and one row through a Repeat. */
 export const MOST_RUNS = 7;
-/** What one run of the main workflow may cost by Clay's own estimate. Its steps are code, which should cost nothing. */
+/** What one run of the main workflow may cost by Clay's own estimate, and what any run counts at until its charge is final. */
 export const MOST_PER_RUN = 1;
 
 export const CHECKS_C = {
   held: {
-    id: "C1", title: "What Clay shows of a held test", settles: "#340: a held test names its workflow and its rows, and who asked; #347: approving it answers with the run's id",
-    otherwise: "If the action or workflow isn't shown, gw refuses its own tests: fix resolveApproval in src/clay/clayx.ts first. If the run id is missing, gw must look the run up.",
+    id: "C1", title: "What Clay shows of a held test", settles: "#340: a held test names its workflow and its rows; #347: approving it answers with the run's id",
+    otherwise: "If the action, workflow or rows aren't shown, gw refuses its own tests or can't count what they start: fix resolveApproval in src/clay/clayx.ts first. If the run id is missing, gw must look the run up.",
   },
   source: {
     id: "C2", title: "Whether sourceRunId is ever null", settles: "#340, #343, #368 and #369: gw knows every key of a held step test, and takes a null source run for none",
@@ -74,35 +75,50 @@ export interface Waits {
   appear: number;
   absent: number;
   every: number;
+  /** How long after a run's end Clay may still change what it charged. */
+  settle: number;
 }
 
-/** Sends a made-up row to a webhook of the throwaway workflow. The address is a secret: it is never shown or kept. */
+/** Sends a made-up row to a webhook of the throwaway workflow; the HTTP status, or 0 without an answer. The address is a secret: it is never shown or kept. */
 async function post(url: string, row: string): Promise<number> {
-  const u = new URL(url);
-  if (u.protocol !== "https:" && u.hostname !== "127.0.0.1") throw new Error("Clay gave a webhook address that isn't https; nothing was sent");
-  const r = await fetch(u, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ check: row }), redirect: "manual", signal: AbortSignal.timeout(20_000) });
-  await r.body?.cancel();
-  return r.status;
+  try {
+    const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ check: row }), redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    await r.body?.cancel();
+    return r.status;
+  } catch {
+    return 0;
+  }
+}
+const http = (status: number): string => (status ? `HTTP ${status}` : "no answer");
+const took = (status: number): boolean => status >= 200 && status < 300;
+/** Clay's own no to a post. A limit, a login wall, a redirect, an outage or silence may never have reached the webhook. */
+const turnedAway = (status: number): boolean => [400, 404, 409, 410, 422, 423].includes(status);
+const LOST_POST = "so it may never have reached the webhook. Run this part again.";
+
+/** What a held request shows of the call it holds. */
+export function readRequest(request: Obj, workflow: string, row?: string): { action: string; ours: boolean; rows: boolean; input: Obj; source: "null" | "an id" | "not there" } {
+  const input = obj(obj(request.input).input);
+  const rows = [input.rowIds, input.rows, input.recordIds].flatMap((v) => (Array.isArray(v) ? v : typeof v === "string" ? v.split(",").map((x) => x.trim()) : []));
+  const source = input.sourceRunId;
+  return { action: text(request.action), ours: obj(request.input).workflowId === workflow, rows: row !== undefined && rows.length === 1 && rows[0] === row, input, source: source === null ? "null" : source === undefined ? "not there" : "an id" };
 }
 
-/** What a held request shows. `row` and `workflow` are the ids the call was made with. */
-export function readRequest(request: Obj, workflow: string, row?: string): { action: string; ours: boolean; rows: boolean; caller: string[]; source: "null" | "an id" | "not there" } {
-  const input = obj(request.input);
-  const inner = obj(input.input);
-  const all = JSON.stringify(request);
-  const caller = new Set<string>();
-  for (const o of within(request)) for (const [k, v] of Object.entries(o)) if (/user|actor|caller|requested_?by|created_?by|scopeType/i.test(k) && v !== null) caller.add(k);
-  const source = "sourceRunId" in inner ? inner.sourceRunId : "sourceRunId" in input ? input.sourceRunId : undefined;
-  return { action: text(request.action), ours: input.workflowId === workflow, rows: row !== undefined && all.includes(row), caller: [...caller], source: source === null ? "null" : source === undefined ? "not there" : "an id" };
-}
+/** The two forms of a held one-step test that Build may approve, as resolveApproval in src/clay/clayx.ts has them: the key that names the step, and every key it knows. */
+const STEP_TESTS: Record<string, [string, readonly string[]]> = {
+  "workflows.run": ["startingNodeId", ["inputs", "startingNodeId", "preserveSuppliedInputs", "sourceRunId", "seedSourceContext"]],
+  "workflows.nodes.test": ["nodeId", ["nodeId", "inputs", "sourceRunId"]],
+};
 
-/** The reason in an approval that Clay took and then refused to carry out (#354 reads the same place). */
-export function refusedAfterApproval(request: Obj): string | null {
+/** What Clay answered to an approval it took and then didn't carry out (#354 reads the same place). */
+export function refusedAfterApproval(request: Obj): { status: number; code: string; message: boolean; said: string } | null {
   const result = obj(request.result);
   if (typeof result.status !== "number" || result.status < 400) return null;
   const error = obj(obj(result.body).error);
-  return `status ${result.status}, ${text(error.code) || "no code"}, ${text(error.message) ? "with a message" : "without a message"}`;
+  const code = /^[\w.-]{1,60}$/.test(text(error.code)) ? text(error.code) : "no code";
+  return { status: result.status, code, message: !!text(error.message), said: `status ${result.status}, ${code}` };
 }
+/** Clay's codes for a request whose draft is no longer the one it was made for. */
+const DRAFT_CHANGED = new Set(["approval_request_changed", "conflict"]);
 
 const runId = (v: unknown): string | undefined => {
   for (const o of within(v)) {
@@ -151,56 +167,144 @@ export function whereIs(step: unknown, mark: string, at = ""): string | null {
 /** The main workflow's one step. It fails only when it is asked to, so one run can show a failure and the others work. */
 const MARK = "made to fail by the release checks";
 const STEP_CODE = `def handler(context):\n    if context.get_input("check") == "fail":\n        raise ValueError("${MARK}")\n    return {"answer": "one"}\n`;
-const ENDED = new Set(["completed", "failed", "cancelled", "paused"]);
+const ENDED = new Set(["completed", "failed", "cancelled"]);
 
 export class PartC {
   private readonly token = randomBytes(3).toString("hex");
   private started = 0;
-  /** What the runs started so far may have cost, at the price each was expected to have. */
-  private reserved = 0;
   /** What one run of a throwaway workflow may cost, by Clay's own estimate, once it is known to be small enough. */
   private readonly price = new Map<string, number>();
-  /** Runs this part started and knows by id: one Clay lists late is never taken for a run something else started. */
-  private readonly known = new Set<string>();
-  /** The step test that is made to fail: its run, or the request Clay holds it for. */
-  private failing?: { run?: string; held?: string };
+  /** The step test that is made to fail: its run, once Clay has started it, and the request Clay holds it for. */
+  private failing?: { run: Run; held?: string };
+  /** The post to the webhook that isn't published yet. C6 has to measure a real run before it says anything. */
+  private draftPost?: { run: Run; status: number };
+  /** Seconds a live post took to show its run. */
+  private shows?: number;
   private main?: { wf: string; trigger: string; step: string; url: string };
   private other?: string;
   private budget: string[] = [];
+  /** Runs Clay no longer shows, as after their workflow is gone: waiting for their charge is no use. */
+  private readonly hidden = new Set<string>();
+  /** What is left was already said. */
+  private told = false;
 
-  constructor(private readonly rec: Recorder, private readonly clay: Clay, private readonly wait: Waits) {}
+  constructor(private readonly rec: Recorder, private readonly clay: Clay, private readonly credits: Credits, private readonly wait: Waits) {}
 
   private name(what: string): string {
     return `[GREENWARE CHECK] ${what} ${this.token} (safe to delete)`;
   }
 
-  /** Makes one thing: its name is written down first, so a lost answer can still be cleaned up by finding that name. */
-  private make(ran: Ran[], kind: MadeThing["kind"], name: string, args: string[], idOf: (j: Obj) => unknown): string {
+  /**
+   * Makes one thing. Its name is written down first, and it leaves the list only when Clay certainly didn't make it: an
+   * error, a lost answer or a cut-off call can all hide one that is there.
+   */
+  private async make(ran: Ran[], kind: "workflow" | "audience", name: string, args: string[]): Promise<string> {
     const thing = this.clay.made.add({ kind, id: null, name, workspace: this.clay.workspace });
     const a = this.clay.run(ran, args);
-    const id = text(idOf(obj(a.json)));
+    const id = text(obj(a.json).id);
     if (a.exitCode === 0 && id) {
       thing.id = id;
       this.clay.made.save();
       return id;
     }
-    // Clay said no: there is nothing to look for. Without an answer (timeout, network) there may be.
-    if (![0, 5, 81].includes(a.exitCode)) thing.gone = true;
-    this.clay.made.save();
-    throw new NotRun(`The throwaway ${kind} couldn't be made (${said(a)}).`);
+    if (this.request(a, `making ${name}`) || definitelyNotAccepted({ exitCode: a.exitCode })) {
+      thing.gone = true;
+      this.clay.made.save();
+      throw new NotRun(`The throwaway ${kind} couldn't be made: ${gave(a)}`);
+    }
+    this.clay.io.say(`  Clay's answer doesn't say whether the ${kind} was made. Looking for its name …`);
+    const there = await findByName(this.clay, thing, this.wait);
+    throw new NotRun(`Clay's answer to making the throwaway ${kind} was lost (${said(a)}). ${there === "there" ? "It was made, and the clean-up removes it." : "It isn't listed yet, so it stays on the list and the clean-up looks again."} Then run Part C again.`);
   }
 
-  /** Counts a run before it can start, at its estimate or at what Clay charged for one before, whichever is more. */
-  private spend(wf: string): void {
+  /**
+   * Makes room for one run, and writes it down before it can start: at Clay's price for it, at the most one run was
+   * charged before, or at 1, whichever is most. The first run is waited for until its charge is final.
+   */
+  private async spend(wf: string, what: string, posted?: string): Promise<Run> {
     const estimate = this.price.get(wf);
     if (estimate === undefined) throw new NotRun("Not run: Clay didn't confirm that one run of this throwaway workflow costs next to nothing.");
     if (this.started >= MOST_RUNS) throw new NotRun(`Not run: ${MOST_RUNS} runs were started already.`);
-    const charged = this.spent();
-    if (charged === null) throw new NotRun("Not run: Clay didn't say what the runs so far cost.");
-    const each = Math.max(estimate, charged.most);
-    if (Math.max(this.reserved, charged.sum) + each > MOST_CREDITS) throw new NotRun(`Not run: by Clay's prices it could take Part C past ${MOST_CREDITS} credits.`);
-    this.reserved += each;
+    const most = () => Math.max(estimate, this.credits.dearest, MOST_PER_RUN);
+    await this.room(most);
     this.started++;
+    return this.credits.reserve({ what, workflow: wf, most: most(), ...(posted ? { posted } : {}) });
+  }
+  /** Whether a run Clay still shows may yet change what it costs. */
+  private waiting(): boolean {
+    return this.credits.open.some((r) => r.id && !this.hidden.has(r.id));
+  }
+  /** Waits for charges to become final, until what `more` asks fits. */
+  private async room(more: () => number): Promise<void> {
+    let told = false;
+    for (const until = Date.now() + this.wait.settle + this.wait.appear; ; await pause(this.wait.every)) {
+      this.charges();
+      const going = this.waiting();
+      const known = this.credits.runs.some((r) => r.id && r.settled);
+      const fits = this.credits.counted + more() <= MOST_CREDITS;
+      if (fits && (known || !going)) return;
+      if (!going) throw new NotRun(`Not run: by Clay's prices it could take Part C past ${MOST_CREDITS} credits (${this.credits.counted} counted so far).`);
+      if (Date.now() >= until) throw new NotRun("Not run: Clay hasn't said for good what the runs so far cost.");
+      if (!told) this.clay.io.say(`  Waiting until Clay's charge for the last run is final (about ${Math.ceil(this.wait.settle / 1000)} seconds) …`);
+      told = true;
+    }
+  }
+  /** What Clay's answer to starting a run says about it. */
+  private began(run: Run, a: Answer): string | undefined {
+    run.id = runId(a.json);
+    run.held = this.request(a, run.what);
+    if (definitelyNotAccepted({ exitCode: a.exitCode })) this.credits.close(run);
+    this.credits.save();
+    return run.held;
+  }
+
+  /**
+   * Finds the runs of a workflow whose id isn't known, by the value they were posted with. `strange`: runs that are
+   * listed, but can't be told apart yet. A run beyond what was started here is written down too: it may cost something.
+   */
+  private find(wf: string): { strange: number; lost?: Answer } {
+    const listed = this.clay.run([], ["workflows", "runs", "list", wf, "--limit", "50"], { quiet: true });
+    if (listed.exitCode !== 0) return { strange: 0, lost: listed };
+    let strange = 0;
+    for (const id of data(listed).map((r) => text(r.runId))) {
+      const of = this.credits.runs.filter((r) => r.workflow === wf);
+      if (of.some((r) => r.id === id)) continue;
+      const steps = JSON.stringify(data(this.clay.run([], ["workflows", "runs", "steps", wf, id], { quiet: true })));
+      const holds = (r: Run) => !!r.posted && steps.includes(JSON.stringify(r.posted));
+      const mine = of.find((r) => !r.id && holds(r)) ?? (of.some(holds) ? undefined : of.find((r) => !r.id && !r.posted && !r.held));
+      if (mine) {
+        mine.id = id;
+        delete mine.settled;
+      } else if (of.some(holds) || !of.some((r) => !r.id)) this.credits.reserve({ what: "a run beyond those asked for", workflow: wf, most: Math.max(MOST_PER_RUN, this.credits.dearest), id });
+      else strange++;
+    }
+    this.credits.save();
+    return { strange };
+  }
+  /** Reads what every run was charged, also one whose charge counted as final: whenever Clay charges it, it has to show. */
+  private charges(): void {
+    for (const wf of new Set(this.credits.runs.filter((r) => !r.settled || !r.id).map((r) => r.workflow))) if (this.clay.made.owns("workflow", wf, this.clay.workspace)) this.find(wf);
+    for (const r of this.credits.runs.filter((x) => x.id && !this.hidden.has(x.id))) {
+      const got = this.clay.run([], ["workflows", "runs", "get", r.id!], { quiet: true });
+      if (got.exitCode === 6) this.hidden.add(r.id!);
+      const a = obj(got.json);
+      if (typeof a.dataCreditsUsed !== "number") continue;
+      r.charged = Math.max(r.charged ?? 0, a.dataCreditsUsed + (typeof a.actionCreditsUsed === "number" ? a.actionCreditsUsed : 0));
+      if (r.settled || !ENDED.has(text(a.status))) continue;
+      r.ended ??= new Date().toISOString();
+      if (Date.now() - Date.parse(r.ended) >= this.wait.settle) r.settled = true;
+    }
+    this.credits.save();
+  }
+  /** Waits for the run of one post; its seconds, or null when none came. Unless the runs can be read, nothing was seen. */
+  private async came(run: Run, limit: number): Promise<{ after: number | null; strange: number }> {
+    for (const began = Date.now(); ; await pause(this.wait.every)) {
+      const { strange, lost } = this.find(run.workflow);
+      if (run.id) return { after: (Date.now() - began) / 1000, strange };
+      if (Date.now() - began < limit) continue;
+      if (lost) throw new NotRun(`Clay didn't list the runs: ${gave(lost)}`);
+      return { after: null, strange };
+    }
   }
 
   private request(a: Answer, name: string): string | undefined {
@@ -224,6 +328,9 @@ export class PartC {
   }
   private async approve(ran: Ran[], id: string, note: string): Promise<Obj> {
     await this.clay.agree([["approvals", "approve", id], ["approvals", "get", id]], note);
+    // From here on it may run, whatever Clay answers.
+    for (const r of this.credits.runs) if (r.held === id) delete r.held;
+    this.credits.save();
     const a = this.clay.run(ran, ["approvals", "approve", id]);
     const read = obj(this.clay.run(ran, ["approvals", "get", id]).json);
     if (a.exitCode === 0 || read.decision) this.decided(id);
@@ -239,21 +346,9 @@ export class PartC {
     const args = ["workflows", "runs", "get", run, "--nodes"];
     for (const began = Date.now(); ; await pause(this.wait.every)) {
       const a = this.clay.run([], args, { quiet: true });
-      if (a.exitCode === 0 && ENDED.has(text(obj(a.json).status))) return obj(this.clay.run(ran, args).json);
+      if (a.exitCode === 0 && [...ENDED, "paused"].includes(text(obj(a.json).status))) return obj(this.clay.run(ran, args).json);
       if (Date.now() - began >= this.wait.appear) return null;
     }
-  }
-  /** Waits for a run that wasn't there before; its seconds, or null when none came. */
-  private async newRun(before: ReadonlySet<string>, limit: number): Promise<number | null> {
-    const began = Date.now();
-    for (;;) {
-      if (this.runs().some((r) => !before.has(text(r.runId)))) return (Date.now() - began) / 1000;
-      if (Date.now() - began >= limit) return null;
-      await pause(this.wait.every);
-    }
-  }
-  private have(): Set<string> {
-    return new Set([...this.known, ...this.runs().map((r) => text(r.runId))]);
   }
   private status(): string {
     const all = data(need(this.clay.run([], ["workflows", "triggers", "list", "--workflow-id", this.main!.wf], { quiet: true }), "list the triggers"));
@@ -262,8 +357,7 @@ export class PartC {
 
   /** Makes both workflows. Nothing runs, nothing is published and nothing costs anything yet. */
   private async setUp(ran: Ran[]): Promise<void> {
-    const budgets = this.clay.run(ran, ["budgets", "list"], { rows: true });
-    const all = budgets.exitCode === 0 ? data(budgets) : [];
+    const all = data(need(this.clay.run(ran, ["budgets", "list"], { rows: true }), "list the budgets, so which one would pay is unknown"));
     if (all.length === 1) this.budget = ["--budget-id", text(all[0]!.id)];
     else if (all.length > 1) {
       all.forEach((b, i) => this.clay.io.say(`  ${i + 1}. ${text(b.name)}`));
@@ -271,11 +365,11 @@ export class PartC {
       if (!all[n - 1]) throw new NotRun("Not run: no budget was chosen.");
       this.budget = ["--budget-id", text(all[n - 1]!.id)];
     }
-    const workflow = (what: string) => this.make(ran, "workflow", this.name(what), ["workflows", "create", "--name", this.name(what), ...this.budget], (j) => j.id);
-    this.other = workflow("refused");
+    const workflow = (what: string) => this.make(ran, "workflow", this.name(what), ["workflows", "create", "--name", this.name(what), ...this.budget]);
+    this.other = await workflow("refused");
     need(this.clay.run(ran, ["workflows", "nodes", "create", this.other, "--input", JSON.stringify({ nodeType: "code", name: "Nothing starts this", outputSchema: { answer: "string" }, code: 'def handler(context):\n    return {"answer": "none"}\n' })]), "add a step");
 
-    const wf = workflow("main");
+    const wf = await workflow("main");
     const { trigger, node: triggerNode, url } = this.webhook(ran, wf, { check: { type: "string" } });
     const step = text(obj(need(this.clay.run(ran, ["workflows", "nodes", "create", wf, "--input", JSON.stringify({
       nodeType: "code", name: "Answer", inputSchema: { type: "object", properties: { check: { type: "string", sourceNodeId: triggerNode, sourcePath: "$.check" } } },
@@ -285,7 +379,7 @@ export class PartC {
 
     const cost = this.estimate(ran, wf);
     if (cost !== null && cost <= MOST_PER_RUN) this.price.set(wf, cost);
-    this.clay.io.say(this.price.has(wf) ? `  Clay's estimate for one run: ${cost} credits. At most ${MOST_RUNS} runs follow, and none that could take this past ${MOST_CREDITS} credits.` : "  Clay didn't price a run at 1 credit or less, so this workflow won't be run.");
+    this.clay.io.say(this.price.has(wf) ? `  Clay's estimate for one run: ${cost} credits. At most ${MOST_RUNS} runs follow.` : "  Clay didn't price a run at 1 credit or less, so this workflow won't be run.");
   }
 
   /** A webhook trigger on a throwaway workflow: its id, its step on the canvas, and its address. */
@@ -295,7 +389,8 @@ export class PartC {
     const trigger = text(t.resourceId);
     this.clay.made.add({ kind: "trigger", id: trigger, name: "webhook", workspace: this.clay.workspace });
     const read = obj(need(this.clay.run(ran, ["workflows", "triggers", "get", trigger]), "show the webhook").json);
-    return { trigger, node: text(t.workflowNodeId) || text(read.workflowNodeId), url: text(read.webhookUrl) };
+    const url = text(read.webhookUrl);
+    return { trigger, node: text(t.workflowNodeId) || text(read.workflowNodeId), url: /^(https:\/\/|http:\/\/127\.0\.0\.1[:/])/.test(url) ? url : "" };
   }
 
   /** Data and action credits of one run, or of one step of it. Null when Clay can't price it. */
@@ -307,7 +402,7 @@ export class PartC {
   /** Adds one made-up row to a webhook's test data; its id. */
   private async addRow(ran: Ran[], wf: string, trigger: string, rows: string): Promise<string> {
     const add = await this.change(ran, ["workflows", "test-data", "add", wf, "--trigger", trigger, "--rows", rows], "adding the row");
-    if (!add.done) throw new NotRun(`The row couldn't be added (${said(add.first)}).`);
+    if (!add.done) throw new NotRun(`The row couldn't be added: ${gave(add.first)}`);
     const row = text(data(need(this.clay.run(ran, ["workflows", "test-data", "list", wf, "--trigger", trigger]), "list the rows"))[0]?.id);
     if (!row) throw new NotRun("Clay took the row, but doesn't list it.");
     return row;
@@ -318,44 +413,93 @@ export class PartC {
     return this.main;
   }
 
+  /**
+   * Before anything is made: the role that may delete it again, what an earlier run spent and left, and whether this
+   * workspace is anybody's real one.
+   */
+  async start(role: string): Promise<void> {
+    const { clay, credits } = this;
+    if (role !== "workspace-admin" && !clay.simulated) throw new StopPart(`Your role in this workspace is "${role}", and only a workspace admin can delete a workflow. Nothing was written. Use a workspace where you are an admin.`);
+    if (credits.open.length) await this.closeBooks();
+    const left = clay.made.left(clay.workspace);
+    if (left.length) {
+      clay.io.say(`\nAn earlier run left ${left.length} things here. They go first.`);
+      const { verdict } = await this.rec.run(CHECKS_C.cleanup, (ran) => removeMade(clay, ran, this.wait));
+      // Simulated Clay can't delete a workflow, and nothing is left behind there.
+      if (verdict === "fail" && !clay.simulated) {
+        this.told = true;
+        throw new StopPart("The clean-up didn't finish, so nothing new was made. Do what C9 says, then run Part C again.");
+      }
+      this.neverRan();
+    }
+    const elsewhere = new Set(clay.made.things.filter((t) => !t.gone && t.workspace !== clay.workspace).map((t) => t.workspace));
+    if (elsewhere.size) clay.io.say(`An earlier run also left things in another workspace (${[...elsewhere].join(", ")}). Run Part C with that client to remove them.`);
+    let others = 0;
+    let cursor = "";
+    do {
+      const args = ["workflows", "list", "--limit", "200", ...(cursor ? ["--cursor", cursor] : [])];
+      const a = clay.run([], args, { quiet: true });
+      if (a.exitCode !== 0) throw new StopPart(`Clay didn't list this workspace's workflows, so whether it is a test workspace is unknown: ${gave(a)} Nothing was written.`);
+      others += data(a).filter((w) => !clay.made.owns("workflow", text(w.id), clay.workspace)).length;
+      const after = text(obj(a.json).cursor);
+      cursor = after === cursor ? "" : after;
+    } while (cursor);
+    if (others) {
+      clay.io.say(`\nThis workspace holds ${others} workflow${others === 1 ? "" : "s"} this script didn't make. Part C is meant for a test workspace.`);
+      if (!(await yes(clay.io, "Write to it anyway, next to those?"))) throw new StopPart("Stopped: this workspace holds other workflows, and you didn't agree to write next to them. Nothing was written.");
+    }
+    const used = credits.counted;
+    if (used > 0) {
+      clay.io.say(`\nSince ${credits.since.slice(0, 10)} Part C used or reserved ${used} credits here, so ${Math.max(0, MOST_CREDITS - used)} of ${MOST_CREDITS} are left.`);
+      // A run that was cut off goes on with what is left. Only a finished one can be followed by a new one.
+      if (credits.finished && (await yes(clay.io, `Allow ${MOST_CREDITS} new credits for this run?`))) credits.startOver();
+    } else if (credits.finished || !credits.runs.length) credits.startOver();
+    credits.finished = false;
+  }
+
   async all(): Promise<void> {
     const setup: Ran[] = [];
     const began = Date.now();
+    const C = CHECKS_C;
     try {
       await this.clay.agree([
-        `clay workflows create --name '${this.name("refused")}'`, `clay workflows create --name '${this.name("main")}'`,
+        ["budgets", "list"], `clay workflows create --name '${this.name("refused")}'`, `clay workflows create --name '${this.name("main")}'`,
         "clay workflows triggers create, nodes create and estimate-credits on those two",
       ], "First, two throwaway workflows. Making them costs nothing, and nothing runs yet.");
       await this.setUp(setup);
     } catch (e) {
-      if (!(e instanceof NotRun)) {
-        await this.cleanUp();
-        throw e;
-      }
+      if (!(e instanceof NotRun)) throw e;
       this.clay.io.say(`  ${e.message}`);
-      for (const c of [CHECKS_C.held, CHECKS_C.source, CHECKS_C.failing, CHECKS_C.refused, CHECKS_C.unpublished, CHECKS_C.late, CHECKS_C.pause, CHECKS_C.snapshot, CHECKS_C.schedule, CHECKS_C.milliseconds, CHECKS_C.repeat]) {
+      for (const c of Object.values(C).filter((x) => x !== C.cleanup)) {
         this.rec.keep(c, { verdict: "couldn't tell", why: `The throwaway workflows weren't made. ${e.message}`, ran: setup, seconds: Math.round((Date.now() - began) / 1000) });
       }
-      await this.cleanUp();
-      return;
+      return this.cleanUp();
     }
-    try {
-      const C = CHECKS_C;
-      await this.rec.run(C.held, (ran) => this.held(ran));
-      await this.rec.run(C.source, (ran) => this.source(ran));
-      await this.rec.run(C.failing, (ran) => this.failed(ran));
-      await this.rec.run(C.refused, (ran) => this.refused(ran));
-      await this.rec.run(C.unpublished, (ran) => this.unpublished(ran));
-      await this.rec.run(C.late, (ran) => this.late(ran));
-      await this.rec.run(C.pause, (ran) => this.pausing(ran));
-      await this.rec.run(C.snapshot, (ran) => this.snapshot(ran));
-      await this.rec.run(C.schedule, (ran) => this.schedule(ran));
-      await this.rec.run(C.milliseconds, (ran) => this.milliseconds(ran));
-      // Last, because it is the one whose price depends most on how Clay counts steps.
-      await this.rec.run(C.repeat, (ran) => this.repeated(ran));
-    } finally {
-      await this.cleanUp();
-    }
+    await this.rec.run(C.held, (ran) => this.held(ran));
+    await this.rec.run(C.source, (ran) => this.source(ran));
+    await this.rec.run(C.failing, (ran) => this.failed(ran));
+    await this.rec.run(C.refused, (ran) => this.refused(ran));
+    // A post to the unpublished webhook now, while it is unpublished. Whether it ran is read after C6.
+    this.clay.io.say(`\n── ${C.unpublished.id}  first half: the post. Its answer comes after ${C.pause.id}`);
+    const posting: Ran[] = [];
+    const no = await this.postToDraft(posting).then(() => "", (e: unknown) => {
+      if (e instanceof NotRun) return e.message;
+      throw e;
+    });
+    if (no) this.clay.io.say(`  ${no}`);
+    await this.rec.run(C.late, (ran) => this.late(ran));
+    await this.rec.run(C.pause, (ran) => this.pausing(ran));
+    await this.rec.run(C.unpublished, (ran) => {
+      ran.push(...posting);
+      if (no) throw new NotRun(no);
+      return this.unpublished();
+    });
+    await this.rec.run(C.snapshot, (ran) => this.snapshot(ran));
+    await this.rec.run(C.schedule, (ran) => this.schedule(ran));
+    await this.rec.run(C.milliseconds, (ran) => this.milliseconds(ran));
+    // Last, because it is the one whose price depends most on how Clay counts steps.
+    await this.rec.run(C.repeat, (ran) => this.repeated(ran));
+    await this.cleanUp();
   }
 
   private async held(ran: Ran[]): Promise<Outcome> {
@@ -365,57 +509,67 @@ export class PartC {
       `clay workflows test-data run ${m.wf} --trigger ${m.trigger} --rows <the row just added>`,
     ], "One made-up row, and one test run of it. Clay should hold the run and ask.");
     const row = await this.addRow(ran, m.wf, m.trigger, '[{"inputs":{"check":"row one"},"label":"check"}]');
-    this.spend(m.wf);
-    const run = this.clay.run(ran, ["workflows", "test-data", "run", m.wf, "--trigger", m.trigger, "--rows", row]);
-    const id = this.request(run, "the test run");
-    const at = runId(run.json);
-    if (at) this.known.add(at);
-    if (!id) return { verdict: "couldn't tell", why: run.exitCode === 0 ? "Clay ran the test without asking, so there was no request to read. Your approval tier allows it; tier_2 asks." : `Clay didn't take the test (${said(run)}).` };
+    const run = await this.spend(m.wf, "the test run");
+    const a = this.clay.run(ran, ["workflows", "test-data", "run", m.wf, "--trigger", m.trigger, "--rows", row]);
+    const id = this.began(run, a);
+    if (!id) return { verdict: "couldn't tell", why: a.exitCode === 0 ? "Clay ran the test without asking you first, so there was no request to read." : `Clay neither ran nor held the test: ${gave(a)}` };
     const seen = readRequest(obj(need(this.clay.run(ran, ["approvals", "get", id]), "show the request").json), m.wf, row);
-    const shows = `The request is ${seen.action || "without an action"}; it shows ${seen.ours ? "the workflow" : "NOT the workflow"}, ${seen.rows ? "its rows" : "NOT its rows"}, ${seen.caller.length ? `the caller (${seen.caller.join(", ")})` : "no caller"}, and sourceRunId is ${seen.source}`;
+    const missing = [!TEST_RUN_ACTIONS.has(seen.action) && `a test action gw knows (it says ${seen.action || "none"})`, !seen.ours && "its workflow", !seen.rows && "its row"].filter(Boolean);
+    const shows = missing.length ? `The held test does NOT show ${missing.join(", ")}` : `The held test is ${seen.action} and names its workflow and its row; sourceRunId is ${seen.source}`;
     const approved = await this.approve(ran, id, "Approving starts this one run:");
-    const back = runId(approved.result);
-    if (back) this.known.add(back);
-    const good = TEST_RUN_ACTIONS.has(seen.action) && seen.ours && !!back;
-    return { verdict: good ? "pass" : "fail", why: `${shows}. Approving it ${back ? "answered with the run's id" : "did NOT answer with a run's id"}.` };
+    run.id ??= runId(approved.result);
+    this.credits.save();
+    const refused = refusedAfterApproval(approved);
+    if (missing.length) return { verdict: "fail", why: `${shows}.` };
+    if (approved.decision !== "approved" || refused) return { verdict: "couldn't tell", why: `${shows}. The approval ${refused ? `wasn't carried out (${refused.said})` : "gave no clear answer"}, so its run id is unknown. Run this part again.` };
+    return { verdict: run.id ? "pass" : "fail", why: `${shows}. Approving it ${run.id ? "answered with the run's id" : "did NOT answer with a run's id"}.` };
   }
 
   private async source(ran: Ran[]): Promise<Outcome> {
     const m = this.ready();
     const args = ["workflows", "nodes", "test", m.wf, m.step, "--inputs", '{"check":"fail"}'];
     await this.clay.agree([args], "A test of one step, with an input its code fails on. When Clay holds it, only the request is read here; C11 asks before it runs.");
-    this.spend(m.wf);
+    const run = await this.spend(m.wf, "the step test");
     const a = this.clay.run(ran, args);
-    const id = this.request(a, "the step test");
-    this.failing = { run: runId(a.json), held: id };
-    if (!id) return { verdict: "couldn't tell", why: `Clay didn't hold the step test (${said(a)}), so there was no request to read.` };
-    const request = obj(need(this.clay.run(ran, ["approvals", "get", id]), "show the request").json);
-    const seen = readRequest(request, m.wf);
-    const keys = Object.keys(obj(obj(request.input).input));
-    const known = new Set(["nodeId", "inputs", "sourceRunId", "startingNodeId", "preserveSuppliedInputs", "seedSourceContext"]);
-    const strange = keys.filter((k) => !known.has(k));
-    if (strange.length || !seen.ours) return { verdict: "fail", why: `The request ${strange.length ? `holds keys gw doesn't know (${strange.join(", ")}), so gw refuses it` : "doesn't name its workflow"}.` };
+    const id = this.began(run, a);
+    this.failing = { run, held: id };
+    if (!id) return { verdict: "couldn't tell", why: a.exitCode === 0 ? "Clay ran the step test without asking you first, so there was no request to read." : `Clay neither ran nor held the step test: ${gave(a)}` };
+    const seen = readRequest(obj(need(this.clay.run(ran, ["approvals", "get", id]), "show the request").json), m.wf);
+    const keys = Object.keys(seen.input);
+    if (!seen.action || !keys.length) return { verdict: "couldn't tell", why: `The request shows no ${seen.action ? "input" : "action"}, so what it holds is unknown. Hand the result file to an agent.` };
+    const rule = STEP_TESTS[seen.action];
+    if (!rule) return { verdict: "fail", why: `Clay calls a held step test ${seen.action}, which gw doesn't take for one.` };
+    const strange = keys.filter((k) => !rule[1].includes(k)).map((k) => (/^\w{1,40}$/.test(k) ? k : "an odd key"));
+    const wrong = [
+      strange.length && `holds keys gw doesn't know (${strange.join(", ")})`, !seen.ours && "doesn't name its workflow", seen.input[rule[0]] !== m.step && `doesn't name its step in ${rule[0]}`,
+      seen.source === "an id" && "names a source run, though none was given",
+    ].filter(Boolean);
+    if (wrong.length) return { verdict: "fail", why: `The request ${wrong.join(", and ")}, so gw refuses it.` };
     return { verdict: "pass", why: `sourceRunId is ${seen.source === "null" ? "there and null" : seen.source} for a test without a source run, and gw knows every key of the request.` };
   }
 
   private async failed(ran: Ran[]): Promise<Outcome> {
     const m = this.ready();
     if (!this.failing) throw new NotRun("Not run: the step test of C2 wasn't started.");
-    let run = this.failing.run;
-    if (this.failing.held) {
-      const approved = await this.approve(ran, this.failing.held, "Approving runs that one step, which then fails:");
-      run = runId(approved.result);
-      if (!run) return { verdict: approved.decision === "approved" ? "fail" : "couldn't tell", why: `The approved step test answered without a run id${refusedAfterApproval(approved) ? ` (${refusedAfterApproval(approved)})` : ""}.` };
+    const { run, held } = this.failing;
+    if (held) {
+      // It was counted when it was made. What Clay has charged since may have used up its room.
+      await this.room(() => 0);
+      const approved = await this.approve(ran, held, "Approving runs that one step, which then fails:");
+      run.id ??= runId(approved.result);
+      this.credits.save();
+      const refused = refusedAfterApproval(approved);
+      if (approved.decision !== "approved" || refused) return { verdict: "couldn't tell", why: `The approval ${refused ? `wasn't carried out (${refused.said})` : "gave no clear answer"}, so there is no run to look at. Run this part again.` };
+      if (!run.id) return { verdict: "fail", why: "The approved step test answered without a run id." };
     }
-    if (!run) return { verdict: "couldn't tell", why: "Clay didn't start the step test, so there is no run to look at." };
-    this.known.add(run);
-    const done = await this.ended(ran, run);
+    if (!run.id) return { verdict: "couldn't tell", why: "Clay didn't start the step test, so there is no run to look at." };
+    const done = await this.ended(ran, run.id);
     if (!done) return { verdict: "couldn't tell", why: `The run of the step test hadn't ended after ${this.wait.appear / 1000} seconds.` };
     // Clay can list a run a few seconds late.
     let at = -1;
     for (const began = Date.now(); ; await pause(this.wait.every)) {
-      at = this.runs().findIndex((r) => r.runId === run);
-      if (at >= 0 || Date.now() - began >= this.wait.absent) break;
+      at = this.runs().findIndex((r) => r.runId === run.id);
+      if (at >= 0 || Date.now() - began >= this.wait.appear) break;
     }
     this.clay.run(ran, ["workflows", "runs", "list", m.wf, "--limit", "50"]);
     const step = list(done.nodes).find((n) => n.nodeId === m.step);
@@ -427,32 +581,62 @@ export class PartC {
     this.ready();
     const args = ["workflows", "publish", this.other!, "--no-launch-sequences"];
     await this.clay.agree([["workflows", "graph", "validate", this.other!], args], "A draft that nothing starts, so Clay should refuse to publish it. If Clay publishes it, nothing can run either.");
-    const valid = obj(this.clay.run(ran, ["workflows", "graph", "validate", this.other!]).json).valid;
-    const agrees = valid === false ? "Clay's own validation fails too" : `though Clay's own validation says valid: ${String(valid)}`;
+    const { valid } = obj(this.clay.run(ran, ["workflows", "graph", "validate", this.other!]).json);
     const p = await this.change(ran, args, "publishing the broken draft");
+    const refusal = p.held ? refusedAfterApproval(p.request!) : null;
+    let second = "";
     if (p.held) {
-      const why = refusedAfterApproval(p.request!);
       const again = this.request(this.clay.run(ran, args), "the second publish of the broken draft");
-      const second = again === undefined ? "a second publish wasn't held" : again === p.held ? "a second publish got the SAME request" : "a second publish got a new request";
+      second = again === undefined ? " A second publish wasn't held." : again === p.held ? " A second publish got the SAME request." : " A second publish got a new request.";
       if (again && again !== p.held && this.clay.run(ran, ["approvals", "deny", again]).exitCode === 0) this.decided(again);
-      if (why) return { verdict: /with a message/.test(why) && /validation_error|status 4(00|22)/.test(why) ? "pass" : "fail", why: `Clay held it, and refused it once approved: ${why}. ${agrees}; ${second}.` };
-      return { verdict: p.done ? "fail" : "couldn't tell", why: `${p.done ? "Clay published a draft that nothing starts" : "The approval gave no clear answer"}; ${agrees}; ${second}.` };
     }
-    if (p.done) return { verdict: "fail", why: `Clay published a draft that nothing starts; ${agrees}.` };
-    const good = p.first.exitCode === 2 && p.first.error?.code === "validation_error";
-    return { verdict: good ? "pass" : "fail", why: `Clay refused it with ${said(p.first)}; ${agrees}.` };
+    if (p.done) return { verdict: "fail", why: `Clay published a draft that nothing starts.${second}` };
+    // Held or not, gw reads the same two things: that the draft is invalid (400 and 422 are exit 2), and why.
+    const status = refusal?.status ?? 0;
+    const invalid = p.held ? status === 400 || status === 422 : p.first.exitCode === 2;
+    const code = p.held ? refusal?.code : p.first.error?.code;
+    const how = p.held ? (refusal ? `Clay held it and refused it once approved: ${refusal.said}` : "Clay held it, and the approval gave no clear answer") : `Clay refused it with ${said(p.first)}`;
+    if (!invalid) return { verdict: "couldn't tell", why: `${how}. That doesn't say the draft is at fault.${second} ${p.held ? "Hand the result file to an agent." : next(p.first)}` };
+    if (valid !== false) return { verdict: "couldn't tell", why: `${how}, but Clay's own validation ${valid === true ? "calls the draft valid" : "gave no answer"}, so the draft may not be why.${second} Hand the result file to an agent.` };
+    const good = code === "validation_error" && (p.held ? refusal!.message : p.first.error?.message !== "no message");
+    return { verdict: good ? "pass" : "fail", why: `${how}${good ? ", with a reason" : ", which gw doesn't take for a refused draft"}. Clay's own validation fails too.${second}` };
   }
 
-  private async unpublished(ran: Ran[]): Promise<Outcome> {
+  /** Posts one made-up row, told apart from the others by its value. */
+  private async send(ran: Ran[], what: string): Promise<{ run: Run; status: number }> {
     const m = this.ready();
-    if (!m.url) throw new NotRun("Clay gave the draft's webhook no address yet, so nothing can be posted to it.");
-    await this.clay.agree([`curl -X POST <the throwaway webhook> -d '{"check":"unpublished"}'`, ["workflows", "runs", "list", m.wf]], `One post to a webhook that was never published, then ${this.wait.absent / 1000} seconds of watching for a run.`);
-    const before = this.have();
-    this.spend(m.wf);
-    const status = await post(m.url, "unpublished");
-    ran.push({ command: "POST to the unpublished webhook", exitCode: 0, answer: `HTTP ${status}` });
-    const came = await this.newRun(before, this.wait.absent);
-    return came === null ? { verdict: "pass", why: `The post got HTTP ${status}, and no run started in ${this.wait.absent / 1000} seconds. C6 shows how fast a real one starts.` } : { verdict: "fail", why: `The post got HTTP ${status} and started a run after ${came.toFixed(0)} seconds.` };
+    const row = `${what}-${this.token}`;
+    const run = await this.spend(m.wf, `the post "${what}"`, row);
+    const status = await post(m.url, row);
+    ran.push({ command: `POST to the webhook (${what})`, exitCode: 0, answer: http(status) });
+    return { run, status };
+  }
+
+  private async postToDraft(ran: Ran[]): Promise<void> {
+    const m = this.ready();
+    if (!m.url) throw new NotRun("Clay gave the draft's webhook no usable address yet, so nothing can be posted to it.");
+    await this.clay.agree([`curl -X POST <the throwaway webhook> -d '{"check":"unpublished"}'`], "One post to a webhook that was never published.");
+    this.draftPost = await this.send(ran, "unpublished");
+  }
+
+  /** How long to watch before no run means none comes: three times what a real one took. */
+  private get watch(): number {
+    return Math.max(this.wait.absent, (this.shows ?? 0) * 3_000);
+  }
+  private unread(n: number): Outcome {
+    return { verdict: "couldn't tell", why: `Clay lists ${n} run${n === 1 ? "" : "s"} that can't be tied to a post, so which post started what is unknown. Run this part again.` };
+  }
+
+  private async unpublished(): Promise<Outcome> {
+    const { run, status } = this.draftPost!;
+    const waited = () => Date.now() - Date.parse(run.at);
+    const { after, strange } = await this.came(run, Math.max(0, this.watch - waited()));
+    if (after !== null) return { verdict: "fail", why: `The post to the unpublished webhook got ${http(status)} and started a run.` };
+    if (!took(status) && !turnedAway(status)) return { verdict: "couldn't tell", why: `The post got ${http(status)}, ${LOST_POST}` };
+    if (this.shows === undefined) return { verdict: "couldn't tell", why: `No run is listed, but ${CHECKS_C.pause.id} didn't measure how long a real one takes to show, so that proves nothing. Run this part again.` };
+    if (strange) return this.unread(strange);
+    this.credits.close(run);
+    return { verdict: "pass", why: `The post got ${http(status)}, and ${Math.round(waited() / 1000)} seconds later it had started no run. A live one showed after ${Math.ceil(this.shows)}.` };
   }
 
   private async late(ran: Ran[]): Promise<Outcome> {
@@ -462,16 +646,20 @@ export class PartC {
     await this.clay.agree([publish, edit], "Publishing the working draft. If Clay holds it, the draft is edited before you approve.");
     const first = this.clay.run(ran, publish);
     const id = this.request(first, "publishing the working draft");
-    if (!id) return { verdict: "couldn't tell", why: first.exitCode === 0 ? "Clay published without asking, so there was no moment between the request and the approval." : `Clay didn't publish it (${said(first)}).` };
+    if (!id) return { verdict: "couldn't tell", why: first.exitCode === 0 ? "Clay published without asking you first, so there was no moment between the request and the approval." : `Clay didn't publish it: ${gave(first)}` };
     need(this.clay.run(ran, edit), "edit the draft");
     const request = await this.approve(ran, id, "The draft was edited after this request was made. Approving it now shows which one goes live:");
-    const why = refusedAfterApproval(request);
-    if (why) return { verdict: "pass", why: `Clay refused the approval because the draft had changed (${why}).` };
     const live = obj(need(this.clay.run(ran, ["workflows", "get", m.wf]), "show the workflow").json).publishedSnapshotId;
-    if (typeof live !== "string") return { verdict: "couldn't tell", why: "Clay shows no published version after the approval." };
+    const refused = refusedAfterApproval(request);
+    if (refused) {
+      return DRAFT_CHANGED.has(refused.code) && typeof live !== "string"
+        ? { verdict: "pass", why: `Clay refused the approval because the draft had changed (${refused.said}), and nothing went live.` }
+        : { verdict: "couldn't tell", why: `Clay didn't carry out the approval (${refused.said}), which doesn't say the draft had changed. Run this part again. If the code is the same, hand the result file to an agent.` };
+    }
+    if (typeof live !== "string") return { verdict: "couldn't tell", why: "Clay shows no published version after the approval. Run this part again." };
     const steps = list(obj(need(this.clay.run(ran, ["workflows", "snapshots", "get", m.wf, live]), "show what is live").json).nodes).map((n) => text(n.name));
     if (steps.includes("Answer, edited late")) return { verdict: "fail", why: "The later edit went live, though the approval was asked for before it." };
-    return steps.includes("Answer") ? { verdict: "pass", why: "The draft as it was when the request was made went live; the later edit didn't." } : { verdict: "couldn't tell", why: "The live version shows neither step name." };
+    return steps.includes("Answer") ? { verdict: "pass", why: "The draft as it was when the request was made went live; the later edit didn't." } : { verdict: "couldn't tell", why: "The live version shows neither step name. Hand the result file to an agent." };
   }
 
   /** The working workflow, published and live. Clay may hold the publish. */
@@ -481,43 +669,47 @@ export class PartC {
     const args = ["workflows", "publish", m.wf, "--no-launch-sequences"];
     await this.clay.agree([args], "The workflow isn't live yet:");
     const p = await this.change(ran, args, "publishing the working draft");
-    if (!p.done || this.status() !== "live") throw new NotRun(`The throwaway workflow couldn't be made live (${said(p.first)}).`);
+    const refused = p.held ? refusedAfterApproval(p.request!) : null;
+    if (!p.done || this.status() !== "live") throw new NotRun(`The throwaway workflow couldn't be made live (${refused?.said ?? said(p.first)}). Run this part again. If the code is the same, hand the result file to an agent.`);
   }
 
   private async pausing(ran: Ran[]): Promise<Outcome> {
     const m = this.ready();
-    if (!m.url) throw new NotRun("Clay gave the webhook no address, so nothing can be posted to it.");
+    if (!m.url) throw new NotRun("Clay gave the webhook no usable address, so nothing can be posted to it.");
     await this.live(ran);
     const set = (status: string) => ["workflows", "triggers", "update", m.trigger, "--input", JSON.stringify({ status })];
     await this.clay.agree([`curl -X POST <the throwaway webhook> -d '{"check":"live"}'`, set("paused"), `curl -X POST <the same> -d '{"check":"paused"}'`, set("live"), `curl -X POST <the same> -d '{"check":"resumed"}'`], "Three posts: while live, while paused, and after resuming. At most three runs.");
-    const send = async (row: string, limit: number) => {
-      const before = this.have();
-      this.spend(m.wf);
-      const http = await post(m.url, row);
-      const came = await this.newRun(before, limit);
-      ran.push({ command: `POST to the webhook (${row})`, exitCode: 0, answer: `HTTP ${http}, ${came === null ? "no run" : `a run after ${came.toFixed(1)} s`}` });
-      return { http, came };
-    };
-    const live = await send("live", this.wait.appear);
-    if (live.came === null) return { verdict: "couldn't tell", why: `Even while live, the post (HTTP ${live.http}) started no run in ${this.wait.appear / 1000} seconds.` };
+    const lost = (what: string, status: number): Outcome => ({ verdict: "couldn't tell", why: `The post ${what} got ${http(status)}, ${LOST_POST}` });
+    const live = await this.send(ran, "live");
+    if (!took(live.status)) return lost("while live", live.status);
+    const shows = (await this.came(live.run, this.wait.appear)).after;
+    if (shows === null) return { verdict: "couldn't tell", why: `Even while live, the post (${http(live.status)}) showed no run in ${this.wait.appear / 1000} seconds. Run this part again.` };
+    this.shows = shows;
     const paused = await this.change(ran, set("paused"), "pausing the webhook");
-    if (!paused.done) return { verdict: "fail", why: `Clay didn't pause the webhook (${said(paused.first)}).` };
+    if (!paused.done) return { verdict: "couldn't tell", why: `Clay didn't pause the webhook: ${gave(paused.first)}` };
     const reads = this.status();
-    const during = await send("paused", Math.max(this.wait.absent, live.came * 3_000));
-    const before = this.have();
+    const during = await this.send(ran, "paused");
+    if (!took(during.status) && !turnedAway(during.status)) return lost("while paused", during.status);
+    const ranPaused = (await this.came(during.run, this.watch)).after !== null;
     const resumed = await this.change(ran, set("live"), "resuming the webhook");
-    if (!resumed.done) return { verdict: "fail", why: `Paused (reads back as ${reads}), but Clay didn't resume it (${said(resumed.first)}).` };
+    if (!resumed.done) return { verdict: "couldn't tell", why: `It paused (reads back as ${reads}), but Clay didn't resume it: ${gave(resumed.first)}` };
     const back = this.status();
-    const after = await send("resumed", this.wait.appear);
-    const extra = this.runs().filter((r) => !before.has(text(r.runId))).length;
+    const after = await this.send(ran, "resumed");
+    if (!took(after.status)) return lost("after resuming", after.status);
+    const again = (await this.came(after.run, Math.max(this.wait.appear, this.watch))).after;
+    // What was posted while paused may run only now, and later than the new post.
+    const end = await this.came(during.run, ranPaused ? 0 : this.watch);
     const problems = [
       reads !== "paused" && `after the pause it reads back as ${reads || "nothing"}`,
-      during.came !== null && `a post while paused (HTTP ${during.http}) started a run`,
+      ranPaused && `a post while paused (${http(during.status)}) started a run`,
+      !ranPaused && end.after !== null && "resuming also ran what was posted while paused",
       back !== "live" && `after resuming it reads back as ${back || "nothing"}`,
-      after.came === null && "a post after resuming started no run",
-      during.came === null && extra > 1 && "resuming also ran what was posted while paused",
+      again === null && `a post after resuming (${http(after.status)}) showed no run in ${Math.round(Math.max(this.wait.appear, this.watch) / 1000)} seconds`,
     ].filter(Boolean);
-    return problems.length ? { verdict: "fail", why: `${problems.join("; ")}.` } : { verdict: "pass", why: `Live, a post starts a run in ${live.came.toFixed(0)} s. Paused, it got HTTP ${during.http} and started none. Resumed, it runs again, and nothing posted meanwhile was run.${resumed.held ? " Clay asked before resuming." : ""}` };
+    if (problems.length) return { verdict: "fail", why: `${problems.join("; ")}.` };
+    if (end.strange) return this.unread(end.strange);
+    this.credits.close(during.run);
+    return { verdict: "pass", why: `Live, a post showed its run in ${Math.ceil(shows)} s. Paused, it got ${http(during.status)} and started none. Resumed, a new post runs, and what was posted while paused still hadn't run ${Math.round((Date.now() - Date.parse(during.run.at)) / 1000)} s after it was sent.${resumed.held ? " Clay asked before resuming." : ""}` };
   }
 
   private async snapshot(ran: Ran[]): Promise<Outcome> {
@@ -551,7 +743,7 @@ export class PartC {
       `clay workflows nodes create <it> --input '${JSON.stringify(each("<the webhook>"))}'`, `clay workflows nodes create <it> --input '${JSON.stringify(after("<Each item>"))}'`,
       "clay workflows test-data run <it> --trigger <the webhook> --rows <the row>",
     ], "A third throwaway workflow: one row of three items, the second of which fails. It is never published.");
-    const wf = this.make(ran, "workflow", name, ["workflows", "create", "--name", name, ...this.budget], (j) => j.id);
+    const wf = await this.make(ran, "workflow", name, ["workflows", "create", "--name", name, ...this.budget]);
     const { trigger, node } = this.webhook(ran, wf, { items: { type: "array", items: { type: "string" } } });
     const step = (input: Obj, what: string) => text(obj(need(this.clay.run(ran, ["workflows", "nodes", "create", wf, "--input", JSON.stringify(input)]), what).json).nodeId);
     const repeat = step(each(node), "add a Repeat");
@@ -560,29 +752,30 @@ export class PartC {
     const [whole, one] = [this.estimate(ran, wf), this.estimate(ran, wf, repeat)];
     if (whole !== null && one !== null) this.price.set(wf, whole + (ITEMS.length - 1) * one);
     const row = await this.addRow(ran, wf, trigger, rows);
-    this.spend(wf);
-    const run = await this.change(ran, ["workflows", "test-data", "run", wf, "--trigger", trigger, "--rows", row], "the test run");
-    const id = runId(run.request?.result ?? run.first.json);
-    if (!id) throw new NotRun(`Clay didn't start the test run, or gave no id for it (${said(run.first)}).`);
+    const run = await this.spend(wf, "the test run of the Repeat");
+    const args = ["workflows", "test-data", "run", wf, "--trigger", trigger, "--rows", row];
+    const first = this.clay.run(ran, args);
+    const held = this.began(run, first);
+    if (held) run.id ??= runId((await this.approve(ran, held, "Clay holds this and asks you to approve the test run:")).result);
+    this.credits.save();
+    const id = run.id;
+    if (!id) throw new NotRun(held ? "Clay didn't start the approved test run, or gave no id for it. Run this part again." : `Clay didn't start the test run, or gave no id for it: ${gave(first)}`);
     const done = await this.ended(ran, id);
     if (!done) return { verdict: "couldn't tell", why: `The run hadn't ended after ${this.wait.appear / 1000} seconds.` };
     const steps = data(need(this.clay.run(ran, ["workflows", "runs", "steps", wf, id]), "show the run's steps"));
     const parent = steps.find((s) => s.nodeId === repeat && s.stepType !== "entry");
     if (parent?.status === "failed") return { verdict: "fail", why: "One failing item failed the whole Repeat, though it is set to ignore errors." };
     const seen = [...within(steps.find((s) => s.nodeId === next)?.stepOutputs)].map((o) => o.seen).find((x) => typeof x === "string") as string | undefined;
-    let got: unknown = parent?.stepOutputs;
-    if (seen) {
-      try {
-        got = JSON.parse(seen);
-      } catch {
-        /* cut or in another form: the Repeat's own output is read instead */
-      }
+    let got: unknown;
+    try {
+      got = JSON.parse(seen ?? "null");
+    } catch {
+      /* cut, or in another form: not readable */
     }
     const became = handedOn(got);
-    const by = seen ? "what the next step got" : "the Repeat's own output (the next step got nothing readable)";
-    if (became === null) return { verdict: "couldn't tell", why: `The run is ${text(done.status)}, but the list of results isn't readable in ${by}.` };
-    if (became === "as it came in") return { verdict: "couldn't tell", why: "The failing item came out as it went in, so it may not have failed." };
-    return { verdict: became === "left out" ? "pass" : "fail", why: `In ${by}, the failing item is ${became === "left out" ? "left out: two results for three items" : became === "empty" ? "handed on empty: three results for three items" : "handed on with something in its place"}. The run is ${text(done.status)}.` };
+    if (became === null || done.status !== "completed") return { verdict: "couldn't tell", why: `The run is ${text(done.status)}, and what the next step got ${became === null ? "isn't readable" : "is no proof then"}. Hand the result file to an agent.` };
+    if (became === "as it came in") return { verdict: "couldn't tell", why: "The failing item came out as it went in, so it may not have failed. Hand the result file to an agent." };
+    return { verdict: became === "left out" ? "pass" : "fail", why: `In what the next step got, the failing item is ${became === "left out" ? "left out: two results for three items" : became === "empty" ? "handed on empty: three results for three items" : "handed on with something in its place"}. The run is ${text(done.status)}.` };
   }
 
   private async schedule(ran: Ran[]): Promise<Outcome> {
@@ -605,7 +798,7 @@ export class PartC {
     const filter = { type: "GroupOp", combinationMode: "And", items: [leaf("created_at", "Before", value)] };
     const args = ["audiences", "create", "--entity-type", "companies", "--name", this.name("dates"), "--filter", JSON.stringify(filter)];
     await this.clay.agree([args, "clay audiences get <that audience>"], "One throwaway audience. It is a saved filter: it changes no record and costs nothing.");
-    const id = this.make(ran, "audience", this.name("dates"), args, (j) => j.id);
+    const id = await this.make(ran, "audience", this.name("dates"), args);
     const back = need(this.clay.run(ran, ["audiences", "get", id]), "show the audience");
     const read = [...within(obj(back.json).filter)].find((x) => x.operator === "Before")?.value;
     if (read === value) return { verdict: "pass", why: "The date reads back with its milliseconds." };
@@ -613,36 +806,58 @@ export class PartC {
     return { verdict: "fail", why: same ? "The date reads back without its milliseconds, or in another form." : "The date reads back as another moment, or not at all." };
   }
 
-  /** What the runs of the throwaway workflows cost, from Clay: all of them, and the dearest. Null when Clay wouldn't say for one. */
-  private spent(): { sum: number; most: number } | null {
-    let [sum, most] = [0, 0];
-    try {
-      for (const wf of [this.main?.wf, ...this.price.keys()].filter((w, i, all): w is string => !!w && all.indexOf(w) === i)) {
-        for (const r of this.runs(wf)) {
-          const a = obj(this.clay.run([], ["workflows", "runs", "get", text(r.runId)], { quiet: true }).json);
-          if (typeof a.dataCreditsUsed !== "number") return null;
-          const cost = a.dataCreditsUsed + (typeof a.actionCreditsUsed === "number" ? a.actionCreditsUsed : 0);
-          sum += cost;
-          most = Math.max(most, cost);
-        }
-      }
-    } catch (e) {
-      if (e instanceof NotRun) return null;
-      throw e;
+  /** Waits until Clay's charges are final, as far as they can be, and writes down what they come to. */
+  private async closeBooks(): Promise<void> {
+    this.charges();
+    if (this.waiting()) this.clay.io.say(`\nWaiting until Clay's charges are final (up to ${Math.ceil((this.wait.settle + this.wait.appear) / 1000)} seconds) …`);
+    for (const until = Date.now() + this.wait.settle + this.wait.appear; this.waiting() && Date.now() < until; this.charges()) await pause(this.wait.every);
+    this.sayCredits();
+  }
+  private sayCredits(): void {
+    const { charged, counted } = this.credits;
+    this.rec.credits(charged, counted, MOST_CREDITS);
+    this.clay.io.say(`\nCredits: Clay charged ${charged} for Part C's runs so far.${counted > charged ? ` Not every charge is final, so it may become ${counted}.` : ""}${charged > MOST_CREDITS ? ` That is more than ${MOST_CREDITS}: Clay charged more than its own price.` : ""}`);
+  }
+  /** A run Clay only ever held, whose request is denied by now, cost nothing. */
+  private neverRan(): void {
+    for (const r of this.credits.open.filter((x) => x.held)) {
+      const request = this.clay.made.things.find((t) => t.kind === "request" && t.id === r.held);
+      if (request?.denied) this.credits.close(r);
+      // Decided by somebody else, so it may have run: it keeps counting at the most it can cost.
+      else if (request?.gone) delete r.held;
     }
-    return { sum, most };
+    this.credits.save();
   }
 
+  /** The costs are read first: Clay may not show the runs of a workflow that is gone. */
   private async cleanUp(): Promise<void> {
-    const cost = this.spent()?.sum ?? null;
-    this.rec.credits(cost, MOST_CREDITS);
-    this.clay.io.say(`\nPart C used ${cost === null ? "an unknown number of" : cost} credits (at most ${MOST_CREDITS}).`);
-    await this.rec.run(CHECKS_C.cleanup, (ran) => removeMade(this.clay, ran));
+    await this.closeBooks();
+    const before = this.credits.counted;
+    const { verdict } = await this.rec.run(CHECKS_C.cleanup, (ran) => removeMade(this.clay, ran, this.wait));
+    this.told = true;
+    this.neverRan();
+    if (this.credits.counted !== before) this.sayCredits();
+    if (verdict !== "fail" || this.clay.simulated) this.credits.finished = true;
+  }
+
+  /** The part stopped midway and may not ask Clay any more: what is still there, from the list, and what to do. */
+  leave(): void {
+    const left = this.clay.made.left(this.clay.workspace).filter((t) => t.kind !== "trigger");
+    if (this.told || !left.length) return;
+    this.told = true;
+    this.clay.io.say("\nPart C stopped before its clean-up. Still in Clay, as far as this script knows:");
+    for (const t of left) this.clay.io.say(`  ${where(t)}`);
+    this.sayCredits();
+    this.rec.keep(CHECKS_C.cleanup, { verdict: "fail", why: `Part C stopped before its clean-up, so ${left.length} thing${left.length === 1 ? "" : "s"} may still be in Clay. Open the same workspace again (gw client login) and run Part C: it removes them before anything else.`, ran: [], seconds: 0 });
   }
 }
 
-/** Finds what a lost answer hid, by the exact name written down before the call. Null: Clay doesn't have it, or not just one. */
-function findByName(clay: Clay, t: MadeThing): { id: string | null; sure: boolean } {
+const where = (t: MadeThing): string => `${t.kind} ${t.id ?? "(Clay never gave its id)"} "${t.name}"`;
+/** Clay can list a new thing late. After ten minutes, not there means it was never made or is gone. */
+const settledAge = (t: MadeThing): boolean => Date.now() - Date.parse(t.at) > 600_000;
+
+/** One look for the exact name written down before the call. Not `sure`: Clay couldn't be read, or has the name twice. */
+function lookFor(clay: Clay, t: MadeThing): { id: string | null; sure: boolean } {
   const ids: string[] = [];
   let cursor = "";
   for (let page = 0; page < 50; page++) {
@@ -656,18 +871,27 @@ function findByName(clay: Clay, t: MadeThing): { id: string | null; sure: boolea
   return { id: null, sure: false };
 }
 
+/** Finds what a lost answer hid: it can show up seconds later. */
+async function findByName(clay: Clay, t: MadeThing, wait: Waits): Promise<"there" | "not there" | "unknown"> {
+  for (const began = Date.now(); ; await pause(wait.every)) {
+    const found = lookFor(clay, t);
+    if (found.id) {
+      t.id = found.id;
+      clay.made.save();
+      return "there";
+    }
+    if (Date.now() - began >= wait.absent) return found.sure ? "not there" : "unknown";
+  }
+}
+
 /** Removes what this script made in this workspace, each by its id and only while it still has the name it was given. */
-export async function removeMade(clay: Clay, ran: Ran[]): Promise<Outcome> {
+export async function removeMade(clay: Clay, ran: Ran[], wait: Waits): Promise<Outcome> {
   const mine = () => clay.made.left(clay.workspace);
   // In another workspace nothing of this would be found, and it would all look gone.
-  if (mine().length && clay.whoami().id !== clay.workspace) {
-    for (const t of mine()) if (t.kind !== "trigger") clay.io.say(`  MAY STILL BE THERE: ${t.kind} ${t.id ?? "(id unknown)"} "${t.name}"`);
-    return { verdict: "fail", why: "This login now opens another workspace, so nothing was removed. Open the first one again (gw client login) and run Part C: it removes what is left before anything else." };
-  }
+  if (mine().length && clay.whoami().id !== clay.workspace) throw new StopPart("This login now opens another workspace, so nothing was removed.");
   for (const t of mine().filter((x) => !x.id)) {
-    const found = findByName(clay, t);
-    if (found.id) t.id = found.id;
-    else if (found.sure) t.gone = true;
+    clay.io.say(`  Clay never said whether it made "${t.name}". Looking for it …`);
+    if ((await findByName(clay, t, wait)) === "not there" && settledAge(t)) t.gone = true;
   }
   clay.made.save();
   const todo = mine().filter((t) => t.id && t.kind !== "trigger");
@@ -679,31 +903,45 @@ export async function removeMade(clay: Clay, ran: Ran[]): Promise<Outcome> {
       agreed = false;
     });
     for (const t of agreed ? todo : []) {
-      if (t.kind !== "request") {
-        if (clay.gone(t.kind as "workflow" | "audience", t.id!)) {
-          t.gone = true;
-          continue;
-        }
-        const now = clay.run([], [t.kind === "workflow" ? "workflows" : "audiences", "get", t.id!], { quiet: true });
-        if (now.exitCode !== 0 || obj(now.json).name !== t.name) {
-          clay.io.say(`  Left alone: ${t.id} couldn't be read, or no longer has the name this script gave it.`);
-          continue;
-        }
+      if (t.kind === "request") {
+        const a = clay.run(ran, how(t));
+        // One that was decided meanwhile is as gone as one denied now.
+        if (a.exitCode === 0) t.denied = true;
+        if (a.exitCode === 0 || a.error?.code === "conflict" || a.exitCode === 6) t.gone = true;
+        clay.made.save();
+        continue;
+      }
+      const get = () => clay.run([], [t.kind === "workflow" ? "workflows" : "audiences", "get", t.id!], { quiet: true });
+      let now = get();
+      // A thing just made can show up late: only one that stays away is gone.
+      for (const began = Date.now(); now.exitCode === 6 && Date.now() - began < wait.absent; now = get()) await pause(wait.every);
+      if (now.exitCode === 6 && clay.gone(t.kind as "workflow" | "audience", t.id!)) {
+        t.gone = true;
+        clay.made.save();
+        continue;
+      }
+      if (now.exitCode !== 0 || obj(now.json).name !== t.name) {
+        clay.io.say(`  Left alone: ${t.id} couldn't be read, or no longer has the name this script gave it.`);
+        continue;
       }
       const a = clay.run(ran, how(t));
       const held = heldId(a);
+      let sent = a.exitCode === 0;
       if (held) {
         const request = clay.made.add({ kind: "request", id: held, name: `removing ${t.name}`, workspace: clay.workspace });
         const go = await clay.agree([["approvals", "approve", held]], "Clay asks you to approve this removal:").then(() => true, (e: unknown) => {
           if (e instanceof NotRun) return false;
           throw e;
         });
-        if (clay.run(ran, ["approvals", go ? "approve" : "deny", held]).exitCode === 0) request.gone = true;
+        const done = clay.run(ran, ["approvals", go ? "approve" : "deny", held]);
+        if (done.exitCode === 0 || done.error?.code === "conflict") request.gone = true;
+        sent = go && done.exitCode === 0 && !refusedAfterApproval(obj(done.json));
       }
-      // A request that was decided meanwhile is as gone as one denied now.
-      const decided = t.kind === "request" && (a.exitCode === 0 || a.error?.code === "conflict" || a.exitCode === 6);
-      const read = t.kind === "request" ? decided : clay.gone(t.kind as "workflow" | "audience", t.id!) || (t.kind === "audience" && a.exitCode === 0);
-      if (read) t.gone = true;
+      if (t.kind === "audience" && sent) t.gone = true;
+      for (const began = Date.now(); !t.gone; await pause(wait.every)) {
+        if (clay.gone(t.kind as "workflow" | "audience", t.id!)) t.gone = true;
+        else if (!sent || Date.now() - began >= wait.absent) break;
+      }
       clay.made.save();
     }
   }
@@ -711,30 +949,9 @@ export async function removeMade(clay: Clay, ran: Ran[]): Promise<Outcome> {
   if (!mine().some((t) => t.kind === "workflow")) for (const t of mine()) if (t.kind === "trigger") t.gone = true;
   clay.made.save();
   const left = mine().filter((t) => t.kind !== "trigger");
-  for (const t of left) clay.io.say(`  STILL THERE: ${t.kind} ${t.id ?? "(id unknown)"} "${t.name}"`);
-  return left.length ? { verdict: "fail", why: `${left.length} of the things this script made are still there: ${left.map((t) => t.kind).join(", ")}.${agreed ? "" : " You didn't agree to remove them."} Their names are on screen and in made.json. Deleting a workflow needs a workspace admin.` } : { verdict: "pass", why: "Every workflow, audience and request this script made is gone." };
-}
-
-/** Before anything is written: what an earlier run left, and whether this workspace is anybody's real one. */
-export async function readyToWrite(clay: Clay, rec: Recorder): Promise<void> {
-  const left = clay.made.left(clay.workspace);
-  if (left.length) {
-    clay.io.say(`\nAn earlier run left ${left.length} things here. They go first.`);
-    await rec.run(CHECKS_C.cleanup, (ran) => removeMade(clay, ran));
-  }
-  const elsewhere = new Set(clay.made.things.filter((t) => !t.gone && t.workspace !== clay.workspace).map((t) => t.workspace));
-  if (elsewhere.size) clay.io.say(`An earlier run also left things in another workspace (${[...elsewhere].join(", ")}). Run Part C with that client to remove them.`);
-  let others = 0;
-  let cursor = "";
-  do {
-    const args = ["workflows", "list", "--limit", "200", ...(cursor ? ["--cursor", cursor] : [])];
-    const a = clay.run([], args, { quiet: true });
-    if (a.exitCode !== 0) throw new StopPart(`Clay didn't list this workspace's workflows (${said(a)}), so whether it is a test workspace is unknown. Nothing was written.`);
-    others += data(a).filter((w) => !clay.made.owns("workflow", text(w.id), clay.workspace)).length;
-    const next = text(obj(a.json).cursor);
-    cursor = next === cursor ? "" : next;
-  } while (cursor);
-  if (!others) return;
-  clay.io.say(`\nThis workspace holds ${others} workflow${others === 1 ? "" : "s"} this script didn't make. Part C is meant for a test workspace.`);
-  if (!(await yes(clay.io, "Write to it anyway, next to those?"))) throw new StopPart("Stopped: this workspace holds other workflows, and you didn't agree to write next to them. Nothing was written.");
+  const there = left.filter((t) => t.id);
+  for (const t of left) clay.io.say(`  ${t.id ? "STILL THERE" : "MAY BE THERE"}: ${where(t)}`);
+  if (there.length) return { verdict: "fail", why: `${there.length} of the things this script made are still there: ${there.map((t) => t.kind).join(", ")}.${agreed ? "" : " You didn't agree to remove them."} Their names are on your screen. Run Part C again and say yes to the clean-up, or delete them by hand in Clay.` };
+  if (left.length) return { verdict: "couldn't tell", why: `Everything Clay confirmed is gone, but Clay never said whether it made ${left.length} more, and a look for ${left.length === 1 ? "it" : "them"} settled nothing. Run Part C again in ten minutes: it looks again first.` };
+  return { verdict: "pass", why: "Every workflow, audience and request this script made is gone." };
 }

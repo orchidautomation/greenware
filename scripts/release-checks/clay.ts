@@ -26,6 +26,8 @@ export interface MadeThing {
   workspace: string;
   at: string;
   gone?: true;
+  /** A request this script said no to, so what it held never ran. */
+  denied?: true;
 }
 
 /** Every thing the script made, written down before Clay is asked to make it, so a run that is cut off can be cleaned up. */
@@ -103,14 +105,14 @@ export const shown = (args: readonly string[]) => `clay ${args.map(quote).join("
 /** The command as it is kept: record and user ids are plain numbers, and a filter names the client's own fields. */
 function saved(args: readonly string[]): string {
   return shown(args.map((a, i) => {
-    if (args[i - 1] === "--filter" && a.startsWith("{")) return JSON.stringify(shape(JSON.parse(a)));
+    if (args[i - 1] === "--filter" && a.startsWith("{")) return JSON.stringify(shape(JSON.parse(a), { filter: true }));
     if (args[i - 1] === "--query") return a.replace(/\bwhere \w+ (is_null|not in)\b/, "where <field> $1");
     return /^\d+(,\d+)*$/.test(a) && args[i - 1] !== "--limit" ? "<ids>" : a;
   }));
 }
 
 /** One call, live or simulated. */
-function call(factory: Factory, client: ClientConfig, args: string[], timeout: number): { exitCode: number; stdout: string; stderr: string } {
+function call(factory: Factory, client: ClientConfig, args: string[], timeout: number): { exitCode: number; stdout: string; stderr: string; cut?: boolean } {
   if (factory.config.clay === "twin") {
     const twin = new ClayTwin(factory.root, { workspaceName: `${client.name} (twin)`, configHome: clayConfigHome(factory, client) }).exec(args, factory.root, "default");
     if (twin) return twin;
@@ -121,9 +123,11 @@ function call(factory: Factory, client: ClientConfig, args: string[], timeout: n
   // Clay's action list alone is several MB; the default limit would cut it.
   const options = { env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(factory, client) }, timeout, maxBuffer: 256 * 1024 * 1024 };
   const r = runClay(args, options);
+  // Ctrl-C reaches the Clay CLI too. What it was doing may have worked, so that is nobody's refusal.
+  const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT";
+  if ((r.signal && !timedOut) || (r.status !== null && [129, 130, 137, 143].includes(r.status))) return { exitCode: r.status ?? 130, stdout: "", stderr: "", cut: true };
   if (r.error) {
-    const late = (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT";
-    return { exitCode: late ? 81 : 5, stdout: "", stderr: JSON.stringify({ error: { code: late ? "timeout" : "spawn_failed", message: late ? `no answer in ${timeout / 1000} seconds` : r.error.message } }) };
+    return { exitCode: timedOut ? 81 : 5, stdout: "", stderr: JSON.stringify({ error: { code: timedOut ? "timeout" : "spawn_failed", message: timedOut ? `no answer in ${timeout / 1000} seconds` : r.error.message } }) };
   }
   return { exitCode: r.status ?? 1, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
@@ -156,16 +160,17 @@ export class Clay {
 
   private send(args: string[]): Answer {
     const r = call(this.factory, this.client, args, this.timeout);
+    if (r.cut) throw new StopPart("The Clay command was cut off while it ran, so it may or may not have worked. Nothing more was sent.");
     if (r.exitCode === 0) return { exitCode: 0, json: parsed(r.stdout) };
     const e = (parsed(r.stderr) as { error?: { code?: unknown; message?: unknown; details?: unknown } } | undefined)?.error;
-    return { exitCode: r.exitCode, error: { code: String(e?.code ?? "no_code"), message: String(e?.message ?? (r.stderr.trim() || "no message")), ...(e?.details === undefined ? {} : { details: e.details }) } };
+    return { exitCode: r.exitCode, error: { code: /^[\w.-]{1,60}$/.test(String(e?.code)) ? String(e!.code) : "no_code", message: String(e?.message ?? (r.stderr.trim() || "no message")), ...(e?.details === undefined ? {} : { details: e.details }) } };
   }
 
   /** The workspace this login opens now. */
   whoami(): { id: string; name: string; role: string; words: string[] } {
     const a = this.send(["whoami"]);
     const j = a.json as { user?: { name?: string; email?: string; role?: string }; workspace?: { id?: string; name?: string } } | undefined;
-    if (a.exitCode !== 0 || !j?.workspace?.id) throw new StopPart(`Clay didn't say which workspace this login opens (exit ${a.exitCode}${a.error ? `, ${a.error.code}` : ""}). Sign in again: gw client login ${this.client.id}`);
+    if (a.exitCode !== 0 || !j?.workspace?.id) throw new StopPart(`Clay didn't say which workspace this login opens (${said(a)}). ${next(a)}`);
     const words = [j.user?.name, j.user?.email, ...(j.user?.name ?? "").split(/\s+/), j.workspace.name, String(j.workspace.id)];
     return { id: String(j.workspace.id), name: j.workspace.name ?? "(no name)", role: j.user?.role ?? "not said", words: words.filter((w): w is string => !!w) };
   }
@@ -176,9 +181,9 @@ export class Clay {
     if (no) throw new Error(`Refused before it was sent: ${no}`);
     if (classify(args).cls !== "read" && this.whoami().id !== this.workspace) throw new StopPart("This login opens another workspace than when the part began. Nothing more was sent.");
     const a = this.send(args);
-    const answer = kept(a, this.known, o);
     if (!o.quiet) {
-      ran.push({ command: saved(args), exitCode: a.exitCode, answer });
+      const answer = kept(a, this.known, { ...o, screen: true });
+      ran.push({ command: saved(args), exitCode: a.exitCode, answer: kept(a, this.known, o) });
       this.io.say(`    exit ${a.exitCode}  ${answer.length > 300 ? `${answer.slice(0, 300)} …` : answer}`);
     }
     return a;
@@ -220,15 +225,26 @@ export function* within(v: unknown): Generator<Obj> {
   }
 }
 export const said = (a: Answer): string => (a.exitCode === 0 ? "exit 0" : `exit ${a.exitCode} ${a.error?.code}`);
-/** Clay's own refusal of what was asked. A login, network, rate, credit or simulator problem says nothing about it: then the check isn't settled. */
+/** What to do about an answer that settles nothing. */
+export function next(a: Answer): string {
+  if (a.exitCode === 3) return "Sign in again (gw client login), then run this part again.";
+  if (a.exitCode === 4) return "Clay asks to go slower: wait a few minutes, then run this part again.";
+  if (a.exitCode === 5 || a.exitCode === 81) return "Check the network, then run this part again.";
+  if (a.exitCode === 80) return "Only live Clay can settle it.";
+  if (["quota_exceeded", "plan_upgrade_required"].includes(a.error?.code ?? "")) return "This workspace's credits or plan don't allow it: use another one.";
+  return "Run this part again. If the code is the same, hand the result file to an agent.";
+}
+/** Clay's exit and code, with what to do next. Its message stays on the screen: it can name anything. */
+export const gave = (a: Answer): string => `${said(a)}. ${next(a)}`;
+/** Clay's own refusal of what was asked: exit 2 alone. Any other failure says nothing about it, so the check isn't settled. */
 export function refusedBy(answers: readonly Answer[]): Answer | undefined {
-  const lost = answers.find((a) => (a.exitCode !== 0 && ![1, 2, 6].includes(a.exitCode)) || a.error?.code === "quota_exceeded");
-  if (lost) throw new NotRun(`Clay gave no usable answer (${said(lost)}: ${lost.error?.message ?? ""})`);
+  const lost = answers.find((a) => a.exitCode !== 0 && a.exitCode !== 2);
+  if (lost) throw new NotRun(`Clay gave no usable answer: ${gave(lost)}`);
   return answers.find((a) => a.exitCode !== 0);
 }
 /** A command that had to work for the check to say anything. */
 export function need(a: Answer, what: string): Answer {
-  if (a.exitCode !== 0) throw new NotRun(`Clay didn't ${what} (${said(a)}: ${a.error?.message ?? ""})`);
+  if (a.exitCode !== 0) throw new NotRun(`Clay didn't ${what}: ${gave(a)}`);
   return a;
 }
 /** The approval request Clay holds a call for, if it does. */

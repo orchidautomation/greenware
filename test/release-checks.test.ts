@@ -9,12 +9,12 @@ import { join } from "node:path";
 import { addClient, initFactory } from "../src/core/factory.ts";
 import { main, parseArgs } from "../scripts/release-checks.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
-import { CHECKS_A, CRON_MARK, cronLines, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
+import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
 import { CHECKS_B, price } from "../scripts/release-checks/part-b.ts";
-import { CHECKS_C, handedOn, MOST_CREDITS, whereIs } from "../scripts/release-checks/part-c.ts";
+import { CHECKS_C, handedOn, MOST_CREDITS, type Waits, whereIs } from "../scripts/release-checks/part-c.ts";
 import { exitCode, type Io, type Report, scrub, shape } from "../scripts/release-checks/record.ts";
 
-setDefaultTimeout(60_000);
+setDefaultTimeout(180_000);
 const WS = "ws_kestrel1";
 const was = process.env.GW_CLAY_BIN;
 let dir: string;
@@ -23,8 +23,9 @@ let state: string;
 let server: ReturnType<typeof Bun.serve>;
 
 const read = () => JSON.parse(readFileSync(state, "utf8"));
-/** Clay as it is for one test: `is` as test/fake-clay-release.ts explains it. */
+/** A new Clay, as `is` in test/fake-clay-release.ts explains it, and nothing remembered of the last one. */
 function clay(is: Record<string, unknown> = {}): void {
+  rmSync(join(dir, "keep"), { recursive: true, force: true });
   const others = Array.from({ length: Number(is.others ?? 0) }, (_, i) => ({ id: `wf_theirs${i + 1}`, name: "Ptarmigan nurture", publishedSnapshotId: "snap_theirs1", triggers: [], nodes: [], runs: [], rows: [], snapshots: { snap_theirs1: [{ id: "wfn_1", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql" }] }] } }));
   writeFileSync(state, JSON.stringify({ workspace: WS, seq: 0, balance: 500, calls: [], workflows: others, requests: [], audiences: [], server: `http://127.0.0.1:${server.port}`, is }));
 }
@@ -41,11 +42,16 @@ beforeEach(() => {
   server = Bun.serve({
     port: 0,
     hostname: "127.0.0.1",
-    fetch(req) {
+    async fetch(req) {
       const s = read();
       const w = s.workflows.find((x: { id: string }) => req.url.endsWith(x.id));
       const status = w.triggers[0].status;
-      if (status === "live" || (status === "paused" && s.is.runsPaused) || (status === "draft" && s.is.runsDrafts)) w.runs.unshift({ runId: `wfr_hook${++s.seq}` });
+      const { check } = (await req.json()) as { check: string };
+      const answer = s.is.http?.[status];
+      const run = { runId: `wfr_hook${++s.seq}`, status: "completed", createdAt: new Date().toISOString(), actionCreditsUsed: s.is.chargesMore ?? s.is.codeCost ?? 0, steps: s.is.noSteps?.includes(check.split("-")[0]) ? [] : [{ stepId: "wfrs_1a2b", nodeId: "wfn_hook1", status: "completed", stepOutputs: { check } }], listedAt: Date.now() + (s.is.runLateMs?.[check.split("-")[0]!] ?? 0) };
+      if (answer) return new Response(null, { status: answer, headers: { location: "https://login.example" } });
+      if (status === "live" || (status === "paused" && s.is.runsPaused) || (status === "draft" && s.is.runsDrafts)) w.runs.unshift(run);
+      else if (status === "paused" && s.is.resumeRuns) (w.queued ??= []).push(run);
       writeFileSync(state, JSON.stringify(s));
       return Response.json({ ok: true });
     },
@@ -76,7 +82,7 @@ function person(answers: [RegExp, string | null][] = []): Io & { screen: string 
   };
   return io;
 }
-const go = async (part: "b" | "c", io = person()) => ({ code: await main([part, "--client", "kestrel", "--factory", join(dir, "factory")], { io, out, waits: { appear: 3_000, absent: 150, every: 20 } }), io });
+const go = async (part: "b" | "c", io = person(), waits: Partial<Waits> = {}) => ({ code: await main([part, "--client", "kestrel", "--factory", join(dir, "factory")], { io, out, keep: join(dir, "keep"), waits: { appear: 3_000, absent: 150, every: 20, settle: 0, ...waits } }), io });
 const saved = (): Report => JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
 const verdicts = () => Object.fromEntries(saved().results.map((r) => [r.id, r.verdict]));
 const why = (id: string) => saved().results.find((r) => r.id === id)!.why;
@@ -86,7 +92,7 @@ test("nothing is sent until a person types the client's name, and never to anoth
   const wrong = await go("c", person([[/type the client's name/, "kestrl"]]));
   expect(wrong.code).toBe(2);
   expect(wrong.io.screen).toContain(`Kestrel Freight (${WS})`);
-  expect(wrong.io.screen).toContain(`THE MOST IT CAN COST: ${MOST_CREDITS} credits`);
+  expect(wrong.io.screen).toContain(`LIMIT: ${MOST_CREDITS} credits by Clay's own prices`);
   const closed = await go("b", person([[/type the client's name/, null]]));
   expect(closed.code).toBe(2);
   expect(read().calls).toEqual([["whoami"], ["whoami"]]);
@@ -143,9 +149,9 @@ test("Part C on a Clay that behaves and asks: every check passes, and everything
   // One plain line a check, and none that names the client.
   for (const r of saved().results) expect(io.screen).toContain(`${r.id} ${r.verdict}: ${r.why}\n`);
   expect(saved().results.map((r) => r.why).join("\n")).not.toMatch(/kestrel/i);
-  expect(why("C1")).toContain("it shows the workflow, its rows, the caller (scopeType), and sourceRunId is not there. Approving it answered with the run's id");
-  expect(why("C3")).toContain("status 400, validation_error, with a message");
-  expect(saved().creditsUsed).toEqual({ partC: 0, most: MOST_CREDITS });
+  expect(why("C1")).toContain("names its workflow and its row; sourceRunId is not there. Approving it answered with the run's id");
+  expect(why("C3")).toContain("status 400, validation_error, with a reason");
+  expect(saved().creditsUsed).toEqual({ partC: 0, counted: 0, most: MOST_CREDITS });
   expect([read().workflows, read().audiences, read().requests.filter((r: { decision: unknown }) => !r.decision)]).toEqual([[], [], []]);
   expect(readFileSync(join(out, "results.json"), "utf8")).not.toMatch(/owner@client|127\.0\.0\.1|Kestrel|Robin/);
   expect(io.screen).not.toContain("/hook/");
@@ -178,7 +184,7 @@ test("a workspace with other workflows needs a yes of its own, and those are nev
 });
 
 test("what a run leaves behind is named, and the next run removes it by id before it makes anything", async () => {
-  clay({ loseCreate: true, others: 1 });
+  clay({ create: "exit 5", others: 1 });
   // The first create's answer is lost: it is found by its exact name. The person then says no to the removal.
   const first = await go("c", person([[/Removing what this script made/, "no"]]));
   expect(first.code).toBe(1);
@@ -223,7 +229,7 @@ test("Part C never starts a run that could take it past 6 credits, by Clay's pri
 
 test("a Repeat that fails as a whole, and a snapshot without code, are failures that say so", async () => {
   clay({ repeatGives: "failed", codeAt: "nowhere" });
-  await go("c", person([[/unpublished|"live"|audiences create|"scheduled"/, "no"]]));
+  await go("c", person([[/<the throwaway webhook>|audiences create|"scheduled"/, "no"]]));
   expect([verdicts().C12, why("C12"), why("C10")]).toEqual(["fail", "One failing item failed the whole Repeat, though it is set to ignore errors.", "The snapshot shows the code step, but not its code anywhere."]);
   // Clay didn't hold the step test, so it ran at once: C11 reads that run without asking to approve anything.
   expect([verdicts().C11, sent("approvals")]).toEqual(["pass", []]);
@@ -233,8 +239,8 @@ test("a login that moves to another workspace stops the part, and nothing it mad
   // Enough calls to make both workflows; then the same login opens another workspace, which has none of this.
   clay({ moveAfter: 20 });
   const { code, io } = await go("c");
-  expect([code, verdicts().C9, why("C9")]).toEqual([2, "fail", expect.stringContaining("nothing was removed")]);
-  expect(io.screen.match(/MAY STILL BE THERE: workflow/g)).toHaveLength(2);
+  expect([code, verdicts().C9, why("C9")]).toEqual([2, "fail", expect.stringContaining("stopped before its clean-up, so 2 things may still be in Clay")]);
+  expect(io.screen.split("Still in Clay")[1]!.match(/^  workflow wf_live/gm)).toHaveLength(2);
   expect(sent("workflows delete")).toEqual([]);
   // Signed in to the first workspace again, the next run removes both, by the ids it kept.
   const left = read().workflows.map((w: { id: string }) => w.id) as string[];
@@ -242,6 +248,210 @@ test("a login that moves to another workspace stops the part, and nothing it mad
   await go("c", person([[/two throwaway workflows/, "no"]]));
   expect(sent("workflows delete").map((c) => c[2])).toEqual(left);
   expect(read().workflows).toEqual([]);
+});
+
+// What can go wrong, each as the first security review described it ----------------------------------------------------
+
+const made = () => JSON.parse(readFileSync(join(dir, "keep", "made.json"), "utf8")) as { kind: string; id: string | null; gone?: true; at: string }[];
+/** Says no to every question about something else than `what`, so a test of one check stays short. */
+const only = (what: RegExp) => person([[new RegExp(`^(?![\\s\\S]*(?:${what.source}|which workspace this login|type the client's name|two throwaway workflows|Removing what this|approvals approve|next to those))`), "no"]]);
+const runsMade = () => sent("test-data run").length + sent("nodes test").length;
+
+test("a workflow whose create was cut off by Ctrl-C stays on the list, and the next start removes it first", async () => {
+  clay({ create: "cut" });
+  const cut = await go("c");
+  expect([cut.code, verdicts().C9, sent("create").length]).toEqual([2, "fail", 1]);
+  expect(cut.io.screen).toMatch(/Still in Clay, as far as this script knows:\n  workflow \(Clay never gave its id\)/);
+  const left = read().workflows[0].id;
+  await go("c", only(/nothing else/));
+  expect([sent("workflows delete")[0], read().workflows, verdicts().C9]).toEqual([["workflows", "delete", left], [], "pass"]);
+});
+
+test("a workflow that was made though Clay answered an error is found and removed; a held or refused one isn't waited for", async () => {
+  clay({ create: "exit 1" });
+  await go("c");
+  expect([read().workflows, sent("workflows delete").length, verdicts().C9, why("C1").includes("exit 1 server_error")]).toEqual([[], 1, "pass", true]);
+  expect(readFileSync(join(out, "results.json"), "utf8")).not.toContain("Ptarmigan");
+  clay({ create: "held" });
+  await go("c");
+  expect([read().workflows, read().requests[0].decision, verdicts().C9]).toEqual([[], "denied", "pass"]);
+});
+
+test("a workflow Clay lists late is never taken for gone: C9 can't tell, and the next start removes it", async () => {
+  clay({ create: "exit 5", listedMs: 1_500 });
+  const first = await go("c");
+  expect([first.code, verdicts().C9, made()[0]!.gone]).toEqual([3, "couldn't tell", undefined]);
+  expect(first.io.screen).toContain("MAY BE THERE: workflow (Clay never gave its id)");
+  await go("c", only(/nothing else/), { absent: 3_000 });
+  expect([read().workflows, verdicts().C9]).toEqual([[], "pass"]);
+});
+
+test("one Clay never made leaves the list only at a later start, ten minutes on", async () => {
+  clay({ create: "lost" });
+  await go("c");
+  expect(verdicts().C9).toBe("couldn't tell");
+  await go("c", only(/nothing else/));
+  expect(verdicts().C9).toBe("couldn't tell");
+  writeFileSync(join(dir, "keep", "made.json"), JSON.stringify(made().map((t) => ({ ...t, at: "2026-01-01T00:00:00.000Z" }))));
+  await go("c", only(/nothing else/));
+  expect([verdicts().C9, made()[0]!.gone]).toEqual(["pass", true]);
+});
+
+test("a charge that shows up late is waited for, and nothing starts after it", async () => {
+  clay({ lateCost: { ms: 600, credits: 20 } });
+  const { io } = await go("c", person(), { settle: 900 });
+  expect([runsMade(), used(), verdicts().C2, verdicts().C12]).toEqual([1, 20, "couldn't tell", "couldn't tell"]);
+  expect(io.screen).toContain("That is more than 6: Clay charged more than its own price.");
+});
+
+test("a charge that shows up after C2 stops C11 from approving its run", async () => {
+  clay({ hold: true, lateCost: { after: "nodes test", credits: 20 } });
+  await go("c", only(/test-data|nodes test/));
+  expect([verdicts().C2, verdicts().C11, why("C11").includes("past 6 credits"), used()]).toEqual(["pass", "couldn't tell", true, 20]);
+  expect(read().workflows).toEqual([]);
+});
+
+test("starting again counts what was charged before; only a finished run may be given new credits, with a yes", async () => {
+  clay({ chargesMore: 4, loginEnds: "test-data run" });
+  expect((await go("c", only(/test-data/))).code).toBe(2);
+  const before = runsMade();
+  expect(before).toBe(1);
+  writeFileSync(state, JSON.stringify({ ...read(), is: { chargesMore: 4 } }));
+  const again = await go("c");
+  expect([runsMade(), used(), again.io.screen.includes("so 2 of 6 are left"), again.io.screen.includes("Allow 6 new")]).toEqual([before, 4, true, false]);
+  const no = await go("c", person([[/Allow 6 new/, "no"]]));
+  expect([runsMade(), no.io.screen.includes("Allow 6 new")]).toEqual([before, true]);
+  await go("c");
+  expect([runsMade(), used()]).toEqual([before + 1, 4]);
+});
+
+test("after a cut-off run whose workflows are gone, the next one still tells its own posts apart", async () => {
+  clay({ http: { draft: 503 }, loginEnds: "publish" });
+  expect((await go("c", only(/webhook|publish/))).code).toBe(2);
+  // Its workflows were deleted by hand, so Clay knows nothing of them or their runs.
+  writeFileSync(state, JSON.stringify({ ...read(), workflows: [], calls: [], is: {} }));
+  await go("c", only(/webhook|publish/));
+  expect([verdicts().C4, verdicts().C6, verdicts().C9]).toEqual(["pass", "pass", "pass"]);
+});
+
+test("a held run counts nothing once its request is denied, and stays counted when somebody else approved it", async () => {
+  clay({ hold: true });
+  await go("c", person([[/Approving starts|Approving runs|approve publishing|approve adding|approve the test/, "no"]]));
+  expect(saved().creditsUsed).toEqual({ partC: 0, counted: 0, most: 6 });
+  clay({ hold: true });
+  const io = person([[/Approving starts/, "no"], [/nodes test| publish wf_|<the throwaway webhook>|audiences create|"scheduled"|third throwaway/, "no"]]);
+  const ask = io.ask;
+  io.ask = async (q) => {
+    // While the clean-up asks, a person approves the held test run in Clay itself.
+    if (/Removing what this script made/.test(io.screen.slice(-900))) writeFileSync(state, JSON.stringify({ ...read(), requests: read().requests.map((r: { decision: string | null; action: string }) => ({ ...r, decision: r.decision ?? (r.action === "workflows.test-data.run" ? "approved" : null) })) }));
+    return ask(q);
+  };
+  await go("c", io);
+  expect(saved().creditsUsed!.counted).toBe(1);
+});
+
+test("a run that never ends counts at the most it can cost, and nothing starts beside it", async () => {
+  clay({ neverEnds: true });
+  const { io } = await go("c", person(), { appear: 400 });
+  expect([runsMade(), saved().creditsUsed, why("C2").includes("hasn't said for good")]).toEqual([1, { partC: 0, counted: 1, most: 6 }, true]);
+  expect(io.screen).toContain("it may become 1");
+});
+
+test("C5 passes on Clay's own code for a changed draft, and on no other error", async () => {
+  for (const [status, code, verdict] of [[500, "server_error", "couldn't tell"], [403, "auth_forbidden", "couldn't tell"], [409, "conflict", "pass"]] as const) {
+    clay({ hold: true, publishAnswer: { status, code } });
+    await go("c", only(/publish/));
+    expect([verdicts().C5, why("C5").includes(`status ${status}, ${code}`)]).toEqual([verdict, true]);
+  }
+  expect(readFileSync(join(out, "results.json"), "utf8")).not.toContain("Ptarmigan");
+});
+
+test("a post that may never have reached the webhook settles nothing; Clay's own no does", async () => {
+  const posts = /webhook|publish/;
+  for (const [answers, c4, c6] of [[{ draft: 503 }, "couldn't tell", "pass"], [{ paused: 429 }, "pass", "couldn't tell"], [{ draft: 302, paused: 302 }, "couldn't tell", "couldn't tell"], [{ draft: 404, paused: 410 }, "pass", "pass"], [{ live: 503 }, "couldn't tell", "couldn't tell"]] as const) {
+    clay({ http: answers });
+    await go("c", only(posts));
+    expect([answers, verdicts().C4, verdicts().C6]).toEqual([answers, c4, c6]);
+  }
+});
+
+test("runs are matched to what was posted: late ones, and those resuming starts", async () => {
+  const posts = /webhook|publish/;
+  clay({ runsDrafts: true, runLateMs: { unpublished: 700 } });
+  await go("c", only(posts));
+  expect([verdicts().C4, verdicts().C6]).toEqual(["fail", "pass"]);
+  clay({ resumeRuns: true });
+  await go("c", only(posts));
+  expect([verdicts().C6, why("C6")]).toEqual(["fail", "resuming also ran what was posted while paused."]);
+  // The same run, listed only after the watch, then one that can't be read.
+  clay({ runsPaused: true, runLateMs: { paused: 400 } });
+  await go("c", only(posts), { absent: 800 });
+  expect(verdicts().C6).toBe("fail");
+  clay({ runsPaused: true, noSteps: ["paused"] });
+  await go("c", only(posts));
+  expect([verdicts().C4, verdicts().C6, why("C6").includes("can't be tied to a post")]).toEqual(["couldn't tell", "couldn't tell", true]);
+});
+
+test("a held request has to show what C1 and C2 claim", async () => {
+  const want = { "no rows": ["fail", "pass"], "no input": ["fail", "couldn't tell"], "strange key": ["pass", "fail"], "other step": ["pass", "fail"] };
+  for (const [request, verdict] of Object.entries(want)) {
+    clay({ hold: true, request });
+    await go("c", only(/test-data|nodes test/));
+    expect([request, verdicts().C1, verdicts().C2]).toEqual([request, ...verdict]);
+  }
+  expect(why("C2")).toContain("doesn't name its step in nodeId");
+});
+
+test("a login that ends midway lists what is left; the next run removes it", async () => {
+  clay({ loginEnds: 24 });
+  const { code, io } = await go("c");
+  expect([code, verdicts().C9, why("C9").includes("run Part C")]).toEqual([2, "fail", true]);
+  expect(io.screen.split("Still in Clay")[1]).toContain("workflow wf_live");
+  expect(io.screen).toContain("Sign in again (gw client login)");
+  writeFileSync(state, JSON.stringify({ ...read(), is: {} }));
+  await go("c", only(/nothing else/));
+  expect([read().workflows, verdicts().C9]).toEqual([[], "pass"]);
+});
+
+test("Part C makes nothing without the admin role, without the budgets, or before an earlier run is cleaned up", async () => {
+  clay({ role: "workspace-member" });
+  const member = await go("c");
+  expect([member.code, sent("create"), member.io.screen.includes('is "workspace-member"')]).toEqual([2, [], true]);
+
+  clay({ budgetsFail: true });
+  await go("c");
+  expect([sent("create"), why("C1")]).toEqual([[], expect.stringContaining("exit 1 server_error")]);
+  expect(readFileSync(join(out, "results.json"), "utf8")).not.toContain("Ptarmigan");
+
+  clay();
+  await go("c", person([[/Removing what this script made/, "no"]]));
+  const creates = sent("create").length;
+  const again = await go("c", person([[/Removing what this script made/, "no"]]));
+  expect([again.code, sent("create").length, again.io.screen.includes("nothing new was made")]).toEqual([2, creates, true]);
+});
+
+test("C3 can't tell when Clay calls the draft valid", async () => {
+  for (const hold of [true, false]) {
+    clay({ hold, callsValid: true });
+    await go("c", only(/publish/));
+    expect([verdicts().C3, why("C3").includes("calls the draft valid")]).toEqual(["couldn't tell", true]);
+  }
+});
+
+test("show says which results are from another commit, and A9 knows another build of gw", async () => {
+  await go("b", person([[/Run this/, "no"], [/type the client/, "Kestrel"]]));
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, "results.json"), JSON.stringify({ about: "", clay: "live", results: [{ id: "B1", verdict: "pass", commit: "0123456789ab", why: "", ran: [] }] }));
+  const io = person();
+  expect(await main(["show"], { io, out, keep: join(dir, "keep") })).toBe(3);
+  expect(io.screen).toContain("1 of these results is from another commit");
+
+  const launcher = join(dir, "gw");
+  const repo = join(import.meta.dir, "..");
+  writeFileSync(launcher, `#!/bin/sh\nexec bun --config="${repo}/src/runtime.bunfig.toml" --no-env-file "${repo}/src/cli/main.ts" "$@"\n`);
+  expect([notThisBuild(launcher), notThisBuild(null)]).toEqual([null, "gw isn't installed here."]);
+  writeFileSync(launcher, `#!/bin/sh\nexec bun --config="${dir}/src/runtime.bunfig.toml" --no-env-file "${dir}/src/cli/main.ts" "$@"\n`);
+  expect(notThisBuild(launcher)).toContain("isn't built from this commit");
 });
 
 test("only listed commands may be sent, and changes only to what the script made", () => {
@@ -265,6 +475,9 @@ test("only listed commands may be sent, and changes only to what the script made
 test("what is kept has every key and no value of the client's", () => {
   expect(shape({ id: "wf_a1b2c3", status: "live", name: "Ptarmigan", owner: { email: "a@b.example" }, inputs: { "Jo's note": "x" }, at: "2026-01-31T23:59:59.999Z", n: 41, count: 3, ok: null, data: [1, 2, 3] }))
     .toEqual({ id: "<wf id>", status: "live", name: "<text>", owner: { email: "<email>" }, inputs: { "<key 1>": "<text>" }, at: "<date with milliseconds>", n: "<number>", count: 3, ok: null, data: [1, 2, "… 1 more"] });
+  // A client's field can be called anything, also a word that is kept elsewhere.
+  expect(shape({ filter: { type: "BinOp", key: "kestrel_tier" }, tools: [{ key: "slack-send" }], outputSchema: { status: { type: "Ptarmigan" } } }))
+    .toEqual({ filter: { type: "BinOp", key: "<text>" }, tools: [{ key: "slack-send" }], outputSchema: { "<key 1>": { "<key 1>": "<text>" } } });
   expect(shape({ status: "live", count: 3 }, { rows: true })).toEqual({ status: "<text>", count: "<number>" });
   expect(scrub("Jo Reed (jo@x.example, +1 415 555 0134) of Acme sent wf_a1b2c3 with 005SIM000000001AAA to https://x.example/hook/9 key sk9f8e7d6c5b4a3f2e1d0c", ["Acme", "Jo Reed"]))
     .toBe("<name> (<email>, <number>) of <name> sent <wf id> with <id> to <url> key <key>");
@@ -297,10 +510,10 @@ test("what a Repeat handed on is read wherever the list sits", () => {
   expect([whereIs({ name: "x", code: "abc" }, "bc"), whereIs({ v: [{ code: "abc" }] }, "bc"), whereIs({ code: null }, "bc")]).toEqual(["code", "v.0.code", null]);
 });
 
-test("the one-page checklist lists every check there is, by id and title", () => {
+test("the guide lists every check there is, by id and title", () => {
   const page = readFileSync(join(import.meta.dir, "..", "RELEASE-CHECKS.md"), "utf8");
   for (const c of [CHECKS_A, CHECKS_B, CHECKS_C].flatMap((x) => Object.values(x))) expect([c.id, page.includes(`| ${c.id} | ${c.title}`)]).toEqual([c.id, true]);
-  expect(page).toContain(`at most ${MOST_CREDITS} credits`);
+  expect(page).toContain(`starts no run that could take it past ${MOST_CREDITS} credits by Clay's own prices`);
 });
 
 test("in a real terminal, Ctrl-D is a no", async () => {

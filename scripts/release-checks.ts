@@ -9,19 +9,21 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
+import { type Factory, loadClient, loadFactory, stateDir } from "../src/core/factory.ts";
 import { clayVersion } from "../src/cli/claycli.ts";
 import { type Answer, Clay, Made } from "./release-checks/clay.ts";
+import { Credits } from "./release-checks/credits.ts";
 import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
 import { CHECKS_B, partB } from "./release-checks/part-b.ts";
-import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, readyToWrite, type Waits } from "./release-checks/part-c.ts";
+import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, type Waits } from "./release-checks/part-c.ts";
 import { exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo } from "./release-checks/record.ts";
 
 export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
 
   a     on your Mac: no Clay login, no credits, about 12 minutes
   b     live Clay, read only: about 9 minutes, no credits expected
-  c     live Clay, on throwaway workflows in a TEST workspace: about 11 minutes, at most ${MOST_CREDITS} credits
+  c     live Clay, on throwaway workflows in a TEST workspace: about 15 minutes, free by Clay's
+        prices, and it starts no run that could take it past ${MOST_CREDITS} credits by those prices
   show  what is settled so far
 
   --client <id>     the client whose Clay login b or c uses
@@ -61,8 +63,10 @@ export function parseArgs(argv: string[]): Options | string {
 
 export interface Setting {
   io: Io;
-  /** Where the results and the list of made things go. */
+  /** Where the results go. */
   out: string;
+  /** Where the list of made things and what they cost are kept: outside the checkout, which may be deleted. */
+  keep: string;
   waits?: Waits;
 }
 
@@ -85,7 +89,7 @@ function commands(): (command: string) => boolean {
  * Opens a client's Clay login: reads which workspace it is, shows it, and goes on only when the person types the
  * client's name. A login that opens another workspace than the client's own is refused.
  */
-async function openClient(part: "b" | "c", f: Factory, clientId: string, made: Made, rec: Recorder, io: Io): Promise<{ clay: Clay; balance: Answer }> {
+async function openClient(part: "b" | "c", f: Factory, clientId: string, made: Made, rec: Recorder, io: Io): Promise<{ clay: Clay; balance: Answer; role: string }> {
   const client = loadClient(f, clientId);
   const clay = new Clay(f, client, part, made, io);
   rec.known = clay.known = [client.id, client.name, client.domain ?? ""];
@@ -98,11 +102,11 @@ async function openClient(part: "b" | "c", f: Factory, clientId: string, made: M
   if (who.id !== client.clayWorkspaceId) throw new StopPart(`${client.id}'s login opens "${who.name}" (${who.id}), but the client is pinned to ${client.clayWorkspaceId}. Nothing more was sent.`);
   clay.workspace = who.id;
   io.say(`\n  Client:     ${client.name} (${client.id})\n  Workspace:  ${who.name} (${who.id})\n  Your role:  ${who.role}`);
-  if (part === "c") io.say(`\n  Part C makes three workflows and one saved audience here, starts at most ${MOST_RUNS} runs, and removes all of it again.\n  THE MOST IT CAN COST: ${MOST_CREDITS} credits. Expected: 0, since code steps are free. A run that could take it past ${MOST_CREDITS} by Clay's own prices isn't started.`);
+  if (part === "c") io.say(`\n  Part C makes three workflows and one saved audience here, starts at most ${MOST_RUNS} runs, and removes all of it again after a last yes from you.\n  EXPECTED COST: 0 credits, because code steps are free.\n  LIMIT: ${MOST_CREDITS} credits by Clay's own prices. A run that could go past that isn't started.\n  If Clay charges a run more than its price, that shows only afterwards. Then Part C can end above ${MOST_CREDITS}, and it starts no more runs once it sees that.`);
   const typed = ((await io.ask(`\n  To go on, type the client's name (${client.name}): `)) ?? "").trim().toLowerCase();
   if (typed !== client.name.toLowerCase()) throw new StopPart("Stopped: that isn't the client's name. Nothing more was sent.");
   const ran: Ran[] = [];
-  return { clay, balance: clay.run(ran, ["credits", "balance"]) };
+  return { clay, balance: clay.run(ran, ["credits", "balance"]), role: who.role };
 }
 
 export async function main(argv: string[], s: Setting): Promise<number> {
@@ -124,7 +128,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
   try {
     // Without a person at the keyboard nobody can see the workspace or say yes.
     if (!io.isTerminal) throw new StopPart("Run this yourself in a terminal: it asks before everything that matters.");
-    release = onlyOne(s.out);
+    release = onlyOne(s.keep);
     if (o.part === "a") {
       const rec = new Recorder(results, "live", commit, io);
       const work = realpathSync(mkdtempSync(join(tmpdir(), "gw-release-check-")));
@@ -142,14 +146,18 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     const f = loadFactory(o.factory && resolve(o.factory));
     const simulated = f.config.clay === "twin";
     const rec = new Recorder(simulated ? join(s.out, "rehearsal.json") : results, simulated ? "simulated" : "live", commit, io);
-    const made = new Made(join(s.out, simulated ? "made-rehearsal.json" : "made.json"));
-    const { clay, balance } = await openClient(o.part, f, o.client!, made, rec, io);
+    const made = new Made(join(s.keep, simulated ? "made-rehearsal.json" : "made.json"));
+    const { clay, balance, role } = await openClient(o.part, f, o.client!, made, rec, io);
     if (o.part === "b") {
       const has = commands();
       await partB(rec, clay, balance, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has);
     } else {
-      await readyToWrite(clay, rec);
-      await new PartC(rec, clay, s.waits ?? { appear: 60_000, absent: 20_000, every: 2_000 }).all();
+      const credits = new Credits(join(s.keep, simulated ? "credits-rehearsal.json" : "credits.json"), clay.workspace);
+      const c = new PartC(rec, clay, credits, s.waits ?? { appear: 60_000, absent: 20_000, every: 2_000, settle: simulated ? 0 : 60_000 });
+      // However it ends, it says what it left in Clay.
+      putAway = () => c.leave();
+      await c.start(role);
+      await c.all();
     }
     return end(rec, io);
   } catch (e) {
@@ -172,23 +180,25 @@ function show(path: string, io: Io): number {
   const { results, creditsUsed } = readReport(path, "live");
   const all = [CHECKS_A, CHECKS_B, CHECKS_C].flatMap((c) => Object.values(c));
   const head = git(["rev-parse", "--short=12", "HEAD"]);
+  const old = results.filter((r) => r.commit !== head);
   for (const c of all) {
     const r = results.find((x) => x.id === c.id);
-    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r && !r.commit.startsWith(head) ? `  (on ${r.commit})` : ""}`);
+    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r && r.commit !== head ? `  (on ${r.commit})` : ""}`);
   }
-  if (creditsUsed) io.say(`\nPart C used ${creditsUsed.partC ?? "an unknown number of"} credits (at most ${creditsUsed.most}).`);
+  if (old.length) io.say(`\n${old.length} of these results ${old.length === 1 ? "is" : "are"} from another commit than ${head}, the one you have now. Run those parts again.`);
+  if (creditsUsed) io.say(`\nClay charged ${creditsUsed.partC} credits for Part C${creditsUsed.counted > creditsUsed.partC ? `, and it may become ${creditsUsed.counted}: not every charge was final` : ""}.`);
   io.say(existsSync(path) ? `\nResults: ${path}` : "\nNothing was run yet.");
-  return results.length < all.length ? 3 : exitCode(results);
+  return exitCode(results) || (results.length < all.length || old.length ? 3 : 0);
 }
 
 if (import.meta.main) {
   const io = terminalIo();
   process.on("SIGINT", () => {
-    io.say("\nInterrupted. What finished is kept. If this was Part C, run it again: it first removes what it made, by exact id.");
+    io.say("\nInterrupted. What finished is kept.");
     putAway();
     process.exit(130);
   });
-  const code = await main(process.argv.slice(2), { io, out: join(REPO, ".agent-artifacts", "release-checks") });
+  const code = await main(process.argv.slice(2), { io, out: join(REPO, ".agent-artifacts", "release-checks"), keep: join(stateDir(), "release-checks") });
   io.close();
   process.exit(code);
 }

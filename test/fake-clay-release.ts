@@ -4,13 +4,24 @@
 //   hold: every run, publish, resume and delete is held for approval     nullSource: a held step test shows sourceRunId: null
 //   lateGoesLive: approving a publish publishes the draft as it is then   dropMs: a saved date loses its milliseconds
 //   blanksEmpty: NOT IN over blank IDs answers nothing                    acceptsBroken: a draft nothing starts can be published
-//   notAdmin: nobody may delete a workflow                                 loseCreate: the first create works, but its answer is lost
+//   notAdmin: nobody may delete a workflow
 //   others: how many workflows of somebody else are there                  priceless: an estimate can't be given
 //   codeCost: what each code step is priced at and charges                 chargesMore: what a run charges on top of its price
 //   codeAt: where a snapshot keeps a step's code ("nowhere": it doesn't)   hidesTests: step tests aren't on the run list
 //   repeatGives: "empty" hands a failed item on as null, "failed" fails the whole Repeat; without it the item is left out
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
+// What goes wrong:
+//   create: how the first create goes wrong though it worked: "exit 1", "exit 5", "cut" (Ctrl-C). It didn't work: "held", "lost"
+//   listedMs: that workflow is on the list only after this long           role: the login's role
+//   loginEnds: after this many calls, or a command with this word, the login is over                     budgetsFail: the budgets can't be listed
+//   lateCost: { ms, credits }: what a run costs shows this long after it, or with { after } once a command with that word came
+//   neverEnds: runs stay running
+//   publishAnswer: { status, code } of an approved publish                 callsValid: Clay calls every draft valid
+//   request: how a held test's request shows less or more: "no rows", "no input", "strange key", "other step"
+//   http: { draft, paused, live }: the webhook's own answers, which then start nothing
+//   runLateMs: { <row>: ms }: that post's run is listed late               resumeRuns: resuming runs what was posted while paused
+//   noSteps: the posts whose run shows no steps
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -30,7 +41,9 @@ const copy = <T>(v: T): T => structuredClone(v);
 const wf = (x: string) => s.workflows.find((w: any) => w.id === x) ?? fail(6, "not_found", `No workflow ${x}`);
 const trigger = (x: string) => s.workflows.flatMap((w: any) => w.triggers).find((t: any) => t.id === x) ?? fail(6, "not_found", `No trigger ${x}`);
 const hold = (action: string, workflowId: string, inner: object, then: string[], draft?: unknown): never => {
-  const r = { id: id("aar"), action, input: { workflowId, input: inner }, display: null, offeredRule: { scopeType: "cli_user" }, decision: null, result: null, then, draft };
+  const step = action === "workflows.nodes.test";
+  const shows: any = { "no rows": step ? inner : { triggerId: "trg_1a2b3" }, "no input": {}, "strange key": { ...inner, fromHere: true }, "other step": step ? { ...inner, nodeId: "wfn_other1" } : inner }[s.is.request as string] ?? inner;
+  const r = { id: id("aar"), action, input: { workflowId, input: shows }, display: null, offeredRule: { scopeType: "cli_user" }, decision: null, result: null, then, draft };
   s.requests.push(r);
   return fail(1, "approval_required", "Approval required for this action.", { mode: "auto", actionApprovalRequestId: r.id });
 };
@@ -51,7 +64,7 @@ const startRun = (w: any, job: { node?: string; inputs: any }) => {
     else step(n, job.inputs, { answer: "one" }, job.inputs.check === "fail" ? "ValueError: made to fail" : undefined);
   }
   w.snapshots[id("snap")] = copy(w.nodes);
-  const run = { runId: id("wfr"), status: steps.some((x) => x.status === "failed") ? "failed" : "completed", createdAt: new Date().toISOString(), steps, hidden: !!job.node && !!s.is.hidesTests, actionCreditsUsed: priceOf(nodes) + (s.is.chargesMore ?? 0) };
+  const run = { runId: id("wfr"), status: s.is.neverEnds ? "running" : steps.some((x) => x.status === "failed") ? "failed" : "completed", createdAt: new Date().toISOString(), steps, hidden: !!job.node && !!s.is.hidesTests, actionCreditsUsed: priceOf(nodes) + (s.is.chargesMore ?? 0) };
   w.runs.unshift(run);
   return { id: run.runId };
 };
@@ -62,19 +75,37 @@ const publish = (w: any, nodes: any[]) => {
   for (const t of w.triggers) if (t.status === "draft") t.status = "live";
   return { workflow: { id: w.id, publishedSnapshotId: w.publishedSnapshotId } };
 };
+const setStatus = (t: any, status: string) => {
+  t.status = status;
+  const w = s.workflows.find((x: any) => x.triggers.includes(t));
+  if (status === "live") w.runs.unshift(...(w.queued ?? []).splice(0));
+};
 const remove = (w: any) => (s.workflows = s.workflows.filter((x: any) => x !== w), { ok: true });
 
 const two = args.slice(0, 2).join(" ");
 const three = args.slice(0, 3).join(" ");
-if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
+if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
+if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: s.is.role ?? "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
 if (two === "credits balance") ok({ balance: s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
+if (two === "budgets list" && s.is.budgetsFail) fail(1, "server_error", "The plan of Ptarmigan Ltd has no budgets");
 if (two === "budgets list") ok({ data: [{ id: "budget_1a2b3", name: "Kestrel tests" }] });
 
-if (two === "workflows list") ok({ data: s.workflows.map(({ id, name }: any) => ({ id, name })) });
+if (two === "workflows list") ok({ data: s.workflows.filter((w: any) => !(w.listedAt > Date.now())).map(({ id, name }: any) => ({ id, name })) });
 if (two === "workflows create") {
+  const wrong = s.lost ? undefined : s.is.create;
+  s.lost = true;
+  if (wrong === "lost") fail(5, "network_error", "socket hang up");
+  if (wrong === "held") hold("workflows.create", "", {}, ["nothing"]);
   const w = { id: id("wf"), name: flag("--name"), publishedSnapshotId: null, triggers: [], nodes: [], rows: [], runs: [], snapshots: {} };
   s.workflows.push(w);
-  if (s.is.loseCreate && !s.lost) (s.lost = true), fail(5, "network_error", "socket hang up");
+  if (wrong && s.is.listedMs) (w as any).listedAt = Date.now() + s.is.listedMs;
+  if (wrong === "exit 1") fail(1, "server_error", "Ptarmigan Ltd's workspace is busy");
+  if (wrong === "exit 5") fail(5, "network_error", "socket hang up");
+  if (wrong === "cut") {
+    save();
+    process.kill(process.pid, "SIGINT");
+    await Bun.sleep(5_000);
+  }
   ok({ id: w.id, name: w.name });
 }
 if (two === "workflows get") { const w = wf(args[2]!); ok({ id: w.id, name: w.name, publishedSnapshotId: w.publishedSnapshotId }); }
@@ -92,7 +123,7 @@ if (two === "workflows publish") {
   if (r.error) fail(2, r.error.code, r.error.message);
   ok(r);
 }
-if (three === "workflows graph validate") ok({ valid: wf(args[3]!).triggers.length > 0, errors: [] });
+if (three === "workflows graph validate") ok({ valid: !!s.is.callsValid || wf(args[3]!).triggers.length > 0, errors: [] });
 if (three === "workflows graph get") ok({ mode: "full", nodes: wf(args[3]!).nodes });
 if (three === "workflows snapshots list") ok({ data: Object.keys(wf(args[3]!).snapshots).reverse().map((x) => ({ id: x })) });
 if (three === "workflows snapshots get") {
@@ -118,7 +149,7 @@ if (three === "workflows triggers list") ok({ data: wf(flag("--workflow-id")!).t
 if (three === "workflows triggers update") {
   const t = trigger(args[3]!);
   if (s.is.hold && input().status === "live") hold("workflows.triggers.update", s.workflows.find((w: any) => w.triggers.includes(t)).id, input(), ["live", t.id]);
-  t.status = input().status;
+  setStatus(t, input().status);
   ok({ resourceId: t.id, operation: "updated" });
 }
 if (three === "workflows test-data add") { const w = wf(args[3]!); w.rows.push({ id: id("wfts"), ...JSON.parse(flag("--rows")!)[0] }); ok({ data: w.rows }); }
@@ -129,12 +160,12 @@ if (three === "workflows test-data run") {
   if (s.is.hold) hold("workflows.test-data.run", w.id, { triggerId: flag("--trigger"), rowIds: flag("--rows")!.split(",") }, ["run", w.id, job]);
   ok({ data: [{ row: { id: flag("--rows") }, run: startRun(w, job) }] });
 }
-if (three === "workflows runs list") ok({ data: wf(args[3]!).runs.filter((r: any) => !r.hidden).map(({ steps: _, hidden: _h, ...r }: any) => r) });
+if (three === "workflows runs list") ok({ data: wf(args[3]!).runs.filter((r: any) => !r.hidden && !(r.listedAt > Date.now())).map(({ steps: _, hidden: _h, ...r }: any) => r) });
 const run = (x: string) => s.workflows.flatMap((w: any) => w.runs).find((r: any) => r.runId === x) ?? fail(6, "not_found", `No run ${x}`);
 if (three === "workflows runs steps") ok({ data: run(args[4]!).steps });
 if (three === "workflows runs get") {
   const r = run(args[3]!);
-  ok({ runId: r.runId, status: r.status ?? "completed", dataCreditsUsed: 0, actionCreditsUsed: r.actionCreditsUsed ?? 0, nodes: (r.steps ?? []).map(({ stepInputs: _i, stepOutputs: _o, ...x }: any) => x) });
+  ok({ runId: r.runId, status: r.status ?? "completed", dataCreditsUsed: 0, actionCreditsUsed: (r.actionCreditsUsed ?? 0) + (s.is.lateCost && (s.is.lateCost.after ? s.calls.some((c: string[]) => c.join(" ").includes(s.is.lateCost.after)) : Date.now() - Date.parse(r.createdAt) >= s.is.lateCost.ms) ? s.is.lateCost.credits : 0), nodes: (r.steps ?? []).map(({ stepInputs: _i, stepOutputs: _o, ...x }: any) => x) });
 }
 
 if (args[0] === "approvals") {
@@ -145,8 +176,8 @@ if (args[0] === "approvals") {
   if (args[1] === "deny") { r.decision = "denied"; ok({ ...shown, decision: "denied" }); }
   r.decision = "approved";
   const w = s.workflows.find((x: any) => x.id === r.input.workflowId);
-  const body: any = then[0] === "run" ? { data: [{ run: startRun(w, then[2]) }] } : then[0] === "publish" ? publish(w, s.is.lateGoesLive ? w.nodes : draft) : then[0] === "live" ? ((trigger(then[1]).status = "live"), { operation: "updated" }) : remove(w);
-  r.result = { status: body.error ? 400 : 200, body };
+  const body: any = then[0] === "run" ? { data: [{ run: startRun(w, then[2]) }] } : then[0] === "publish" && s.is.publishAnswer && w.triggers.length ? { error: { code: s.is.publishAnswer.code, message: "The draft of Ptarmigan Ltd" } } : then[0] === "publish" ? publish(w, s.is.lateGoesLive ? w.nodes : draft) : then[0] === "live" ? (setStatus(trigger(then[1]), "live"), { operation: "updated" }) : remove(w);
+  r.result = { status: body.error ? (then[0] === "publish" && w.triggers.length && s.is.publishAnswer?.status) || 400 : 200, body };
   ok({ ...shown, decision: "approved", result: r.result });
 }
 

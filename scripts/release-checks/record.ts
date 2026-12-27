@@ -33,7 +33,8 @@ export interface Result extends Outcome {
 export interface Report {
   about: string;
   clay: "live" | "simulated";
-  creditsUsed?: { partC: number | null; most: number };
+  /** What Clay charged for Part C's runs in this workspace, and the same with every charge that isn't final at its most. */
+  creditsUsed?: { partC: number; counted: number; most: number };
   results: Result[];
 }
 
@@ -132,8 +133,8 @@ const unquoted = (s: string) => s.replace(/"[^"]{1,200}"/g, '"<text>"').replace(
 
 const WORD_KEYS = new Set(["status", "action", "decision", "code", "kind", "type", "nodeType", "triggerType", "dataType", "operator", "operation", "entityType", "combinationMode", "tier", "scopeType", "recurrenceType", "periodUnit", "timeUnit", "mode", "waitStatus", "role", "key", "actionKey"]);
 const NUMBER_KEYS = new Set(["count", "balance", "actionExecutionBalance", "limit", "number", "data", "action", "dataCreditsUsed", "actionCreditsUsed", "status", "nodeCount", "basic", "actionExecution"]);
-/** Objects whose keys are the client's own field and input names. */
-const NAMED_BY_CLIENT = new Set(["properties", "inputs", "values", "fields", "inputMappingConfig", "inputOverrides", "inputSchema", "mappedParameters"]);
+/** Objects whose keys, all the way down, are the client's own field and input names. */
+const NAMED_BY_CLIENT = new Set(["properties", "inputs", "values", "fields", "inputMappingConfig", "inputOverrides", "inputSchema", "outputSchema", "mappedParameters"]);
 
 function textShape(key: string, v: string): string {
   if (/^\d{4}-\d{2}-\d{2}T[\d:]+(\.\d+)?/.test(v)) return /\.\d+/.test(v) ? "<date with milliseconds>" : "<date>";
@@ -146,26 +147,35 @@ function textShape(key: string, v: string): string {
   return v === "" ? "" : "<text>";
 }
 
-/** The shape of Clay's answer: every key and type, and no value that belongs to the client. `rows` hides words and numbers too. */
-export function shape(v: unknown, o: { rows?: boolean } = {}, key = "", depth = 0): unknown {
+interface Hide {
+  /** Words and numbers too: what is read is somebody's data. */
+  rows?: boolean;
+  /** Inside a filter, whose `key` is a field of the client's. */
+  filter?: boolean;
+  /** Inside an object the client named the keys of. */
+  named?: boolean;
+}
+
+/** The shape of Clay's answer: every key and type, and no value that belongs to the client. */
+export function shape(v: unknown, o: Hide = {}, key = "", depth = 0): unknown {
   if (v === null || typeof v === "boolean") return v;
   if (typeof v === "number") return !o.rows && NUMBER_KEYS.has(key) ? v : "<number>";
-  if (typeof v === "string") return o.rows ? textShape("", v) : textShape(key, v);
+  if (typeof v === "string") return textShape(o.rows || (o.filter && key === "key") ? "" : key, v);
   if (Array.isArray(v)) return depth > 9 ? "<list>" : [...v.slice(0, 2).map((x) => shape(x, o, key, depth + 1)), ...(v.length > 2 ? [`… ${v.length - 2} more`] : [])];
   if (typeof v !== "object") return "<unknown>";
   if (depth > 9) return "<object>";
-  const hidden = NAMED_BY_CLIENT.has(key);
-  return Object.fromEntries(Object.entries(v).map(([k, x], i) => [!hidden && /^[A-Za-z][A-Za-z_|]{0,39}$/.test(k) ? k : `<key ${i + 1}>`, shape(x, o, k, depth + 1)]));
+  const inside = { ...o, filter: o.filter || key === "filter", named: o.named || NAMED_BY_CLIENT.has(key) };
+  return Object.fromEntries(Object.entries(v).map(([k, x], i) => [!inside.named && /^[A-Za-z][A-Za-z_|]{0,39}$/.test(k) ? k : `<key ${i + 1}>`, shape(x, inside, inside.named ? "" : k, depth + 1)]));
 }
 
 const MOST_KEPT = 1_800;
 const cut = (s: string) => (s.length > MOST_KEPT ? `${s.slice(0, MOST_KEPT)} … cut` : s);
 
-/** Clay's answer as it is shown and kept. */
-export function kept(a: { json?: unknown; error?: { code: string; message: string; details?: unknown } }, known: readonly string[], o: { rows?: boolean } = {}): string {
+/** Clay's answer as it is kept, or as it is shown: Clay's own sentences are for the screen, because they can name anything. */
+export function kept(a: { json?: unknown; error?: { code: string; message: string; details?: unknown } }, known: readonly string[], o: { rows?: boolean; screen?: boolean } = {}): string {
   if (a.error) {
     const { code, message, details } = a.error;
-    return cut(JSON.stringify({ error: { code, message: scrub(unquoted(message), known).slice(0, 400), ...(details === undefined ? {} : { details: shape(details, o) }) } }));
+    return cut(JSON.stringify({ error: { code, message: o.screen ? scrub(unquoted(message), known).slice(0, 400) : "<on the screen only>", ...(details === undefined ? {} : { details: shape(details, o) }) } }));
   }
   return a.json === undefined ? "(no JSON)" : cut(JSON.stringify(shape(a.json, o)));
 }
@@ -217,7 +227,10 @@ export class Recorder {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (e instanceof StopPart) stop = e;
-      outcome = { verdict: "couldn't tell", why: e instanceof NotRun || e instanceof StopPart ? message : `The check itself broke: ${message}` };
+      const ours = e instanceof NotRun || e instanceof StopPart;
+      // An error nobody planned can quote what Clay said. With a client's login its text stays on the screen.
+      if (!ours && this.known.length) this.io.say(`  ${message}`);
+      outcome = { verdict: "couldn't tell", why: ours ? message : this.known.length ? "The check itself broke; what it said is on your screen only. Run this part again." : `The check itself broke: ${message}` };
     }
     const result = this.keep(c, { ...outcome, ran, seconds: Math.round((Date.now() - began) / 1000) });
     if (stop) throw stop;
@@ -233,13 +246,15 @@ export class Recorder {
     const report = readReport(this.path, this.clay);
     report.results = [...report.results.filter((r) => r.id !== c.id), result].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
     writePrivate(this.path, report);
-    this.done.push(result);
+    const at = this.done.findIndex((r) => r.id === c.id);
+    if (at < 0) this.done.push(result);
+    else this.done[at] = result;
     this.io.say(`${mark(result.verdict)} ${c.id} ${result.verdict}: ${result.why}`);
     return result;
   }
 
-  credits(used: number | null, most: number): void {
-    writePrivate(this.path, { ...readReport(this.path, this.clay), creditsUsed: { partC: used, most } });
+  credits(partC: number, counted: number, most: number): void {
+    writePrivate(this.path, { ...readReport(this.path, this.clay), creditsUsed: { partC, counted, most } });
   }
 }
 

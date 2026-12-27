@@ -1,8 +1,8 @@
 /** Part A: what only a Mac can show. No Clay login, no model calls: simulated Clay and a stand-in for Claude, in temp folders. */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { VERSION } from "../../src/version.ts";
 import { type Check, type Io, NotRun, type Outcome, type Ran, type Recorder, saw, yes } from "./record.ts";
 
@@ -392,8 +392,19 @@ export async function sleepAndWake(work: string, io: Io, slow = 100, asleep = 45
   }
 }
 
+/** Why the installed gw isn't this checkout's, or null: its source has to be the same, file by file. */
+export function notThisBuild(gw: string | null): string | null {
+  if (!gw) return "gw isn't installed here.";
+  // The installer's launcher names the folder it runs; a linked checkout is the file itself.
+  const at = /exec bun .*"([^"]+)\/src\/cli\/main\.ts"/.exec(readFileSync(gw, "utf8"))?.[1] ?? resolve(realpathSync(gw), "..", "..", "..");
+  const same = ["src", "herdr-plugin", "prompts"].every((d) => spawnSync("diff", ["-rq", join(at, d), join(REPO, d)], { encoding: "utf8", timeout: 30_000 }).status === 0);
+  return same ? null : "The installed gw isn't built from this commit.";
+}
+
 async function herdr(work: string, io: Io, ran: Ran[], has: (command: string) => boolean): Promise<Outcome> {
   if (!Bun.which("herdr")) throw new NotRun("Herdr isn't installed here.");
+  const wrong = notThisBuild(Bun.which("gw"));
+  if (wrong) throw new NotRun(`${wrong} Herdr runs the installed gw, so install this commit first (step 1 of RELEASE-CHECKS.md). Then run: bun scripts/release-checks.ts a --only A9`);
   const f = await factory(join(work, "herdr"));
   for (const id of ["check-01", "check-02"]) {
     const r = await gwHere([...IDEA.slice(0, -1), id], { cwd: f.root, env: f.env });
@@ -403,7 +414,6 @@ async function herdr(work: string, io: Io, ran: Ran[], has: (command: string) =>
   const theirs = spawnSync("gw", ["--version"], { encoding: "utf8", timeout: 20_000 });
   const installed = theirs.status === 0 ? theirs.stdout.trim() : "none";
   ran.push({ command: "gw --version", exitCode: theirs.status ?? -1, answer: installed });
-  io.say(`  Herdr runs the installed gw (${installed}), not this checkout (${VERSION} plus this branch).${installed.includes(VERSION) ? "" : " It isn't the build you are about to release: install that first, then run --only A9."}`);
   io.say(`  In another terminal, open a session of its own on a throwaway factory:\n\n    GW_HOME='${f.root}' GW_TWIN_WORKSPACE=seeded herdr --session gw-check\n`);
   const looks: [string, string, boolean][] = [
     ["prefix+m opens the board and shows acme/check-01 and acme/check-02", "board", true],
