@@ -389,6 +389,21 @@ When the plan itself says Build may stop, or that nothing may be sent or found, 
       and stops if it fails. What you can do: Run Find won deals once in Clay before you approve
 ```
 
+Then it says whether everything you asked for or agreed to is in the plan. The list is each sentence of your idea, how it was read, and each question you answered or took the default for. Research, Spec and Plan each state where every item is, or that it is left out and why, and `gw` checks that none is missing. When something is left out, you see it in your own words, with the plan's reason:
+
+```txt
+  The plan names a place for 7 of the 9 things you agreed to:
+    Left out: you said "also list end users who left" (asked: Which accounts should it cover?). The
+      plan's reason: This version only reads accounts, and a list of people who left needs a second
+      search
+    This client has no data for this: you said "skip anyone who unsubscribed by phone" (asked: Who
+      is never contacted?). The CRM has no field for it
+    To have one of these in the plan, send it back and name it: gw reject acme/crm --gate A --to
+      plan --comment "<what is wrong>"
+```
+
+When nothing is left out, one line says what was checked, and no more: `The plan names a place for each of the 9 things you agreed to.` Whether that place does what you meant is yours to judge: `gw` never compares your words with the plan's. What you wrote when you sent a plan back isn't on the list; the next plan has to answer it point by point. A plan made before `gw` asked for this has no such statement, so the gate says that it wasn't checked, and you can still approve. Functions, routines, segments and one-off searches have no plan and no such list.
+
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
 The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.

@@ -116,6 +116,9 @@ function firstError(play: PlayState): string {
 const acceptsNote = (list: GateAList | null): string =>
   [
     list?.risks.length ? (list.risksSaid === "unsaid" ? `; tell the user first: ${list.risks.join("; ")}` : `; tell the user first what the plan itself says: ${list.risks.join("; ")}`) : "",
+    list?.agreed?.state === "unchecked" ? "; tell the user first: This plan doesn't say whether it leaves out anything they agreed to, so gw didn't check that" : "",
+    list?.agreed?.leftOut.length || list?.agreed?.unsaid.length ? `; the plan leaves out things the user agreed to, so tell them each before they decide: ${[...list.agreed.leftOut, ...list.agreed.unsaid].join("; ")}` : "",
+    list?.agreed?.outOfReach.length ? `; tell the user once, as a plain fact: ${list.agreed.outOfReach.join("; ")}` : "",
     list?.kept.length ? `; kept from the user's earlier approval, and given again by the next one, so tell them: ${list.kept.map((x) => x.text).join("; ")}` : "",
     list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
     list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",

@@ -60,6 +60,7 @@ import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, c
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
+import { agreedErrors, statesAgreed } from "./agreed.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
@@ -1731,7 +1732,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewritten.map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
-    if (!errors.length) errors = stageErrors();
+    // What became of each thing the person agreed to is asked of the stage that just ran, never of an older play's files (ORCHID-744).
+    if (!errors.length) errors = [...stageErrors(), ...(play.deliverable === "workflow" && statesAgreed(play.stage) ? agreedErrors(ctx.dir, play.stage, play.idea) : [])];
     // After the stage's own validation, whose messages are more specific: anything else it wrote must still parse.
     if (!errors.length) errors = schemaErrors;
     if (!errors.length && play.stage === "plan") {

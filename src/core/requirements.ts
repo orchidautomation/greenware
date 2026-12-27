@@ -43,6 +43,8 @@ export type Requirement = z.infer<typeof Requirement>;
 export const RequirementsFile = z.object({
   decisions: z.array(z.object({ id: z.string().regex(/^D\d+$/), title: z.string().min(1) })).min(1),
   requirements: z.array(Requirement).min(1),
+  /** Which requirement carries each thing the person agreed to, or why none does. Read by agreed.ts, which says what is wrong with it. */
+  agreed: z.unknown().optional(),
 });
 export type RequirementsFile = z.infer<typeof RequirementsFile>;
 
@@ -86,6 +88,8 @@ export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
       [words, replanned] = [false, true];
       since.clear();
     }
+    // The idea read again gets new questions under the same numbers: a default taken before is not this Q3's.
+    if (e.type === "stage.started" && e.stage === "decompose") taken.clear();
     if (e.type === "question.answered" && e.data?.id) {
       since.add(e.data.id);
       if (e.data.by === "default") taken.add(e.data.id);

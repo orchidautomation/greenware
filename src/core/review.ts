@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { type Confirmed, confirmedChecks, confirmedCounts, confirmedInShort, confirmedLines, confirmedOpening, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
+import { agreedLines, askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
 import { acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -387,12 +387,14 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     // A risk stands before everything; that the plan names none is no reason to push the workspace down.
     const risks = typeof shown === "string" ? [] : riskLines(shown);
     const none = typeof shown !== "string" && shown.risksSaid === "none";
+    const agreed = typeof shown === "string" ? [] : agreedLines(shown.agreed);
+    const allIn = typeof shown !== "string" && shown.agreed?.state === "all";
     // First of all: what leaves every row with nobody is never a footnote.
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text: visible(text), tone: "bad" }));
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...(allIn ? [] : agreed), ...reps, target, ...(none ? risks : []), ...(allIn ? agreed : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);

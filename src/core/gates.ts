@@ -874,7 +874,7 @@ function sameAgain(command: "reject" | "reopen", ref: PlayRef, d: { vouched?: Vo
 const asTyped = (words: string) => linesOf(words).join("; ");
 
 /** `gw reject` with the person's words, or a placeholder when they don't say what to change, going on as the approval would have. */
-function rejectCommand(f: Factory, state: PlayState, gate: "A" | "B", comment: string, d: ApprovalFlags): string {
+export function rejectCommand(f: Factory, state: PlayState, gate: "A" | "B", comment: string, d: ApprovalFlags): string {
   const again = wordsAgain(f, state, comment);
   const words = classifyReply(comment) === "vague" || isBareAcknowledgement(comment) || !comment.trim() ? `"<what is wrong>"` : quoteArg(asTyped(again.words));
   const who = changesWho(comment);

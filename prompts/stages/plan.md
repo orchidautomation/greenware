@@ -113,3 +113,5 @@ Official Clay reference (when installed): read `{{claySkillsDir}}/workflows/SKIL
 
    **The person's answers bind the plan.** Every question in `questions.json` the person answered (`answeredBy: "human"`) is a binding input: cite its id (`Q3`) in `plan.md` where the plan applies it, so Gate A can show the answer beside that line. If the plan doesn't follow an answer (a different route made primary, their route demoted to a fallback, a cap or filter changed), never do it quietly: add a `## Deviations from your answers` section listing each one (`- Q3: you said …; the plan does …, because …`) and ask for their ruling on each in a `decisions` entry that names it in `clarify`, with what `changed`. Plan validation fails on an answered question the plan doesn't cite, and on a listed deviation with no ruling asked, unless a Gate A ruling in `feedback/` already names that question.
 7. Write `workflow.mmd`, a Mermaid `flowchart LR` of the graph: trigger → nodes → conditionals (label branches) → destinations. Keep it under about 20 nodes, collapsing linear runs.
+
+{{agreed}}
