@@ -14,6 +14,7 @@ import { loadPlay, type PlayRef, refString } from "../core/play.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { ListChanged } from "../core/setup.ts";
+import { isSampleLine } from "../core/test-sample.ts";
 import { flagWords, GO_ON, type TypedFlag } from "../core/typed-flags.ts";
 import { commandOf } from "./args.ts";
 import { docsFor } from "./docs-links.ts";
@@ -127,6 +128,8 @@ export function nextFor(play: PlayState, step: Next, width = termWidth()): strin
 /**
  * The rest of the engine's status message after its first clause (requirements, gold data still missing, a
  * credit warning), dimmed and wrapped so nothing a person decides on is hidden; warnings are red.
+ * Past `max` parts the rest is counted, except a part that names a flag: the decision needs it, so it is
+ * always here, and before how much was tested (ORCHID-799). Those lines are always here too, and take no other's place.
  * The full text stays in `gw show`.
  */
 export function detailLines(play: PlayState, width = termWidth(), max = 5): string[] {
@@ -137,8 +140,14 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
     else parts.push(piece);
   }
   // Wrapped, not cut: these can carry the exact flag or file the decision needs.
-  const lines = parts.slice(0, max).flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
-  if (parts.length > max) lines.push(dim(`  · ${parts.length - max} more: gw show ${refString(play)}`));
+  const flag = (x: string) => /(^|\s)--[a-z]/.test(x);
+  const sample = parts.findIndex(isSampleLine);
+  const needed = sample < 0 ? [] : parts.slice(sample).filter((x) => flag(x) && !isSampleLine(x));
+  const ordered = sample < 0 ? parts : [...parts.slice(0, sample), ...needed, ...parts.slice(sample).filter((x) => !needed.includes(x))];
+  const first = new Set(ordered.filter((x) => !isSampleLine(x)).slice(0, max));
+  const kept = ordered.filter((x) => first.has(x) || flag(x) || isSampleLine(x));
+  const lines = kept.flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
+  if (parts.length > kept.length) lines.push(dim(`  · ${parts.length - kept.length} more: gw show ${refString(play)}`));
   return lines;
 }
 
