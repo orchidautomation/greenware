@@ -267,9 +267,9 @@ test("a play built before Greenware recorded lists is named as unknown, not as f
   save(["b@optedout.example"]);
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   expect(oldLists(f, "acme")).toEqual([expect.objectContaining({ unknown: ["customers"], lists: [] })]);
-  expect(liveListLines("customers", listsNow(f, "acme"), 300, false).join("\n")).toContain("treat it as holding an old one");
+  expect(liveListLines("customers", listsNow(f, "acme"), 300, false).join("\n")).toContain("Treat it as holding an old one");
   expect(items().filter(([kind]) => kind === "opt-out")).toEqual([["opt-out", expect.stringContaining('may be contacting people on the new list: no record says which version of "customers" it holds')]]);
-  expect(quietLines(f, undefined, checkAll(f), 200).join("\n")).toContain("no record says which version");
+  expect(quietLines(f, undefined, checkAll(f), 200).join("\n")).toContain("is gone, so people on it can be contacted");
 });
 
 // ---------- health ----------
