@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { hideArgs, hideClay, hideClayAnswer, hideCommand, hidePrivate, hideToolInput, holdsMarker } from "../src/core/private-data.ts";
-import { hideFilter, hideQuery } from "../src/core/kept-filter.ts";
+import { hideFilter, hideQuery, namesLeftOut } from "../src/core/kept-filter.ts";
 import catalog from "../src/clay/action-catalog.json";
 import { signRecord } from "../src/core/integrity.ts";
 import { changedSettings, recordTrigger } from "../src/core/trigger-record.ts";
@@ -77,8 +77,31 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
     const shown = said(hideFilter({ type: "ColOp", operator: "NoItems", dataPath: ["lists"], condition: is("domain", "Equal", "globex.example") }));
     expect(shown).not.toContain("globex");
   });
+  test("whatever is left out is hidden, unless its field is one of Clay's own that says nothing about who", () => {
+    const own = (id: string, operator: string, value: unknown) => ({ type: "BinOp", key: id, dataPath: ["account_entity_field_values", "field", id], operator, value });
+    for (const [field, value] of [["customer", "Jane Doe"], ["organization", "Northwind"], ["origin_source_id", "0015g00000AbCdE"], ["audf_x1", "Northwind"], ["audf_status", "Jane Doe"], ["Industry", "Jane Doe"]] as const) {
+      for (const operator of ["NotEqual", "NotContain"]) expect([field, said(hideFilter(own(field, operator, value)))]).toEqual([field, said(own(field, operator, "[hidden-by-greenware: 1 opt-out value]"))]);
+      expect(said(hideFilter({ type: "ColOp", operator: "NoItems", condition: own(field, "Equal", value) }))).not.toContain(value);
+      expect(hideFilter(own(field, "Equal", value))).toEqual(own(field, "Equal", value));
+    }
+    // The key and the way to the field name one field: where they differ, nothing is certain.
+    expect(said(hideFilter({ ...own("industry", "NotEqual", "Jane Doe"), dataPath: ["account_entity_field_values", "field", "audf_x1"] }))).not.toContain("Jane");
+    for (const f of [own("industry", "NotEqual", "Retail"), own("country", "NotContain", ["US", "CA", "MX", "BR"]), own("audf_day", "NotEqual", "2026-09-01")]) expect(hideFilter(f)).toBe(f);
+    expect(said(hideFilter(own("industry", "NotEqual", "jo@northwind.example")))).not.toContain("jo@");
+  });
+  test("a bare number that is left out goes where its field says who, or where there are several; what an older gw wrote had them", () => {
+    for (const [field, value, said] of [["account_id", 12345, "[hidden-by-greenware: 1 opt-out value]"], ["score", [1, 2, 3], ["[hidden-by-greenware: 3 opt-out values]"]]] as const) {
+      expect(hideFilter(is(field, "NotEqual", value))).toEqual(is(field, "NotEqual", said));
+      expect(hideFilter(is(field, "NotEqual", value), null, false, true)).toEqual(is(field, "NotEqual", value));
+    }
+    for (const f of [is("employees", "NotEqual", 100), is("account_id", "Equal", 12345), is("industry", "NotEqual", [1, 2, 3])]) expect(hideFilter(f)).toBe(f);
+    expect(hideFilter(is("employees", "Equal", 100), null, true)).toEqual(is("employees", "Equal", "[hidden-by-greenware: 1 value]"));
+  });
   test("an ordinary rule is the same object", () => {
     for (const f of [and(is("industry", "NotEqual", "Consulting"), is("employees", "GreaterThan", 100)), is("last_seen", "NotWithinLast", 90), is("title", "ContainAny", ["VP", "Head", "Director"]), is("domain", "EndsWith", ".example"), is("email", "NotEmpty", null)]) expect(hideFilter(f)).toBe(f);
+  });
+  test("a count query of who is left out keeps no text it compares with, whatever it asks", () => {
+    expect(hideQuery('count from people where industry = "Software" and (region in ("EU", "US") or stage != "Lead")', null, true)).toBe('count from people where industry = "[hidden-by-greenware: 1 value]" and (region in ("[hidden-by-greenware: 2 values]") or stage != "[hidden-by-greenware: 1 value]")');
   });
   test("a count query: the list goes, the rule stays", () => {
     const shown = hideQuery('count from people where industry = "Software" and email not in ("jo@northwind.example", "sam@globex.example") and domain != "initech.example"');
@@ -90,10 +113,77 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
       ['country = "Germany" and not (org_name = "Northwind" or domain contains "globex.example")', 'country = "Germany" and not (org_name = "[hidden-by-greenware: 1 opt-out value]" or domain contains "[hidden-by-greenware: 1 opt-out value]")'],
       ['org_name = "Northwind" and not country = "Germany"', 'org_name = "Northwind" and not country = "Germany"'],
       ['not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"', 'not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"'],
+      // A quote after a backslash is part of the name.
+      ['org_name != "Northwind \\"Nordic\\" Trading" and country = "Germany"', 'org_name != "[hidden-by-greenware: 1 opt-out value]" and country = "Germany"'],
+      ['org_name not_in ("Northwind \\"Nordic\\" Trading", "Globex")', 'org_name not_in ("[hidden-by-greenware: 2 opt-out values]")'],
+      ['not (org_name = "The \\"and\\" Company")', 'not (org_name = "[hidden-by-greenware: 1 opt-out value]")'],
+      // A bracket or an "and" inside a name, a name of any length, and a field's name in quotes.
+      ['org_name not_in ("Northwind (UK) Ltd", "Globex")', 'org_name not_in ("[hidden-by-greenware: 2 opt-out values]")'],
+      ['not (org_name in ("Northwind (UK) Ltd", "Smith and (Sons"))', 'not (org_name in ("[hidden-by-greenware: 2 opt-out values]"))'],
+      ['"org_name" != "Northwind" and "account"."name" not_in (\'Globex\')', '"org_name" != "[hidden-by-greenware: 1 opt-out value]" and "account"."name" not_in ("[hidden-by-greenware: 1 opt-out value]")'],
+      [`org_name != "${"Northwind ".repeat(300)}" and country = "Germany"`, 'org_name != "[hidden-by-greenware: 1 opt-out value]" and country = "Germany"'],
+      // Whatever the field is called, but for Clay's own that hold a kind of record.
+      ['customer != "Jane Doe" and not organization = "Northwind"', 'customer != "[hidden-by-greenware: 1 opt-out value]" and not organization = "[hidden-by-greenware: 1 opt-out value]"'],
+      ['audf_industry != "Jane Doe" and account.industry not_in ("Retail", "Mining", "Farming")', 'audf_industry != "[hidden-by-greenware: 1 opt-out value]" and account.industry not_in ("Retail", "Mining", "Farming")'],
+      ['origin_source_id not_in ("0015g00000AbCdE", \'0015g00000FgHiJ\')', 'origin_source_id not_in ("[hidden-by-greenware: 2 opt-out values]")'],
     ] as const) expect(hideQuery(`count from people where ${query}`)).toBe(`count from people where ${kept}`);
     const plain = 'count from companies where industry != "Consulting" and employees > 100';
     expect(hideQuery(plain)).toBe(plain);
   });
+  test("a count query gw can't read for certain is hidden whole, but for what it counts", () => {
+    for (const query of [
+      'country = "Germany" and org_name != "Northwind',
+      'org_name != "Northwind\\"',
+      'org_name not_in (“Northwind”, “Globex”)',
+      'note != "a\\" and org_name != "Northwind"',
+      "org_name != 'North'wind'",
+      "org_name != Northwind",
+      'org_name not_in ("Globex", Northwind)',
+      'org_name not_in ("Northwind"',
+      'employees > 5 -- not Northwind',
+      // An operator or a mark gw doesn't know, wherever the name then stands.
+      'org_name notin ("Northwind")',
+      'org_name is not "Northwind"',
+      '`org_name` != "Northwind"',
+      '[org_name] != "Northwind"',
+      '(org_name = "Northwind") = false',
+      'org_name != ("Northwind")',
+      'org_name != lower("Northwind")',
+      'lower(org_name) != "northwind"',
+      'employees > 5 # not "Northwind"',
+      'employees > 5 // not Northwind',
+      'org_name != "Northwind"."Inc"',
+      'org_name except ("Northwind")',
+      'opportunities.none(account_name = "Northwind")',
+      'opportunities.count(account_name = "Northwind") = 0',
+      '"Northwind" != org_name',
+      'org_name not_in (select org_name from accounts where note = "Northwind")',
+      'employees > 5 Northwind',
+    ]) expect([query, hideQuery(`count from people where ${query}`)]).toEqual([query, 'count from people where "[hidden-by-greenware: a query gw could not read]"']);
+  });
+  test("a query that leaves out no one's name comes back as it is", () => {
+    for (const where of [
+      'industry not_in ("Consulting", "Retail (food)") and last_seen > today() - 90',
+      'do_not_contact = "No" and not is_customer = true and audf_opt_out is_null',
+      'activities.exists(activity_type != "meeting" and activity_timestamp >= today() - interval 30 day)',
+      'not opportunities.exists(stage in ("Closed Won", "Won (renewal)") and close_date >= "2026-01-01")',
+      "country = 'Côte d\\'Ivoire' and title contains \"VP\"",
+      'name is not null and employees between 10 and 50 order by name limit 10',
+      'org_name in ("Northwind (UK) Ltd", "Globex")',
+    ]) expect(hideQuery(`count from companies where ${where}`)).toBe(`count from companies where ${where}`);
+  });
+});
+
+test("a text a person reads is known to name who is left out, on one line or over several (ORCHID-798)", () => {
+  for (const text of [
+    'Leaves out `org_name != "Northwind"`.',
+    '```\ncount from companies where org_name not_in (\n  "Northwind (UK) Ltd",\n  "Globex"\n)\n```',
+    'not (\n  org_name in ("Northwind")\n  or country = "Germany"\n)',
+    'not opportunities.exists(\n  account_name in ("Northwind", "Globex")\n)',
+    'where industry != "Retail" and not (country = "Germany" and (org_name = "Northwind"))',
+    `Don't do this: "account"."name" not in ('Northwind')`,
+  ]) expect([text, namesLeftOut(text)]).toEqual([text, true]);
+  for (const text of ['Do not contact "Northwind" twice.', 'industry not_in ("Retail", "Mining") and not opportunities.exists(stage = "Closed Won")', 'org_name in ("Northwind")', "It isn't (yet) done, not in (any) case", 'not (see "Northwind")']) expect([text, namesLeftOut(text)]).toEqual([text, false]);
 });
 
 test("a long setting that changed near its end shows the change, not the same start twice", () => {
@@ -105,6 +195,10 @@ test("a long setting that changed near its end shows the change, not the same st
     const [before, after] = change!.text.split(" → ");
     expect(before).toContain('run_mode":"test"');
     expect(after).toContain('run_mode":"production"');
+    // What an older gw hid and this one shows, or the other way round, is no change of its own.
+    const filter = (size: number) => ({ filter: { items: [{ key: "industry", dataPath: ["account", "field", "industry"], operator: "NotEqual", value: "Retail" }, { key: "audf_c", operator: "NotEqual", value: "Northwind" }, { key: "employees", operator: "Equal", value: size }] } });
+    const [size] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", filter(5), true), filter(6));
+    expect(size!.text).not.toContain("a hidden value");
     const [short] = changedSettings(t.f.root, "trg_1", recordTrigger(t.f.root, "trg_1", { enabled: true }), { enabled: false });
     expect(short!.text).toBe("enabled true → false");
   } finally {

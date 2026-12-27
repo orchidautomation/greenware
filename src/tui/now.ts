@@ -10,7 +10,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, publishNeeds } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
@@ -18,7 +18,8 @@ import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { acceptedDefaults, assumedAnswers, assumedBy, changeAssumed, expectFlag, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
-import { gateReviewLines, plainText, repsChangedLines } from "../core/review.ts";
+import { blockLines, gateBlock, marked } from "../core/gate-block.ts";
+import { plainText, repsChangedLines, type ReviewLine } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
 import { activitySentence } from "../herdr/watch.ts";
 import type { DetailLine } from "./model.ts";
@@ -92,8 +93,9 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const title = stageDef(play.stage, play.deliverable).title;
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
+  const needs = play.status === "ready" ? publishNeeds(f, play) : null;
   const lines: DetailLine[] = [
-    { text: `${play.status === "running" ? `◐ ${title} is running.` : (pendingWait(play) && play.statusMessage) || `${title} is next.`}${play.attention || (pendingWait(play) && play.statusMessage) ? "" : " Nothing needed from you."}`, tone: "work" },
+    needs ? { text: `${title} waits for you: ${needs}`, tone: "warn" } : { text: `${play.status === "running" ? `◐ ${title} is running.` : (pendingWait(play) && play.statusMessage) || `${title} is next.`}${play.attention || (pendingWait(play) && play.statusMessage) ? "" : " Nothing needed from you."}`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });
@@ -103,7 +105,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   }
   const activity = recentActivity(f, play, now);
   if (activity.length) lines.push({ text: "" }, ...activity);
-  if (play.attention) lines.push({ text: "" }, ...nextLines(f, play));
+  if (play.attention || needs) lines.push({ text: "" }, ...nextLines(f, play));
   return lines;
 }
 
@@ -179,6 +181,13 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
   ];
 }
 
+/** A line of a gate block in a pane, which wraps it under its own first column. */
+export const gateDetail = (l: ReviewLine): DetailLine => {
+  const m = marked(l);
+  const text = m.text.trimStart();
+  return { text, tone: m.tone, indent: m.text.length - text.length };
+};
+
 function gate(f: Factory, play: PlayState, opened?: NowOptions["opened"]): DetailLine[] {
   const g = stageDef(play.stage).gate!;
   // Approving is refused until it's replanned (ORCHID-565): say so instead of asking for a review.
@@ -197,12 +206,11 @@ function gate(f: Factory, play: PlayState, opened?: NowOptions["opened"]): Detai
   // This pane reads nothing from Clay, so at Gate B it opens no review and has no hash to give: gw show has.
   const now = g === "A" ? tryReview(f, play, g) : null;
   if (now) opened?.(now);
-  const assumed = g === "A" ? assumedAnswers(loadQuestions(f, play)).length : 0;
   return [
     { text: `⛨ Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, tone: "warn" },
     { text: "" },
-    ...gateReviewLines(f, play, g, now).map((l): DetailLine => ({ text: l.text, tone: l.tone })),
-    ...(assumed ? [{ text: `Approving builds on ${plural(assumed, "assumed answer")}.`, tone: "warn" as const }] : []),
+    // The panel and the line above name the play and the gate.
+    ...blockLines(gateBlock(f, play, g, now), "decide").slice(1).map(gateDetail),
     { text: "" },
     { text: `Press a to approve (you type approve to confirm), x to reject with a comment.`, tone: "dim" },
     { text: g === "B" ? `next: gw show ${refString(play)} (prints the approve command with its hash)` : `next: ${approveAs(f, play, now)}`, tone: "id" },

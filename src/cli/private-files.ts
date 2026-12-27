@@ -9,7 +9,7 @@ import { FACTORY_GITIGNORE, type Factory } from "../core/factory.ts";
 import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
-import { hideFilter, hideQuery } from "../core/kept-filter.ts";
+import { hideFilter, namesLeftOut } from "../core/kept-filter.ts";
 import { GENERATED_VALUE, hexBesideService, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
@@ -49,7 +49,7 @@ const listed = (text: string, rule: RegExp) => {
  * The files that say which people a play reaches and leaves out. The plan has to hold them exactly, and an older gw
  * wrote them in the others too, so they are named for the person to know, and git keeps them.
  */
-const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|spec\.md|contract\.json|golive\.md|research\.md)|clients\/[^/]+\/(?:workspace|audience-recipes)\.json)$/;
+const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|spec\.md|contract\.json|golive\.md|research\.md|published\.json)|clients\/[^/]+\/(?:(?:workspace|audience-recipes)\.json|audience-map\.(?:json|md)))$/;
 
 /** A condition as research.md says it: `email NotEqual "…"`, `domain NotContain ["…","…"]`. */
 const SAID_CONDITION = /([\w.=]{1,120}) ((?:Not|DoesNot|Exclud)\w{0,40}) (\[[^[\]\n]{0,100000}\]|"(?:[^"\\\n]|\\.){0,2000}")/g;
@@ -66,7 +66,7 @@ function namesPeople(path: string, text: string): boolean {
   } catch {
     // Read as text, below.
   }
-  if (hideQuery(text) !== hidePeople(text)) return true;
+  if (namesLeftOut(text)) return true;
   return [...text.matchAll(SAID_CONDITION)].some(([, key, operator, said]) => {
     try {
       const condition = { key, operator, value: JSON.parse(said!) as unknown };

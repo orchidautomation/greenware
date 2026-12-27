@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { decide, decisionLog } from "../src/core/decisions.ts";
 import { clientDir } from "../src/core/factory.ts";
@@ -29,6 +29,23 @@ function gw(env: Record<string, string>, ...args: string[]) {
   });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
+
+test("decide takes no field from the workspace the client was pinned to before", () => {
+  factory();
+  const path = join(clientDir(t.f, "acme"), "workspace.json");
+  const map = () => decide(t.f, "acme", { key: "fields.icp_score", value: "f_fit_score", by: "sam" });
+  for (const [workspaceId, why] of [["ws_old", "it was read from another Clay workspace than the client is pinned to now"], [null, "it doesn't say which Clay workspace it was read from"]] as const) {
+    writeFileSync(path, JSON.stringify(wsFacts({ workspaceId, fields: FIELD_FACTS })));
+    expect(map).toThrow(`gw can't look up a field for acme in its workspace.json: ${why}. Run gw client refresh acme, then decide again.`);
+    expect(loadFieldMap(t.f, "acme")).toEqual({});
+    // That there is no such field needs no look at Clay.
+    decide(t.f, "acme", { key: "fields.do_not_contact", value: "none", by: "sam" });
+    rmSync(file());
+  }
+  writeFileSync(path, JSON.stringify(wsFacts({ fields: FIELD_FACTS })));
+  map();
+  expect(loadFieldMap(t.f, "acme").icp_score).toMatchObject({ id: "f_fit_score" });
+});
 
 test("decide maps a field by name, read-only by default, in fields.yaml and not the decision log", () => {
   factory();

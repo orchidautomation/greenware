@@ -195,7 +195,7 @@ export function readCut(query: string): Cut | null {
       }
       if (kind === ")") { deep--; whose.pop(); }
       // A name in quotes before a comparison (`"status" != …`) may be the field, or a text.
-      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || is(i + 1, "in") || is(i + 1, "not_in") || is(i + 1, "not") || is(i + 1, "is"));
+      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || ["in", "not", "not_in", "is", "is_null", "is_not_null"].some((w) => is(i + 1, w)));
       if (kind === "word" || quotedName) paths.push(whose.at(-1) ? `${whose.at(-1)}.${text}` : text);
     }
     if (i === start) i++; // always moves on
@@ -218,12 +218,26 @@ export function refusedByClay(query: string): string[] {
   } catch {
     return [];
   }
-  // A field's name, also in quotes. After an operator quotes hold a value.
-  const named = (x: Token, i: number) => (x.kind === "word" ? !WORDS_BETWEEN.test(x.text) : x.kind === "text" && all[i - 2]?.kind !== "op");
+  // Before it stands the name of what is counted: `count from accounts not in Salesforce` is somebody's note.
+  const where = all.findIndex((x) => x.kind === "word" && x.text.toLowerCase() === "where");
+  /** Where the field's name that ends at `i` starts, also one in quotes or brackets. After an operator quotes hold a value. */
+  const nameAt = (i: number): number | null => {
+    const { kind, text } = all[i]!;
+    const opens = kind === "op" ? { "]": "[", "`": "`" }[text] : undefined;
+    const start = opens ? all.slice(0, i).map((x) => x.text).lastIndexOf(opens) : kind === "word" ? (WORDS_BETWEEN.test(text) ? -1 : i) : kind === "text" ? i : -1;
+    if (start <= where) return null;
+    const before = all[start - 1]!;
+    if (before.kind === "op" && before.text === ".") return nameAt(start - 2);
+    return kind === "text" && before.kind === "op" ? null : start;
+  };
   return all.flatMap((t, i) => {
-    const [field, operator] = [all[i - 1], all[i + 1]];
-    if (t.kind !== "word" || t.text.toLowerCase() !== "not" || !field || !named(field, i) || operator?.kind !== "word") return [];
+    const [operator, value] = [all[i + 1], all[i + 2]];
+    if (where < 0 || i < where + 2 || t.kind !== "word" || t.text.toLowerCase() !== "not" || operator?.kind !== "word" || !value) return [];
     const said = operator.text.toLowerCase();
+    if (said === "in" ? value.kind !== "(" : value.kind === "word" && !/^(?:null|true|false)$/i.test(value.text)) return [];
+    const start = nameAt(i - 1);
+    if (start === null) return [];
+    const field = start === i - 1 ? all[start]! : { text: query.slice(all[start]!.at, t.at).trim() };
     return [said === "in"
       ? `Clay refuses "${field.text} not in (…)". Write ${field.text} not_in (…), or not (${field.text} in (…))`
       : `Clay refuses "${field.text} not ${said} …". Put the not in front: not (${field.text} ${said} …)`];

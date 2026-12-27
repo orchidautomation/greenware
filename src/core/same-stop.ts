@@ -5,7 +5,7 @@ import { ledgerUntil } from "./ledger-mark.ts";
 import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
 import type { Outcome, PlayState } from "./schemas.ts";
-import { loadSetup } from "./setup.ts";
+import { loadSetup, OWED_STOP, publishStop } from "./setup.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
@@ -60,10 +60,18 @@ const didNotHappen = ({ calls, resolved }: Ledger, id: string): boolean => [...c
  */
 function onRecord(f: Factory, play: PlayState): boolean {
   const said = play.statusMessage ?? "";
-  if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
+  // Build stops on a to-do, a connection or a login, never on a call, even when the to-do's words name one.
+  if (said.startsWith(BUILD_BLOCKED)) return loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`)) ?? false;
+  // Publish waits for everything a person owes at once. A value on record may still have to be built in: that is another stop.
+  if (play.stage === "publish" && OWED_STOP.test(said)) {
+    const owed = publishStop(f, play);
+    return !owed || (!owed.record && said.includes("only you can supply"));
+  }
   const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
-  if (!call || !didNotHappen(readLedger(f, play.client), call)) return false;
-  const began = [play.began, play.attempts.at(-1)].find((x) => x?.stage === play.stage)?.ledger;
+  // gw asks for one only where it leaves the play blocked. In any other stop the words come from elsewhere, such as a step's name.
+  if (play.status !== "blocked" || !call || !didNotHappen(readLedger(f, play.client), call)) return false;
+  // Publish has no attempts. A stage that stopped before its agent started has none either: the last work was the stage before it.
+  const began = (play.began?.stage === play.stage ? play.began : play.attempts.at(-1))?.ledger;
   const before = ledgerUntil(f, play.client, began);
   return !before || !didNotHappen(before, call);
 }

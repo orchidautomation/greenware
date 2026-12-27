@@ -8,22 +8,22 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
 │                                        ││reject.                                                █│
 │▸ acme/la-01                            ││                                                       █│
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real          █│
-│  0m · at Gate A · review and decide    ││workspace) · workspace ws_demo (not confirmed by a     █│
-│                                        ││person)                                                █│
-│                                        ││The plan names no risk that Build stops, or that       █│
-│                                        ││nothing is sent or found.                              █│
-│                                        ││The plan names a place for each of the 7 things you    █│
-│                                        ││asked for or agreed to; gw didn't check that the plan  █│
-│                                        ││does what you asked.                                    │
-│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
-│                                        ││refused on it                                           │
-│                                        ││test limit: 500 metered credits for the whole play, one │
-│                                        ││row first. Clay may not report a run's cost until it    │
-│                                        ││ends, so tests can go over by one run (more if rows run │
-│                                        ││together cost more than any run before them)            │
-│                                        ││Once live, this acts outside Clay:                      │
-│                                        ││  Rep task: seed AE → a Clay user, not checked against  │
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     █│
+│  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
+│                                        ││DOES                                                    │
+│                                        ││  You asked for: "lookalikes off last 45 days of        │
+│                                        ││  closed-won"                                           │
+│                                        ││  The plan starts by: audience_scheduled, weekly,       │
+│                                        ││  segment "Closed-won last 45d"                         │
+│                                        ││  Its steps: Find similar companies · Suppression check │
+│                                        ││  · Hard ICP filters · Code: fit score · Fit >= 70 ·    │
+│                                        ││  Find buyers by persona (max 3) · Code: review card ·  │
+│                                        ││  Audiences: pending_ae_review · Rep task: seed AE ·    │
+│                                        ││  Run output: held:pending_ae_review · Audiences:       │
+│                                        ││  rejected                                              │
+│                                        ││ONCE LIVE                                               │
+│                                        ││  Reaches your own team: Rep task to seed AE.           │
+│                                        ││  After Gate B, Publish changes 1 setting:              │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │
@@ -34,38 +34,130 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 "
 `;
 
-exports[`the board renders within 100×38: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
+exports[`the board renders within 100×130: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
 " greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
  1 Board  2 Inbox (0)  3 Gates (1)                                                                  
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
 │ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
-│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
-│                                        ││reject.                                                █│
-│▸ acme/la-01                            ││                                                       █│
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real          █│
-│  0m · at Gate A · review and decide    ││workspace) · workspace ws_demo (not confirmed by a     █│
-│                                        ││person)                                                █│
-│                                        ││The plan names no risk that Build stops, or that       █│
-│                                        ││nothing is sent or found.                              █│
-│                                        ││The plan names a place for each of the 7 things you    █│
-│                                        ││asked for or agreed to; gw didn't check that the plan  █│
-│                                        ││does what you asked.                                   █│
-│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is█│
-│                                        ││refused on it                                          █│
-│                                        ││test limit: 500 metered credits for the whole play, one█│
-│                                        ││row first. Clay may not report a run's cost until it   █│
-│                                        ││ends, so tests can go over by one run (more if rows run█│
-│                                        ││together cost more than any run before them)           █│
-│                                        ││Once live, this acts outside Clay:                     █│
-│                                        ││  Rep task: seed AE → a Clay user, not checked against █│
-│                                        ││your rep list                                          █│
-│                                        ││  Find similar companies, Suppression check, Find      ▀│
-│                                        ││buyers by persona (max 3), Audiences:                   │
-│                                        ││pending_ae_review, Audiences: rejected → nobody: the    │
-│                                        ││plan says these only read or save in Clay; Build        │
-│                                        ││refuses any it can see sending.                         │
-│                                        ││Approving Gate A creates, in the client's Clay          │
-│                                        ││workspace (prereqs.json):                               │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or │
+│                                        ││reject.                                                 │
+│▸ acme/la-01                            ││                                                        │
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (      │
+│  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
+│                                        ││DOES                                                    │
+│                                        ││  You asked for: "lookalikes off last 45 days of closed-│
+│                                        ││  won"                                                  │
+│                                        ││  The plan starts by: audience_scheduled, weekly,       │
+│                                        ││  segment "Closed-won last 45d"                         │
+│                                        ││  Its steps: Find similar companies · Suppression check │
+│                                        ││  · Hard ICP filters · Code: fit score · Fit >= 70 ·    │
+│                                        ││  Find buyers by persona (max 3) · Code: review card ·  │
+│                                        ││  Audiences: pending_ae_review · Rep task: seed AE · Run│
+│                                        ││  output: held:pending_ae_review · Audiences: rejected  │
+│                                        ││ONCE LIVE                                               │
+│                                        ││  Reaches your own team: Rep task to seed AE.           │
+│                                        ││  After Gate B, Publish changes 1 setting:              │
+│                                        ││    Can be set back, if the plan is right about who gets│
+│                                        ││    what: switches the run mode of "Play settings" from │
+│                                        ││    "test" to "live". Tasks your team already got stay  │
+│                                        ││WHO                                                     │
+│                                        ││  Once live, this acts outside Clay:                    │
+│                                        ││    ! Rep task: seed AE → a Clay user, not checked      │
+│                                        ││    against your rep list. Check in Clay who that is:   │
+│                                        ││    the confirmed list holds CRM owners.                │
+│                                        ││    Find similar companies, Suppression check, Find     │
+│                                        ││    buyers by persona (max 3), Audiences:               │
+│                                        ││    pending_ae_review, Audiences: rejected → nobody: the│
+│                                        ││    plan says these only read or save in Clay; Build    │
+│                                        ││    refuses any it can see sending.                     │
+│                                        ││  Clay has 3 records in audseg_closedwon45d (source),   │
+│                                        ││  counted YYYY-MM-DD hh:mm UTC; the plan expected ~40   │
+│                                        ││  seeds                                                 │
+│                                        ││COST                                                    │
+│                                        ││  Testing, once: up to 500 metered credits for all of   │
+│                                        ││  this play's tests. Tests try one row first; the last  │
+│                                        ││  run can go over, by more if rows run together         │
+│                                        ││  One scheduled pass: about 299 credits: the plan's 1,  │
+│                                        ││  300 a month, every week                               │
+│                                        ││  A month, once it is on: about 1,300 credits a month   │
+│                                        ││  and 40 a run, by the plan. An estimate: Greenware     │
+│                                        ││  won't stop the play if it costs more. A run: one run  │
+│                                        ││  per member per scheduled pass                         │
+│                                        ││COULD GO WRONG                                          │
+│                                        ││  The plan names no risk that Build stops, or that      │
+│                                        ││  nothing is sent or found.                             │
+│                                        ││  The plan names a place for each of the 7 things you   │
+│                                        ││  asked for or agreed to; gw didn't check that the plan │
+│                                        ││  does what you asked.                                  │
+│                                        ││YOUR ANSWER                                             │
+│                                        ││  No question to answer. Approving says yes to all of   │
+│                                        ││  the above and to what stands here.                    │
+│                                        ││  Approving accepts this guess, which nobody confirmed: │
+│                                        ││    Buyer titles: VP+ in revenue ops and marketing (    │
+│                                        ││    decides: Which contacts match the buyer personas?)  │
+│                                        ││  Approving keeps these 5 answers, defaults and the     │
+│                                        ││  agent's own:                                          │
+│                                        ││    Q1 Which hard ICP filters must every lookalike pass │
+│                                        ││    (geography, headcount band)? US + Canada, 50-1000   │
+│                                        ││    employees, B2B software (you accepted the default)  │
+│                                        ││    Q2 Should the workflow also add the seed account's  │
+│                                        ││    direct competitors as candidates? No (similar       │
+│                                        ││    companies only) (you accepted the default)          │
+│                                        ││    Q3 What marks an opportunity as closed-won?         │
+│                                        ││    Opportunity stage = Closed Won (client CLAUDE.md,   │
+│                                        ││    Systems) (the agent's answer)                       │
+│                                        ││    Q4 Who approves a lookalike? The seed account's     │
+│                                        ││    owner AE (blueprint default; client has no territory│
+│                                        ││    model) (the agent's answer)                         │
+│                                        ││    Q5 May customer names appear in the outreach copy?  │
+│                                        ││    No customer names in copy (the default)             │
+│                                        ││    To change one: gw reject acme/la-01 --gate A --to   │
+│                                        ││    research --comment "Qn: <your answer>"              │
+│                                        ││  Approving creates 6 fields and 1 saved audience in the│
+│                                        ││  client's Clay workspace                               │
+│                                        ││MORE                                                    │
+│                                        ││  Only in the details: the plan's steps that act, or    │
+│                                        ││  that Greenware can't judge, in full; what approving   │
+│                                        ││  creates; every count read in Clay; what Research      │
+│                                        ││  inferred, and nobody confirmed; what changes at go-   │
+│                                        ││  live, as golive.md writes it; how Greenware first read│
+│                                        ││  your idea, before the plan; the goal, as spec.md      │
+│                                        ││  writes it; the planner's notes on cost (plan.md). To  │
+│                                        ││  read them: gw show acme/la-01 --details               │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │

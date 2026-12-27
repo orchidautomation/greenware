@@ -74,15 +74,51 @@ test("a plan, segment or search with `not in (…)` is told that Clay refuses it
   expect(only({ "search.json": { query: bad.replace("count", "select") } })).toEqual([`search.json: ${refused}`]);
   expect(only({ "plan.md": `## Audiences\n\n\`${bad}\`\n` })).toEqual([`plan.md: ${refused}`]);
   expect(only({ "plan.md": `## Audiences\n\n\`\`\`\n${bad.replace(" where", "\nwhere").replace("industry", "size > 5\n  and industry")}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
+  // Over several lines, and by the other names Clay's records go by.
+  expect(only({ "plan.md": `## Audiences\n\n\`\`\`\n${bad.replace("count from companies where", "count\nfrom companies\nwhere")}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
+  for (const name of ["accounts", "contacts", "company", "opportunity"]) expect(only({ "plan.md": `## Audiences\n\n\`${bad.replace("companies", name)}\`\n` })).toEqual([`plan.md: ${refused}`]);
   // Talk about it, Python and Salesforce's own NOT IN are none of Clay's search language.
   expect(only({ "plan.md": `## Risks\n\n\`${bad}\` is refused.\n\n## Primitives\n\n\`\`\`\ncount from companies where size > 5\nif row not in ("a"): pass\n\`\`\`\n\n\`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity)\`\n` })).toEqual([]);
   // Snowflake and Salesforce name columns, and `not in` is right there, also on objects called what Clay's are.
   expect(only({ "plan.md": `## Primitives\n\n\`\`\`sql\nselect id, name\nfrom companies\nwhere industry not in ('x')\n\`\`\`\n\n\`select id from people where title not in ('x')\`\n\n\`SELECT Id, (SELECT Id FROM Opportunities WHERE StageName NOT IN ('Lost')) FROM Account\`\n` })).toEqual([]);
   expect(only({ "plan.md": `## Audiences\n\n\`${bad.replace("industry", '"industry"')}\`\n` })).toEqual([`plan.md: ${refused}`]);
+  // A column called count, and a note in backticks, are no query of Clay's.
+  for (const code of [
+    "SELECT id, count FROM companies WHERE region NOT IN ('US')",
+    "select region, count\n  from accounts\n  where region not in ('US')",
+    "with x as (select max(day), count from people where team not in ('a')) select 1",
+    "count from accounts not in Salesforce",
+    "count from accounts where the owner not in Salesforce",
+  ]) expect([code, only({ "plan.md": `## Primitives\n\n\`\`\`\n${code}\n\`\`\`\n${code.includes("\n") ? "" : `\n\`${code}\`\n`}` })]).toEqual([code, []]);
+  // Clay's own after one of those is still read.
+  expect(only({ "plan.md": `## Primitives\n\n\`\`\`\nselect id, count from companies;\n${bad}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
+  // What a comment says is no SQL.
+  for (const comment of ["# select the companies", "// select the companies", "-- select the companies; then count", "/* select\n the companies */"]) expect([comment, only({ "plan.md": `## Primitives\n\n\`\`\`\n${comment}\n${bad}\n\`\`\`\n` })]).toEqual([comment, [`plan.md: ${refused}`]]);
+  expect(only({ "plan.md": `## Primitives\n\n\`\`\`sql\nselect region, -- the region\n  count from accounts where region not in ('US')\n\`\`\`\n` })).toEqual([]);
+  // However the field and the lines are written.
+  for (const name of ['"account"."industry"', "[industry]", "\`industry\`", "account.industry"]) expect(only({ "segment.json": { query: bad.replace("industry", name) } })).toEqual([`segment.json: ${refused.replaceAll("industry", name)}`]);
+  for (const query of [bad.replace(" where", "\n\nwhere"), bad.replace("industry", "(\n  industry") + ")", bad.replace("where ", "where\n  "), bad.replace("industry", 'country in (\n  "US",\n  "UK"\n) and industry')]) expect([query, only({ "plan.md": `## Audiences\n\n\`\`\`\n${query}\n\`\`\`\n` })]).toEqual([query, [`plan.md: ${refused}`]]);
   // Every kind of play is stopped at the stage that writes the query.
   const config = {} as Parameters<typeof validateStage>[2];
   only({ "prereqs.json": { audiences: [{ name: "a", query: bad }] }, "plan.md": "## Audiences\n" });
   expect(validateStage("plan", dir, config)).toContainEqual(expect.stringContaining(refused));
+});
+
+test("a meaning whose values weren't counted in this workspace refuses what it refused before, and Gate A says what isn't known", () => {
+  const customer = meaning("companies", "cust", "Cust", ["Customer"], ["Active client", "Lead"]);
+  const none = { seen: customer.seen.map(({ value }) => ({ value, count: 0 })), blank: 0 };
+  const uncounted = { ...customer, ...none, counted: { ...none, truncated: true, asOf: customer.asOf } } as Meaning;
+  const cuts = ['cust in ("Customer", "Active client")', 'cust in ("customer")', 'cust not_in ("Customer", "Lead")', 'cust = "Customer" and cust = "Lead"', 'cust = "Customer"'].map((x) => `count from companies where ${x}`);
+  const refusals = (m: Meaning) => cuts.map((x) => cut(x, { customer_value: m }));
+  expect(refusals(uncounted)).toEqual(refusals(customer));
+  expect(refusals(uncounted)[0]!.join("\n")).toContain('counts "Active client" as a current customer too');
+  expect(cut('count from companies where cust != "Customer"', { customer_value: uncounted })).toEqual([]);
+  expect(shown()).toContain('lets in every value of "Cust" that gw didn\'t read');
+  // No count stands behind the CRM's own flag either.
+  const won = flagged(MEANINGS.closed_won!, (v) => (["Closed Won", "Signed"].includes(v) ? [10, 0] : [0, 10]));
+  const bare = { seen: won.seen.map(({ value }) => ({ value, count: 0 })), blank: 0 };
+  cut(deals("is_won = true"), { closed_won: { ...won, ...bare, counted: { ...bare, truncated: true, asOf: won.asOf } } as Meaning });
+  expect(shown()).toContain('whether "Is Won" fits the client\'s closed-won deals hasn\'t been counted in this Clay workspace yet');
 });
 
 describe("a cut in one of the exact shapes passes with nothing to say", () => {

@@ -326,6 +326,37 @@ test("the gates popup shows the assumed answers, so a rejection there can change
   expect(question(ref, "Q1").answer).toBe("globex.com");
 });
 
+test("an assumed answer that changes while its review is read in the popup is shown before it counts as seen", async () => {
+  const ref = await reread();
+  acceptAllDefaults(t.f, ref, readNow(ref));
+  await advance(t.f, ref, { runner });
+  rmSync(shownFile(ref));
+  const path = questionsPath(t.f, ref);
+  const printed: string[] = [];
+  let reviews = 0;
+  let asks = 0;
+  const log = console.log;
+  console.log = (...a: unknown[]) => void printed.push(a.join(" "));
+  try {
+    await gatesPopup(t.f, { asker: { question: async (prompt: string) => {
+      // Somebody else changes what Q1 is taken as while the first pages are read.
+      if (prompt.includes("enter for more")) {
+        if (!asks++) writeFileSync(path, JSON.stringify({ ...loadQuestions(t.f, ref)!, questions: all(ref).map((x) => (x.id === "Q1" ? { ...x, answer: "nobody at Initech" } : x)) }));
+        return "";
+      }
+      reviews++;
+      return null;
+    }, close() {} }, size: () => ({ columns: 80, rows: 12 }) } as never);
+  } finally {
+    console.log = log;
+  }
+  expect([asks > 0, reviews]).toEqual([true, 1]);
+  const text = printed.join(" ").replace(/\s+/g, " ");
+  expect(text).toContain("An answer that nobody typed changed while you read acme/m, so here is its review again.");
+  expect(text.slice(text.indexOf("here is its review again"))).toContain("nobody at Initech");
+  expect(existsSync(shownFile(ref))).toBe(true);
+});
+
 test("while a new reading waits for Clay or a model by itself, nobody is told to retry it", async () => {
   const ref = await asked();
   correctReading(t.f, ref, "It should email people, not make tasks");

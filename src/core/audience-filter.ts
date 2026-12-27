@@ -1,5 +1,6 @@
 /** Saved audience filter ASTs: comparing a saved one with a reviewed one, and showing a person what differs. */
 import { canonical } from "./integrity.ts";
+import { hiddenSays } from "./kept-filter.ts";
 
 const RELATIVE_DATE = new Set(["WithinLast", "NotWithinLast", "WithinNext", "NotWithinNext"]);
 
@@ -48,12 +49,12 @@ export function filterLines(node: unknown, depth = 0): string[] {
   if (!node || typeof node !== "object" || Array.isArray(node)) return [pad + JSON.stringify(node)];
   const { type, combinationMode, items, condition, dataPath, key, operator, value, timeUnit, id: _ui, ...rest } = node as Record<string, unknown>;
   const path = Array.isArray(dataPath) ? dataPath.map(word).join(".") : undefined;
+  const hidden = hiddenSays(operator, value);
   const parts = [
     // A dataPath that isn't a list is still shown, so it can't change unseen.
     path ?? (dataPath !== undefined ? `dataPath=${JSON.stringify(dataPath)}` : undefined),
     key !== undefined && !(Array.isArray(dataPath) && key === dataPath.at(-1)) ? `key=${word(key)}` : undefined,
-    operator !== undefined ? word(operator) : undefined,
-    value !== undefined ? JSON.stringify(value) : undefined,
+    ...(hidden ? [hidden] : [operator !== undefined ? word(operator) : undefined, value !== undefined ? JSON.stringify(value) : undefined]),
     timeUnit !== undefined ? word(timeUnit) : undefined,
     ...Object.entries(rest).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `${word(k)}=${JSON.stringify(v)}`),
   ].filter((p): p is string => p !== undefined);

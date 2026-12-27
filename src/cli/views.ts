@@ -12,11 +12,14 @@ import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger
 import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
+import { type LiveCosts, liveCostsOf } from "../core/gate-block.ts";
+import type { Cost } from "../core/live-cost.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { creditLimit } from "../core/meter.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
+import { blockLines, type GateBlock, gateBlock, gateWarnings } from "../core/gate-block.ts";
 import { type PlanAudience, planAudiencesSinceGateA } from "../core/plan-audiences.ts";
-import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
+import { gateBReport, gateReviewFiles } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
@@ -71,13 +74,20 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
 }
 
 /** What a run costs: measured from the draft's completed test runs, Clay's estimate of the draft, and the plan's figure. */
+const tenth = (n: number) => Math.round(n * 10) / 10;
 function credits(f: Factory, play: PlayState) {
   const m = measuredCredits(f, play);
   const e = draftEstimate(f, play);
   const s = spentCredits(f, play);
+  const costs = m && liveCostsOf(f, play);
+  const of = (c: Cost) => ({ average: tenth(c.low), most: tenth(c.high), atLeast: c.atLeast });
+  const part = (p: LiveCosts["month"] | null) => (p === null ? null : "why" in p ? { unknown: p.why } : { runs: tenth(p.runs), ...of(p.cost) });
+  const month = costs && !("why" in costs.month) ? costs.month.cost : null;
   return {
-    /** The mean of the completed whole test runs of the draft; null when none has completed. */
-    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: m.perMonth },
+    /** The mean of the completed whole test runs of the draft; null when none has completed. `perMonth` is the most a month is known to cost once live, and only the least it can come to when `perMonthAtLeast`. */
+    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: month && Math.round(month.high), ...(month?.atLeast.length ? { perMonthAtLeast: true } : {}) },
+    /** What it costs once live, as Gate B says it. With a reason in `atLeast`, `most` is only the least it can come to. */
+    live: costs?.record ? { run: of(costs.record), pass: part(costs.pass), month: part(costs.month) } : null,
     /** Clay's estimate, data plus action credits per run; null until Build, or when either part is unknown. Nothing is refused on it. */
     estimated: e?.total ?? null,
     data: e?.data ?? null,
@@ -141,7 +151,7 @@ function soundItem(f: Factory, state: PlayState) {
     ...(since ? { waitingSince: since } : {}),
     credits: credits(f, play),
     ...(play.status === "running" || r.state === "live" ? { run: runJson(play, r) } : {}),
-    next: nextStep(f, play, r),
+    next: showFirst(nextStep(f, play, r)), // the review isn't here, so neither is a yes to it
   };
 }
 
@@ -186,9 +196,10 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; writes: WriteSaid[]; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; writes: WriteSaid[]; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; block: GateBlock; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
+    const block = gateBlock(f, play, gate, { ...now, planLines: Infinity });
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
@@ -197,12 +208,13 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
+      block,
       decidedSincePlan: decidedSincePlan(f, play, gate),
       ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
-      summary: gateReviewLines(f, play, gate, now, { planLines: Infinity }).map((l) => l.text),
-      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
+      summary: blockLines(block).map((l) => l.text),
       writes: writesSaid(f, play, gate, now?.steps),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
+      warnings: [...gateWarnings(block), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       replan: replanJson(f, play),
     };
   }
@@ -269,7 +281,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: soundStep(f, play),
+    next: showFirst(soundStep(f, play)),
   };
 }
 
@@ -353,14 +365,14 @@ export function statusLabel(play: PlayState): string {
  * A short, plain-words summary of why the play is where it is (about 60 characters; a stopped play's whole stop
  * reason); the full text is in `gw show`.
  */
-export function statusSummary(play: PlayState, replan?: GateReplan | null): string {
+export function statusSummary(play: PlayState, replan?: GateReplan | null, needs?: string | null): string {
   const msg = (play.statusMessage ?? "").trim();
   const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
   if (failed) return `${failed[1]} failed validation`;
   switch (play.status) {
     case "gate":
       // A gate its approval would refuse (gateReplan): it isn't ready for review, it needs a replan.
-      return replan ? replanSummary(replan) : "review and decide";
+      return replan ? replanSummary(replan) : needs ?? "review and decide";
     case "running":
       return stageDef(play.stage, play.deliverable).title;
     case "ready":
@@ -381,10 +393,10 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
 export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
 
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died, or that nothing runs (unrun), says so. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   if (run?.state === "stale" && play.status === "ready") return `not started · nothing is running ${stageDef(play.stage, play.deliverable).title}`;
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
 
@@ -446,9 +458,9 @@ export function waysLines(ways: readonly Next[], width = termWidth(), lead = "ne
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   const ref = refString(play);
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   const title = stageDef(play.stage, play.deliverable).title;
   const text: Record<PlayState["status"], string> = {
     manual: `${ref} needs you: ${s || `${title} stopped`}`,

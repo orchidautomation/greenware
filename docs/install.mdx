@@ -60,7 +60,11 @@ The install command above always gets the newest release. To stay on one release
 4. **Your first client:** Clay sign-in, research of the company and its workspace, and its standards.
 5. **Your first play:** picked from the research's recommendations, or in your own words.
 
-You click one link (the Clay sign-in) and make the decisions. `gw start` needs a terminal; without one it prints the same steps as commands. Leave a question blank to stop; it prints the command to run next, and `gw start` again resumes there.
+You click one link (the Clay sign-in) and make the decisions. `gw start` needs a terminal; without one it prints the same steps as commands. Leave a question blank to stop; it prints the command to run next, and `gw start` again resumes there. The steps it shows are numbered as they come, so a factory that is there already has no demo and four steps. When your first play has questions, the last line is the command that shows them:
+
+```txt
+next: gw questions acme/lookalikes-off-last-45-days-of-closed-01   # answer what the play needs from you
+```
 
 ## The demo: gw demo
 
@@ -214,6 +218,8 @@ next: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings f
 ```
 
 The same `replan needed (planned under <version>)` shows in `gw status`, `gw inbox`, `gw show`, `gw doctor` and the play's Herdr tab, until you run the command ([details](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed)). Nothing is changed for you: a plan can't be rewritten without running Plan again. Run `gw recheck` yourself any time.
+
+A play you approved before the upgrade can be listed too. When its plan doesn't say how the workflow is switched on, `gw run` takes it back to Plan before Build starts, and you approve the new plan. When a to-do of yours is still open, the line says `still needs you before it publishes`, with the `gw todo done` command.
 
 A play that has waited at Gate A since v0.20.1 can say `replan needed (planned under 0.20.1)`. Run the `gw reject … --gate A --to plan` command that `gw show <client>/<play>` prints. Greenware plans it again and brings it back to Gate A, where you approve the new plan.
 

@@ -12,7 +12,7 @@ import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
-import { gateReviewLines } from "../src/core/review.ts";
+import { gateReviewLines } from "../src/core/gate-block.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
@@ -145,7 +145,7 @@ describe("Gate A", () => {
     expect(left.text).toContain(`. This is about one part of it: "${PART}". `);
     expect(left.text).toContain(`The plan's reason: ${REASON}`);
     expect(left.tone).toBe("warn");
-    expect(shown.map((l) => l.text)).toContain(`The plan names a place for ${total - 1} of the ${total} things you asked for or agreed to; gw didn't check that the plan does what you asked. Read these:`);
+    expect(shown.map((l) => l.text.trim())).toContain(`The plan names a place for ${total - 1} of the ${total} things you asked for or agreed to; gw didn't check that the plan does what you asked. Read these:`);
     expect(shown.some((l) => l.text.includes("for each of the"))).toBe(false);
     // Everywhere the gate is read: the popup's and board's list, `--json`, and what the agent is told to say.
     expect(askLines(gateAList(t.f, play)).map((l) => l.text).join("\n")).toContain(PART);
@@ -165,7 +165,7 @@ describe("Gate A", () => {
     await run(ref, scripted);
     const n = agreedItems(playDir(t.f, ref), IDEA).length;
     const shown = lines(ref).filter((l) => /agreed to/.test(l.text));
-    expect(shown).toEqual([{ text: `The plan names a place for each of the ${n} things you asked for or agreed to; gw didn't check that the plan does what you asked.`, tone: "dim" }]);
+    expect(shown.map((l) => [l.text.trim(), l.tone])).toEqual([[`The plan names a place for each of the ${n} things you asked for or agreed to; gw didn't check that the plan does what you asked.`, undefined]]);
     expect(reviewGate(t.f, ref, "A").covers).not.toHaveProperty("leftOut");
   }, 60_000);
 
@@ -189,7 +189,7 @@ describe("Gate A", () => {
       const { agreed: _, ...rest } = read(dir, file);
       writeFileSync(join(dir, file), JSON.stringify(rest, null, 2));
     }
-    expect(lines(ref).filter((l) => l.text === `${AGREED_UNCHECKED}.`)).toHaveLength(1);
+    expect(lines(ref).filter((l) => l.text.trim() === `${AGREED_UNCHECKED}.`)).toHaveLength(1);
     expect(lines(ref).some((l) => /names a place/.test(l.text))).toBe(false);
     // Nothing more to say yes to: the hash an older gw showed still holds.
     expect(reviewGate(t.f, ref, "A").covers).not.toHaveProperty("leftOut");

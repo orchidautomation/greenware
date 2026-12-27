@@ -117,7 +117,7 @@ test("an owner Clay names two ways: the page shows both and recommends neither, 
   const page = flat(log);
   expect(page).toContain("Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal)");
   expect(page).toContain("1. Riley Novak, riley@acme.example, active 2. Pat Osei, pat@acme.example, active 3. hold for now (recommended)");
-  expect(page).toContain('To pick another: --correct "reps.own1=<number>". In your own words, for example: --correct "reps.own1=Riley Novak, riley@acme.example, active"');
+  expect(page).toContain('To pick another, type its number. In your own words, for example: Riley Novak, riley@acme.example, active');
   expect(flat(asked.at(-1)!.since)).toContain("1 question still open. What 1 owner owns stays held until you say who that is.");
   expect(approved).toBe(true);
   expect(loadReps(t.f, "acme").reps.map((r) => r.ownerId)).toEqual(["own2"]);

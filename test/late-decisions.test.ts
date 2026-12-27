@@ -8,22 +8,19 @@ import { appendFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { showJson } from "../src/cli/views.ts";
-import { confirmedLines } from "../src/core/confirmed.ts";
 import { decidedSincePlan } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
-import { whoGotRows } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { gateBlock } from "../src/core/gate-block.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { decideConfirmed as decideGate, readBy, tempFactory, wsFacts } from "./helpers.ts";
 
-/** That no tested row reached a rep, where Gate B says so; who got them comes after these lines. */
-const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };
 const ref: PlayRef = { client: "acme", id: "p-01" };
 const YES = { A: { gate: "A", decision: "approved" }, B: { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true } } as const satisfies Record<string, GateDecision>;
 const scripted = new ScriptedRunner("lookalikes");
@@ -79,7 +76,8 @@ const points = (async () => {
   return { A, B: f.root };
 })();
 
-const lines = (f: Factory, gate: "A" | "B") => gateReviewLines(f, loadPlay(f, ref), gate).map((l) => l.text).filter((l) => /^(?:NOT|STILL) IN THIS PLAY/.test(l));
+const shown = (f: Factory, gate: "A" | "B") => gateReviewLines(f, loadPlay(f, ref), gate).map((l) => ({ ...l, text: l.text.trim() }));
+const lines = (f: Factory, gate: "A" | "B") => shown(f, gate).map((l) => l.text).filter((l) => /^(?:NOT|STILL) IN THIS PLAY/.test(l));
 const refusal = (step: () => unknown): string => {
   try {
     readBy(step);
@@ -88,6 +86,17 @@ const refusal = (step: () => unknown): string => {
   }
   throw new Error("it wasn't refused");
 };
+
+test("Gate B says a decision made after the plan under READ THIS FIRST, with what puts it in the play, and only there", async () => {
+  const f = copy((await points).B);
+  decide(f, "acme", { key: "contacts.do_not_contact", value: "never contact hospitals", by: "kim" });
+  const { sections, details } = gateBlock(f, loadPlay(f, ref), "B");
+  const first = sections[0]!;
+  expect(first.title).toBe("READ THIS FIRST");
+  expect(first.lines).toContainEqual({ severity: "bad", text: 'NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "never contact hospitals", which the plan was made without' });
+  expect(first.lines.some((l) => l.text.includes("gw reject acme/p-01 --gate B --to spec"))).toBe(true);
+  expect([...sections, ...details].flatMap((s) => s.lines).filter((l) => l.text.startsWith("NOT IN THIS PLAY"))).toHaveLength(1);
+}, 60_000);
 
 for (const gate of ["A", "B"] as const) {
   test(`Gate ${gate} names a decision that arrived after the plan, whether it is dated before, at or after Plan's start`, async () => {
@@ -125,16 +134,12 @@ for (const gate of ["A", "B"] as const) {
 
   test(`Gate ${gate} names a decision made while Spec wrote the contract, which the plan was made with, and what writes the contract again`, async () => {
     const f = copy((await points)[gate]);
-    // Gate B says first what was confirmed on real records (ORCHID-782), then that nobody was handed anything, then this.
-    const now = loadPlay(f, ref);
-    const before = gate === "A" ? [] : [...confirmedLines(f, now), nobodyGotRows(f, now)].filter((l) => l !== null);
-    expect(before.length > 0).toBe(gate === "B");
-    const lines = gateReviewLines(f, now, gate);
-    expect(lines.slice(0, before.length).map((l) => l.text)).toEqual(before);
-    const said = lines.slice(before.length, before.length + 2);
-    expect(said).toEqual([
+    // The first of what could go wrong; at Gate B, where the draft exists already, among what is read first.
+    const all = shown(f, gate);
+    const from = all.findIndex((l) => l.text === (gate === "A" ? "COULD GO WRONG" : "READ THIS FIRST")) + 1;
+    expect(all.slice(from, from + 2)).toEqual([
       { text: 'MAYBE NOT IN THE CONTRACT: the client\'s decision reach.cooldown: "90 days", which wasn\'t there when Spec started to write it. The plan was made with it', tone: "warn" },
-      { text: `  Approving goes ahead with the contract as it is. Only going back to Spec + Contract makes the play follow that decision: gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision reach.cooldown"`, tone: "warn" },
+      { text: `Approving goes ahead with the contract as it is. Only going back to Spec + Contract makes the play follow that decision: gw reject acme/p-01 --gate ${gate} --to spec --comment "Follow the client's decision reach.cooldown"`, tone: undefined },
     ]);
     // They have been told, so the yes counts; and going back to Spec takes the decision in.
     decideGate(copy(f.root), ref, { ...YES[gate], expectedArtifactHash: reviewGate(f, ref, gate).hash });
@@ -160,7 +165,7 @@ for (const gate of ["A", "B"] as const) {
 
   test(`Gate ${gate} says that a play an older gw planned, or whose contract one wrote, may lack a decision it can't name`, async () => {
     const f = copy((await points)[gate]);
-    const said = () => gateReviewLines(f, loadPlay(f, ref), gate).map((l) => l.text).filter((l) => l.includes("older gw"));
+    const said = () => shown(f, gate).map((l) => l.text).filter((l) => l.includes("older gw"));
     expect(said()).toEqual([]);
     const { plan } = loadPlay(f, ref).decidedThen!;
     savePlay(f, { ...loadPlay(f, ref), decidedThen: { plan } });

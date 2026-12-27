@@ -8,7 +8,7 @@ import { decideGate, gateFingerprint, gateHash } from "../src/core/gates.ts";
 import { KEPT_FILE, loadKept } from "../src/core/kept.ts";
 import { createPlay, loadPlay, loadReading, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions } from "../src/core/questions.ts";
-import { gateReviewLines } from "../src/core/review.ts";
+import { gateReviewLines } from "../src/core/gate-block.ts";
 import type { Question, StageId } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";

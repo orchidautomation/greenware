@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
+import { planLeavesOut } from "../src/core/leaves-out.ts";
 import { holdDrafts } from "../src/core/draft-lock.ts";
 import { acceptFindings, advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
@@ -65,6 +66,8 @@ describe("the full factory on the Clay twin", () => {
     // The tested draft, with golive.md's one edit on top.
     expect(published.goLive).toMatchObject({ testedSnapshotId: snap.snapshotId, edits: [{ readBack: "live" }] });
     expect(published.sequencesLaunched).toBe(false);
+    // Whom this version leaves out, whatever is planned after it.
+    expect(published.leavesOut).toEqual(JSON.parse(JSON.stringify(planLeavesOut(t.f, ref))));
     expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("--no-launch-sequences");
     expect(existsSync(join(dir, "deliverables", "README.md"))).toBe(true);
   }, 30_000);
