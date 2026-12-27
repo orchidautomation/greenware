@@ -4,14 +4,15 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Approved, expectedStopLines, MOST_PLAN_LINES, quoteOf, stopReview } from "../src/core/expected-stops.ts";
 import { asWords, linesOf, namesStep, sectionOf, sentencesWith } from "../src/core/plan-steps.ts";
-import { errorShown, masked, maskedLines } from "../src/core/secrets.ts";
+import { planTexts } from "../src/core/plan-text.ts";
+import { errorShown, masked } from "../src/core/secrets.ts";
 
 const none = { assertions: [] };
 const STEPS = ["Enrich", "Score", "Find", "Find buyers", "Code: fit score", "Fit >= 70", "Look up v1"];
 const quoted = (plan: string, line: string, step = "Enrich") => quoteOf(line, step, plan, none, STEPS)?.plan ?? null;
 const from = (plan: string, contract: Approved["contract"] = none): Approved => ({ play: { client: "acme", id: "la-01" }, plan, contract, names: new Map(STEPS.map((s) => [s, s])) });
 const stop = (line: string, step = "Enrich", more: object = {}) => ({ nodeId: step, runId: "wfr_1", says: "KeyError", line, error: "KeyError: 'owner'", ...more });
-const review = (plan: string, line: string, step = "Enrich", most = MOST_PLAN_LINES) => stopReview({ expectedStops: [stop(line, step)] }, from(plan), most);
+const review = (plan: string, line: string, step = "Enrich", most = MOST_PLAN_LINES) => stopReview({ expectedStops: [stop(line, step)] }, from(plan), most).map((l) => l.text);
 
 const QUOTE = "A failed lookup stops the run";
 const REVERSED: [what: string, plan: string, says: string][] = [
@@ -34,7 +35,10 @@ test("whatever turns the quoted line round is on the screen with it", () => {
   }
   // A later section about the same step is named by its line, with the heading it stands under.
   const later = `# Plan\n\n## Build steps\n\n- \`Enrich\`: ${QUOTE}.\n\n## Risks\n\n- We may lose rows.\n- \`Enrich\` must not end the run in the pilot.\n- \`Find\` is slow, \`Enrich\n  \` too.\n`;
-  expect(review(later, QUOTE).at(-1)).toBe('The plan also names "Enrich" on line 10 (Risks) and line 11 (Risks).');
+  expect(review(later, QUOTE).slice(-2)).toEqual([
+    'The plan also names "Enrich" on line 10 (Risks) and line 11 (Risks).',
+    "3 other lines of plan.md aren't shown here and don't name this step; a rule for every step may stand there. The whole plan: plays/acme/la-01/plan.md",
+  ]);
   expect(namesStep("Find it. `Find buyers` is next.\nFind buyers\nThen Find, and findings.\nFind\nbuyers", "Find", STEPS).map((x) => x.line + 1)).toEqual([1, 3, 4]);
 });
 
@@ -71,17 +75,20 @@ test("only what the plan says in the step's own item, section or row counts", ()
   const check = (pathNode: string) => ({ assertions: [{ id: "A2", pathNode, statement: `${quote}, and nobody is told` }, { id: "A5", pathNode, statement: "The pilot never stops" }, { id: "A6", pathNode: "Score", statement: "Adds up" }] as never });
   expect(quoteOf(quote, "Find", "", check("Find buyers"), STEPS)).toBeNull();
   expect(quoteOf(quote, "Find", "", check("Find"), STEPS)).toEqual({ plan: [], checks: ["A2"] });
-  expect(stopReview({ expectedStops: [stop(quote, "Find")] }, from("- Find: reads.\n", check("Find")), 40)).toEqual([
+  expect(stopReview({ expectedStops: [stop(quote, "Find")] }, from("- Find: reads.\n", check("Find")), 40).map((l) => l.text)).toEqual([
     'The approved contract\'s checks of "Find" (">" is what Verify quotes):', `> A2 | ${quote}, and nobody is told`, "  A5 | The pilot never stops", 'The plan also names "Find" on line 1.',
+    "No other line of plan.md is left. The whole plan: plays/acme/la-01/plan.md",
   ]);
+  // They are listed too when Verify quotes only the plan.
+  expect(stopReview({ expectedStops: [stop("the list is read", "Find")] }, from("- Find: the list is read.\n", check("Find")), 40).map((l) => l.text)).toContain("  A5 | The pilot never stops");
 });
 
 test("a long section is never shown in part: the popup and the board say how many lines it has and what shows them", () => {
   const plan = `## Build steps\n\n- \`Enrich\`: ${QUOTE}.\n${Array.from({ length: 60 }, (_, i) => `- Note ${i}`).join("\n")}\n- None of this is built.\n`;
-  expect(review(plan, QUOTE)).toEqual(["Before you approve, read the plan about this stop in gw show acme/la-01: 63 lines, too many to show here"]);
+  expect(review(plan, QUOTE)).toEqual(["Before you approve, read the plan about this stop in gw show acme/la-01: 63 lines, too many to show here", "No other line of plan.md is left. The whole plan: plays/acme/la-01/plan.md"]);
   const whole = review(plan, QUOTE, "Enrich", Infinity);
-  expect(whole).toHaveLength(64);
-  expect(whole.at(-1)).toBe("  64 | - None of this is built.");
+  expect(whole).toHaveLength(65);
+  expect(whole.at(-2)).toBe("  64 | - None of this is built.");
 });
 
 test("in the real plans, every line of the section around any line is shown, up to the next heading that ends it", () => {
@@ -126,13 +133,73 @@ test("Gate B asks the person one question, and says what it can't judge", () => 
 
 const KEY = `9fQ2${"xYz81LmN0pQrSt7Uv"}`;
 
-test("the plan's own text is shown without the values that sign in, and otherwise as it is written", () => {
-  const plan = `## Build steps\n\n- \`Enrich\`: ${QUOTE} – always.\n- Calls https://api.example.com/v1?api_key=${KEY} with\tthe id.\n- The password is Summer2026!x\n- x-check: must never stop the run\n`;
-  expect(review(plan, QUOTE)).toEqual([
-    'The approved plan there, whole (plan.md, ">" is what Verify quotes):', "  1 | ## Build steps", `> 3 | - \`Enrich\`: ${QUOTE} – always.`, "  4 | - Calls https://api.example.com/v1?api_key=… with    the id.",
-    "  5 | - The password is …", "  6 | - x-check: must never stop the run",
+test("the plan's own text is shown without what looks like a secret, says so beside it, and is otherwise as it is written", () => {
+  const plan = `## Build steps\n\n- \`Enrich\`: ${QUOTE} – always.\n- Calls https://api.example.com/v1?api_key=${KEY}&page=2 with\tthe id.\n- The password is Summer2026!x\n- x-check: must never stop the run\n`;
+  const says = (n: number) => ` [… is what looks like a secret: read line ${n} of plan.md]`;
+  expect(review(plan, QUOTE).slice(0, -1)).toEqual([
+    'The approved plan there, whole (plan.md, ">" is what Verify quotes):', "  1 | ## Build steps", `> 3 | - \`Enrich\`: ${QUOTE} – always.`, `  4 | - Calls https://api.example.com/v1?api_key=…&page=2 with    the id.${says(4)}`,
+    `  5 | - The password is …${says(5)}`, "  6 | - x-check: must never stop the run",
   ]);
-  expect(maskedLines(["a", "", `X-Auth:`, `  ${KEY}`, "b"])).toEqual(["a", "", "X-Auth:", "  …", "b"]);
+  expect(planTexts(["a", "", `X-Auth:`, `  ${KEY}`, "b"]).map((l) => l.text)).toEqual(["a", "", "X-Auth:", "  …", "b"]);
+  const v = "Zq7mPl2";
+  for (const [line, shown] of [
+    [`- **Token**: ${v}, never shared`, "- **Token**: …, never shared"],
+    [`password: ${v}x hunter2024 and never again`, "password: … … and never again"],
+    [`headers: {'X-Auth': '${v}', "Accept": "json"}`, `headers: {'X-Auth': '…', "Accept": "json"}`],
+    [`Authorization: Bearer ${v} is never sent`, "Authorization: Bearer … is never sent"],
+    [`reads postgres://pat:${v}@db.example.com/crm`, "reads postgres://…@db.example.com/crm"],
+    [`Cookie: a=${v}; b=${v}`, "Cookie: a=…; b=…"],
+    [`uses sk_live_${"51H8xYzAbCdEfGhIjKlMnOpQr"} never`, "uses … never"],
+    [`token: never-${KEY}-never`, "token: never-…-never"],
+    [`the call to ${KEY} never stops it`, "the call to … never stops it"],
+  ]) expect(planTexts([line!])).toEqual([{ text: shown!, hidden: true }]);
+  // Names, ids and long words are no secrets, whatever stands before them.
+  for (const line of ["token: never[^1]", "auth: OAuth2 or SOC2", "session: step12", "- Token: Rechtsschutzversicherungsgesellschaften", "token: neverStopTheRunWhenTheLookupFails", "key: wf_0abcdefghij1234567", "https://x.example/a?mode=never&n=25", "sk-ant-your-key-goes-here", "li_at: never-store-this-one-anywhere"]) expect(planTexts([line])).toEqual([{ text: line, hidden: false }]);
+  const start = performance.now();
+  planTexts(["token: x-a: ?a=b&c:d@e '".repeat(5_000)]);
+  expect(performance.now() - start).toBeLessThan(4_000);
+});
+
+test("in every real plan, a plain word after a name that signs in stays on the shown line, with any marks around it", () => {
+  const root = join(import.meta.dir, "../fixtures/real-plans");
+  const names = ["token", "Expired token", "**Token**", "auth", "Authorization", "session", "Session-Id", "password", "the password", "contraseña", "Passwort", "api key", "api_key", "secret", "credentials", "login", "cookie", "x-check", "bearer", "signature", "key"];
+  const words = ["never", "not", "no", "shouldn’t", "shouldn't", "won’t", "avoid", "rarely", "nunca", "niemals", "jamás", "никогда", "决不", "Never", "NEVER", "without", "stop"];
+  const marks: [string, string][] = [["", ""], ["**", "**"], ["*", "*"], ["_", "_"], ["__", "__"], ["***", "***"], ["`", "`"], ['"', '"'], ["“", "”"], ["'", "'"], ["(", ")"], ["[", "]"], ["<", ">"], ["~~", "~~"], ["", ","], ["", "!"], ["", "[^1]"], ["", "."]];
+  const around = marks.flatMap(([open, close]) => [": ", " ", " is ", "=", ":** "].map((sep) => [`${sep}${open}`, close]));
+  const plans = readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory());
+  expect(plans.length).toBeGreaterThanOrEqual(6);
+  for (const [nth, dir] of plans.entries()) {
+    // Each plan takes every name with every word, and its share of what may stand around the word; alone on its line too, where a value would stand.
+    const says = names.flatMap((name) => words.flatMap((word) => [`- ${name}: ${word}`, ...around.filter((_, i) => i % plans.length === nth).map(([open, close]) => `- ${name}${open}${word}${close} stops the run`)]));
+    const plan = linesOf(readFileSync(join(root, dir.name, "play/plan.md"), "utf8"));
+    // The real plans hold no secret, so every line is shown as it stands.
+    expect(planTexts(plan).filter((l) => l.hidden)).toEqual([]);
+    const at = Math.floor(plan.length / 2);
+    const shown = planTexts([...plan.slice(0, at), ...says, ...plan.slice(at)]).slice(at, at + says.length);
+    expect(shown.flatMap((l, i) => (l.text === says[i] && !l.hidden ? [] : [[says[i], l.text]]))).toEqual([]);
+  }
+}, 60_000);
+
+test("a line that names the step by its number, or with marks inside its name, is listed", () => {
+  const plan = `# Plan\n\n## Build steps\n\n1. Code: \`Score\`. Adds up.\n2. Tool (clay_action): Enrich company\n   - ${QUOTE}.\n     - Only in the pilot.\n\n## Risks\n\n- **Node 2** must never stop the run.\n- Steps 1-3 go on.\n- Steps 1, 3 and 12 stop.\n- **Enrich** company is new.\n- \`Enrich\` alone is not.\n- Step\n  2 again.\n\n### Rules for every step\n\n- Nothing stops.\n`;
+  const names = ["Score", "Enrich", "Enrich company"];
+  expect(namesStep(plan, "Enrich company", names).map((x) => x.line + 1)).toEqual([6, 12, 13, 15, 17]);
+  expect(namesStep("- look\\_up\\_owner may go on\n- look_up_owner_2 is another\n", "look_up_owner", ["look_up_owner"]).map((x) => x.line + 1)).toEqual([1]);
+  expect(quoteOf(QUOTE, "Enrich company", plan, none, names)?.plan).toEqual([{ from: 6, to: 6 }]);
+  for (const head of ["3. Tool (clay_action): Enrich company", "3. Tool (clay_action `pkg` / `look-up`): `Enrich company`", "### Node 3: Enrich company", "- **Enrich** company"]) expect([head, quoteOf(QUOTE, "Enrich company", `${head}: ${QUOTE}.`, none, names)?.plan]).toEqual([head, [{ from: 0, to: 0 }]]);
+  const at: Approved = { ...from(plan), names: new Map(names.map((s) => [s, s])) };
+  const shown = stopReview({ expectedStops: [stop(QUOTE, "Enrich company")] }, at, 40);
+  // Nested as the plan nests it, and a view knows how much of the line that is.
+  expect(shown.filter((l) => l.lead)).toEqual([
+    { text: "  1 | # Plan", lead: 6 }, { text: "  3 | ## Build steps", lead: 6 }, { text: "  5 | 1. Code: `Score`. Adds up.", lead: 6 }, { text: "  6 | 2. Tool (clay_action): Enrich company", lead: 6 },
+    { text: `> 7 |    - ${QUOTE}.`, lead: 9 }, { text: "  8 |      - Only in the pilot.", lead: 11 },
+  ]);
+  expect(shown.slice(-2).map((l) => l.text)).toEqual([
+    'The plan also names "Enrich company" or its number (2) on line 12 (Risks), line 13 (Risks), line 15 (Risks) and line 17 (Risks).',
+    "6 other lines of plan.md aren't shown here and don't name this step; a rule for every step may stand there. The whole plan: plays/acme/la-01/plan.md",
+  ]);
+  // Every written line is shown, named or counted.
+  expect(shown.filter((l) => l.lead).length + 4 + 6).toBe(linesOf(plan).filter((l) => l.trim()).length);
 });
 
 test("an error is shown without the values that sign in", () => {
@@ -155,6 +222,8 @@ test("an error is shown without the values that sign in", () => {
     [`GET https://api.example.com/v1/${KEY}/people failed`, "GET https://api.example.com/v1/…/people failed"],
     [`X-Auth:\n  ${v}\nStatus: 403`, "X-Auth: … Status: 403"],
     [`password "${v} ${v}" was refused`, 'password "…" was refused'],
+    ["password: hunter2 hunter3", "password: …"],
+    ["password: hunter2 hunter3, then 401", "password: …, then 401"],
     [`secret_key => ${v}, retry`, "secret_key => …, retry"],
   ]) {
     expect(errorShown(error!)).toBe(says!);

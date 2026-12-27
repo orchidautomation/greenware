@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
-import { type Approved, approvedOf, expectedStopLines, stopReview } from "./expected-stops.ts";
+import { type Approved, approvedOf, expectedStopLines, type StopLine, stopReview } from "./expected-stops.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
@@ -273,7 +273,7 @@ function stopsToCheck(f: Factory, play: PlayState, opts: { published?: boolean }
 }
 
 /** The plan's text those stops are checked against, if it is at most `most` lines (stopReview). */
-export function stopTexts(f: Factory, play: PlayState, most: number): string[] {
+export function stopTexts(f: Factory, play: PlayState, most: number): StopLine[] {
   const stops = confirmedChecks(f, play) ? declaredStops(f, play) : null;
   return stops ? stopReview(stops.report, stops.from, most) : [];
 }
