@@ -645,6 +645,9 @@ cases.unshift(["a record of what was built that names a rep is never saved, also
   rmSync(join(dir, ".gitignore"), { recursive: true });
   expect(saveNow(on, ref).problem).toContain("(/build/graph.json) keeps build/graph.json out of git, which gw added because the file names the client's sales reps");
   nothing(upTo("done"));
+  // Nor one with a step in it nobody can read.
+  writeFileSync(join(dir, graph), JSON.stringify({ ...JSON.parse(was), nodes: [null] }));
+  expect(saveNow(on, ref).problem).toContain("(/build/graph.json) keeps build/graph.json out of git, which gw added because it can't tell whether the file names the client's sales reps");
   // Written again without the name, the play is saved.
   writeFileSync(join(dir, graph), was);
   rmSync(join(dir, ".gitignore"));

@@ -666,6 +666,50 @@ test("when the record of what was built can't be kept out of git, Gate B and gw 
   expect([keptOutOfGit(dir()).includes("build/graph.json"), inGit()]).toEqual([true, false]);
 });
 
+test("a rep added to the list after Build is found in the record of what was built, though their address is gone from it", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  for (const name of ["Ask", WHO_NODE]) {
+    record("Pat Lee <pat.lee@acme.example> covers the West", { name });
+    expect(JSON.parse(readFileSync(graphFile(), "utf8"))).toMatchObject({ namesReps: false, nodes: [{ description: "Pat Lee <[hidden-by-greenware: email]> covers the West" }] });
+    expect([keptOutOfGit(dir()), keptRepsLine(t.f, loadPlay(t.f, REF))]).toEqual([[], null]);
+    const list = readFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), "utf8");
+    confirm([PAT, "Pat Lee, pat.lee@acme.example"]);
+    expect(gateB(loadPlay(t.f, REF)).join("\n")).toContain("Greenware keeps 1 file of this play out of git, because it names the client's reps: build/graph.json");
+    expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+    writeFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), list);
+  }
+});
+
+test("a step in the record of what was built that can't be read keeps the file out of git, and gw says it can't tell", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  record("The West");
+  const said = "Greenware can't tell whether build/graph.json names the client's reps: a step in it can't be read. So it keeps that file out of git. To commit it anyway, delete its line in plays/acme/p-01/.gitignore";
+  const whole = JSON.parse(readFileSync(graphFile(), "utf8")) as { nodes: unknown[] };
+  for (const text of [JSON.stringify({ ...whole, nodes: [null, ...whole.nodes] }), "null", "{ cut short"]) {
+    writeFileSync(graphFile(), text);
+    takeOffNeeded(t.f, loadPlay(t.f, REF));
+    expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+    // As long as it is so, and not once a person took the line away.
+    for (const _ of [1, 2]) expect(keptRepsLine(t.f, loadPlay(t.f, REF))).toBe(said);
+    edit(".gitignore", (x) => x.replace("/build/graph.json\n", ""));
+    expect([keptRepsLine(t.f, loadPlay(t.f, REF)), keptOutOfGit(dir())]).toEqual([null, []]);
+  }
+});
+
+test("a line that an agent takes away before Build is there again at Gate A", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  await toGateB();
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  decideShown(t.f, REF, { gate: "B", decision: "rejected", by: "dana", comment: "plan the West again", to: "plan" });
+  const real = runner();
+  const seen: string[] = [];
+  const emptying: Runner = { name: real.name, runStage: async (ctx) => { seen.push(ctx.stage); writeFileSync(join(ctx.dir, ".gitignore"), ""); return real.runStage(ctx); } };
+  const play = await advance(t.f, REF, { runner: emptying });
+  expect([play.stage, play.status, seen]).toEqual(["gate_a", "gate", ["plan"]]);
+  expect([keptOutOfGit(dir()).includes("build/graph.json"), inGit()]).toEqual([true, false]);
+});
+
 test("what gw puts on the list while a stage runs is still there when the stage ends", () => {
   approve(`1: Riley Novak, ${EMAIL}, active`);
   record("The West");

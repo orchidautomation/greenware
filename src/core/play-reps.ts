@@ -122,18 +122,20 @@ const inOneLine = (text: string) => text.replace(/\\[nrt]/g, " ").replace(/\s+/g
  */
 export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: number): void {
   try {
-    if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
-    const list = readable(f, play.client);
-    if (typeof list === "string") return;
     const dir = playDir(f, play);
     takeOffNeeded(f, play);
     const needed = neededFiles(play.deliverable);
+    // gw wrote the record of what was built, and may have put it on the list while this stage ran.
+    const graph = keptOutOfGit(dir).filter((x) => x === BUILT_GRAPH);
+    // Whatever the stage, only a person takes a line away.
+    keepOutOfGit(dir, before, [...needed], graph);
+    if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
+    const list = readable(f, play.client);
+    if (typeof list === "string") return;
     const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x));
     const naming = written.filter((x) => wordsIn(dir, x, list).length);
     const { anyway } = gitSays(dir, naming);
     const out = naming.filter((x) => !anyway.has(x));
-    // gw wrote the record of what was built, and may have put it on the list while this stage ran.
-    const graph = keptOutOfGit(dir).filter((x) => x === BUILT_GRAPH);
     keepOutOfGit(dir, before, [...written, ...needed], [...out, ...graph]);
     // The log is committed: it says which files, never whom they name.
     if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
@@ -150,44 +152,53 @@ export function namesReps(f: Factory, ref: PlayRef, graph: unknown): boolean | n
 const textsIn = (value: unknown): string =>
   typeof value === "string" ? value : value && typeof value === "object" ? Object.entries(value).map(([k, v]) => `${Array.isArray(value) ? "" : k} ${textsIn(v)}`).join(" ") : String(value ?? "");
 
-/** What the record of what was built says of the client's reps: whether it names one, or why that can't be told. Null when it doesn't, or this play hands nothing to them. */
-function graphNames(f: Factory, play: PlayState): { why: string | null; hash: string } | null {
+/** What the record of what was built says of the client's reps: whether it names one, or why that can't be told, because their list or a part of the file (`broken`) can't be read. Null when it doesn't, or this play hands nothing to them. */
+function graphNames(f: Factory, play: PlayState): { why: string | null; broken?: true; hash: string } | null {
   const path = join(playDir(f, play), BUILT_GRAPH);
   if (!existsSync(path) || !usesReps(f, play)) return null;
   const text = readFileSync(path, "utf8");
   const names = { why: null, hash: sha256([text]) };
   let built: { namesReps?: unknown; nodes?: unknown };
   try {
-    built = JSON.parse(text) as typeof built;
+    built = (JSON.parse(text) as typeof built | null) ?? {};
   } catch {
     built = {};
   }
   if (built.namesReps === true) return names;
   // An earlier gw left the code in that is made from the list.
   const reps = repsOf(f, play.client);
-  const nodes = (Array.isArray(built.nodes) ? built.nodes : []) as Record<string, unknown>[];
+  const all: unknown[] = Array.isArray(built.nodes) ? built.nodes : [null];
+  const nodes = all.filter((n): n is Record<string, unknown> => !!n && typeof n === "object" && !Array.isArray(n));
   if (nodes.some((n) => !isDeepStrictEqual(withoutRepCode([n], reps === ANYONE ? NOBODY : reps)[0], n))) return names;
   const list = readable(f, play.client);
-  if (typeof list === "string") return built.namesReps === false ? null : { ...names, why: list };
-  if (wordsOf(playDir(f, play), text, list).length) return names;
-  // Where nobody looked before the addresses were taken out, a name beside one that is gone is a rep's.
-  return built.namesReps === undefined && list.reps.some((r) => namesOwner(inOneLine(text), { name: r.name, ownerId: marker("email") })) ? names : null;
+  if (typeof list !== "string") {
+    if (wordsOf(playDir(f, play), text, list).length) return names;
+    // `namesReps: false` was so for the list as it was then. A name beside an address that is gone may be a rep's.
+    if (list.reps.some((r) => ["email", "suppression entry"].some((x) => namesOwner(inOneLine(text), { name: r.name, ownerId: marker(x).slice(0, -1) })))) return names;
+  }
+  if (nodes.length < all.length) return { ...names, why: "a step in it can't be read", broken: true };
+  return typeof list === "string" ? { ...names, why: list } : null;
 }
 
 /** Whether gw kept this very record out before. The person may have taken its line away since. */
 const keptBefore = (f: Factory, ref: PlayRef, hash: string): boolean => readEvents(f, ref).some((e) => (e.data as { keptOut?: unknown }).keptOut === hash);
 
+type GraphNames = NonNullable<ReturnType<typeof graphNames>>;
+const graphUnsure = (why: string): string => `Greenware can't tell whether ${BUILT_GRAPH} names the client's reps: ${why.split(". ")[0]}`;
+
 /** What that record says of the reps while git may take the file all the same: no line keeps it out, and no person took gw's line away. Or null. It changes nothing. */
-export function graphLoose(f: Factory, play: PlayState, { written = false, wait }: { written?: boolean; wait?: number } = {}): ReturnType<typeof graphNames> {
+export function graphLoose(f: Factory, play: PlayState, { written = false, wait }: { written?: boolean; wait?: number } = {}): GraphNames | null {
   const dir = playDir(f, play);
   const names = graphNames(f, play);
-  if (!names || (!written && (keptOutOfGit(dir, wait).includes(BUILT_GRAPH) || (!names.why && keptBefore(f, play, names.hash))))) return null;
+  if (!names || (!written && (keptOutOfGit(dir, wait).includes(BUILT_GRAPH) || ((!names.why || names.broken) && keptBefore(f, play, names.hash))))) return null;
   const { anyway, byHand } = gitSays(dir, [BUILT_GRAPH], wait);
   return anyway.has(BUILT_GRAPH) || byHand.has(BUILT_GRAPH) ? null : names;
 }
-/** The same in words. */
-export const graphSaid = (f: Factory, play: PlayRef, { why }: { why: string | null }): string =>
-  why ? `Greenware can't tell whether ${BUILT_GRAPH} names the client's reps: ${why.split(". ")[0]}` : `${BUILT_GRAPH} names the client's reps, and Greenware couldn't keep it out of git, because it can't write ${relative(f.root, join(playDir(f, play), ".gitignore"))}`;
+/** Why no line keeps it out, in words. */
+export const graphSaid = (f: Factory, play: PlayRef, { why, broken }: GraphNames): string =>
+  why && !broken ? graphUnsure(why) : `${BUILT_GRAPH} ${broken ? "may name" : "names"} the client's reps, and Greenware couldn't keep it out of git, because it can't write ${relative(f.root, join(playDir(f, play), ".gitignore"))}`;
+/** Whether gw keeps that record out only because a part of it can't be read. */
+export const graphIsBroken = (f: Factory, play: PlayState): boolean => !!graphNames(f, play)?.broken;
 
 /**
  * The same for the record of what was built, which gw writes itself. A factory's .gitignore lets that one in by name, and
@@ -197,15 +208,17 @@ export const graphSaid = (f: Factory, play: PlayRef, { why }: { why: string | nu
 export function keepGraphOut(f: Factory, play: PlayState, when: { written?: boolean; wait?: number } = {}): string | null {
   const dir = playDir(f, play);
   const until = `${f.config.saves ? "So gw doesn't save this play to git. " : ""}Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown`;
-  let names: ReturnType<typeof graphNames> = null;
+  let names: GraphNames | null = null;
   try {
-    if (when.written && !graphNames(f, play)) takeOff(dir, [BUILT_GRAPH]);
-    names = graphLoose(f, play, when);
+    names = graphNames(f, play);
+    if (when.written && !names) takeOff(dir, [BUILT_GRAPH]);
     if (!names) return null;
-    if (names.why) return `${graphSaid(f, play, names)}. ${until}`;
+    const kept = names.broken ? `${graphUnsure(names.why!)}. So it keeps that file out of git${f.config.saves ? ", and doesn't save this play" : ""}. To commit it anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}` : null;
+    if (!graphLoose(f, play, when)) return kept && keptOutOfGit(dir, when.wait).includes(BUILT_GRAPH) ? kept : null;
+    if (names.why && !names.broken) return `${graphSaid(f, play, names)}. ${until}`;
     putOn(dir, [BUILT_GRAPH]);
-    appendEvent(f, play, "note", { message: `Greenware keeps ${BUILT_GRAPH} out of git: it names the client's reps`, keptOut: names.hash }, play.stage);
-    return null;
+    appendEvent(f, play, "note", { message: `Greenware keeps ${BUILT_GRAPH} out of git: ${names.broken ? "it can't tell whether that names" : "it names"} the client's reps`, keptOut: names.hash }, play.stage);
+    return kept;
   } catch {
     // It stops no play.
     return names && `${graphSaid(f, play, names)}. ${until}`;
@@ -239,7 +252,7 @@ export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const onList = keptOutOfGit(dir, SCREEN_WAIT).filter((x) => !needed.includes(x)).sort();
   const naming = usesReps(f, play) ? needed.filter((x) => !isTheirs(x) && !neverInGit(x) && existsSync(join(dir, x)) && words(x).length) : [];
   const git = gitSays(dir, [...onList, ...naming], SCREEN_WAIT);
-  const files = onList.filter((x) => !git.anyway.has(x));
+  const files = onList.filter((x) => !git.anyway.has(x) && !(graph && x === BUILT_GRAPH));
   const ignore = relative(f.root, join(dir, ".gitignore"));
   const saved = naming.filter((x) => !git.anyway.has(x) && !git.byHand.has(x));
   const out = naming.filter((x) => git.byHand.has(x));
