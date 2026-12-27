@@ -257,6 +257,12 @@ async function board(f: Factory, replies: string[]): Promise<{ out: string; kick
     await draw();
     s.mockInput.pressKey("a");
     await draw();
+    // The review is longer than this window, and approve counts once it was read to its end.
+    for (let was = ""; was !== s.captureCharFrame(); await draw()) {
+      was = s.captureCharFrame();
+      s.mockInput.pressKey("\x1b[6~");
+      await s.renderOnce();
+    }
     for (const text of replies) {
       if (text) await s.mockInput.typeText(text);
       s.mockInput.pressEnter();

@@ -66,9 +66,10 @@ test("taking the defaults goes on without a second round; Gate A lists every ass
   // The live view lists what approving keeps, as every view of the gate does.
   // It wraps long lines to the pane: compare its text with the wrapping undone.
   const view = renderPlay(t.f, play, { color: false, width: 100, height: 90 }).replace(/\n +/g, " ");
-  expect(view).toContain("Approving keeps these 10 answers, which you didn't type:");
+  expect(view).toContain("Approving keeps these 10 answers, defaults and the agent's own:");
+  // Q9 was assumed without being asked, so nobody accepted its default.
+  for (const q of assumedAnswers(loadQuestions(t.f, ref))) expect(view).toContain(`${q.id} ${q.question}${/[?.!:]$/.test(q.question) ? "" : ":"} ${q.answer} (${q.answeredBy === "agent" ? "the agent's answer" : q.id === "Q9" ? "the default" : "you accepted the default"})`);
   expect(view).toContain('change one: gw reject acme/many-01 --gate A --to research --comment "Qn: <your answer>"');
-  expect(view).toContain("Q9 Should company names in the output be normalized? Use Clay's normalized company name (the default)");
   expect(() => answerQuestion(t.f, ref, "Q9", "Keep the CRM name")).toThrow('Q9 is already assumed. To change it: gw reject acme/many-01 --gate A --to research --comment "Q9: Keep the CRM name"');
 });
 
