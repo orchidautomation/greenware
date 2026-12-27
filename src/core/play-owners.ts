@@ -86,7 +86,7 @@ async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counte
     let ids: string[] | null = every;
     if (every.length > SINGLY) {
       const parts = Array.from({ length: Math.ceil(every.length / TOGETHER) }, (_, i) => every.slice(i * TOGETHER, (i + 1) * TOGETHER));
-      const some = await counts(parts.map(has));
+      const some = await counts(parts.map((x) => has(x)));
       ids = some && parts.filter((_, i) => some[i]! > 0).flat();
     }
     const n = ids && (await counts([null, blank, ...ids.map((id) => has([id]))]));
@@ -109,7 +109,7 @@ async function count(f: Factory, play: PlayState, r: RepsRecord): Promise<Counte
       if (alone.some((x, i) => x < 0 || x > each[i]!)) return { unknown: "Clay's counts don't add up" };
     }
     // Each record is in one of these. Anything else means that Clay read a filter another way, or that the records changed in between.
-    if (noOwner < 0 || several < 0 || theirs + noOwner > total) return { unknown: "Clay's counts don't add up" };
+    if (noOwner < 0 || several < 0 || sum(each) < theirs || theirs + noOwner > total) return { unknown: "Clay's counts don't add up" };
     ids.forEach((id, i) => { if (alone[i]) out.owners[ownerKey(id)] = (out.owners[ownerKey(id)] ?? 0) + alone[i]!; });
     out.total += total;
     out.noOwner += noOwner;

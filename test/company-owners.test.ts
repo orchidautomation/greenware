@@ -180,7 +180,7 @@ const people = (name: string, field: string, operator: string, value?: string) =
 test("people with companies of different owners are counted once and said, and the owners asked about are those who get somebody", async () => {
   const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
   // Seven people: Riley and Sam have two each alone, two have companies of different owners, and one has a company without an owner.
-  expect(await from({ audiences: [all] }, [all.name])).toEqual([RILEY, SAM]);
+  expect((await from({ audiences: [all] }, [all.name])).sort()).toEqual([RILEY, SAM]);
   expect(gate("A")).toContain("7 records in this play's audiences have 2 account owners today. 1 has no owner: it is held. 2 are people whose companies have different owners: they are held, because nobody says which owner counts. An owner who isn't among those isn't asked about");
   expect(question().question).toContain(`${RILEY} (2 records in this play; `);
   expect(question().question).not.toContain(DEFAULT);
@@ -197,7 +197,7 @@ test("people with companies of different owners are counted once and said, and t
   await from({ audiences: [noor] }, [noor.name]);
   expect(gate("A")).toContain("(those with an owner are people whose companies have different owners)");
   // Beside companies, whose owners are counted as before.
-  expect(await from({ audiences: [all] }, [all.name, "audseg_closedwon45d"])).toEqual([RILEY, SAM]);
+  expect((await from({ audiences: [all] }, [all.name, "audseg_closedwon45d"])).sort()).toEqual([RILEY, SAM]);
   expect(gate("A")).toContain("9 records in this play's audiences have 2 account owners today");
 });
 
