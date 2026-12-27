@@ -25,7 +25,7 @@ if command -v flock >/dev/null 2>&1; then
 fi
 {
   echo "== $(date -u +%Y-%m-%dT%H:%M:%SZ) gw run (runner=$GW_RUNNER, factory=$GW_HOME)"  # date -Is is GNU-only
-  # gw run exits 3 when a play lands blocked or manual.
+  # gw run exits 3 when a play lands blocked or manual, or a process that has one no longer answers.
   # That's news for the digest, not a reason to stop this script under set -e.
   gw run || echo "== gw run exited $?"
   echo "== waiting on a human:"

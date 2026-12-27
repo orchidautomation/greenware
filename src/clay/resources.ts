@@ -5,6 +5,7 @@ import { FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
 import { verifyRecord } from "../core/integrity.ts";
 import { acquireLease, clearingHint, holderName, newRunId } from "../core/lease.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
+import { readSnapshot } from "../core/snapshot.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 
 /**
@@ -36,6 +37,11 @@ export interface FactoryResource {
    * back by exact name and adopts it (replacing this entry) or drops the entry.
    */
   pending?: true;
+  /** While pending: the create, and when it was sent. */
+  call?: string;
+  since?: string;
+  /** The call that made it, when gw never saw the answer and a person recorded that it happened (said.ts). */
+  fromCall?: string;
   /** Set once the resource was archived, hidden, paused or deleted (or Clay no longer has it): retire skips it. */
   retiredAt?: string;
 }
@@ -109,6 +115,11 @@ export function dropPendingResource(f: Factory, client: ClientConfig, pending: F
   updateResources(f, client, (all) => all.filter((x) => !sameResource(x, pending)));
 }
 
+/** Forget what a call was taken to have made: a person said that it was another one, or none. Nothing in Clay changes. */
+export function forgetMadeBy(f: Factory, client: ClientConfig, callId: string, keep?: string): void {
+  if (loadResources(f, client).some((x) => x.fromCall === callId && x.id !== keep)) updateResources(f, client, (all) => all.filter((x) => x.fromCall !== callId || x.id === keep));
+}
+
 /** Mark a resource retired (archived, hidden, paused, deleted, or already gone) so a retire rerun skips it. */
 export function markResourceRetired(f: Factory, client: ClientConfig, kind: ResourceKind, id: string): void {
   updateResources(f, client, (all) => all.map((x) => (x.kind === kind && x.id === id && !x.retiredAt ? { ...x, retiredAt: nowIso() } : x)));
@@ -137,7 +148,9 @@ export function workflowScope(f: Factory, client: ClientConfig, play?: PlayRef) 
     if (typeof id !== "string" || !verifyRecord(f.root, body)) return undefined;
     return body.play === ref || (body.play === undefined && registered.has(id)) ? id : undefined;
   };
-  const snapshot = verified("snapshot.json");
+  // The play's own, of the version its Build recorded (snapshot.ts); one that names no play counts only for a workflow it made.
+  const own = readSnapshot(f, play).snap;
+  const snapshot = own && (own.play === ref || registered.has(own.workflowId)) ? own.workflowId : undefined;
   const build = verified("build.json");
   if (snapshot) ids.add(snapshot);
   if (build) ids.add(build);
