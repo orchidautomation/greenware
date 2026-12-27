@@ -99,7 +99,7 @@ export interface LedgerCall {
   rowsChecked?: true;
   /** Rows Clay itself drew from the trigger's own source on this call, by id. No other row can carry one of these ids. */
   clayRows?: string[];
-  /** Of a call that changes test rows, or creates a workflow or an audience: when its started line was written. Read from that line, never written here. */
+  /** Of a call that changes test rows, creates a workflow or an audience, or publishes the workflow: when its started line was written. Read from that line, never written here. */
   began?: string;
   /** From its started line too. Absent from an older gw, and without the factory's secret. */
   sent?: SentCall;
@@ -278,7 +278,7 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create", "audiences create", "workflows groups publish-as-function"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
+    const began = Array.isArray(e.args) && e.callId && (["workflows test-data add", "workflows create", "audiences create", "workflows groups publish-as-function"].some((x) => e.args!.join(" ").startsWith(x)) || isPublishCall(e as LedgerCall)) ? started.get(e.callId)?.ts : undefined;
     const sent = e.callId ? started.get(e.callId)?.sent : undefined;
     calls.push((began || sent ? { ...e, ...(began ? { began } : {}), ...(sent ? { sent } : {}) } : e) as LedgerCall);
   }

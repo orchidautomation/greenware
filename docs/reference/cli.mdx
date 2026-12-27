@@ -1380,12 +1380,28 @@ Each brief records what it was written from: the published version, the client's
 ### gw export
 
 ```bash
-gw export <client>/<play> [--status completed] [--table t_ID]
+gw export <client>/<play> [--status completed] [--test-runs] [--table t_ID]
 ```
 
-Writes the play's results to `deliverables/results.csv` from its `[GREENWARE] result` node, through Clay's run export. `--status` picks which runs (default `completed`). A stage agent may run the same `workflows runs export start` only for its own play's workflow; without a workflow ID Clay exports every run in the workspace, so that form is refused. To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`.
+Writes the play's results to `deliverables/results.csv` through Clay's run export: a row per live run, and a column per field its `[GREENWARE] result` node returned. A list or an object inside a result stays JSON in its cell. `--status` picks which runs (default `completed`).
 
-For an approved existing table destination, `--table t_ID` writes `deliverables/t_ID.csv` instead. It exports completed runs of the recorded workflow, takes only the flat output of its `[GREENWARE] result t_ID` node, and turns the output keys into importable CSV columns. Review the file and import it into the named table in Clay. The command does not import it.
+Test runs are left out, and the command says how many. Clay's help names nothing that marks a test run, so Greenware goes by its own records: a run from before the play was published is a test, and so is one that a test through `gw` started. It can't recognise a test somebody starts, or approves, in the Clay app after publishing.
+
+When those records have a gap, no `results.csv` is written: a ledger line can't be read, a test's answer never named its runs, the ledger has no record of the publish (a copy of the factory has none), or Publish was cut off and nobody recorded when the workflow went live. The command says which, and prints the form that exports all the same.
+
+`--test-runs` writes every run to a file of its own, `deliverables/results-with-tests.csv`. Its first column `greenware_test_run` says `yes`, `no` or `unknown` for each row. It's also how you look at the results of a play that isn't published yet. A result field may not have that name.
+
+When live runs have another status, such as `failed` or `running`, the file is partial: the command says how many there are of each, and names up to five.
+
+An export replaces the file of the last one. A file that isn't as Greenware last wrote it, because somebody added notes or an older Greenware wrote it, is kept first under the time it was last changed (UTC), such as `results-2026-12-09-1015.csv`, and the command says so.
+
+Cells and column names that a spreadsheet could read as a formula start with an apostrophe: any text that begins with `=`, `+`, `-`, `@`, a tab or a line break. Numbers and phone numbers like `+1 415 555 0100` stay as they are.
+
+The workflow and its result step come from the play's signed `snapshot.json`. If `build.json` names another one, the export refuses and names both. A snapshot from an older Greenware lists no steps, so there Clay is asked for the step's name.
+
+Nothing is written when Clay's export fails, isn't done after 16 minutes, or holds another number of rows than the runs asked for, or when `deliverables` is a link. If an older file is there, the error says so and from when. A person runs `gw export`: inside a play stage it refuses. A stage agent may run the same `workflows runs export start` only for its own play's workflow; without a workflow ID Clay exports every run in the workspace, so that form is refused. To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`.
+
+For an approved existing table destination, `--table t_ID` writes `deliverables/t_ID.csv` instead. It exports completed live runs of the recorded workflow, never a test, takes only the flat output of its `[GREENWARE] result t_ID` node, and turns the output keys into importable CSV columns. Review the file and import it into the named table in Clay. The command does not import it. This file is for importing, not for opening: values are written as they are, so one from a stranger can run as a formula in a spreadsheet.
 
 ### gw board
 
