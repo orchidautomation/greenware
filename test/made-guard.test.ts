@@ -449,6 +449,56 @@ describe("what Build must hold off", () => {
       expect(stepIn(caller, [], factsOf([], functions({ wf_fn: { graph: inside } })))).toMatchObject({ live: false, off: { why: '`outreach` is "off" and the step needs "on"', how: 'To turn it on later, in Clay set `outreach` to "on" where "Step" calls its function, then publish there' } });
     });
 
+    test("a true/false switch and a route a test word closes are a person's to turn, whatever they're called", () => {
+      for (const key of ["go_live", "live_sends", "production"]) {
+        const g = heldAt(key, false, rule1({ dataPath: [key], operator: "True" }));
+        expect(neverLiveErrors(g, factsOf(), [])).toEqual([]);
+        expect(stepIn(g, [])).toMatchObject({ off: { why: `\`${key}\` is false and the step needs true` } });
+        expect(stepIn(g, [])?.never).toBeUndefined();
+      }
+      const draftMode = heldAt("send_mode", "draft", rule1({ dataPath: ["send_mode"], operator: "Equal", value: "draft" }), true);
+      expect(neverLiveErrors(draftMode, factsOf(), [])).toEqual([]);
+      expect(stepIn(draftMode, [])?.never).toBeUndefined();
+      // Of the run mode, the same two are never meant.
+      for (const g of [heldAt("run_mode", false, rule1({ dataPath: ["run_mode"], operator: "True" })), heldAt("run_mode", "test", rule1({ dataPath: ["run_mode"], operator: "Equal", value: "test" }), true)]) {
+        expect(neverLiveErrors(g, factsOf(), [])).toHaveLength(1);
+        expect(stepIn(g, [])?.never).toStartWith("run_mode is ");
+      }
+    });
+
+    test("a run mode of its own is refused only when nothing else sends or writes, and its line never says to change the mode", () => {
+      const at = (value: string, more: object) => draft({ "Play settings": SETTINGS, Mode: gate("run_mode", value), Step: { from: { sourceNode: "Mode", ruleId: "go" }, ...TASK }, ...more });
+      const beside = at("backfill", { Live: gate("run_mode", "live"), Send: { from: { sourceNode: "Live", ruleId: "go" }, ...TASK } });
+      expect(neverLiveErrors(beside, factsOf(), RUN_MODE)).toEqual([]);
+      expect(stepIn(beside)).toMatchObject({ live: false, off: { why: '`run_mode` is "live" and the step needs "backfill"', how: 'It runs only while `run_mode` is "backfill", and then the steps that need "live" don\'t' } });
+      expect(stepIn(beside)?.never).toBeUndefined();
+      expect(neverLiveErrors(at("backfill", {}), factsOf(), RUN_MODE)).toHaveLength(1);
+      expect(stepIn(at("backfill", {}))?.never).toBeDefined();
+      // Another word for live is still the wrong word.
+      expect(neverLiveErrors(at("production", { Live: gate("run_mode", "live"), Send: { from: { sourceNode: "Live", ruleId: "go" }, ...TASK } }), factsOf(), RUN_MODE)).toHaveLength(1);
+    });
+
+    test("a step golive.md closes runs only in tests: nobody is told to turn it on", () => {
+      const g = behindGate(TASK, "run_mode", "test");
+      expect(stepIn(g)?.off).toEqual({ why: "it runs only in tests" });
+      const live = { ...SETTINGS, mergeInputMappingConfig: { ...SETTINGS.mergeInputMappingConfig, run_mode: { type: "coalesce", candidates: [lit("live")] } } };
+      expect(stepIn(draft({ "Play settings": live, Gate: gate("run_mode", "test"), Step: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK } }))?.off).toEqual({ why: "it runs only in tests" });
+      expect(staysOffLines({ off: [{ id: "s", name: "Log it", why: "it runs only in tests" }] })[0]!.text).toBe('"Log it" stays off after publishing: it runs only in tests.');
+    });
+
+    test("a function's own switch holds one of its steps off: that step is named, also when the call does nothing else", () => {
+      const inside = (more: object = {}) => draft({ Set: { nodeType: "merge", from: "ft", mergeInputMappingConfig: { alerts: { type: "coalesce", candidates: [lit("off")] }, run_mode: { type: "coalesce", candidates: [lit("test")] } } }, Gate: { from: "Set", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned("alerts", "Set"), rulesConditionalConfig: rulesOn("alerts", "on") }, Post: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK }, ...more }, "wf_fn", [{ id: "ftrg", nodeId: "ft" }]);
+      const call = draft({ Step: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: {} } });
+      const read = (graph: unknown) => stepIn(call, [], factsOf([], functions({ wf_fn: { graph } })));
+      const post = { id: "Step/Post", name: "Post", writes: true, off: { why: '`alerts` is "off" and the step needs "on"', how: 'To turn it on later, in Clay set `alerts` to "on" in "Set" of the function "Step" calls, then publish there' } };
+      expect(read(inside())).toMatchObject({ quiet: true, live: false, within: [post] });
+      expect(read(inside({ Save: { from: "ft", ...TASK } }))).toMatchObject({ live: true, writes: true, within: [post] });
+      // What the function fixes itself is nothing a plan or golive.md could open, so nobody is sent back for it.
+      const mode = inside({ Gate: { from: "Set", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned("run_mode", "Set"), rulesConditionalConfig: rulesOn("run_mode", "live") } });
+      expect(read(mode)).toMatchObject({ quiet: true, within: [{ name: "Post" }] });
+      expect(neverLiveErrors(call, factsOf([], functions({ wf_fn: { graph: mode } })), [])).toEqual([]);
+    });
+
     test("only a run mode or a live-run gate that nothing opens is never meant", () => {
       const never = (g: unknown, edits: GoLiveEdit[] = []) => stepIn(g, edits)?.never;
       for (const value of ["live", "production", "go"]) {

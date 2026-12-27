@@ -359,7 +359,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     }, 60_000);
 
     /** Build adds a switch step, a check on it and a step behind that check. */
-    const behindSwitch = (input: string, step: object = TASK, held = "off", wanted = "on") => async (ctx: StageContext) => {
+    const behindSwitch = (input: string, step: object = TASK, held: unknown = "off", wanted: unknown = "on", byDefault = false) => async (ctx: StageContext) => {
       const file = join(ctx.dir, "build.json");
       const b = JSON.parse(readFileSync(file, "utf8"));
       const add = (name: string, body: { nodeType: string }, from: object) => {
@@ -370,9 +370,10 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
         return id;
       };
       const settings = add("Switches", { nodeType: "merge", mergeInputMappingConfig: { [input]: { type: "static", value: held } } } as { nodeType: string }, { sourceNode: b.nodes[0].id });
-      const check = add("Is it on?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { [input]: { type: "string", sourceNodeId: settings, sourcePath: `$.${input}` } } }, rulesConditionalConfig: { rules: [{ id: "on", name: "on", condition: { type: "BinOp", dataPath: [input], operator: "Equal", value: wanted } }] } } as { nodeType: string }, { sourceNode: settings });
-      add("Tell the account owner", step as { nodeType: string }, { sourceNode: check, ruleId: "on" });
-      add("Nothing to do", { nodeType: "code", code: "def handler(context):\n    return {}\n" } as { nodeType: string }, { sourceNode: check, isDefaultRoute: true });
+      const check = add("Is it on?", { nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { [input]: { type: typeof held, sourceNodeId: settings, sourcePath: `$.${input}` } } }, rulesConditionalConfig: { rules: [{ id: "on", name: "on", condition: { type: "BinOp", dataPath: [input], ...(wanted === true ? { operator: "True" } : { operator: "Equal", value: byDefault ? held : wanted }) } }] } } as { nodeType: string }, { sourceNode: settings });
+      const [rule, otherwise] = [{ sourceNode: check, ruleId: "on" }, { sourceNode: check, isDefaultRoute: true }];
+      add("Tell the account owner", step as { nodeType: string }, byDefault ? otherwise : rule);
+      add("Nothing to do", { nodeType: "code", code: "def handler(context):\n    return {}\n" } as { nodeType: string }, byDefault ? rule : otherwise);
       writeFileSync(file, JSON.stringify(b));
     };
     const TASK = { nodeType: "tool", repTask: { title: "Call the champion" } };
@@ -420,6 +421,104 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       expect(ops(ref)).toContain(`## Not all of it runs\n\n- ${said.live}\n`);
       expect(nextStep(t.f, play).reason).toContain("read which steps stay off");
       if (input === "live_sends") expect(shownBy(ref)).toContain(said.live);
+    }, 60_000);
+
+    const LATER = "publish there.";
+    describe.each([
+      ["a true/false go_live", behindSwitch("go_live", TASK, false, true), '`go_live` is false and the step needs true. To turn it on later, in Clay set `go_live` to true in "Switches", then ' + LATER],
+      ['send_mode = "draft" with the step on the default route', behindSwitch("send_mode", TASK, "draft", "send", true), '`send_mode` is "draft" and the step needs anything but "draft". To turn it on later, in Clay set `send_mode` to anything but "draft" in "Switches", then ' + LATER],
+    ])("a play an older gw built with %s", (_, build, why) => {
+      const line = `"Tell the account owner" stays off after publishing: ${why}`;
+      /** What v0.20.1 kept of it: no reading of the draft, and no steps in the approval. */
+      const oldGate = async () => {
+        t = tempFactory();
+        const { ref, play, snap } = await toGateB(LIVE_EDIT, build);
+        rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"), { force: true });
+        // Its Build had no such check, and this one lets it pass too.
+        expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
+        return { ref, snap };
+      };
+      const published = async (ref: PlayRef, workflowId: string) => {
+        const play = await advance(t.f, ref, { runner: scripted });
+        expect(play).toMatchObject({ stage: "document", status: "done", liveNotes: { lines: [line.replace(" after publishing", "")] } });
+        expect(play.liveNotes?.wrong).toBeUndefined();
+        expect(publishedId(ref, workflowId)).not.toBeNull();
+      };
+
+      test("waiting at Gate B: nothing asks for a new plan, the line comes first, and an approval publishes it", async () => {
+        const { ref, snap } = await oldGate();
+        expect(gateReplan(t.f, loadPlay(t.f, ref))).toBeNull();
+        approveB(ref);
+        expect(gateLines(ref)[0]).toEqual({ text: line, tone: "warn" });
+        await published(ref, snap.workflowId);
+      }, 60_000);
+
+      test("already approved: it goes back to Gate B once, and the next approval publishes it", async () => {
+        const { ref, snap } = await oldGate();
+        approveB(ref);
+        shownOff(ref);
+        rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"), { force: true });
+        const back = await next(ref);
+        expect(back).toMatchObject({ stage: "gate_b", status: "gate" });
+        expect(back.statusMessage).toContain(line);
+        expect(publishedId(ref, snap.workflowId)).toBeNull();
+        approveB(ref);
+        await published(ref, snap.workflowId);
+      }, 60_000);
+    });
+
+    test("a step for a run mode of its own, beside the live ones: Build passes, and no line says to change the mode", async () => {
+      t = tempFactory();
+      const { ref, play } = await toGateB(LIVE_EDIT, behindSwitch("run_mode", TASK, "test", "backfill"));
+      expect(play.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
+      expect(gateLines(ref)[0]!.text).toBe('"Tell the account owner" stays off after publishing: `run_mode` is "test" and the step needs "backfill". It runs only while `run_mode` is "backfill", and then the steps that need "live" don\'t.');
+      approveB(ref);
+      expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ status: "done" });
+    }, 60_000);
+
+    test("a function the play calls holds its own step off: Gate B, gw show and ops.md name that step", async () => {
+      t = tempFactory();
+      const twin = (args: string[]) => {
+        const r = new ClayTwin(t.f.root).exec(args, t.f.root)!;
+        if (r.exitCode) throw new Error(`${args.slice(0, 3).join(" ")}: ${r.stderr}`);
+        return JSON.parse(r.stdout);
+      };
+      const { ref } = await toGateB(LIVE_EDIT, async (ctx) => {
+        const fn = twin(["workflows", "create", "--name", "Tell the team"]).id as string;
+        const add = (body: object) => twin(["workflows", "nodes", "create", fn, "--input", JSON.stringify(body)]).nodeId as string;
+        const trigger = twin(["workflows", "triggers", "create", fn, "--input", JSON.stringify({ triggerType: "webhook" })]);
+        const settings = add({ name: "Alert settings", nodeType: "merge", incomingEdges: [{ sourceNode: trigger.workflowNodeId }], mergeInputMappingConfig: { alerts: { type: "static", value: "off" } } });
+        const check = add({ name: "Alerts on?", nodeType: "conditional", conditionalMode: "rules", incomingEdges: [{ sourceNode: settings }], inputSchema: { type: "object", properties: { alerts: { type: "string", sourceNodeId: settings, sourcePath: "$.alerts" } } }, rulesConditionalConfig: { rules: [{ id: "on", name: "on", condition: { type: "BinOp", dataPath: ["alerts"], operator: "Equal", value: "on" } }] } });
+        add({ name: "Post the alert", ...TASK, incomingEdges: [{ sourceNode: check, ruleId: "on" }] });
+        add({ name: "No alert", nodeType: "code", code: "def handler(context):\n    return {}\n", incomingEdges: [{ sourceNode: check, isDefaultRoute: true }] });
+        twin(["workflows", "publish", fn, "--no-launch-sequences"]);
+        const file = join(ctx.dir, "build.json");
+        const b = JSON.parse(readFileSync(file, "utf8"));
+        const id = (buildEdit(ctx.play, ["workflows", "nodes", "create", b.workflowId, "--input", JSON.stringify({ name: "Alert the team", nodeType: "subworkflow_call", subworkflowId: fn, incomingEdges: [{ sourceNode: b.nodes[0].id }] })]).json as { nodeId: string }).nodeId;
+        b.nodes.push({ id, name: "Alert the team", nodeType: "subworkflow_call" });
+        b.planDeltas.push({ kind: "node-added", node: "Alert the team", reason: "the test adds it" });
+        writeFileSync(file, JSON.stringify(b));
+      });
+      const line = (when: string) => `"Post the alert", in the function "Alert the team" calls, stays off${when}: \`alerts\` is "off" and the step needs "on". To turn it on later, in Clay set \`alerts\` to "on" in "Alert settings" of the function "Alert the team" calls, then publish there.`;
+      expect(gateLines(ref)[0]!.text).toBe(line(" after publishing"));
+      expect(gateLines(ref).filter((l) => l.text.startsWith('  "Alert the team"'))).toEqual([]);
+      approveB(ref);
+      expect(signed(ref).staysOff).toMatchObject([{ name: "Post the alert" }]);
+      const play = await advance(t.f, ref, { runner: scripted });
+      expect(play).toMatchObject({ status: "done", liveNotes: { lines: [line("")] } });
+      expect(ops(ref)).toContain(line(""));
+      expect(shownBy(ref)).toContain(line(""));
+    }, 60_000);
+
+    test("a function that only reads can't be read any more: that isn't a step that is newly off, so nobody is asked again", async () => {
+      t = tempFactory();
+      const lookup = { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_suppress", inputMappingConfig: { domain: { type: "static", value: "acme.example" } } }] };
+      const { ref } = await toGateB(LIVE_EDIT, behindSwitch("live_sends", lookup));
+      expect(gateLines(ref)[0]!.text).toStartWith("Approving publishes snapshot ");
+      approveB(ref);
+      expect(signed(ref).staysOff).toEqual([]);
+      injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 1, code: "server_error", message: "try later", times: 500 });
+      expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ stage: "document", status: "done" });
     }, 60_000);
 
     test("a step Greenware can't judge stays off: Gate B, the approval and gw show name it the same way", async () => {
@@ -537,14 +636,18 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
 
     test("Clay keeps answering 500 about one function's columns: the draft says what runs, so it is published, with a note", async () => {
       t = tempFactory();
-      const { ref, snap } = await toGateB(LIVE_EDIT, behindSwitch("live_sends"));
+      const { ref, snap } = await toGateB(LIVE_EDIT);
       approveB(ref);
       injectFault(t.f.root, { command: "tables columns get", kind: "error", exitCode: 1, code: "server_error", message: "try later", times: 500 });
       const play = await advance(t.f, ref, { runner: scripted });
       expect(play).toMatchObject({ stage: "document", status: "done" });
       expect(publishedId(ref, snap.workflowId)).not.toBeNull();
-      expect(play.liveNotes?.lines).toEqual([off("live_sends", "off", "on").live, expect.stringMatching(/^Clay gave no answer about .*t_suppress.* when this was published, also when asked again, so Greenware can't tell what "Suppression check" would do\.$/)]);
-      expect(ops(ref)).toContain("so Greenware can't tell what \"Suppression check\" would do.");
+      expect(play.liveNotes).toEqual({ lines: [], unsure: [expect.stringMatching(/^Clay gave no answer about .*t_suppress.* when this was published, also when asked again, so Greenware can't tell what "Suppression check" would do\.$/)] });
+      // Everything runs: only the answer is missing.
+      expect(ops(ref)).not.toContain("Not all of it runs");
+      expect(ops(ref)).toContain("## What Greenware couldn't check\n\n- Clay gave no answer about ");
+      expect(shownBy(ref)).toContain("so Greenware can't tell what \"Suppression check\" would do.");
+      expect(nextStep(t.f, play).reason).toContain("read what couldn't be checked");
     }, 60_000);
 
     test("somebody published the draft in Clay: gw says what it did now, and what is live", async () => {

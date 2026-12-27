@@ -1122,7 +1122,7 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
     }
     refreshOwedDocs(f, ref);
     noteMadeInOps(f, loadPlay(f, ref));
-    appendEvent(f, ref, "note", { published: true, version: r.versionNumber, ...(r.notes ? { notes: r.notes.lines } : {}) }, "publish");
+    appendEvent(f, ref, "note", { published: true, version: r.versionNumber, ...(r.notes ? { notes: [...r.notes.lines, ...(r.notes.unsure ?? [])] } : {}) }, "publish");
     return moveOn(f, savePlay(f, { ...loadPlay(f, ref), publishRefused: undefined, liveNotes: r.notes, ...settled }));
   }
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} has no system handler`);

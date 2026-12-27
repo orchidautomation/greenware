@@ -84,6 +84,10 @@ export interface StaysOff extends Off {
   name: string;
   /** The run mode keeps it off, which nobody can mean, and it is known to send or write: such a draft is never published. */
   never?: string;
+  /** The step that calls the function it is in. */
+  inside?: string;
+  /** Clay gave no answer about what it calls, so whether it sends or writes at all isn't known. */
+  unread?: true;
 }
 
 export interface DraftSteps {
@@ -245,11 +249,16 @@ const fingerprintOf = (parts: readonly Part[], unread: readonly string[]): strin
 
 /** The steps that stay off once live, and whether that is everything known to send or write. */
 function offIn(now: readonly LiveStep[]): Pick<DraftSteps, "off" | "idle"> {
-  const line = (x: LiveStep) => oneLineOf(x.name).slice(0, 100);
-  const known = now.filter((x) => x.writes);
+  const line = (name: string) => oneLineOf(name).slice(0, 100);
+  const as = (x: { id: string; name: string }, off: Off) => ({ id: x.id, name: line(x.name), why: oneLineOf(off.why), ...(off.how ? { how: oneLineOf(off.how) } : {}) });
+  const known = now.filter((x) => x.writes || x.within?.some((w) => w.writes));
   return {
-    off: now.filter((x) => x.off).map((x) => ({ id: x.id, name: line(x), why: oneLineOf(x.off!.why), how: oneLineOf(x.off!.how), ...(x.writes && x.never ? { never: x.never } : {}) })),
-    ...(known.length && known.every((x) => x.off) ? { idle: now.filter((x) => !x.off).map(line) } : {}),
+    off: now.flatMap((x): StaysOff[] => [
+      // How to turn on what the run mode holds is in the refusal: here it would read as something to approve.
+      ...(x.off ? [{ ...as(x, x.writes && x.never ? { why: x.off.why } : x.off), ...(x.writes && x.never ? { never: x.never } : {}), ...(!x.writes && x.unread.length ? { unread: true as const } : {}) }] : []),
+      ...(x.within ?? []).map((w) => ({ ...as(w, w.off), inside: line(x.name) })),
+    ]),
+    ...(known.length && known.every((x) => x.off || x.quiet) ? { idle: now.filter((x) => !x.off && !x.quiet).map((x) => line(x.name)) } : {}),
   };
 }
 
@@ -264,8 +273,10 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   const draft = ["workflows", "graph", "get", workflowId, "--mode", "full"];
   const graph = read(draft);
   const golive = goLiveEdits(f, play);
-  const now = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
-  if (!now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), idle: undefined, unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };
+  const all = liveSteps(graph, draftFacts(f, play, read), typeof golive === "string" ? null : golive);
+  // One that does nothing itself is no news for the list of steps no test proves: only what is off in there is told.
+  const now = all?.filter((x) => !x.quiet);
+  if (!all || !now) return { list: { ...(before ?? { steps: recordedSteps(f, play), unknownRuns: 0 }), idle: undefined, unread: true, missing: [inWords(draft.join(" "))] }, parts: [], unread: [draft.join(" ")], runs: {} };
   const inDraft = new Set((graph as { nodes: Raw[] }).nodes.map((n) => text(n.id) || text(n.nodeId)));
 
   const { runs, unnamed, last } = testsOf(f, play);
@@ -351,13 +362,14 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   }
   // First what became a sender behind the tests' back, then what is known to act outside Clay or did, what only writes to Audiences, and what Greenware can't judge.
   const rank = (s: GateStep) => (s.began ? 0 : (s.writes && !s.audiences) || s.past?.sends ? 1 : s.audiences ? 2 : 3);
-  const parts = now.map((x): Part => ({
-    id: x.id, name: x.name, why: x.why, live: x.live, step: x.step, behind: x.behind, unread: x.unread, ...(x.off ? { off: x.off.why } : {}), ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}),
+  const held = (x: LiveStep) => [...(x.off ? [x.off.why] : []), ...(x.within ?? []).map((w) => `"${oneLineOf(w.name)}": ${w.off.why}`)].join("; ");
+  const parts = all.map((x): Part => ({
+    id: x.id, name: x.name, why: x.why, live: x.live, step: x.step, behind: x.behind, unread: x.unread, ...(held(x) ? { off: held(x) } : {}), ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}),
     // How many tables a workspace has says nothing new about this play.
     ...(x.audiences && starts ? { starts: starts.why.replace(/ has \d+,/, " has too many,"), ...(starts.ids.length ? { among: starts.ids } : {}) } : {}),
   }));
-  const unread = [...new Set([...now.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
-  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(now)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
+  const unread = [...new Set([...all.flatMap((x) => x.unread), ...(starts?.unread ?? [])])];
+  return { list: { steps: steps.sort((a, b) => rank(a) - rank(b)), unknownRuns, ...(buildsFunction(play.deliverable) ? {} : offIn(all)), ...(unread.length ? { missing: [...new Set(unread.map(inWords))] } : {}) }, parts, unread, runs: fresh };
 }
 /** "the function behind it (t_1) has changed since" as a sentence that says since when. */
 const sinceWhen = (why: string, when: string) => `${why[0]!.toUpperCase()}${why.slice(1)}${why.endsWith(" since") ? ` ${when}` : ""}`;
@@ -467,7 +479,7 @@ export function staysOffLines(d: Pick<DraftSteps, "off" | "idle">, live = false)
     ...(!d.idle ? [] : [d.idle.length
       ? `Nothing known to send or write runs ${after}. Greenware can't tell what ${quoted(d.idle.map((name) => ({ name })))} ${d.idle.length === 1 ? "does, and that step runs" : "do, and those steps run"}.`
       : live ? "This workflow is live, and it sends and writes nothing now." : "Nothing will be sent or written after publishing."]),
-    ...d.off.map((s) => `${nameIn(d.off!, s)} stays off${live ? "" : " after publishing"}: ${s.why}. ${s.how}.`),
+    ...d.off.map((s) => `${nameIn(d.off!, s)}${s.inside ? `, in the function "${s.inside}" calls,` : ""} stays off${live ? "" : " after publishing"}: ${s.why}.${s.how ? ` ${s.how}.` : ""}`),
   ].map((text) => ({ text, tone: "warn" as const }));
 }
 
@@ -516,8 +528,9 @@ export function neverOnAtPublish(f: Factory, play: PlayState): AtPublish {
  * `approved` is undefined in an approval made before Gate B showed them: then any step that stays off is news.
  */
 export function offUnseen(found: Extract<AtPublish, { off: unknown }>, approved: readonly { id: string; name: string }[] | undefined): string | null {
-  const news = found.off.filter((s) => !approved?.some((x) => x.id === s.id));
-  const runs = (approved ?? []).filter((x) => found.runs.includes(x.id));
+  const news = found.off.filter((s) => !s.unread && !approved?.some((x) => x.id === s.id));
+  // A step in a function goes by its caller's id and its own.
+  const runs = (approved ?? []).filter((x) => found.runs.includes(x.id.split("/")[0]!) && !found.off.some((s) => s.id === x.id));
   return [
     ...(news.length ? staysOffLines({ off: news }).map((l) => l.text) : []),
     ...runs.map((x) => `"${oneLineOf(x.name)}" was to stay off when you approved, and would now run after publishing.`),
@@ -540,9 +553,9 @@ export function liveNotes(play: PlayState, found: AtPublish): PlayState["liveNot
     const anew = changeCommand({ ...play, status: "done" }, found.shut.replan).replace(/^.*?: /, "");
     return { wrong: true, lines: [`This workflow is live, but not all of it runs. ${found.shut.why}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: ${anew}`] };
   }
-  if ("unread" in found) return { lines: [`This workflow is live, and gw couldn't check that every step that writes or sends runs. ${found.unread}. Look in Clay at what holds each one off`] };
-  const lines = [...staysOffLines(found, true).map((l) => l.text), ...found.unsure];
-  return lines.length ? { lines } : undefined;
+  if ("unread" in found) return { lines: [], unsure: [`This workflow is live, and gw couldn't check that every step that writes or sends runs. ${found.unread}. Look in Clay at what holds each one off`] };
+  const lines = staysOffLines(found, true).map((l) => l.text);
+  return lines.length || found.unsure.length ? { lines, ...(found.unsure.length ? { unsure: found.unsure } : {}) } : undefined;
 }
 
 /** The review an approval covers: its hash, and when it was shown. */

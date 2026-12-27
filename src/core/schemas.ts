@@ -270,8 +270,8 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
-  /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. */
-  liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()) }).optional(),
+  /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
+  liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()), unsure: z.array(z.string()).optional() }).optional(),
   /** Set after a failure that passes with time, until the stage ends another way. */
   wait: PlayWait.optional(),
   /** When Publish, which has no attempts, last began: where the ledger ended then. */

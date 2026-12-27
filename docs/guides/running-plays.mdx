@@ -520,7 +520,7 @@ def handler(context):
     return {"task_release": "live"}
 ```
 
-**The gate has to open at go-live.** Build also fails when the run mode, or any check that asks for `live`, would still shut a step off after `golive.md`'s edits: nobody can mean that, and the step would never run. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish). Any other switch may be one you turn on later, such as a kill switch or a pilot that only logs. It is never an error, whatever it's called: Gate B [shows what it keeps off](#steps-that-stay-off-after-publishing), and you decide.
+**The gate has to open at go-live.** Build also fails when the run mode, or a check that asks for the word `live`, would still shut a step off after `golive.md`'s edits: nobody can mean that, and the step would never run. A run mode of its own, such as `backfill`, is fine as long as other steps in the play send or write. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish). Any other switch may be one you turn on later, such as a kill switch, a pilot that only logs or a true/false `go_live`. It is never an error, whatever it's called: Gate B [shows what it keeps off](#steps-that-stay-off-after-publishing), and you decide.
 
 **A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. No test runs through such a step, on a real record either, because a test runs a step for real. Never have a gate added just to get a lookup tested. For a table function, a Claygent or a `GET` to a fixed address, you can say that it only looks things up ([`gw client read-only`](/reference/cli#gw-client-read-only)), and then tests run through it. Any other lookup at a web address, and a Use AI step with tools, stays not tested. Gate B lists it [with the other steps no test proves](#steps-no-test-proves), and nothing stops for it.
 
@@ -1154,6 +1154,14 @@ Approving publishes snapshot snap_twin27 with golive.md's edits applied by Publi
 ```
 
 If you want that, approve. If you don't, reject to Plan and say which switch should be on at go-live. When everything that sends or writes stays off, the first line is `Nothing will be sent or written after publishing.`
+
+Two kinds of line don't tell you to turn anything on. A step that `golive.md` switches off `runs only in tests`. A step for a run mode of its own `runs only while run_mode is "backfill"`, and the steps that need `live` don't run then.
+
+A workflow function that the play calls can hold one of its own steps off. Gate B names that step too, and turning it on means changing and publishing the function:
+
+```txt
+"Post the alert", in the function "Alert the team" calls, stays off after publishing: `alerts` is "off" and the step needs "on". To turn it on later, in Clay set `alerts` to "on" in "Alert settings" of the function "Alert the team" calls, then publish there.
+```
 
 Your approval records the steps you were shown. Publish reads the draft again. If another step would stay off, or one of those would run after all, it publishes nothing and the play [goes back to Gate B](/reference/troubleshooting#publish-came-back-and-published-nothing). Once it's live, `gw show` and `ops.md` keep saying which steps are off and how to turn them on.
 
