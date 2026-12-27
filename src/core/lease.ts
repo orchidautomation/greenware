@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeSync } from "node:fs";
 import { hostname, uptime } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FactoryError, nowIso } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
@@ -630,6 +630,10 @@ export interface AcquireOptions {
   heartbeatMs?: number;
   /** How long to try again while other processes are taking or clearing the same lease (default 1 s). */
   settleMs?: number;
+  /** Another file than the play's run lease. */
+  path?: string;
+  /** What else frees the lease of a live process. */
+  dead?: (holder: LeaseInfo) => boolean;
 }
 
 /** Who keeps this lease from being taken: its live holder, or the process part way through clearing a dead one. */
@@ -649,12 +653,12 @@ function inTheWay(path: string): LeaseInfo | null {
  * acquire in the same process is busy too.
  */
 export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: AcquireOptions = {}): Lease | { busy: LeaseInfo } {
-  const path = leasePath(f, ref);
-  mkdirSync(join(f.root, ".greenware", "locks"), { recursive: true });
+  const path = opts.path ?? leasePath(f, ref);
+  mkdirSync(dirname(path), { recursive: true });
   const ts = nowIso();
   const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
   const body = leaseText(info);
-  const free = (l: LeaseInfo) => leaseExpiry(l) !== null && !(opts.keepForeign && l.host !== hostName());
+  const free = (l: LeaseInfo) => (leaseExpiry(l) !== null && !(opts.keepForeign && l.host !== hostName())) || Boolean(opts.dead?.(l));
   const until = Date.now() + (opts.settleMs ?? 1_000);
   for (;;) {
     const cur = readLeaseFile(path);
@@ -673,6 +677,43 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
     if (Date.now() >= until) return { busy: inTheWay(path) ?? cur ?? info };
     Bun.sleepSync(1 + Math.random() * 4);
   }
+}
+
+/**
+ * Who drives a play in Herdr (`gw watch --drive`), from the moment that process is up until it ends (ORCHID-781): the only
+ * proof that a play whose window was opened is run by somebody, and what keeps a window that wakes up late from driving it
+ * too. Not in the locks folder: a driver between stages holds nothing an update has to wait for.
+ */
+const driverPath = (f: Pick<Factory, "root">, ref: PlayRef): string => join(f.root, ".greenware", "drivers", `${ref.client}--${ref.id}.json`);
+
+/** Whether a process of this host is paused (Ctrl-Z in a window of another kind, `kill -STOP`): alive, and doing nothing until somebody lets it go on. */
+function paused({ pid, host }: LeaseInfo, ps: boolean): boolean {
+  if (host !== hostName()) return false;
+  const state = procState(pid) ?? (ps && !existsSync("/proc/self/stat") ? spawnSync("ps", ["-p", String(pid), "-o", "stat="], { encoding: "utf8", timeout: 5_000 }).stdout?.trim()[0] : null);
+  return state === "T";
+}
+
+const liveDriver = (f: Pick<Factory, "root">, ref: PlayRef, ps: boolean): LeaseInfo | null => {
+  const d = readLeaseFile(driverPath(f, ref));
+  return d && !leaseExpiry(d, Date.now(), ps) ? d : null;
+};
+
+/** The live process that drives a play, or null; a paused one drives nothing. `ps: false`, as in inspectRun, is for a look every second. */
+export function driverOf(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): LeaseInfo | null {
+  const d = liveDriver(f, ref, ps);
+  return d && !paused(d, ps) ? d : null;
+}
+
+/** The process that drives a play when it is there and paused, or null. */
+export function pausedDriver(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): LeaseInfo | null {
+  const d = liveDriver(f, ref, ps);
+  return d && paused(d, ps) ? d : null;
+}
+
+/** Report in as the play's driver, or null while another process is. A paused one loses the play: once it goes on, it sees that its claim is gone (Lease.held). */
+export function claimDriver(f: Factory, ref: PlayRef): Lease | null {
+  const lease = acquireLease(f, ref, newRunId(), { path: driverPath(f, ref), dead: (cur) => paused(cur, true) });
+  return "busy" in lease ? null : lease;
 }
 
 /**
@@ -820,6 +861,18 @@ export function cutShort(f: Factory, play: PlayState): boolean {
   return run.state === "idle" && (Boolean(run.lease) || Boolean(play.statusMessage?.startsWith("Interrupted: ")));
 }
 
+/** A `ready` play may stand this long before gw says that nobody runs it: its window needs a moment to come up. */
+export const UNRUN_AFTER_MS = 60_000;
+
+/**
+ * A `ready` play in a factory that runs on Herdr, where a window drives every play, with no process driving it: nothing
+ * will start it. One that waits by itself (wait-out.ts) counts from when its wait is over. Elsewhere `ready` is a queue (`gw idea --no-run`, then `gw run` from cron), so only cutShort tells there.
+ */
+export function unrun(f: Factory, play: PlayState, now = Date.now()): boolean {
+  const until = play.wait?.stage === play.stage ? Date.parse(play.wait.until ?? "") || 0 : 0;
+  return play.status === "ready" && f.config.runner === "herdr" && now - Math.max(Date.parse(play.updatedAt), until) > UNRUN_AFTER_MS && inspectRun(f, play, { ps: false }).state === "idle" && !driverOf(f, play, { ps: false });
+}
+
 /**
  * Every play with a live run lease in this factory (a run holds one for its whole length, and a Build test holds a
  * second, short one, as does gw pause), by play ref. Stale leases are left out: nothing is running behind them.
@@ -830,7 +883,8 @@ export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: 
   const runs = new Map<string, LeaseInfo>();
   for (const name of readdirSync(dir)) {
     const m = name.match(/^(.+?)--(.+?)(?:\.(?:build-test|pause))?\.lock$/);
-    if (!m || m[2]!.startsWith(".")) continue; // a client's own lock (overlap.ts): the play that holds it has its own lease
+    // A client's own lock (overlap.ts): the play that holds it has its own lease. No client: a lock on Herdr's windows (herdr/layout.ts), not a run.
+    if (!m || m[2]!.startsWith(".") || name.startsWith("--")) continue;
     const lease = readLeaseFile(join(dir, name));
     if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);
   }

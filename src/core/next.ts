@@ -19,7 +19,7 @@ import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
-import { holderName, inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
+import { driverOf, holderName, inspectRun, openAttempt, pausedDriver, type RunInspection, unrun, unsure } from "./lease.ts";
 import { diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
@@ -83,6 +83,9 @@ export type NextAction =
   /** A file of the play or its client can't be read (gw doctor names it). */
   | "repair"
   | "none";
+
+/** How the reason starts for a play whose window is there but paused. */
+export const WINDOW_PAUSED = "its window in Herdr is paused";
 
 const GATE_B_FILES = ["audit.md", "verification.md"];
 const GATE_A_FILES = ["spec.md", "contract.json", "plan.md", "requirements.json"];
@@ -186,7 +189,8 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   if (!w) return null;
   const reason = play.statusMessage ?? "";
   if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
-  if (waiterAlive(w) || f.config.runner === "herdr") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
+  if (waiterAlive(w) || (f.config.runner === "herdr" && !unrun(f, play))) return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
+  if (f.config.runner === "herdr") return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: `${reason}. That time has passed and nothing is running it: this goes on with it` };
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
 }
 
@@ -252,6 +256,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     case "ready": {
       const r = run ?? inspectRun(f, play);
       if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: r.reason };
+      if (herdr && pausedDriver(f, play, { ps: false })) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: `${WINDOW_PAUSED}, so nothing runs it: fg in that window goes on, or this does in a new tab` };
+      if (herdr && !driverOf(f, play, { ps: false })) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "it hasn't started yet: nothing is running it; this starts it" };
       if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
       const interrupted = /^Interrupted:/.test(msg) ? "its last run was interrupted; " : "";
       return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${interrupted}ready to run; stages take minutes, so detach and wait` };
