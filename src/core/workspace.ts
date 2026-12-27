@@ -1,3 +1,4 @@
+import { readingPart } from "./reading-progress.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
@@ -249,6 +250,15 @@ function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: st
 }
 
 export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads = new Reads()): Promise<WorkspaceFacts> {
+  const done = readingPart("its fields and saved audiences");
+  try {
+    return await readWorkspace(f, clientId, clay);
+  } finally {
+    done();
+  }
+}
+
+async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise<WorkspaceFacts> {
   const client = loadClient(f, clientId);
   const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
   const counts = ["companies", "people", "deals"];
@@ -270,7 +280,6 @@ export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads
       ...fieldTypes.map((t) => ["audiences", "fields", "list", "--entity-type", t, "--include-system"]),
     ],
     o,
-    "Reading which audiences and fields there are",
   );
   if (reads.every((r) => r.exitCode !== 0)) {
     // The plan doesn't include Audiences: a fact about the workspace, not a failed read. Anything else
@@ -359,8 +368,8 @@ export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads
   });
 
   // Its filter is only in the audience itself, so each is opened once, and again when it was edited.
-  const detailReads = await clay.all(toFetch.map((x) => ["audiences", "get", x.id]), o, `Reading ${audiencesSaid(toFetch.length)}`);
-  const [signalsRead] = await clay.all([["signals", "list"]], o, "Reading the signals");
+  const detailReads = await clay.all(toFetch.map((x) => ["audiences", "get", x.id]), o);
+  const [signalsRead] = await clay.all([["signals", "list"]], o);
 
   const toCount: Array<{ entityType: string; index: number; id: string }> = [];
   toFetch.forEach((item, i) => {
@@ -394,7 +403,6 @@ export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads
     const countReads = await clay.all(
       toCount.map((x) => ["audiences", "records", "search-count", "--entity-type", x.entityType, "--audience-id", x.id]),
       o,
-      `Counting ${audiencesSaid(toCount.length)}`,
     );
     toCount.forEach((item, i) => {
       const r = countReads[i]!;

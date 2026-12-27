@@ -134,7 +134,7 @@ These have to be repeated in any case, because they test the release build itsel
 | B7 | The settings of an agent step | `gw` can tell a tool that reads from one that writes (#347) |
 | B8 | The steps of a published function | `gw` can see whether a test would send something (#343) |
 | B9 | This build's own reading commands | Reps, audience map and sheet match what you know (#369, #355, #359) |
-| B11 | Whether not in counts records with a blank field | A cut by `not in` keeps the blank ones (#359) |
+| B11 | Whether not_in counts records with a blank field | A cut by `not_in` keeps the blank ones (#359) |
 | B12 | Which filters count a record whose field is blank | Counts and warnings about who gets contacted are right in live Clay, and a dropdown can leave out a value added later (#355, #359) |
 | B10 | The credit balance, before and after Part B | No run of step 3 on this commit cost anything |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |

@@ -469,6 +469,7 @@ const FILTER_NODES = ["GroupOp", "BinOp", "ColOp", "AggOp"];
 
 /** Where a target stops being a filter: the path of the first part of it that isn't a node Clay knows, or null. */
 function brokenNode(node: unknown, path: string): string | null {
+  if (isSaved(node)) return typeof node.audience === "string" ? null : path;
   if (!isRecord(node) || typeof node.type !== "string" || !FILTER_NODES.includes(node.type)) return path;
   if (node.type === "GroupOp" && !Array.isArray(node.items)) return `${path}.items`;
   const parts: Array<[string, unknown]> = Array.isArray(node.items) ? node.items.map((item, i) => [`${path}.items[${i}]`, item]) : [];

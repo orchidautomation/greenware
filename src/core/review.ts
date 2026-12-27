@@ -28,7 +28,7 @@ import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
-import { profileDeparture } from "./icp.ts";
+import { profileLine } from "./icp.ts";
 import { underRuling } from "./blocked-build.ts";
 import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
@@ -50,7 +50,9 @@ import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
 import { planLeavesOut, publishedApplies, savedNow } from "./leaves-out.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
-import { leftSinceBuild, nothingHandedOff, nothingReachedARep, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
+import { keptRepsLine, leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { namedLines } from "./live-workflows.ts";
+import { sendLines } from "./send-to.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -535,6 +537,7 @@ const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unsee
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", opened?: { list?: GateAList | null; steps?: DraftSteps } | null, { others = true } = {}): ReviewLine[] {
   const late = others ? sincePlanLines(f, play, gate) : [];
   const ledger = ledgerNotes(f, play).map((text): ReviewLine => ({ text, tone: "bad" }));
+  const named = (at: "A" | "B") => (play.deliverable === "workflow" ? namedLines(f, play, at).map((text): ReviewLine => ({ text, tone: "warn" })) : []);
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -553,14 +556,13 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text: visible(text), tone: "bad" }));
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
-    const departs = profileDeparture(f, play);
+    const profile = profileLine(f, play);
     const opted = audienceMapLines(f, play);
-    return plainLines([...ledger, ...opted.filter((l) => l.tone === "bad"), ...late, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...opted.filter((l) => l.tone !== "bad"), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...opted.filter((l) => l.tone === "bad"), ...late, ...lead, ...replannedLines(play), ...named("A"), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(profile ? [{ text: profile.text, tone: profile.warn ? ("warn" as const) : undefined }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...opted.filter((l) => l.tone !== "bad"), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
-  const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
-  const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
+  const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
   // What was confirmed comes before everything else a person reads here (ORCHID-782); only a ledger that isn't whole and people who opted out and are no longer left out (ORCHID-746) come first.
   // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
   const opted = notLeftOutLines(f, play, "B");
@@ -569,13 +571,15 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   // Approved at Gate A by an older gw: Gate B refuses it, so that is said before what was built (gw show has each check).
   const listed = listedAfterGateA(f, play);
   const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
-  return [...plainLines([...ledger, ...opted.filter((l) => l.tone === "bad"), ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...replan, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...opted.filter((l) => l.tone !== "bad"), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  const gotLine: ReviewLine[] = got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : [];
+  return [...plainLines([...ledger, ...opted.filter((l) => l.tone === "bad"), ...confirmed, ...(got?.tone === "bad" ? gotLine : []), ...late, ...replan, ...(got?.tone === "bad" ? [] : gotLine), ...owedLines(f, play), ...opted.filter((l) => l.tone !== "bad"), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
-/** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
+/** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
-  return text ? [{ text, tone: "warn" }] : [];
+  const kept = keptRepsLine(f, play);
+  return [...(text ? [{ text, tone: "warn" as const }] : []), ...(kept ? [{ text: kept }] : [])];
 }
 
 /** `ledgerNotes` in a few words. */
@@ -633,7 +637,8 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (listed?.off?.length) warnings.unshift(offInShort(listed));
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
-    if (play.deliverable === "workflow" && nothingReachedARep(f, play)) warnings.push("nothing was handed off in testing");
+    const handed = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;
+    if (handed) warnings.push(handed);
     if (r.sentToBuild.length) warnings.push(`${r.sentToBuild.length} fix${r.sentToBuild.length === 1 ? "" : "es"} not confirmed`);
     if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
   }
@@ -690,7 +695,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?
     }
     return plainLine(parts.join(" · "));
   }
-  if (play.deliverable === "workflow" && nothingReachedARep(f, play)) parts.unshift("nothing was handed off in testing");
+  const got = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;
+  if (got) parts.unshift(got);
   const r = gateBReport(f, play, steps);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.confirmed) parts.unshift(confirmedOpening(f, play).join(" ").replace(/\.$/, ""));
@@ -921,7 +927,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     ...(play && verification.value?.realRecordsTested && !verification.value.suppliersRead ? { uncheckedRows: { fix: `gw reject ${play.client}/${play.id} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "Check who supplied the test rows"` } } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
-    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
+    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote, loadMadeEvents(f, play)?.say) } : {}) } } : {}),
     ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: steps ?? draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),

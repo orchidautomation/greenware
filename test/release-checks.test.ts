@@ -11,7 +11,7 @@ import { main, parseArgs, standing } from "../scripts/release-checks.ts";
 import { verdictOf } from "../scripts/release-checks/balance.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
 import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
-import { CHECKS_B, leaf, price, yesNoPattern } from "../scripts/release-checks/part-b.ts";
+import { CHECKS_B, leaf, price, yesNoSides } from "../scripts/release-checks/part-b.ts";
 import { CHECKS_C, handedOn, MOST_CREDITS, type Waits, whereIs } from "../scripts/release-checks/part-c.ts";
 import { type BalanceRun, exitCode, type Io, NotRun, Recorder, type Report, scrub, shape, StopPart, when } from "../scripts/release-checks/record.ts";
 
@@ -78,7 +78,9 @@ function person(answers: [RegExp, string | null][] = []): Io & { screen: string 
     async ask(question: string) {
       io.screen += question;
       const since = io.screen.slice(-3_000);
-      const a = answers.find(([re]) => re.test(since.split("Run this?").slice(-2).join("Run this?")));
+      // Only the check it belongs to: the one before may have put a client's whole page on the screen.
+      const asked = since.split("Run this?").slice(-2).join("Run this?").split("\n── ").at(-1)!;
+      const a = answers.find(([re]) => re.test(asked));
       return a ? a[1] : /type the client's name/.test(question) ? "Kestrel" : "yes";
     },
   };
@@ -115,7 +117,7 @@ test("Part B on a Clay that behaves: every check settles, only reads are sent, a
   clay({ others: 1 });
   const { code, io } = await go("b");
   expect(verdicts()).toEqual({ B1: "pass", B2: "pass", B3: "pass", B4: "pass", B5: "pass", B6: "pass", B7: "pass", B8: "pass", B9: verdicts().B9!, B10: "pass", B11: "pass", B12: "pass" });
-  expect(why("B11")).toBe("Blanks match not in: all 10 companies counted, 5 of them with the field blank.");
+  expect(why("B11")).toBe("Blanks match not_in: all 10 companies counted, 5 of them with the field blank.");
   expect(code).toBe(verdicts().B9 === "pass" ? 0 : 3);
   for (const word of ["create", "update", "publish", "delete", "approve"]) expect(sent(word)).toEqual([]);
   const file = readFileSync(join(out, "results.json"), "utf8");
@@ -136,10 +138,40 @@ test("Part B says what a different Clay means: blank IDs empty the answer, and q
   expect([verdicts().B4, why("B4")]).toEqual(["couldn't tell", "Not run: you didn't say yes."]);
 });
 
-test("Part B says so when not in loses the records with a blank field", async () => {
+test("Part B says so when not_in loses the records with a blank field", async () => {
   clay({ blanksLeftOut: true });
   await go("b", person([[/soql_query|app-accounts|users|claygents|functions/, "no"]]));
-  expect([verdicts().B11, why("B11")]).toEqual(["fail", "Blanks do NOT match not in: 5 of 10 companies counted, without the 5 whose field is blank."]);
+  expect([verdicts().B11, why("B11")]).toEqual(["fail", "Blanks do NOT match not_in: 5 of 10 companies counted, without the 5 whose field is blank."]);
+  expect(sent(" not in ")).toEqual([]);
+  expect(sent('not_in ("greenware-check-held-by-nobody")').length).toBe(1);
+});
+
+/** One check of Part B alone. */
+const alone = async (id: string) => (await go("b", person(), {}, ["--only", id]), [verdicts()[id], why(id)]);
+
+test("B4 passes when the owner's ID sits on companies instead of deals, and says that reps reads deals only", async () => {
+  clay({ ownerOn: "companies" });
+  expect(await alone("B4")).toEqual(["pass", "The owner's ID sits on companies, not on deals: one field, and 2 of 2 companies carry it under fields. gw client reps reads owners from deals only, so it lists none for this client."]);
+  clay({ ownerOn: "nowhere" });
+  expect(await alone("B4")).toEqual(["fail", "No deal field and 0 company fields could hold the owner's ID; #369 needs exactly one."]);
+});
+
+test("B6 counts by a date field that some companies hold, and needs yes and no to be everybody", async () => {
+  clay({ dates: { audf_old1: 0, audf_since1: 9, audf_since2: 4 } });
+  expect(await alone("B6")).toEqual(["pass", "All three types were accepted, and each set adds up to the 10 companies."]);
+  expect([sent('"key":"audf_old1"').length, sent('"key":"audf_since1"').length, sent("audf_since2").length]).toEqual([0, 3, 0]);
+  clay({ dates: { audf_old1: 0 } });
+  expect(await alone("B6")).toEqual(["couldn't tell", "Nothing was refused, but no company holds a date field, so not every type was tested."]);
+});
+
+test("B7 reads until it finds an agent with a tool, up to all of them", async () => {
+  const none = [false, false, false, false, false, false];
+  clay({ agents: [...none, true, true] });
+  expect(await alone("B7")).toEqual(["pass", "All 1 tool keys are in gw's copy of Clay's action list."]);
+  expect(sent("claygents get").length).toBe(7);
+  clay({ agents: none });
+  expect(await alone("B7")).toEqual(["couldn't tell", "None of this client's 6 Claygents has an integration tool, so no key was seen."]);
+  expect(sent("claygents get").length).toBe(6);
 });
 
 /** Part B with a yes to nothing but its counts. */
@@ -149,7 +181,7 @@ const counts = (pick: string | null = "") => {
   io.ask = async (question) => (/Type its number/.test(question) ? ((io.screen += question), pick) : ask(question));
   return go("b", io, {}, ["--only", "B12"]);
 };
-const AGREE = 'On a yes/no field, blank counted by = true: no, = false: no, != true: yes, is empty: yes. On a text field, blank counted by != "x": yes, is empty: yes.';
+const AGREE = 'On a yes/no field, everybody who isn\'t a yes counted by = false, != true, is_null; nobody counted by = false and is_not_null; only the yes counted by is_not_null. On a text field, blank counted by != "x": yes, is empty: yes.';
 const PASSES = "Each filter that #355 and #359 use counts a blank in live Clay as it does in simulated Clay.";
 /** What B12 says of a dropdown, each answer for itself. */
 const PAIR = "NotEqual null and NotEqual <value>, the two together, as #355 asks: Clay";
@@ -170,19 +202,22 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
   expect([verdicts().B12, why("B12")]).toEqual(["pass", `${ON}${D.pair}. ${D.notNull}. ${D.isNull}. ${D.alone}. ${PASSES} ${AGREE}${SELECT}`]);
   expect(io.screen).toContain("Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance.\n  $ clay audiences fields list --entity-type people");
   // The counts are for the person: the file holds the pattern, and neither a field's name nor a count.
-  expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 2, != true 7, is empty 5");
+  expect(io.screen).toContain("Yes/no field: 10 companies, = true 3, = false 7, != true 7, is_null 7, is_not_null 3, = false and is_not_null 0");
   const kept = JSON.stringify(saved().results.find((r) => r.id === "B12")!.ran);
-  expect(kept).toContain("where <field> is_null and <field> = true");
+  expect(kept).toContain("where <field> = false and <field> is_not_null");
   for (const secret of ["audf_vip1", "kestrel_tier", "first_name", "VIP", '\\"count\\":1', '\\"count\\":2', '\\"count\\":3']) expect([secret, kept.includes(secret)]).toEqual([secret, false]);
 
   const differs = {
-    "= false": ["= false on a yes/no field: live Clay counts the blank records, simulated Clay leaves them out", true],
-    "= true": ["= true on a yes/no field: live Clay counts the blank records, simulated Clay leaves them out", true],
-    "!= true": ["!= true on a yes/no field: live Clay leaves out the blank records, simulated Clay counts them", false],
-    "!=": ['!= "x" on a text field: live Clay leaves out the blank records, simulated Clay counts them', false],
+    // A Clay that tells a stored no from a blank.
+    "= false": ["= false on a yes/no field: live Clay counts something else, simulated Clay everybody who isn't a yes", { yesNo: { "= false": -5 } }],
+    "!= true": ["!= true on a yes/no field: live Clay counts something else, simulated Clay everybody who isn't a yes", { yesNo: { "!= true": -5 } }],
+    "= false and is_not_null": ["= false and is_not_null on a yes/no field: live Clay counts something else, simulated Clay nobody", { yesNo: { "= false and is_not_null": 2 } }],
+    is_not_null: ["is_not_null on a yes/no field: live Clay counts something else, simulated Clay only the yes", { yesNo: { is_not_null: 2 } }],
+    is_null: ["is_null on a yes/no field: live Clay counts something else, simulated Clay everybody who isn't a yes", { yesNo: { is_null: -2 } }],
+    "!=": ['!= "x" on a text field: live Clay leaves out the blank records, simulated Clay counts them', { blanks: { "!=": false } }],
   } as const;
-  for (const [filter, [says, live]] of Object.entries(differs)) {
-    clay({ tier: 6, blanks: { [filter]: live } });
+  for (const [filter, [says, is]] of Object.entries(differs)) {
+    clay({ tier: 6, ...is });
     await counts();
     expect([filter, verdicts().B12, why("B12").startsWith(`Live and simulated Clay differ on ${says}. `)]).toEqual([filter, "fail", true]);
     expect(saved().results.find((r) => r.id === "B12")!.answer).toEndWith(` Elsewhere simulated Clay differs from live Clay: ${says.split(":")[0]}.`);
@@ -194,7 +229,7 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
   expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("!= true")}. Not everything was compared: the rest of the yes/no field. `)]);
   clay({ refuses: "= false|!= true" });
   await counts();
-  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("= false")}; and on ${refused("!= true")}. Not everything was compared: the rest of the yes/no field.`)]);
+  expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining(`differ on ${refused("= false")}; and on ${refused("!= true")}; and on ${refused("= false and is_not_null")}. Not everything was compared: the rest of the yes/no field.`)]);
 });
 
 test("B12 says which filters live Clay refuses on a select field, and only refusing what #355 needs fails", async () => {
@@ -283,7 +318,7 @@ test("B12 counts by a dropdown exactly as #355 does", async () => {
   // The record's value is read without its field's name being kept.
   clay({ select: { blank: 6, noValues: true } });
   await counts();
-  expect([sent("is_not_null").length, sent("records get").length]).toEqual([1, 1]);
+  expect([sent("where kestrel_stage is_not_null").length, sent("records get").length]).toEqual([1, 1]);
   expect(saved().results.find((r) => r.id === "B12")!.ran.some((x) => x.command.includes("where <field> is_not_null"))).toBe(true);
   expect(readFileSync(join(out, "results.json"), "utf8")).not.toMatch(/kestrel|Ptarmigan|880[34]/);
   // One count per value, and the exact form of #355: both conditions in one And.
@@ -317,11 +352,11 @@ test("B12 never says agree about a select field whose blanks it couldn't compare
 });
 
 test("B12 counts a field again when records change, twice at most, and settles only on counts that held still", async () => {
-  const sums = () => ["audf_vip1 = false", "kestrel_tier !=", "NotEmpty"].map((w) => sent(w).length);
-  // Live Clay leaves blanks out, and one change makes the first try look as if it counted them.
+  const sums = () => ["audf_vip1 != true", "kestrel_tier !=", "NotEmpty"].map((w) => sent(w).length);
+  // Live Clay counts fewer, and one change makes the first try look as if it counted them all.
   for (const [name, is, says, tries] of [
-    ["yes to no", { blanks: { "!= true": false }, change: { at: "!= true", toNo: 3 } }, "!= true on a yes/no field: live Clay leaves out", [2, 1, 1]],
-    ["yes/no records added", { blanks: { "!= true": false }, change: { at: "!= true", add: 5 } }, "!= true on a yes/no field: live Clay leaves out", [2, 1, 1]],
+    ["yes to no", { yesNo: { "!= true": -1 }, change: { at: "!= true", toNo: 1 } }, "!= true on a yes/no field: live Clay counts something else", [2, 1, 1]],
+    ["yes/no records added", { yesNo: { "!= true": -5 }, change: { at: "!= true", add: 5 } }, "!= true on a yes/no field: live Clay counts something else", [2, 1, 1]],
     ["text records added", { tier: 6, blanks: { "!=": false }, change: { at: "kestrel_tier !=", add: 6 } }, '!= "x" on a text field: live Clay leaves out', [1, 2, 1]],
     ["select records added", { select: { blank: 6, skips: true }, change: { at: ALONE, add: 6 } }, `${ON}NotEqual <value> alone: Clay leaves out the blanks.`, [1, 1, 2]],
     ["select value changed", { select: { blank: 6, skips: true }, change: { at: ALONE, toOther: 1, times: 2 } }, `${ON}NotEqual <value> alone: Clay leaves out the blanks.`, [1, 1, 3]],
@@ -329,9 +364,9 @@ test("B12 counts a field again when records change, twice at most, and settles o
     clay({ select: { blank: 6 }, ...is });
     const { io } = await counts();
     expect([name, verdicts().B12, why("B12"), sums()]).toEqual([name, "fail", expect.stringContaining(says.startsWith(ON) ? says : `differ on ${says}`), tries]);
-    // Said before the yes: that it may repeat, and the most it sends. 9, 5 and 13 counts, three times.
-    expect(io.screen).toContain("These 27 counts then run without a stop. If records change while a field is counted, that field's counts are sent again, at most twice.");
-    expect(io.screen).toContain("Run this? It may repeat: 81 reads at most. Type yes or no: ");
+    // Said before the yes: that it may repeat, and the most it sends. 10, 5 and 13 counts, three times.
+    expect(io.screen).toContain("These 28 counts then run without a stop. If records change while a field is counted, that field's counts are sent again, at most twice.");
+    expect(io.screen).toContain("Run this? It may repeat: 84 reads at most. Type yes or no: ");
   }
   for (const [kind, at, tries] of [["yes/no", "!= true", [3, 1, 1]], ["text", "kestrel_tier !=", [1, 3, 1]]] as const) {
     clay({ select: { blank: 6 }, change: { at, add: 1, times: 9 } });
@@ -356,7 +391,7 @@ test("B12 asks everything before it counts, so records that change while a perso
   const after = (read().calls as string[][]).slice(asked.at(-1), -2).map((c) => c.at(-1)!);
   expect(read().calls.slice(-2)).toEqual([["whoami"], ["credits", "balance"]]);
   const ends = (field: string) => [`count from companies where ${field} is_null`, "count from companies"];
-  expect([after.slice(0, 2), after.slice(7, 11), after.slice(12, 16), after.slice(-2), after.length]).toEqual([ends("audf_b"), [...ends("audf_b"), ...ends("kestrel_tier")], [...ends("kestrel_tier"), ...ends("kestrel_stage")], ends("kestrel_stage"), 27]);
+  expect([after.slice(0, 2), after.slice(8, 12), after.slice(13, 17), after.slice(-2), after.length]).toEqual([ends("audf_b"), [...ends("audf_b"), ...ends("kestrel_tier")], [...ends("kestrel_tier"), ...ends("kestrel_stage")], ends("kestrel_stage"), 28]);
 });
 
 test("B12 leaves only the field open that Clay gave no answer for", async () => {
@@ -366,8 +401,8 @@ test("B12 leaves only the field open that Clay gave no answer for", async () => 
   // A yes/no or text field with a few blanks isn't settled either.
   clay({ flags: { audf_vip1: 4 }, tier: 4, select: null });
   await counts();
-  const few = "none was found that is blank on 5 records or more and filled on others: with fewer than 5 blank records, one that changes looks like an answer (try another client)";
-  expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining(`the yes/no field, because ${few}; the text field, because ${few}; on a select field, NotEqual null; NotEqual <value> alone; the two together, as #355 asks: not answered, because people and companies have no select field (try another client).`)]);
+  const few = (what: string, others: string) => `none was found that ${what} on 5 records or more and ${others} on others: with fewer than 5 blank records, one that changes looks like an answer (try another client)`;
+  expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining(`the yes/no field, because ${few("isn't a yes", "is one")}; the text field, because ${few("is blank", "filled")}; on a select field, NotEqual null; NotEqual <value> alone; the two together, as #355 asks: not answered, because people and companies have no select field (try another client).`)]);
   expect(why("B12")).toStartWith("Nothing was compared: ");
 });
 
@@ -665,31 +700,31 @@ test("a stop keeps an earlier result too, but never one that says how things are
 test("B12 offers only fields with more than a few blanks", async () => {
   clay({ flags: { audf_b: 4, audf_c: 5 } });
   const { io } = await counts(null);
-  expect([io.screen.includes("Type its number"), sent("audf_c = false").length, sent("audf_b = false").length, verdicts().B12]).toEqual([false, 1, 0, "pass"]);
+  expect([io.screen.includes("Type its number"), sent("audf_c != true").length, sent("audf_b != true").length, verdicts().B12]).toEqual([false, 1, 0, "pass"]);
 });
 
 test("B12 settles nothing without a field that is blank on some records, or when the counts move", async () => {
   for (const flags of [{}, { audf_a: 0 }, { audf_a: 10 }]) {
     clay({ flags });
     await counts();
-    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("Not everything was compared: the yes/no field, because none was found that is blank on 5 records or more and filled on others")]);
+    expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("Not everything was compared: the yes/no field, because none was found that isn't a yes on 5 records or more and is one on others")]);
   }
   clay({ moving: true });
   await counts();
   expect([verdicts().B12, why("B12")]).toEqual(["couldn't tell", expect.stringContaining("records changed during each of 3 tries")]);
-  // Counts that fit no way of treating a blank.
-  expect([yesNoPattern({ all: 10, blank: 2, yes: 3, no: 6, notYes: 7, both: 0 }), yesNoPattern({ all: 10, blank: 2, yes: 3, no: 5, notYes: 7, both: 1 })]).toEqual([null, null]);
+  // Half of them a yes: a count that fits what simulated Clay does is taken for that.
+  expect(yesNoSides({ all: 10, yes: 5, counts: [5, 5, 0, 5, 5] }).every((s) => s.live === s.simulated)).toBe(true);
 });
 
 test("B12 lets the person pick among several yes/no fields, and Enter picks none", async () => {
   clay({ flags: { audf_a: 0, audf_b: 5, audf_c: 6 } });
   const { io } = await counts("2");
-  expect(io.screen).toContain('2. "VIP Kestrel" on companies: 6 of 10 blank');
-  expect([verdicts().B12, sent("audf_c = false").length, sent("audf_b = false").length]).toEqual(["pass", 1, 0]);
+  expect(io.screen).toContain('2. "VIP Kestrel" on companies: 6 of 10 no, or not filled in');
+  expect([verdicts().B12, sent("audf_c != true").length, sent("audf_b != true").length]).toEqual(["pass", 1, 0]);
   for (const pick of ["", "9", null]) {
     clay({ flags: { audf_b: 5, audf_c: 6 } });
     await counts(pick);
-    expect([pick, verdicts().B12, why("B12").includes("the yes/no field, because you picked none"), sent("audf_c = false").length + sent("audf_b = false").length]).toEqual([pick, "couldn't tell", true, 0]);
+    expect([pick, verdicts().B12, why("B12").includes("the yes/no field, because you picked none"), sent("audf_c != true").length + sent("audf_b != true").length]).toEqual([pick, "couldn't tell", true, 0]);
   }
 });
 

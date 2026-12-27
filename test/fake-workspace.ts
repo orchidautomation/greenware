@@ -22,6 +22,8 @@ export interface FakeWorkspace {
   refuses?: string[];
   /** What Clay answers every call that has `to` in it: its exit code and its words. */
   answers?: { to: string; exit: number; code: string; message: string }[];
+  /** Clay breaks on every call that has `to` in it the first `times` it is asked that. */
+  breaks?: { to: string; times: number }[];
   /** Every call that has `to` in it takes this long. */
   waits?: { to: string; ms: number }[];
   /** How many counts Clay takes at once: with more under way each fails, as live Clay did with five. */

@@ -1,0 +1,7 @@
+{
+  "clauses": [
+    { "quote": "Field service companies", "means": "target", "about": ["industries"] },
+    { "quote": "with 200–2,000 employees", "means": "target", "size": "200-2,000" },
+    { "quote": "in North America", "means": "target", "countries": ["United States", "Canada"] }
+  ]
+}

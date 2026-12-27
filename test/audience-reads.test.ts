@@ -3,10 +3,10 @@ import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { audienceMapCommand } from "../src/cli/audience-map.ts";
-import { progress } from "../src/cli/progress.ts";
+import { showReading } from "../src/cli/progress.ts";
 import { audienceMapMarkdown, audienceMapPart, audiencesPart, loadAudienceMap, recheckAudienceMap } from "../src/core/audience-map.ts";
-import type { ReadProgress } from "../src/core/client-reads.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
+import { readBack, readingPart, readsAsked } from "../src/core/reading-progress.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { fakeWorkspace, type FakeWorkspace, messyWorkspace } from "./fake-workspace.ts";
 import { tempFactory } from "./helpers.ts";
@@ -36,17 +36,25 @@ const opened = (calls: string[]) => calls.filter((c) => c.startsWith("audiences 
 const sized = (calls: string[]) => calls.filter((c) => c.includes("--audience-id") && c.includes("search-count"));
 const LISTS = messyWorkspace().audiences.length;
 
-test("says at once what it is doing, then how far it is, and asks Clay nothing twice", async () => {
+/** What a person sees on stderr while `run` reads. */
+async function shown(run: () => Promise<unknown>, isTTY = false): Promise<string> {
+  let text = "";
+  await showReading("acme's Clay", run, { write: (x) => (text += x), isTTY, columns: 200 });
+  return text;
+}
+
+test("says at once what it is reading and how far it is, as each part is done what is kept and what is missing, and asks Clay nothing twice", async () => {
   const { f, asked } = given();
-  const said: Array<ReadProgress & { after: number }> = [];
-  let calls = 0;
-  const clay = asked;
-  await collect(f, { tell: (p) => { calls += clay().length; said.push({ ...p, after: calls }); } });
-  expect(said[0]).toMatchObject({ what: "Reading which audiences and fields there are", done: 0, after: 0 });
-  const reading = said.filter((p) => p.what === `Reading ${LISTS} saved audiences`);
-  expect(reading.map((p) => [p.done, p.of])).toEqual(Array.from({ length: LISTS + 1 }, (_, i) => [i, LISTS]));
-  expect(said.filter((p) => p.what === `Counting ${LISTS} saved audiences`).at(-1)).toMatchObject({ done: LISTS, of: LISTS });
-  expect(said.at(-1)!.what).toBe("Comparing who they hold");
+  const notes: string[] = [];
+  const text = await shown(() => collect(f, { note: (line) => notes.push(line) }), true);
+  const calls = asked();
+  expect(twice(calls)).toEqual([]);
+  expect(text).toStartWith("\r\x1b[2KReading acme's Clay: its fields and saved audiences");
+  expect(text).toContain("who the lists hold (");
+  expect(notes).toEqual([
+    expect.stringMatching(/^Read and kept: acme's fields and saved audiences\. Still missing: the values of \d+ fields, and who the lists hold\. No audience map is saved until all of it is read\.$/),
+    expect.stringMatching(/^Read and kept: the values of \d+ fields\. Still missing: who the lists hold\. No audience map is saved/),
+  ]);
 });
 
 test("a first map takes what gw read in the last day, --refresh counts again, and only an edited audience is opened again", async () => {
@@ -105,7 +113,9 @@ test("--json is one value on stdout, and how far it is goes to stderr", async ()
   const p = run(f, clay.bin, "--json");
   const [out, err] = [await new Response(p.stdout).text(), await new Response(p.stderr).text()];
   expect(JSON.parse(out).client).toBe("acme");
-  expect(err).toContain(`Reading ${LISTS} saved audiences… 0 of ${LISTS}\n`);
+  expect(err).toStartWith("Reading acme's Clay: its fields and saved audiences\n");
+  expect(err).toContain("Read and kept: acme's fields and saved audiences. Still missing: ");
+  expect(err).toMatch(/Read acme's Clay in \d+ s \(\d+ reads\)\.\n$/);
 });
 
 for (const [where, to] of [["while it opens the audiences", "audiences get"], ["while it reads the fields", "list-values"], ["while it compares them", "search-ids"]] as const) {
@@ -136,24 +146,18 @@ test("stopped while it reads again: the map that was there stands as it was", as
   expect(readFileSync(mapFile, "utf8")).toBe(was);
 });
 
-test("a terminal has one line that changes; anywhere else a line for each step and one every ten seconds", () => {
-  let text = "";
-  let at = 0;
-  const show = (isTTY: boolean) => {
-    text = "";
-    const p = progress({ write: (s) => (text += s), isTTY, columns: 80 }, () => at);
-    for (let k = 0; k <= 12; k++, at += 1_000) p.tell({ what: "Reading 54 saved audiences", done: k, of: 54 });
-    p.tell({ what: "Comparing who they hold", done: 0 });
-    p.tell({ what: "Comparing who they hold", done: 3 });
-    p.done();
-    return text;
-  };
-  expect(show(false)).toBe("Reading 54 saved audiences… 0 of 54\nReading 54 saved audiences… 10 of 54\nComparing who they hold…\n");
-  const terminal = show(true);
-  expect(terminal).not.toContain("\n");
-  expect(terminal).toContain("Reading 54 saved audiences… 12 of 54");
-  expect(terminal).toContain("Comparing who they hold… 3 answers so far");
-  expect(terminal.endsWith("\r\x1b[K")).toBe(true);
+test("one read after another, with no turn for a timer between them, still says how far it is", async () => {
+  const clock = spyOn(Date, "now");
+  const text = await shown(async () => {
+    const done = readingPart("who the lists hold");
+    // Each read takes six seconds on this clock.
+    let at = 1_800_000_000_000;
+    clock.mockImplementation(() => at);
+    for (let i = 0; i < 5; i++) { readsAsked(1); at += 6_000; readBack(); }
+    done();
+  });
+  clock.mockRestore();
+  expect(text.match(/who the lists hold/g)!.length).toBeGreaterThanOrEqual(3);
 });
 
 test("--values of a yes/no field: its yes, and everybody else as no, or not filled in", async () => {

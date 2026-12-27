@@ -6,10 +6,12 @@
  * It only ever reads Clay. A change is measured against what was last agreed (`base`), so an audience somebody edits
  * later is flagged and never quietly believed. A yes names what was read (`expect`), and Clay is read again before it counts.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
-import { Reads, type Tell } from "./client-reads.ts";
+import { classify } from "../clay/classes.ts";
+import { Reads } from "./client-reads.ts";
+import { readingPart } from "./reading-progress.ts";
 import { countMoved, loadRecipes, recipeLive } from "./audience-recipes.ts";
 import { type DealTypes, dealTypeFields, readDealTypes } from "./deal-types.ts";
 import { answerExclusion, asides, cutId, exactly, exclusionAsk, exclusionLost, exclusionSays, type Found, isAgreed, keepExclusion, labelOf, LEAVE_OUT, NONE, noneWhy, notKnown, type Now, proposeExclusion, quoted, type Reader, records, sameEmailSays, saysYes, seenAs, type Takes, together, unreadOf, unreadSays, usable } from "./audience-exclusions.ts";
@@ -153,8 +155,8 @@ function fieldNames(f: Factory, clientId: string, facts: WorkspaceFacts | null):
 const human = (f: Factory, client: ClientConfig) => ({ factory: f, client, stage: "human" as const, mode: f.config.clay });
 /** What was read for the client in hand: one look for each reading of the map, and for each answer to it. */
 const LOOKS = new WeakMap<ClientConfig, Reads>();
-const lookAt = (client: ClientConfig, tell?: Tell): Reads => {
-  const look = new Reads(tell);
+const lookAt = (client: ClientConfig): Reads => {
+  const look = new Reads();
   LOOKS.set(client, look);
   return look;
 };
@@ -628,7 +630,7 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
     const { failed: _failed, ...rest } = i;
     return { ...rest, refused: true };
   });
-  const failed = [...lists.map((l) => `the ${l.entityType} ${l.kind}s`), ...listed.filter((i) => i.failed).map((i) => quoted(i.name))];
+  const failed = [...lists.map((l) => `the ${l.entityType} ${l.kind}s`), ...listed.filter((i) => i.failed && !i.unlisted).map((i) => quoted(i.name))];
   if (failed.length) unread.push(`${OPT_OUTS_UNREAD}${list(failed)}: Clay couldn't be read`);
   const o: OptOuts = { ...seen, items: listed, ...checked, ...(prior?.last ? { last: prior.last } : {}) };
   const still = Object.fromEntries(toAskAgain(o).map((x) => [x.key, { count: holdsNow(f, client, x.entityType, x.filter).count }]));
@@ -655,11 +657,26 @@ const leavesOf = (f: Factory, client: ClientConfig, o: OptOuts, never: readonly 
   };
   return { people: of("people"), companies: of("companies") };
 };
+/** What a first reading that was stopped had read whole: the values of the fields, which git never takes. The next one within a day goes on from there. */
+const stoppedFile = (f: Factory, clientId: string) => join(f.root, ".greenware", "audience-reads", `${clientId}.json`);
+function stoppedReads(file: string): Array<[string[], unknown]> {
+  if (!existsSync(file)) return [];
+  try {
+    const { at, reads } = JSON.parse(readFileSync(file, "utf8")) as { at: string; reads: Array<[string[], unknown]> };
+    return Date.now() - Date.parse(at) < 86_400_000 ? reads : [];
+  } catch {
+    return []; // cut off while it was written: read again
+  }
+}
 /** Every read that list takes, several at a time. */
-async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts): Promise<Answers> {
+async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts, first: boolean): Promise<Answers> {
   const names = fieldNames(f, client.id, facts);
   const calls = ENTITIES.flatMap((entity) => (facts.fields[entity] ?? []).filter((x) => !ownField(x, entity, names)).map((x) => readsOf(x, entity)));
-  const answers = calls.length ? await lookOf(client).all(calls, human(f, client), `Reading ${count(calls.length, "field")}`) : [];
+  const look = lookOf(client);
+  const file = stoppedFile(f, client.id);
+  if (first) for (const [args, json] of stoppedReads(file)) look.know(args, { exitCode: 0, stdout: "", stderr: "", json, classified: classify(args) });
+  const answers = calls.length ? await look.all(calls, human(f, client), `the values of ${count(calls.length, "field")}`) : [];
+  if (first) writeJson(file, { at: nowIso(), reads: look.kept(calls).map(([args, r]) => [args, r.json]) });
   return new Map(calls.map((args, i) => [args.join(" "), answers[i]!]));
 }
 
@@ -1315,8 +1332,8 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
 }
 
 /** What couldn't be read, and whether there is a new map at all. */
-async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInputs, o: { again: boolean; tell?: Tell }): Promise<{ unread: string[]; read: boolean }> {
-  const look = lookAt(client, o.tell);
+async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInputs, o: { again: boolean; note?: (line: string) => void }): Promise<{ unread: string[]; read: boolean }> {
+  const look = lookAt(client);
   let facts: WorkspaceFacts;
   try {
     facts = await refreshWorkspace(f, client.id, look);
@@ -1329,19 +1346,32 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
   let answers = NOTHING_READ;
   // A first map takes the counts gw read in the last day. One a person answered, or asked to read again, is counted now.
   const countsFrom = o.again || loadAudienceMap(f, client.id) ? facts.collectedAt : new Date(Date.parse(facts.collectedAt) - 86_400_000).toISOString();
-  if (facts.audiencesAvailable) [facts, answers] = [await countedNow(f, client, facts, countsFrom), await askedFor(f, client, facts)];
+  // Said as each part is done, so whoever stops it, or whose time runs out, has read what is kept and what is missing.
+  const before = loadAudienceMap(f, client.id);
+  const [whose, until] = [`${client.id}'s`, before ? `The map of ${day(before.collectedAt)} stands until all of it is read.` : "No audience map is saved until all of it is read."];
+  if (facts.audiencesAvailable) {
+    const fields = count(ENTITIES.reduce((k, t) => k + (facts.fields[t]?.length ?? 0), 0), "field");
+    o.note?.(`Read and kept: ${whose} fields and saved audiences. Still missing: the values of ${fields}, and who the lists hold. ${until}`);
+    facts = await countedNow(f, client, facts, countsFrom);
+    answers = await askedFor(f, client, facts, !before && !o.again);
+    o.note?.(`${before || o.again ? "Read" : "Read and kept"}: the values of ${fields}. Still missing: who the lists hold. ${until}`);
+  }
   else {
     const listed = clientTables(f, client);
-    tables = { ...listed, columns: listed.tables.length ? await look.all(listed.tables.map(columnsOf), human(f, client), `Reading ${count(listed.tables.length, "table")}`) : [] };
+    tables = { ...listed, columns: listed.tables.length ? await look.all(listed.tables.map(columnsOf), human(f, client), `the columns of ${count(listed.tables.length, "table")}`) : [] };
   }
-  look.begin("Comparing who they hold");
-  return settle(f, client.id, (prior) => {
+  const done = readingPart("who the lists hold");
+  try {
+    return settle(f, client.id, (prior) => {
     // What a person answered rests on these, so they are read whatever date Clay gives them.
     const read = prior ? rereadAudiences(f, client, facts, idsIn(prior), undefined, look) : { facts };
     const now = "facts" in read ? read.facts : facts;
     const next = remade(f, client, prior, now, inputs, { tables, answers, countsFrom });
-    return { next, facts: now, out: { unread: next.unread, read: true } };
-  });
+    return { next, facts: now, out: { unread: next.unread, read: true }, after: () => rmSync(stoppedFile(f, client.id), { force: true }) };
+    });
+  } finally {
+    done();
+  }
 }
 
 /** Every saved audience an answer could rest on: each entry's, each list of an exclusion, each option and each one offered. */
@@ -1350,7 +1380,7 @@ const idsIn = (map: AudienceMap): Set<string> => new Set([...map.entries.flatMap
 /** An unedited audience keeps its last count in the inventory, however old. Each is counted again: one that could stand for a role, and one that grew since a person said it isn't an opt-out. */
 async function countedNow(f: Factory, client: ClientConfig, facts: WorkspaceFacts, since: string): Promise<WorkspaceFacts> {
   const old = ENTITIES.flatMap((t) => (facts.audiences[t] ?? []).filter((a) => typeof a.count === "number" && (a.countedAt ?? "") < since && conjuncts(a.filter).length > 0).map((a) => ({ t, a })));
-  const answers = old.length ? await lookOf(client).all(old.map(({ t, a }) => ["audiences", "records", "search-count", "--entity-type", t, "--audience-id", a.id]), human(f, client), `Counting ${audiencesSaid(old.length)}`) : [];
+  const answers = old.length ? await lookOf(client).all(old.map(({ t, a }) => ["audiences", "records", "search-count", "--entity-type", t, "--audience-id", a.id]), human(f, client), `how many ${audiencesSaid(old.length)} hold`) : [];
   const now = new Map(old.flatMap(({ a }, i) => (answers[i]!.exitCode === 0 && countIn(answers[i]!.json) !== null ? [[a.id, countIn(answers[i]!.json)!]] : [])));
   const at = nowIso();
   return { ...facts, audiences: Object.fromEntries(Object.entries(facts.audiences).map(([t, list]) => [t, list.map((a) => (now.has(a.id) ? { ...a, count: now.get(a.id)!, countedAt: at } : a))])) };
@@ -2042,14 +2072,15 @@ const CODE = /^[0-9a-f]{12}$/;
  * first; when anything reads differently, or somebody else answered since, nothing is saved and the error says what changed.
  * Returns the plays waiting at Gate A that need planning again because of the yes (see `plansToRedo`).
  */
-function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, inputs: AudienceMapInputs, page?: SheetSection, tell?: Tell): string[] {
+function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, inputs: AudienceMapInputs, page?: SheetSection): string[] {
   outside("needs a person's yes");
   const { expect = page?.hash, ...said } = corrections;
   const made = page?.[MADE_FROM] as AudienceMap | undefined;
   if (expect === undefined) throw new FactoryError(`Not saved: say which map you read, with --expect <code>. gw client audience map ${clientId} shows the map and prints the whole command.`);
   if (!CODE.test(expect)) throw new FactoryError(`--expect wants the 12-character code gw client audience map ${clientId} prints with the map. Nothing was saved.`);
   const client = loadClient(f, clientId);
-  lookAt(client, tell).begin("Reading Clay again before anything is saved");
+  lookAt(client);
+  const done = readingPart("again what the map rests on, before anything is saved");
   const refused = settle<string | null>(f, clientId, (prior) => {
     if (!prior) throw new FactoryError(`${clientId} has no audience map to accept yet: run gw client audience map ${clientId} first`);
     // The page's own map: a file that changed under it is another map, whoever changed it.
@@ -2075,6 +2106,7 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
       out: null,
     };
   });
+  done();
   if (refused) throw new FactoryError(refused);
   return plansToRedo(f, clientId);
 }
@@ -2087,20 +2119,20 @@ const cutKey = (entries: AudienceMapEntry[], key: string): string | null => {
 const outside = (what: string) => {
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError(`The audience map ${what}, outside a play stage.`);
 };
-/** `again` counts every list now, whatever gw read before. `tell` hears how far a reading is. */
-export function audienceMapPart(inputs: AudienceMapInputs = INPUTS, o: { again?: boolean; tell?: Tell } = {}): Omit<ClientPart, "accept"> & { accept: (...yes: Parameters<ClientPart["accept"]>) => string[] } {
+/** `again` counts every list now, whatever gw read before. `note` hears which parts are read whole, and what is still missing. */
+export function audienceMapPart(inputs: AudienceMapInputs = INPUTS, o: { again?: boolean; note?: (line: string) => void } = {}): Omit<ClientPart, "accept" | "collect"> & { collect: (...of: Parameters<ClientPart["collect"]>) => Promise<string[]>; accept: (...yes: Parameters<ClientPart["accept"]>) => string[] } {
   return {
     id: "audiences",
     collect: async (f, client) => {
       outside("is read again by a person or before Research");
-      return (await collect(f, client, inputs, { again: o.again ?? false, tell: o.tell })).unread;
+      return (await collect(f, client, inputs, { again: o.again ?? false, note: o.note })).unread;
     },
     section: (f, clientId) => {
       const map = loadAudienceMap(f, clientId);
       return map && { ...sectionOf(map), [MADE_FROM]: map };
     },
     expects: true,
-    accept: (f, clientId, corrections, by, shown) => accept(f, clientId, corrections, by, inputs, shown, o.tell),
+    accept: (f, clientId, corrections, by, shown) => accept(f, clientId, corrections, by, inputs, shown),
   };
 }
 

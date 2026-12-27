@@ -14,13 +14,16 @@ export type Condition =
   | { kind: "exists"; entity: Scope; of: Condition | null }
   | Test;
 
-/** One comparison of a field. */
-export type Test =
-  | { kind: "in"; path: string; values: string[] }
-  | { kind: "null"; path: string }
-  | { kind: "flag"; path: string; on: boolean }
+/** One comparison of a field. `said`: how the query writes one that also holds a "not" (`industry is not null`), which is a `not` around the test here. */
+export type Test = { said?: string } & (
+  /** `as`: how the query writes it, when that isn't a text compared (`dnc = 1`, or `opted_out = true` read as the value "true"). */
+  | { kind: "in"; path: string; values: string[]; as?: string }
+  | { kind: "null"; path: string; as?: string }
+  /** `bare`: the query has the name alone, with nothing to compare it with. */
+  | { kind: "flag"; path: string; on: boolean; bare?: boolean }
   /** Something this reader doesn't know, with the fields it mentions. */
-  | { kind: "unsure"; paths: string[]; text: string };
+  | { kind: "unsure"; paths: string[]; text: string }
+);
 
 /** Whose fields a bare name is: one of the client's records, `other` (a signal), or null when the text doesn't say. */
 export type Scope = FieldEntity | "other" | null;
@@ -28,6 +31,8 @@ export type Scope = FieldEntity | "other" | null;
 export interface Cut {
   entity: Scope;
   where: Condition | null;
+  /** `limit 10`: no more records than these are in it. */
+  limit?: number;
 }
 
 const OF: Record<string, FieldEntity> = {
@@ -35,7 +40,7 @@ const OF: Record<string, FieldEntity> = {
   companies: "companies", company: "companies", accounts: "companies", account: "companies",
   deals: "deals", deal: "deals", opportunities: "deals", opportunity: "deals",
 };
-const entityOf = (name: string): Scope => OF[name.toLowerCase()] ?? "other";
+export const entityOf = (name: string): Scope => OF[name.toLowerCase()] ?? "other";
 
 interface Token {
   kind: "word" | "text" | "number" | "op" | "(" | ")" | ",";
@@ -78,6 +83,7 @@ export function readCut(query: string): Cut | null {
   let from = 0;
   let to = all.length;
   let said = false;
+  let limit: number | undefined;
   for (let i = 0; i < all.length; i++) {
     if (all[i]!.kind === "(") depth++;
     if (all[i]!.kind === ")" && --depth < 0) return null;
@@ -88,9 +94,11 @@ export function readCut(query: string): Cut | null {
       from = all.length;
     } else if (is(i, "where") && from !== i) from = i + 1;
     else if (i > from && to === all.length && (((is(i, "order") || is(i, "group")) && is(i + 1, "by")) || (is(i, "limit") && all[i + 1]?.kind === "number"))) to = i;
+    if (i >= to && is(i, "limit") && all[i + 1]?.kind === "number") limit = Number(all[i + 1]!.text);
   }
+  const most = limit === undefined ? {} : { limit };
   if (depth) return null;
-  if (from >= to) return { entity, where: null };
+  if (from >= to) return { entity, where: null, ...most };
 
   let i = from;
   const ends = () => i >= to || all[i]!.kind === ")" || is(i, "and") || is(i, "or");
@@ -101,6 +109,8 @@ export function readCut(query: string): Cut | null {
     return of.length === 1 ? of[0]! : { kind, of };
   };
   const literal = (): string | null => (all[i]?.kind === "text" || all[i]?.kind === "number" ? all[i++]!.text : null);
+  /** A number as the query writes it, without the quotes a text has. */
+  const numbers = (from: number, text: string): { as?: string } => (all.slice(from, i).some((t) => t.kind === "number") ? { as: text } : {});
   const list = (): string[] | null => {
     if (all[i]?.kind !== "(") return null;
     i++;
@@ -114,18 +124,18 @@ export function readCut(query: string): Cut | null {
     }
   };
   /** `path = …` and its kin, or null for anything else. */
-  const test = (path: string): Condition | null => {
-    if (ends()) return { kind: "flag", path, on: true };
+  const test = (path: string, start: number): Condition | null => {
+    if (ends()) return { kind: "flag", path, on: true, bare: true };
     let not = false;
-    const wrap = (c: Condition): Condition => (not ? { kind: "not", of: c } : c);
-    // Clay takes `not_in (…)`, and refuses `not in (…)`, which is read all the same: what it means is plain.
-    if (is(i, "not") || is(i, "in") || is(i, "not_in")) {
-      if (is(i, "not")) { not = true; i++; }
-      if (is(i, "not_in")) not = true;
-      else if (!is(i, "in")) return null;
+    const wrap = (c: Test): Condition => (not ? { kind: "not", of: { ...c, said: query.slice(all[start]!.at, all[i]?.at ?? query.length).replace(/\s+/g, " ").trim() } } : c);
+    if (is(i, "not_in") || is(i, "not") || is(i, "in")) {
+      // Clay refuses `not in (…)` (`refusedByClay`), and what it was meant to say is read all the same.
+      if (!is(i, "in")) { not = true; if (is(i, "not")) i++; }
+      if (!is(i, "in") && !is(i, "not_in")) return null;
       i++;
+      const at = i;
       const values = list();
-      return values && wrap({ kind: "in", path, values });
+      return values && wrap({ kind: "in", path, values, ...numbers(at, `${path} in (${values.join(", ")})`) });
     }
     if (is(i, "is_null") || is(i, "is_not_null")) {
       not = is(i++, "is_not_null");
@@ -136,10 +146,11 @@ export function readCut(query: string): Cut | null {
       if (is(i, "not")) { not = true; i++; }
     } else if (all[i]!.kind === "op" && ["=", "!=", "<>"].includes(all[i]!.text)) not = all[i++]!.text !== "=";
     else return null;
-    if (is(i, "null")) { i++; return wrap({ kind: "null", path }); }
+    if (is(i, "null")) { i++; return wrap({ kind: "null", path, as: `${path} is null` }); }
     if (is(i, "true") || is(i, "false")) return wrap({ kind: "flag", path, on: is(i++, "true") });
+    const at = i;
     const value = literal();
-    return value === null ? null : wrap({ kind: "in", path, values: [value] });
+    return value === null ? null : wrap({ kind: "in", path, values: [value], ...numbers(at, `${path} = ${value}`) });
   };
   const one = (): Condition => {
     const start = i;
@@ -161,7 +172,7 @@ export function readCut(query: string): Cut | null {
             if (all[i]?.kind === ")") { i++; if (ends()) return { kind: "exists", entity: entityOf(base), of }; }
           }
         } else {
-          const c = test(t.text);
+          const c = test(t.text, start);
           if (c && ends()) return c;
         }
       }
@@ -191,7 +202,30 @@ export function readCut(query: string): Cut | null {
     return { kind: "unsure", paths, text: query.slice(all[start]?.at ?? 0, all[i]?.at ?? query.length).trim() };
   };
   const where = either();
-  return i < to ? null : { entity, where };
+  return i < to ? null : { entity, where, ...most };
+}
+
+const WORDS_BETWEEN = /^(?:and|or|not|where|in|is|exists)$/i;
+/**
+ * Where a query puts `not` after a field, which Clay's search language has no place for: `industry not in ("x")` ends in
+ * "Expected comparison operator but got NOT" and exit 2 (seen in live Clay, CLI 1.39.0, ORCHID-798). Each with how to
+ * write it. `not_in (…)`, `not industry in (…)` and `not (industry in (…))` work, and are one thing.
+ */
+export function refusedByClay(query: string): string[] {
+  let all: Token[];
+  try {
+    all = tokens(query);
+  } catch {
+    return [];
+  }
+  return all.flatMap((t, i) => {
+    const [field, operator] = [all[i - 1], all[i + 1]];
+    if (t.kind !== "word" || t.text.toLowerCase() !== "not" || field?.kind !== "word" || WORDS_BETWEEN.test(field.text) || operator?.kind !== "word") return [];
+    const said = operator.text.toLowerCase();
+    return [said === "in"
+      ? `Clay refuses "${field.text} not in (…)". Write ${field.text} not_in (…), or not (${field.text} in (…))`
+      : `Clay refuses "${field.text} not ${said} …". Put the not in front: not (${field.text} ${said} …)`];
+  });
 }
 
 export interface Field {
@@ -213,22 +247,24 @@ export interface ScopeOf {
   of: Condition;
   /** Records that meet it are left out: it sits behind a `not`. */
   negated: boolean;
+  /** The `and`s and `or`s around an `exists`, the nearest first: several of them may say together what each says in part. */
+  within: Array<{ of: Condition; negated: boolean }>;
 }
 
 /** The query itself and the body of every `exists`: each is one record that has one value in a field. */
 export function scopes(cut: Cut): ScopeOf[] {
   const out: ScopeOf[] = [];
-  const walk = (c: Condition, negated: boolean): void => {
-    if (c.kind === "and" || c.kind === "or") for (const x of c.of) walk(x, negated);
-    if (c.kind === "not") walk(c.of, !negated);
+  const walk = (c: Condition, negated: boolean, within: ScopeOf["within"]): void => {
+    if (c.kind === "and" || c.kind === "or") for (const x of c.of) walk(x, negated, [{ of: c, negated }, ...within]);
+    if (c.kind === "not") walk(c.of, !negated, within);
     if (c.kind === "exists" && c.of) {
-      out.push({ entity: c.entity, of: c.of, negated });
-      walk(c.of, negated);
+      out.push({ entity: c.entity, of: c.of, negated, within });
+      walk(c.of, negated, []);
     }
   };
   if (cut.where) {
-    out.push({ entity: cut.entity, of: cut.where, negated: false });
-    walk(cut.where, false);
+    out.push({ entity: cut.entity, of: cut.where, negated: false, within: [] });
+    walk(cut.where, false, []);
   }
   return out;
 }
@@ -240,36 +276,93 @@ export function tests(c: Condition, negated = false): Array<{ test: Test; negate
   return c.kind === "exists" ? [] : [{ test: c, negated }];
 }
 
+/** The same with every `exists` inside it read too, each condition with whose fields it names. */
+export function testsThrough(c: Condition, entity: Scope, negated = false): Array<{ test: Test; negated: boolean; entity: Scope }> {
+  if (c.kind === "and" || c.kind === "or") return c.of.flatMap((x) => testsThrough(x, entity, negated));
+  if (c.kind === "not") return testsThrough(c.of, entity, !negated);
+  if (c.kind === "exists") return c.of ? testsThrough(c.of, c.entity, negated) : [];
+  return [{ test: c, negated, entity }];
+}
+
+/** The conditions that must all hold: `a and (b and c)` is three. */
+export const conjuncts = (c: Condition): Condition[] => (c.kind === "and" ? c.of.flatMap(conjuncts) : [c]);
+
+/** What a condition asks, whatever the order it is written in. */
+function gist(c: Condition): string {
+  switch (c.kind) {
+    case "and":
+    case "or": return JSON.stringify([c.kind, ...new Set(c.of.map(gist))].sort());
+    case "not": return JSON.stringify(["not", gist(c.of)]);
+    case "exists": return JSON.stringify(["exists", c.entity, c.of && gist(c.of)]);
+    case "in": return JSON.stringify(["in", c.path, ...[...new Set(c.values)].sort()]);
+    case "unsure": return JSON.stringify(["unsure", c.text.replace(/\s+/g, " ")]);
+    default: return JSON.stringify([c.kind, c.path, c.kind === "flag" && c.on]);
+  }
+}
+
+/** The same condition with each `exists` that is written twice about one record made one object, so that it is read as one condition. */
+export function shared(c: Condition, seen = new Map<string, Condition>()): Condition {
+  if (c.kind === "and" || c.kind === "or") return { kind: c.kind, of: c.of.map((x) => shared(x, seen)) };
+  if (c.kind === "not") return { kind: "not", of: shared(c.of, seen) };
+  if (c.kind !== "exists") return c;
+  const key = gist(c);
+  const one = seen.get(key) ?? { ...c, of: c.of && shared(c.of) };
+  seen.set(key, one);
+  return one;
+}
+
+/** Every `exists` in a condition, however deep. */
+export function existsIn(c: Condition | null): Array<Extract<Condition, { kind: "exists" }>> {
+  if (!c) return [];
+  if (c.kind === "and" || c.kind === "or") return c.of.flatMap(existsIn);
+  if (c.kind === "not") return existsIn(c.of);
+  return c.kind === "exists" ? [c, ...existsIn(c.of)] : [];
+}
+
 /** What a condition can come out as for one value of the field, with everything else free: `t` it can hold, `f` it can fail. */
 export interface Outcome {
   t: boolean;
   f: boolean;
 }
 
+/** A yes/no field and how it reads on the record. Clay answers a stored no and a field nobody filled in alike, so `on: false` is both (ORCHID-798). */
+export type FlagState = Field & { on: boolean };
+
+/** The field with nothing in it. */
+export const BLANK: unique symbol = Symbol("nothing in the field");
+/** A stored value, null for any value nobody named, or BLANK. */
+export type Held = string | null | typeof BLANK;
+
 /**
- * `value`: a stored value, or null for any value nobody named. `flag`: a yes/no field and what it is on the record, as if
- * that were known too. `through`: also read the `exists` tests on the field's own records, as if there were only one. */
-export function outcome(c: Condition, scope: Scope, field: Field, value: string | null, through = false, flag?: Field & { on: boolean }): Outcome {
+ * `flags`: yes/no fields whose state on the record is known too. `through`: also read the `exists` tests on the field's
+ * own records, as if there were only one.
+ */
+export function outcome(c: Condition, scope: Scope, field: Field, value: Held, through = false, flags: readonly FlagState[] = []): Outcome {
   const FREE = { t: true, f: true };
   const sure = (t: boolean): Outcome => ({ t, f: !t });
   switch (c.kind) {
     case "and":
     case "or": {
-      const of = c.of.map((x) => outcome(x, scope, field, value, through, flag));
+      const of = c.of.map((x) => outcome(x, scope, field, value, through, flags));
       return c.kind === "and" ? { t: of.every((x) => x.t), f: of.some((x) => x.f) } : { t: of.some((x) => x.t), f: of.every((x) => x.f) };
     }
     case "not": {
-      const x = outcome(c.of, scope, field, value, through, flag);
+      const x = outcome(c.of, scope, field, value, through, flags);
       return { t: x.f, f: x.t };
     }
     case "exists":
-      return through && c.of && c.entity === field.entityType ? outcome(c.of, c.entity, field, value, through, flag) : FREE;
+      return through && c.of && c.entity === field.entityType ? outcome(c.of, c.entity, field, value, through, flags) : FREE;
     case "in":
-      return isField(c.path, scope, field) ? sure(value !== null && c.values.includes(value)) : FREE;
-    case "flag":
-      return flag && isField(c.path, scope, flag) ? sure(c.on === flag.on) : FREE;
-    case "null":
-      return isField(c.path, scope, field) ? sure(false) : FREE;
+      return isField(c.path, scope, field) ? sure(typeof value === "string" && c.values.includes(value)) : FREE;
+    case "flag": {
+      const flag = flags.find((x) => isField(c.path, scope, x));
+      return flag ? sure(c.on === flag.on) : FREE;
+    }
+    case "null": {
+      if (isField(c.path, scope, field)) return sure(value === BLANK);
+      const flag = flags.find((x) => isField(c.path, scope, x));
+      return flag ? sure(!flag.on) : FREE;
+    }
     default:
       return FREE;
   }

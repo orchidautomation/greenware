@@ -1,3 +1,4 @@
+import { readBack, readsAsked } from "../core/reading-progress.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
@@ -487,7 +488,54 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
   return file ? { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope(PLAY_CONFIG_CODE, playConfigMessage(file), { retryable: false, hint: PLAY_CONFIG_HINT }) } : null;
 }
 
-function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
+type Raw = { exitCode: number; stdout: string; stderr: string };
+
+/**
+ * Searches of a whole group of companies or people. Five counts at once over some 700,000 people all came back as "Internal server
+ * error"; one at a time each took a few seconds and worked (seen in live Clay, ORCHID-798). So at most two go out at once.
+ */
+const SEARCHES = /^audiences records search-(?:count|ids)$/;
+const AT_ONCE = 2;
+const isSearch = (args: readonly string[]) => SEARCHES.test(args.slice(0, 3).join(" "));
+/** A client has far fewer deals than companies or people, and none of the small counts read that day broke. */
+const OF_DEALS = /^\s*(?:select|count)\s+from\s+(?:opportunities|deals)\b/i;
+const isLarge = (args: readonly string[]) => isSearch(args) && !args.some((a, i) => (args[i - 1] === "--query" && OF_DEALS.test(a)) || (args[i - 1] === "--entity-type" && a === "deals"));
+/** All other reads, whoever asked for them: parts of a client's page are read side by side, and Clay breaks more often the more go out. */
+const SMALL_AT_ONCE = 6;
+/**
+ * Clay breaks now and then on any read when several go out together (5 of 550, four at a time), and answers the same one
+ * when it is asked alone. It is asked again after each of these waits before the failure is reported.
+ */
+export const readRetry = { waitsMs: [1000, 3000, 6000] };
+const brokeInClay = (r: Raw) => r.exitCode !== 0 && /\binternal[ _]server[ _]error\b/i.test(r.stderr);
+
+/** The longest single argument Linux passes to a program, its end mark included. macOS counts them all together. */
+const LONGEST_ARG = process.platform === "linux" ? 128 * 1024 : 900 * 1024;
+/** A saved audience can hold thousands of record ids, so a filter can be megabytes. Refused here, live and simulated, with the reason: the system's own refusal reads as if Clay had failed. */
+function tooLong(args: readonly string[]): Raw | null {
+  const at = args.findIndex((a) => Buffer.byteLength(a) >= LONGEST_ARG);
+  if (at < 0) return null;
+  const what = args[at - 1]?.startsWith("--") ? `the value of ${args[at - 1]}` : /^--[\w-]+(?==)/.exec(args[at]!)?.[0] ?? "one argument";
+  const size = Buffer.byteLength(args[at]!);
+  return {
+    exitCode: EXIT_DENIED, stdout: "",
+    stderr: errorEnvelope("argument_too_long", `${what} is ${size >= 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(size / 1024)} KB`}, and this computer passes a program at most ${LONGEST_ARG / 1024} KB in one argument, so Clay was not asked`, { retryable: false, hint: "ask for less at once (one audience by --audience-id, or fewer record ids)" }),
+  };
+}
+
+function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): Raw {
+  let raw = execOnce(args, o, timeoutMs, stdin);
+  if (isSearch(args)) for (const ms of readRetry.waitsMs) {
+    if (!brokeInClay(raw)) break;
+    sleepSync(ms);
+    raw = execOnce(args, o, timeoutMs, stdin);
+  }
+  return raw;
+}
+
+function execOnce(args: string[], o: ClayCallOptions, timeoutMs: number, stdin?: string): Raw {
+  const refusal = tooLong(args);
+  if (refusal) return refusal;
   refreshHeld();
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
@@ -1934,7 +1982,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       if (protectedOutput(args, callDir(o)) === bad) {
         return deny(EXIT_DENIED, "output_protected", `--output ${JSON.stringify(bad.slice(0, 80))} would write outside the play folder or over a file the engine or the stage's tools own`, {
           retryable: true,
-          hint: "write to a new file inside the play folder, e.g. --output build/runs.csv",
+          hint: "write to a new file inside the play folder, e.g. --output build/runs.csv. A file that names a sales rep can go there too: gw keeps it out of git by itself",
         });
       }
       return deny(EXIT_DENIED, "path_outside_play", `argument ${JSON.stringify(bad.slice(0, 80))} points outside the play folder; use a relative path inside it`, {
@@ -2960,8 +3008,32 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
   return result;
 }
 
-function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  if (o.mode === "twin") return Promise.resolve(exec(args, o));
+/** Runs what it is given once fewer than `most` others are out, whoever asked for them. */
+function atMost(most: number) {
+  let out = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (out >= most) await new Promise<void>((go) => waiting.push(go));
+    else out++;
+    try {
+      return await run();
+    } finally {
+      // The place goes straight to the next in line, so nobody else can take it in between.
+      const next = waiting.shift();
+      if (next) next();
+      else out--;
+    }
+  };
+}
+const largeInTurn = atMost(AT_ONCE);
+const smallInTurn = atMost(SMALL_AT_ONCE);
+
+const execAsync = (args: string[], o: ClayCallOptions): Promise<Raw> => (isLarge(args) ? largeInTurn : smallInTurn)(() => execAsyncOnce(args, o));
+
+function execAsyncOnce(args: string[], o: ClayCallOptions): Promise<Raw> {
+  const refusal = tooLong(args);
+  if (refusal) return Promise.resolve(refusal);
+  if (o.mode === "twin") return Promise.resolve(execOnce(args, o, o.timeoutMs ?? commandTimeoutMs(args)));
   const refused = startRefusal(o);
   if (refused) return Promise.resolve(refused);
   const bin = clayBin();
@@ -2993,14 +3065,16 @@ function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: numb
 
 /**
  * Many read-only calls at once (bulk reads such as `functions get` for every function). Each call passes
- * the same guards as clayx; anything that isn't a read is refused. Results come back in input order.
+ * the same guards as clayx; anything that isn't a read is refused. Results come back in input order. Searches of companies
+ * and people go out two at a time (`isLarge`), beside the small reads and not in their way. One that Clay breaks on is asked again once
+ * the others are back, alone. When `GIVE_UP` of them stay broken after every wait, Clay is down and the rest aren't asked again.
  */
+const GIVE_UP = 3;
 export async function clayxReads(argsList: string[][], o: ClayCallOptions, concurrency = 4): Promise<ClayCallResult[]> {
   const results: ClayCallResult[] = new Array(argsList.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < argsList.length) {
-      const i = next++;
+  const broken: Array<{ i: number; raw: Raw; again: () => Promise<Raw>; settle: (raw: Raw) => void }> = [];
+  const worker = (queue: number[]) => async () => {
+    for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
       const args = argsList[i]!;
       const p = prepare(args, o);
       if ("denied" in p) {
@@ -3014,10 +3088,31 @@ export async function clayxReads(argsList: string[][], o: ClayCallOptions, concu
       } else {
         const asked = Date.now();
         const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : await execAsync(p.runArgs, o);
-        results[i] = complete(args, o, p.classified, p.expected, raw, asked);
+        const settle = (raw: Raw) => void (results[i] = complete(args, o, p.classified, p.expected, raw, asked));
+        if (brokeInClay(raw)) {
+          broken.push({ i, raw, again: () => execAsync(p.runArgs, o), settle });
+          continue;
+        }
+        settle(raw);
       }
+      readBack();
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, argsList.length)) }, worker));
+  readsAsked(argsList.length);
+  const all = argsList.map((_, i) => i);
+  const [large, small] = [all.filter((i) => isLarge(argsList[i]!)), all.filter((i) => !isLarge(argsList[i]!))];
+  await Promise.all([...Array.from({ length: Math.min(concurrency, small.length) }, worker(small)), ...Array.from({ length: Math.min(concurrency, AT_ONCE, large.length) }, worker(large))]);
+  let gone = 0;
+  for (const { raw: first, again, settle } of broken.sort((a, b) => a.i - b.i)) {
+    let raw = first;
+    for (const ms of gone < GIVE_UP ? readRetry.waitsMs : []) {
+      await Bun.sleep(ms);
+      raw = await again();
+      if (!brokeInClay(raw)) break;
+    }
+    if (brokeInClay(raw)) gone++;
+    settle(raw);
+    readBack();
+  }
   return results;
 }

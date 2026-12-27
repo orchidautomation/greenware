@@ -294,6 +294,17 @@ Gate A is a person's approval of what they read, not whatever is on disk later. 
     [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
 ```
 
+When the client has an [approved customer profile](/guides/onboarding), `gw show` always has one line about it, from the filters and searches the play's records come from:
+
+```txt
+Starts inside the approved limits (200–2,000 employees; United States). Not checked: "exclude Retail", and any companies the workflow finds itself.
+Departs from the approved profile (200–2,000 employees; United States): it aims at Germany. Not checked: "exclude Retail", and any companies the workflow finds itself.
+May depart from the approved profile (200–2,000 employees; United States): its answer says "Germany". Not checked: "exclude Retail", and any companies the workflow finds itself.
+Not fully checked against the approved profile (200–2,000 employees; United States): look at audience "Closed-won last 45d" in plan.md yourself. gw can't see which sizes or countries it takes. Not checked: "exclude Retail", and any companies the workflow finds itself.
+```
+
+Only "departs" and "may depart" are warnings, and none of them blocks the approval. "Not fully checked" is common: a list of past customers sets no size or country. The line covers where a play starts. When the plan has a step that finds companies or people, as every lookalikes play does, it begins with `Not checked: any companies the workflow finds itself.`; for any other workflow that stands at the end. Read the plan's own filter step for those. What counts as a source is in [Concepts](/concepts).
+
 "Left out" and "reached" appear only where they are certain: the value is exactly one address or one domain, in a plain list of conditions that all have to hold. They name the field that is compared and its exact value: Clay's help doesn't say whether capitals count, so `Jo@acme.example` may not match `jo@acme.example`. For a company name, or anything else beside an address, gw prints the condition and says it can't tell whom that leaves out. Clay's help doesn't say what a list of values does under operators such as "is not", so gw refuses one in a plan, several addresses in one text included, and says of a saved audience that has one that it can't tell. A record named only by its number, or a value this machine doesn't have, is said to be one gw can't name.
 
 ```txt
@@ -466,6 +477,24 @@ Three or more plays that start from the same audience share a line. What isn't t
 ```
 
 A play that is known to overlap always has a line or is named in the last one, such as `and 22 more: 3 not compared, which may overlap: acme/a-04, acme/a-09, acme/b-02; 19 with no records in both`. The gate's status line says it too: `may reach the same people as acme/lookalikes-01 (live; 3 records in both) (gw show acme/lookalikes-02)`. A stopped play is left out only when this gate's own count found nothing in both; the next gate counts it again. Workflows that are already published are also checked [at Gate B and again at Publish](#changing-a-published-workflow).
+
+### Who gets what the play sends
+
+Both gates list each step that sends or writes outside Clay once the play is live, and who gets it:
+
+```txt
+Once live, this acts outside Clay:
+  Handoff → rep, as the client's rep list says, or nobody
+  Tell the team → fixed: C0SALES
+  Email the rep → rep (in `to`), as the client's rep list says, or nobody
+  Create the lead → a system: Salesforce, owner: whoever connected Salesforce
+  Call them → a Clay user, not checked against your rep list
+  Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
+```
+
+The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. Greenware knows which field says who gets it for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names the field, as in `rep (in to)` above, and Build checks that field. Gate B also lists every other field of that step that changes by row, so you can see it if the plan named the wrong one.
+
+For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: each of its steps gets that warning.
 
 ### What only you can supply
 
@@ -1558,7 +1587,7 @@ the draft>"
 
 ### Changing a published workflow
 
-A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`), its trigger source (the same saved segment, signal or Find leads query) or the audience it starts from. A live one that can't be compared, because a file of its play is damaged, is listed too:
+A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`), its trigger source (the same saved segment, signal or Find leads query) or the audience it starts from, and any published play its idea names, as in `gw idea acme 'add Slack to acme/lookalikes-01'`. A live one that can't be compared, because a file of its play is damaged, is listed too:
 
 ```txt
 Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name and audience). Unpublish in Clay, or approve with --ack-live wf_twin1
@@ -1930,29 +1959,34 @@ A factory with a play someone stopped, one running and one finished opens on the
 │  ✓✓✓✓✓✓✓✓✓✓✓✓ Decompose · 12 of 12         ││                                                              │
 ```
 
-At Gate A, in a 100 × 30 pane, with a second play waiting on questions:
+At Gate A, in a 100 × 30 pane. The details scroll; the last lines, with the next command, stay in view at every size:
 
 ```txt
- greenware  ◐ 0 running  ? 2 questions (oldest 0m)  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done
- 1 Board  2 Inbox (2)  3 Gates (1)
+ greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done
+ 1 Board  2 Inbox (0)  3 Gates (1)
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
 │ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
-│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or │
-│                                        ││reject.                                                 │
-│▸ acme/la-01                            ││                                                        │
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
-│  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
-│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
-│  acme/inbound-01                       ││refused on it                                           │
-│  ✓?·········· Clarify · 2 of 12        ││Approving Gate A creates, in the client's Clay workspace│
-│  0m · waiting on you · 2 questions     ││(prereqs.json):                                         │
-│                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, [│
-│                                        ││GREENWARE] la-01: Status, [GREENWARE] Play At, [        │
-│                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt          │
-│                                        ││  1 saved audience: [GREENWARE] la-01: qualified (      │
-│                                        ││output)                                                 │
-│                                        ││Approving builds on 5 assumed answers.                  │
-│                                        ││                                                        │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
+│                                        ││reject.                                                █│
+│▸ acme/la-01                            ││                                                       █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real          █│
+│  0m · at Gate A · review and decide    ││workspace) · workspace ws_demo (not confirmed by a     █│
+│                                        ││person)                                                █│
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is█│
+│                                        ││refused on it                                          █│
+│                                        ││test limit: 500 metered credits for the whole play, one█│
+│                                        ││row first. Clay may not report a run's cost until it   █│
+│                                        ││ends, so tests can go over by one run (more if rows run█│
+│                                        ││together cost more than any run before them)           █│
+│                                        ││Once live, this acts outside Clay:                     █│
+│                                        ││  Rep task: seed AE → a Clay user, not checked against █│
+│                                        ││your rep list                                          █│
+│                                        ││  Find similar companies, Suppression check, Find       │
+│                                        ││buyers by persona (max 3), Audiences:                   │
+│                                        ││pending_ae_review, Audiences: rejected → nobody: the    │
+│                                        ││plan says these only read or save in Clay; Build        │
+│                                        ││refuses any it can see sending.                         │
+│                                        ││Approving Gate A creates, in the client's Clay          │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │

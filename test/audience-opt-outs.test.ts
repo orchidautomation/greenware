@@ -194,7 +194,8 @@ describe("one answer settles the whole list", () => {
     expect(conditions(settle(base(), "also Source"), "src")).toEqual([["NotEmpty"]]);
     expect(conditions(settle(base(), 'also Source except "a, b"'), "src")).toEqual([["NotEmpty"], ["NotEqual", "a, b"]]);
     expect(conditions(settle(base(), "also Lead Status when Open"), "lead")).toEqual([["NotEmpty"], ["NotEqual", "New"], ["NotEqual", "Do Not Contact"]]);
-    expect(conditions(settle(base(), "also Speaker except yes"), "vip")).toEqual([["False"]]);
+    // Clay counts a no and an empty field as one, so no answer can leave out a "no".
+    for (const answer of ["also Speaker except yes", "also Speaker when no"]) expect(() => settle(base(), answer)).toThrow('Clay counts a "no" in the field "Speaker" and an empty one as the same');
     expect(standing(settle(of(field("dnc", "number", {}), { ...field("dnc", "number", {}, "Opt outs"), id: "n", values: [{ value: 0, count: 3 }, { value: 2, count: 1 }] }), "only n except 0")).outs[0]!.filter).toMatchObject({ combinationMode: "Or", items: [{ operator: "LessThan", value: 0 }, { operator: "GreaterThan", value: 0 }] });
     // What a person refused though it looks like one stays named.
     expect(page(settle(base(), "without Unsubscribed"))[1]).toBe('4 other lists, settled by dana on 2026-12-20, among them "Unsubscribed" (10 people), which a person said isn\'t one.');

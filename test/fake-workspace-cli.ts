@@ -10,6 +10,7 @@ const ok = (v: unknown): never => (console.log(JSON.stringify(v)), process.exit(
 const fail = (exit: number, code: string, message: string): never => (console.error(JSON.stringify({ error: { code, message } })), process.exit(exit));
 if (state.fails?.some((x) => args.join(" ").includes(x))) fail(5, "rate_limited", "Clay is busy");
 for (const x of state.answers ?? []) if (args.join(" ").includes(x.to)) fail(x.exit, x.code, x.message);
+for (const x of state.breaks ?? []) if (args.join(" ").includes(x.to) && readFileSync(`${statePath}.calls`, "utf8").split("\n").filter((c) => c === args.join(" ")).length <= x.times) fail(1, "internal_error", "Internal server error");
 for (const x of state.waits ?? []) if (args.join(" ").includes(x.to)) Bun.sleepSync(x.ms);
 if (state.countsAtOnce !== undefined && args.includes("search-count")) {
   const [dir, mine] = [`${statePath}.counting`, `${statePath}.counting/${process.pid}`];

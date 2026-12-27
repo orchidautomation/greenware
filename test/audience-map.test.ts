@@ -123,7 +123,7 @@ describe("proposing it from what exists", () => {
   test("lists of customers that disagree: everyone on any of them, and dropping one is a named choice", () => {
     const { f } = messy();
     expect(facts(f).filter((x) => x.ask).map((x) => x.key)).toEqual(["never_contact", "customers", "recent_wins"]);
-    expect(fact(f, "customers").says).toBe('Customers: Greenware would leave out the 10 companies on any of these: "Customers" (8, where "Active Customer" is true); "All customers" (10, where a deal\'s "Is Won" is true).');
+    expect(fact(f, "customers").says).toBe('Customers: Greenware would leave out the 10 companies on any of these: "Customers" (8, where "Active Customer" is true); "All customers" (10, where a deal\'s "Is Won" is true). A won deal says that they bought, not that their contract still runs: the 2 companies only "All customers" has may be former customers.');
     expect(fact(f, "customers").ask).toEqual({
       question: "The lists don't agree: only All customers has Example 9 and Example 10. Leave out everyone on any of them?",
       options: ["everyone on any of these", "without All customers (lets 2 back in)", "none of these"],
@@ -504,7 +504,7 @@ describe("what isn't known", () => {
     const play = createPlay(f, "acme", "x", { id: "p-01" });
     const shown = () => gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:") && !l.text.includes("Clay was read for it on"));
     expect(shown()).toEqual([
-      { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 8 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that look like it (gw client audience map acme)", tone: "warn" },
+      { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 8 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that say so (gw client audience map acme)", tone: "warn" },
       { text: "Audience map: Who is already a customer isn't known: no saved audience, field or won deal says who is a customer: nobody is on the list where \"Active Customer\" is true (gw client audience map acme)", tone: "warn" },
     ] as never);
     accept(f); // a yes settles the list of who opted out, and can't settle who is a customer

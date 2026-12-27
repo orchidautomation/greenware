@@ -39,7 +39,7 @@ const standard = (key: string) => loadStandards(t.f, "acme").find((s) => s.key =
 const sheet = () => buildSheet(t.f, "acme");
 const fact = (full: string) => sheet().sections.flatMap((s) => s.facts.map((x) => ({ ...x, full: `${s.id}.${x.key}` }))).find((x) => x.full === full);
 const yes = (...corrections: string[]) => approveSheet(t.f, "acme", { expect: sheet().hash, corrections, by: "dana" });
-const said = (all = false) => sheetLines(sheet(), 80, all).join(" ").replace(/\s+/g, " ");
+const said = (all = false) => sheetLines(t.f, sheet(), 80, all).join(" ").replace(/\s+/g, " ");
 
 interface Stage {
   value: string;
@@ -72,15 +72,15 @@ const mapped = (concept: string, id: string, name: string, entityType = "people"
 
 describe("what is saved is what was typed or kept", () => {
   test("a correction that differs only in symbols, capitals or punctuation is saved", () => {
-    setStandard(t.f, "acme", { key: "icp.company.default", rule: "> 50 employees" });
-    expect(yes("icp.company.default=< 50 employees")).toMatchObject({ corrected: [{ key: "rules.icp.company.default", after: "< 50 employees." }] });
-    expect(standard("icp.company.default").rule).toBe("< 50 employees");
+    setStandard(t.f, "acme", { key: "customer.definition", rule: "> 50 employees" });
+    expect(yes("customer.definition=< 50 employees")).toMatchObject({ corrected: [{ key: "rules.customer.definition", after: "< 50 employees." }] });
+    expect(standard("customer.definition").rule).toBe("< 50 employees");
     propose({ key: "persona.default", rule: "VP, Finance **(confirm)**" });
     yes("persona.default=VP Finance");
     expect(standard("persona.default").rule).toBe("VP Finance");
     // Research that differs only in a symbol is a difference too.
-    propose({ key: "icp.company.default", rule: "> 50 employees" });
-    expect(fact("rules.icp.company.default")!.ask).toBeDefined();
+    propose({ key: "customer.definition", rule: "> 50 employees" });
+    expect(fact("rules.customer.definition")!.ask).toBeDefined();
   });
 
   test("keeping the rule in force changes nothing, down to an address the page doesn't show", () => {
@@ -223,7 +223,7 @@ describe("everything a play will use is on the page and under its code", () => {
     propose({ key: "z.long", rule: long });
     yes();
     expect(said()).toContain(long);
-    expect(sheetLines(sheet(), 80).filter((l) => l.length > 80 || l.includes("…"))).toEqual([]);
+    expect(sheetLines(t.f, sheet(), 80).filter((l) => l.length > 80 || l.includes("…"))).toEqual([]);
   });
 
   test("every value a field holds is in --all, in --json and under the code", async () => {
@@ -244,7 +244,7 @@ describe("everything a play will use is on the page and under its code", () => {
   test("the page always ends with the command that approves it, its code included", async () => {
     await showSheet(t.f, "acme");
     yes();
-    const page = sheetLines(sheet(), 80).join("\n").replace(/ \\\n\s+/g, " ");
+    const page = sheetLines(t.f, sheet(), 80).join("\n").replace(/ \\\n\s+/g, " ");
     expect(sheet().approved!.current).toBe(true);
     expect(page).toContain(`gw client approve acme --expect ${sheet().hash}`);
   });
@@ -278,11 +278,11 @@ describe("everything a play will use is on the page and under its code", () => {
         setStandard(f, client, { key: "icp.company.default", rule: shown!.facts[0]!.says, by });
       },
     };
-    const parts = [...clientParts(), icp];
+    const parts = [...clientParts().filter((p) => p.id !== "icp"), icp];
     await collectSheet(t.f, "acme", { parts });
     const round = () => {
       const s = buildSheet(t.f, "acme", parts);
-      const page = sheetLines(s, 80).join(" ").replace(/\s+/g, " ");
+      const page = sheetLines(t.f, s, 80).join(" ").replace(/\s+/g, " ");
       const before = new Map(loadStandards(t.f, "acme").map((x) => [x.key, x.version]));
       approveSheet(t.f, "acme", { parts, expect: s.hash, by: "dana" });
       const wrote = loadStandards(t.f, "acme").filter((x) => before.get(x.key) !== x.version);
@@ -322,7 +322,7 @@ describe("known needs every record to agree", () => {
     const won = fact("fields.closed_won")!;
     expect(won.says).toBe('Closed-won means the deal field "Stage" is "Closed Won".');
     expect(won.settled).toBeUndefined();
-    expect(won.evidence).toContain('"Is Won" is on for 1 of 30 "Negotiation" deals (blank for 29)');
+    expect(won.evidence).toContain('"Is Won" is on for 1 of 30 "Negotiation" deals (no, or not filled in, for 29)');
   });
 
   test("a name that says it isn't won, or whose competitor won, is not taken for won", async () => {
@@ -348,16 +348,17 @@ describe("known needs every record to agree", () => {
   });
 
   test("a part whose last reading failed is read again, and one that didn't isn't", async () => {
+    const fields = () => clientParts().filter((p) => p.id === "rules" || p.id === "fields");
     clay([WON, LOST], { fail: ["--entity-type deals"] });
-    await showSheet(t.f, "acme");
+    await showSheet(t.f, "acme", { parts: fields() });
     expect(sheet().unread.concat(sheet().gaps).map((g) => g.id)).toContain("fields");
     expect(said()).toContain("gw client refresh acme");
     clay([WON, LOST]);
-    await showSheet(t.f, "acme");
+    await showSheet(t.f, "acme", { parts: fields() });
     expect(fact("fields.closed_won")!.says).toContain('"Closed Won"');
     const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").length;
     const before = calls();
-    await showSheet(t.f, "acme");
+    await showSheet(t.f, "acme", { parts: fields() });
     expect(calls()).toBe(before);
   });
 });

@@ -393,6 +393,15 @@ export const unreadOf = (e: AudienceMapEntry): AudienceMapUnsure[] => (e.unsure 
 export const seenAs = (u: AudienceMapUnsure): string => `${u.id} ${u.name}`;
 /** Each by its name and size: what nobody read must never be silent. */
 export const unreadSays = (unsure: AudienceMapUnsure[]): string => `Greenware can't tell whether ${unsure.length === 1 ? "this means" : "these mean"} it too, so nobody is left out for ${unsure.length === 1 ? "it" : "them"}: ${list(unsure.map((u) => u.says))}.`;
+/** Whom only a won deal calls a customer: Clay's deals don't say whether their contract still runs, so a person hears it before they agree. */
+function maybeFormer(e: AudienceMapEntry): string {
+  if (e.key !== "customers" || e.state === "confirmed" || e.state === "gap") return "";
+  const parts = (e.parts ?? []).filter((p) => p.cut.count !== 0);
+  const won = parts.filter((p) => p.alone !== 0 && conjuncts(p.cut.filter).some((x) => JSON.stringify(x).includes('"opportunity"')));
+  if (!won.length) return "";
+  const who = won.length === parts.length ? `some of them` : won.map((p) => `the ${p.alone ? records(p.alone, e.entityType) : e.entityType} ${p.cut.source.kind === "audience" ? `only ${quoted(p.cut.source.name)} has` : `there only because ${p.cut.says}`}`).join(" and ");
+  return `A won deal says that they bought, not that their contract still runs: ${who} may be former customers.`;
+}
 /** What gw can't tell, whatever the entry's state. */
 export const asides = (e: AudienceMapEntry): string[] => {
   const unsure = unreadOf(e);
@@ -402,6 +411,7 @@ export const asides = (e: AudienceMapEntry): string[] => {
     e.dropped?.length ? `Not left out, because a person said so: ${list(e.dropped.map((d) => ({ ...d, size: d.now ?? d.count })).map((d) => `${d.label}${d.size === null ? "" : ` (${n(d.size)})`}`))}.` : "",
     e.none && e.rejected?.some((r) => r.count) ? `Not left out, because a person said so: ${list(e.rejected.filter((r) => r.count).map((r) => `${r.label} (${n(r.count!)})`))}.` : "",
     unsure.length ? unreadSays(unsure) : "",
+    maybeFormer(e),
     sameEmailSays(e),
   ].filter(Boolean);
 };

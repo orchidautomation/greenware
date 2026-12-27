@@ -70,7 +70,8 @@ test.concurrent("cookbook 07-reopen-gates-with-rulings.md: the moves, one after 
 
 test.concurrent("cookbook 08-agency-many-clients.md: two clients, each with its own simulated workspace", async () => {
   using machine = new Machine();
-  const out = await machine.terminal(block(cookbook("08-agency-many-clients.md"), "walkthrough: two-clients"));
+  const out = await machine.terminal(`${block(cookbook("08-agency-many-clients.md"), "walkthrough: two-clients -->")}\n${block(cookbook("08-agency-many-clients.md"), "walkthrough: two-clients-rest")}`);
+  expect(out).toContain("Enter for more");
   expect(out).toMatch(/^kestrel .* ws_demo +ready/m);
   expect(out).toMatch(/^orbitly .* ws_demo2 +onboarding/m);
   expect(machine.factories()).toEqual(["agency-practice: scripted on twin Clay"]);

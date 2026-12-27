@@ -719,6 +719,11 @@ export function todayOnlySays(o: OptOuts): string[] {
   const names = [...new Set(standing(o).outs.filter((x) => !x.old && todayOnly(x.item)).map((x) => quoted(x.item.name)))];
   return names.length ? [`For ${list(names)} this leaves out only today's values. A value added later is contacted until the play is planned again.`] : [];
 }
+/** How Greenware asks for a dropdown's later values rests on how Clay takes a blank, which nobody has seen in live Clay. */
+function blankSays(o: OptOuts): string {
+  const names = [...new Set(standing(o).outs.filter((x) => !x.old && x.item.kind === "field" && byValue(x.item.dataType) && x.item.later).map((x) => quoted(x.item.name)))];
+  return names.length ? `How Clay treats a record with nothing in ${list(names)} hasn't been checked in live Clay: if it counts that as a value, this leaves out too many people, not too few.` : "";
+}
 /** That somebody a person agreed to leave out no longer is, and what to do: before anything else on the page and at each gate. */
 export const optOutLost = (o: OptOuts): string | null => standing(o).news.find((x) => x.lost)?.says ?? null;
 /** That Clay couldn't be asked whether it still takes what was agreed. */
@@ -756,7 +761,7 @@ export function optOutLines(o: OptOuts, entries: readonly AudienceMapEntry[], mo
   const whole = holding(entries, o.totals);
   const half = halfAsk(o, entries, outs);
   const everything = o.items.map((i) => `${called(i)} [${handle(i, o.items)}] (${i.failed ? `${i.failed}; ` : ""}${describe(i)})${i.values && i.values.length > FEW_VALUES ? `, all its values: ${i.values.map(valueSays).join(", ")}` : ""}`).join("; ");
-  const at = (says: string) => [says, more, ...todayOnlySays(o), ...(o.settled ? [] : [SOURCES, BRACKETS])].filter(Boolean).join(" ");
+  const at = (says: string) => [says, more, ...todayOnlySays(o), blankSays(o), ...(o.settled ? [] : [SOURCES, BRACKETS])].filter(Boolean).join(" ");
   const yes = yesSays(o, entries);
   const also: OptOutLine[] = yes ? [{ key: "never_contact.yes", state: "proposed", evidence: "a yes settles the whole list", says: yes }] : [];
   const unanswered = half ? { open: true } : {};
@@ -982,6 +987,8 @@ export function settleOptOuts(o: OptOuts, answer: string | undefined, whole: (i:
         marks = split[2]!.toLowerCase() === "except" ? { fine: values } : yesNo(i.dataType) ? { fine: [!values[0]] } : long ? { only: values } : { fine: rest };
         if (i.values && !yesNo(i.dataType) && marks.fine?.length === i.values.length) throw bad(`that marks every value of ${called(i)} as fine`);
       }
+      // Clay counts a stored no and an empty field as one, so only a yes says it of somebody.
+      if (yesNo(i.dataType) && marks.fine?.includes(true)) throw bad(`Clay counts a "no" in ${called(i)} and an empty one as the same, so leaving out its "no" would leave out everybody it isn't filled in for. Only a yes can say it: fill in a yes/no field in Clay whose yes means it, and name that`);
       chosen.set(key, marks);
     }
     if (!chosen.size && !olds.length && !released.size) throw bad('that leaves nobody out: say "none: <why there are none>" if that is right');

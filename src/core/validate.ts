@@ -11,7 +11,7 @@ import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGN
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planQueryErrors } from "./plan-queries.ts";
-import { checkFieldMeanings, checkSettledQuestions } from "./field-meaning-checks.ts";
+import { checkFieldMeanings, checkQuerySpelling, checkSettledQuestions } from "./field-meaning-checks.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
@@ -992,7 +992,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
   if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
   const plan = planGraph(dir);
   if (!plan) {
-    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
+    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to | Who gets it |, then |---|---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | nobody | (— for a node that ends the run)');
     return;
   }
   const scope = { nodes: plan.graph.nodes, ...pathTriggers(dir, triggers) };
@@ -1026,6 +1026,15 @@ export function markedPlanErrors(dir: string): string[] {
   };
   return PLAN_VALUES.filter(marked).map((name) =>
     `${name} holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself. Write what it stands for: who an audience leaves out is in .greenware/context/research/${AUDIENCES_FILE} or the client's workspace.json; for a key, say which setting in Clay has it`);
+}
+
+/** A new audience can't be made from the stand-in the audience map gives for a filter that is too large to copy (ORCHID-746). */
+function copiedLarge(dir: string): string[] {
+  const made = (readOptionalJson(join(dir, "prereqs.json")) as { audiences?: Array<{ name?: unknown; filter?: unknown }> } | null)?.audiences;
+  return (Array.isArray(made) ? made : []).flatMap((a) => {
+    const [large] = savedIn(a?.filter);
+    return large ? [`prereqs.json: audience ${JSON.stringify(a.name)} has the filter of ${large.audience}, which is too large to write into a new one. Use that audience as it is: name it in a row of plan.md "## Audiences" with the origin existing, and take this one out of prereqs.json`] : [];
+  });
 }
 
 /** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
@@ -1093,12 +1102,12 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
       if (kind === "segment") {
-        errors.push(...validateSegmentContract(dir), ...checkFieldMeanings(dir));
+        errors.push(...validateSegmentContract(dir), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
-        errors.push(...validateSearchContract(dir, config), ...checkFieldMeanings(dir));
+        errors.push(...validateSearchContract(dir, config), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
@@ -1170,6 +1179,9 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkStandardConstraints(dir));
       // Client decisions with the same machine-checked shapes (ORCHID-430).
       errors.push(...checkDecisionConstraints(dir));
+      // A count query live Clay would refuse (ORCHID-798).
+      errors.push(...checkQuerySpelling(dir));
+      errors.push(...copiedLarge(dir));
       // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
       errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");

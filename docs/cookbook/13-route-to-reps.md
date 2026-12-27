@@ -43,9 +43,9 @@ Say who they are, and who left:
 gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000103AAA = left, Riley Novak takes over'
 ```
 
-Write it in full like this and it is saved. Anything shorter or less clear is shown back as Greenware reads it (`005SIM000000106AAA → Riley Novak, riley@acme.example, active`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
+Write it in full like this and it is saved. Anything shorter or less clear is shown back as what it would mean (`Riley Novak still works there and gets the work, at riley@acme.example (owner 005SIM000000106AAA)`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
 
-Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. Nobody receives anything until a person has confirmed them.
+Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. Nobody receives anything until a person has confirmed them.
 
 | The record's owner | What happens |
 |---|---|
@@ -75,7 +75,7 @@ gw approve acme/reps-01 --gate A --comment '1: Riley Novak, riley@acme.example, 
 
 The answer is shown back to you first, as Greenware reads it, with the command to run if it is right. The names and addresses go on the client's list only: the approval records that the list is used.
 
-Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their address was corrected, it has to go back to Build before it can be published.
+Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their name or address was corrected, it has to go back to Build before it can be published.
 
 With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
 
@@ -83,9 +83,15 @@ The names and emails go to the client's list and nowhere else. The approval on r
 
 ### When the list changes later
 
-A play that is already built keeps working on the earlier list, and `gw show` and Gate B say that it changed and how to rebuild. One case stops: a draft that still hands work to someone who has left since can't be published until it is rebuilt.
+Saving a change lists the plays it touches and what happens to each:
 
-The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. Greenware signs it, so change it with the command, never by hand.
+- **Published**: it keeps sending on the earlier list until you unpublish it in Clay. No command changes a published workflow. The one shown starts a new play that builds a second workflow with the new list, uses credits and needs both approvals. Both gates of that play say that the old one is still live. Unpublish it, or both run.
+- **Built, not published**: it holds the earlier list until it is built again, from Gate B. When Publish didn't finish, the line says that nobody knows yet whether it's published: `gw retry` looks in Clay.
+- **Not built yet**: it will be built with the new list. If you had approved its plan already, Gate B says who replaced whom: "The rep list changed since you approved the plan: what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak."
+
+`gw show` says it too. Some drafts can't be published until they are rebuilt: one that still hands work to someone who has left since, or uses a name, an address or a takeover that you corrected since.
+
+The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. When a stage's agent writes a play file that names a rep, such as the code of the step that decides who gets a row, gw keeps that one file out of git (`.gitignore` in the play's folder) and goes on. A report that a gate or a later stage needs is committed all the same, and the gate says when it names a rep. The gates and `gw show` say which files and which words. What you wrote yourself, such as your test rows or an answer to a to-do, is left as it is and can be committed. A clone of the factory on another computer has neither: a play that hands work to a rep stops there before Build until you copy the list or confirm the reps again, and one already built can't be published from there. Greenware signs it, so change it with the command, never by hand.
 
 ## What only you can answer
 
@@ -121,7 +127,35 @@ Simulated Clay serves these with the definitions real Clay gave, word for word.
 
 ## Where the list goes in
 
-The graph below is the part that finds each record's owner. The plan sends the owner it finds through one more step, `[GREENWARE] reps`, which holds the client's list, then a check that the rep is still active, before any task is made. So "its owner has left" below ends held only when nobody takes over. The graph and results on this page leave that step out.
+The graph below is the part that finds each record's owner. In a play that hands work to your reps, that owner goes through steps of Greenware's own before anything is sent:
+
+1. **`[GREENWARE] who to look up`** says whom to ask the CRM about: the owner, or who takes over.
+2. **A lookup** asks the CRM whether that person is active.
+3. **`[GREENWARE] who gets this`** holds the client's list and reads the CRM's answer. It gives `send_to` (their CRM owner ID) and `send_to_email`, or leaves both empty and gives the reason.
+4. **A check** lets a row through only when `send_to` isn't empty. The others end held, with the reason.
+
+The plan says for every step who gets what it sends or writes outside Clay, and Gate A shows it:
+
+```txt
+Once live, this acts outside Clay:
+  Handoff → rep, as the client's rep list says, or nobody
+  Tell the team → fixed: C0SALES
+  Set coverage → a system: Salesforce
+```
+
+A step marked `rep` takes its recipient straight from step 3, and runs only behind the check in step 4. Build refuses anything else there: the owner on the record, a value a step in between passes on, or a function that picks the person itself.
+
+For an email or any other tool Greenware has no record of, the plan also names the field: `rep, in to`. Build then checks that field. Gate B shows it, and lists the step's other fields that change by row, in case the plan named the wrong one.
+
+The other steps are shown, not judged. After Build, Gate B adds what each one really uses, and a warning when that is the record's owner:
+
+```txt
+  Set coverage → a system: Salesforce, `Coverage__c` = the record's owner (`$.owner_id` of "Account owner"). Not checked against your rep list.
+```
+
+That is fine for a field that only records something. If the step hands somebody work, reject it to Plan and ask for `rep`.
+
+So "its owner has left" below ends held only when nobody takes over. The graph and results on this page leave these steps out.
 
 ## The graph
 
@@ -419,7 +453,8 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 ## Check at Gate A
 
 - **Nothing leads the gate with "Without this, nothing will be handed off".** If something does, do that first: the play would hold or drop every row.
-- **The graph has `[GREENWARE] reps`** between the owner lookup and the handoff, with a held route behind it.
+- **Every step that hands work to a rep says `rep`**, not `a Clay user` or `a system`, under "Once live, this acts outside Clay". A new lead or task says whose it is, not "whoever connected Salesforce".
+- **The graph has `[GREENWARE] who gets this`** between the owner lookup and the handoff, with a held route behind it.
 - **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
 - **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.
 - **Every lookup has a not-found route**, and a failed lookup never takes it.
@@ -431,7 +466,7 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 
 | What you see | What it means | What to do |
 |---|---|---|
-| Every row is held | No owner has a confirmed rep, or the records have no owner. Gate B leads with "Nothing was handed off in testing" | `gw client reps <client>`, then rebuild |
+| Every row is held | No owner has a confirmed rep, or the records have no owner. Gate B leads with "Nobody gets any of the 3 real rows tested" | `gw client reps <client>`, then rebuild |
 | Every task belongs to one person | The task had no `OwnerId`, so Salesforce gave it to whoever connected Clay | Bind `object_fields\|OwnerId` |
 | Tasks land on the wrong company | The first search result was taken as the match: `box.com` found `dropbox.com` | Select `Website` and compare whole hosts |
 | Two companies share one match | Their hosts were shortened to an ending they share, such as `asso.fr` or `weebly.com` | Compare the whole host; hold sub-domains |
