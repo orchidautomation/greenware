@@ -226,13 +226,13 @@ function askedFor(question: string): string | null {
 /** Verbs that mean the same with "them" after them. "Keep competitors out?" isn't "Keep them", so `keep`, `leave`, `take` and the like aren't here. */
 const WITH_THEM = /^(skip|exclude|include|drop|remove|add|email|mail|contact|enrich|suppress|block|use|watch|score|sync) (.+)$/;
 /** In what the verb is done to, a word that could turn it around or limit it: "Email customers only after they opt in?" and "Email fewer contacts?" aren't "Email them". A number and a word like "weekly" are limits too. */
-const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless|while|once|twice|until|till|after|before|since|because|except|outside|apart|without|with|to|for|from|of|in|on|at|by|as|via|per|than|then|out|off|up|down|away|back|over|into|onto|under|again|instead|rather|too|also|even|still|yet|now|later|first|last|both|either|neither|always|often|sometimes|seldom|every|each|per|fewer|less|least|more|most|some|half|max|min|maximum|minimum|sooner|later|faster|slower|longer|shorter|bigger|larger|smaller|higher|lower|\p{L}+ly|.*\d.*)$/u;
+const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless|while|once|twice|until|till|after|before|since|because|except|besides|outside|apart|without|with|to|for|from|of|in|on|at|by|as|via|per|than|then|out|off|up|down|away|back|over|into|onto|under|again|instead|rather|too|also|even|still|yet|now|later|first|last|both|either|neither|always|often|sometimes|seldom|every|each|per|fewer|less|least|more|most|some|half|max|min|maximum|minimum|sooner|later|faster|slower|longer|shorter|bigger|larger|smaller|higher|lower|\p{L}+ly|.*\d.*)$/u;
 /** What already leaves something out, so "them" could mean either side: "Skip excluding customers?" isn't "Skip them". */
-const LEFT_OUT = /exclu|suppress|skip|stop|block|omit|ignor|remov|drop|unsubscrib|opt(?:ed|ing)?-?outs?/;
+const LEFT_OUT = /exclu|suppress|skip|stop|block|omit|ignor|remov|drop|unsubscrib|filter|avoid|blacklist|opt(?:ed|ing)?-?outs?/;
 /** What makes a yes less than one: "Yes, but only the US", "Yes, unless they opted out". */
 const HEDGED = /\b(?:but|except|excluding|only|just|unless|if|once|when|while|after|before|until|till|provided|providing|assuming|depending|though|although|however|instead|rather|not|no|never|without)\b|n['\u2019]?t\b/i;
 /** The same after a "Yes,": an option that repeats its whole question can hold these, since the question does too. */
-const YES_OUTSIDE = /\b(?:outside|other than|apart from)\b/i;
+const YES_OUTSIDE = /\b(?:outside|other than|apart from|besides)\b/i;
 /** A recommendation that says yes and sets no condition. */
 export const isPlainYes = (what: string): boolean => /^\W*yes(?:$|[\s,.:;!\u2013\u2014-])/i.test(what) && !HEDGED.test(what) && !YES_OUTSIDE.test(what) && !setsCondition(what);
 /** Whether an option is a yes to its question for certain: it says yes, repeats what was asked, or repeats its verb with "them" ("Skip personal emails?", "Skip them"). In any doubt it isn't. */
