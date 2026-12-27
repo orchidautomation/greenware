@@ -1137,11 +1137,14 @@ function wayTo(graph: unknown, live: unknown, from: string, hand: string, done: 
  * Record who the real rows in Verify's runs go to, and why the others don't. WHO_NODE decides who may get a row, and it
  * counts for them only when it got to a step that hands it over (wayTo), and that step surely sends to them. Owner IDs
  * only. `runs` has a run for each real row; `byNode` the rows that completed each step. Returns what makes the draft wrong
- * whatever the checks say: a person whose companies, or whose owner, aren't the ones Clay has.
+ * whatever the checks say: a person whose companies, or whose owner, aren't the ones Clay has. `leftOut` has a newer run
+ * for a row than the report cites, or the only one: it says nothing of who the rows go to, and it is compared all the same.
+ * Those are in `byNode` by their run.
  */
-export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>): Promise<string | null> {
+export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>, leftOut: ReadonlyMap<string, string> = new Map()): Promise<string | null> {
   const who = builtNodes(graph).filter((n) => isWho(n.name));
-  const asked = [...runs].map(([row, run]) => ({ row, run, ids: who.filter((n) => byNode.get(n.id)?.has(row)).map((n) => n.id) }));
+  const more = [...leftOut.values()].filter((run) => who.some((n) => byNode.get(n.id)?.has(run)));
+  const asked = [...runs, ...more.map((run) => [run, run] as const)].map(([row, run]) => ({ row, run, ids: who.filter((n) => byNode.get(n.id)?.has(row)).map((n) => n.id) }));
   const answers = await clayxReads(asked.flatMap(({ run, ids }) => ids.map((id) => ["workflows", "runs", "get", run, "--node-id", id, "--verbose"])), {
     factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify",
   });
@@ -1168,6 +1171,7 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
       const x = node?.outputs as { send_to?: unknown; reason?: unknown } | undefined;
       return typeof x?.send_to === "string" && typeof x.reason === "string" ? { to: x.send_to, reason: x.reason, id } : null;
     });
+    if (!runs.has(row)) continue;
     const may = said.flatMap((x) => (x?.to ? [x] : []));
     const ways = may.flatMap((x) => hands.filter((h) => h.from.includes(x.id)).map((h) => ({ to: x.to, hand: h, way: wayTo(graph, live, x.id, h.id, done) })));
     const there = ways.filter((x) => "got" in x.way);
@@ -1180,17 +1184,20 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
     else if (!said.length) add(held, EARLIER[0]);
     else add(held, said.includes(null) ? UNKNOWN[0] : REASONS.find(([, re]) => re.test(said[0]!.reason))?.[0] ?? UNKNOWN[0]);
   }
-  const seen = peopleByCompany(f, play) ? await companiesGiven(f, play, graph, runs, byNode, given) : undefined;
-  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure, ...seen } }, "verify");
+  const seen = peopleByCompany(f, play) ? await companiesGiven(f, play, graph, new Map([...[...runs].filter(([row]) => !more.includes(leftOut.get(row) ?? "")), ...more.map((run) => [run, run] as const)]), byNode, given) : undefined;
+  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure, ...(seen && { companies: seen.companies, inClay: seen.inClay }) } }, "verify");
   const wrong = seen && notAsInClay(seen.inClay);
-  return wrong ? `${wrong}. ${and(who.map((n) => `"${n.name}"`))} may give a person to the wrong rep. Mark the check on who gets a row as failed, with this as its evidence` : null;
+  return wrong ? `${wrong} (${and(seen.wrongRuns)}). ${and(who.map((n) => `"${n.name}"`))} ${WRONG_REP}. Mark the check on who gets a row as failed, and copy these sentences into its evidence` : null;
 }
+const WRONG_REP = "may give a person to the wrong rep";
+/** Whether a failed check says what noteHandoffs found, so Build gets it. */
+export const saysWrongRep = (text: string): boolean => text.replace(/\s+/g, " ").includes(WRONG_REP);
 
 /**
  * How many companies Clay gave with each tested person: people by that number, or by "unseen" where no step showed it. Read
  * from a step that takes all of the trigger's `accounts`. `inClay`: that, and the owner used, against Clay's own records.
  */
-async function companiesGiven(f: Factory, play: PlayState, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>, owners: ReadonlyMap<string, string[]>): Promise<{ companies: Record<string, number>; inClay: Compared }> {
+async function companiesGiven(f: Factory, play: PlayState, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>, owners: ReadonlyMap<string, string[]>): Promise<{ companies: Record<string, number>; inClay: Compared; wrongRuns: string[] }> {
   const all = /(?:^|\.)accounts(?:\[\*?\](?:\.id)?)?$/;
   const takes = builtNodes(graph).flatMap((n) => {
     const list = n.raw.listMode === true ? (n.raw.listEntriesRef as { path?: unknown } | null | undefined)?.path : undefined;
@@ -1218,8 +1225,8 @@ async function companiesGiven(f: Factory, play: PlayState, graph: unknown, runs:
   for (const row of runs.keys()) { const key = String(seen.get(row)?.length ?? "unseen"); companies[key] = (companies[key] ?? 0) + 1; }
   const idOf = (x: unknown): string => { const id = x !== null && typeof x === "object" ? (x as { id?: unknown }).id : x; return typeof id === "string" || typeof id === "number" ? String(id) : ""; };
   const field = ownerFieldsOf(f, play).find((x) => x.on === "companies")!.field.split(".").at(-1)!;
-  const inClay = await compareCompanies(read, [...runs.keys()].map((row) => ({ id: person.get(row) ?? null, companies: seen.get(row)?.map(idOf) ?? null, owners: owners.get(row) ?? null })), field);
-  return { companies, inClay };
+  const { wrong, ...inClay } = await compareCompanies(read, [...runs.keys()].map((row) => ({ id: person.get(row) ?? null, companies: seen.get(row)?.map(idOf) ?? null, owners: owners.get(row) ?? null })), field);
+  return { companies, inClay, wrongRuns: [...runs.values()].filter((_, i) => wrong.includes(i)) };
 }
 
 const testedPeople = (x: number) => (x === 1 ? "1 tested person" : `${x} tested people`);

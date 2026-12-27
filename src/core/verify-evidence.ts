@@ -16,7 +16,7 @@ import { SETTINGS_NODE } from "./open-settings.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
 import { ListTests } from "./list-tests.ts";
-import { noteHandoffs } from "./play-reps.ts";
+import { noteHandoffs, saysWrongRep } from "./play-reps.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf, snapshotRecord } from "./snapshot.ts";
 import { inSource } from "./test-sample.ts";
@@ -644,6 +644,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     if (testErrors.length) errors.push(...testErrors, ...(rowless ? [] : rowErrors ?? []));
     else earned.set(assertion.id, { status: "step_tested" });
   }
+  /** The newest finished run of each real row that the report leaves out, when it ran after the one cited for that row, or there is none. */
+  const leftOut = new Map<string, { run: string; at: number }>();
   if (!errors.length) {
     // The runs Verify didn't cite prove nothing, but each that failed is said at Gate B, so none can be left out.
     // This draft was the newest from the moment it was recorded, so a run started since ran on it, listed or not.
@@ -653,7 +655,15 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       throwIfClayUnavailable(r); // An outage passes, and the check runs again; a run that is gone stays unread.
       const run = r.exitCode === 0 ? (r.json as RunRead | undefined) : undefined;
       if (run?.runId !== uncited[i]!.runId || !["completed", "failed"].includes(run.status ?? "")) runsUnread++;
-      else ends.push({ rowId: uncited[i]!.rowId, supply: supplyOf(uncited[i]!.rowId), ...endOf(run, setupSteps, uncited[i]!.at) });
+      else {
+        const { rowId, runId, at } = uncited[i]!;
+        const supply = supplyOf(rowId);
+        ends.push({ rowId, supply, ...endOf(run, setupSteps, at) });
+        const newest = Math.max(leftOut.get(rowId)?.at ?? 0, ...started.runs.filter((x) => cited.has(x.runId) && x.rowId === rowId).map((x) => x.at));
+        if (supply !== "real" || at < newest) continue;
+        leftOut.set(rowId, { run: runId, at });
+        for (const n of provenNodes(run.nodes ?? []).proven) if (n.nodeId) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(runId));
+      }
     }
     const told = toldRows(f, play, [...real, ...unshown].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; }));
     // Read last, and only for a report that stands.
@@ -662,9 +672,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   }
   if (!errors.length && snap.repsHash) {
     const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"], "the draft's handoff steps");
-    const wrong = await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode);
-    // A report with a failed check goes back to Build with it already.
-    if (wrong && !v.verdicts.some((x) => x.status === "failed")) errors.push(`verification.json: ${wrong}`);
+    const wrong = await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode, new Map([...leftOut].map(([row, x]) => [row, x.run])));
+    // A report that fails a check for this reason goes back to Build with it already. One that failed for another says nothing of it.
+    if (wrong && !v.verdicts.some((x) => x.status === "failed" && saysWrongRep(`${x.evidence} ${x.fix ?? ""}`))) errors.push(`verification.json: ${wrong}`);
   }
   if (errors.length) return errors;
   // Signed beside the draft it is about: Gate B shows how many test rows each opt-out list stopped, and why.

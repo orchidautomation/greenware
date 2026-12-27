@@ -35,24 +35,25 @@ function companiesIn(person: Raw | undefined): string[] | null {
   return (related.items as Raw[]).filter((x) => x?.entityType === "COMPANIES" && x.relationship === "company_role").map((x) => text(x.recordId));
 }
 
-export async function compareCompanies(read: Read, people: readonly TestedPerson[], ownerField: string): Promise<Compared> {
+/** `wrong`: which of these people have a company the run didn't get, or another owner. */
+export async function compareCompanies(read: Read, people: readonly TestedPerson[], ownerField: string): Promise<Compared & { wrong: number[] }> {
   const isId = (x: string | null): x is string => /^\d+$/.test(x ?? "");
   const known = await records(read, "people", people.flatMap((p) => (isId(p.id) ? [p.id] : [])));
   const listed = people.map((p) => companiesIn(known.get(p.id ?? "")));
   const companies = await records(read, "companies", listed.flatMap((x) => (x ?? []).filter(isId)));
-  const out: Compared = { same: 0, several: 0, unsure: 0, missed: 0, companies: 0, otherOwner: 0 };
+  const out: Compared & { wrong: number[] } = { same: 0, several: 0, unsure: 0, missed: 0, companies: 0, otherOwner: 0, wrong: [] };
   people.forEach((p, i) => {
     const clay = listed[i];
     if (!clay || !p.companies) return void out.unsure++;
     const missing = clay.filter((x) => !p.companies!.includes(x)).length;
-    if (missing) return void (out.missed++, (out.companies += missing));
+    if (missing) return void (out.missed++, (out.companies += missing), out.wrong.push(i));
     const fields = clay.map((x) => companies.get(x)?.fields as Raw | undefined);
     if (p.companies.length !== clay.length || !p.owners || fields.some((x) => !x || !(ownerField in x))) return void out.unsure++;
     const owners = new Set(fields.map((x) => ownerKey(text(x![ownerField]))).filter(Boolean));
     // Companies with different owners hold the person, so no owner was used that could be confirmed.
     if (owners.size > 1) return void out.unsure++;
     const used = new Set(p.owners.map(ownerKey).filter(Boolean));
-    if (used.size !== owners.size || [...used].some((x) => !owners.has(x))) return void out.otherOwner++;
+    if (used.size !== owners.size || [...used].some((x) => !owners.has(x))) return void (out.otherOwner++, out.wrong.push(i));
     out.same++;
     if (clay.length > 1) out.several++;
   });

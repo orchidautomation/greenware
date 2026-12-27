@@ -159,7 +159,7 @@ A trigger on an audience of people gives the person's own fields, and in `accoun
 
 Nobody has seen yet whether Clay puts **all** companies of a person into `accounts`. If it gives only one, that company's owner gets the person, and nothing shows it. Both gates say so. Gate B also says how many companies Clay gave with each tested person.
 
-Verify compares each tested person with Clay's own records, which is free: the companies Clay lists for them, and the owner on those companies. When Clay lists a company that the run didn't get, or the run used another owner, Verify fails and names the step. When Clay's answer isn't clear, or the companies have different owners, Gate B says that it can't tell. The warning goes once a tested person with several companies got all of them, with the owner Clay has on them:
+Verify compares each tested person with Clay's own records, which is free: the companies Clay lists for them, and the owner on those companies. When Clay lists a company that the run didn't get, or the run used another owner, Verify's report is refused until its failed check says so: it names the runs and the step. Leaving that run out of the report, or failing another check, doesn't get past it. When Clay's answer isn't clear, or the companies have different owners, Gate B says that it can't tell. The warning goes once a tested person with several companies got all of them, with the owner Clay has on them:
 
 ```text
 Clay gave 2 tested people 1 company each. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"

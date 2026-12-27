@@ -3203,10 +3203,10 @@ Both gates say this for a play that hands over people, and Gate B until a tested
 ### "Clay lists … of … tested person that the run didn't get"
 
 ```txt
-verification.json: Clay lists 1 company of 1 tested person that the run didn't get. "[GREENWARE] who gets this" may give a person to the wrong rep. Mark the check on who gets a row as failed, with this as its evidence
+verification.json: Clay lists 1 company of 1 tested person that the run didn't get (wfr_4c1). "[GREENWARE] who gets this" may give a person to the wrong rep. Mark the check on who gets a row as failed, and copy these sentences into its evidence
 ```
 
-Verify reads each tested person in Clay and compares: which companies they have, and who owns those. `used another owner than Clay has on their companies, or none` is the other half of it. Verify fails, and the play goes back to Build with that. If the trigger itself leaves companies out, no draft can fix it: have it planned over an audience of companies, with `gw stop` and then `gw reopen … --gate A`.
+Verify reads each tested person in Clay and compares: which companies they have, and who owns those. `used another owner than Clay has on their companies, or none` is the other half of it. The runs are named. Verify's report is refused until its failed check says this, also when another check failed, or when the report leaves that run out. Then the play goes back to Build with it. If the trigger itself leaves companies out, no draft can fix it: have it planned over an audience of companies, with `gw stop` and then `gw reopen … --gate A`.
 
 `Greenware can't tell whether the run had the right owner` stops nothing. Clay didn't list all companies of that person or an owner field on them, or the companies have different owners, which holds the person.
 

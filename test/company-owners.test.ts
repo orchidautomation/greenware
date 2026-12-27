@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clayxReads } from "../src/clay/clayx.ts";
+import { clayx, clayxReads } from "../src/clay/clayx.ts";
 import { runHandlers } from "../src/clay/twin-code.ts";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { sheetLines } from "../src/cli/client-sheet.ts";
@@ -21,6 +21,8 @@ import { gateDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, gateReview } from "../src/core/gates.ts";
 import { snapshotOf, snapshotRecord } from "../src/core/snapshot.ts";
 import { gateBlock, gateReviewLines } from "../src/core/gate-block.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
+import { testRunsOf, verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { handoffPlay } from "./handoff-play.ts";
 import { approveShown, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
@@ -372,7 +374,94 @@ test("Gate B says how many companies Clay gave with each tested person, and that
     const line = (await tested(2, person))!;
     expect([line.tone, line.text]).toEqual(["bad", expect.stringContaining(says)]);
     expect(line.text).toContain(NOT_PROVEN);
-    expect(wrong as string | null).toBe(`${says}. "[GREENWARE] who gets this" may give a person to the wrong rep. Mark the check on who gets a row as failed, with this as its evidence`);
+    expect(wrong as string | null).toBe(`${says} (wfr_1). "[GREENWARE] who gets this" may give a person to the wrong rep. Mark the check on who gets a row as failed, and copy these sentences into its evidence`);
+  }
+});
+
+/** What a run shows of its person: who they are in Clay, the companies the trigger gave, and the owner the rep step was given. */
+interface Shown { person: number; companies: number[]; owner: string | string[] | null; related?: (x: Record<string, unknown>) => unknown }
+/** The checks Greenware runs on Verify's report, with these people in the runs of its rows. Clay's own records answer for the people and the companies. `later`: runs the report doesn't cite, numbered on from its own. */
+async function judged(shown: (row: number) => Shown, report: (v: Report) => Report = (v) => v, later: readonly string[] = []): Promise<string[]> {
+  const path = join(dir(), "verification.json");
+  const was = readFileSync(path, "utf8");
+  const all = JSON.parse(was) as Report;
+  const place = new Map([...all.runs.map((r) => r.runId), ...later].map((id, i) => [id, i]));
+  writeFileSync(path, JSON.stringify(report(all)));
+  const exec = ClayTwin.prototype.exec;
+  ClayTwin.prototype.exec = function (this: ClayTwin, ...call: Parameters<ClayTwin["exec"]>) {
+    const r = exec.call(this, ...call);
+    const args = call[0];
+    const words = args.slice(0, 3).join(" ");
+    if (!r || r.exitCode !== 0 || !["workflows graph get", "workflows runs get", "audiences records get"].includes(words)) return r;
+    const json = JSON.parse(r.stdout);
+    const x = place.has(args[3]!) ? shown(place.get(args[3]!)!) : null;
+    const step = args[args.indexOf("--node-id") + 1];
+    if (words === "workflows graph get" && json.nodes) json.nodes.push({ id: "read", name: "Read each company", nodeType: "tool", inputSchema: { type: "object", properties: { accounts: { type: "array", sourceNodeId: "person", sourcePath: "$.accounts" } } } });
+    if (x && !args.includes("--node-id")) json.nodes?.push({ nodeId: "read", nodeName: "Read each company", status: "completed" });
+    if (x && step === "read") json.nodes = [{ nodeId: "read", inputs: { accounts: x.companies.map((id) => ({ id })) } }];
+    if (x && step === "person") json.nodes = [{ nodeId: "person", outputs: { fields: { id: x.person } } }];
+    for (const n of x ? json.nodes ?? [] : []) if (n.inputs && "owner_id" in n.inputs) n.inputs.owner_id = x!.owner;
+    if (words === "audiences records get" && args.includes("people")) for (const y of json.data) y.relatedRecords = shown(0).related ? shown(0).related!(y.relatedRecords) : y.relatedRecords;
+    return { ...r, stdout: JSON.stringify(json) };
+  } as typeof exec;
+  try {
+    return await verifyRunEvidence(t.f, loadPlay(t.f, REF));
+  } finally {
+    ClayTwin.prototype.exec = exec;
+    writeFileSync(path, was);
+  }
+}
+interface Report { runs: { runId: string; rowId: string }[]; verdicts: { id: string; status: string; rowIds?: string[]; evidence: string; fix?: string; needsHuman?: boolean }[] }
+
+test("Verify's report is refused when a run had other companies or another owner than Clay, and what nobody can tell confirms nothing", async () => {
+  type(confirmBoth);
+  approveShown(t.f, REF, { by: "dana" });
+  expect((await advance(t.f, REF, { runner: runner() })).stage).toBe("gate_b");
+  const path = join(dir(), "prereqs.json");
+  const raw = JSON.parse(readFileSync(path, "utf8"));
+  const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
+  writeFileSync(path, JSON.stringify({ ...raw, audiences: [...raw.audiences, all], repRecords: [all.name] }));
+  const says = () => companiesGivenLine(t.f, loadPlay(t.f, REF))!;
+  // Tomas has two companies, 101 and 104, and both are Riley's: the run got both, and Riley.
+  const right: Shown = { person: 105, companies: [101, 104], owner: [RILEY, RILEY] };
+  expect(await judged(() => right)).toEqual([]);
+  expect(says().text).not.toContain(NOT_PROVEN);
+
+  const missing = "that the run didn't get";
+  const other = "used another owner than Clay has on their companies, or none";
+  // One of the rows is enough, whatever the others show, and whoever the wrong one is.
+  for (const [wrong, why] of [[{ ...right, companies: [101], owner: [RILEY] }, missing], [{ ...right, companies: [] , owner: [] }, missing], [{ ...right, owner: [SAM] }, other], [{ ...right, owner: [""] }, other], [{ person: 104, companies: [101], owner: [RILEY] }, missing]] as [Shown, string][]) {
+    const errors = await judged((row) => (row === 1 ? wrong : right));
+    expect([wrong, errors]).toEqual([wrong, [expect.stringContaining(why)]]);
+    expect(says()).toMatchObject({ tone: "bad", text: expect.stringContaining(NOT_PROVEN) });
+  }
+  const wrong: Shown = { ...right, companies: [101], owner: [RILEY] };
+  const failing = (evidence: string) => (v: Report): Report => ({ ...v, verdicts: v.verdicts.map((x, i) => (i ? x : { ...x, status: "failed", evidence, fix: "x" })) });
+  // Another failed check doesn't stand for it: the report has to say this one too.
+  expect(await judged(() => wrong, failing("The message is too long"))).toEqual([expect.stringContaining(missing)]);
+  const [told] = await judged(() => wrong);
+  expect(await judged(() => wrong, failing(told!.replace("verification.json: ", "")))).toEqual([]);
+  // Nor does a report that leaves that person's run out.
+  expect(await judged((row) => (row === 1 ? wrong : right), (v) => { const { rowId } = v.runs[1]!; return { ...v, runs: v.runs.filter((x) => x.rowId !== rowId), verdicts: v.verdicts.map((x) => ({ ...x, status: "unverified", rowIds: [] })) }; })).toEqual([expect.stringContaining(missing)]);
+
+  // The first row again, on the same draft: its newest run counts, cited or not, and the older one no more.
+  const { runs } = JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")) as Report;
+  const again = clayx(["workflows", "test-data", "run", snapshotOf(t.f, REF)!.workflowId, "--rows", runs[0]!.rowId], { factory: t.f, client: loadClient(t.f, "acme"), play: REF, mode: "twin", stage: "verify" });
+  expect(again.exitCode).toBe(0);
+  const { runId } = testRunsOf(t.f, loadPlay(t.f, REF), 0).runs.at(-1)!;
+  expect(runs.some((x) => x.runId === runId)).toBe(false);
+  const newest = (row: number) => row === runs.length;
+  expect(await judged((row) => (newest(row) ? wrong : right), undefined, [runId])).toEqual([expect.stringContaining(`${missing} (${runId})`)]);
+  expect(await judged((row) => (row === 0 ? wrong : right), undefined, [runId])).toEqual([]);
+
+  // What Clay doesn't say, or what nobody can judge, refuses nothing and confirms nothing.
+  for (const unsure of [
+    { ...right, related: (x) => ({ ...x, hasMore: true }) }, { ...right, related: () => undefined }, { ...right, related: () => ({ items: "none", hasMore: false }) },
+    { person: 104, companies: [101, 102], owner: [RILEY, SAM] }, { ...right, owner: null }, { ...right, companies: [101, 104, 102], owner: [RILEY] }, { ...right, person: 999 },
+  ] satisfies Shown[]) {
+    expect([unsure, await judged(() => unsure)]).toEqual([unsure, []]);
+    const { tone, text } = says();
+    expect([unsure, tone, text.includes("can't tell whether the run had the right owner"), text.includes(NOT_PROVEN), text.includes("with the owner Clay has")]).toEqual([unsure, "warn", true, true, false]);
   }
 });
 
