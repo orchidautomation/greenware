@@ -92,7 +92,7 @@ export function endUnapplied(f: Factory, play: PlayState, why: string): PlayStat
 }
 
 /** The person's words with an approval that didn't apply, so they aren't lost with it. */
-const wordsOf = (a: Approval): string => {
+export const wordsOf = (a: Approval): string => {
   const said = [a.comment, a.waiveGold, a.acceptUnverified, a.acceptFailed].flatMap((x) => (x?.trim() ? [`"${shownBack(x, 200)}"`] : []));
   return said.length ? ` · what you said with it: ${said.join(", ")}` : "";
 };

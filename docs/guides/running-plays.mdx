@@ -601,7 +601,7 @@ def handler(context):
     return {"task_release": "live"}
 ```
 
-**The gate has to open at go-live.** Build also fails when a check of the run mode would still shut a step off after `golive.md`'s edits: nobody can mean that, and the step would never run. A run mode of its own, such as `backfill`, is fine as long as other steps in the play send or write. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish). Any other switch may be one you turn on later, such as a kill switch, a pilot that only logs, a true/false `go_live` or an `outreach` that waits for `live`. It is never an error, whatever it's called or asks for: Gate B [shows what it keeps off](#steps-that-stay-off-after-publishing), and you decide.
+**The gate has to open at go-live.** Build also fails when a check of the run mode would still shut a step off after `golive.md`'s edits: nobody can mean that, and the step would never run. A check that reads `$.run_mode` under another name, such as `mode`, counts too. A run mode of its own, such as `backfill`, is fine as long as other steps in the play send or write. Gate B and Publish read the draft for the same thing, and [refuse a step that writes or sends and would stay off](/reference/troubleshooting#would-stay-off-after-go-live-at-gate-b-or-publish). Any other switch may be one you turn on later, such as a kill switch, a pilot that only logs, a true/false `go_live` or an `outreach` that waits for `live`. It is never an error, whatever it's called or asks for: Gate B [shows what it keeps off](#steps-that-stay-off-after-publishing), and you decide.
 
 **A lookup Greenware can't judge needs no gate.** A lookup at a web address, a Use AI step with tools and an action missing from Clay's catalog all pass Build and go live as they are. One that sends or changes something gets the gate, like any other: the plan decides that, because Greenware can't tell. No test runs through such a step, on a real record either, because a test runs a step for real. Never have a gate added just to get a lookup tested. For a table function, a Claygent or a `GET` to a fixed address, you can say that it only looks things up ([`gw client read-only`](/reference/cli#gw-client-read-only)), and then tests run through it. Any other lookup at a web address, and a Use AI step with tools, stays not tested. Gate B lists it [with the other steps no test proves](#steps-no-test-proves), and nothing stops for it.
 
@@ -1239,6 +1239,8 @@ If you want that, approve. If you don't, reject to Plan and say which switch sho
 
 Two kinds of line don't tell you to turn anything on. A step that `golive.md` switches off `runs only in tests`. A step for a run mode of its own `runs only while run_mode is "backfill"`, and the steps that need `live` don't run then.
 
+The line names the setting as it is called in the step it points to, also when the check has its own name for it. When the check takes its value from more than one place, the line says at which step to look instead: `look at where "Pilot check" gets …`.
+
 A workflow function that the play calls can hold one of its own steps off. Gate B names that step too, and turning it on means changing and publishing the function:
 
 ```txt
@@ -1260,6 +1262,8 @@ Not proven by a test: 4 steps that send or write, or that Greenware can't judge.
 ```
 
 An HTTP step shows its method, the host and the first part of the path, so you can tell a webhook from a lookup. Everything after that is `…`, because it may hold a key. When something in the step's settings may change the method, the line says that Greenware can't tell it, and an address written in an unusual way isn't shown at all.
+
+When the body of an HTTP step still says `"mode": "test"` once `golive.md`'s edits are in, its line ends with `Its body says "mode": "test", so after go-live it may send only tests`. That stops nothing. If the step should send for real, reject to Plan and say so.
 
 Tests never take a step off this list, with one exception: a save to Audiences that a test ran as it is now, while nothing live in the workspace starts from Audiences.
 

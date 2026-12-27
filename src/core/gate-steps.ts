@@ -60,6 +60,8 @@ export interface GateStep {
   live?: boolean | null;
   /** It stays off once the play is live: StaysOff says why. */
   off?: true;
+  /** What the body of its call to a web address says of the mode once live, when that is "test". */
+  testBody?: string;
   /** Tests that may have run it for real: nothing was known to hold it off. */
   ran?: Ran;
   /** Tests the guard let run because it stayed inside Clay then. */
@@ -353,7 +355,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
     const [last_, here] = [then ? changedSince(then, x)?.why : undefined, met ? changedSince(met, x)?.why : undefined];
     const moved = since?.why ? undefined : last_ ? sinceWhen(last_, "it was last checked for a test") : here ? sinceWhen(here, "the play reached Gate B") : undefined;
     return [{
-      id: x.id, name: line(x.name), why: oneLineOf(x.audiences && starts ? `${x.why}, and ${starts.why}` : x.why), live: x.live, ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}), ...(x.audiences && starts && !starts.failed ? { starts: true } : {}), ...(x.off ? { off: true } : {}),
+      id: x.id, name: line(x.name), why: oneLineOf(x.audiences && starts ? `${x.why}, and ${starts.why}` : x.why), live: x.live, ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}), ...(x.audiences && starts && !starts.failed ? { starts: true } : {}), ...(x.off ? { off: true } : {}), ...(x.testBody ? { testBody: oneLineOf(x.testBody) } : {}),
       ...history(x.id), ...(since?.why ? { changed: since.why } : {}), ...(moved ? { moved } : {}), ...(since?.unrecorded ? { unrecorded: true } : {}), ...(began ? { began: true } : {}),
     }];
   });
@@ -451,7 +453,7 @@ export function neverTurnsOn(f: Factory, play: PlayState): NeverOn | null {
 function wrongRunMode(f: Factory, play: PlayState): string | null {
   const edits = goLiveEdits(f, play);
   if (typeof edits === "string" || !edits.length) return null;
-  return runModeErrors(edits, planOf(f, play)).filter((e) => e.startsWith("golive.md")).join("; ") || null;
+  return runModeErrors(edits, planOf(f, play), true).filter((e) => e.startsWith("golive.md")).join("; ") || null;
 }
 /** How many reasons are told in full. */
 const REASONS = 3;
@@ -663,6 +665,7 @@ function saidOf(s: GateStep, isFunction = false, published = false): string {
     ...(s.tested && s.why ? [`Tests ran it for ${times(s.tested)}${s.changed ? `, but ${s.changed}` : s.unrecorded ? ", but Greenware kept no record of what it was then" : s.audiences ? "" : ", when the draft or Clay showed that it sent nothing"}`] : []),
     ...(s.moved && s.why ? [s.moved] : []),
     ...(fate ? [fate] : []),
+    ...(s.why && s.testBody && !s.off && s.live !== false ? [`Its body says ${s.testBody}, so ${published || isFunction ? "it may send only tests" : "after go-live it may send only tests"}`] : []),
   ].join(". ");
 }
 
