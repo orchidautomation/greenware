@@ -17,8 +17,8 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 /** A play a test puts at Gate B without running Audit: with a clean audit, and the record of it that Audit's pass leaves. */
 export function auditedPlay(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
-  if (!existsSync(join(dir, "audit.json"))) writeFileSync(join(dir, "audit.json"), JSON.stringify({ verdict: "pass", findings: [] }));
-  if (!existsSync(join(dir, "audit.md"))) writeFileSync(join(dir, "audit.md"), "# Audit\n");
+  const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n", "build.json": "{}" };
+  for (const [name, text] of Object.entries(made)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), text);
   return { ...play, auditedFiles: auditedFiles(f, play) };
 }
 

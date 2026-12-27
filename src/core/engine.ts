@@ -977,8 +977,6 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
  */
 function afterAuditPassed(f: Factory, play: PlayState): PlayState {
-  // One a person rules on after an older gw ran its Audit has no record yet: their ruling is on the files as they are.
-  if (!play.auditedFiles) play = savePlay(f, { ...play, auditedFiles: auditedFiles(f, play) });
   noteDraftSteps(f, play);
   return moveOn(f, play);
 }
@@ -1138,6 +1136,8 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     ...rulings,
     ...(standing.length ? { accepted: [...standing, ...(rulings.accepted ?? [])] } : {}),
     unruled: unruled.length ? unruled : undefined,
+    // Its Audit ran under an older gw, which kept no record: the person's ruling is on the files as they are.
+    ...(play.stage === "audit" && !play.auditedFiles ? { auditedFiles: auditedFiles(f, play) } : {}),
   });
   const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
   const outcome = (next: PlayState): RulingOutcome => ({

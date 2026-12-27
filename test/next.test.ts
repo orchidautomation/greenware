@@ -6,7 +6,7 @@ import { boundTo, nextStep, renderNext, showFirst } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import type { PlayState, StageId } from "../src/core/schemas.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { auditedPlay, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory | null = null;
 afterEach(() => {
@@ -85,7 +85,7 @@ test("gates are the user's decision: review files, approve or reject; rulings go
   const b = play("gate_b", "gate", "Gate B");
   writeFileSync(join(playDir(t!.f, b), "verification.json"), JSON.stringify({ snapshotId: "snap_1", realRecordsTested: 0, runs: [], verdicts: [{ id: "A1", status: "passed", confirmedBy: "records", evidence: "x" }] }));
   writeFileSync(join(playDir(t!.f, b), "snapshot.json"), "{}");
-  const verified = savePlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) });
+  const verified = savePlay(t!.f, auditedPlay(t!.f, { ...b, verifiedReportHash: reportHash(t!.f, b) }));
   const nb = nextStep(t!.f, verified);
   expect(nb).toMatchObject({ action: "approve_gate", command: `gw approve acme/${b.id} --gate B --ack-no-standards`, needsHuman: true });
   expect(nb.reason).toContain("Gate B is the user's decision (approving publishes snapshot ?)");
