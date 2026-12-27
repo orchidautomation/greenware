@@ -21,11 +21,10 @@ verify: .agents/skills/greenware-verify
 risk:
   critical:
     - src/clay/**                 # every Clay call (spend, writes, publish) passes through here
-    - src/core/gates.ts           # human approval gates
-    - src/core/integrity.ts       # signatures on engine-owned play records
-    - src/core/meter.ts           # the credit limit
-    - src/core/credits.ts         # the costs a person is shown before they approve
-    - src/core/golive-publish.ts  # the go-live edits in a client's workspace
+    - src/core/**                 # the engine: approval gates, signed records, credit limits, go-live edits, stage changes
+    - src/cli/claycli.ts          # writes the clay launcher every gw clay call runs
+    - src/cli/gw-clay.ts          # which client and stage a Clay call runs as
+    - src/runtime.bunfig.toml     # empty on purpose: an entry here runs whenever gw starts
     - src/runner/**               # what a stage agent may run, read and write; start-up checks; folder trust
     - claude-plugin/**            # runs on every user's machine: hooks, and skills that pre-approve commands
     - herdr-plugin/**             # runs in every user's Herdr
@@ -54,11 +53,9 @@ risk:
   security:
     - src/clay/**                 # Clay credentials, spend and permissions
     - src/cli/claycli.ts          # writes the clay launcher every gw clay call runs
-    - src/core/gates.ts
-    - src/core/integrity.ts
-    - src/core/meter.ts
-    - src/core/credits.ts
-    - src/core/golive-publish.ts
+    - src/core/**                 # approvals, signed records, credit limits, secrets, go-live
+    - src/cli/gw-clay.ts
+    - src/runtime.bunfig.toml
     - src/runner/**
     - claude-plugin/**
     - herdr-plugin/**
