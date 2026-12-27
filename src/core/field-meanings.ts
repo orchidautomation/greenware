@@ -844,11 +844,33 @@ function fieldsSection(f: Factory, clientId: string): SheetSection | null {
   return facts.length ? madeFrom({ id: "fields", title: "What the client's fields mean", facts, hash: factsHash(facts) }, source) : null;
 }
 
+/** What holds now about one line of the page, with who last changed it and when, where that is recorded. */
+export interface InForce {
+  says: string;
+  by?: string;
+  at?: string;
+}
+
 /** What `fields.yaml` says now about a concept, for the file plays read: the map wins over the page it was approved on. Null when it says nothing. */
-export function conceptSays(f: Factory, clientId: string, key: string): string | null {
+export function conceptInForce(f: Factory, clientId: string, key: string): InForce | null {
   const e = loadFieldMap(f, clientId)[key];
   const { domain } = loadClient(f, clientId);
-  return e ? entrySays(key, e, domain ? [domain] : []) : null;
+  return e ? { says: entrySays(key, e, domain ? [domain] : []), ...(e.by ? { by: clayText(e.by) } : {}), ...(e.at ? { at: clayText(e.at) } : {}) } : null;
+}
+
+/** What each field means for a play that started at `at`, in the values `meaningsSnapshot` gives it, and since which version it says so. */
+export function meaningsInForce(f: Factory, clientId: string, at: string): Map<string, InForce> {
+  const versions = loadFile(f, clientId)?.versions.filter((v) => v.at <= at) ?? [];
+  const meanings = versions.length ? meaningsSnapshot(f, clientId, at)?.meanings ?? {} : {};
+  return new Map(MEANING_KINDS.flatMap(({ key }): Array<[string, InForce]> => {
+    if (!meanings[key]) return [];
+    const said = versions.map((v) => (v.meanings[key] ? meaningSays(key, v.meanings[key]) : null));
+    const says = said.at(-1)!;
+    let first = said.length - 1;
+    while (first > 0 && said[first - 1] === says) first--;
+    const { by, at: since } = versions[first]!;
+    return [[key, { says, by: clayText(by), at: since }]];
+  }));
 }
 
 /** The name is the client's own text, and an older fields.yaml may hold it as it was typed. */

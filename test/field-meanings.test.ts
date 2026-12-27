@@ -496,6 +496,107 @@ for (const [how, typed] of [["closed_won corrected", "closed_won=Closed Won, Pai
   });
 }
 
+/** What a play that starts now is told, by the file its agents read and the one its checks use. */
+function told(id: string) {
+  const { dir } = play(id);
+  const at = (name: string) => join(dir, ".greenware", "context", "client", name);
+  const facts = existsSync(at("client-facts.md")) ? readFileSync(at("client-facts.md"), "utf8") : null;
+  return { dir, facts, line: (key: string) => facts?.split("\n").find((l) => l.startsWith(`- \`fields.${key}\``)), meanings: meaningsIn(dir)! };
+}
+const TODAY = new Date().toISOString().slice(0, 10);
+const NOT_AGAIN = `**(corrected on ${TODAY} by dana; the page had not been approved again when this play started)**`;
+const correct = async (...corrections: string[]) => {
+  await Bun.sleep(5);
+  const o = approveSheet(t.f, "acme", { expect: buildSheet(t.f, "acme").hash, corrections, by: "dana" });
+  await Bun.sleep(5);
+  return o;
+};
+
+for (const [how, first, then, values, says] of [
+  ["widened", "Closed Won", "Closed Won, Paid", ["Closed Won", "Paid"], '"Closed Won" or "Paid"'],
+  ["narrowed", "Closed Won, Paid", "Closed Won", ["Closed Won"], '"Closed Won"'],
+] as const) {
+  test(`closed-won ${how} and not approved again: a play that starts then reads the same values in both files`, async () => {
+    twoWonStages();
+    await collectSheet(t.f, "acme");
+    await correct(`closed_won=${first}`, "customer_value=yes");
+    await collectSheet(t.f, "acme");
+    expect((await correct("customer_value=yes")).kind).toBe("approved");
+    const before = told("before");
+    expect(before.facts).not.toContain("corrected");
+    expect(await correct(`closed_won=${then}`)).toMatchObject({ kind: "reread", saved: [`closed_won=${then}`] });
+    const now = told("between");
+    expect(now.meanings.closed_won!.values).toEqual([...values]);
+    expect(now.line("closed_won")).toBe(`- \`fields.closed_won\`: Closed-won means the deal field "Deal Stage" is ${says}. ${NOT_AGAIN}`);
+    expect(now.facts).toContain("A line marked **(corrected …)** was changed after that");
+    // A line nobody touched is still an approved one.
+    expect(now.line("customer_value")).toBe('- `fields.customer_value`: In the company field "Active Customer", yes means a current customer.');
+    // The play that was running keeps what it started with, in both files.
+    prepareStageContext(t.f, loadPlay(t.f, { client: "acme", id: "before" }));
+    const context = join(before.dir, ".greenware", "context", "client");
+    expect(readFileSync(join(context, "client-facts.md"), "utf8")).toBe(before.facts!);
+    expect(meaningsIn(before.dir)!.closed_won!.values).toEqual(before.meanings.closed_won!.values);
+    // Once the page is approved again, nothing is marked.
+    await collectSheet(t.f, "acme");
+    expect((await correct()).kind).toBe("approved");
+    expect(told("after").facts).not.toContain("corrected");
+  });
+}
+
+test("a meaning approved as not known and named since is in both files, marked", async () => {
+  twoWonStages();
+  const names = (won: string) => { const bin = process.env.GW_CLAY_BIN!; writeFileSync(bin, readFileSync(bin, "utf8").replaceAll("Closed Won", won)); };
+  names("Stage A");
+  await collectSheet(t.f, "acme");
+  expect(fact("closed_won")!.state).toBe("gap");
+  approve();
+  await Bun.sleep(5);
+  expect(told("before").line("closed_won")).toContain("not known");
+  expect((await correct("closed_won=Stage A")).kind).toBe("reread");
+  const now = told("between");
+  expect(now.meanings.closed_won!.values).toEqual(["Stage A"]);
+  expect(now.line("closed_won")).toBe(`- \`fields.closed_won\`: Closed-won means the deal field "Deal Stage" is "Stage A". ${NOT_AGAIN}`);
+});
+
+test("another customer field saved and not approved again is marked too, and the old field's meaning is gone", async () => {
+  wonCompanies();
+  mapped("audf_customer", "Active Customer");
+  writeFileSync(join(clientDir(t.f, "acme"), "workspace.json"), JSON.stringify({ collectedAt: "2026-01-01T00:00:00.000Z", workspaceId: "ws_demo", recordCounts: {}, audiences: {}, fields: { companies: [{ id: "audf_prospect", name: "Active Prospect", dataType: "boolean" }] }, audiencesAvailable: true, findLeadsEnabled: null, workflowsCanWriteTableRows: false, planTier: null }));
+  await collectSheet(t.f, "acme");
+  approve();
+  expect((await correct("customer=Active Prospect")).kind).toBe("reread");
+  const now = told("between");
+  expect(now.line("customer")).toBe(`- \`fields.customer\`: The customer field is the company field "Active Prospect". ${NOT_AGAIN}`);
+  expect([now.line("customer_value"), now.meanings.customer_value]).toEqual([undefined, undefined]);
+});
+
+test("corrected before any approval: a refusal names the file that holds the value", async () => {
+  twoWonStages();
+  await collectSheet(t.f, "acme");
+  expect((await correct("closed_won=Closed Won, Paid")).kind).toBe("reread");
+  const { dir, facts, meanings } = told("early");
+  expect([facts, meanings.closed_won!.values]).toEqual([null, ["Closed Won", "Paid"]]);
+  expect(existsSync(join(dir, ".greenware", "context", "client", "fields.yaml"))).toBe(true);
+  expect(plan(dir, 'opportunities.exists(deal_stage = "Closed Won")')[0]).toContain("(`fields.closed_won` in field-meanings.json)");
+});
+
+test("counting an unclear stage as won shows what closed-won becomes, before and after it is saved", async () => {
+  twoWonStages();
+  const becomes = 'fields.closed_won was: Closed-won means the deal field "Deal Stage" is "Closed Won". now: Closed-won means the deal field "Deal Stage" is "Closed Won" or "Paid".';
+  const said: string[] = [];
+  const text = () => said.join(" ").replace(/\s+/g, " ");
+  const typed = ["closed_unclear=2", "", null];
+  await reviewSheet(t.f, "acme", async () => {
+    if (typed.length === 2) {
+      expect(text()).toContain(`On Enter closed_unclear=2 will be saved and acme read again with it, before anything else is approved. It then says: ${becomes}`);
+      expect(loadMeanings(t.f, "acme")).toBeNull();
+    }
+    return typed.shift() ?? null;
+  }, (l) => said.push(l));
+  expect(text()).toContain(`so nothing is approved yet. New plays already use this correction. ${becomes}`);
+  expect(loadMeanings(t.f, "acme")!.closed_won!.values).toEqual(["Closed Won", "Paid"]);
+});
+
 test("a stage correction that leaves closed-won as it is reads nothing again", async () => {
   twoWonStages();
   await collectSheet(t.f, "acme");

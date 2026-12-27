@@ -214,7 +214,7 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
 
 export interface Approval {
   /** `dropped`: answers to a question that reads differently now, or isn't asked any more. */
-  outcome: Exclude<SheetOutcome, { kind: "reread" }> | { kind: "reread"; sheet: ClientSheet; saved: string[]; kept: string[]; dropped: string[]; asksAgain: string[] };
+  outcome: Exclude<SheetOutcome, { kind: "reread" }> | { kind: "reread"; sheet: ClientSheet; saved: string[]; changed: SheetChange[]; kept: string[]; dropped: string[]; asksAgain: string[] };
   lines: string[];
   next: string;
 }
@@ -242,9 +242,10 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
     recordShown(f, sheet);
     const { kept, dropped } = stillAnswers(before, sheet, outcome.kept);
     return {
-      outcome: { kind: "reread", sheet, saved: outcome.saved, kept, dropped, asksAgain: outcome.asksAgain },
+      outcome: { kind: "reread", sheet, saved: outcome.saved, changed: outcome.changed, kept, dropped, asksAgain: outcome.asksAgain },
       lines: [
-        ...wrap(`Saved ${outcome.saved.join(", ")}, and read ${client} again with it. The counts below are new, so nothing is approved yet.`, width).map((l) => yellow(l)),
+        ...wrap(`Saved ${outcome.saved.join(", ")}, and read ${client} again with it. The counts below are new, so nothing is approved yet. New plays already use ${outcome.saved.length === 1 ? "this correction" : "these corrections"}.`, width).map((l) => yellow(l)),
+        ...changeLines(outcome.changed, width),
         ...(dropped.length ? wrap(`Not kept: ${dropped.map((x) => oneLine(x)).join(", ")}. It answered a question about the old counts.`, width).map((l) => yellow(l)) : []),
         ...asksAgainLines(f, outcome.asksAgain, width),
         "",
@@ -320,7 +321,7 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     if (!corrections.length) return;
     const o = previewSheet(f, client, { expect: sheet.hash, corrections, parts });
     if (o.kind === "approved") say([`On Enter this will be saved${o.same.length ? ` (no change to ${o.same.join(", ")})` : ""}:`, ...changeLines([...o.corrected, ...o.moved], width), ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))]);
-    if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.`, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
+    if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.${o.changed.length ? " It then says:" : ""}`, width), ...changeLines(o.changed, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
   };
   // Ctrl-C ends gw (tty.ts) without coming back here. Where nobody else listens for it, it wouldn't get as far as `exit`.
   const again = () => { if (corrections.length + waiting.length) log(nextCommand(yesCommand(sheet, [...corrections, ...waiting]))); };

@@ -739,7 +739,7 @@ describe("a customer or do-not-contact field, by what it holds", () => {
     const line = () => say(kinds.text!, "count from people where lower(opt) = 1");
     expect(line()).toContain("in field-meanings.json");
     writeFileSync(at("fields.yaml"), "fields: {}\n");
-    expect(line()).toContain('see "Opt" in fields.yaml');
+    expect(line()).toContain('see "Opt" in field-meanings.json'); // the map says which field, not which values
     writeFileSync(at("client-facts.md"), "# facts\n");
     expect(line()).toContain('see "Opt" in client-facts.md');
   });

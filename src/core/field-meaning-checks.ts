@@ -23,8 +23,10 @@ import { readWorkspaceFacts, summarizeAudienceFilter } from "./workspace.ts";
 export const meaningsIn = (dir: string): Meanings | null => snapshotIn(dir)?.meanings ?? null;
 
 const inContext = (dir: string, file: string) => join(dir, ".greenware", "context", "client", file);
-/** The file this play has that says what the client's fields mean. Without an approved sheet there is no client-facts.md. */
-const factsFile = (dir: string): string => ["client-facts.md", "fields.yaml"].find((x) => existsSync(inContext(dir, x))) ?? MEANINGS_FILE;
+/** The file this play has that says what the client's fields mean. Without an approved sheet there is no client-facts.md, and a value corrected by then is only in field-meanings.json. */
+const factsFile = (dir: string): string => (existsSync(inContext(dir, "client-facts.md")) ? "client-facts.md" : MEANINGS_FILE);
+/** The same where nobody has said what any value means: then the field map is all there is. */
+const mapFile = (dir: string, meanings: Meanings): string => (factsFile(dir) === MEANINGS_FILE && !Object.keys(meanings).length && existsSync(inContext(dir, "fields.yaml")) ? "fields.yaml" : factsFile(dir));
 
 function snapshotIn(dir: string) {
   const p = inContext(dir, MEANINGS_FILE);
@@ -977,20 +979,21 @@ function reusedLines(dir: string): string[] {
   const client = snapshotIn(dir);
   if (!existsSync(plan) || !client) return [];
   const { meanings, mapped = {}, dealFields = [] } = client;
+  const file = mapFile(dir, meanings);
   const facts = readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"));
   const held = MEANING_KINDS.flatMap(({ key, held: whole }): Array<Pick<Meaning, "entityType" | "field" | "flag" | "marks">> => (whole && meanings[key]?.values.length ? [meanings[key]!] : mapped[key] ? [mapped[key]!] : []));
   if (!held.length) return [];
   return planExistingAudienceIds(readFileSync(plan, "utf8")).flatMap((id) => {
     const audience = Object.values(facts?.audiences ?? {}).flat().find((a) => a.id === id);
     const what = `plan.md reuses ${audience ? `"${clayText(audience.name)}" (${id})` : id}`;
-    if (audience?.filter === undefined || audience.filter === null) return [`${what}, and gw hasn't read its filter, so gw can't tell whether it uses the approved values: see ${factsFile(dir)}.`];
+    if (audience?.filter === undefined || audience.filter === null) return [`${what}, and gw hasn't read its filter, so gw can't tell whether it uses the approved values: see ${file}.`];
     const known = [...held.flatMap((m) => [m.field, ...(m.flag ? [m.flag] : []), ...Object.values(m.marks ?? {})]), ...dealFields];
     const onDeals = held.some((m) => m.entityType === "deals") ? dealKeys(audience.filter).filter((id) => !isPlainDeal(id, dealFields)) : [];
     const names = new Set(strings(audience.filter).flatMap((x) => [x, x.split(".").at(-1)!]));
     const fields = [...new Map([...held.flatMap((m) => [m.field, ...(m.flag ? [m.flag] : []), ...Object.values(m.marks ?? {})]).filter((x) => names.has(x.id)), ...onDeals.map((id) => known.find((x) => x.id === id) ?? { id, name: id })].map((x) => [x.id, x.name])).values()];
     if (!fields.length) return [];
     const filter = clipped(ruleShown(summarizeAudienceFilter(audience.filter)).replaceAll("`", ""));
-    return [`${what}, whose filter compares ${fields.map((x) => `"${x}"`).join(" and ")} in a way gw doesn't read (${filter}), so gw can't tell whether it uses the approved values: see ${factsFile(dir)}.`];
+    return [`${what}, whose filter compares ${fields.map((x) => `"${x}"`).join(" and ")} in a way gw doesn't read (${filter}), so gw can't tell whether it uses the approved values: see ${file}.`];
   });
 }
 

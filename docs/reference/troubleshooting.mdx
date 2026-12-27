@@ -1675,7 +1675,7 @@ If you stop on the page itself, with `n` or Ctrl-C, the last line is the `gw cli
 
 ### Gate A says "… so gw can't tell whether it uses the approved values"
 
-Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a function, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the file the message names: the play's `client-facts.md`, or `fields.yaml` when nobody has approved a sheet. `"Won" is not a value "Stage" held when it was read` is a line of the same kind: a typo, or a stage added since (`gw client refresh <client>`).
+Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a function, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the file the message names: the play's `client-facts.md`, or, when nobody has approved a sheet, `field-meanings.json` (the values saved so far) or `fields.yaml` (a field map alone). `"Won" is not a value "Stage" held when it was read` is a line of the same kind: a typo, or a stage added since (`gw client refresh <client>`).
 
 Only a [few exact shapes](/guides/onboarding#what-a-play-does-with-a-field-meaning) pass without a line, so a line doesn't mean the cut is wrong:
 
