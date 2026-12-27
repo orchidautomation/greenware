@@ -5,7 +5,7 @@ import { writeAtomic } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { eachString, hideClay, hidePrivate, marker } from "./private-data.ts";
-import { withoutRepCode } from "./rep-code.ts";
+import { repsOf, withoutRepCode } from "./rep-code.ts";
 
 /** The committed record of what Build made. The engine writes it; the payloads beside it in build/ stay out of git. */
 export const BUILT_GRAPH = "build/graph.json";
@@ -27,7 +27,7 @@ function suppressed(f: Factory, clientId: string): Set<string> {
  * from the client's rep list.
  */
 export function writeBuiltGraph(f: Factory, ref: PlayRef, at: { workflowId: string; snapshotId: string }, graph: Record<string, unknown>): void {
-  const lists = suppressed(f, ref.client);
+  const [lists, reps] = [suppressed(f, ref.client), repsOf(f, ref.client)];
   const clean = (text: string) =>
     hidePrivate(
       text
@@ -35,6 +35,6 @@ export function writeBuiltGraph(f: Factory, ref: PlayRef, at: { workflowId: stri
         .replace(ENTRY, (e) => (lists.has(e.toLowerCase().replace(/^www\./, "")) ? marker("suppression entry") : e)),
     );
   const { summary, nodes } = graph as { summary?: { triggers?: unknown; edges?: unknown }; nodes?: Record<string, unknown>[] };
-  const built = { ...at, triggers: summary?.triggers ?? [], nodes: (nodes ?? []).map((n) => nodeContent(withoutRepCode(n))), edges: edgesContent(summary?.edges ?? []) };
+  const built = { ...at, triggers: summary?.triggers ?? [], nodes: (nodes ?? []).map((n) => nodeContent(withoutRepCode([n], reps)[0]!)), edges: edgesContent(summary?.edges ?? []) };
   writeAtomic(join(playDir(f, ref), BUILT_GRAPH), `${JSON.stringify(eachString(hideClay(built), clean), null, 2)}\n`);
 }

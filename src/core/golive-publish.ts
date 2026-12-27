@@ -6,6 +6,7 @@ import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { readJson, writeJson } from "./fsutil.ts";
 import { contentChanges, edgeChanges, matchesFingerprint, nodeContent } from "./graph-diff.ts";
+import { type NamesRep, repsOf } from "./rep-code.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { type DraftView, editLabel, editLine, type GoLiveEdit, holds, MISSING, type Read, readDraft, resolve, type Resolved, show, shown, signedTriggerNames, stable, valueAt, withValueAt } from "./golive.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -144,7 +145,7 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
   if (back.errors.length) return `go-live read-back failed: ${back.errors.join("; ")}. Nothing was published; inspect the draft in Clay, then ${reopen}`;
   const after = readDraft(read, wf);
   if (typeof after === "string") return after;
-  const extra = extraChanges(f.root, snap, journal, after, edits, triggerNames);
+  const extra = extraChanges(f.root, repsOf(f, play.client), snap, journal, after, edits, triggerNames);
   if (extra.length) return `go-live changed more than golive.md names: ${extra.join("; ")}. Nothing was published: ${reopen}, then re-verify and re-approve`;
   const workflow = read(["workflows", "get", wf]);
   const settings = workflow.json as Record<string, unknown> | undefined;
@@ -164,7 +165,7 @@ export function applyGoLive(f: Factory, play: PlayState, snap: SnapshotRecord, r
  * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with
  * a new id, or a node's recent output paths, is not a change.
  */
-function extraChanges(root: string, snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): string[] {
+function extraChanges(root: string, reps: NamesRep, snap: SnapshotRecord, journal: Journal, now: DraftView, edits: GoLiveEdit[], triggerNames: ReadonlyMap<string, string>): string[] {
   const errors: string[] = [];
   const byNode = new Map<string, GoLiveEdit[]>();
   const byTrigger = new Map<string, GoLiveEdit[]>();
@@ -200,7 +201,7 @@ function extraChanges(root: string, snap: SnapshotRecord, journal: Journal, now:
       else {
         // Wiring is listed once for the whole graph when the tested draft was kept.
         const rewired = edgeChanges([{ ...n, body: original }], [n]);
-        const changed = [...contentChanges(stable(original) as Record<string, unknown>, stable(n.body) as Record<string, unknown>), ...(kept ? [] : rewired)];
+        const changed = [...contentChanges(stable(original) as Record<string, unknown>, stable(n.body) as Record<string, unknown>, reps), ...(kept ? [] : rewired)];
         if (changed.length) errors.push(`node ${n.id} (${n.name}) changed outside ${list.map((e) => e.path.join(".")).join(", ")}: ${changed.join(", ")}`);
         else if (rewired.length && !wiring.length) errors.push(unexplained(n, `was rewired after Gate B`));
       }
@@ -208,7 +209,7 @@ function extraChanges(root: string, snap: SnapshotRecord, journal: Journal, now:
     }
     if (matchesFingerprint(root, print.hash, n.body)) continue;
     const before = kept?.[n.id];
-    const changed = before ? contentChanges(before.body, n.body) : [];
+    const changed = before ? contentChanges(before.body, n.body, reps) : [];
     if (changed.length) errors.push(`node ${n.id} (${n.name}) changed after Gate B, and golive.md doesn't name it: ${changed.join(", ")}`);
     else if (!before || !edgeChanges([{ ...n, body: before.body }], [n]).length || !wiring.length) errors.push(unexplained(n, "changed after Gate B, and golive.md doesn't name it"));
   }

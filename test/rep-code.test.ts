@@ -1,17 +1,20 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { hiddenInWrite } from "../src/core/private-data.ts";
 import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
 import { contentChanges } from "../src/core/graph-diff.ts";
+import { clientDir } from "../src/core/factory.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
-import { REP_CODE_LEFT_OUT, REP_STEPS } from "../src/core/rep-code.ts";
+import { REP_CODE_LEFT_OUT, REP_STEPS, repsOf, withoutRepCode } from "../src/core/rep-code.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // A made-up rep list, as the code step core/reps.ts makes of one.
 const REPS = ["Riley Novak", "riley@acme.example", "Sam Idris", "sam.idris@acme.example", "0055g00000AbCdE"];
 const CODE = `# [GREENWARE] who gets this\nCRM = True\nREPS = {\n    # owner ID: who gets it\n    "0055g00000AbCdE": ("0055g00000AbCdE", "riley@acme.example", "Riley Novak", "Sam Idris", ""),\n    "71": ("71", "sam.idris@acme.example", "Sam Idris", "", ""),\n}\n\ndef handler(context):\n    return {}\n`;
 const none = (text: string) => expect(REPS.filter((x) => text.includes(x))).toEqual([]);
+
+const nobody = () => false;
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -45,8 +48,40 @@ test("the record of what was built has the rep steps and their wiring, and says 
 test("a change to a rep step is told without its code", () => {
   const node = (code: string) => ({ id: "wfn_2", name: REP_STEPS[1], code });
   // The list first, so that a cut after 80 characters would still show it.
-  expect(contentChanges(node(`REPS = ["Riley Novak", "riley@acme.example"]`), node(`REPS = ["Sam Idris", "sam.idris@acme.example"]`))).toEqual(["a hidden value in `code` changed"]);
-  none(contentChanges({ ...node(CODE), name: "Who?" }, { ...node("x"), name: "Who?" }).join());
+  const changes = (a: object, b: object, reps = nobody) => contentChanges(a as never, b as never, reps);
+  expect(changes(node(`REPS = ["Riley Novak", "riley@acme.example"]`), node(`REPS = ["Sam Idris", "sam.idris@acme.example"]`))).toEqual(["a hidden value in `code` changed"]);
+  none(changes({ ...node(CODE), name: "Who?" }, { ...node("x"), name: "Who?" }).join());
+  // One side is enough: renamed since, its first line taken out, or its code changed to something gw doesn't know.
+  const bare = CODE.split("\n").slice(1).join("\n").replace("REPS = {", "PEOPLE = {").replaceAll("005", "X05").replaceAll("@acme.example", " at acme");
+  for (const [a, b] of [[node(CODE), { ...node(bare), name: "Who?" }], [{ ...node(bare), name: "Who?" }, node(CODE)], [{ ...node(CODE), name: "Who?" }, { ...node(bare), name: "Who?" }]] as const) {
+    expect(changes(a, b).filter((x) => x.includes("code"))).toEqual(["a hidden value in `code` changed"]);
+    none(changes(a, b).join());
+  }
+});
+
+test("a rep step is known by its name, its first line, its REPS, or anyone on the client's list", () => {
+  t = tempFactory();
+  const dir = join(clientDir(t.f, "acme"), "reps");
+  mkdirSync(dir, { recursive: true });
+  const list = (text: string) => writeFileSync(join(dir, "reps.json"), text);
+  const reps = [{ ownerId: "0055g00000AbCdEAAX", name: "Riley Novak", email: "riley@acme.example", status: "active" }, { ownerId: "71", name: "Sam Idris", email: null, status: "left" }];
+  const kept = (node: object) => withoutRepCode([node as Record<string, unknown>], repsOf(t.f, "acme"))[0]!.code !== REP_CODE_LEFT_OUT;
+  const plain = "def handler(context):\n    return {'score': 71000, 'by': 'Grace Sample'}";
+
+  // With no list on this computer.
+  for (const name of [`${REP_STEPS[0]} (copy)`, `Copy of ${REP_STEPS[1]}`, `${REP_STEPS[0].toUpperCase()}: renewals`]) expect(kept({ name, code: plain })).toBe(false);
+  for (const code of [`# ${REP_STEPS[0]}\npass`, 'REPS = {\n "a": 1}', 'REPS: dict = {"a": 1}', "REPS = dict(a=1)", "who = '0055g00000ZyXwV'", "send_to = 'pat@acme.example'"]) expect(kept({ name: "Who?", code })).toBe(false);
+  expect(kept({ name: "Score", code: plain })).toBe(true);
+
+  list(JSON.stringify({ reps }));
+  for (const code of ["x = 'Riley Novak'", "x = 'NOVAK, RILEY'", "first, last = 'Riley', 'Novak'", "x = 'Riley\\u0020Novak'", "x = 'riley at acme'; y = '0055g00000AbCdE'", 'owners = {"71": 1}', "# Sam  Idris left"]) expect([code, kept({ name: "Who?", code })]).toEqual([code, false]);
+  expect(kept({ name: "Score", code: plain })).toBe(true);
+  // What a person wrote about a step stays, in a rep step too.
+  expect(withoutRepCode([{ name: REP_STEPS[0], description: "asks Riley Novak", code: CODE }], repsOf(t.f, "acme"))[0]).toEqual({ name: REP_STEPS[0], description: "asks Riley Novak", code: REP_CODE_LEFT_OUT });
+
+  // A list nobody can read could name anyone.
+  list("{ cut short");
+  expect(kept({ name: "Score", code: plain })).toBe(false);
 });
 
 // core/reps.ts comes with ORCHID-772 (#369). Once both are in one branch this runs, on the names and the code it really has.
