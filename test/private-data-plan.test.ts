@@ -104,6 +104,8 @@ describe("gw show says what each audience's filter says, and what follows only w
     expect(said).toContain('[GREENWARE] fit (source): country is "United States"');
     expect(said).toContain("Said no, recipe audience.suppression.no (suppression), left out: initech.example");
     expect(said).toContain("Fit, recipe audience.source.fit (source), left out: Globex");
+    // What names nobody takes no line: Greenware's own status field, and every record.
+    expect(said.filter((l) => /every record|Status is/.test(l))).toEqual([]);
     expect(said).toContain("saved audience audseg_gone999 (source): gw can't read whom it names here; run gw client refresh acme, or look in Clay");
   });
 });
