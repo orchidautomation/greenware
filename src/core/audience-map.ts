@@ -1795,11 +1795,11 @@ function broken(e: AudienceMapEntry): string | null {
   return null;
 }
 
-/** Of a map whose values aren't here. Nobody opted out is one thing, and nobody can say who did is another. */
 /** Whether a person has yet to say here who must never be contacted. A reading of Clay never answers it. */
 export const unanswered = (map: AudienceMap): boolean => map.away !== undefined || (map.optOuts ? !map.optOuts.settled : !map.entries.some((e) => e.key === "never_contact" && (e.state === "confirmed" || e.by || e.lost)));
 /** That nobody has, as Gate B says it. */
 export const unansweredSays = (map: AudienceMap): string => (map.optOuts ? optOutWarnings(map.optOuts, map.entries)[0]! : "Opt-outs aren't settled: nobody has confirmed yet who must never be contacted");
+/** Of a map whose values aren't here. Nobody opted out is one thing, and nobody can say who did is another. */
 export const awaySays = (map: AudienceMap): string => `Who opted out, and who else no play may contact, can't be told here: ${map.away}`;
 const REQUIRED_SAYS: Record<string, string> = { customers: "Who is already a customer", never_contact: "Which people must never be contacted", never_contact_companies: "Which companies must never be contacted" };
 
