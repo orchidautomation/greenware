@@ -18,7 +18,7 @@ import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { answered } from "./read-only-functions.ts";
 import type { PlayState } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot, snapshotOf } from "./snapshot.ts";
 import { passingOf } from "./wait-out.ts";
 
 /**
@@ -394,7 +394,8 @@ export const GateReview = z.object({ play: z.string(), mode: z.string(), draft: 
 interface Kept { list: DraftSteps; runs: Record<string, SeenRun>; arrival?: Review; reviews: Review[] }
 
 const listsSteps = (play: PlayState): boolean => play.deliverable === "workflow" || buildsFunction(play.deliverable);
-const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? snapshotOf(f, play) : null);
+/** Null too for a snapshot.json that isn't the play's own: every view names that itself, and no approval gets past it (gates.ts). */
+const draftOf = (f: Factory, play: PlayState) => (listsSteps(play) ? shownSnapshot(f, play) : null);
 
 /** What was kept for the draft Build left. Anything unreadable, unsigned or of another draft is nothing. */
 function kept(f: Factory, play: PlayState): Kept | null {
@@ -552,9 +553,9 @@ export const neverOnCommand = (play: PlayState): string | null => (play.statusMe
  * What a published play says of the steps that don't run, for gw show and ops.md. A draft the run mode keeps from
  * sending isn't published, so `shut` means that it already was: by an older gw, or by a publish that was only recorded now.
  */
-export function liveNotes(play: PlayState, found: AtPublish): PlayState["liveNotes"] {
+export function liveNotes(f: Factory, play: PlayState, found: AtPublish): PlayState["liveNotes"] {
   if ("shut" in found) {
-    const anew = changeCommand({ ...play, status: "done" }, found.shut.replan).replace(/^.*?: /, "");
+    const anew = changeCommand(f, { ...play, status: "done" }, found.shut.replan).replace(/^.*?: /, "");
     return { wrong: true, lines: [`This workflow is live, but not all of it runs. ${found.shut.why}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: ${anew}`] };
   }
   if ("unread" in found) return { lines: [], unsure: [`This workflow is live, and gw couldn't check that every step that writes or sends runs. ${found.unread}. Look in Clay at what holds each one off`] };

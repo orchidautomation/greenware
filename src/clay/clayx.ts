@@ -2002,7 +2002,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       if (protectedOutput(args, callDir(o)) === bad) {
         return deny(EXIT_DENIED, "output_protected", `--output ${JSON.stringify(bad.slice(0, 80))} would write outside the play folder or over a file the engine or the stage's tools own`, {
           retryable: true,
-          hint: "write to a new file inside the play folder, e.g. --output build/runs.csv",
+          hint: "write to a new file inside the play folder, e.g. --output build/runs.csv. A file that names a sales rep can go there too: gw keeps it out of git by itself",
         });
       }
       return deny(EXIT_DENIED, "path_outside_play", `argument ${JSON.stringify(bad.slice(0, 80))} points outside the play folder; use a relative path inside it`, {

@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { answerOf, clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
+import { writeSignedRecord } from "./artifacts.ts";
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { type LedgerCall, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
@@ -14,9 +15,10 @@ import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, row
 import { SETTINGS_NODE } from "./open-settings.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
+import { ListTests } from "./list-tests.ts";
 import { noteHandoffs } from "./play-reps.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { snapshotOf, snapshotRecord } from "./snapshot.ts";
 import { oneLine } from "./reasons.ts";
 import { errorShown } from "./secrets.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
@@ -493,7 +495,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     else errors.push(`No matching test run for ${runId} on ${rowId} since the latest gate feedback or snapshot`);
   }
   const pairs = [...cited];
-  const readRuns = (ids: readonly string[]) => clayxReads(ids.map((id) => ["workflows", "runs", "get", id, "--nodes"]), {
+  const tests = new ListTests(snap);
+  const readRuns = (ids: readonly string[]) => clayxReads(ids.map((id) => ["workflows", "runs", "get", id, tests.detail]), {
     factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify",
   });
   const results = await readRuns(pairs.map(([id]) => id));
@@ -524,6 +527,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     covered.add(rowId);
+    tests.add(rowId, provenNodes(result.nodes ?? []).proven);
     const supply = supplyOf(rowId);
     const end = endOf(result, setupSteps);
     const { stop } = end;
@@ -630,8 +634,12 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   }
   if (!errors.length && snap.repsHash) {
     const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"], "the draft's handoff steps");
-    await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode, (args) => answerOf(clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" })));
+    await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode);
   }
+  if (errors.length) return errors;
+  // Signed beside the draft it is about: Gate B shows how many test rows each opt-out list stopped, and why.
+  const { listTests } = tests.record();
+  if (listTests) writeSignedRecord(f, join(playDir(f, play), "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, listTests }));
   return errors;
 }
 

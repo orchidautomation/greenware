@@ -25,6 +25,8 @@ import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import { foldName, saysNothing } from "./lenient.ts";
+import { optOutLineErrors } from "./opt-out-lines.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -891,6 +893,9 @@ function checkAcceptanceCriteria(dir: string, assertionIds: string[], errors: st
 
 const NAMED_TRIGGER_EDIT = 'trigger <type> "<name>" <path>: <JSON from> → <JSON to>';
 
+/** A step named for an opt-out list, as Build names it. */
+const LIST_STEP = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:/i;
+
 /**
  * golive.md, when Plan writes one, is the edits Publish applies after Gate B: every line with an arrow must be one it
  * can apply, and a trigger edit must name one of the triggers the plan declares (ORCHID-431). An unnamed edit is
@@ -902,6 +907,9 @@ function checkGoLive(dir: string, errors: string[], triggers: readonly PlanTrigg
   errors.push(...(plan?.errors ?? []), ...runModeErrors(plan?.edits ?? [], existsSync(text) ? readFileSync(text, "utf8") : ""));
   if (!plan) return;
   for (const e of plan.edits) {
+    if (e.target.kind === "node" && LIST_STEP.test(e.target.name)) {
+      errors.push(`golive.md line ${e.line} changes "${e.target.name}", the step that holds an opt-out list, so what goes live could leave out other people than what was tested. Take that edit out: nothing about whom a workflow leaves out changes at go-live`);
+    }
     if (e.target.kind !== "trigger") continue;
     const target = e.target;
     const ofType = triggers.filter((t) => t.type === target.triggerType);
@@ -967,7 +975,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
   if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
   const plan = planGraph(dir);
   if (!plan) {
-    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
+    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to | Who gets it |, then |---|---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | nobody | (— for a node that ends the run)');
     return;
   }
   const scope = { nodes: plan.graph.nodes, ...pathTriggers(dir, triggers) };
@@ -1067,6 +1075,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
+      if (buildsFunction(kind) && existsSync(join(dir, "spec.md"))) errors.push(...optOutLineErrors(readFileSync(join(dir, "spec.md"), "utf8")));
       if (kind === "segment") {
         errors.push(...validateSegmentContract(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);

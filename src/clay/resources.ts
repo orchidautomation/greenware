@@ -5,6 +5,7 @@ import { FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
 import { verifyRecord } from "../core/integrity.ts";
 import { acquireLease, clearingHint, holderName, newRunId } from "../core/lease.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
+import { readSnapshot } from "../core/snapshot.ts";
 import type { ClientConfig } from "../core/schemas.ts";
 
 /**
@@ -147,7 +148,9 @@ export function workflowScope(f: Factory, client: ClientConfig, play?: PlayRef) 
     if (typeof id !== "string" || !verifyRecord(f.root, body)) return undefined;
     return body.play === ref || (body.play === undefined && registered.has(id)) ? id : undefined;
   };
-  const snapshot = verified("snapshot.json");
+  // The play's own, of the version its Build recorded (snapshot.ts); one that names no play counts only for a workflow it made.
+  const own = readSnapshot(f, play).snap;
+  const snapshot = own && (own.play === ref || registered.has(own.workflowId)) ? own.workflowId : undefined;
   const build = verified("build.json");
   if (snapshot) ids.add(snapshot);
   if (build) ids.add(build);

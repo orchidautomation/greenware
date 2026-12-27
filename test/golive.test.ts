@@ -23,7 +23,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { systemClock } from "../src/core/wait-out.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, approveShown, callRecord, decideShown, type TempFactory, tempFactory, planRow } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -60,16 +60,21 @@ function runner(over: Partial<Record<string, (ctx: StageContext) => Promise<void
   };
 }
 
-async function toGateA(golive: string | null = GOLIVE) {
+/** `gets`: the steps Build will add that the plan says who gets what of. */
+async function toGateA(golive: string | null = GOLIVE, gets: Record<string, string> = {}) {
   const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
-  const play = await advance(t.f, ref, { runner: runner({ plan: async (ctx) => (golive === null ? undefined : writeFileSync(join(ctx.dir, "golive.md"), golive)) }) });
+  const play = await advance(t.f, ref, { runner: runner({ plan: async (ctx) => {
+    if (golive !== null) writeFileSync(join(ctx.dir, "golive.md"), golive);
+    for (const [name, who] of Object.entries(gets)) planRow(ctx.dir, name, who);
+  } }) });
   return { ref, play };
 }
 
-async function toGateB(golive = GOLIVE, build?: (ctx: StageContext) => Promise<void>) {
-  const { ref } = await toGateA(golive.includes(LIVE_EDIT) ? golive : golive + LIVE_EDIT);
+type Builds = ((ctx: StageContext) => Promise<void>) & { gets?: Record<string, string> };
+async function toGateB(golive = GOLIVE, build?: Builds) {
+  const { ref } = await toGateA(golive.includes(LIVE_EDIT) ? golive : golive + LIVE_EDIT, build?.gets);
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
   const play = await advance(t.f, ref, { runner: build ? runner({ build }) : scripted, maxSteps: 20 });
   expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
@@ -81,7 +86,7 @@ const shownBy = (ref: PlayRef): string => {
   const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", `${ref.client}/${ref.id}`], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", HOME: t.f.root, NO_COLOR: "1", COLUMNS: "200" } });
   return r.stdout.toString().replace(/\s+/g, " ");
 };
-const approveB = (ref: PlayRef) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+const approveB = (ref: PlayRef, agreed?: string) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, agreed });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const buildEdit = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ref, mode: "twin" });
@@ -301,7 +306,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     }, 60_000);
 
     /** Approved at both gates over that plan by a gw that checked nothing and kept no reading of the draft. Null: a plan with no golive.md. */
-    const approvedByOldGw = async (golive: string | null = PRODUCTION, build?: (ctx: StageContext) => Promise<void>) => {
+    const approvedByOldGw = async (golive: string | null = PRODUCTION, build?: Builds) => {
       t = tempFactory();
       const { ref, snap } = await toGateB(LIVE_EDIT, build);
       approveB(ref);
@@ -393,7 +398,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     }, 60_000);
 
     /** Build adds a switch step, a check on it and a step behind that check. */
-    const behindSwitch = (input: string, step: object = TASK, held: unknown = "off", wanted: unknown = "on", byDefault = false) => async (ctx: StageContext) => {
+    const behindSwitch = (input: string, step: object = TASK, held: unknown = "off", wanted: unknown = "on", byDefault = false): Builds => Object.assign(async (ctx: StageContext) => {
       const file = join(ctx.dir, "build.json");
       const b = JSON.parse(readFileSync(file, "utf8"));
       const add = (name: string, body: { nodeType: string }, from: object) => {
@@ -409,7 +414,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       add("Tell the account owner", step as { nodeType: string }, byDefault ? otherwise : rule);
       add("Nothing to do", { nodeType: "code", code: "def handler(context):\n    return {}\n" } as { nodeType: string }, byDefault ? rule : otherwise);
       writeFileSync(file, JSON.stringify(b));
-    };
+    }, { gets: { "Tell the account owner": step === TASK ? "a Clay user" : "nobody" } });
     const TASK = { nodeType: "tool", repTask: { title: "Call the champion" } };
     const ops = (ref: PlayRef) => readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8");
     const gateLines = (ref: PlayRef) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref)));
@@ -509,15 +514,16 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     test("a check reads a run mode golive.md doesn't set: Build is told which step to read it from, and that passes", async () => {
       t = tempFactory();
       let tries = 0;
-      const { ref, play } = await toGateB(LIVE_EDIT, async (ctx) => {
-        await behindSwitch("run_mode", TASK, "test", "live")(ctx);
+      const adds = behindSwitch("run_mode", TASK, "test", "live");
+      const { ref, play } = await toGateB(LIVE_EDIT, Object.assign(async (ctx: StageContext) => {
+        await adds(ctx);
         if (!tries++) return;
         const wf = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId as string;
         const [check, settings] = [nodeNamed(ctx.play, wf, "Is it on?"), nodeNamed(ctx.play, wf, "Play settings")];
         const run_mode = { ...check.inputSchema.properties.run_mode, sourceNodeId: settings.id };
         expect(buildEdit(ctx.play, ["workflows", "nodes", "update", wf, check.id, "--input", JSON.stringify({ inputSchema: { ...check.inputSchema, properties: { run_mode } } })]).exitCode).toBe(0);
         buildEdit(ctx.play, ["workflows", "graph", "get", wf, "--mode", "full"]);
-      });
+      }, { gets: adds.gets }));
       const builds = play.attempts.filter((a) => a.stage === "build");
       expect(builds.map((a) => a.outcome)).toEqual(["flawed", "success"]);
       expect(builds[0]!.errors.join()).toContain('"Tell the account owner": have "Is it on?" read run_mode from "Play settings", which golive.md changes from "test" to "live"');
@@ -584,7 +590,8 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const line = (when: string) => `"Post the alert", in the function "Alert the team" calls, stays off${when}: \`alerts\` is "off" and the step needs "on". To turn it on later, in Clay set \`alerts\` to "on" in "Alert settings" of the function "Alert the team" calls, then publish there.`;
       expect(gateLines(ref)[0]!.text).toBe(line(" after publishing"));
       expect(gateLines(ref).filter((l) => l.text.startsWith('  "Alert the team"'))).toEqual([]);
-      approveB(ref);
+      // Nobody here made that function, so approving asks about its opt-out lists too.
+      agreeing((agreed) => approveB(ref, agreed));
       expect(signed(ref).staysOff).toMatchObject([{ name: "Post the alert" }]);
       const play = await advance(t.f, ref, { runner: scripted });
       expect(play).toMatchObject({ status: "done", liveNotes: { lines: [line("")] } });
@@ -948,6 +955,9 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(published.publishedSnapshotId).not.toBe(snap.snapshotId); // the node edit took a new snapshot
     expect(publishedId(ref, snap.workflowId)).toBe(published.publishedSnapshotId);
     expect(published.goLive.testedSnapshotId).toBe(snap.snapshotId);
+    // Signed too, so what Build recorded of the tested draft still answers for the version made of it.
+    expect(loadPlay(t.f, ref).wentLive).toEqual({ workflowId: snap.workflowId, snapshotId: published.publishedSnapshotId, builtSnapshotId: snap.snapshotId });
+    expect(published.publishedSnapshotId).not.toBe(snap.snapshotId);
     expect(published.goLive.edits.map((e: { readBack: unknown }) => e.readBack)).toEqual([50, { batchSize: 50 }, SCHEDULE, "live"]);
     expect(limitOf(ref, snap.workflowId)).toBe(50);
     expect(triggerOf(ref, snap)).toMatchObject({ batchProcessing: { batchSize: 50 }, scheduleConfig: SCHEDULE });

@@ -25,7 +25,9 @@ import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
 import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint } from "../core/questions.ts";
+import { type WriteSaid, writesSaid } from "../core/write-lines.ts";
+import { quotedSaid } from "../core/advice.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
@@ -81,6 +83,8 @@ function credits(f: Factory, play: PlayState) {
     action: e?.action ?? null,
     /** True when the graph fans out: the three estimates above are per-item floors. */
     atLeast: e?.atLeast ?? false,
+    /** The draft's snapshot.json can't be used, and why: the estimates above are unknown. */
+    ...(e?.problem ? { problem: e.problem } : {}),
     planned: planEstimate(f, play)?.perRun ?? null,
     perMonth: planEstimate(f, play)?.perMonth ?? null,
     /** Against the cap. `assumed` is the part of it Clay has not shown: a paused run, or one with no usable cost. */
@@ -181,7 +185,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; writes: WriteSaid[]; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
     gateJson = {
@@ -195,8 +199,9 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       decidedSincePlan: decidedSincePlan(f, play, gate),
       ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
       summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
-      ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
+      writes: writesSaid(f, play, gate, now?.steps),
+      ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       replan: replanJson(f, play),
     };
   }
@@ -213,7 +218,8 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
     reading: currentReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
-    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(play, x.id) })),
+    questionsPrint: questionsPrint(loadQuestions(f, play)),
+    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(f, play, x.id) })),
     stoppedOn: stoppedOn(f, play),
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
@@ -249,6 +255,7 @@ export function questionsJson(f: Factory, play: PlayState) {
     ref: refString(play),
     reading: currentReading(f, play),
     open: openQuestions(q).map((x) => x.id),
+    print: questionsPrint(q),
     questions: (q?.questions ?? []).map((x) => ({
       id: x.id,
       priority: x.priority,
@@ -468,7 +475,7 @@ export function eventSummary(e: PlayEvent): string {
       return `clay ${args}${exit}`;
     }
     case "gate.decided":
-      return `${String(d.decision ?? "decided")} Gate ${String(d.gate ?? "?")}${d.comment ? `: "${String(d.comment)}"` : ""}`;
+      return `${String(d.decision ?? "decided")} Gate ${String(d.gate ?? "?")}${d.comment ? `: ${quotedSaid(String(d.comment))}` : ""}`;
     default:
       return JSON.stringify(e.data);
   }

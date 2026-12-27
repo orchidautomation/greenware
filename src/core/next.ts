@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -12,6 +13,7 @@ import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandard
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
+import { sendReplan } from "./send-to.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
@@ -22,7 +24,7 @@ import { diedLongAgo, gaveUp, longDead, loginCommand, lookFirst, waiterAlive, pe
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
-import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
+import { assumedAnswers, expectFlag, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
@@ -143,13 +145,7 @@ function verifiedReport(f: Factory, play: PlayState): boolean {
   }
 }
 
-function snapshotId(f: Factory, play: PlayState): string {
-  try {
-    return snapshotOf(f, play)?.snapshotId ?? "?";
-  } catch {
-    return "?";
-  }
-}
+const snapshotId = (f: Factory, play: PlayState): string => readSnapshot(f, play).snap?.snapshotId ?? "?";
 
 /** Steps that go on to call Clay, so an expired login stops them. */
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
@@ -382,7 +378,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         action: "answer",
         command: `gw questions ${ref}`,
         needsHuman: true,
-        reason: `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
+        reason: expectFlag(f, play) ? `the user answers these; record their words with gw answer ${ref} Qn --expect <print> "…" (- accepts a default they chose)` : `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
       };
     }
     case "gate": {
@@ -400,6 +396,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
               ? "the user wants changes: back to Spec by default; --to decompose when the reading of the idea is wrong"
               : "the user wants changes: back to Build",
       };
+      const notOwn = gate === "B" ? readSnapshot(f, play).problem : undefined;
+      if (notOwn) {
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B --comment "build it again and record the draft"`,
+          needsHuman: true,
+          reason: `Gate B can't be approved: ${notOwn}. Rejecting sends the play back to Build, which records its own draft again`,
+          review: gateReviewFiles(f, play, "B"),
+        };
+      }
       // A gate its approval would refuse on the artifacts alone (often a play planned under an older gw, whose
       // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
       const replan = gateReplan(f, play);
@@ -445,7 +451,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const list = gateAList(f, play);
         const accepts = acceptsNote(list);
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
-        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"` : "";
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"${expectFlag(f, play)}` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
         const tables = (loadPrereqs(playDir(f, play))?.existingTables ?? []).filter((u) => !keptTables(f, play).includes(u));
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
@@ -668,6 +674,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (lock) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `another machine was publishing for ${play.client} and stopped answering: once the user knows it no longer runs, they delete ${lock}, then retry publishes`, alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }] };
       }
+      // The stop says the command that reopens it, with why (driftError): that one, whole. A retry repeats the same stop.
+      const says = play.status === "blocked" && play.stage === "publish" ? /^Publish: the reviewed draft can't go live as it is\..*?(gw reopen \S+ --gate B --comment "[^"]*")/.exec(msg)?.[1] : null;
+      if (says) {
+        return { action: "reopen", command: says, needsHuman: true, reason: msg.replace(/^Publish: /, "").replace(`: ${says}`, ""), review: existing(f, play, GATE_B_FILES) };
+      }
       // An older gw stopped at a conversion without an answer and asked for a new approval; gw retry looks for the function now.
       const looks = buildsFunction(play.deliverable) && conversionOnRecord(f, play);
       const unconfirmed = play.status === "blocked" && play.stage === "publish" && !looks ? unconfirmedGate(msg) : null;
@@ -834,6 +845,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       // A Gate B rejection, or a draft Clay won't publish, with no build loop left stops here: only a fresh budget (--from) lets Build go on.
       if (play.status === "manual" && /no build loop left/.test(msg)) {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
+      }
+      // Build was told twice that the plan and a send disagree: only a person can change the plan.
+      const replan = play.status === "manual" && play.stage === "build" ? sendReplan(ref, play.attempts.at(-1)?.errors ?? []) : null;
+      if (replan) {
+        return {
+          action: "reopen",
+          command: replan,
+          needsHuman: true,
+          reason: `${title} couldn't do what the plan says of who gets what (${firstError(play)}). If the plan is wrong: the user reopens Gate A so Plan changes it, then approves again. If it is right, retry`,
+          review: existing(f, play, ["plan.md"]),
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when the plan is right: Build tries again" }, { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" }],
+        };
       }
       if (play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
         // The agent was shown these errors and still couldn't clear them, so a bare retry repeats the same run.

@@ -1,3 +1,4 @@
+import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
@@ -21,11 +22,11 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsAsked, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
-import { planListsMissing } from "./suppression.ts";
+import { planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { lostRecipes } from "./audience-recipes.ts";
 import { AUDIENCES_FILE, completeAudienceResolution, TARGETS_FILE, takeBackAudienceResolution, validateAudienceResolution, wholeTargets } from "./audience-resolution.ts";
@@ -56,7 +57,8 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
@@ -81,7 +83,8 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
-import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
+import { beforeRun } from "./kept-out.ts";
+import { askForReps, keepRepsOut, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
 import { loginLinkErrors } from "./login-links.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
@@ -772,7 +775,8 @@ function audienceAtGateB(f: Factory, play: PlayState): string {
 
 /** What a play says when it arrives at Gate B. Kept with the play. */
 export function gateBMessage(f: Factory, play: PlayState): string {
-  const snap = snapshotOf(f, play);
+  const { snap, problem } = readSnapshot(f, play);
+  if (problem) return `Gate B can't be approved: ${snapshotMismatch(f, play, problem)}`;
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
   const { accepted, earlier, neither } = failedRulings(f, play, coverage.failedIds);
@@ -970,6 +974,14 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
     });
 }
 
+/** After a list is saved: a function Clay holds for approval was submitted with the list as it was, so its message is written again. */
+export function refreshPendingFunctions(f: Factory, clientId: string): PlayState[] {
+  return listPlays(f, clientId).flatMap((p) => {
+    const said = pendingFunction(f, p);
+    return said && `Publish: ${said}` !== p.statusMessage ? [setStatus(f, p, "blocked", `Publish: ${said}`)] : [];
+  });
+}
+
 /**
  * Audit passed (or a person accepted its findings): Gate B. The plan's go-live edits (golive.md) are not
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
@@ -1023,6 +1035,7 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
   refuseSecrets(d.comment, "--comment", d.vouched);
+  refuseAdvice(d.comment, "--comment");
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 
@@ -1422,6 +1435,9 @@ function inventedRowErrors(f: Factory, play: PlayState): string[] {
   return inventedRows(playDir(f, play), rows, verdicts, rememberedInvented(f, play));
 }
 
+/** The stages that work on the draft Build recorded in snapshot.json. */
+const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish", "document"]);
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = tryNow(f, loadPlay(f, ref));
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
@@ -1470,6 +1486,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", missing.message);
     }
   }
+  // Build copies the saved lists into its steps: in the form this gw checks for, whichever gw saved them.
+  if (play.stage === "build") refreshListCode(f, play.client);
+  if (AFTER_BUILD.has(play.stage)) {
+    // Every one of these reads the draft Build recorded: another play's, or another version's, is never read for it.
+    const { problem } = readSnapshot(f, play);
+    if (problem) return setStatus(f, play, "blocked", snapshotMismatch(f, play, problem));
+  }
+  takeOffNeeded(f, play);
   if (def.system) {
     const system = () => {
       run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
@@ -1677,7 +1701,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(dir, name), "utf8")]));
   }
   agentRan = !recheck;
+  const filesBefore = beforeRun(ctx.dir);
+  // A run that was killed left files nobody looked at.
+  const killed = play.attempts.slice(0, -1).reverse();
+  const unseen = killed.slice(0, Math.max(0, killed.findIndex((a) => a.outcome !== "interrupted"))).at(-1)?.startedAt;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
+  // However the run ended, what it wrote is on disk, and the person may commit it now.
+  const keepOut = () => keepRepsOut(f, play, filesBefore, unseen ? Date.parse(unseen) : undefined);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).
   if (play.stage === "verify") rmSync(join(dirs.client, "gold"), { recursive: true, force: true });
@@ -1687,10 +1717,12 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const cur = loadPlay(f, ref);
     const i = findAttempt(cur, key);
     if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
+    keepOut();
     const why = run.signal.reason instanceof Error ? run.signal.reason.message : typeof run.signal.reason === "string" ? run.signal.reason : (result.error ?? "the run was stopped");
     return closeInterrupted(f, cur, why, false);
   }
   play = ownedPlay(f, ref, run, key);
+  keepOut();
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
@@ -1857,7 +1889,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
-  if (play.stage === "clarify") questionsAsked(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
@@ -1922,7 +1953,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
-    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
+    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(f, play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
   const waiting = from ? [] : awaitingRuling(f, play);
@@ -1957,14 +1988,17 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
     if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
     if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
-    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(play)}`);
+    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(f, play)}`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
   if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
-  // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
+  // Starting over at Clarify (or before it) gives Clarify a fresh round budget, and it may ask something else.
   const freshRounds = from === "decompose" || from === "clarify";
-  if (freshRounds) clearRounds(playDir(f, play));
+  if (freshRounds) {
+    clearRounds(playDir(f, play));
+    questionsMayChange(f, play);
+  }
   const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
@@ -2222,7 +2256,7 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
 
 /** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
 function stuckOnRetest(f: Factory, play: PlayState): boolean {
-  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && snapshotOf(f, play) !== null;
+  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
 }
 
 /** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */

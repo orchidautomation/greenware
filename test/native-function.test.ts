@@ -12,7 +12,9 @@ import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { gateReplan, replanLines } from "../src/core/gate-replan.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { setStandard } from "../src/core/standards.ts";
+import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -62,6 +64,28 @@ test("Build rejects an ordinary workflow, an absent group, or a group from anoth
   expect(p).toMatchObject({ stage: "build", status: "manual" });
   expect(p.attempts.slice(-2).every((a) => a.errors.some((e) => e.includes("created by this play")))).toBe(true);
   expect(existsSync(file(ref, "snapshot.json"))).toBe(false);
+});
+
+test("Gate B says what a function that sends uses for who gets it (ORCHID-772)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  const sends: Runner = { name: "sends", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const call = (...args: string[]) => clayx(args, { factory: t.f, play: ref, stage: "build", client: loadClient(t.f, "acme"), mode: "twin" }).json as { nodes: { id: string; incomingEdges: { sourceNode: string }[] }[] };
+    const graph = () => call("workflows", "graph", "get", b.workflowId, "--mode", "full");
+    const [first, second] = b.nodes as { id: string; name: string }[];
+    const trigger = graph().nodes.find((n) => n.id === first!.id)!.incomingEdges[0]!.sourceNode;
+    call("workflows", "nodes", "update", b.workflowId, second!.id, "--input", JSON.stringify({
+      nodeType: "tool", name: second!.name, inputSchema: { type: "object", properties: { to: { type: "string", sourceNodeId: trigger, sourcePath: "$.owner_email" } } }, incomingEdges: [{ sourceNode: first!.id }],
+      tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { recipientType: { type: "static", value: "email" }, recipient: { type: "reference", expression: "{{to}}" }, summary: { type: "static", value: "An account to review" } } }],
+    }));
+    graph();
+    return built;
+  } };
+  const p = await advance(t.f, ref, { runner: sends, maxSteps: 2 });
+  expect(p.attempts.filter((x) => x.stage === "build").map((x) => x.outcome)).toEqual(["success"]);
+  expect(gateReviewLines(t.f, p, "B")).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/^ {2}.+ → `recipient` = the record's owner \(`\$\.owner_email` of "the trigger"\)\. The plan doesn't say who gets it, and Greenware didn't check it\.$/), tone: "warn" }));
 });
 
 test("Verify turns malformed build.json and agent-reported passes without a real run into flawed attempts", async () => {
@@ -268,6 +292,34 @@ test("held bounded tests require the exact approved rows, completed member steps
   expect((await advance(t.f, ref, { runner })).statusMessage).toContain("immediately followed source snapshot");
   expect(existsSync(file(ref, "published.json"))).toBe(false);
   expect(ledger().filter((e) => e.args.includes("publish-as-function"))).toHaveLength(1);
+}, 60_000);
+
+test("a denied conversion says that its opt-out list changed, and which command makes a new version", async () => {
+  t = tempFactory({ gold: true });
+  const respond = await fakeClay();
+  respond({});
+  const ref = await atBuild();
+  const save = (value: string) => saveSuppressionList(t.f, "acme", { name: "customers", kind: "email", values: [value], skipped: 0, source: "c.csv" });
+  save("a@old.example");
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  const { mac: _mac, ...snap } = json(ref, "snapshot.json");
+  writeFileSync(file(ref, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { ...snap, suppressionHashes: { customers: suppressionListHash(t.f, "acme", "customers") } })));
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
+  process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+  const id = /approval (aar_[a-zA-Z0-9]+) is pending/.exec((await advance(t.f, ref, { runner })).statusMessage!)![1]!;
+  const pending = JSON.parse(new ClayTwin(t.f.root).exec(["approvals", "get", id], t.f.root)!.stdout);
+  respond({ ["approvals get " + id]: { out: { ...pending, decision: "denied" } } });
+  const retry = async () => {
+    resetForRetry(t.f, ref);
+    return (await advance(t.f, ref, { runner })).statusMessage!;
+  };
+  expect(await retry()).not.toContain("customers");
+  save("b@optedout.example");
+  const said = await retry();
+  expect(said).toContain(`Clay approval ${id} was denied`);
+  expect(said).toContain('suppression list "customers" changed after Build');
+  expect(said).toContain("gw reopen acme/function-01 --gate B");
+  expect(said).toContain("Build puts the lists in as they are saved now");
 }, 60_000);
 
 /** Re-sign Build's snapshot as a routine started by hand: no trigger of it can supply a real row. */

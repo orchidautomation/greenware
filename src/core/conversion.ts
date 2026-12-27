@@ -10,7 +10,7 @@ import { approvalDecision } from "./live-version.ts";
 import { refString } from "./play.ts";
 import { isOpen, MAY_LAND, notLiveCommand, type PublishCall, UNDECIDED } from "./publish-refusal.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot } from "./snapshot.ts";
 import { lostLines } from "./spent-record.ts";
 import { cantFinish, deletedInClay, endPlay } from "./way-on.ts";
 
@@ -298,9 +298,12 @@ function leftByEarlier(f: Factory, play: PlayState, calls: PublishCall[], stage:
  * `again`: once that is settled, the same reopening works.
  */
 export function leftByConversion(f: Factory, play: PlayState): { what: string; todo: string; again?: true } | null {
-  const snap = snapshotOf(f, play);
   const sent = conversionsSent(f, play);
-  if (!sent.length || !snap?.functionTarget) return null;
+  if (!sent.length) return null;
+  const { snap, problem } = readSnapshot(f, play);
+  // Which group was sent isn't known then, so neither is what to look for in Clay.
+  if (problem) return { what: `Clay was asked to make a function for it, and ${problem}, so gw can't look for that function`, todo: `Put the play's own snapshot.json back from a backup or git history, or end the play: ${endPlay(play)}`, again: true };
+  if (!snap?.functionTarget) return null;
   const denied = new Set<PublishCall>();
   for (const c of sent as LedgerCall[]) {
     const id = c.heldRequest;
