@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, lostClients, PACKAGE_ROOT } from "../core/factory.ts";
 import { shortLedger, unreadLines } from "../core/ledger-notes.ts";
-import { lostLines, lostOfClient, spentRecordUnsigned } from "../core/spent-record.ts";
+import { lostLines, lostOfClient, spentRecordProblem } from "../core/spent-record.ts";
 import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
@@ -414,12 +414,16 @@ export function sharedWorkspaceCheck(f: Factory, id: string): Check | null {
 export function shortLedgerChecks(f: Factory, id: string): Check[] {
   return listPlays(f, id).flatMap((play) => {
     const short = shortLedger(f, play);
+    const problem = spentRecordProblem(f, play);
+    const copy = `.greenware/spent/${refString(play)}.json`;
     return short ? [{
       name: `client ${id} ledger`,
       ok: null,
       detail: short,
-      fix: spentRecordUnsigned(f, play)
-        ? `put .greenware/spent/${refString(play)}.json back from a backup, or compare the play's spend with its runs in Clay`
+      fix: problem === "unreadable"
+        ? openAgain(f, { ref: refString(play), client: id, id: play.id, file: copy, problem: "no permission to read" }, ".greenware/spent") ?? `give your user permission to read ${copy}`
+        : problem
+        ? `put ${copy} back from a backup, or compare the play's spend with its runs in Clay`
         : lostLines(f, play).length
           ? `an older, emptied or new clients/${id}/ledger.jsonl is in the place of the one gw wrote: put the newest copy back if you have one. gw counts what the play's record says either way`
           : `put a backup of clients/${id}/ledger.jsonl back if you have one; else read what the play's runs cost in Clay before you approve anything`,

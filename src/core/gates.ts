@@ -386,6 +386,8 @@ export interface GateDecision {
   report?: (line: string) => void;
   /** Called once an approval with a comment is recorded: what the comment does, for `--json`. The same sentence goes to `report`. */
   commented?: (c: ApprovalComment) => void;
+  /** Called once an approval is recorded over a ledger that lost records: what the gate said of it, for `--json`. The same lines go to `report`. */
+  ledgerSaid?: (notes: string[]) => void;
   /** Called once a rejection is recorded: what became of each answer (`Q1: …`) in its comment, for `--json`. The same sentences go to `report`. */
   answered?: (a: AnswerRuling[]) => void;
   /** `--not-a-secret`: the words kept with this decision were read, and hold no password or key. Never covers a known key. */
@@ -1617,6 +1619,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // Said once the approval is recorded, never before: a failure above leaves nothing approved.
   const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, rulings, read?.rest ?? [], decided);
   const answered = (): Approval => {
+    if (ledger.length) d.ledgerSaid?.(ledger);
     if (said) {
       d.commented?.(said);
       if (said.rulings.length) for (const line of ["Build follows, on each open decision:", ...said.rulings.map((r) => `  ${r.question} → ${r.ruling}`)]) d.report?.(line);

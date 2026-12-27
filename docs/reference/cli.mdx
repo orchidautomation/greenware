@@ -689,6 +689,8 @@ When the planner asked for rulings (`needs-ruling.md`) or a requirement is block
 
 When an approval had more than a yes, it prints what became of the words, with the `gw stop` and `gw reopen` commands that would make them a change. `--json` has the same in `comment`: `standing` (`ruling`: Build follows it; `record`: it changes nothing), `text`, `message`, and `change` (the commands, in order).
 
+When the client's ledger [lost records](/reference/troubleshooting#the-ledger-has-lost-records-of-a-play), the approval prints what is known of them first. `--json` has the same lines in `ledger`, a list that is left out when nothing was lost.
+
 `gw approve`, `reject`, `reopen`, `stop` and `answer` are refused (exit `1`) inside a stage session, where `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` is set, as `gw accept` is.
 
 `--expect <gate hash>` binds the approval to the review `gw show` printed. Before anything is written or created, the engine compares the hash with the artifacts now: on a mismatch it refuses with both hashes and the files that changed (or says the client's standards, checked decisions or field map changed), so an edit between reading and approving is never approved by accident. Without the flag the approval still covers the bytes on disk. The Herdr gates popup passes the hash it displayed.

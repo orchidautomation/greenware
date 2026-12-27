@@ -232,6 +232,16 @@ export function meterLines(path: string): MeterLine[] {
   return lines;
 }
 
+/**
+ * Where a play's own lines begin: what an earlier play of the same name spent isn't this one's. By position, so a clock
+ * set back later hides nothing.
+ */
+export function firstLine(lines: readonly MeterLine[], createdAt: string): number {
+  const born = Date.parse(createdAt);
+  const at = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  return at < 0 ? lines.length : at;
+}
+
 /** The calls that start runs. Up to v0.20.1 the ledger has them without `starts`. */
 const STARTS_RUNS = /^(?:workflows (?:test-data run|runs test|nodes test) (\S+)|approvals approve )/;
 
@@ -294,13 +304,11 @@ export function readMeter(f: Factory, ref: PlayRef, mode: string, { ledgerOnly =
   const calls = new Map<string, Call>();
   const listed = new Map<string, RunsListed>();
   const lines = ledgerOnly ? meterLines(ledgerPath(f, ref.client)) : wholeLines(f, state);
-  // What an earlier play of the same name spent isn't this one's. By position, so a clock set back later hides nothing.
-  const born = Date.parse(state.createdAt);
-  const first = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  const first = firstLine(lines, state.createdAt);
   let charged = 0;
   const buildTests = new Map<string, NonNullable<PlayMeter["buildTests"]>[number]>();
   for (const [at, line] of lines.entries()) {
-    if (at < first || first < 0) continue;
+    if (at < first) continue;
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
     // It names the call, not the play.
     if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && call.answeredAt === undefined) call.cleared = at;

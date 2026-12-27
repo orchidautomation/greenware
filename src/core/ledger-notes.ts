@@ -3,8 +3,8 @@ import type { Factory } from "./factory.ts";
 import { readLedger } from "./ledger.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { refString } from "./play.ts";
-import type { PlayState } from "./schemas.ts";
-import { lostByPlay, lostLines, spentRecordUnsigned } from "./spent-record.ts";
+import type { PlayState, StageAttempt } from "./schemas.ts";
+import { lostByPlay, lostLines, spentRecordProblem } from "./spent-record.ts";
 
 const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
@@ -23,24 +23,34 @@ export function unreadLines(f: Factory, clientId: string): string | null {
 export function shortLedger(f: Factory, play: PlayState): string | null {
   const ref = refString(play);
   const file = `clients/${play.client}/ledger.jsonl`;
-  if (spentRecordUnsigned(f, play)) return `${ref}'s signed record of what it spent fails its signature, so ${file} can't be checked against it`;
+  const problem = spentRecordProblem(f, play);
+  if (problem) return `${problem === "unreadable" ? `your user has no permission to read ${ref}'s signed record of what it spent` : `${ref}'s signed record of what it spent fails its signature`}, so ${file} can't be checked against it`;
   const lost = lostLines(f, play);
-  if (!lost.length) return unrecorded(f, play) ? `${file} holds no Clay call of ${ref}, though its Build ran: what it spent before isn't known` : null;
+  const missing = unrecordedBuilds(f, play, lost);
+  const builds = missing.length > 1 ? `${missing.length} Builds, the first on` : "Build of";
+  const from = missing.length ? `Clay call from ${ref}'s ${builds} ${missing[0]!.startedAt.slice(0, 16).replace("T", " ")} UTC` : "";
+  if (!lost.length) return from ? `${file} holds no ${from}, though ${missing.length > 1 ? "they" : "it"} succeeded: what was spent then isn't known` : null;
   const said = (ledgerOnly: boolean) => {
     const spent = creditsSpent(readMeter(f, play, f.config.clay, { ledgerOnly }), play.spend, f.config.maxCreditsPerPlay).total;
     const open = readLedger(f, play.client, undefined, ledgerOnly ? [] : lost).interrupted.filter((c) => c.play === ref).length;
     return `${count(Math.round(spent * 10) / 10, "credit")} spent and ${count(open, "unanswered call")}`;
   };
-  return `${file} has lost ${count(lost.length, "record")} of ${ref}: it says ${said(true)}, and the play's own signed record ${said(false)}`;
+  return `${file} has lost ${count(lost.length, "record")} of ${ref}: it says ${said(true)}, and the play's own signed record ${said(false)}${from ? `. Neither holds a ${from}, so more may have been spent` : ""}`;
 }
 
-/** Its Build succeeded, which the engine signs and which can't happen without Clay calls, and the ledger has none of the play. */
-function unrecorded(f: Factory, play: PlayState): boolean {
-  const built = play.attempts.some((a) => a.stage === "build" && a.outcome === "success");
-  if (!built || !(play.deliverable === "workflow" || buildsFunction(play.deliverable))) return false;
+/**
+ * The successful Builds, which the engine signs and which can't happen without Clay calls, that have none on record between
+ * their start and end. By Build, not by play: gw's own reads at a gate add calls of the play that say nothing of those before.
+ */
+function unrecordedBuilds(f: Factory, play: PlayState, lost: readonly unknown[]): StageAttempt[] {
+  if (!(play.deliverable === "workflow" || buildsFunction(play.deliverable))) return [];
+  // One that ends before it starts had its clock set back: when its calls were made can't be told.
+  const builds = play.attempts.filter((a) => a.stage === "build" && a.outcome === "success" && a.endedAt && Date.parse(a.endedAt) >= Date.parse(a.startedAt));
+  if (!builds.length) return [];
   const ref = refString(play);
-  const { calls, interrupted, inFlight, resolved } = readLedger(f, play.client);
-  return ![...calls, ...interrupted, ...inFlight, ...resolved].some((c) => c.play === ref);
+  const { calls, interrupted, inFlight, resolved } = readLedger(f, play.client, undefined, lost);
+  const times = [...calls, ...interrupted, ...inFlight, ...resolved].filter((c) => c.play === ref).map((c) => Date.parse(c.ts));
+  return builds.filter((b) => !times.some((ts) => ts >= Date.parse(b.startedAt) && ts <= Date.parse(b.endedAt!)));
 }
 
 /** What a person deciding at a gate must know first about the record of what was spent. Empty when it holds all that is known. */
