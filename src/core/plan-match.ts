@@ -153,7 +153,7 @@ export interface PlanInput {
  * What the plan's sentences say it sends (planSends), once its column "Who gets it" has settled what it can
  * (declaredSends, send-to.ts). The column adds: a row that says somebody or some system gets something sends, whatever
  * its sentence says. It settles only a sentence that Greenware can't judge and that names nobody and no app, when every
- * row it stands for says that nobody gets anything. A known sending action, and words that speak of a send, stay marked.
+ * row it stands for says that nobody gets anything, and when every such sentence and every row that sends has its pair. That a row is a check settles nothing of a sentence that says more of it. A known sending action, and words that speak of a send, stay marked.
  */
 export function byDeclaration(plan: string, sends: PlanSends, declared: readonly DeclaredSend[] | "unknown"): PlanSends {
   if (declared === "unknown") return { ...sends, nothing: false };
@@ -172,9 +172,12 @@ export function byDeclaration(plan: string, sends: PlanSends, declared: readonly
     const { n, says, whole } = (item && take(item.n)) ?? { n: d.step, says: d.step, whole: d.step };
     (d.gets?.kind === "user" ? out.reps : out.outside).push({ n, says, whole });
   }
+  const cells = (n: string) => [...sentence].filter(([, i]) => items[i]!.n === n).map(([r]) => of.get(stepKey(rows[r]!.name))?.declares);
+  // A sentence without a row, or a row that may send without a sentence, means that some pair may be the wrong one.
+  const sure = sends.unknown.every((x) => cells(x.n).length) && rows.every((x, r) => sentence.has(r) || ["nobody", "flow"].includes(of.get(stepKey(x.name))?.declares ?? ""));
   out.unknown = out.unknown.filter((x) => {
-    const own = [...sentence].filter(([, i]) => items[i]!.n === x.n).map(([r]) => of.get(stepKey(rows[r]!.name))?.declares);
-    if (x.loud || !own.length || own.some((y) => y !== "nobody" && y !== "flow")) return true;
+    const own = cells(x.n);
+    if (!sure || x.loud || !own.length || own.some((y) => y !== "nobody" && (y !== "flow" || HOLDS.test(x.whole)))) return true;
     out.inside.push({ n: x.n, says: x.says, whole: x.whole });
     out.byWord = true;
     return false;
@@ -201,7 +204,8 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
   const found = (n: string, of: readonly PlanStep[]) => of.find((x) => x.n === n);
   return rows.map((row, r): PlannedStep => {
     const item = items[sentence.get(r) ?? -1];
-    const fine = fineRow(row.type, row.name) ?? (item ? fineItem(item.text) : null);
+    // A tool step whose cell says that a Clay user gets it is a rep task: Clay has no other step that does that.
+    const fine = (/\ba clay user\b/i.test(("gets" in row && row.gets) || "") ? "rep_task" : fineRow(row.type, row.name)) ?? (item ? fineItem(item.text) : null);
     const n = item?.n ?? "";
     const step = item && [sends.outside, sends.reps, sends.audiences, sends.unknown, sends.inside].map((x) => found(n, x)).find(Boolean);
     const text = `${row.name}. ${step?.whole ?? ""}`;

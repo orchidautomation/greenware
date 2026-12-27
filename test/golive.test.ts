@@ -424,7 +424,8 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
     const marked = (ref: PlayRef) => heavy(gateLines(ref));
     /** The same from what goes live on: what differs from the plan and what the tests prove come before that. */
     const notes = (ref: PlayRef) => { const lines = gateLines(ref); return heavy(lines.slice(lines.findIndex((l) => l.text === "WHEN YOU APPROVE, THIS GOES LIVE"))); };
-    const UNPLANNED = 'Not in the plan you approved: "Tell the account owner". It creates a rep task. Build says: "the test adds it"';
+    /** The one planned step of the sample that Build leaves out and that reaches a person. The step added here is in the plan. */
+    const FIRST = `Not built, though you approved it: "Rep task: seed AE". The plan's words: "Rep task to seed AE". Build says: "deferred to the approval re-entry workflow (agreed at Gate A)"`;
     /** What stands beside the approve prompt. */
     const byThePrompt = (ref: PlayRef) => inShort(gateBlock(t.f, loadPlay(t.f, ref), "B"));
     const signed = (ref: PlayRef) => JSON.parse(readFileSync(approvalPath(t.f, ref, "B"), "utf8"));
@@ -458,10 +459,10 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref, play: atB, snap } = await toGateB(LIVE_EDIT + edit, behindSwitch(input, TASK, edit ? "off" : held, wanted));
       expect(atB.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
       const said = off(input, held, wanted);
-      // Nobody planned the step, which comes first. That it stays off opens what goes live, and the list of steps no test proved doesn't mark it again.
-      expect([marked(ref)[0], notes(ref)[0]]).toEqual([UNPLANNED, said.atGate]);
+      // What was planned and isn't built comes first. That the step stays off opens what goes live, and the list of steps no test proved doesn't mark it again.
+      expect([marked(ref)[0], notes(ref)[0]]).toEqual([FIRST, said.atGate]);
       expect(marked(ref).filter((l) => l.startsWith('"Tell the account owner"'))).toEqual([said.atGate]);
-      expect(byThePrompt(ref).problem?.first).toBe(UNPLANNED);
+      expect(byThePrompt(ref).problem?.first).toBe(FIRST);
       expect(byThePrompt(ref).does ?? "").not.toContain("Tell the account owner");
       expect(gateReplan(t.f, atB)).toBeNull();
       approveB(ref);

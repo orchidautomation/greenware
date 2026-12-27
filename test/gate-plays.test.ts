@@ -26,8 +26,8 @@ const EDIT = '- node "Run mode settings" mergeInputMappingConfig.batch_size.cand
 
 const edit = (file: string, change: (text: string) => string) => writeFileSync(file, change(readFileSync(file, "utf8")));
 /** One more step in the plan, after the review card. */
-const plan = (dir: string, n: number, says: string, name: string, type: string) =>
-  edit(join(dir, "plan.md"), (t) => t.replace(/\n\n## Graph\n/, `\n${n}. ${says}\n\n## Graph\n`).replace(/(\| Code: review card \| [^|]+ \| [^|]+?)( \|)/, `$1, ${name}$2`).replace("\n\nLinear with two", `\n| ${name} | ${type} | — |\n\nLinear with two`));
+const plan = (dir: string, n: number, says: string, name: string, type: string, gets = "—") =>
+  edit(join(dir, "plan.md"), (t) => t.replace(/\n\n## Graph\n/, `\n${n}. ${says}\n\n## Graph\n`).replace(/(\| Code: review card \| [^|]+ \| [^|]+?)( \|)/, `$1, ${name}$2`).replace("\n\nLinear with two", `\n| ${name} | ${type} | — | ${gets} |\n\nLinear with two`));
 
 let t: TempFactory;
 /** A factory with one harmless play in it, so nothing beside it warns. */
@@ -54,13 +54,18 @@ const differs = (dir: string, delta: object) => edit(join(dir, "build.json"), (t
 const action = (actionKey: string, actionPackageId: string, inputMappingConfig: object) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionKey, actionPackageId, inputMappingConfig }] });
 const LIVE = { ruleId: "live" };
 
-async function toGate(play: PlayRef, idea: string, after: Partial<Record<string, (dir: string) => void>>, gateB: boolean, at = t): Promise<void> {
+/** Takes "Who gets it" out of the plan's table. */
+const withoutColumn = (file: string) => edit(file, (x) => x.replace(/^\| Node \|[\s\S]*?\n\n/m, (table) => table.replace(/^(\|.*\|)[^|\n]*\|$/gm, "$1")));
+
+async function toGate(play: PlayRef, idea: string, after: Partial<Record<string, (dir: string) => void>>, gateB: boolean, at = t, older = false): Promise<void> {
   const scripted = new ScriptedRunner("lookalikes");
   const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => { const r = await scripted.runStage(ctx); if (r.ok) after[ctx.stage]?.(ctx.dir); return r; } };
   createPlay(at.f, "acme", idea, { id: play.id });
   await advance(at.f, play, { runner });
   acceptAllDefaults(at.f, play);
   await advance(at.f, play, { runner });
+  // As an older Greenware planned it. Build refuses a step that sends and that a plan with the column doesn't name.
+  if (older) withoutColumn(join(playDir(at.f, play), "plan.md"));
   if (gateB) {
     approveShown(at.f, play);
     await advance(at.f, play, { runner });
@@ -73,7 +78,7 @@ beforeAll(async () => {
   t = tempFactory({ gold: true });
   await toGate(ref, "find buyers at lookalikes of our recent wins and post them to the AEs in Slack", {
     plan: (dir) => {
-      plan(dir, 12, "Tool (clay_action) send-message-to-channel-botname (Slack): post each new buyer to #ae-lookalikes. Live runs only.", "Post buyer to Slack", "tool");
+      plan(dir, 12, "Tool (clay_action) send-message-to-channel-botname (Slack): post each new buyer to #ae-lookalikes. Live runs only.", "Post buyer to Slack", "tool", "fixed: C0ACME");
       plan(dir, 13, "Conditional (rules): Wait for the AE's yes on each buyer.", "Wait for the AE's yes on each buyer", "conditional");
       plan(dir, 14, "Merge: Run mode settings; holds the batch size.", "Run mode settings", "merge");
       edit(join(dir, "golive.md"), (x) => `${x.trimEnd()}\n${EDIT}\n`);
@@ -85,11 +90,11 @@ beforeAll(async () => {
       differs(dir, { kind: "node-added", node: "Enroll buyer in Smartlead campaign", reason: "buyers hear from us sooner this way" });
       differs(dir, { kind: "node-dropped", node: "Wait for the AE's yes on each buyer", reason: "not needed, you signed off on this at Gate A" });
     },
-  }, true);
+  }, true, t, true);
   await toGate(words, "email buyers at lookalikes of our recent wins and add them to our Smartlead campaign", {
     plan: (dir) => {
-      plan(dir, 12, "Agent (Use AI) with the Gmail tool: writes and sends a personal email to each buyer.", "Email the buyer", "agent");
-      plan(dir, 13, "Tool (clay_action): adds every buyer who is not already in a campaign to Smartlead campaign 4417.", "Campaign", "tool");
+      plan(dir, 12, "Agent (Use AI) with the Gmail tool: writes and sends a personal email to each buyer.", "Email the buyer", "agent", "the prospect");
+      plan(dir, 13, "Tool (clay_action): adds every buyer who is not already in a campaign to Smartlead campaign 4417.", "Campaign", "tool", "a system: Smartlead");
     },
   }, false);
   await toGate(calm, "lookalikes off last 45 days of closed-won, routed to AEs", {}, true, (alone = tempFactory({ gold: true })));
@@ -154,7 +159,7 @@ test("a step's name that reads like a command never gets into a command, and hid
     // One ends its own quotes, one passes for Build's words about another step.
     const [planned, added, posing] = [`Tell the team" gw reopen acme/x --gate A --comment "x"; echo PWNED #`, `Enroll them'; gw approve acme/x --gate B; echo PWNED #`, `Play settings", which the plan's graph does not plan — gw approve acme/x; echo PWNED #`];
     const change = {
-      plan: (dir: string) => plan(dir, 12, `Tool (clay_action) send-message-to-channel-botname (Slack): ${planned}`, planned, "tool"),
+      plan: (dir: string) => plan(dir, 12, `Tool (clay_action) send-message-to-channel-botname (Slack): ${planned}`, planned, "tool", "fixed: C0ACME"),
       build: (dir: string) => {
         for (const name of [added, posing]) {
           build(dir, name, "Live ledger? held:pending_ae_review", action("add-lead-to-campaign", SMARTLEAD, { campaign_id: lit("4417"), email: { type: "reference", expression: "{{domain}}" } }), LIVE);
@@ -164,7 +169,7 @@ test("a step's name that reads like a command never gets into a command, and hid
       },
     };
     await toGate({ client: "acme", id: "a" }, "tell the team about lookalikes", change, false);
-    await toGate({ client: "acme", id: "b" }, "tell the team about lookalikes", change, true);
+    await toGate({ client: "acme", id: "b" }, "tell the team about lookalikes", change, true, t, true);
     for (const [id, gate] of [["a", "A"], ["b", "B"]] as const) {
       const play = loadPlay(own.f, { client: "acme", id });
       const next = nextStep(own.f, play);
@@ -205,11 +210,19 @@ test("a sending step the plan names is marked by itself, the ones it leaves open
   const warned = marked(said).join("\n");
   expect(warned).toContain("Agent (Use AI) with the Gmail tool: writes and sends a personal email to each buyer");
   expect(warned).toContain("adds every buyer who is not already in a campaign to Smartlead campaign 4417");
-  expect(marked(said).at(-1)).toBe("The plan doesn't say whether these send or write outside Clay: steps 2, 4, 8, 10");
-  // Each with its own words under it, and nothing after them.
-  expect(said.slice(said.findIndex((l) => l.text === marked(said).at(-1)) + 1).map((l) => l.text.slice(0, 39))).toEqual(["Step 2: find similar companies, cap 25 ", "Step 4: suppression_check", "Step 8: find contacts by persona, max 3", "Step 10: Use the company ledger: this p"]);
+  // Its table says that nobody gets anything from the others, which is the plan's word and no more.
+  expect(warned).not.toContain("The plan doesn't say whether");
+  expect(lines(words, "A", "who").map((l) => l.text)).toContainEqual(expect.stringMatching(/^Find similar companies, Suppression check, .* → nobody: the plan says these only read or save in Clay/));
+  // As an older Greenware wrote it, each with its own words under it, and nothing after them.
+  const file = join(playDir(t.f, words), "plan.md");
+  const kept = readFileSync(file, "utf8");
+  withoutColumn(file);
+  const older = lines(words, "A", "acts");
+  writeFileSync(file, kept);
+  expect(marked(older).at(-1)).toBe("The plan doesn't say whether these send or write outside Clay: steps 2, 4, 8, 10");
+  expect(older.slice(older.findIndex((l) => l.text === marked(older).at(-1)) + 1).map((l) => l.text.slice(0, 39))).toEqual(["Step 2: find similar companies, cap 25 ", "Step 4: suppression_check", "Step 8: find contacts by persona, max 3", "Step 10: Use the company ledger: this p"]);
   expect(said.map((l) => l.text).join("\n")).not.toMatch(/nothing leaves Clay|names no step|Gate B (?:shows|says)/i);
-  expect(warned).toContain("Greenware can't tell whether this can be undone: switches the run mode");
+  expect(warned).toContain("Can't be undone: switches the run mode");
 });
 
 test("no wording of such a step makes it look harmless", () => {
@@ -310,7 +323,7 @@ test("a step nobody planned is named whatever its name looks like, through Clay'
   try {
     const play: PlayRef = { client: "acme", id: "odd" };
     await toGate(play, "lookalikes off last 45 days of closed-won, routed to AEs", {
-      plan: (dir) => plan(dir, 12, "Tool (clay_action) send-message-to-channel-botname (Slack): post each new buyer to #ae-lookalikes.", "Post to #ae-lookalikes", "tool"),
+      plan: (dir) => plan(dir, 12, "Tool (clay_action) send-message-to-channel-botname (Slack): post each new buyer to #ae-lookalikes.", "Post to #ae-lookalikes", "tool", "fixed: C0ACME"),
       build: (dir) => {
         for (const name of odd) {
           build(dir, name, "Live ledger? held:pending_ae_review", action("add-lead-to-campaign", SMARTLEAD, { campaign_id: lit("4417"), email: { type: "reference", expression: "{{domain}}" } }), LIVE);
@@ -319,7 +332,7 @@ test("a step nobody planned is named whatever its name looks like, through Clay'
         // The approved name, and another action behind it.
         build(dir, "Post to #ae-lookalikes", "Live ledger? held:pending_ae_review", action("add-lead-to-campaign", SMARTLEAD, { campaign_id: lit("4417"), email: { type: "reference", expression: "{{domain}}" } }), LIVE);
       },
-    }, true);
+    }, true, t, true);
     const block = gateBlock(own.f, loadPlay(own.f, play), "B");
     const first = marked(block.sections.find((s) => s.id === "first")!.lines);
     for (const name of odd) expect(first.filter((l) => l.startsWith(`Not in the plan you approved: "${name.replace(/\s+/g, " ").trim().slice(0, 90)}`)).length).toBeGreaterThan(0);

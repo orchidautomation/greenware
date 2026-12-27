@@ -60,8 +60,10 @@ test("a row that names who gets it is a send, whatever its sentence says or when
 });
 
 test("a sentence with no row, a row with an empty cell and two rows with one name settle nothing", () => {
-  expect(read([FIND], ["Tool: find similar companies, cap 25", "Tool: polish the zebra"])).toMatchObject({ unknown: ["3"], nothing: false });
+  expect(read([FIND], ["Tool: find similar companies, cap 25", "Tool: polish the zebra"])).toMatchObject({ unknown: ["2", "3"], nothing: false });
   expect(read([FIND, ["Polish the zebra", "tool", ""]], ["Tool: find similar companies, cap 25", "Tool: polish the zebra"])).toMatchObject({ unknown: ["3"], nothing: false });
+  // What a condition's sentence adds to it isn't settled by its type.
+  expect(read([FIND, ["Approved?", "conditional", "—"]], ["Tool: find similar companies, cap 25", "Conditional (rules): approved? the AE approves each buyer before anything goes out"])).toMatchObject({ unknown: ["3"], nothing: false });
   expect(read([FIND, FIND], ["Tool: find similar companies, cap 25"])).toMatchObject({ unknown: ["2"], nothing: false });
 });
 
