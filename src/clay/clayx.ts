@@ -15,7 +15,7 @@ import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-o
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, clearingHint, hostName, identityFields, newRunId, refreshHeld } from "../core/lease.ts";
+import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId, refreshHeld } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
@@ -2785,7 +2785,7 @@ function withSpendLease(args: string[], o: ClayCallOptions, human?: HumanTestDat
   const lease = acquireLease(o.factory, { ...o.play, id: `${o.play.id}.build-test` }, newRunId());
   if ("busy" in lease) {
     const stuck = clearingHint(lease.busy);
-    const hint = (wait: string) => (stuck ? `pid ${lease.busy.pid} on ${lease.busy.host} began to clear an earlier call's lock and hasn't finished. ${stuck}` : wait);
+    const hint = (wait: string) => (stuck ? `${holderName(lease.busy)} began to clear an earlier call's lock and hasn't finished. ${stuck}` : wait);
     const r = o.stage === "build"
       ? denial(o, c, EXIT_BUDGET, "build_test_allowance", "another Build test call is in flight for this play", { retryable: true, lockHeld: true, hint: hint("wait for its result before starting a second test") })
       : denial(o, c, EXIT_BUDGET, "budget_unverifiable", "another test call of this play is in flight, so what it will cost isn't known yet", { retryable: true, lockHeld: true, hint: hint("send one test call at a time: wait for its result, then retry") });

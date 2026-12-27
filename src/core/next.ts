@@ -15,7 +15,7 @@ import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
-import { inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
+import { holderName, inspectRun, openAttempt, type RunInspection, unsure } from "./lease.ts";
 import { diedLongAgo, gaveUp, longDead, loginCommand, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
@@ -229,7 +229,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       const open = openAttempt(play);
       const since = open?.startedAt ?? r.lease?.startedAt ?? "?";
-      const who = r.lease ? ` (pid ${r.lease.pid} on ${r.lease.host}${unsure(r.lease)})` : "";
+      const who = r.lease ? ` (${holderName(r.lease)}${unsure(r.lease)})` : "";
       return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `running ${title} since ${since}${who}` };
     }
     case "waiting_human": {

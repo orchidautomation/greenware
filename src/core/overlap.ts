@@ -12,7 +12,7 @@ import { type ClayCallResult, clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { canonical, hasFactorySecret } from "./integrity.ts";
-import { acquireLease, hostName, leaseExpiry, leasePath, newRunId } from "./lease.ts";
+import { acquireLease, holderName, hostName, leaseExpiry, leasePath, newRunId } from "./lease.ts";
 import { describeSibling, liveSiblings } from "./live-workflows.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
@@ -46,7 +46,7 @@ export async function publishInTurn(f: Factory, play: PlayState, run: { signal: 
     } finally {
       if (mine) turn.release();
     }
-    const by = `another play of ${play.client} has been publishing since ${turn.busy.startedAt} (pid ${turn.busy.pid} on ${turn.busy.host})`;
+    const by = `another play of ${play.client} has been publishing since ${turn.busy.startedAt} (${holderName(turn.busy)})`;
     if (turn.busy.host !== hostName() && leaseExpiry(turn.busy)) {
       return setStatus(f, play, "blocked", `Publish: ${by}, and gave no sign since ${turn.busy.heartbeatAt}. This machine can't see whether it still runs, so nothing was published. Once you know it doesn't, delete ${relative(f.root, leasePath(f, lock))}, then gw retry ${refString(play)}`);
     }

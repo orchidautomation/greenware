@@ -12,7 +12,7 @@ import { previewCuts } from "./cuts.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso } from "./fsutil.ts";
 import { approvalPath, decideGate, loadApproval, tellVoided } from "./gates.ts";
-import { inspectRun, type RunInspection } from "./lease.ts";
+import { holderName, inspectRun, type RunInspection } from "./lease.ts";
 import { gateBAudienceNote } from "./live-audience.ts";
 import type { Next } from "./next.ts";
 import { countOthers } from "./overlap.ts";
@@ -196,7 +196,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
   const run = (): RunInspection => inspected ?? inspectRun(f, play);
   if (halfMoved(play) || unapplied(f, play)) {
     const r = run();
-    if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `pid ${r.lease!.pid} on ${r.lease!.host} is applying the decision` };
+    if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `${holderName(r.lease!)} is applying the decision` };
     const waits = play.statusMessage?.includes(UNAVAILABLE) ? "Clay was unavailable, so the approval on record isn't applied yet" : "Greenware was stopped before the decision on record moved the play";
     return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${waits}: running it does that, and goes on. If anything approved has changed since, it waits at the gate again` };
   }

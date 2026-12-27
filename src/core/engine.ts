@@ -78,6 +78,7 @@ import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSetting
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
 import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
+import { loginLinkErrors } from "./login-links.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
 import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
@@ -1321,10 +1322,11 @@ function testRowsPrompt(files: readonly TestRowFile[], stage: "build" | "verify"
 /**
  * What Build left undone, read from the draft in Clay: every value a person owes is an empty, held setting
  * (settingsGraphErrors), every step known to write or send is held off in a test (ungatedWrites), and golive.md opens
- * every live-run gate (neverLiveErrors).
+ * every live-run gate (neverLiveErrors). In a function too, no step makes a record's link on Salesforce's sign-in page
+ * (loginLinkErrors).
  */
 function draftErrors(f: Factory, play: PlayState): string[] {
-  const workflowId = play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId : undefined;
+  const workflowId = play.deliverable === "workflow" || buildsFunction(play.deliverable) ? snapshotOf(f, play)?.workflowId : undefined;
   if (!workflowId) return [];
   const settings = playSettings(f, play);
   const read = (args: string[]) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "build", play, mode: f.config.clay });
@@ -1333,13 +1335,15 @@ function draftErrors(f: Factory, play: PlayState): string[] {
     throwIfClayUnavailable(graph);
     return [`Greenware could not read the draft's graph to check what a test of it would write (exit ${graph.exitCode})`];
   }
+  const links = loginLinkErrors(graph.json);
+  if (play.deliverable !== "workflow") return links;
   const facts = draftFacts(f, play, (args) => {
     const r = read(args);
     return answerOf(r);
   });
   const edits = goLiveEdits(f, play);
   const planned = typeof edits === "string" ? [] : edits; // a golive.md that can't be read has its own error
-  return [...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
+  return [...links, ...(settings.length ? settingsGraphErrors(graph.json, settings) : []), ...ungatedWrites(graph.json, facts, listensToSignal(f, play), planned), ...neverLiveErrors(graph.json, facts, planned)];
 }
 
 /** A passing verdict can't rest on rows Greenware invented, however they reached Clay (a CSV upload would make them look real). */
