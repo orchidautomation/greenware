@@ -1,7 +1,7 @@
 import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { clayx, definitelyNotAccepted, extractTestRuns, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, ClayUnavailableError, clayx, extractTestRuns, mayStillLand, refusedOnApproval, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { addResource, loadResources, workflowScope } from "../clay/resources.ts";
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
@@ -11,32 +11,48 @@ import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { z } from "zod";
-import { type Factory, loadClient } from "./factory.ts";
+import { type Factory, loadClient, FactoryError } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
-import { planSuppressionHashes } from "./suppression.ts";
-import { type LedgerCall, readLedger } from "./ledger.ts";
+import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
+import { draftSends, planned } from "./send-to.ts";
+import { draftFacts } from "./draft-reach.ts";
+import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
+import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
-import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
+import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
+import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
+import { rememberListCheck } from "./list-checks.ts";
+import { withOutputs } from "./list-reads.ts";
+import { asideSteps, ListTests } from "./list-tests.ts";
+import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
-import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
-import { runSearch } from "./searches.ts";
-import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
-import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
-import { loadPrereqs, loadSetup } from "./setup.ts";
-import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
+import { rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
+import { SETTINGS_NODE } from "./open-settings.ts";
+import { assumptionReader, draftTriggerTypes, type Earned, endOf, isCommand, nodeTestError, provenNodes, recordRealRows, restsOn, type RowEnd, rowlessPassErrors, runNodes, type RunRead, runsOnSnapshot, type Supply, testRunsOf, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls, whereStopped } from "./verify-evidence.ts";
+import { type RowSource, rowSources } from "./row-source.ts";
+import { runSearch, searchGoesOn } from "./searches.ts";
+import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
+import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
+import { loadPrereqs, loadSetup, playSettings } from "./setup.ts";
+import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
+import { clayPassing, type Passing } from "./passing.ts";
+import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
+import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
+import { describeSibling } from "./live-workflows.ts";
+import { liveBesides } from "./overlap.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
+import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -147,6 +163,18 @@ export function fieldMapErrors(f: Factory, play: PlayState, stage: "build" | "ve
 }
 
 /**
+ * What Clay's own validation finds wrong with the draft Verify is about to test, [] when it passes or gives no verdict.
+ * Build passed it once, but an older gw's draft may name inputs Clay no longer takes, and then no test run says anything.
+ */
+export function draftErrorsBeforeVerify(f: Factory, play: PlayState): string[] {
+  const wf = snapshotOf(f, play)?.workflowId;
+  const verdict = wf ? (clay(f, play, "verify", ["workflows", "graph", "validate", wf]).json as { valid?: unknown; errors?: { message?: unknown }[] } | undefined) : undefined;
+  if (verdict?.valid !== false) return [];
+  const found = (Array.isArray(verdict.errors) ? verdict.errors : []).flatMap((e) => (typeof e?.message === "string" && e.message ? [`Clay refuses the draft: ${e.message}`] : []));
+  return found.length ? found : ["Clay refuses the draft and names no reason"];
+}
+
+/**
  * After Build: the graph must validate, every `nodes update` must have been read back, and the engine
  * records the exact draft (snapshot id, credit estimate, diagram) that Verify, Audit and Gate B review.
  */
@@ -189,8 +217,15 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const fieldErrors = fieldMapErrors(f, play, "build", wf);
   if (fieldErrors.length) return fieldErrors;
 
+  /** The draft's steps, read once: the graph is checked, and the opt-out lists in it are recorded. */
+  let graphBody: unknown;
   // ORCHID-425: a workflow's draft must be the graph Gate A approved, or Build records every difference with a reason.
   // Function plays have no plan graph; their contract assertions carry no pathNode, so this is a workflow check.
+  let repsHash: string | undefined;
+  let repsUnchecked: boolean | undefined;
+  let steps: unknown;
+  /** What is wrong with the draft, all of it: a Build gets one retry, and fixes only what it is told. */
+  const wrong: string[] = [];
   let planDiff: { source: "table"; differences: string[] } | undefined;
   /** Assertions whose pathNode is a trigger, checked against the draft's triggers once their types are read. */
   const triggerPaths: Array<{ id: string; pathNode: string; trigger: PathTrigger }> = [];
@@ -198,11 +233,13 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const plan = planGraph(dir);
     if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
     const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    graphBody = graphRead.json;
     const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
     if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];
+    steps = graphRead.json;
     const differences = graphDifferences(plan.graph, built);
     const unrecordedGraph = uncoveredDifferences(differences, build.planDeltas);
-    if (unrecordedGraph.length) return unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`);
+    wrong.push(...unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`));
     const contractFile = join(dir, "contract.json");
     if (existsSync(contractFile)) {
       let contract: Contract | null = null;
@@ -221,7 +258,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
         else if (target.kind === "none") missing.push(`contract.json ${a.id} names pathNode "${a.pathNode}", but the built graph has no node by that name (it has ${pathNodeChoices(scope)}); build the node the contract names, or replan so ${a.id} names a node that exists (a plan delta cannot waive this)`);
         else if (target.kind === "ambiguous") missing.push(`contract.json ${a.id} names pathNode "${a.pathNode}", which fits more than one name in the built graph and its triggers (${target.matches.join(", ")}); keep the contract's name on the one that proves ${a.id} and rename the others`);
       }
-      if (missing.length) return missing;
+      wrong.push(...missing);
     }
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
@@ -230,8 +267,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       const lists = planSuppressionLists(readFileSync(join(dir, "plan.md"), "utf8"));
       if (lists.length) {
         // Node and edge reads go through builtGraph, the one parser of Clay's graph shapes; only `code` comes from the raw node.
-        const graphBody = graphRead.json as { nodes?: unknown[]; summary?: { nodes?: unknown[] } } | undefined;
-        const rawNodes = (Array.isArray(graphBody?.nodes) ? graphBody.nodes : Array.isArray(graphBody?.summary?.nodes) ? graphBody.summary.nodes : []) as Array<{ name?: unknown; code?: unknown }>;
+        const raw = graphRead.json as { nodes?: unknown[]; summary?: { nodes?: unknown[] } } | undefined;
+        const rawNodes = (Array.isArray(raw?.nodes) ? raw.nodes : Array.isArray(raw?.summary?.nodes) ? raw.summary.nodes : []) as Array<Record<string, unknown> & { name?: string }>;
         const supErrors: string[] = [];
         for (const name of lists) {
           const expectedName = `[GREENWARE] suppress: ${name}`;
@@ -242,29 +279,48 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
           const pyPath = join(clientDir(f, play.client), "suppression", `${name}.py`);
           if (existsSync(pyPath)) {
             const expectedCode = readFileSync(pyPath, "utf8").trim();
-            const raw = rawNodes.find((n) => n.name === expectedName);
-            const actualCode = typeof raw?.code === "string" ? raw.code.trim() : "";
-            if (actualCode !== expectedCode) {
+            const node = rawNodes.find((n) => n.name === expectedName);
+            const script = node ? stepScript(node) : null;
+            // Not read is not "wrong": it is recorded as not known below, and a person answers for it at Gate B.
+            if (script !== null && script.trim() !== expectedCode) {
               supErrors.push(`node "${expectedName}" does not hold clients/${play.client}/suppression/${name}.py verbatim; copy the generated handler unchanged`);
             }
           }
           if (!built.edges.some((e) => e.from === expectedName)) {
-            supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its suppressed output`);
+            supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its \`clear\` output`);
           }
         }
-        if (supErrors.length) return supErrors;
+        wrong.push(...supErrors);
       }
     }
+    const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt);
+    wrong.push(...reps.errors);
+    repsHash = reps.hash;
+    repsUnchecked = reps.trustsList;
   }
+  // Who gets what it sends or writes outside Clay (ORCHID-772): checked against the plan, and kept for Gate B to show.
+  if (!steps) {
+    const read = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    if (read.exitCode !== 0) return [`could not read the draft's steps to check who gets what: ${errorMessage(read.stderr)}`];
+    steps = read.json;
+  }
+  const { sends, errors: sendErrors } = draftSends({
+    graph: steps, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), says: play.deliverable === "workflow" ? planned(dir) : null,
+    settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
+    onList: onRepList(f, play.client),
+    ref: refString(play),
+  });
+  wrong.push(...sendErrors);
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
-  if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
+  if (snaps.exitCode !== 0 || !latest) return [...wrong, `could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
   const rerecord = needsFreezeRecord(f, play);
   const freeze = readDraftFreeze(f, play, wf, "build");
-  if (typeof freeze === "string") return [freeze];
+  if (typeof freeze === "string") return [...wrong, freeze];
   if (feedback?.buildPending && !rerecord) {
-    const before = snapshotOf(f, play);
+    // Not this play's own: Build writes it anew below, whatever the draft was before (needsFreezeRecord).
+    const before = readSnapshot(f, play).snap;
     // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
     // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
     const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
@@ -273,34 +329,51 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
     // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
-    if (!changed && !(feedback.gate === "B" && build.retestOnly)) {
-      return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
+    // So does a first step that failed on every real record: Build may find that the step is right (ORCHID-782).
+    const mayRetest = feedback.gate === "B" || feedback.firstStep === true;
+    if (!changed && !(mayRetest && build.retestOnly)) {
+      return [...wrong, `No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.firstStep ? '; if the step is right as it is, set "retestOnly" in build.json to why and make no edit, and the play goes on to Verify' : mayRetest ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
-  if (unrecorded) return [unrecorded];
+  if (unrecorded) return [...wrong, unrecorded];
   let planTriggers: Record<string, string> | undefined;
+  let goLiveChanges: GoLiveEdit[] = [];
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
-    if (typeof edits === "string") return [goLiveReplanMessage(play, edits)];
+    if (typeof edits === "string") return [...wrong, goLiveReplanMessage(play, edits)];
+    goLiveChanges = edits;
     const checked = checkedPlanTriggers(
       buildTriggerNames(dir),
       loadPrereqs(dir)?.triggers ?? [],
       Object.entries(freeze.triggerSettings).map(([id, settings]) => ({ id, triggerType: String(settings.triggerType ?? "") })),
     );
-    if (checked.errors.length) return checked.errors;
+    if (checked.errors.length) return [...wrong, ...checked.errors];
     planTriggers = checked.planTriggers;
     const draftTriggers = Object.entries(freeze.triggerSettings).map(([id, settings]) => ({ id, type: String(settings.triggerType ?? "") }));
     const recorded = new Map(Object.entries(planTriggers).map(([id, name]) => [name, id]));
     const unbound = triggerPaths.filter((p) => !draftTriggerId(p.trigger, draftTriggers, recorded));
     if (unbound.length) {
-      return unbound.map((p) => `contract.json ${p.id} names pathNode "${p.pathNode}", the plan's trigger "${p.trigger.name}" (${p.trigger.type}), but the draft ${draftTriggers.some((t) => t.type === p.trigger.type) ? "has several triggers of that type and build.json doesn't say which it is" : "has no trigger of that type; create it"}. Record it in build.json as "triggers": [${JSON.stringify({ name: p.trigger.name, id: "<the draft trigger's id>" })}]`);
+      wrong.push(...unbound.map((p) => `contract.json ${p.id} names pathNode "${p.pathNode}", the plan's trigger "${p.trigger.name}" (${p.trigger.type}), but the draft ${draftTriggers.some((t) => t.type === p.trigger.type) ? "has several triggers of that type and build.json doesn't say which it is" : "has no trigger of that type; create it"}. Record it in build.json as "triggers": [${JSON.stringify({ name: p.trigger.name, id: "<the draft trigger's id>" })}]`));
     }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
-    if (goLive.length) return goLive;
+    wrong.push(...goLive);
   }
-  const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
+  // Every list the steps hold, planned or not: feedback at Gate B can add one that no plan names.
+  let lists: BuiltLists | undefined;
+  const read = (args: string[]) => checkRead(f, play, "build", args);
+  if (members || play.deliverable === "workflow") {
+    if (members) {
+      const graph = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+      if (graph.exitCode !== 0) return [...wrong, `could not read the built function to record which opt-out lists it holds: ${errorMessage(graph.stderr)}`];
+      graphBody = withOutputs(read, wf, graph.json);
+    }
+    lists = builtLists(f, play, graphBody, read, members ?? undefined, goLiveChanges);
+    wrong.push(...lists.errors);
+  }
+  if (wrong.length) return wrong;
+  const takenAt = nowIso();
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeSignedRecord(
@@ -317,14 +390,21 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerHashes: freeze.triggerHashes,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
-      ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
+      // Recorded also when it holds none: every later check then knows Build looked.
+      ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
+      ...(repsHash ? { repsHash } : {}),
+      ...(repsUnchecked ? { repsUnchecked: true as const } : {}),
+      sends,
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
-      takenAt: nowIso(),
+      takenAt,
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
   );
   writeBuiltGraph(f, play, { workflowId: wf, snapshotId: latest.id }, freeze.graph);
+  keepGraphOut(f, play, { written: true });
+  // The signed state names the draft too, so a snapshot.json of another workflow or an earlier Build is told apart.
+  savePlay(f, { ...loadPlay(f, play), builtDraft: { workflowId: wf, snapshotId: latest.id, takenAt } });
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
   const diagram = (d.json as { diagram?: string } | undefined)?.diagram;
   if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), hideClayText(`${diagram}\n`));
@@ -391,64 +471,124 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
-  const exercised = new Set(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))));
+  // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
+  /** The members whose latest node test proves nothing, and why. */
+  const badTests = new Map<string, string>();
+  if (nodeTests.length && f.config.clay === "twin") {
+    try {
+      const ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+      for (const id of target.nodeIds.filter((x) => nodeTests.some((e) => e.args.includes(x)))) {
+        const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId));
+        if (why !== undefined) badTests.set(id, why);
+      }
+    } catch (e) {
+      if (e instanceof ClayUnavailableError || !(e instanceof FactoryError)) throw e;
+      return [e.message];
+    }
+  }
+  const exercised = new Set(target.nodeIds.filter((id) => !badTests.has(id) && nodeTests.some((e) => e.args.includes(id))));
   const byNode = new Map<string, Set<string>>();
+  /** For each row, the nodes it reached only past a step real Clay would fail, and why. */
+  const unproven = new Map<string, Map<string, string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
+  /** Who supplied each row listed, for a pass that rests on it and for the runs that failed. */
+  const supplies = new Map<string, Supply>();
+  const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
+  const sourceOf = rowSources(f, play, wf);
+  /** Of each real row that ran: its trigger, and who supplied it. */
+  const counted = new Map<string, { source: RowSource; trigger: string }>();
+  const tests = new ListTests(snap);
   for (const trigger of new Set(receipts.map((r) => r.triggerId))) {
     const rows = checkRead(f, play, "verify", ["workflows", "test-data", "list", wf, "--trigger", trigger]);
-    const dataset = z.object({ data: z.array(z.object({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
+    const dataset = z.object({ data: z.array(z.looseObject({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
-    const sourceRows = new Set(dataset.data.data.filter((row) => isRealOrigin(row.origin)).map((row) => row.id));
+    const sourceRows = new Map(dataset.data.data.flatMap((row) => (isRealOrigin(row.origin) && sourceOf(row) !== "typed" ? [[row.id, sourceOf(row)] as const] : [])));
+    for (const [id, source] of sourceRows) supplies.set(id, theirs.has(id) ? "real" : source === "csv" ? "file" : source === "run" ? "copied" : "real");
     for (const { rowId, runId, triggerId } of receipts) {
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
-      const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
-      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), status: z.string() })) }).safeParse(result.json);
+      const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, tests.detail]);
+      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), nodeName: z.string().optional().catch(undefined), status: z.string(), clayWouldFail: z.string().optional(), outputs: z.unknown().optional() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
-      for (const n of run.data.nodes) {
-        if (n.status !== "completed") continue;
+      const { proven, unproven: beyond } = provenNodes(run.data.nodes);
+      if (beyond.size) unproven.set(rowId, beyond);
+      tests.add(rowId, proven);
+      for (const n of proven) {
         exercised.add(n.nodeId);
         if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
       }
       runIds.add(runId);
-      if (real) realRows.add(rowId);
+      if (supplies.get(rowId) === "real") realRows.add(rowId);
+      if (real && !theirs.has(rowId)) counted.set(rowId, { source: sourceRows.get(rowId)!, trigger });
     }
   }
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
   const tested = runIds.size ? [...runIds] : rowless ? [...validRuns] : [];
-  if (!tested.length || !target.nodeIds.every((id) => exercised.has(id))) {
-    return [rowless
+  // No row of a real source gets to a step that only people on an opt-out list reach. Gate B says it wasn't run.
+  const aside = asideSteps(snap);
+  const untested = target.nodeIds.filter((id) => !exercised.has(id) && !aside.has(id));
+  if (!tested.length || untested.length) {
+    const why = untested.flatMap((id) => badTests.get(id) ?? [...unproven.values()].flatMap((m) => m.get(id) ?? []).slice(0, 1));
+    if (why.length) return [...new Set(why)].map((w) => `Verify can't count a function group member as tested: ${w}. Send the step back to Build, or test a record that holds the value`);
+    const which = untested.length ? `. No test ran ${untested.map((id) => JSON.stringify(snap.draftNodes?.[id]?.name || id)).join(", ")}` : "";
+    return [`${rowless
       ? "No completed test run or node test covers every function group member on the reviewed snapshot"
-      : "No completed real-source test coverage for every function group member on the reviewed snapshot"];
+      : "No completed real-source test coverage for every function group member on the reviewed snapshot"}${which}`];
   }
   // The same evidence a workflow's pass needs: enough distinct real rows through the node, and a holdout's gold data on file.
   const contract = readJson(join(dir, "contract.json"), Contract);
-  const passed = contract.assertions.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status === "passed");
+  const passed = contract.assertions.filter((a) => ["passed", "step_tested"].includes(report.verdicts.find((v) => v.id === a.id)?.status ?? ""));
   const withoutRows = new Set<string>();
+  const earned = new Map<string, Earned>();
   const rowlessErrors = passed.flatMap((a) => {
     const check = rowlessCheck(a);
-    // The graph alone proves a deterministic graph check, whatever rows the function has (ORCHID-733).
-    if (!check || (!rowless && check !== "graph")) return [];
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
     const nodeId = verdict.nodeId ?? "";
+    const claimsRows = verdict.status === "passed";
+    // Rows prove any check they reached; the graph alone proves a deterministic graph check, whatever rows the function has
+    // (ORCHID-733); a test of a code or conditional step alone is its own result (ORCHID-782), as in a workflow's Verify.
+    const refusal = check === "graph" || (check && rowless) ? null : stepTestRefusal(a, [snap.draftNodes?.[nodeId]?.nodeType]);
+    if (claimsRows && check !== "graph" && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (!check || refusal) return claimsRows ? [] : [`verification.json: ${a.id} can't rest on a step test: ${refusal}. Pass it on real rows, or mark it unverified`];
     const problems = target.nodeIds.includes(nodeId)
-      ? rowlessPassErrors(a.id, check, nodeId, wf, checked)
+      ? [...(check === "node-test" && badTests.has(nodeId) ? [nodeTestError(a.id, badTests.get(nodeId)!)] : []), ...rowlessPassErrors(a.id, check, nodeId, wf, checked)]
       : [`verification.json: ${a.id} passes without rows, so its nodeId must name the function group member it checked`];
     // With a dataset, the rows it cites still prove it when the graph read is missing.
-    if (problems.length && !rowless && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (problems.length && !rowless && claimsRows && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (!problems.length) earned.set(a.id, check === "graph" ? { status: "passed", confirmedBy: "graph" } : { status: "step_tested" });
     if (!problems.length || rowless) withoutRows.add(a.id); // otherwise the row rule below says what the rows lack too
     return problems;
   });
-  const evidence = [...rowlessErrors, ...passingRowErrors(report.verdicts.filter((v) => !withoutRows.has(v.id)), byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
+  const pastFailure = report.verdicts.filter((v) => v.status === "passed" && !withoutRows.has(v.id)).flatMap((v) => unprovenRowErrors(v.id, v.rowIds ?? [], v.nodeId ? [v.nodeId] : [], byNode.get(v.nodeId ?? "") ?? new Set(), unproven));
+  const evidence = [...rowlessErrors, ...pastFailure, ...passingRowErrors(report.verdicts.filter((v) => !withoutRows.has(v.id)), byNode, f.config.minRealRowsPerAssertion), ...holdoutGoldGaps(clientDir(f, play.client), passed)];
   if (evidence.length) return evidence;
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   // Before the evidence is hashed: the count a person sees is the engine's own.
-  recordRealRows(dir, realRows.size);
+  const assumed = assumptionReader(f, play, wf, snap.draftNodes ?? {});
+  for (const a of passed.filter((x) => !earned.has(x.id))) {
+    const verdict = report.verdicts.find((v) => v.id === a.id)!;
+    const rested = verdict.rowIds.filter((id) => byNode.get(verdict.nodeId ?? "")?.has(id)).map((id) => supplies.get(id) ?? "other");
+    earned.set(a.id, { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
+  }
+  // Every test run on this draft that Greenware has a receipt for, the failed ones the report leaves out included.
+  const onDraft = runsOnSnapshot(f, play, wf, snap.snapshotId);
+  const { runs, unnamed } = testRunsOf(f, play, Date.parse(snap.takenAt));
+  const startedRuns = new Map([...runs.filter((x) => onDraft.has(x.runId) || x.at >= Date.parse(snap.takenAt)), ...receipts].map((x) => [x.runId, x.rowId]));
+  const sent = new Map(runs.map((x) => [x.runId, x.at]));
+  const ends: RowEnd[] = [];
+  const setup = new Set(Object.entries(snap.draftNodes ?? {}).filter(([, n]) => n.nodeType === "merge" || n.name === SETTINGS_NODE).map(([id]) => id));
+  for (const [runId, rowId] of startedRuns) {
+    const read = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
+    throwIfClayUnavailable(read);
+    const run = read.exitCode === 0 ? (read.json as RunRead | undefined) : undefined;
+    if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", ...endOf(run, setup, sent.get(runId)) });
+  }
+  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length });
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
-  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));
+  writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } }, ...tests.record() }));
   return [];
 }
 
@@ -568,14 +708,93 @@ export function noteCreditFindings(f: Factory, play: PlayState): void {
   }
 }
 
-/** The snapshot as written: parsed first, so its defaults are what the signature covers. */
-function snapshotRecord(s: Record<string, unknown>) {
-  return SnapshotRecord.parse(s) as unknown as Record<string, unknown>;
+const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
+const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional(), refused: z.boolean().optional() });
+/**
+ * `draft`: Clay refused the draft itself and shows nothing live, so the play goes back to Build instead of waiting for a
+ * retry. `unclear`: Clay's reasons, when they don't show whether the draft is at fault; a person decides. `waits`: the
+ * refusal, while an earlier publish may still put the draft live; the next Publish goes on from it. `final`: running
+ * Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). `passing`:
+ * what the publish itself failed on, when that passes with time, whatever Clay answered since. `backToGateB`: Gate
+ * B's approval doesn't cover what would go live now, so the person is asked again, and `error` is what they are told.
+ */
+type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
+
+/**
+ * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
+ * Clay gives no verdict, because a check that couldn't be read says nothing about the draft.
+ */
+export function clayDraftErrors(f: Factory, play: PlayState, stage: "human" | "publish"): string[] {
+  const snap = snapshotOf(f, play);
+  if (!snap) return []; // Gate B and Publish refuse a missing snapshot themselves
+  const r = clayx(["workflows", "graph", "validate", snap.workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+  const verdict = z.object({ valid: z.boolean(), errors: z.array(z.object({ message: z.string() })).catch([]) }).safeParse(r.json);
+  if (!verdict.success) throw new ClayUnavailableError(`clay workflows graph validate gave no verdict on ${snap.workflowId} (exit ${r.exitCode}): ${errorMessage(r.stderr) || "no answer"}`);
+  if (verdict.data.valid) return [];
+  const found = verdict.data.errors.map((e) => e.message.replace(/\s+/g, " ").trim().slice(0, 400)).filter(Boolean);
+  return found.length ? found : ["Clay says the draft isn't valid and names no error"];
 }
 
-const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: z.object({ id: z.string().min(1), name: z.string() }) });
-const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
+/** The same, for a refusal that already has Clay's reason: null when Clay gives no verdict. */
+function draftErrorsIfRead(f: Factory, play: PlayState): string[] | null {
+  try {
+    return clayDraftErrors(f, play, "publish");
+  } catch (e) {
+    if (e instanceof ClayUnavailableError) return null;
+    throw e;
+  }
+}
+
+/** Clay refused to convert the group: sorted as a refused workflow is, once Clay shows that nothing was converted. */
+function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, failure: string, answer: Parameters<typeof draftRefusal>[0]): PublishResult {
+  const refusal = draftRefusal(answer, draftNames(snap));
+  if (!refusal) return { ok: false, error: `${failure}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
+  const found = refusal.about === "access" ? null : draftErrorsIfRead(f, play);
+  // A conversion leaves a new source snapshot, so the tested one being the latest shows there was none.
+  const now = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
+  const latest = (now.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id;
+  if (now.exitCode !== 0 || latest !== snap.snapshotId) return { ok: false, error: `Clay refused the draft (${capReasons(refusal.reasons).join("; ")}), but Clay didn't confirm that nothing was converted (snapshots list exit ${now.exitCode}, latest ${latest ?? "unknown"}). gw retry reads Clay before anything is sent again.` };
+  const reasons = capReasons([...refusal.reasons, ...(found ?? [])]);
+  if (draftAtFault(refusal, found)) return { ok: false, error: `Clay refused the draft: ${reasons[0]}`, draft: { reasons } };
+  return { ok: false, error: personDecides(play, refusal, failure, "Nothing was converted"), unclear: reasons };
+}
+
+const functionJournal = (f: Factory, play: PlayRef) => join(f.root, ".greenware", "function-publish", play.client, `${play.id}.json`);
+
+/** True once an earlier run sent the conversion to Clay and got an answer: a receipt, or an approval to wait for. */
+function functionSubmitted(f: Factory, play: PlayRef): boolean {
+  const journal = functionJournal(f, play);
+  if (!existsSync(journal)) return false;
+  const { receipt, requestId } = readJson(journal, FunctionSubmission);
+  return !!(receipt || requestId);
+}
+
+/** What changed, or can't be checked, about the opt-out lists of a function Clay holds for approval. `stage`: who reads Clay, Publish or a person. */
+function submittedLists(f: Factory, play: PlayState, snap: SnapshotRecord, stage: "publish" | "human"): { old?: string; unknown?: string } {
+  const lists = draftLists(f, play, stage, snap);
+  const calls = submittedProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: lists.unknown, back: () => rebuildListsCommand(play.client, refString(play)) }, loadApproval(f, play, "B")?.uncheckedCalls);
+  const old = [...lists.old.map((x) => x.replace(/; Build puts the updated list in.*$/, "")), ...(calls.old ? [calls.old] : [])].join("; ");
+  // Not read is not known: a denied function is never submitted again, so only a list known to be old asks for that.
+  const unknown = [...(lists.unread ? [lists.unread] : []), ...(calls.unknown ? [calls.unknown] : [])].join(". ");
+  return { ...(old ? { old } : {}), ...(unknown ? { unknown } : {}) };
+}
+
+const newVersion = (play: PlayState) => `A new version puts it right: ${rebuildListsCommand(play.client, refString(play))}`;
+
+/** What a person is told while Clay waits for a decision about a submitted function. */
+function pendingText(play: PlayState, snap: SnapshotRecord, id: string, { old, unknown }: ReturnType<typeof submittedLists>): string {
+  if (old) return `Clay approval ${id} is pending: don't approve it. ${old}. Deny it in Clay: approving makes the function live as it was submitted. ${newVersion(play)}`;
+  return `Clay approval ${id} is pending. Check that the source is still snapshot ${snap.snapshotId} before deciding it in Clay${unknown ? `, and check this too, which Greenware can't: ${unknown}${/[.!]$/.test(unknown) ? "" : "."} Then` : ";"} gw retry reads that decision without submitting again.`;
+}
+
+/** The pending message of a play whose function Clay still holds, against the lists saved now. Null when it waits for none. Reads Clay, and changes nothing there. */
+export function pendingFunction(f: Factory, play: PlayState): string | null {
+  if (play.stage !== "publish" || play.status !== "blocked" || !buildsFunction(play.deliverable)) return null;
+  // Once decided, gw retry says what happened.
+  const id = /^Publish: Clay approval (aar_[A-Za-z0-9]+) is pending/.exec(play.statusMessage ?? "")?.[1];
+  const { snap } = readSnapshot(f, play);
+  return id && snap ? pendingText(play, snap, id, submittedLists(f, play, snap, "human")) : null;
+}
 
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
@@ -585,11 +804,12 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
       target.play !== refString(play) || functionEvidenceHash(dir) !== target.tested.artifactsHash) {
     return { ok: false, error: "The approved function build and verification must match the engine's tested group, workspace and mode; re-verify before publishing" };
   }
-  const journal = join(f.root, ".greenware", "function-publish", play.client, play.id + ".json");
+  const journal = functionJournal(f, play);
   let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash, approvedAt: approval.at };
   if (existsSync(journal)) {
     const prior = readJson(journal, FunctionSubmission);
-    if (!prior.receipt && !prior.requestId && !sameApproval(prior, approval)) rmSync(journal);
+    // A request that was denied, or that Clay refused once approved, converted nothing: a new approval starts over.
+    if (!prior.receipt && (prior.refused || !prior.requestId) && !sameApproval(prior, approval)) rmSync(journal);
     else {
       submission = prior;
       if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
@@ -611,9 +831,9 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     if (result.exitCode) {
       const id = approvalRequestId(result.stderr);
       if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) {
-        if (!definitelyNotAccepted(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
+        if (mayStillLand(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
         rmSync(journal);
-        return { ok: false, error: `publish-as-function failed: ${errorMessage(result.stderr)}. Clay refused it, so nothing was submitted; gw retry submits it again.` };
+        return functionRefused(f, play, snap, `publish-as-function failed: ${errorMessage(result.stderr)}`, result);
       }
       submission.requestId = id;
       writeJson(journal, submission);
@@ -632,8 +852,15 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
       input: z.union([input, z.object({ input, workspaceId: z.coerce.string().pipe(z.literal(target.workspaceId)).optional() }).strict()]), result: z.unknown(),
     }).safeParse(read.json);
     if (read.exitCode || !request.success) return { ok: false, error: `Cannot confirm the action and target of Clay approval ${id}. Inspect it in Clay; no resubmission.` };
-    if (!request.data.decision) return { ok: false, error: `Clay approval ${id} is pending. Check that the source is still snapshot ${snap.snapshotId} before deciding it in Clay; gw retry reads that decision without submitting again.` };
-    if (request.data.decision === "denied") return { ok: false, error: `Clay approval ${id} was denied. The function was not confirmed; this play will not resubmit it.` };
+    const { old, unknown } = request.data.decision === "approved" ? {} as ReturnType<typeof submittedLists> : submittedLists(f, play, snap, "publish");
+    if (!request.data.decision) return { ok: false, error: pendingText(play, snap, id, { old, unknown }) };
+    const answer = request.data.decision === "denied" ? null : refusedOnApproval(request.data.result);
+    if (request.data.decision === "denied" || answer) {
+      submission.refused = true;
+      writeJson(journal, submission);
+      if (answer) return functionRefused(f, play, snap, `Clay refused the conversion once approval ${id} was given: ${errorMessage(answer.stderr)}`, answer);
+      return { ok: false, error: `Clay approval ${id} was denied, so nothing was converted, and this play will not resubmit it under this approval. ${reopenForDraft(play)} has Build change it, and asks you again${old ? `. ${old}: Build puts the lists in as they are saved now` : ""}` };
+    }
     const receipt = z.union([
       FunctionReceipt,
       z.object({ status: z.number().min(200).max(299).optional(), body: z.union([FunctionReceipt, z.object({ result: FunctionReceipt }).transform((v) => v.result)]) }).transform((v) => v.body),
@@ -687,6 +914,14 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   const id = `workflow:${published.functionId}`;
   let read = clay(f, play, "publish", ["routines", "get", id]);
   if (read.exitCode === 6) {
+    const next = rebuildListsCommand(play.client, refString(play));
+    const lists = draftLists(f, play, "publish", snap, published.functionId);
+    const not = `Function ${published.functionId} is published and recorded, but not registered as the routine ${id}`;
+    // Not read isn't changed: a new version would hold the same lists.
+    if (lists.unread) return { ok: false, error: `${not}: ${lists.unread}. Try again once Clay answers: gw retry ${refString(play)}` };
+    const calls = publishProblem(f, play, { workflowId: published.functionId, version: snap.snapshotId, edits: [], unknown: lists.unknown, back: () => next }, loadApproval(f, play, "B")?.uncheckedCalls);
+    const old = [...lists.old, ...(calls ? [calls] : [])];
+    if (old.length) return { ok: false, error: `${not}: ${old.join("; ")}. A new version puts it right: ${next}` };
     const created = clayx(["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])], {
       factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,
     });
@@ -710,9 +945,9 @@ function stillLive(approval: Approval | null): string {
   return `
 ## Still live; unpublish in Clay
 
-These published workflows share this play's name or trigger and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
+These published workflows share this play's name, trigger or source audience, or are named in its idea, and were still live when ${approval?.by ?? "a person"} approved Gate B (\`--ack-live\`). Greenware has no unpublish command and this play did not touch them: until a person unpublishes them in Clay, they keep running next to this one (double credits, duplicate CRM writes). \`gw clay workflows get <id>\` shows \`publishedSnapshotId: null\` once one is unpublished.
 
-${kept.map((x) => `- ${x.id} "${x.name}" (same ${x.reasons.join(" and ")}): still live; unpublish in Clay`).join("\n")}\n`;
+${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay${x.reasons.every((r) => r === "named") ? " if this play replaces it" : ""}`).join("\n")}\n`;
 }
 
 
@@ -732,10 +967,38 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
  * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
  */
 export function runPublish(f: Factory, play: PlayState): PublishResult {
+  let r: PublishResult;
+  try {
+    r = publishPlay(f, play);
+  } catch (e) {
+    // Clay didn't answer one of the checks: the message says how to try again.
+    if (!(e instanceof DraftUnread)) throw e;
+    return { ok: false, error: e.message };
+  }
+  if (r.ok && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) recordLive(f, play);
+  return r;
+}
+
+/** Signs which version went live, so what Build recorded of its lists is never taken for another version's. A yes to lists nobody could check goes with it. */
+function recordLive(f: Factory, play: PlayState): void {
+  const snap = snapshotOf(f, play);
+  const live = z.object({ workflowId: z.string().optional(), functionId: z.string().optional(), publishedSnapshotId: z.string() }).safeParse(readJson(join(playDir(f, play), "published.json"), z.unknown())).data;
+  const workflowId = live?.functionId ?? live?.workflowId;
+  if (!snap || !workflowId || !live) return;
+  const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
+  // An edit of a step's code changes what the version holds: its steps are read instead.
+  if (typeof edits === "string" || edits.some((e) => e.path.some((x) => /code|script/i.test(x)))) return;
+  savePlay(f, { ...loadPlay(f, play), wentLive: { workflowId, snapshotId: live.publishedSnapshotId, builtSnapshotId: snap.snapshotId } });
+  const approval = loadApproval(f, play, "B");
+  const yes = approval?.uncheckedCalls?.find((x) => x.id === ownLists(play));
+  if (approval && yes?.lists) rememberListCheck(f, play.client, { workflowId, version: live.publishedSnapshotId, lists: yes.lists }, yes.why, approval.by, approval.at);
+}
+
+function publishPlay(f: Factory, play: PlayState): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
-      return error ? { ok: false, error } : { ok: true, versionNumber: null };
+      return error ? { ok: false, error, ...(searchGoesOn(f, play) ? {} : { final: true as const }) } : { ok: true, versionNumber: null };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
@@ -744,8 +1007,13 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {
-    const drift = draftDrift(f, play, "publish", snap);
+    // Once the conversion is submitted, Clay may have made the function: it is read back and recorded whatever its lists
+    // hold. A routine is still not registered on an old one.
+    const submitted = functionSubmitted(f, play);
+    const drift = draftDrift(f, play, "publish", snap, !submitted);
     if (drift.length) return { ok: false, error: driftError(drift) };
+    const calls = submitted ? null : publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, loadApproval(f, play, "B")?.uncheckedCalls);
+    if (calls) return { ok: false, error: `${calls}. Nothing was published` };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
     if (result.ok) writeNativeOps(f, play);
@@ -758,6 +1026,8 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   };
   const dir = playDir(f, play);
   const approval = loadApproval(f, play, "B");
+  /** What the draft said before this run changed or sent anything; a publish that is only recorded now is read when it is. */
+  let found: AtPublish | undefined;
   const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []) => {
     writeJson(join(dir, "published.json"), {
       workflowId: snap.workflowId,
@@ -770,6 +1040,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });
+    const notes = liveNotes(f, play, found ?? neverOnAtPublish(f, play));
     const publishedLine = recovered
       ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
       : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;
@@ -778,18 +1049,24 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
     );
+    settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
     recordFunctionContracts(f, play, snap.workflowId, (args) => {
       const r = clay(f, play, "publish", args);
       if (r.exitCode !== 0) throw new Error(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode})`);
       return r.json;
     });
-    return { ok: true, versionNumber: version?.number ?? null } as const;
+    return { ok: true, versionNumber: version?.number ?? null, ...(notes ? { notes } : {}) } as const;
+  };
+  /** The version is live as sent, but doesn't hold what Gate B approved: not recorded, and a person acts in Clay. */
+  const liveButWrong = (snapshotId: string, back: Parameters<typeof wentLiveWrong>[2]): PublishResult => {
+    settleSeenLive(f, play, snapshotId, true);
+    return { ok: false, error: wentLiveWrong(snap.workflowId, snapshotId, back) };
   };
   const edits = goLiveEdits(f, play);
-  if (typeof edits === "string") return { ok: false, error: `${edits}; nothing was changed or published. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
+  if (typeof edits === "string") return { ok: false, error: `${edits}; gw changed and published nothing now. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
   // The go-live edits are applied to the draft just before publishing, so what goes live is a later snapshot than the one tested.
   const journal = edits.length && approval ? goLiveJournal(f, play, approval.artifactHash) : null;
   const goesLive = edits.length ? journal?.goLiveSnapshotId : snap.snapshotId;
@@ -799,9 +1076,100 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (goesLive && before.publishedSnapshotId === goesLive) {
     if (!edits.length) return record(before, null, true);
     const back = readBackPublished(f, play, snap.workflowId, edits);
-    if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, goesLive, back) };
+    if (typeof back === "string" || back.errors.length) return liveButWrong(goesLive, back);
     return record(before, null, true, back.applied);
   }
+  // Clay refused a draft of this play before: what is live now is a publish that landed late, and a second would hide it.
+  if (play.publishRefused && before.publishedSnapshotId) return { ok: false, error: `${WENT_LIVE}: ${snap.workflowId} at snapshot ${before.publishedSnapshotId}. An earlier publish may have landed late, or somebody published it in Clay. gw published nothing now. ${liveWaysOn(play, `gw retry ${refString(play)}`)}` };
+  let publishing = goesLive ?? snap.snapshotId;
+  /** golive.md's edits as read back from the draft `publishing` is a snapshot of. */
+  let goingLive: AppliedEdit[] = [];
+  const readsFirst = "gw retry reads the workflow before publishing again, so it never publishes a second version of this draft";
+  /** A publish Clay didn't accept: what is live is read from Clay, never worked out from the failure. */
+  const notPublished = (failure: string, refusal: Refused | null, decided?: string, passing: Passing | null = null): PublishResult => {
+    const r = afterRefusal(failure, refusal, decided, passing);
+    // Whatever keeps the play here (a read that failed, values that couldn't be put back, a publish still out), Clay's
+    // refusal is known: the next retry goes on from it, and a reopening gives Build its reasons.
+    return !r.ok && refusal && !r.draft && !r.unclear ? { ...r, waits: { snapshotId: snap.snapshotId, approvedAt: approval!.at, failure: hideClayText(failure), about: refusal.about, reasons: refusal.reasons } } : r;
+  };
+  const afterRefusal = (failure: string, refusal: Refused | null, decided: string | undefined, passing: Passing | null): PublishResult => {
+    /** What a read of the workflow settles by itself: null when Clay shows nothing live. */
+    const settled = (applied: () => AppliedEdit[] | Parameters<typeof wentLiveWrong>[2]): PublishResult | null => {
+      const now = readWorkflow();
+      if (typeof now === "string") return { ok: false, error: `${failure}, and gw ${now}. A version may be live; ${readsFirst}.` };
+      if (now.publishedSnapshotId === publishing) {
+        const held = applied();
+        return Array.isArray(held) ? record(now, null, true, held) : liveButWrong(publishing, held);
+      }
+      return now.publishedSnapshotId ? { ok: false, error: `${failure}, and Clay shows ${snap.workflowId} live at another snapshot, ${now.publishedSnapshotId}. Nothing was recorded, and the play stays here while that version is live: look at it in Clay and unpublish it if it shouldn't run, then gw retry.` } : null;
+    };
+    const readBack = (): AppliedEdit[] | Parameters<typeof wentLiveWrong>[2] => {
+      if (!edits.length) return [];
+      const back = readBackPublished(f, play, snap.workflowId, edits);
+      return typeof back === "string" || back.errors.length ? back : back.applied;
+    };
+    const first = settled(readBack);
+    if (first) return first;
+    if (!refusal && !decided) return { ok: false, error: `${failure}. Clay shows no published version; ${readsFirst}.`, passing };
+    // Until every publish of this draft has a known answer, the draft stays as it was sent: what goes live is the draft
+    // as it is when Clay gets to it, so nobody may change it, neither gw nor Build.
+    const unsure = stillOut(f, play, "publish");
+    if (!refusal) return { ok: false, error: `${failure}. ${unsure ? `${unsure.what}. ${unsure.todo}. Then` : "Clay shows no published version."} ${reopenForDraft(play)}: Build makes another draft, and your approval of that one sends a new request` };
+    if (unsure && refusal.about === "access") return { ok: false, error: `${failure}. Clay shows no published version. ${NO_ACCESS}: fix that in Clay, then gw retry ${refString(play)} publishes the same draft. If it's the draft after all: ${unsure.what}. ${unsure.todo}. Then ${reopenForDraft(play)}` };
+    if (unsure) return { ok: false, error: `${failure}. ${staysFor(play, unsure)}` };
+    const found = refusal.about === "access" ? null : draftErrorsIfRead(f, play);
+    const sent = goingLive.length ? goingLive : readBack();
+    if (edits.length) {
+      // Build and Verify get the draft as it was tested, in test mode, also when a person reopens Gate B from here.
+      const why = revertGoLive(f, play, snap, approval!.artifactHash, edits);
+      if (why) return { ok: false, error: `${failure}. Clay shows nothing live, but golive.md's edits are still in the draft and putting the tested values back failed: ${why}. The play stays here until they are back: gw retry ${refString(play)} tries again, or set them back in Clay yourself first.` };
+    }
+    const goLive = edits.length > 0 && Boolean(found?.length) && draftErrorsIfRead(f, play)?.length === 0;
+    // Read once more, last of all: Clay may have shown the workflow late. A snapshot never changes, so what went live
+    // holds the values read back when it was made, although the draft holds the tested ones again.
+    const last = settled(() => sent);
+    if (last) return last;
+    const reasons = capReasons([...refusal.reasons, ...(found ?? [])]);
+    if (draftAtFault(refusal, found)) return { ok: false, error: failure, draft: { reasons, ...(goLive ? { goLive } : {}) } };
+    return { ok: false, error: personDecides(play, refusal, failure, "Clay shows no published version"), unclear: reasons };
+  };
+  // Clay refused this very draft on an earlier try, and Build couldn't have it yet: go on from that answer. Publishing it
+  // again would only be held or refused again, unless an account or the plan was in the way and is fixed by now.
+  const waits = play.refusalWaits;
+  if (waits && waits.about !== "access" && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
+  /** What Clay may have live although gw published nothing: a version nobody recorded, or an earlier publish with no answer. */
+  const elsewhere = (): string | null => {
+    if (before.publishedSnapshotId) return `Clay shows ${snap.workflowId} live at snapshot ${before.publishedSnapshotId}${before.publishedSnapshotId === snap.snapshotId ? ", the draft as it was tested" : ""}, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run`;
+    const out = stillOut(f, play, "publish");
+    return out && `${out.what}${/ still (?:go live|publish)/.test(out.what) ? "" : ", so a version may still go live"}. ${out.todo}`;
+  };
+  const known = () => elsewhere() ?? "Clay shows no version live";
+  // It isn't live. A publish gw was killed in may still wait in Clay for approval, and no Clay command lists those.
+  const { interrupted, inFlight } = readLedger(f, play.client, undefined, lostLines(f, play));
+  const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
+  if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
+  // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
+  found = neverOnAtPublish(f, play);
+  if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
+  if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
+  // What stays off is the person's to decide, and they decided on what Gate B showed them.
+  const unseen = offUnseen(found, approval?.staysOff);
+  if (unseen) {
+    const live = elsewhere();
+    if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
+    const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
+    if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
+    return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
+  }
+  // What the draft calls, and the lists nobody could check: before anything is sent, and after a publish that already happened was recorded.
+  const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
+  if (calls) {
+    const live = elsewhere();
+    return { ok: false, error: live ? `${calls}. gw published nothing now. ${live}` : `${calls}. Nothing was published` };
+  }
+  // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
+  const beside = liveBesides(f, play, snap.workflowId, approval);
+  if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);
@@ -810,31 +1178,43 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
     return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
   };
-  let publishing = snap.snapshotId;
   if (!edits.length) {
     const why = tested();
     if (why) return { ok: false, error: why };
   } else {
     const prepared = applyGoLive(f, play, snap, approval!.artifactHash, edits, tested);
-    if (typeof prepared === "string") return { ok: false, error: prepared };
+    if (typeof prepared === "string") {
+      const live = elsewhere();
+      return { ok: false, error: live ? `${prepared}. ${live}` : prepared };
+    }
     publishing = prepared.goLiveSnapshotId;
+    goingLive = prepared.applied;
   }
   let r = clay(f, play, "publish", ["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", `greenware ${play.id}`]);
   let out = r.json as { workflow?: { publishedSnapshotId?: string }; publishedVersion?: { id: string; number: number | null } } | undefined;
   // Workspaces that require approval for publishing answer with an approval request. Gate B is the
   // person's consent to publish this exact draft, so approve it (clayx checks action, workflow and Gate B).
   const pending = approvalRequestId(r.stderr);
+  const names = draftNames(snap);
   if (r.exitCode !== 0 && pending) {
     r = clay(f, play, "publish", ["approvals", "approve", pending]);
-    if (r.exitCode !== 0) return { ok: false, error: `publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(r.stderr)}` };
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
+    const refused = r.exitCode !== 0 ? r : refusedOnApproval(result);
+    if (refused) {
+      // Publishing again would ask Clay for a second approval while this one is still open.
+      const stops = (r: PublishResult): PublishResult => (r.ok ? r : { ...r, final: true });
+      const refusal = draftRefusal(refused, names);
+      // Clay can answer with a request it already had, and that one runs nothing any more.
+      const decided = refusal || mayStillLand(refused) ? null : approvalDecision(f, play, pending, "publish");
+      if (decided && decided !== "unread") return stops(notPublished(`${ALREADY_DECIDED} ${pending}, which is already ${decided}, so approving it does nothing`, null, decided));
+      return stops(notPublished(`publish needs Clay approval ${pending}, and approving it failed: ${errorMessage(refused.stderr)}`, refusal));
+    }
     out = ((result as { body?: unknown } | null)?.body ?? result ?? {}) as typeof out;
-  } else if (r.exitCode !== 0) return { ok: false, error: `publish failed: ${errorMessage(r.stderr)}` };
+  } else if (r.exitCode !== 0) return notPublished(`publish failed: ${errorMessage(r.stderr)}`, draftRefusal(r, names), undefined, clayPassing(r));
   // Clay's answer is a claim; only a read of the workflow shows what is live.
   const after = readWorkflow();
-  const retry = "gw retry reads the workflow before publishing again, so it never publishes twice";
-  if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${retry}.` };
-  if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${retry}.` };
+  if (typeof after === "string") return { ok: false, error: `Clay accepted the publish, but ${after}. Nothing was recorded; ${readsFirst}.` };
+  if (!after.publishedSnapshotId) return { ok: false, error: `Clay accepted the publish${pending ? ` (approval ${pending})` : ""}, but ${snap.workflowId} still shows no published version. Nothing was recorded; ${readsFirst}.` };
   const claimed = out?.workflow?.publishedSnapshotId;
   if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
     const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
@@ -843,9 +1223,23 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
   // What went live is read back from Clay, never assumed from the edit having been sent.
   const back = readBackPublished(f, play, snap.workflowId, edits);
-  if (typeof back === "string" || back.errors.length) return { ok: false, error: wentLiveWrong(snap.workflowId, publishing, back) };
+  if (typeof back === "string" || back.errors.length) return liveButWrong(publishing, back);
   return record(after, out?.publishedVersion ?? null, false, back.applied);
 }
+
+/** A refusal a person has to sort out: something outside the draft, or an answer that doesn't show what it is about. */
+const personDecides = (play: PlayState, refusal: Refused, failure: string, shown: string): string =>
+  refusal.about === "access"
+    ? `${failure}. ${shown}. ${NO_ACCESS}: fix that in Clay, then gw retry ${refString(play)} publishes the same draft. If it's the draft after all, ${reopenForDraft(play)}`
+    : `${failure}. ${shown}. ${UNCLEAR}. If it is, ${reopenForDraft(play)}; if something else is, fix that, then gw retry ${refString(play)}`;
+
+/** Why the play stays at Publish while an earlier publish may still land, and what ends that. */
+const staysFor = (play: PlayState, u: MayLand): string => {
+  const again = `gw retry ${refString(play)}`;
+  return u.answer
+    ? `${u.what}, and Build doesn't get the draft until that is known. ${u.todo}. Then, or if one is live, ${again}`
+    : `${u.what}, so the play stays here: ${u.todo.charAt(0).toLowerCase()}${u.todo.slice(1)}, then ${again}`;
+};
 
 /** Publish stopped because the live workflow doesn't hold what Gate B approved going live. It is live: a person acts in Clay. */
 function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { errors: string[] }): string {
@@ -855,7 +1249,10 @@ function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { 
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */
 function driftError(drift: string[]): string {
+  if (onlyListFix(drift)) return `${drift.join("; ")}. Nothing was published`;
   return onlyCutDrift(drift)
     ? `a Gate A cut changed in Clay after Gate B (${drift.join("; ")}); restore it as shown, then gw retry`
+    // Some already say the command that reopens it, with why; a second one without a comment would only be refused.
+    : drift.some((d) => /gw reopen \S+ --gate B --comment /.test(d)) ? `the reviewed draft can't go live as it is. That builds and tests it again, and you approve it again. Why: ${drift.join("; ")}`
     : `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve`;
 }

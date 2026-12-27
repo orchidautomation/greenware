@@ -5,6 +5,7 @@
  */
 import { fstatSync } from "node:fs";
 import { join, relative } from "node:path";
+import { approvalCutShort, cutShortSays, offerSheetOnce } from "../core/client-sheet.ts";
 import { clientNames, clientsInWords, type Factory, FactoryError, findClient, listClients, loadClient, lostClients, nameKey, nearestClients, NotFoundError, resolveClient } from "../core/factory.ts";
 import { assertHeld, moveHeld } from "../core/engine.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -103,8 +104,11 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   const settle = others.length && !asked ? heldPlay(f, play) : null;
   if (settle) notes.unshift(`The idea names ${listed(others.map((o) => o.name), "and")}, ${others.length === 1 ? "another client" : "other clients"} here, so it is saved and not started. ${waysOn(settle)}`);
 
+  notes.push(...cutShortNotes(f, client));
   const notOnboarded = readinessWarning(f, client);
   const lines = [`${green("✓")} Created ${refString(play)}`, ...savedIdea(f, play, idea), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
+  // A client set up before the sheet existed hears about it once, and the play goes on either way.
+  if (!io.json && !notOnboarded && offerSheetOnce(f, client)) lines.push(dim(`New: one page of everything Greenware knows about ${client}, to approve once: gw client sheet ${client}`));
   const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
   const extra = { idea, ...(warnings.length ? { warnings } : {}), ...(settle ? { held: { clients: settle.clients, run: settle.run, move: settle.move } } : {}) };
   if (!settle) return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
@@ -113,6 +117,12 @@ export async function ideaCommand(f: Factory, p: Parsed, io: Io, opts: { noRun?:
   const code = await carryOn(f, asks, { command: "idea", ref: play, created: true, t0, extra, text: (x) => [playLine(x)] }, { noRun: true, lines });
   await tellAboutWait(f, play); // nobody was at a terminal to ask
   return code;
+}
+
+/** What a play starting now should know of an approval that was killed partway: half of it may be what the play goes by. */
+function cutShortNotes(f: Factory, client: string): string[] {
+  const cut = approvalCutShort(f, client);
+  return cut ? [`${cutShortSays(cut)} To see what holds and approve it: gw client sheet ${client}`] : [];
 }
 
 /** `gw idea globex --from acme/p-01`: the words of a held play start for the client a person names, and it stops. */
@@ -129,9 +139,11 @@ async function moveCommand(f: Factory, p: Parsed, io: Io, from: PlayRef, opts: {
   }
   const t0 = nowIso();
   const play = moveHeld(f, from, client, { id: opts.id });
+  const notes = cutShortNotes(f, client);
   const notOnboarded = readinessWarning(f, client);
-  const lines = [`${green("✓")} Created ${refString(play)} from ${refString(from)}, which is stopped`, ...savedIdea(f, play, play.idea), ...notOnboardedLines(f, client, notOnboarded)];
-  const extra = { idea: play.idea, movedFrom: refString(from), ...(notOnboarded ? { warnings: [notOnboarded] } : {}) };
+  const lines = [`${green("✓")} Created ${refString(play)} from ${refString(from)}, which is stopped`, ...savedIdea(f, play, play.idea), ...notes.map((n) => yellow(`! ${n}`)), ...notOnboardedLines(f, client, notOnboarded)];
+  const warnings = [...(notOnboarded ? [notOnboarded] : []), ...notes];
+  const extra = { idea: play.idea, movedFrom: refString(from), ...(warnings.length ? { warnings } : {}) };
   return carryOn(f, io, { command: "idea", ref: play, created: true, t0, extra }, { noRun: opts.noRun, detach: opts.detach, herdrOpen: true, lines });
 }
 

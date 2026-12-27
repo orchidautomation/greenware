@@ -139,7 +139,7 @@ describe("a play tab's layout (ORCHID-282)", () => {
     t.f.config.herdr.maestro = false;
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     savePlay(t.f, { ...loadPlay(t.f, play), stage: "plan", status: "manual", herdr: { stagePaneId: "w1:pS", stageAgent: "gw-x" } });
-    const { herdr, calls } = fake();
+    const { herdr, calls } = fake({ agents: { "gw-x": "w1:pS" } });
     const watch = () => runWatch(t.f, play, { drive: true, herdr, paneId: "w1:p1", maxTicks: 2, intervalMs: 5, render: () => {} });
     await watch();
     expect(calls().some(is("pane", "close"))).toBe(false);
@@ -163,7 +163,7 @@ describe("a play tab's layout (ORCHID-282)", () => {
     expect(calls().some(is("pane", "close"))).toBe(false);
   });
 
-  test("reopening a play whose board is gone closes its old tab and builds the same layout and ratios", async () => {
+  test("reopening a play whose board is gone builds the same layout and ratios in a new tab, with the maestro it had", async () => {
     t = tempFactory();
     const play = createPlay(t.f, "acme", "lookalikes off closed-won");
     const { herdr, calls } = fake();
@@ -173,26 +173,29 @@ describe("a play tab's layout (ORCHID-282)", () => {
       // The board's driver starts the maestro on its first tick.
       await runWatch(t.f, play, { drive: true, herdr, paneId: p.herdr.viewerPaneId!, maxTicks: 1, intervalMs: 5, render: () => {} });
       const c = calls().slice(before);
-      return { p, splits: c.filter(is("pane", "split")).map((x) => [x[2] === p.herdr.viewerPaneId ? "board" : x[2], ...shape(x)]), swaps: c.filter(is("pane", "swap")).length, c };
+      return { p, splits: c.filter(is("pane", "split")).map((x) => [x[2] === p.herdr.viewerPaneId ? "board" : x[2], ...shape(x)]), row: herdr.paneList(p.herdr.workspaceId!).filter((x) => x.tab_id === p.herdr.tabId).length, moves: c.filter(is("pane", "move")).map((x) => x[2] === p.herdr.viewerPaneId), swaps: c.filter(is("pane", "swap")).length, c };
     };
     const first = await build();
     expect(first.splits).toEqual([["board", PLAY_LAYOUT.maestro.direction, String(PLAY_LAYOUT.maestro.ratio)]]);
-    expect(first.swaps).toBe(1); // the maestro moved to the left
+    // The board moved right of the maestro, out of the tab and back; a swap would take the person's focus (ORCHID-781).
+    expect([first.moves, first.swaps, first.row]).toEqual([[true, true], 0, 2]);
 
     // The board pane was closed (or Herdr lost it): the play's tab is half there, maestro and all.
     herdr.paneClose(first.p.herdr.viewerPaneId!);
     const second = await build();
-    expect(second.c).toContainEqual(["tab", "close", first.p.herdr.tabId!]); // the old tab goes, maestro with it
+    expect(herdr.tabLabel(first.p.herdr.tabId!)).toBeNull(); // the old tab goes once the maestro has moved out
     expect(second.p.herdr.tabId).not.toBe(first.p.herdr.tabId);
     expect(second.p.herdr.stagePaneId).toBeUndefined();
-    expect(second.splits).toEqual(first.splits); // a fresh maestro, in the same place, at the same ratio
-    expect(second.swaps).toBe(1);
-    expect(second.c.filter(is("agent", "start")).map((x) => x[2])).toEqual([maestroName(play)]);
+    // The maestro and its conversation go on (ORCHID-781): moved beside the board, which then goes to its right as before.
+    expect([second.splits, second.moves, second.swaps, second.row]).toEqual([[], [false, true, true], 0, 2]);
+    expect(second.c.filter(is("agent", "start"))).toEqual([]);
+    expect(second.c.filter(is("pane", "move")).at(-1)).toEqual(expect.arrayContaining(["--ratio", String(PLAY_LAYOUT.maestro.ratio)]));
+    expect(herdr.agentGet(maestroName(play))?.pane_id).toBe(second.c.find(is("pane", "move"))![2]!);
 
     // While the board is live, reopening changes nothing.
     const again = calls().length;
     expect(ensurePlayTab(t.f, herdr, play).herdr.tabId).toBe(second.p.herdr.tabId);
-    expect(calls().slice(again).some((x) => is("tab", "create")(x) || is("tab", "close")(x))).toBe(false);
+    expect(calls().slice(again).some((x) => is("tab", "create")(x) || is("pane", "close")(x))).toBe(false);
   });
 
   test("a recorded tab id that now names someone else's tab (another session) is left open", () => {

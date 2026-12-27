@@ -13,7 +13,8 @@ import { loadFactory } from "../core/factory.ts";
  * - bubblewrap (no network, no home folder, no other process) or a network namespace on Linux, sandbox-exec on macOS,
  *   when the system has one that works
  * - always: an audit hook that refuses files, sockets, processes and threads, the modules Clay's help lists as
- *   unavailable, limits on CPU, memory and file size, Clay's 1 second for each handler call, a kill from outside,
+ *   unavailable, limits on CPU, memory and file size, Clay's 1 second for each handler call (counted as the time the
+ *   call runs or sleeps, so a busy machine doesn't fail code that Clay would run), a kill from outside,
  *   and a cap on what it returns and prints
  * The audit hook is a fence, not a boundary: a bug in Python itself could get past it. What stands behind it differs:
  * - bubblewrap hides the home folder and blocks the network, so there the hook is a second fence for both
@@ -25,10 +26,14 @@ import { loadFactory } from "../core/factory.ts";
 
 /** Clay's own limit for one handler call (`workflows code test --help`). */
 export const HANDLER_SECONDS = 1;
+/** What one handler call may take by the clock, however little of it the machine gave it. */
+const HANDLER_WALL_SECONDS = 5;
 /** What the interpreter may take on top of its handlers' time, on a busy machine. */
 const STARTUP_MS = 8_000;
-/** All the code of one twin call. The twin's store is locked meanwhile, and other `gw` processes wait 20 seconds for it. */
+/** All the code of one twin call, in the handlers' own time: the same rows pass or fail on any machine. */
 export const CODE_BUDGET_MS = 15_000;
+/** The same by the clock, starting the interpreters included. The twin's store is locked meanwhile (WAIT_MS and LOCK_STALE_MS in twin-store.ts are both longer). */
+export const CODE_WALL_MS = 40_000;
 /** The twin's own cap: Clay's is not recorded. */
 export const MAX_OUTPUT_BYTES = 256 * 1024;
 const MAX_PRINT_CHARS = 16 * 1024;
@@ -57,6 +62,8 @@ export interface HandlerResult {
   /** Set by `context.transition_to(node, branch)` in a conditional's code mode. */
   transition?: { node: string; branch: string | null };
   ms: number;
+  /** The part of `ms` the call ran or slept: what its time limit counts. */
+  used?: number;
 }
 
 /** Modules Clay's help names as unavailable, and those that reach the same things another way. */
@@ -107,10 +114,23 @@ def main():
             return None
     class Timeout(BaseException):
         pass
+    timer, real, mono, cpu, pause = signal.setitimer, signal.ITIMER_REAL, time.monotonic, time.process_time, time.sleep
+    # What counts against the limit: the time the call ran, and the time it slept. Not the time it waited for the machine.
+    began, ran, slept, asleep = 0.0, 0.0, 0.0, None
+    def used():
+        return cpu() - ran + slept + (0.0 if asleep is None else mono() - asleep)
+    def sleep(secs):
+        nonlocal slept, asleep
+        asleep = mono()
+        try:
+            pause(secs)
+        finally:
+            slept, asleep = slept + mono() - asleep, None
+    time.sleep = sleep
     def expired(*_):
-        raise Timeout()
+        if used() >= seconds or mono() - began >= p["wall"]:
+            raise Timeout()
     signal.signal(signal.SIGALRM, expired)
-    timer, real, mono = signal.setitimer, signal.ITIMER_REAL, time.monotonic
     write = os.write
     def install():
         # The code can patch any Python function or builtin and read any frame, so the guard calls only methods of exact
@@ -168,7 +188,7 @@ def main():
     for call in p["calls"]:
         printed = Printed()
         sys.stdout = sys.stderr = printed
-        started = mono()
+        began, ran, slept, asleep = mono(), cpu(), 0.0, None
         r = {}
         try:
             try:
@@ -196,7 +216,7 @@ def main():
         text = printed.getvalue()
         if text:
             r["print"] = text
-        r["ms"] = round((mono() - started) * 1000)
+        r["ms"], r["used"] = round((mono() - began) * 1000), round(used() * 1000)
         results.append(r)
     data = (mark + dumps(results) + "\n").encode()
     while data:
@@ -251,9 +271,10 @@ function parseResults(line: string, count: number): HandlerResult[] | null {
   }
 }
 
-/** Milliseconds one twin call has spent running code; a new one is made for each call. */
+/** Milliseconds one twin call has spent on code: in the handlers, and by the clock. A new one is made for each call. */
 export interface CodeBudget {
   spent: number;
+  wall?: number;
 }
 
 export interface HandlerOptions {
@@ -273,27 +294,30 @@ export function runHandlers(o: HandlerOptions): HandlerResult[] {
   if (Buffer.byteLength(o.code) > MAX_CODE_BYTES) return o.calls.map(() => ({ ok: false, error: `the code is over ${MAX_CODE_BYTES} bytes`, ms: 0 }));
   const pythons = o.python === null ? [] : interpreters(o.root);
   const mark = `gw-${randomUUID()}:`;
-  const payload = JSON.stringify({ mark, code: o.code, calls: o.calls.map((c) => ({ inputs: c.inputs, ...(c.item ? { item: c.item.value ?? null } : {}) })), seconds: HANDLER_SECONDS, blocked: BLOCKED_MODULES, extensions: BLOCKED_EXTENSIONS, maxOutput: MAX_OUTPUT_BYTES, maxPrint: MAX_PRINT_CHARS });
+  const payload = JSON.stringify({ mark, code: o.code, calls: o.calls.map((c) => ({ inputs: c.inputs, ...(c.item ? { item: c.item.value ?? null } : {}) })), seconds: HANDLER_SECONDS, wall: HANDLER_WALL_SECONDS, blocked: BLOCKED_MODULES, extensions: BLOCKED_EXTENSIONS, maxOutput: MAX_OUTPUT_BYTES, maxPrint: MAX_PRINT_CHARS });
   for (const python of pythons) {
     const work = mkdtempSync(join(tmpdir(), "gw-twin-code-"));
     try {
       for (const box of sandboxes(python, work)) {
-        const left = CODE_BUDGET_MS - o.budget.spent;
-        const allowed = STARTUP_MS + o.calls.length * HANDLER_SECONDS * 1000;
-        const overBudget = () => new CodeUnavailable(`more than ${CODE_BUDGET_MS / 1000} seconds of code in one call`, "run fewer rows at a time");
-        if (left <= 0) throw overBudget();
+        const left = CODE_WALL_MS - (o.budget.wall ?? 0);
+        const allowed = STARTUP_MS + o.calls.length * HANDLER_WALL_SECONDS * 1000;
+        const overBudget = (ms: number, what: string) => new CodeUnavailable(`more than ${ms / 1000} seconds of ${what} in one call`, "run fewer rows at a time");
+        if (o.budget.spent >= CODE_BUDGET_MS) throw overBudget(CODE_BUDGET_MS, "code");
+        if (left <= 0) throw overBudget(CODE_WALL_MS, "waiting for code");
         const started = Date.now();
         const r = spawnSync(box.command, [...box.args, "-I", "-S", "-B", "-c", HARNESS], {
           cwd: box.cwd, env: {}, input: payload, encoding: "utf8", killSignal: "SIGKILL",
           timeout: Math.min(left, allowed), maxBuffer: MAX_OUTPUT_BYTES * (o.calls.length + 1),
         });
-        o.budget.spent += Date.now() - started;
+        const took = Date.now() - started;
+        o.budget.wall = (o.budget.wall ?? 0) + took;
         const lines = (r.stdout ?? "").split("\n").filter((l) => l.startsWith(mark)).map((l) => l.slice(mark.length));
         if (lines[0] !== "ready") continue; // none of the agent's code has run: try the next way to start it
         const answers = lines.length > 1 ? parseResults(lines.at(-1)!, o.calls.length) : null;
-        if (answers) return answers;
+        o.budget.spent += answers ? answers.reduce((n, a) => n + (a.used ?? a.ms), 0) : took;
+        if (answers) return answers.map(({ used: _, ...a }) => a);
         const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || r.signal === "SIGXCPU";
-        if (timedOut && left < allowed) throw overBudget();
+        if (timedOut && left < allowed) throw overBudget(CODE_WALL_MS, "waiting for code");
         // One call took the interpreter down with it: run each alone, so only that one fails. Handlers can change nothing, so running one twice is safe.
         if (o.calls.length > 1) return o.calls.flatMap((c) => runHandlers({ ...o, calls: [c] }));
         const error = timedOut ? `TimeoutError: the code ran longer than ${HANDLER_SECONDS} second` : "the code stopped without returning (it used too much memory or output, or ended the process)";

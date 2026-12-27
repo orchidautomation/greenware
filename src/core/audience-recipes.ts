@@ -4,7 +4,7 @@ import { clayx } from "../clay/clayx.ts";
 import { sameFilter } from "./audience-filter.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { nowIso, writeAtomic, writeJson } from "./fsutil.ts";
+import { nowIso, readText, writeAtomic, writeJson } from "./fsutil.ts";
 import { unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { hideFilter, hideQuery, keep, rawOf } from "./kept-filter.ts";
 import { holdsMarker } from "./private-data.ts";
@@ -54,6 +54,9 @@ export function findRecipe(recipes: readonly AudienceRecipe[], cite: string, rol
 export function rowAudienceIds(row: Pick<AudienceRow, "audience" | "origin">): string[] {
   return [...new Set(`${row.audience} ${row.origin}`.match(AUDIENCE_ID) ?? [])];
 }
+
+/** What a person does about a recipes file gw can't trust. */
+export const recipesWayOut = (problem: string): string => (/\bsecret\b/.test(problem) ? "Then try again" : `Restore that file from git, or delete it and plan again the plays that reuse its audiences`);
 
 interface ReadRecipes {
   recipes: AudienceRecipe[];
@@ -124,9 +127,10 @@ function keptRecipe(root: string, r: AudienceRecipe): AudienceRecipe {
   return cut.hash ? { ...r, ...cut.shown, cutHash: cut.hash } : r;
 }
 
-/** The recipes file as a stage's context has it, which git ignores. Not signed: no stage checks a signature. */
+/** The recipes file as a stage's context has it, which git ignores. Not signed: no stage checks a signature, so a failed one is noted in it. */
 export function writeRecipesContext(f: Factory, clientId: string, path: string): void {
   const read = recipesHere(f, clientId);
+  if (read.problem && readRecipesFile(path).problem === null) writeJson(path, { ...(JSON.parse(readFileSync(path, "utf8")) as object), problem: read.problem });
   if (read.exists && !read.problem && readRecipesFile(path).recipes.some((r) => r.cutHash)) writeJson(path, { recipes: read.recipes });
 }
 
@@ -180,7 +184,16 @@ export function saveRecipes(f: Factory, clientId: string, recipes: AudienceRecip
 
 /** Rewrite clients/<id>/audiences.md from the recipes and the latest workspace inventory. */
 export function renderAudiencesMd(f: Factory, clientId: string): void {
-  const { recipes: raw, problem } = loadRecipes(f, clientId);
+  writeAtomic(join(clientDir(f, clientId), AUDIENCES_MD), audiencesMarkdown(f, clientId, loadRecipes(f, clientId)));
+}
+
+/** audiences.md for recipes that aren't what the disk holds (the ones a play's commit holds). */
+export function audiencesPage(f: Factory, clientId: string, recipes: unknown): string {
+  const read = AudienceRecipesFile.parse({ recipes });
+  return audiencesMarkdown(f, clientId, { recipes: read.recipes.map((r) => rawRecipe(f.root, r)), problem: null });
+}
+
+function audiencesMarkdown(f: Factory, clientId: string, { recipes: raw, problem }: Pick<ReadRecipes, "recipes" | "problem">): string {
   const recipes = raw.map((r) => ({ ...r, ...shownCut(f.root, r) }));
   const recorded = new Map(raw.map((r) => [r.key, r]));
   const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
@@ -209,10 +222,7 @@ export function renderAudiencesMd(f: Factory, clientId: string): void {
     active.length ? active.map(line).join("\n") : "- none yet",
     ...(superseded.length ? ["", "## Superseded (don't reuse)", "", superseded.map(line).join("\n")] : []),
   ].join("\n");
-  writeAtomic(
-    join(clientDir(f, clientId), AUDIENCES_MD),
-    `# Audience recipes\n\nThe source and suppression cuts earlier plays of this client ran on, recorded when a person approved their Gate B. To reuse one, name its saved audience as an existing row and cite it in the row's Justification (\`recipe <slug>\`), with the recipe's key as the row's Key: Gate A reviews the saved audience against the recipe's filter and DSL, so don't re-type them in prereqs.json. Generated from ${RECIPES_FILE}; don't edit.\n\n${body}\n${problem ? `\n> ${problem}: Gate A won't reuse these recipes until Gate B records them again.\n` : ""}`,
-  );
+  return `# Audience recipes\n\nThe source and suppression cuts earlier plays of this client ran on, recorded when a person approved their Gate B. To reuse one, name its saved audience as an existing row and cite it in the row's Justification (\`recipe <slug>\`), with the recipe's key as the row's Key: Gate A reviews the saved audience against the recipe's filter and DSL, so don't re-type them in prereqs.json. Generated from ${RECIPES_FILE}; don't edit.\n\n${body}\n${problem ? `\n> ${problem}: Gate A won't reuse these recipes until Gate B records them again.\n` : ""}`;
 }
 
 /**
@@ -277,14 +287,12 @@ function reusedFunctions(planText: string): string[] {
  */
 export function recordRecipes(f: Factory, ref: PlayRef, prereqs: Prereqs | null, setup: { audiences: Record<string, string> } | null): { recorded: string[]; skipped: string[] } {
   const play = loadPlay(f, ref);
-  const dir = playDir(f, ref);
-  const planPath = join(dir, "plan.md");
-  if (!existsSync(planPath)) return { recorded: [], skipped: [] };
-  const planText = readFileSync(planPath, "utf8");
+  const planText = readText(join(playDir(f, ref), "plan.md"));
+  if (!planText) return { recorded: [], skipped: [] };
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => (RECIPE_ROLES as readonly string[]).includes(r.role.toLowerCase()) && RECIPE_KEY.test(r.key));
   if (!rows.length) return { recorded: [], skipped: [] };
   const read = loadRecipes(f, play.client);
-  if (read.problem) return { recorded: [], skipped: [`${read.problem}; no recipe recorded`] };
+  if (read.problem) return { recorded: [], skipped: [`${read.problem}. ${recipesWayOut(read.problem)}`] };
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "human" as const, play: ref, mode: f.config.clay };
   const functions = reusedFunctions(planText);
@@ -353,7 +361,9 @@ export function recipeCitationErrors(dir: string, role: string, row: AudienceRow
   const read = readRecipesFile(join(context, RECIPES_FILE));
   if (!read.exists) return [];
   const where = 'plan.md "## Audiences"';
-  if (read.problem) return [`${where}: ${label} cites a recipe, but the client's ${read.problem}`];
+  if (read.problem) return [`${where}: ${label} cites a recipe, but the client's ${read.problem}. ${recipesWayOut(read.problem)}`];
+  // Written by writeRecipesContext: the file isn't as gw signed it, so what it lacks says nothing about the client.
+  const { problem: unsigned } = JSON.parse(readFileSync(join(context, RECIPES_FILE), "utf8")) as { problem?: string };
   const facts = readWorkspaceFacts(join(context, "workspace.json"));
   const errors: string[] = [];
   const known = read.recipes.filter((r) => r.status === "active").map((r) => `recipe ${RECIPE_KEY.exec(r.key)?.[2]} (${r.key})`);
@@ -361,6 +371,10 @@ export function recipeCitationErrors(dir: string, role: string, row: AudienceRow
   const justification = row.justification.replace(/(\d),(?=\d{3}\b)/g, "$1");
   for (const slug of slugs) {
     const r = findRecipe(read.recipes, slug, role);
+    if (!r && unsigned) {
+      errors.push(`${where}: ${label} cites recipe ${slug}, which can't be looked up: the client's ${unsigned}. ${recipesWayOut(unsigned)}`);
+      continue;
+    }
     if (!r) {
       errors.push(`${where}: ${label} cites recipe ${slug}, which isn't one of this client's audience recipes (audiences.md${known.length ? `: ${known.join(", ")}` : ", which lists none active"}); cite one it lists, a std: key or candidate, or say why no candidate fits`);
       continue;

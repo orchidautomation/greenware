@@ -3,7 +3,7 @@
  * two versions of the source and takes about a minute, so a person runs it; this suite never does.
  */
 import { expect, test } from "bun:test";
-import { type ExpectedFailure, exitCode, judge, newestTag, type Outcome, parseArgs, type Verdict } from "../scripts/upgrade-check.ts";
+import { type ExpectedFailure, exitCode, judge, newestTag, nextCommand, type Outcome, parseArgs, stepBack, type Verdict } from "../scripts/upgrade-check.ts";
 
 const entry: ExpectedFailure = { from: "v0.20.1", stop: "gate-b", message: 'maps "entity_type", which is not an input', issue: "ORCHID-770" };
 const failed = (output: string, over: Partial<Outcome> = {}): Outcome => ({ stop: "gate-b", ok: false, upgraded: true, output, ...over });
@@ -58,4 +58,17 @@ test("arguments it can't use are refused, not ignored", () => {
   expect(parseArgs(["--from"])).toBeNull();
   expect(parseArgs(["--from", "--keep"])).toBeNull();
   expect(parseArgs(["--form", "v0.20.1"])).toBeNull();
+});
+
+test("a play whose old plan or draft is refused goes back with the command gw prints, not a second try", () => {
+  const replan = { action: "reject_gate", replan: true, command: 'gw reject acme/look-01 --gate A --to plan --comment "<their rulings for the replan>"' };
+  expect(nextCommand({ stage: "gate_a", status: "gate" }, replan)).toEqual(["reject", "acme/look-01", "--gate", "A", "--to", "plan", "--comment", "Write it again under the new gw"]);
+  expect(nextCommand({ stage: "publish", status: "blocked" }, { action: "reopen", command: 'gw reopen acme/look-01 --gate B --comment "Fix what Clay refused"' })).toEqual(["reopen", "acme/look-01", "--gate", "B", "--comment", "Fix what Clay refused"]);
+  expect(nextCommand({ stage: "gate_a", status: "gate" }, { action: "approve_gate", command: "gw approve acme/look-01 --gate A" })?.[0]).toBe("approve");
+});
+
+test("a play gw can only tell a person to retry is stuck", () => {
+  const retry = { action: "retry", command: "gw retry acme/look-01" };
+  expect(stepBack(retry)).toBeUndefined();
+  expect(nextCommand({ stage: "publish", status: "blocked" }, retry)).toBeUndefined();
 });

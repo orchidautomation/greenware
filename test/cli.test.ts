@@ -88,7 +88,12 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(forged.exitCode).toBe(77);
   expect(JSON.parse(forged.stderr.toString()).error.code).toBe("untrusted_stage");
 
-  const published = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards");
+  // Nobody was shown this review yet: the first yes shows it, and the command it prints approves it.
+  const unseen = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards");
+  expect(unseen.code).toBe(1);
+  expect(unseen.err).toContain("nothing was approved, because you haven't been shown this review yet.");
+  const expect_ = /--expect ([0-9a-f]{64})/.exec(unseen.err)![1]!;
+  const published = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--expect", expect_, "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards");
   expect(published.code).toBe(0);
   expect(published.out).toContain("done");
 }, 60_000);
@@ -181,7 +186,7 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
     expect(oneLine(blocked.err)).toContain("prereqs.json");
     expect(existsSync(join(dir, "approvals", "A.json"))).toBe(false);
   }
-  writeFileSync(pre, JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], audiences: [{ ...a, filter }] }));
+  writeFileSync(pre, JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], risks: [], audiences: [{ ...a, filter }] }));
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Fixture without holdouts").out).toContain("is at Gate B");
   expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(2);
 }, 60_000);
@@ -304,7 +309,6 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
   const config = join(root, "factory.yaml");
   writeFileSync(config, readFileSync(config, "utf8").replace("maxUnverifiedShare: 0.3", "maxUnverifiedShare: 0"));
   expect(gw("answer", ref, "--defaults").out).toContain("gold/closed_won.csv");
-  expect(gw("approve", ref, "--gate", "A").err).toContain("--waive-gold");
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("is at Gate B");
   const file = join(root, "plays", ref, "verification.json");
   const first = JSON.parse(readFileSync(file, "utf8")).runs[0];
@@ -312,6 +316,7 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
   const second = JSON.parse(readFileSync(file, "utf8")).runs.find((r: { rowId: string }) => r.rowId === first.rowId);
   expect(second.runId).not.toBe(first.runId);
   expect(gw("approve", ref, "--gate", "B").err).toContain("--accept-unverified");
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
 }, 60_000);
 
@@ -319,6 +324,7 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   const ref = twinPlay();
   gw("answer", ref, "--defaults");
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("is at Gate B");
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
   gw("idea", "acme", "change Closed-won lookalikes to the last 30 days", "--id", "p-02");
   gw("answer", "acme/p-02", "--defaults");
@@ -327,10 +333,10 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest");
   expect(refused.code).not.toBe(0);
-  expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name)');
+  expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name and audience)');
   expect(refused.err).toContain("unpublish it in Clay and approve again, or approve with --ack-live wf_twin1");
   expect(gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-live", "wf_twin1", "--ack-no-standards").out).toContain("done");
-  expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name): still live; unpublish in Clay');
+  expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name and audience): still live; unpublish in Clay');
 }, 120_000);
 
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, the other waits unruled until accepted, and Gate B shows both", () => {
@@ -372,7 +378,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   expect(ruled.out).toContain("is manual (needs you) at Audit");
   expect(gw("show", "acme/p-01").out.replace(/\n +|\n/g, " ")).toContain("needs a human: F2: [safety] budget counts data credits only (raised on an earlier draft and still unruled)");
   const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
-  expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is");
+  expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is\n  comment: Data credits only is fine\n");
   expect(accepted.out).toContain("is at Gate B");
   const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
   // F1 was sent to Build and the run after it raised nothing new; F2 was accepted on the draft Gate B approves.
@@ -901,7 +907,7 @@ test("reads of a missing play or client fail instead of looking like success", (
     expect(r.code).toBe(1);
     // With --json the same error is also the one line on stdout, and stderr keeps its single `gw:` line.
     if (args.includes("--json")) {
-      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean-" } });
+      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean" } });
       expect(r.err.trim().split("\n")).toHaveLength(1);
       expect(r.err).toStartWith('gw: Unknown client "nope"');
     } else {
@@ -932,7 +938,7 @@ test("a client id `gw client add` would refuse is called invalid, with no `gw cl
   // A valid id with no folder: the clients there are, then how to add it, because `gw client add` can.
   const missing = gw("status", "nosuch");
   expect(missing.code).toBe(1);
-  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean-\n');
+  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean\n');
 }, 60_000);
 
 test("errors are one line: usage and schema errors exit 2, internal errors exit 1 with the stack behind GW_DEBUG", () => {

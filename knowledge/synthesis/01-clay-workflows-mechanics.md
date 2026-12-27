@@ -72,7 +72,7 @@ Some Clay plans don't include Audiences from the CLI, MCP or API: every `clay au
 | Atom | With Audiences | Without Audiences |
 |---|---|---|
 | Source (what a run starts from) | segment or segment schedule | `csv` trigger (`clay workflows triggers csv run`, rows from a CRM export), `webhook` (the CRM or another tool POSTs each record), `schedule`, or Find leads where enabled |
-| Suppression | a suppression segment, or a house suppression function that reads one | a factory list (`gw client suppression <client> <name> --csv <file>`), which Build turns into the generated `[GREENWARE] suppress: <name>` code node (`suppression/<name>.py`, used verbatim; output `suppressed`, `key`) |
+| Suppression | a suppression segment, or a house suppression function that reads one | a factory list (`gw client suppression <client> <name> --csv <file>`), which Build turns into the generated `[GREENWARE] suppress: <name>` code node (`suppression/<name>.py`, used verbatim; outputs `clear`, `suppressed`, `reason`, `key`; only `clear` True goes on) |
 | Output (where results land) | Write to Audiences (`upsert-audiences-record`) | a `[GREENWARE] result` code node holding each run's result, exported with `clay workflows runs export start <wf> --node <result node> --status completed` → `deliverables/results.csv` (`gw export <play>`). A connected CRM, sequencer or Slack action may also receive them |
 | Holdouts | `gw client gold --audience` | `gw client gold <client> <name> --csv <CRM export>` |
 | Prerequisites | `[GREENWARE]` fields and segments in `prereqs.json` | none: `prereqs.json` lists no fields or audiences |
@@ -113,7 +113,7 @@ General rules for every node:
 - Update with `nodes update <wf> <nodeId> --input …`. **Only the fields you send change**, but `incomingEdges` is a **full replacement**: an edge you omit, including the trigger edge, is silently removed. To send a node back for editing, take `.node` from `nodes get`, not the whole envelope; sending the envelope is a `validation_error`. `null` clears a field.
 - In Clay, a person can delete a node with `nodes delete <wf> <nodeId>`. Edges are cleaned up server-side and the result lists `affectedNodeIds`. Greenware's agents can't delete nodes.
 - Test one node with `nodes test <wf> <nodeId> --source-run <runId>` and/or `--inputs <json>`. This is a **partial run**: only that node executes, nothing downstream runs, and it returns at once. Never use it to recover failed runs.
-- Clay CLI 1.32: `nodes test <wf> <nodeId> --source-run <runId> --from-here` runs that node **and its downstream path** on the current draft, reusing the source run's saved upstream results (new or unexecuted nodes resolve their mappings from those results). After fixing one node, this re-tests what it feeds without re-paying for the nodes above it. It needs `--source-run` and takes no `--inputs`. `gw clay` prices every node on the path and refuses a path with a node that can write outside Clay (`downstream_writes_outside`).
+- Clay CLI 1.32: `nodes test <wf> <nodeId> --source-run <runId> --from-here` runs that node **and its downstream path** on the current draft, reusing the source run's saved upstream results (new or unexecuted nodes resolve their mappings from those results). After fixing one node, this re-tests what it feeds without re-paying for the nodes above it. It needs `--source-run` and takes no `--inputs`. `gw clay` prices every node on the path and refuses a path with a node that can write outside Clay (`test_writes_outside`), even one behind a live-run check: the source run's values, not the draft's, decide its routes.
 - After every write, read back with `nodes get` or `graph get --mode full` to confirm the change persisted.
 - Mermaid shapes in `clay workflows diagram`: trigger = stadium, agent = rectangle, tool = rounded, code = subroutine, conditional = diamond, map/fork/join = hexagon, reduce = cylinder, collect = circle.
 
@@ -470,7 +470,7 @@ Source: `CLI §workflows test-data *`.
 |---|---|---|
 | `test-data list <wf> [--trigger]` | Show the dataset rows | Row `origin`: `search`, `csv`, `record`, `run`, `ai`, `manual` |
 | `test-data seed <wf> [--trigger]` | Fill an **empty** dataset once from the source | About 10 search hits (may spend search credits), the first CSV rows, the first segment records, or **AI rows** for manual and webhook triggers. `seeded:false` with empty data means the source found nothing. |
-| `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** `--count` is 1–50 and not available for Find leads. Can need approval. `recordId` rows only on `audience_segment` and `audience_scheduled` triggers; on any other (`audience_signal` included) Clay refuses: "Only audience triggers hold record test samples". An `audience_signal` trigger's real events are added by a person with `gw test-data <client>/<play> add --signal-event <file>`, never by a stage. |
+| `test-data add <wf> --rows '[{"inputs":{…},"label":"…"}]'` or `--rows '[{"recordId":8814}]'` or `--count n` | Add rows | **At most 50 rows per dataset.** Give no `origin`: Greenware refuses a stage's row that says it is real. `--count` is 1–50 and not available for Find leads. Can need approval. `recordId` rows only on `audience_segment` and `audience_scheduled` triggers; on any other (`audience_signal` included) Clay refuses: "Only audience triggers hold record test samples". An `audience_signal` trigger's real events are added by a person with `gw test-data <client>/<play> add --signal-event <file>`, never by a stage. |
 | `test-data run <wf> --rows id,id` or `--all` | One draft run per row; no publish needed | At most 50 ids. Check `failedRows`; exit 0 can hide a partial failure. **Start with one row:** Greenware refuses more until a run of the draft has finished. Can need approval. |
 | `gw test-data <client>/<play> delete --rows … --confirm` | A person removes named rows from their draft | Verify asks the person and reads the dataset back. Clay may ask for its own approval. |
 
@@ -549,7 +549,7 @@ Sources: `WF/SKILL.md`, `WF/testing.md`, `WF/publishing.md`, `WF/presenting.md`,
 
 > **Stage agents: read this first.** Your only shell command is `gw clay <args>`, the guarded wrapper around `clay`. Use one plain command per Bash call, with no `cd` or environment prefix, no `&&` or `;`, no pipe (`| jq`) and no redirect (`> file.json`). Read JSON on stdout; to keep a response, use the Write tool. Build and Verify can change only workflows owned by their play. Build may use `code test` and `nodes test` under its 10-credit allowance; full test runs and seeding belong to Verify. Out-of-band action tests, search mutations and routine runs have no play workflow to meter and are not available to stage agents. A person confirms destructive operations; only the engine publishes after Gate B.
 
-Every `--input`, `--inputs` or `--rows` accepts inline JSON, a file path, or `-` for stdin. Use files (written with the Write tool, relative to the play folder): they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `gw clay workflows <cmd> --help` before using a command for the first time. Keep `--wait` at 90 seconds or less.
+Every `--input`, `--inputs` or `--rows` accepts inline JSON or a file path (`-`, for stdin, is refused by `gw clay` in every write). Use files (written with the Write tool, relative to the play folder): they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `gw clay workflows <cmd> --help` before using a command for the first time. Keep `--wait` at 90 seconds or less.
 
 ### Build (and the read-only stages)
 
@@ -619,7 +619,7 @@ gw clay workflows nodes test <wf> <nodeId> --inputs inputs.json          # parti
 gw clay workflows nodes test <wf> <nodeId> --source-run <runId>
 gw clay workflows nodes test <wf> <nodeId> --source-run <runId> --from-here   # node + downstream path, upstream reused
 
-# ── 11. Full draft run on a REAL record (consent first if anything writes outside Clay) ──
+# ── 11. Full draft run on a REAL record (refused if it could reach a write outside Clay: put a live-run check before it) ──
 gw clay workflows test-data run <wf> --trigger <trg> --rows <realRowId>
 #   or: gw clay workflows runs test <wf> --inputs real-record.json
 #   an audience member: gw clay workflows test-data add <wf> --trigger <trg> --rows '[{"recordId":8814}]' first

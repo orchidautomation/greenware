@@ -7,10 +7,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { FACTORY_GITIGNORE, type Factory } from "../core/factory.ts";
 import { PlayBusyError, withPlayLease } from "../core/lease.ts";
+import { sha256 } from "../core/fsutil.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { GENERATED_VALUE, hexBesideService, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
+import { GENERATED_VALUE, hexBesideService, HIDDEN_MARK, holdsMarker, hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
@@ -44,6 +45,30 @@ const listed = (text: string, rule: RegExp) => {
   for (const m of text.matchAll(rule)) if (seen.add(m[0].toLowerCase()).size >= A_LIST) return true;
   return false;
 };
+
+/** A person's name under a name of its own, or under `name` beside something only a person has. */
+const PERSON_NAME = /^(?:first_?name|full_?name|person_?name|contact_?name)$/i;
+const PERSON_DETAIL = /^(?:(?:work_?|personal_?)?email|phone|mobile|linkedin(?:_?(?:url|profile))?|job_?title|title)$/i;
+
+/** Whether a text lists people by phone number or profile, or (in JSON) by name. One written down is a contact; A_LIST of them is a list. */
+function listsPeople(text: string, value: unknown): boolean {
+  if (listed(text, /linkedin\.com(?:\/|%2F)(?:in|pub)(?:\/|%2F)[\w%.-]{1,200}/gi)) return true;
+  const reached = { email: new Set<string>(), "phone number": new Set<string>() };
+  hidePeople(text.replace(/\\u0040/gi, "@"), (kind, said) => reached[kind].add(kind === "email" ? said.toLowerCase() : said.replace(/\D/g, "")));
+  if (reached.email.size >= A_LIST || reached["phone number"].size >= A_LIST) return true;
+  const names = new Set<string>();
+  const look = (v: unknown): void => {
+    if (names.size >= A_LIST || !v || typeof v !== "object") return;
+    if (!Array.isArray(v)) {
+      const said = Object.entries(v).filter((x): x is [string, string] => typeof x[1] === "string" && x[1].trim() !== "");
+      const name = said.find(([k]) => PERSON_NAME.test(k)) ?? (said.some(([k]) => PERSON_DETAIL.test(k)) ? said.find(([k]) => /^name$/i.test(k)) : undefined);
+      if (name) names.add(JSON.stringify([name[1], said.find(([k]) => /^last_?name$/i.test(k))?.[1]]));
+    }
+    for (const x of Object.values(v)) look(x);
+  };
+  look(value);
+  return names.size >= A_LIST;
+}
 
 /**
  * The files that say which people a play reaches and leaves out. The plan has to hold them exactly, and an older gw
@@ -82,28 +107,44 @@ const OURS = /^(?:plays|clients)\//;
 /** The names Greenware's own records give a hash, and one hash, plain or keyed. */
 const HASH_FIELD = /(?:^mac|[a-z]Macs?|(?:^|[a-z_])[hH]ash(?:es)?)$/;
 const HASH = /^(?:keyed:)?[0-9a-f]{64}$/;
+/** In a play's own signed records: what a person was shown by its hash (`shown`), the ledger's (`ledger.sha`) and the files Plan wrote (`planAsks.wrote`). */
+const RECORD = /^plays\/[^/]+\/[^/]+\/(?:state\.json|approvals\/[^/]+\.json)$/;
+const RECORD_FIELD = /^(?:sha|shown|wrote)$/;
 
 /** A record without gw's own hashes, which are generated and open nothing: `triggerHashes`, `artifactHash`, `mac`. The same object when it has none. */
-function withoutHashes(value: unknown): unknown {
+function withoutHashes(value: unknown, record = false): unknown {
   if (Array.isArray(value)) {
-    const next = value.map(withoutHashes);
+    const next = value.map((v) => withoutHashes(v, record));
     return next.every((v, i) => v === value[i]) ? value : next;
   }
   if (!value || typeof value !== "object") return value;
   const all = (v: unknown): boolean => (typeof v === "string" ? HASH.test(v) : !!v && typeof v === "object" && Object.values(v).every(all));
   const entries = Object.entries(value);
-  const next = entries.filter(([k, v]) => !(HASH_FIELD.test(k) && all(v))).map(([k, v]) => [k, withoutHashes(v)] as const);
+  // A play's own record may say in words, beside the hashes, what it has none for: only the hashes go.
+  const own = (v: unknown): unknown => (Array.isArray(v) ? v.filter((x) => !all(x)) : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).filter(([, x]) => !all(x))) : all(v) ? "" : v);
+  const next = entries.filter(([k, v]) => !(HASH_FIELD.test(k) && all(v))).map(([k, v]) => [k, withoutHashes(record && RECORD_FIELD.test(k) ? own(v) : v, record)] as const);
   return next.length === entries.length && next.every(([, v], i) => v === entries[i]![1]) ? value : Object.fromEntries(next);
+}
+
+/** What a JSON file says without gw's own hashes, as a value and as text. Null for any other text. */
+function ofJson(path: string, text: string): { value: unknown; read: string } | null {
+  if (!/\.json$/i.test(path)) return null;
+  try {
+    const whole: unknown = JSON.parse(text);
+    const value = OURS.test(path) ? withoutHashes(whole, RECORD.test(path)) : whole;
+    return { value, read: value === whole ? text : JSON.stringify(value) };
+  } catch {
+    return null; // not JSON after all: read as text
+  }
 }
 
 /** What a file anywhere in the factory holds that git shouldn't have, or null. */
 function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "login" | "client data"> | null {
-  const key = holdsKey(path, text);
-  if (key === "a key") return key;
+  if (holdsKey(path, text) === "a key") return "a key";
   // The plan holds the people it was approved with, however many. research.md is prose: a list pasted there is a list.
   if (CAN_NAME_PEOPLE.test(path) && !path.endsWith("/research.md")) return null;
-  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";
-  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !path.startsWith("plays/") && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
+  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g) || listsPeople(text, ofJson(path, text)?.value)) return "people's contacts";
+  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
   return null;
 }
 
@@ -115,23 +156,51 @@ function knownKey(was: string, hidden: string): boolean {
 
 /** `a key` by its name or its format; `generated` for a value that only looks like one, which is as often a sheet's or a list's id. */
 function holdsKey(path: string, text: string): "a key" | "generated" | null {
-  let read = text;
-  let value: unknown;
-  if (/\.json$/i.test(path)) {
-    try {
-      const whole: unknown = JSON.parse(text);
-      value = OURS.test(path) ? withoutHashes(whole) : whole;
-      if (value !== whole) read = JSON.stringify(value);
-    } catch {
-      // Not JSON after all: read as text.
-    }
-  }
+  const json = ofJson(path, text);
+  const value = json?.value;
+  const read = json?.read ?? text;
   if (hideCredentials(read) !== read) return "a key";
   // In JSON a key with no shape of its own is known by the setting it stands in.
   const hidden = value !== undefined ? JSON.stringify(hideClay(value)) : OURS.test(path) ? hideKeys(read) : read;
   const before = value !== undefined ? JSON.stringify(value) : read;
   if (hidden === before) return value === undefined && OURS.test(path) && hexBesideService(read) ? "generated" : null;
   return knownKey(before, hidden) ? "a key" : OURS.test(path) ? "generated" : null;
+}
+
+/** What gw saves in git and is about a play or a client: `OURS`, and the pages of the index. */
+const SAVED = /^(?:plays|clients|index)\//;
+const A_MARK = new RegExp(`(\\[${HIDDEN_MARK}: [^\\]\\n]{0,160}\\])`);
+
+/**
+ * The files about to be saved that hold a value that only looks like a key, each with a hash of every such value. The
+ * values themselves go nowhere: the hash is only for naming a file once per value. `files` are as they will be saved.
+ */
+export function mayHoldKeys(files: readonly { path: string; bytes: Buffer }[]): Record<string, string[]> {
+  return Object.fromEntries(files.flatMap(({ path, bytes }): [string, string[]][] => {
+    const text = SAVED.test(path) ? wholeText(path, bytes) : null;
+    if (text === null) return [];
+    const json = ofJson(path, text);
+    const before = json ? JSON.stringify(json.value) : text;
+    const hidden = json ? JSON.stringify(hideClay(json.value)) : hideKeys(text);
+    const values = hidden === before ? [] : takenOut(before, hidden);
+    return values.length ? [[path, [...new Set(values.map((v) => sha256([v]).slice(0, 16)))].sort()]] : [];
+  }));
+}
+
+/** The values that only look like a key, which became marks: what stands between the same words in the text before. */
+function takenOut(before: string, hidden: string): string[] {
+  const parts = hidden.split(A_MARK); // words, mark, words, mark, … words
+  const values: string[] = [];
+  let at = parts[0]!.length;
+  for (let i = 1; i < parts.length; i += 2) {
+    const next = parts[i + 1]!;
+    const end = i + 2 === parts.length ? before.length - next.length : before.indexOf(next, at + 1);
+    const value = before.slice(at, end < at ? undefined : end);
+    if (holdsMarker(parts[i]!, GENERATED_VALUE) || holdsMarker(parts[i]!, GENERATED_VALUE.replace(/^an? /, ""))) if (value !== parts[i]) values.push(value);
+    if (end < at) break;
+    at = end + next.length;
+  }
+  return values;
 }
 
 /** Folders of code and tools a factory's repository may hold too. */
@@ -284,11 +353,11 @@ function rewriteLog(file: string): { lines: number; kinds: Set<string> } | null 
   }
 }
 
-/** Takes private data out of the event logs git tracks, each as the only process running its play. One line for a person per outcome. */
+/** Takes private data out of the event logs git tracks, or would get when gw saves plays, each as the only process running its play. One line for a person per outcome. */
 export function hideOldLogs(f: Factory): string[] {
   const lines: string[] = [];
   let cleaned = 0;
-  for (const path of git(f.root, ["ls-files", "-z", "--", "plays"])?.split("\0").filter((p) => LOG.test(p)) ?? []) {
+  for (const path of git(f.root, ["ls-files", "-z", "--cached", ...(f.config.saves ? ["--others", "--exclude-standard"] : []), "--", "plays"])?.split("\0").filter((p) => LOG.test(p)) ?? []) {
     const [, client, id] = LOG.exec(path)!;
     const file = join(f.root, path);
     const before = textOf(file, LOG_MAX);
@@ -303,6 +372,60 @@ export function hideOldLogs(f: Factory): string[] {
       lines.push(`· ${printable(path)} is in use by a running play; run gw doctor --fix again when it stops`);
     }
   }
-  if (cleaned) lines.push(`  Commit ${cleaned === 1 ? "that event log" : "those event logs"}; what git already recorded stays in its history`);
+  if (cleaned) lines.push(f.config.saves ? "  To save their plays now: gw save --all" : `  Commit ${cleaned === 1 ? "that event log" : "those event logs"}; what git already recorded stays in its history`);
   return lines;
+}
+
+/** Pictures, PDFs, documents and archives. gw writes none, and can't read what is in one. */
+const UNREADABLE = /\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|ico|pdf|rtf|docx?|pptx?|key|pages|odt|ods|odp|zip|gz|tgz|tar|7z|rar|sqlite3?|db|mp[34]|mov|wav|eml|msg|mbox)$/i;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** A file's text, or null when it isn't all text: another encoding, a PDF under any name, a picture inside a page. */
+function wholeText(path: string, bytes: Buffer): string | null {
+  if (UNREADABLE.test(path) || bytes.includes(0)) return null;
+  try {
+    const text = utf8.decode(bytes);
+    return /^\s{0,20}(?:%PDF-|\{\\rtf)/.test(text) || /data:[\w.+/-]{1,80};base64,/i.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
+
+/** Why an event log from an earlier gw isn't ready: `gw doctor --fix` takes the private data out of it, here first. */
+export const OLD_LOG = "holds private data that an earlier gw wrote down";
+
+/**
+ * The same rules for files gw is about to commit by itself (core/record-git.ts), on the very bytes it will commit.
+ * `files` are the ones a factory's .gitignore lets in, as they are; `refused` says which file git shouldn't have, and why.
+ */
+export function readyToCommit(files: readonly { path: string; bytes: Buffer }[]): { files: { path: string; bytes: Buffer }[]; refused: { path: string; why: string }[] } {
+  const ignored = matchesIgnores(files.map((x) => x.path));
+  const ready: { path: string; bytes: Buffer }[] = [];
+  const refused: { path: string; why: string }[] = [];
+  for (const { path, bytes } of files) {
+    if (ignored.has(path)) continue;
+    if (hideCredentials(path) !== path || hidePeople(path) !== path) {
+      refused.push({ path, why: "has a key or a person's contact in its name" });
+      continue;
+    }
+    const log = LOG.test(path);
+    if (bytes.length > (log ? LOG_MAX : READ_MAX)) {
+      refused.push({ path, why: "is too large to check for private data" });
+      continue;
+    }
+    const text = wholeText(path, bytes);
+    if (text === null) {
+      refused.push({ path, why: "isn't plain text (a PDF, a picture or a document), so it can't be checked for private data" });
+      continue;
+    }
+    if (log) {
+      if (cleanLog(text).text !== text) refused.push({ path, why: OLD_LOG });
+      else ready.push({ path, bytes });
+      continue;
+    }
+    const why = holdsPrivate(path, text);
+    if (why) refused.push({ path, why: `holds ${why}` });
+    else ready.push({ path, bytes });
+  }
+  return { files: ready, refused };
 }

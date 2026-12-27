@@ -82,6 +82,12 @@ async function shell(f: Factory) {
 
 const START = `bun ${join(SRC, "cli", "main.ts")} start`;
 const LAST = "in your own words (blank to stop here) › ";
+/** To the last question, past the one about where plays are saved: "not now". */
+async function toLast(sh: Awaited<ReturnType<typeof shell>>): Promise<number> {
+  await sh.says("(blank: not now) › ");
+  sh.type("\r");
+  return sh.says(LAST);
+}
 const LINES = ["Lookalikes of closed won, over $50M", "touch RAN", "", "  - route to `AE` owned 日本語"];
 
 for (const [name, before, after] of [["a terminal that marks a paste", PASTE, END], ["one that doesn't", "", ""]] as const) {
@@ -89,7 +95,7 @@ for (const [name, before, after] of [["a terminal that marks a paste", PASTE, EN
     const f = factory(true);
     const sh = await shell(f);
     sh.type(`${START}\r`);
-    await sh.says(LAST);
+    await toLast(sh);
     sh.type(`${before}${LINES.join("\r")}${after}\r`);
     await sh.says("ready$ ", await sh.says("Everyday commands"));
     await sh.ranNothing();
@@ -114,7 +120,7 @@ test("lines pasted at an earlier question never answer the next one", async () =
 test("Ctrl-C with a paste still coming in: gw ends and the shell runs none of it", async () => {
   const sh = await shell(factory(true));
   sh.type(`${START}\r`);
-  const asked = await sh.says(LAST);
+  const asked = await toLast(sh);
   sh.type("half an idea\u0003touch RAN\rtouch RAN\r");
   await sh.says("ready$ ", asked);
   await sh.ranNothing();
@@ -129,6 +135,24 @@ test("an error, or an exit in the middle, leaves nothing for the shell either", 
     const asked = await sh.says("one › ", sh.screen().length);
     sh.type("first\rtouch RAN\r");
     await sh.says("ready$ ", await sh.says('got "first"', asked));
+  }
+  await sh.ranNothing();
+});
+
+test("Ctrl-C on the client's sheet: gw ends with the command that has the corrections typed so far (ORCHID-763)", async () => {
+  const f = factory(true);
+  const sh = await shell(f);
+  const driver = join(tmp(), "sheet.ts");
+  const asker = { terminal: `import { ttyAsker } from "${SRC}/cli/tty.ts";\nconst a = ttyAsker();\nconst ask = (q: string) => a.question(q);`, readline: `import { rl } from "${SRC}/herdr/interactive.ts";\nconst a = rl();\nconst ask = (q: string) => a.question(q);` };
+  for (const [name, code] of Object.entries(asker)) {
+    writeFileSync(driver, `${code}\nimport { reviewSheet } from "${SRC}/cli/client-sheet.ts";\nimport { loadFactory } from "${SRC}/core/factory.ts";\nawait reviewSheet(loadFactory(${JSON.stringify(f.root)}), "acme", ask, console.log);\nconsole.log("went on");\na.close();\n`);
+    sh.type(`clear; bun ${driver}\r`);
+    await sh.says("Press Enter to approve, or", sh.screen().length);
+    sh.type("persona.default=CFO\r");
+    const asked = await sh.says("Press Enter to approve with 1 correction", sh.screen().length - 1);
+    sh.type("\u0003");
+    const end = await sh.says("ready$ ", asked);
+    expect([name, sh.screen().slice(asked, end).replace(/\s+/g, " ").replaceAll(" \\ ", " ")]).toEqual([name, expect.stringContaining('--correct "persona.default=CFO"')]);
   }
   await sh.ranNothing();
 });

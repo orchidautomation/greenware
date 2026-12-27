@@ -1,5 +1,5 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
 import { costCapWarnings } from "../src/core/credits.ts";
@@ -10,11 +10,13 @@ import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
+import { gateReviewLines } from "../src/core/review.ts";
+import { spentRecordPath } from "../src/core/spent-record.ts";
 import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -73,6 +75,7 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   const ledger = ledgerPath(t.f, "acme");
   const lines = readFileSync(ledger, "utf8").split("\n");
   writeFileSync(ledger, lines.filter((l) => !l.includes('"phase":"metered"')).join("\n"));
+  rmSync(spentRecordPath(t.f, ref)); // the play's own copy still has what the runs cost
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
   expect(showJson(t.f, play).credits).toMatchObject({ measured: null, data: 7, action: 11, estimated: 18, atLeast: false });
   let text = flat(gw("show", "acme/gates").out);
@@ -111,7 +114,7 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
   writeFileSync(contract, saved);
 
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
   await advance(t.f, ref, { runner: scripted });
   expect(flat(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8"))).toContain(line);
 }, 60_000);
@@ -238,3 +241,56 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   // Every view renders the same lines.
   expect(flat(gw("show", "acme/answers").out)).toContain("doesn't repeat your answer: check it applies it");
 }, 30_000);
+
+/** Every line the terminal marks as a warning is in gate.warnings: the same words, whole where the screen shortens them. */
+function missingWarnings(ref: { client: string; id: string }, gate: "A" | "B"): string[] {
+  const play = loadPlay(t.f, ref);
+  const warnings = showJson(t.f, play).gate!.warnings;
+  const shown = gateReviewLines(t.f, play, gate).filter((l) => l.tone === "warn" || l.tone === "bad");
+  expect(shown.length).toBeGreaterThan(0);
+  return shown.map((l) => l.text.trim()).filter((line) => !warnings.some((w) => {
+    let at = 0;
+    return line.split("…").every((part) => (at = w.indexOf(part, at)) >= 0);
+  }));
+}
+
+test("gate.warnings has every warning Gate A shows, whole, with the line it hangs under (ORCHID-764)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
+  await advance(t.f, ref, { runner: scripted });
+  const theirs = `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`;
+  answerQuestion(t.f, ref, "Q1", theirs);
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  const dir = playDir(t.f, ref);
+  const file = join(dir, "prereqs.json");
+  const long = `${"many reasons ".repeat(20)}and the last word`;
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: long }));
+  expect(missingWarnings(ref, "A")).toEqual([]);
+  t.f.config.maxNewFieldsPerPlay = 0;
+  const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  // What a yes accepts without a question is no warning on the list, so it is named here, whole as on the gate's list.
+  expect(warnings.find((w) => w.startsWith("Approving also accepts: "))).toMatch(/over this factory's limit of 0: .*and the last word$/);
+  expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain(long);
+  const mine = warnings.filter((w) => w.startsWith("Q1 you: Only Canada"));
+  expect(mine.length).toBeGreaterThan(0);
+  // Whoever explains the answer sees what was asked; the terminal's line stays as it was.
+  expect(summary.join("\n")).not.toContain(theirs);
+  for (const w of mine) expect(w).toContain(theirs);
+  for (const w of mine) expect(w).toContain("(asked: Which hard ICP filters must every lookalike pass (geography, headcount band)?)");
+  expect(summary.join("\n")).not.toContain("(asked:");
+
+  writeFileSync(join(dir, "requirements.json"), "{");
+  expect(showJson(t.f, loadPlay(t.f, ref)).gate!.warnings[0]).toStartWith("requirements.json can't be read");
+}, 60_000);
+
+test("gate.warnings has every warning Gate B shows, and the build differences the text leaves out (ORCHID-764)", async () => {
+  const ref = await gateB();
+  expect(missingWarnings(ref, "B")).toEqual([]);
+  const { summary, warnings, report } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  expect(report!.planGraph!.differences.length).toBeGreaterThan(6);
+  for (const d of report!.planGraph!.differences) expect(warnings).toContain(`Δ ${d}`);
+  expect(summary.join("\n")).not.toContain('"Rep task: seed AE"');
+  // Building them leaves the text as it was: shortened, and six at most.
+  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "B").filter((l) => l.text.startsWith("  Δ"))).toHaveLength(6);
+}, 60_000);

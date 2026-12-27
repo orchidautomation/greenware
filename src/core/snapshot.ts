@@ -1,12 +1,13 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Factory } from "./factory.ts";
+import { type Factory, FactoryError } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { verifyRecord } from "./integrity.ts";
-import { type PlayRef, playDir } from "./play.ts";
-import { SnapshotRecord } from "./schemas.ts";
+import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { type PlayState, SnapshotRecord } from "./schemas.ts";
 
-export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
+/** The signed record as it stands, or null when it is missing or isn't as the engine wrote it. The signature doesn't say whose it is. */
+export function signedSnapshot(f: Factory, ref: PlayRef): SnapshotRecord | null {
   try {
     const raw = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
     return raw && typeof raw === "object" && verifyRecord(f.root, raw) ? SnapshotRecord.safeParse(raw).data ?? null : null;
@@ -15,10 +16,111 @@ export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
   }
 }
 
+/** What went live, by published.json: the workflow it was built as, and the version tested. */
+function published(f: Factory, ref: PlayRef): { workflowId?: string; built?: string; tested?: string } {
+  try {
+    const p = JSON.parse(readFileSync(join(playDir(f, ref), "published.json"), "utf8")) as { workflowId?: unknown; sourceWorkflowId?: unknown; publishedSnapshotId?: unknown; testedSnapshotId?: unknown; goLive?: { testedSnapshotId?: unknown } } | null;
+    const text = (x: unknown) => (typeof x === "string" ? x : undefined);
+    const source = text(p?.sourceWorkflowId);
+    return { workflowId: text(p?.workflowId), built: source, tested: text(p?.testedSnapshotId ?? p?.goLive?.testedSnapshotId ?? (source ? undefined : p?.publishedSnapshotId)) };
+  } catch {
+    return {}; // Not published, or a record its own reader already calls damaged.
+  }
+}
+
+/** Why a snapshot isn't of what the play published, or null. */
+function notPublished(snap: SnapshotRecord, built: string | undefined, tested: string | undefined): string | null {
+  if (built && snap.workflowId !== built) return `its snapshot.json is of the workflow ${snap.workflowId}, not of ${built}, which it published`;
+  if (tested && snap.snapshotId !== tested) return `its snapshot.json is of the version ${snap.snapshotId}, not of ${tested}, which went live`;
+  return null;
+}
+
+/**
+ * A play's snapshot.json, only when it is that play's own, of the workflow and the version its last Build recorded. The
+ * signature alone says this factory wrote it, not for which play or when. `problem`: a signed file that is another's.
+ * A play built by an earlier gw has no `builtDraft` in its signed state; once it is published, published.json says which
+ * draft it was, and until then its Gate B approval is bound to the file (gates.ts).
+ */
+export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord | null; problem?: string } {
+  const snap = signedSnapshot(f, ref);
+  if (!snap) return { snap };
+  const not = (problem: string) => ({ snap: null, problem });
+  if (snap.play !== undefined && snap.play !== refString(ref)) return not(`its snapshot.json is ${snap.play}'s, not its own`);
+  let play: PlayState;
+  try {
+    play = loadPlay(f, ref);
+  } catch (e) {
+    return not(`nobody can tell which draft its snapshot.json should be of: ${(e as Error).message}`);
+  }
+  const built = play.builtDraft;
+  if (built) {
+    if (snap.workflowId !== built.workflowId) return not(`its snapshot.json is of the workflow ${snap.workflowId}, and its last Build made ${built.workflowId}`);
+    if (snap.snapshotId !== built.snapshotId) return not(`its snapshot.json is of the version ${snap.snapshotId}, and its last Build recorded ${built.snapshotId}`);
+    if (snap.takenAt !== built.takenAt) return not(`its snapshot.json was written ${snap.takenAt}, and its last Build wrote it ${built.takenAt}`);
+  } else if (play.stage === "document" || play.status === "done" || play.status === "retired") {
+    const went = published(f, ref);
+    const wrong = notPublished(snap, went.built ?? went.workflowId, went.tested);
+    if (wrong) return not(wrong);
+  }
+  return { snap };
+}
+
+/** How a play whose snapshot.json can't be used gets a right one: Build writes it, so it goes back there while it can. */
+export function snapshotWayBack(f: Factory, ref: PlayRef): string {
+  const name = refString(ref);
+  let stage: string | undefined;
+  try {
+    const play = loadPlay(f, ref);
+    if (play.status !== "done" && play.status !== "retired") stage = play.stage;
+  } catch {}
+  if (stage === "gate_b") return `Build records it again: gw reject ${name} --gate B --comment "build it again and record the draft"`;
+  if (stage === "publish") return `Build records it again: gw reopen ${name} --gate B --comment "build it again and record the draft"`;
+  if (stage === "build" || stage === "verify" || stage === "audit") return `Build records it again: gw retry ${name} --from build`;
+  return `A person puts ${name}'s own snapshot.json back from a backup or git history, or makes a new version: gw idea ${ref.client} "change ${name}: build it again"`;
+}
+
+/** A signed snapshot.json that isn't this play's draft. Never read as if it were missing. */
+export class SnapshotMismatch extends FactoryError {}
+
+export function snapshotMismatch(f: Factory, ref: PlayRef, problem: string): string {
+  return `${refString(ref)}: ${problem} (${join(playDir(f, ref), "snapshot.json")}), so it isn't used. ${snapshotWayBack(f, ref)}`;
+}
+
+/** The play's own signed snapshot, or null when there is none. Throws when the file is another play's, workflow's or version's. */
+export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
+  const { snap, problem } = readSnapshot(f, ref);
+  if (problem) throw new SnapshotMismatch(snapshotMismatch(f, ref, problem));
+  return snap;
+}
+
+/**
+ * For a view, which says `readSnapshot`'s problem once in its own place: the play's own snapshot, or null. What decides
+ * something reads snapshotOf, which throws.
+ */
+export const shownSnapshot = (f: Factory, ref: PlayRef): SnapshotRecord | null => readSnapshot(f, ref).snap;
+
+/**
+ * The snapshot a live play's opt-out lists and settings are read from: its own, and also of the workflow it published
+ * and of the version that went live. `problem`: there is a file, and it can't be used.
+ */
+export function playSnapshot(f: Factory, ref: PlayRef, workflowId?: string): { snap: SnapshotRecord | null; problem?: string } {
+  const { snap, problem } = readSnapshot(f, ref);
+  if (problem) return { snap: null, problem };
+  if (!snap) return { snap, ...(existsSync(join(playDir(f, ref), "snapshot.json")) ? { problem: "its snapshot.json isn't as this factory signed it" } : {}) };
+  const went = published(f, ref);
+  const wrong = notPublished(snap, went.built ?? workflowId, went.tested);
+  return wrong ? { snap: null, problem: wrong } : { snap };
+}
+
 export function functionEvidenceHash(dir: string): string | null {
   try {
     return sha256(["build.json", "verification.json", "verification.md"].map((file) => readFileSync(join(dir, file), "utf8")));
   } catch {
     return null;
   }
+}
+
+/** The snapshot as written: parsed first, so its defaults are what the signature covers. */
+export function snapshotRecord(s: Record<string, unknown>) {
+  return SnapshotRecord.parse(s) as unknown as Record<string, unknown>;
 }

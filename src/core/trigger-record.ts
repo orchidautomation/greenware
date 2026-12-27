@@ -8,7 +8,7 @@
  */
 import { isDeepStrictEqual } from "node:util";
 import { FactoryError } from "./fsutil.ts";
-import { canonical, keyedHash, MISSING_SECRET_HINT } from "./integrity.ts";
+import { canonical, keyedHash, secretHint } from "./integrity.ts";
 import { hideFilter } from "./kept-filter.ts";
 import { hideClay } from "./private-data.ts";
 
@@ -40,7 +40,7 @@ const isKey = (path: string) => /^(?:[^\\.]|\\.)*$/.test(path);
 
 const hashAt = (root: string, id: string, path: string, value: unknown): string => {
   const hash = keyedHash(root, `${id}\n${path}\n${canonical(value ?? null)}`);
-  if (!hash) throw new FactoryError(`can't record or compare trigger settings: ${MISSING_SECRET_HINT}`);
+  if (!hash) throw new FactoryError(`can't record or compare trigger settings: ${secretHint(root)}`);
   return hash;
 };
 

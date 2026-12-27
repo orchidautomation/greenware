@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
-import { gateAArtifactProblem, listedAfterGateA } from "./gates.ts";
+import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from "./gates.ts";
+import { neverTurnsOn } from "./gate-steps.ts";
 import { goLiveEdits } from "./golive.ts";
+import { missingFiles } from "./missing-files.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -20,7 +22,9 @@ export interface GateReplan {
   /** The failing checks, as the approval words them. */
   checks: string[];
   /** The stage the rejection sends the play back to. */
-  to: "spec" | "plan";
+  to: StageId;
+  /** The checks are about files that aren't on this computer: nothing else is wrong with the play. */
+  missing?: true;
   /** The gw version the stage that wrote the failing artifacts ran under, when on record and not this one. */
   plannedUnder: string | null;
   /** True when that stage ran before gw recorded its version on every stage (so it predates this gw too). */
@@ -31,26 +35,33 @@ export interface GateReplan {
 
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
- * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B
- * (workflows): golive.md must read as edits Publish can apply, which Gate B's approval also refuses. Read-only.
+ * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B: the
+ * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, the plan compares
+ * with no list (listedAfterGateA), golive.md reads as edits Publish can apply and its run mode opens the live-run check;
+ * Gate B's approval refuses all four. Read-only.
  */
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
   const ref = refString(play);
+  const gone = missingFiles(f, play);
+  if (gone?.command) return { gate: play.stage === "gate_a" ? "A" : "B", checks: [gone.message], to: gone.to, missing: true, plannedUnder: null, olderUnknown: false, command: gone.command };
   if (play.stage === "gate_a") {
     // Spec writes contract.json (segment.json for a segment): without it no stage has planned this play, so there's nothing a version made stale
     // (the same test next.ts applies before naming missing gold data). Approval still refuses it on its own terms.
     if (!existsSync(join(playDir(f, play), play.deliverable === "segment" ? "segment.json" : "contract.json"))) return null;
     const problem = gateAArtifactProblem(f, play, play);
     if (!problem) return null;
-    const to = play.deliverable === "workflow" ? ` --to ${problem.to}` : "";
-    return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: `gw reject ${ref} --gate A${to} --comment "<their rulings for the replan>"` };
+    return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: problem.command };
   }
+  const standards = play.stage === "gate_b" ? gateBStandardsProblem(f, play, play) : null;
+  if (standards) return { gate: "B", checks: [standards.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: standards.command };
   // Publish stops on a plan that compares with a list, so the approval refuses it too.
   const listed = play.stage === "gate_b" ? listedAfterGateA(f, play, true) : null;
   if (listed) return { gate: "B", checks: listed.errors, to: "plan", ...plannedUnder(f, play, "plan"), command: listed.command };
   if (play.stage === "gate_b" && play.deliverable === "workflow") {
     const edits = goLiveEdits(f, play);
+    const shut = neverTurnsOn(f, play);
+    if (shut) return { gate: "B", checks: [shut.why], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${shut.replan}"` };
     if (typeof edits !== "string") return null;
     return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }
@@ -62,7 +73,7 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
  * one (Plan rewrites what Spec wrote). Attempts record `engine` since ORCHID-569; before that the `stage.started`
  * event carries it (since v0.16.0); older plays have neither.
  */
-function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnder: string | null; olderUnknown: boolean } {
+export function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnder: string | null; olderUnknown: boolean } {
   const stages = new Set<StageId>(from === "spec" ? ["spec", "plan"] : ["plan"]);
   // The signed attempt record names it since ORCHID-569; older attempts fall back to their stage.started event.
   const attempt = play.attempts.filter((a) => stages.has(a.stage)).at(-1);
@@ -81,9 +92,27 @@ function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnde
 }
 
 /** `replan needed (planned under 0.16.2)`: the status words for a play at a gate that needs a replan. */
-export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown">): string {
+export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown" | "missing">): string {
+  if (r.missing) return "a file is missing";
   return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
 }
+
+/** Whether a rejection starts that replan. A function's Gate B only sends it back to Build, under a Gate A approval that just ended. */
+export const replanByReject = (play: PlayState, r: GateReplan): boolean => r.gate === "A" || play.deliverable === "workflow";
+
+/** Said where a person would otherwise be asked to approve: why they can't, and what to do instead. `press` is that view's way to reject. */
+export function replanLines(play: PlayState, r: GateReplan, press: string): string[] {
+  const to = stageDef(r.to, play.deliverable).title;
+  return [
+    `${refString(play)} can't be approved at Gate ${r.gate} as it is: ${replanSummary(r)}.`,
+    ...r.checks.slice(0, 3).map((c) => `- ${c}`),
+    ...(r.checks.length > 3 ? [`- and ${r.checks.length - 3} more: gw show ${refString(play)}`] : []),
+    ...(!replanByReject(play, r) ? [`Rejecting can't fix that: it only goes back to Build. Run: ${r.command}`] : [`${press} and say what to change, or that it should be planned again. It goes back to ${to} with your words, and you review the new version ${r.gate === "A" ? "here" : "at Gate A"}.`]),
+  ];
+}
+
+/** Where that rejection goes: a native deliverable's gate has the one way back. */
+export const replanTo = (play: PlayState, r: GateReplan): string | undefined => (play.deliverable === "workflow" ? r.to : undefined);
 
 /** A play one unreadable file stops gw from showing: in its own folder, or in its client's. Named, never repaired or hidden. */
 export interface PlayDamage {
@@ -166,6 +195,8 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (gate) {
     return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
   }
+  const gone = missingFiles(f, play);
+  if (gone) return [{ ref, where, summary: "a file is missing", checks: [gone.message], command: gone.command ?? `gw show ${ref}` }];
   const noPathNode = assertionsWithoutPathNode(f, play);
   if (noPathNode) {
     return [{ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` }];

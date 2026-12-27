@@ -1,0 +1,101 @@
+/**
+ * All a gate shows besides the files its approval is bound to (ORCHID-766): the open questions, the warnings and
+ * waivers, the client's other plays, the numbers of records, the limits; and the client's decisions, which every stage
+ * goes by. The signed approval keeps each number, and a hash of the rest, so gw finishes one that a kill cut short only
+ * while a person looking at the gate again would see nothing new.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { decidedNow } from "./decided.ts";
+import { type Factory, loadClient } from "./factory.ts";
+import { sha256 } from "./fsutil.ts";
+import { PLANNER_FILE } from "./gate-decisions.ts";
+import { gateAList } from "./gate-asks.ts";
+import { NEEDS_RULING, pendingRulings } from "./gates.ts";
+import { canonical } from "./integrity.ts";
+import { recordedAudiences } from "./live-audience.ts";
+import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts";
+import { audienceNumbers, mostExpected, numbersAtGateB, records } from "./plan-audiences.ts";
+import { playDir } from "./play.ts";
+import { loadReps } from "./reps.ts";
+import { gateReviewFiles, gateReviewLines } from "./review.ts";
+import type { PlayState } from "./schemas.ts";
+
+const DECISION = "the client decision ";
+/**
+ * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
+ * can rule out what the play does without a word in common with it, so any that is added, changed or gone counts.
+ */
+const clientDecisions = (f: Factory, client: string): [string, unknown][] => Object.entries(decidedNow(f, client)).map(([key, value]) => [DECISION + key, value]);
+/** The keys of those among the parts that changed. */
+export const changedDecisions = (changed: readonly string[]): string[] => changed.filter((k) => k.startsWith(DECISION)).map((k) => k.slice(DECISION.length));
+
+/** The numbers a gate goes by, each as the person reads it, so that one that moved is named with both. */
+export function numbersAtGate(f: Factory, play: PlayState, gate: "A" | "B", shared = overlapFacts(f, play).shared): Record<string, string> {
+  const dir = playDir(f, play);
+  const run = gate === "B" ? recordedAudiences(dir)?.audiences ?? [] : [];
+  return { ...(gate === "B" ? numbersAtGateB(f, play) : audienceNumbers(dir)), ...Object.fromEntries(run.map((a) => [`records in the audience trigger ${a.triggerId} runs on`, records(a.count)])), ...shared };
+}
+
+/** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's. */
+export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printed?: Record<string, string>): Record<string, string> {
+  const dir = playDir(f, play);
+  const text = (name: string) => (existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null);
+  const { clayWorkspaceId } = loadClient(f, play.client);
+  const others = overlapFacts(f, play);
+  const parts: Record<string, unknown> = {
+    "the questions it asks": [pendingRulings(f, play), text(NEEDS_RULING), text(PLANNER_FILE), play.planAsks ?? null],
+    ...Object.fromEntries([...gateReviewFiles(f, play, gate), "questions.json"].map((name) => [name, text(name)])),
+    "the audiences its triggers run on": gate === "B" ? recordedAudiences(dir)?.audiences.map(({ count: _, ...a }) => a) : null,
+    ...Object.fromEntries(clientDecisions(f, play.client)),
+    "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
+    "the client's other plays": others.plays,
+    "what your yes to the plan covers": gate === "A" ? gateAList(f, play) : null,
+    "the client's rep list": loadReps(f, play.client).reps,
+    "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
+    "its warnings, to-dos and costs": gateReviewLines(f, play, gate, null, { others: false }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),
+  };
+  return { ...Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, sha256([canonical(JSON.parse(JSON.stringify(value ?? null)))])])), ...(printed ?? numbersAtGate(f, play, gate, others.shared)) };
+}
+
+const HASH = /^[0-9a-f]{64}$/;
+
+const NONE = "0 records";
+/**
+ * A number nobody had, now that Clay gave it: the person said yes without it, and nothing moved. News all the same are
+ * two plays that turn out to share people and weren't listed as overlapping, and more records than the plan expected
+ * (`most`; null when the plan says no such number).
+ */
+function onlyLearned(what: string, then: string | undefined, now: string | undefined, most: number | null): boolean {
+  if (then !== UNKNOWN && then !== UNKNOWN_BUT_LISTED) return false;
+  const n = /^(?:at least )?([\d,]+) record/.exec(now ?? (what.startsWith(SHARED) ? NONE : ""))?.[1];
+  if (n === undefined) return false;
+  const many = Number(n.replace(/,/g, ""));
+  return many === 0 || (most !== null && many <= most && (then === UNKNOWN_BUT_LISTED || !what.startsWith(SHARED)));
+}
+
+/** A play that has no line because it is known to share nothing, and one that says 0, are the same to a reader. */
+const noneShared = (what: string, a: string | undefined, b: string | undefined): boolean => what.startsWith(SHARED) && [a, b].every((x) => (x ?? NONE) === NONE);
+
+/** The most records the plan let the person expect: what a number learned after their yes is held against. */
+export const mostAtGate = (f: Factory, play: PlayState): number | null => mostExpected(playDir(f, play));
+
+/** The parts that differ, in words, the client's decisions first: a number with what it was and what it is. */
+export const changedParts = (then: Record<string, string>, now: Record<string, string>, most: number | null): string[] =>
+  Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k] && !onlyLearned(k, then[k], now[k], most) && !noneShared(k, then[k], now[k]))
+    .sort((a, b) => Number(b.startsWith(DECISION)) - Number(a.startsWith(DECISION)))
+    .map((k) => (HASH.test(then[k] ?? now[k]!) ? k : `${k}: ${then[k] ?? "not listed"} → ${now[k] ?? "not listed"}`));
+
+/** The client's decisions that were added, changed or taken back since an approval, by name. */
+export function decidedSinceApproval(f: Factory, play: PlayState, then: Record<string, string> | undefined): string[] {
+  if (!then) return [];
+  const now = shownAtGate(f, play, "B");
+  return changedParts(then, now, null).filter((name) => name.startsWith(DECISION));
+}
+
+/** What differs now from what the approval was given on, in words, or null when nothing does. */
+export function shownChanged(then: Record<string, string> | undefined, now: Record<string, string>, most: number | null): string | null {
+  if (!then) return "an earlier gw recorded it, without what the gate showed you, so nobody can tell whether that changed";
+  const names = changedParts(then, now, most);
+  return names.length ? `it no longer shows what you approved. Changed: ${names.join("; ")}` : null;
+}

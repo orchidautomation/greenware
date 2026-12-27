@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from "node:fs";
 import { basename, join } from "node:path";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
@@ -30,8 +30,6 @@ export interface SuppressionList {
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** A code node runs in 1 s; a list much past this belongs in Audiences, or split across nodes (to verify). */
 export const MAX_SUPPRESSION_ENTRIES = 10_000;
-const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-const EMAIL = /^[^\s@,;]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const COLUMNS: Record<SuppressionKind, string[]> = {
   domain: ["domain", "company domain", "website", "company website", "url"],
   email: ["email", "email address", "work email"],
@@ -70,21 +68,37 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()));
 }
 
-/** "https://www.Acme.com/pricing" → "acme.com"; null when it isn't a domain. */
-export function normalizeSuppressionDomain(v: string): string | null {
-  const d = v
-    .trim()
-    .toLowerCase()
-    .replace(/^[a-z]+:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/[/?#:].*$/, "")
-    .replace(/\.+$/, ""); // "globex.com." (a fully qualified name) is globex.com
-  return DOMAIN.test(d) ? d : null;
-}
-
-export function normalizeSuppressionEmail(v: string): string | null {
-  const e = v.trim().toLowerCase().replace(/^mailto:/, "");
-  return EMAIL.test(e) ? e : null;
+/**
+ * How one value is read, by kind: patterns applied in order, each taken out, or replaced by its group. Saving a list and
+ * the step that looks somebody up in it both use these, so the two always read a value alike: gw runs them here, and the
+ * step's code is written from them. Only what JavaScript and Python read the same way may be used.
+ */
+const READS: Record<SuppressionKind, ReadonlyArray<readonly [pattern: string, keep?: "group"]>> = {
+  email: [
+    ["^[^<>@]*<([^<>]*)>[^<>@]*$", "group"], // Ann <ann@acme.com>
+    ["^[\\s\\\"'<]+|[\\s\\\"'>]+$"],
+    ["^mailto:([^?]*)(?:[?].*)?$", "group"],
+    ["[.]+$"],
+  ],
+  domain: [
+    ["^[\\s\\\"'<]+|[\\s\\\"'>]+$"],
+    ["^[a-z]+://"], // only at the start: a link further on is part of the page's address
+    ["^www[.]"],
+    ["[/?#].*$"],
+    [":[0-9]*$"],
+    ["[.]+$"], // "globex.com." (a fully qualified name) is globex.com
+  ],
+};
+const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const HOST = `${LABEL}(?:[.]${LABEL})+`;
+/** What one readable value looks like after that. Anything else is never looked up, and never saved. */
+const SHAPE: Record<SuppressionKind, string> = { domain: HOST, email: `[a-z0-9_](?:[a-z0-9._%+'&=/~#-]*[a-z0-9_+-])?@${HOST}` };
+const compiled = (kind: SuppressionKind) => ({ steps: READS[kind].map(([p, keep]) => [new RegExp(p, "g"), keep ? "$1" : ""] as const), shape: new RegExp(`^(?:${SHAPE[kind]})$`) });
+const COMPILED: Record<SuppressionKind, ReturnType<typeof compiled>> = { domain: compiled("domain"), email: compiled("email") };
+/** One domain or email as it is looked up ("https://www.Acme.com/pricing" \u2192 "acme.com"); null when it isn't one. */
+export function readValue(kind: SuppressionKind, value: string): string | null {
+  const v = COMPILED[kind].steps.reduce((x, [p, to]) => x.replace(p, to), value.trim().toLowerCase());
+  return COMPILED[kind].shape.test(v) ? v : null;
 }
 
 /**
@@ -114,13 +128,12 @@ export function readSuppressionCsv(name: string, file: string, opts: { column?: 
     }
     if (col < 0) throw new FactoryError(`${basename(file)} has no domain or email column (${header.join(", ")}). Name one with --column.`);
   }
-  const norm = kind === "email" ? normalizeSuppressionEmail : normalizeSuppressionDomain;
   const values = new Set<string>();
   let skipped = 0;
   const skippedExamples: string[] = [];
   for (const r of rows) {
     // CRMs put several domains or emails in one cell ("initech.io, initech.com"): each one is suppressed.
-    const found = (r[col] ?? "").split(/[,;\s]+/).map(norm).filter((v): v is string => v !== null);
+    const found = (r[col] ?? "").split(/[,;\s]+/).map((v) => readValue(kind!, v)).filter((v): v is string => v !== null);
     for (const v of found) values.add(v);
     if (!found.length) {
       skipped++;
@@ -134,29 +147,97 @@ export function readSuppressionCsv(name: string, file: string, opts: { column?: 
   return { name, kind: kind!, values: [...values].sort(), skipped, skippedExamples, source: basename(file) };
 }
 
+/** The reasons a list step gives for whoever it doesn't clear. Fixed words: they say nothing about the person. */
+export const ON_THE_LIST = "on the list";
+export const noValue = (kind: SuppressionKind) => `no ${kind}`;
+export const unreadable = (kind: SuppressionKind) => `not one readable ${kind}`;
+
+/** Everything of a list step's code after its entries. */
+const handler = (kind: SuppressionKind): string =>
+  [
+    "",
+    "import re",
+    "",
+    "def _read(value):",
+    "    if value is None or not str(value).strip():",
+    `        return "", "${noValue(kind)}"`,
+    `    v = value.strip().lower() if isinstance(value, str) else ""`,
+    ...READS[kind].map(([p, keep]) => `    v = re.sub(r"${p}", ${keep ? 'r"\\1"' : '""'}, v)`),
+    `    if not re.fullmatch(r"${SHAPE[kind]}", v):`,
+    `        return "", "${unreadable(kind)}"`,
+    `    return v, ""`,
+    "",
+    "def handler(context):",
+    `    key, why = _read(context.get_input("${kind}"))`,
+    "    listed = key in SUPPRESSED",
+    `    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "${ON_THE_LIST}" if listed else why, "key": key}`,
+    "",
+  ].join("\n");
+/** The same as gw wrote it up to v0.20: it answers only `suppressed`, and somebody it couldn't look up isn't on the list. */
+const olderHandler = (kind: SuppressionKind): string =>
+  [
+    "",
+    "def _norm(value):",
+    kind === "email"
+      ? `    v = (value or "").strip().lower()\n    return v[7:] if v.startswith("mailto:") else v`
+      : `    v = (value or "").strip().lower()\n    if "://" in v:\n        v = v.split("://", 1)[1]\n    if v.startswith("www."):\n        v = v[4:]\n    for sep in "/?#:":\n        v = v.split(sep)[0]\n    return v.rstrip(".")`,
+    "",
+    "def handler(context):",
+    `    key = _norm(context.get_input("${kind}"))`,
+    `    return {"suppressed": key in SUPPRESSED, "key": key}`,
+    "",
+  ].join("\n");
+
 /**
- * The `[GREENWARE] suppress: <name>` code node's handler: set membership, no network, well inside the 1 s
- * limit. Input `domain` (or `email`); outputs `suppressed` (boolean) and `key` (the normalized value).
+ * The `[GREENWARE] suppress: <name>` code node's handler: set membership, no network, well inside the 1 s limit. Input
+ * `domain` (or `email`). `clear` is true only for somebody it looked up and didn't find: a missing, blank or unreadable
+ * value is neither `clear` nor `suppressed`, and `reason` says which. `key` is the value it looked up.
  */
 export function suppressionCode(list: SuppressionList): string {
-  const input = list.kind;
-  const norm =
-    list.kind === "email"
-      ? `    v = (value or "").strip().lower()\n    return v[7:] if v.startswith("mailto:") else v`
-      : `    v = (value or "").strip().lower()\n    if "://" in v:\n        v = v.split("://", 1)[1]\n    if v.startswith("www."):\n        v = v[4:]\n    for sep in "/?#:":\n        v = v.split(sep)[0]\n    return v.rstrip(".")`;
   return [
     `# [GREENWARE] suppress: ${list.name} · ${list.values.length} ${list.kind}s from ${list.source}`,
     "# Generated by `gw client suppression`. Change the list there, then rebuild; never edit this node by hand.",
     `SUPPRESSED = frozenset(${JSON.stringify(list.values)})`,
-    "",
-    "def _norm(value):",
-    norm,
-    "",
-    "def handler(context):",
-    `    key = _norm(context.get_input("${input}"))`,
-    `    return {"suppressed": key in SUPPRESSED, "key": key}`,
-    "",
+    handler(list.kind),
   ].join("\n");
+}
+
+/** What a script that gw generated is made of: its header and entries, the kind of list, and whether an earlier gw wrote it. */
+function generated(script: string): { head: string; kind: SuppressionKind; older: boolean } | null {
+  const text = `${script.trim()}\n`;
+  const head = /^#.*\n#.*\nSUPPRESSED = frozenset\(.*\)\n/.exec(text)?.[0];
+  if (!head) return null;
+  for (const kind of ["domain", "email"] as const) {
+    if (text === head + handler(kind)) return { head, kind, older: false };
+    if (text === head + olderHandler(kind)) return { head, kind, older: true };
+  }
+  return null;
+}
+
+/** A list as an earlier gw wrote its step: whoever it can't look up goes on. */
+export const isOlderCode = (script: string): boolean => generated(script)?.older === true;
+/** The kind of list a generated script holds, or null for any other script. */
+export const listKind = (script: string): SuppressionKind | null => generated(script)?.kind ?? null;
+
+/**
+ * Which list a script holds: the same for the same entries, whichever gw wrote the code around them. A play that is live
+ * with an earlier gw's code still holds the current list; Build and Gate B look at the code itself (isOlderCode).
+ */
+export function listIdentity(script: string): string {
+  const own = generated(script);
+  return sha256([own ? own.head + olderHandler(own.kind) : `${script.trim()}\n`]);
+}
+
+/** Put the code this gw writes into the client's saved lists, entries unchanged: Build copies those files into its steps. */
+export function refreshListCode(f: Factory, clientId: string): void {
+  for (const name of suppressionLists(f, clientId)) {
+    const file = join(clientDir(f, clientId), "suppression", `${name}.py`);
+    const own = existsSync(file) ? generated(readFileSync(file, "utf8")) : null;
+    if (!own?.older) continue;
+    const { atime, mtime } = statSync(file);
+    writeAtomic(file, own.head + handler(own.kind));
+    utimesSync(file, atime, mtime); // the list itself didn't change (suppressionListSince)
+  }
 }
 
 /** Save a confirmed list: clients/<id>/suppression/<name>.csv plus the code node it becomes (<name>.py). */
@@ -168,7 +249,12 @@ export function saveSuppressionList(f: Factory, clientId: string, list: Suppress
   // Client data: ignored by git even in factories made before gw init's .gitignore listed this folder.
   writeAtomic(join(dir, ".gitignore"), "*\n");
   writeAtomic(csv, `${list.kind}\n${list.values.join("\n")}\n`);
-  writeAtomic(code, suppressionCode(list));
+  // The first line names the CSV it came from. The same list under another file name is not a new list, so it must not
+  // read as one to the plays that hold it (suppressionListHash).
+  refreshListCode(f, clientId);
+  const next = suppressionCode(list);
+  const body = (text: string) => text.slice(text.indexOf("\n"));
+  if (!existsSync(code) || body(readFileSync(code, "utf8")) !== body(next)) writeAtomic(code, next);
   writeAtomic(join(dir, `${list.name}.json`), `${JSON.stringify({ name: list.name, kind: list.kind, entries: list.values.length, skipped: list.skipped, source: list.source, by, at: nowIso() }, null, 2)}\n`);
   return { csv, code };
 }
@@ -194,10 +280,23 @@ export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder
   if (audiences) return [];
   const file = join(clientFolder, "standards.md");
   if (!existsSync(file)) return [];
-  const named = new Set<string>();
-  for (const m of readFileSync(file, "utf8").matchAll(/(?:\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*|suppression\/)([a-z0-9][a-z0-9-]*)/gi)) named.add(m[1]!.toLowerCase());
   const saved = new Set(suppressionLists(f, clientId));
-  return [...named].filter((n) => NAME.test(n) && !saved.has(n)).sort();
+  return namedLists(readFileSync(file, "utf8")).filter((n) => !saved.has(n));
+}
+
+/** The list a step's name says it holds, in the only form a list's name has: "Reseller Partners" is `reseller-partners`. */
+export function stepNamedFor(step: string): string | null {
+  const said = /^\s*\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*([^(\[,;:·|"]+)/i.exec(step)?.[1] ?? "";
+  const name = said.replace(/\s[–—-]\s.*$/, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 40).replace(/-+$/, "");
+  return NAME.test(name) ? name : null;
+}
+
+/** The suppression lists a text names, as `[GREENWARE] suppress: <name>` or (unless `step`) `suppression/<name>`. */
+export function namedLists(text: string, step = false): string[] {
+  const named = new Set<string>();
+  const found = step ? /\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*([a-z0-9][a-z0-9-]*)/gi : /(?:\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*|suppression\/)([a-z0-9][a-z0-9-]*)/gi;
+  for (const m of text.matchAll(found)) named.add(m[1]!.toLowerCase());
+  return [...named].filter((n) => NAME.test(n)).sort();
 }
 
 /**
@@ -213,16 +312,29 @@ export function planListsMissing(f: Factory, play: PlayRef): { needed: string[];
   return { needed, missing: needed.filter((n) => !existsSync(join(saved, `${n}.csv`))) };
 }
 
+/** `listIdentity`, keyed: it goes into files a factory commits, and a plain hash of a list of one gives that one away. */
+export const listFingerprint = (f: Factory, script: string): string => fingerprintOf(f.root, listIdentity(script));
+
 /**
- * The hash of a saved suppression list's generated code (or CSV if no .py exists), or null when absent. Keyed, because a
- * committed plain hash of a list of one gives it away; `like` is a recorded hash to answer in the same form.
+ * Which list is saved under a name, by its generated code (listFingerprint) or its CSV when there is none. Null when
+ * absent. `like` is a recorded hash to answer in the same form: an earlier gw recorded a plain one.
  */
-function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
+export function suppressionListHash(f: Factory, clientId: string, name: string, like?: string): string | null {
   const dir = join(clientDir(f, clientId), "suppression");
-  const path = [`${name}.py`, `${name}.csv`].map((file) => join(dir, file)).find((p) => existsSync(p));
-  if (!path) return null;
-  const text = readFileSync(path, "utf8");
-  return like !== undefined && !isKeyed(like) ? sha256([text]) : fingerprintOf(f.root, text);
+  const at = (file: string) => (existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : null);
+  const [code, csv] = [at(`${name}.py`), at(`${name}.csv`)];
+  const identity = code !== null ? listIdentity(code) : csv !== null ? sha256([csv]) : null;
+  if (identity === null) return null;
+  return like !== undefined && !isKeyed(like) ? identity : fingerprintOf(f.root, identity);
+}
+
+/** When a saved list last changed, or undefined when it isn't there: the same list saved again leaves its code as it was. */
+export function suppressionListSince(f: Factory, clientId: string, name: string): string | undefined {
+  try {
+    return statSync(join(clientDir(f, clientId), "suppression", `${name}.py`)).mtime.toISOString();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Current hashes of every factory suppression list a play's plan applies (empty when it uses none), each in the form `recorded` has it. */

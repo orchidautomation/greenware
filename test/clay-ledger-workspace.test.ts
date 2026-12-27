@@ -71,6 +71,8 @@ test("a Clay call killed mid-call leaves a started line that every reader report
   expect(warning).toContain("1 Clay call started and never answered, so Clay may have done the work and spent credits");
   expect(warning).toContain(`(call ${started[0].callId})`);
   expect(warning).toContain(`gw client resolve-call acme ${started[0].callId} "<happened or did-not-happen>"`);
+  // An agent explaining a gate reads gate.warnings, so it is there too (ORCHID-764).
+  expect(showJson(t.f, { ...play, stage: "gate_a", status: "gate" }).gate!.warnings).toContain(warning!);
   const check = interruptedCallsCheck(t.f, "acme");
   expect(check).toMatchObject({ ok: null, detail: expect.stringContaining("acme/p1 build: clay workflows create --name Killed mid-call") });
   expect(check?.fix).toContain(`gw client resolve-call acme ${started[0].callId} "<happened or did-not-happen>"`);
@@ -129,6 +131,19 @@ test("resolve refuses an id the ledger never started, an answered call, a runnin
   resolveInterruptedCall(t.f, "acme", A, "happened", { by: "pat" });
   expect(() => resolveInterruptedCall(t.f, "acme", A, "did-not-happen", { by: "sam" })).toThrow(/already recorded as happened by pat at /);
   expect(lines().filter((e) => e.phase === "resolved")).toHaveLength(1);
+});
+
+test("a call that timed out can be answered too, once, and one Clay refused can't", () => {
+  t = tempFactory();
+  injectFault(t.f.root, { command: "workflows create", kind: "timeout", commit: false });
+  expect(clayx(["workflows", "create", "--name", "Lost"], build()).exitCode).toBe(81);
+  const timedOut = lines().find((e) => e.exitCode === 81);
+  expect(timedOut).toMatchObject({ unanswered: true });
+  resolveInterruptedCall(t.f, "acme", timedOut.callId, "did-not-happen", { by: "pat" });
+  expect(readLedger(t.f, "acme").calls.find((c) => c.callId === timedOut.callId)!.resolution).toMatchObject({ outcome: "did-not-happen", by: "pat" });
+  expect(() => resolveInterruptedCall(t.f, "acme", timedOut.callId, "happened", { by: "sam" })).toThrow(/already recorded as did-not-happen by pat/);
+  appendFileSync(ledgerFile(), `${JSON.stringify({ ...timedOut, callId: B, exitCode: 2, unanswered: undefined })}\n`);
+  expect(() => resolveInterruptedCall(t.f, "acme", B, "did-not-happen", { by: "pat" })).toThrow("has an answer from Clay");
 });
 
 test("a resolution line never hides a call still running or answered, and the first valid answer wins", () => {

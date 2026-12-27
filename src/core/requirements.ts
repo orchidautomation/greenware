@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
-import { personsWords } from "./open-decisions.ts";
+import { feedbackFrom, personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
+import { isGateYes } from "./reasons.ts";
 import { type Question, QuestionsFile } from "./schemas.ts";
 
 /**
@@ -56,6 +57,46 @@ export function loadRequirements(dir: string): RequirementsFile | null {
 }
 
 export const humanAnswered = (x: Question) => x.status === "answered" && x.answeredBy === "human" && Boolean(x.answer?.trim());
+
+/**
+ * A Clarify question the person settled: their own answer, or the default they took when they were asked. `sentBack`: the
+ * play has gone back to be planned again on their words at a gate since then. Those words may take the answer back, and
+ * nothing here can tell which do.
+ */
+export interface ClarifyAnswer { id: string; said: string; byDefault: boolean; sentBack: boolean }
+
+/** The stages a new plan comes out of. */
+const PLANNING: ReadonlySet<unknown> = new Set(["decompose", "clarify", "research", "spec", "plan"]);
+
+/** What the person settled in Clarify, by question. A default the agent assumed without asking isn't theirs: only taking one while asked leaves an event. */
+export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
+  const events = join(dir, "events.jsonl");
+  const taken = new Set<string>();
+  /** Answered since the person's words at a gate last sent the play back, if they ever did (`replanned`). */
+  const since = new Set<string>();
+  let [words, replanned] = [false, false];
+  for (const line of existsSync(events) ? readFileSync(events, "utf8").split("\n") : []) {
+    let e: { type?: string; stage?: string; data?: { id?: string; by?: string; gate?: string; decision?: string; comment?: string } };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue; // a line cut short by a killed process
+    }
+    if (words && PLANNING.has(e.stage)) {
+      [words, replanned] = [false, true];
+      since.clear();
+    }
+    if (e.type === "question.answered" && e.data?.id) {
+      since.add(e.data.id);
+      if (e.data.by === "default") taken.add(e.data.id);
+    } else if (e.type === "gate.reopened") words ||= e.data?.by !== "greenware";
+    else if (e.type === "gate.decided") words = e.data?.decision === "rejected" || Boolean(e.data?.comment?.trim() && !isGateYes(e.data.comment, e.data.gate === "B" ? "B" : "A"));
+  }
+  return new Map((readQuestions(dir)?.questions ?? []).flatMap((x): [string, ClarifyAnswer][] => {
+    const byDefault = x.status === "assumed" && x.answeredBy === "default" && taken.has(x.id);
+    return x.answer?.trim() && (byDefault || humanAnswered(x)) ? [[x.id, { id: x.id, said: x.answer.trim(), byDefault, sentBack: replanned && !since.has(x.id) }]] : [];
+  }));
+}
 
 function readQuestions(dir: string): QuestionsFile | null {
   try {
@@ -117,7 +158,7 @@ function hasRulingCitation(dir: string, citation: string): boolean {
     if (!/^(?:gate-|accepted-).+\.md$/.test(name)) return false;
     try {
       const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`\\b${escaped}\\b`).test(personsWords(readFileSync(join(feedback, name), "utf8")));
+      return new RegExp(`\\b${escaped}\\b`).test(personsWords(name, readFileSync(join(feedback, name), "utf8")));
     } catch {
       return false;
     }
@@ -176,7 +217,7 @@ export function unreadableRequirements(dir: string, blockedWas = false): string 
 /**
  * Keys that were blocked when Research finished and aren't now, and that no ruling of the person names: the
  * planner can't rule on a blocked requirement. A ruling is a Gate A comment (`comment`, the one being given) or a
- * feedback/ file, which only the engine writes from the person's words.
+ * feedback/ file with the person's words; what Clay or a checking stage said is none.
  */
 export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment = ""): string[] {
   const was = loadPlay(f, ref).blockedAtResearch ?? [];
@@ -186,7 +227,7 @@ export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment =
   if (!file) return was;
   const blocked = new Set(file.requirements.filter((r) => r.status === "blocked").map((r) => r.key));
   const feedback = join(dir, "feedback");
-  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).map((n) => personsWords(readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
+  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).filter((n) => feedbackFrom(n) === "person").map((n) => personsWords(n, readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
   return was.filter((k) => !blocked.has(k) && !said.includes(k));
 }
 
@@ -272,10 +313,13 @@ const AnswerLine = z.object({ key: z.string().min(1), answer: z.string(), source
 /** Answers in force for each key (the latest), and the lines of answers.jsonl that couldn't be read (named by line). */
 export function readAnswers(f: Factory, clientId: string): { answers: Answer[]; skipped: string[] } {
   const p = answersPath(f, clientId);
-  if (!existsSync(p)) return { answers: [], skipped: [] };
+  return existsSync(p) ? parseAnswers(readFileSync(p, "utf8"), p) : { answers: [], skipped: [] };
+}
+
+function parseAnswers(text: string, p: string): { answers: Answer[]; skipped: string[] } {
   const latest = new Map<string, Answer>();
   const skipped: string[] = [];
-  for (const [i, l] of readFileSync(p, "utf8").split("\n").entries()) {
+  for (const [i, l] of text.split("\n").entries()) {
     if (!l.trim()) continue;
     try {
       const a = AnswerLine.parse(JSON.parse(l));
@@ -330,15 +374,7 @@ export function standingKey(question: string): string {
  */
 export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; skipped: string[] } {
   const play = loadPlay(f, ref);
-  const file = loadRequirements(playDir(f, ref));
-  const entries: Array<Omit<Answer, "play" | "at">> = (file?.requirements ?? [])
-    .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key))
-    .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));
-  for (const x of loadQuestions(f, ref)?.questions ?? []) {
-    if (x.standing && x.status === "answered" && x.answeredBy === "human" && x.answer?.trim()) {
-      entries.push({ key: standingKey(x.question), answer: x.answer, source: "standing", evidence: `${refString(play)} ${x.id}: ${x.question}` });
-    }
-  }
+  const entries = precedentOf(f, ref);
   const inForce = new Map(readAnswers(f, play.client).answers.map((a) => [a.key, a]));
   let recorded = 0;
   for (const e of entries) {
@@ -348,6 +384,19 @@ export function recordPrecedent(f: Factory, ref: PlayRef): { recorded: number; s
     recorded++;
   }
   return { recorded, skipped: renderAnswers(f, play.client) };
+}
+
+/** What recordPrecedent would keep from this play, as it stands now. */
+export function precedentOf(f: Factory, ref: PlayRef): Array<Omit<Answer, "play" | "at">> {
+  const entries: Array<Omit<Answer, "play" | "at">> = (loadRequirements(playDir(f, ref))?.requirements ?? [])
+    .filter((r) => r.status === "verified" && r.answer.trim() && isClientLevelKey(r.key))
+    .map((r) => ({ key: r.key, answer: r.answer, source: r.source, evidence: r.evidence }));
+  for (const x of loadQuestions(f, ref)?.questions ?? []) {
+    if (x.standing && x.status === "answered" && x.answeredBy === "human" && x.answer?.trim()) {
+      entries.push({ key: standingKey(x.question), answer: x.answer, source: "standing", evidence: `${refString(ref)} ${x.id}: ${x.question}` });
+    }
+  }
+  return entries;
 }
 
 /** Remove every line of answers.jsonl for `key` (lines nobody can read stay where they are) and re-render answers.md. Returns how many were removed. */
@@ -373,11 +422,15 @@ export function forgetPrecedent(f: Factory, clientId: string, key: string): numb
 
 /** Rewrite answers.md from answers.jsonl; returns the unreadable lines it skipped. */
 export function renderAnswers(f: Factory, clientId: string): string[] {
-  const { answers: all, skipped } = readAnswers(f, clientId);
+  const read = readAnswers(f, clientId);
+  writeAtomic(join(clientDir(f, clientId), "answers.md"), answersMarkdown(read));
+  return read.skipped;
+}
+
+/** answers.md for the text of an answers.jsonl that isn't on disk (the one a play's commit holds). */
+export const answersPage = (jsonl: string): string => answersMarkdown(parseAnswers(jsonl, "answers.jsonl"));
+
+function answersMarkdown({ answers: all, skipped }: ReturnType<typeof parseAnswers>): string {
   const body = all.length ? all.map((a) => `- \`${a.key}\`: ${a.answer} (${a.source}${a.evidence ? `; ${a.evidence}` : ""}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? " [play-scoped: recorded for one play, not a client default; reuse it only if it still applies to this play]" : ""}`).join("\n") : "- none yet";
-  writeAtomic(
-    join(clientDir(f, clientId), "answers.md"),
-    `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`,
-  );
-  return skipped;
+  return `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`;
 }

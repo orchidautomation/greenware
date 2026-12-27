@@ -41,7 +41,7 @@ const live = graph("wfe_01UQBPJ", ["$.owner", "$.owner.email"]);
 describe("a draft node is compared on content, not on how Clay returned it (GitHub #163)", () => {
   test("the reported pair: Owner tag and Outcome merge are unchanged, and the re-created edge is no change", () => {
     for (let i = 0; i < tested.length; i++) {
-      expect(contentChanges(tested[i]!, live[i]!)).toEqual([]);
+      expect(contentChanges(tested[i]!, live[i]!, () => false)).toEqual([]);
       expect(nodeFingerprint(live[i]!)).toBe(nodeFingerprint(tested[i]!));
       expect(matchesFingerprint(t.f.root, recordedFingerprint(t.f.root, tested[i]!), live[i]!)).toBe(true);
       // What an older gw recorded, a plain hash, matches too.
@@ -66,14 +66,14 @@ describe("a draft node is compared on content, not on how Clay returned it (GitH
 describe("a real change still shows, spelled out (GitHub #163, negative)", () => {
   test("an unnamed node change names the node's key with its before and after", () => {
     const changed = { ...live[3]!, tools: [{ actionKey: "tag-someone-else" }] };
-    expect(contentChanges(tested[3]!, changed)).toEqual(['tools [{"actionKey":"tag-owner"}] → [{"actionKey":"tag-someone-else"}]']);
+    expect(contentChanges(tested[3]!, changed, () => false)).toEqual(['tools [{"actionKey":"tag-owner"}] → [{"actionKey":"tag-someone-else"}]']);
     expect(matchesFingerprint(t.f.root, recordedFingerprint(t.f.root, tested[3]!), changed)).toBe(false);
   });
 
   test("an added key and a removed key each count", () => {
-    expect(contentChanges(tested[0]!, { ...tested[0]!, description: "new" })).toEqual(['description (unset) → "new"']);
+    expect(contentChanges(tested[0]!, { ...tested[0]!, description: "new" }, () => false)).toEqual(['description (unset) → "new"']);
     const { code: _c, ...noCode } = tested[0]!;
-    expect(contentChanges(tested[0]!, noCode)).toEqual(['code "return {signal: true}" → (unset)']);
+    expect(contentChanges(tested[0]!, noCode, () => false)).toEqual(['code "return {signal: true}" → (unset)']);
   });
 
   test("an edge to a different node is one removal and one addition, named by endpoints", () => {

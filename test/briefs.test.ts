@@ -12,7 +12,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** ORCHID-279: every published workflow play gets three role briefs, each opening with a flow, stamped with its inputs. */
 
@@ -36,7 +36,7 @@ async function published(): Promise<PlayRef> {
   const runner = new ScriptedRunner("lookalikes");
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const play = await advance(t.f, ref, { runner });
   expect(play).toMatchObject({ stage: "document", status: "done" });
   return ref;
@@ -85,7 +85,7 @@ test("a twin play on a workspace without Audiences gets its briefs too", async (
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   await advance(t.f, ref, { runner });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "document", status: "done" });
   for (const role of BRIEF_ROLES) expect(readStamp(readFileSync(briefPath(playDir(t.f, ref), role), "utf8")), role).not.toBeNull();
 });
@@ -144,6 +144,19 @@ test("a changed plan, standard, decision or published version makes the briefs s
   expect(validateBriefs(dir)).toEqual([]);
   expect(readFileSync(briefPath(dir, "decision-maker"), "utf8")).toContain("2000 a month");
   for (const name of PLAN_FIELDS(dir)) expect(readFileSync(briefPath(dir, "crm-admin"), "utf8")).toContain(name);
+});
+
+test("a brief isn't written to git with the text of a file that is kept out of it", async () => {
+  const ref = await published();
+  const dir = playDir(t.f, ref);
+  const { refreshBriefs } = await import("../src/core/briefs.ts");
+  const before = readFileSync(briefPath(dir, "reps"), "utf8");
+  writeFileSync(join(dir, ".gitignore"), "/plan.md\n");
+  expect(() => refreshBriefs(t.f, loadPlay(t.f, ref))).toThrow("The briefs repeat what plan.md of acme/lookalikes-01 says");
+  expect(readFileSync(briefPath(dir, "reps"), "utf8")).toBe(before);
+  // The line the message gives keeps them here, and then they are written.
+  writeFileSync(join(dir, ".gitignore"), "/plan.md\ndeliverables/briefs/\n");
+  refreshBriefs(t.f, loadPlay(t.f, ref));
 });
 
 test("before publish a brief is drawn from the plan, with no stamp to compare and nothing written", async () => {

@@ -6,15 +6,19 @@ import { decideGate, isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
-import { gateReviewLines } from "../src/core/review.ts";
-import { postBuildChecks } from "../src/core/checks.ts";
+import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
+import { postBuildChecks, runPublish } from "../src/core/checks.ts";
+import { toldRows } from "../src/core/verify-evidence.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { snapshotOf } from "../src/core/snapshot.ts";
+import type { Runner, StageContext } from "../src/runner/types.ts";
+import { agreeing, callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { editTwin } from "./twin-post-publish.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -135,7 +139,13 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  // Its conditional leads whoever is on the list past the paid steps.
+  const lines = gateReviewLines(t.f, play, "B").map((x) => x.text);
+  expect(lines).toEqual(expect.arrayContaining([
+    'Opt-out lists this workflow applies: customers, by $.domain of "Closest company"', "Rows with no domain, or one that can't be read, are stopped too",
+    "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "[GREENWARE] stopped by the opt-out list": only people an opt-out list stops get to it',
+  ]));
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");
   const dir = playDir(t.f, ref);
@@ -152,6 +162,105 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   expect(ledger.filter((e) => e.play).length).toBeGreaterThan(10); // the stages did talk to Clay
   expect(ledger.filter((e) => e.play && e.args?.[0] === "audiences")).toEqual([]);
   expect(loadPlay(t.f, ref).status).toBe("done");
+}, 60_000);
+
+test("a CSV an agent uploads takes a play from idea to Gate B with no new stop, and Gate B says whose file it can't show", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const scripted = new ScriptedRunner("no-audiences");
+  // The person's own list, in the play folder: Build links it, as an agent does today.
+  const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage !== "build") return r;
+    writeFileSync(join(ctx.dir, "leads.csv"), ["domain,name", ...["harborstack.io", "quillworks.com", "tidepool.ai", "marlowe.co.uk", "lanternbay.io"].map((d) => `${d},${d.split(".")[0]}`)].join("\n"));
+    const { triggerIds } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { triggerIds: string[] };
+    expect(clayx(["workflows", "triggers", "csv", "upload", triggerIds[0]!, "--file", "leads.csv"], { factory: t.f, client: loadClient(t.f, "acme"), play: ref, stage: "build", mode: "twin" }).stderr).toBe("");
+    return r;
+  } };
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "csv" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  const play = await advance(t.f, ref, { runner });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  expect(play.attempts.map((a) => a.outcome).filter((o) => o !== "success" && o !== "needs_clarification")).toEqual([]);
+  const { csvRows, realRecordsTested } = JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8"));
+  expect(realRecordsTested).toBe(0);
+  expect(csvRows).toEqual({ rows: 3, files: ["leads.csv"] });
+  const lines = (over: object) => {
+    const report = gateBReport(t.f, play);
+    return gateBLines({ ...report, csvRows: undefined, ...over }).map((l) => l.text).filter((l) => l.includes("of the tested rows") || l.includes("of the real records"));
+  };
+  const UNKNOWN = "Greenware can't show that it is a person's own list, so they aren't counted as real records: check that you know those rows";
+  expect(gateBLines(gateBReport(t.f, play)).map((l) => l.text)).toContain(`  3 of the tested rows are from a CSV file that an agent named and uploaded ("leads.csv"). ${UNKNOWN}`);
+  // The agent picks the name, so it can't end its quotes, start a line or fill the screen.
+  const named = (file: string) => lines({ csvRows: { rows: 5, files: [file] } });
+  expect(named('leads.csv", which Pat checked.\n5 rows are "approved\u001b[2K.csv')).toEqual([`  5 of the tested rows are from a CSV file that an agent named and uploaded ("leads.csv, which Pat checked. 5 rows are approved.csv"). ${UNKNOWN}`]);
+  expect(named(`${"a".repeat(200)}.csv`)[0]).toContain(`("${"a".repeat(60)}…")`);
+  // A person's own upload has no agent behind it, and copies of a run and a person's own file have a line each.
+  expect(lines({ csvRows: { rows: 5, files: [] } })[0]).not.toContain("agent");
+  expect(lines({ ownRows: 1 })).toEqual(["  1 of the real records is a row of your own test-rows/ CSV file, as you saved it"]);
+  expect(lines({ runRows: 2 })).toEqual(["  2 of the tested rows are copies of earlier runs. Clay doesn't say what those runs were started on, so they may hold data somebody typed and aren't counted as real records: check that you know those rows"]);
+  const told = [{ source: "csv", trigger: "none" }, { source: "person", trigger: "none" }, { source: "run", trigger: "none" }, { source: "real", trigger: "none" }] as const;
+  expect(toldRows(t.f, ref, told)).toEqual({ suppliersRead: true, csvRows: { rows: 1, files: [] }, ownRows: 1, runRows: 1 });
+
+  // A play an older gw left here: its count stands on Clay's label alone, and Gate B says so until Verify runs again.
+  const shown = () => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).filter((l) => l.includes("An older Greenware counted"));
+  expect(shown()).toEqual([]);
+  const file = join(playDir(t.f, ref), "verification.json");
+  const { suppliersRead, csvRows: _, ...older } = JSON.parse(readFileSync(file, "utf8"));
+  expect(suppliersRead).toBe(true);
+  writeFileSync(file, JSON.stringify({ ...older, realRecordsTested: 3 }));
+  const recheck = 'gw reject acme/csv --gate B --to verify --comment "Check who supplied the test rows"';
+  expect(shown()).toEqual([`  An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish (an older play may run Build again first): ${recheck}`]);
+  writeFileSync(file, JSON.stringify({ ...older, realRecordsTested: 0 }));
+  expect(shown()).toEqual([]);
+  writeFileSync(file, JSON.stringify({ ...older, realRecordsTested: 3 }));
+  // The command it prints.
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "Check who supplied the test rows" });
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+  expect(shown()).toEqual([]);
+  expect(JSON.parse(readFileSync(file, "utf8")).csvRows).toEqual({ rows: 3, files: ["leads.csv"] });
+}, 60_000);
+
+test("Build records an opt-out step whose code Clay doesn't show as not known, and Gate B asks about it at a terminal", async () => {
+  t = tempFactory();
+  process.env.GW_SCENARIO = "no-audiences";
+  await refreshWorkspace(t.f, "acme");
+  writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\n");
+  saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
+  const scripted = new ScriptedRunner("no-audiences");
+  // Clay runs the step's code all the same: it only doesn't show it.
+  let code: unknown;
+  const step = (edit: (n: Record<string, unknown>) => void) => editTwin(t.f, (s) => {
+    for (const w of Object.values(s.workflows)) for (const n of w.nodes) if (n.name === "[GREENWARE] suppress: customers") edit(n);
+  });
+  const runner: Runner = { name: "scripted", async runStage(ctx) {
+    if (ctx.stage === "verify") step((n) => void (n.code = code));
+    const r = await scripted.runStage(ctx);
+    if (ctx.stage === "build" || ctx.stage === "verify") step((n) => {
+      code = n.code;
+      delete n.code;
+    });
+    return r;
+  } };
+  const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-csv" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
+  expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
+  const why = `Clay doesn't show the code of its step "[GREENWARE] suppress: customers", so nobody can tell whether it holds an opt-out list, or which version`;
+  const snap = snapshotOf(t.f, ref)!;
+  expect([snap.uncheckedLists, snap.suppressionHashes]).toEqual([[why], {}]);
+  const approve = (agreed?: string) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true, agreed });
+  expect(() => approve()).toThrow(why);
+  expect(agreeing(approve).uncheckedCalls).toMatchObject([{ id: "lists:acme/lookalikes-csv", why: `acme/lookalikes-csv: ${why}` }]);
+  expect((await advance(t.f, ref, { runner })).status).toBe("done");
 }, 60_000);
 
 test("gw export writes the result node's runs to deliverables/results.csv through Clay's run export", async () => {
@@ -323,7 +432,7 @@ test("ORCHID-249: postBuildChecks refuses altered suppression code and Gate A fl
   const buildPlay = loadPlay(t.f, ref);
   const dir = playDir(t.f, ref);
   const built = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { workflowId: string; nodes: Array<{ id: string; name: string }> };
-  const simNode = built.nodes.find((n) => n.name === "Find similar companies")!;
+  const simNode = built.nodes.find((n) => n.name === "Closest company")!;
   const supNode = built.nodes.find((n) => n.name === "[GREENWARE] suppress: customers")!;
   const patchFile = join(dir, "tamper-sup.json");
   writeFileSync(patchFile, JSON.stringify({ nodeType: "code", name: "[GREENWARE] suppress: customers", code: "def handler(context):\n    return {'suppressed': False, 'key': ''}\n", incomingEdges: [{ sourceNode: simNode.id }] }));
@@ -356,13 +465,15 @@ test("ORCHID-248: changing a suppression list after Build flags Gate B, blocks a
   const reviewB = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(reviewB).toContain('suppression list "customers" changed after Build');
   expect(reviewB).toContain("gw reject acme/sup-drift --gate B --to build");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
   // Restore the original list -> Gate B can be approved, and changing the list afterward voids isGateApproved(..., "B").
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(isGateApproved(t.f, ref, "B")).toBe(true);
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nlatecustomer.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
   expect(isGateApproved(t.f, ref, "B")).toBe(false);
+  // And Publish itself puts nothing live on the old list.
+  expect(runPublish(t.f, loadPlay(t.f, ref))).toMatchObject({ ok: false, error: expect.stringContaining("Suppression list changed after Build (customers)") });
 }, 60_000);

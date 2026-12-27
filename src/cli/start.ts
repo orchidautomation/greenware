@@ -5,7 +5,6 @@ import { addClient, cleanClientId, type Factory, findFactoryRoot, homeDir, initF
 import { FactoryError } from "../core/fsutil.ts";
 import { printable } from "../core/printable.ts";
 import { clientReadiness, factoryOnboarded, holdoutsOffer } from "../core/readiness.ts";
-import { acceptProposedStandards } from "../core/standards.ts";
 import { herdrBin } from "../herdr/cli.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { HERDR_UPDATE_FIX, herdrTooOld, herdrTooOldMessage, herdrVersionLine } from "../herdr/version.ts";
@@ -14,6 +13,7 @@ import { syncClayAssets } from "./clay-maintenance.ts";
 import { clientLogin, proposedStandards, recommendedIdeas, researchClient } from "./client-setup.ts";
 import { runDemo } from "./demo.ts";
 import { gwProcess } from "./drive.ts";
+import { askWhereToSave } from "./save.ts";
 import { bold, dim, green, nextLine, red, yellow } from "./format.ts";
 import { type TtyAsker, ttyAsker } from "./tty.ts";
 import { saidYes, yesOr } from "./yes.ts";
@@ -228,7 +228,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
         return finish(log, `gw client login ${cid}`, cid);
       }
     }
-    if (missing("context") || missing("workspace") || missing("functions")) {
+    const unresearched = missing("context") || missing("workspace") || missing("functions");
+    if (unresearched) {
       // Scripted research replays fixtures, so only real agents need Claude Code.
       if (!claude && f.config.runner !== "scripted") return finish(log, `gw client research ${cid}`, cid, "once Claude Code is installed");
       log(dim("  Agents read the website and the Clay workspace (read-only), 5–10 minutes."));
@@ -237,20 +238,15 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       }
       await (deps.research ?? ((ff, i) => researchClient(ff, i, { log: (l) => log(`  ${l}`) })))(f, cid);
     }
-    const proposed = proposedStandards(f, cid);
-    if (proposed.length) {
-      log("\n  Research proposed these standards, rules every play for this client follows:");
-      for (const s of proposed) log(`   · ${s}`);
-      log(dim("  (confirm) marks an inference; change any later with gw client standard."));
-      if (await yes("  Accept them?")) {
-        try {
-          acceptProposedStandards(f, cid);
-        } catch (e) {
-          log(failed((e as Error).message.split("\nnext: ")[0]!));
-          return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
-        }
-        log(done("Standards accepted"));
-      } else return finish(log, `gw client standards ${cid} --accept`, cid, "after reviewing the proposal");
+    if (unresearched || proposedStandards(f, cid).length) {
+      const { reviewSheet } = await import("./client-sheet.ts");
+      const { terminalSize } = await import("./read-to-end.ts");
+      log("");
+      if (!(await reviewSheet(f, cid, (q) => r.question(`  ${q}`), log, undefined, deps.asker ? undefined : terminalSize))) return finish(log, `gw client sheet ${cid}`, cid);
+    } else {
+      const { unapprovedLine } = await import("./client-sheet.ts");
+      const line = unapprovedLine(f, cid);
+      if (line) log(dim(`  · ${line}`));
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {
@@ -262,6 +258,8 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     log(done(`${cid} is ready for plays`));
     for (const l of holdoutsOffer(f, cid)) log(dim(`  ${l}`));
     factoryOnboarded(f);
+    // Asked here, so the first commit holds the client's files too.
+    f = await askWhereToSave(f, ask, log);
 
     // 5. First play
     log(bold("\n5. Your first play"));

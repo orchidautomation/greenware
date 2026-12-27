@@ -60,10 +60,18 @@ export const AttemptStamp = z.object({
 });
 export type AttemptStamp = z.infer<typeof AttemptStamp>;
 
+/** Where the client's ledger ended when a run began, and what it held until then: the lines after it are the run's (src/core/ledger-mark.ts). */
+export const LedgerMark = z.object({ bytes: z.number().int().nonnegative(), sha: z.string() });
+export type LedgerMark = z.infer<typeof LedgerMark>;
+
 export const StageAttempt = z.object({
   stage: StageId,
   attempt: z.number().int().positive(),
   startedAt: z.string(),
+  /** When the attempt that wrote the files began, on one that only checked them again after Clay was away. */
+  wroteFrom: z.string().optional(),
+  /** Where the ledger ended when it began. Older plays lack it. */
+  ledger: LedgerMark.optional(),
   endedAt: z.string().optional(),
   outcome: Outcome.optional(),
   errors: z.array(z.string()).default([]),
@@ -87,6 +95,30 @@ export const StageAttempt = z.object({
   testDataRows: z.array(z.object({ id: z.string(), origin: z.string() })).optional(),
 });
 export type StageAttempt = z.infer<typeof StageAttempt>;
+
+/** What a play waits for by itself after a failure that passes with time (src/core/wait-out.ts), or the login it waits for a person to renew. */
+export const PlayWait = z.object({
+  kind: z.enum(["network", "server", "rate_limit", "usage_limit", "lock", "login"]),
+  source: z.enum(["clay", "model"]),
+  stage: StageId,
+  /** The first failure of this run of tries. For a login: when it was first asked for, the same through every try gw makes by itself. */
+  since: z.string(),
+  /** When the stage is tried again. Null while a try is on. */
+  until: z.string().nullable(),
+  /** Tries that ended this way, the first included. */
+  tries: z.number().int().positive(),
+  /** The waiting planned so far. A usage limit's is not in it: that ends at a time the model names. */
+  waitedMs: z.number().nonnegative(),
+  /** Agent runs that ended this way. */
+  runs: z.number().int().nonnegative().default(0),
+  /** Failed looks since the last agent run: reads that found the service still away, and nothing started. */
+  checks: z.number().int().nonnegative().default(0),
+  /** How often the stage starts over by itself after it had paid for test runs. */
+  paid: z.number().int().nonnegative().default(0),
+  /** The process that sits the wait out. Without a live one, the next `gw run`, the board or cron picks the play up. */
+  by: z.object({ pid: z.number().int(), host: z.string(), bootId: z.string().optional(), start: z.string().nullable().optional() }).optional(),
+});
+export type PlayWait = z.infer<typeof PlayWait>;
 
 /** A stage stopped because it needs an environment, permission, or person-owned prerequisite. */
 export const BlockedReport = z.object({
@@ -165,7 +197,12 @@ export const PlayState = z.object({
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
-  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional() }).optional(),
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** That loop is the one for a first step no real row got past (`firstStepSent`): Build may answer that the step is right. */ firstStep: z.boolean().optional() }).optional(),
+  /**
+   * The first step that failed on every real row and went back to Build for it, once for each plan (a hash of plan.md): the
+   * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
+   */
+  firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
@@ -176,7 +213,13 @@ export const PlayState = z.object({
     wrote: z.array(z.string()),
     aside: z.string().min(1).optional(),
   }).optional(),
+  /** Files the finished stages made that a gate is bound to or a later stage needs (src/core/missing-files.ts): one that isn't there any more is missing, not optional. */
+  made: z.array(z.string()).optional(),
   verifiedReportHash: z.string().optional(),
+  /** The draft the last Build recorded in snapshot.json, so a snapshot of another workflow or version is told apart (src/core/snapshot.ts). */
+  builtDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string() }).optional(),
+  /** The version Publish put live, and the draft it was made of: what Build recorded of that draft says nothing about any other version (ORCHID-762). */
+  wentLive: z.object({ workflowId: z.string(), snapshotId: z.string(), builtSnapshotId: z.string() }).optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
    * it now: Publish applies golive.md after Gate B (src/core/golive.ts), and a play found "applying" is sent back to
@@ -199,7 +242,62 @@ export const PlayState = z.object({
    * it: the stage it came from stops on it again even when a later run doesn't raise it, and Gate B refuses approval.
    */
   unruled: z.array(Unruled).optional(),
-  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
+  /**
+   * Build could only finish on a new plan, so the play went back to Plan by itself (ORCHID-739). That happens once: while
+   * this is on record, the next plan Build can't finish on stops for a person. `kept` is what the person had already
+   * said at Gate A and is not asked for again, until they decide on the play once more; `unseen` until they have decided the gate the new plan came back to.
+   */
+  replanned: z.object({
+    at: z.string(),
+    why: z.string(),
+    /** What Build's checks said, for the planner. */
+    errors: z.array(z.string()),
+    unseen: z.boolean(),
+    kept: z.object({ waiveGold: z.string().optional(), gaps: z.array(z.string()), todos: z.array(z.object({ key: z.string(), what: z.string() })), tables: z.array(z.string()) }),
+  }).optional(),
+  /**
+   * The last draft Clay refused to publish (ORCHID-770), kept until a version is published: Gate B says why it asks
+   * again and what changed, a version that lands late is looked for, and the same refusal twice stops for a person.
+   */
+  publishRefused: z.object({
+    at: z.string(),
+    workflowId: z.string(),
+    snapshotId: z.string(),
+    reasons: z.array(z.string()),
+    /** Clay gave the same reason for the draft before this one. */
+    repeated: z.boolean().optional(),
+    /** The refused draft as Build recorded it. */
+    draftNodes: z.record(z.string(), z.object({ name: z.string(), hash: z.string() })).optional(),
+    triggers: z.record(z.string(), z.string()).optional(),
+  }).optional(),
+  /**
+   * Clay refused this draft and the play couldn't leave Publish yet (ORCHID-770): another publish of it could still go
+   * live, or a read or the restore of golive.md's tested values failed. Publish goes on from here, and doesn't publish
+   * again to hear it twice; after a refusal about access it does, and this only keeps Clay's reasons for a reopening.
+   */
+  refusalWaits: z.object({
+    snapshotId: z.string(),
+    /** The Gate B approval it was published under. */
+    approvedAt: z.string(),
+    failure: z.string(),
+    about: z.enum(["draft", "unnamed", "argument", "access"]),
+    reasons: z.array(z.string()),
+  }).optional(),
+  /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
+  liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()), unsure: z.array(z.string()).optional() }).optional(),
+  /** Publish came back to Gate B with this reason: said when the gate asks again, so a gw killed on the way there says it too. */
+  askAgain: z.string().optional(),
+  /** Set after a failure that passes with time, until the stage ends another way. */
+  wait: PlayWait.optional(),
+  /** When Publish, which has no attempts, last began: where the ledger ended then. */
+  began: z.object({ stage: StageId, ledger: LedgerMark }).optional(),
+  /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
+  died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
+  /** Calls to Clay a person recorded as "happened", by call id: `seen` once gw found what they made, `cleared` once the person removed what gw can't tell apart. `at` is the answer's time: a later answer is looked up again (src/clay/said.ts). */
+  said: z.record(z.string(), z.object({ how: z.enum(["seen", "cleared"]), at: z.string(), ids: z.array(z.string()).default([]) })).optional(),
+  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional(), /** The client's decisions when it was given: it covers no later one. */ decided: z.record(z.string(), z.string()).optional() }).optional(),
+  /** The client's decisions, by key, as they were when Spec and Plan last started to write their files (decided.ts). Older plays lack them. */
+  decidedThen: z.object({ spec: z.record(z.string(), z.string()).optional(), plan: z.record(z.string(), z.string()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   spend: z
@@ -218,6 +316,8 @@ export const PlayState = z.object({
       workspaceId: z.string().optional(),
       tabId: z.string().optional(),
       viewerPaneId: z.string().optional(),
+      /** When gw last typed the viewer's command there (ms). */
+      viewerTypedAt: z.number().optional(),
       stagePaneId: z.string().optional(),
       stageAgent: z.string().optional(),
     })
@@ -298,7 +398,7 @@ export const Assertion = z.object({
   evidence: z.string().trim().min(1),
   tool: z.string().trim().min(1),
   threshold: z.string().optional(),
-  status: z.enum(["pending", "claimed", "passed", "failed", "unverified"]).default("pending"),
+  status: z.enum(["pending", "claimed", "passed", "step_tested", "failed", "unverified"]).default("pending"),
   /** Set only by the engine from the Verify stage's verdicts. */
   verdictEvidence: z.string().optional(),
   /**
@@ -313,6 +413,8 @@ export const Contract = z.object({
   schema: z.literal("greenware.contract/v1"),
   play: z.string(),
   assertions: z.array(Assertion).min(3),
+  /** What a function's or routine's spec leaves to the person at Gate A. Read by gate-decisions.ts, which says what is wrong with one. */
+  decisions: z.unknown().optional(),
 });
 export type Contract = z.infer<typeof Contract>;
 
@@ -369,6 +471,29 @@ export const BuildBlocked = z.object({
 });
 export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
+export const DraftSend = z.object({
+  id: z.string(),
+  step: z.string(),
+  /** The plan's "Who gets it", or null when it doesn't say. */
+  says: z.string().nullable(),
+  uses: z.array(z.string()),
+  /** One of the values is the record's own owner. */
+  owner: z.literal(true).optional(),
+  /** It makes a Salesforce record without one. */
+  noOwner: z.literal(true).optional(),
+  /** Where the plan names the field: the step's other fields that hold an address or the record's owner, or whose name says who gets it. */
+  also: z.array(z.string()).optional(),
+  /** Where the plan names the field: every other field whose value changes by row. */
+  varies: z.array(z.string()).optional(),
+  /** A Clay rep task, which goes to a Clay user. */
+  task: z.literal(true).optional(),
+  /** What Greenware can't tell: who the step writes to at all, which field says it, or whether it is the Clay user the plan names. */
+  blind: z.enum(["who", "field", "user"]).optional(),
+  /** The plan says who gets it, and as built it sends nothing outside Clay. */
+  idle: z.literal(true).optional(),
+});
+export type DraftSend = z.infer<typeof DraftSend>;
+
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
   play: z.string().optional(),
@@ -402,6 +527,42 @@ export const SnapshotRecord = z.object({
   workflowSettings: z.record(z.string(), z.unknown()).optional(),
   /** A keyed hash of each planned factory suppression list's generated code when Build recorded this snapshot (ORCHID-248); a plain SHA-256 before ORCHID-765. */
   suppressionHashes: z.record(z.string(), z.string()).optional(),
+  /** Which version of the client's rep list the draft holds (ORCHID-772); absent when the play hands nothing to a rep. */
+  repsHash: z.string().optional(),
+  /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
+  repsUnchecked: z.literal(true).optional(),
+  /** Each step that may act outside Clay, who the plan says gets it, and what it really uses (send-to.ts). Absent for a draft an earlier gw built. */
+  sends: z.array(DraftSend).optional(),
+  /** Set when `suppressionHashes` are the lists the draft's steps hold, all of them. An earlier gw recorded a workflow's planned ones only. */
+  suppressionFrom: z.literal("steps").optional(),
+  /** Why Build couldn't tell which opt-out lists some steps hold (Clay didn't show their code): a person answers for it at Gate B. */
+  uncheckedLists: z.array(z.string()).optional(),
+  /** All of `uncheckedLists` is hidden steps nobody named for a list: while no list is saved, there is nothing to ask about them. */
+  uncheckedUnnamed: z.literal(true).optional(),
+  /**
+   * Lists whose answer a later step reads, while Greenware can't see that anything stops whoever is on them (list-use.ts):
+   * or anything that somebody it cleared is contacted at the address it looked up (recipients.ts). Gate B says "checks",
+   * never "applies", with why, and the step to look at. `caller`: spec.md leaves it to whoever calls the function. The rest
+   * is as in `appliedLists`.
+   */
+  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional(), checked: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  /**
+   * Lists nobody gets past whom they don't clear, on every path and with the go-live edits applied (list-use.ts): Gate B
+   * says "applies". `from`: the list step. `by`: what it looks people up by (email, domain), and
+   * `checked`: the fields that come from (`$.email of the trigger`). `reaches`: steps outside Clay
+   * that people it stops still get to, which only tell the client's own team. `aside`: the ids of the steps only they get to.
+   */
+  appliedLists: z.record(z.string(), z.object({ from: z.string(), by: z.array(z.string()).optional(), checked: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  /** The ids of the steps that hold each list. */
+  listSteps: z.record(z.string(), z.array(z.string())).optional(),
+  /**
+   * What Verify's runs say of each list (list-tests.ts): test rows it cleared, found, or couldn't check and why, and the
+   * ones whose answer Clay didn't show. `untested`: the ids of steps only people it stops get to, which no run got to.
+   */
+  listTests: z.object({
+    lists: z.record(z.string(), z.object({ cleared: z.number(), listed: z.number(), unread: z.number(), unchecked: z.record(z.string(), z.number()) })),
+    untested: z.array(z.string()).optional(),
+  }).optional(),
   /**
    * A keyed fingerprint (plain before ORCHID-765) of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
@@ -429,6 +590,25 @@ export const SnapshotRecord = z.object({
   mac: z.string().optional(),
 });
 export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
+
+/**
+ * A person's yes about opt-out lists Greenware can't check (ORCHID-762), so it is asked once and not at every start. It
+ * is about one live version of one workflow and the saved lists as they were: another version, or a list saved again,
+ * asks again. Signed, and kept in the factory's private folder, where no stage may read or write.
+ */
+export const ListCheck = z.object({
+  client: z.string(),
+  workflowId: z.string(),
+  /** The versions that ran, joined when a trigger was pinned to an older one. */
+  version: z.string().min(1),
+  /** The saved lists it is about, with their hashes: all of them while nobody could tell which one a step holds, and otherwise the ones whose step is gone. */
+  lists: z.record(z.string(), z.string()),
+  /** What the person was told. */
+  why: z.string(),
+  by: z.string(),
+  at: z.string(),
+});
+export type ListCheck = z.infer<typeof ListCheck>;
 
 /**
  * What a play needs to exist in the client's workspace before Build (prereqs.json, written by Plan and
@@ -526,6 +706,9 @@ const SegmentFilter: z.ZodType<Record<string, unknown>> = z.lazy(() => z.strictO
     }),
   ])),
 }));
+/** Which of the client's approved field meanings this play uses differently, and why. Gate A shows it (ORCHID-763). */
+const DepartsFrom = z.record(z.string().regex(/^fields\.[a-z][a-z0-9_]*$/), z.string().trim().min(1));
+
 export const SegmentContract = z.strictObject({
   name: GreenwareName,
   entityType: SegmentEntity,
@@ -535,6 +718,7 @@ export const SegmentContract = z.strictObject({
   count: z.strictObject({ min: z.number().int().nonnegative(), max: z.number().int().nonnegative() })
     .refine((b) => b.max >= b.min, "max must be at least min (inclusive bounds)"),
   golden: z.array(SegmentGolden).default([]),
+  departsFrom: DepartsFrom.optional(),
 }).refine((s) => AUDIENCE_COUNT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
   message: "query must count the same entity type as the segment",
   path: ["query"],
@@ -554,6 +738,7 @@ export const SearchContract = z.strictObject({
   entityType: SegmentEntity,
   query: z.string().trim().regex(SEARCH_SELECT_QUERY, "use select from people|companies where …"),
   maxResults: z.number().int().positive(),
+  departsFrom: DepartsFrom.optional(),
 }).refine((s) => SEARCH_SELECT_QUERY.exec(s.query)?.[1]?.toLowerCase() === s.entityType, {
   message: "query must select the same entity type as the search",
   path: ["query"],
@@ -786,10 +971,20 @@ export const Verification = z.object({
     .array(
       z.object({
         id: z.string().regex(/^A\d+$/),
-        status: z.enum(["passed", "failed", "unverified"]),
+        /**
+         * step_tested (ORCHID-782): a test of that code or conditional step alone, on made-up inputs, showed its logic. It
+         * is its own result, never a pass on real records. The engine decides which of the two a verdict earned.
+         */
+        status: z.enum(["passed", "step_tested", "failed", "unverified"]),
         evidence: z.string().min(1),
         nodeId: z.string().min(1).optional(),
         rowIds: z.array(z.string().min(1)).default([]),
+        /** Written by the engine: what a pass rests on; `file` and `copied` are rows nobody can show are the client's own (row-source.ts). A report from before this was kept has none (confirmed.ts works it out). */
+        confirmedBy: z.enum(["records", "made_events", "graph", "file", "copied"]).optional().catch(undefined),
+        /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
+        assumptions: z.array(z.string()).optional().catch(undefined),
+        /** Written by the engine: why it couldn't tell what the runs behind this verdict rest on, so it isn't counted as confirmed. */
+        unread: z.string().optional().catch(undefined),
         fix: z.string().optional(),
         /** A failed check only a person can resolve (access, an action, a decision): stop instead of looping. */
         needsHuman: z.boolean().optional(),
@@ -799,6 +994,28 @@ export const Verification = z.object({
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
   realRecordsTested: z.preprocess(asNumber, z.number().int().nonnegative()).catch(0),
+  /** Written by the engine: how many of those rows came from a CSV file, and the files agents linked. Nobody can show that such a file is a person's own. */
+  csvRows: z.object({ rows: z.number().int(), files: z.array(z.string()) }).optional().catch(undefined),
+  /** Written by the engine: the ones of a person's own test-rows file, and the ones copied from an earlier run. */
+  ownRows: z.number().int().positive().optional().catch(undefined),
+  runRows: z.number().int().positive().optional().catch(undefined),
+  /**
+   * Written by the engine from every test run it has a receipt for on this draft, cited by Verify or not: the step where the
+   * most rows failed (empty when Clay named none), and `failed` when more failed elsewhere. `kind: other`: not real records.
+   * `others`: the other test rows, when real records failed. `first`: no row got past the first step, so none was tested.
+   * `passedLater`: how many of `rows` completed every step they failed at, in a run that finished after their last failure;
+   * `morePassedLater`, of the ones that failed elsewhere. `notReached`: how many of `rows` had later runs, none of which reached `step`.
+   */
+  stopped: z.object({
+    step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
+    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(),
+    passedLater: z.number().int().positive().optional(), notReached: z.number().int().positive().optional(), morePassedLater: z.number().int().positive().optional(),
+    others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive(), passedLater: z.number().int().positive().optional() }).optional(),
+  }).optional().catch(undefined),
+  /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
+  runsUnread: z.number().int().positive().optional().catch(undefined),
+  /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */
+  suppliersRead: z.literal(true).optional().catch(undefined),
 });
 export type Verification = z.infer<typeof Verification>;
 
@@ -817,6 +1034,22 @@ export const AuditRecord = z.object({
 });
 export type AuditRecord = z.infer<typeof AuditRecord>;
 
+/** Something Gate A shows before the person approves, which a plain approval accepts. */
+export const AcceptedByYes = z.object({ kind: z.enum(["gold", "field_budget", "empty_cut"]), what: z.string().min(1) });
+export type AcceptedByYes = z.infer<typeof AcceptedByYes>;
+
+/** What a yes at Gate A covers with no word of the person's on it, as a surface showed it. */
+export const Covered = z.object({
+  risks: z.array(z.string()),
+  /** What leaves every row with nobody until the person does it. */
+  waits: z.array(z.string()).default([]),
+  settled: z.array(z.string()),
+  accepts: z.array(AcceptedByYes),
+  kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
+  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string(), reach: z.string().optional() })),
+});
+export type Covered = z.infer<typeof Covered>;
+
 export const Approval = z.object({
   gate: z.enum(["A", "B"]),
   decision: z.enum(["approved", "rejected"]),
@@ -824,6 +1057,10 @@ export const Approval = z.object({
   at: z.string(),
   comment: z.string().optional(),
   waiveGold: z.string().min(1).optional(),
+  /** Gate A: what approving accepted with no flag and no reason. It was on the gate's list, and none of it is the person's words. */
+  acceptedByYes: z.array(AcceptedByYes).optional(),
+  /** Gate A: the holdouts whose gold data the client didn't have when this was approved. Gate B says "not checked" of these alone. */
+  missingGold: z.array(z.string()).optional(),
   /** The client's standing `verify.holdouts` "none" decision this approval relied on instead of --waive-gold (Gate A) or --accept-unverified for the holdouts (Gate B). */
   holdoutsDecision: z.object({ by: z.string(), at: z.string(), reason: z.string().min(1) }).optional(),
   acceptUnverified: z.string().min(1).optional(),
@@ -831,8 +1068,14 @@ export const Approval = z.object({
   acceptFailed: z.string().min(1).optional(),
   /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
+  /** Gate B: what a person said yes to at a terminal: opt-out lists Greenware can't check, of the draft or of what it calls, and paused plays it calls. */
+  uncheckedCalls: z.array(z.object({
+    id: z.string(), why: z.string(),
+    /** The version (of a paused play: the pause) and the saved lists (name to hash) the yes was about: with another of either, it is asked again. */
+    version: z.string().optional(), lists: z.record(z.string(), z.string()).optional(),
+  })).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
-  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger"])) })).optional(),
+  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "audience", "named", "unreadable"])) })).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),
@@ -840,9 +1083,23 @@ export const Approval = z.object({
   maxFanout: z.int().positive().optional(),
   /** sha256 of the reviewed artifacts; approval is void if they change afterwards. */
   artifactHash: z.string(),
+  /** Gate B: the review of the draft's steps this approval covers, and when it was shown. Without a hash it is what the play reached the gate with. */
+  review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
+  /** Gate B: the steps shown as staying off after publishing, [] when there were none. Missing in an approval made before Gate B showed them. */
+  staysOff: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })).optional(),
+  /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
+  reviewHash: z.string().optional(),
+  /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */
+  updatedAudiences: z.array(z.string()).optional(),
   fieldBudgetWaiver: z.object({ limit: z.number().int(), newFields: z.array(z.string()), playFields: z.array(z.string()), token: z.string() }).optional(),
   /** The new fields that duplicate mapped client fields, which a person allowed at Gate A (ORCHID-286). */
   fieldMapWaiver: z.object({ token: z.string(), fields: z.array(z.object({ field: z.string(), concept: z.string(), reason: z.string() })) }).optional(),
+  /** An approval: sha256 of each part the gate showed besides the files in artifactHash (shown.ts). Only one that still matches is finished after a kill. */
+  shown: z.record(z.string(), z.string()).optional(),
+  /** A rejection or a reopening: the rest of what was typed with it, to suggest the same command again after a kill. */
+  sentBack: z.object({ to: z.string().optional(), rows: z.array(z.string()).optional(), approve: z.boolean().optional(), asIs: z.boolean().optional() }).optional(),
+  /** An approval that was never applied and no longer counts. `by`, `comment` and the reasons stay the person's own. */
+  voided: z.object({ at: z.string(), why: z.string() }).optional(),
   mac: z.string().optional(),
 });
 export type Approval = z.infer<typeof Approval>;
@@ -977,6 +1234,11 @@ export const FactoryConfig = configObject({
     .default({ stageTimeoutMs: DEFAULT_STAGE_TIMEOUT_MS, maestro: true }),
   /** Notices when a play waits for a person or stops (notice-channels.ts). Unset is on, except in a `scripted` factory. */
   notices: configObject({ desktop: z.boolean().optional(), slack: z.boolean().optional() }).optional(),
+  /**
+   * Where gw saves each play as it passes its milestones (record-git.ts): git on this computer only, or a private GitHub
+   * repository too (`github.com/<owner/name>`). Unset until a person chooses with `gw save --to`: nothing is saved to git.
+   */
+  saves: configObject({ to: z.enum(["computer", "github"]), repository: z.string().regex(/^[a-z0-9.-]+\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/).optional() }).optional(),
 });
 export type FactoryConfig = z.infer<typeof FactoryConfig>;
 
@@ -1061,6 +1323,9 @@ export type AudienceRecipe = z.infer<typeof AudienceRecipeSchema>;
 /** clients/<id>/audience-recipes.json: engine-signed, so Gate A trusts only recipes the engine wrote. */
 export const AudienceRecipesFile = z.object({ recipes: z.array(AudienceRecipeSchema), mac: z.string().optional() });
 export type AudienceRecipesFile = z.infer<typeof AudienceRecipesFile>;
+
+/** .greenware/spent/<client>/<id>.json: engine-signed, the ledger's own lines of a play as they were written (src/core/spent-record.ts). */
+export const SpentRecord = z.object({ play: z.string().min(1), createdAt: z.string().min(1), lines: z.array(z.record(z.string(), z.unknown())), mac: z.string().optional() });
 
 /** How a candidate audience serves a role: reuse it as saved, remix it (change its filter), or create a new one. */
 export const AUDIENCE_VERDICTS = ["reuse", "remix", "new"] as const;
@@ -1194,7 +1459,7 @@ export type BenchRecording = z.infer<typeof BenchRecording>;
 
 const benchCount = z.number().int().nonnegative();
 const benchMean = z.number().nonnegative().nullable();
-const benchVerdicts = z.object({ passed: benchCount, failed: benchCount, unverified: benchCount });
+const benchVerdicts = z.object({ passed: benchCount, stepTested: benchCount.default(0), failed: benchCount, unverified: benchCount });
 const benchCredits = z.object({ meanPerRun: benchMean, meanPerMonth: benchMean });
 
 /** One measured stage of one configuration, summed over all of its trials. */
@@ -1275,3 +1540,18 @@ export const BenchResults = z.object({
   ),
 });
 export type BenchResults = z.infer<typeof BenchResults>;
+
+const KeptLesson = z.object({ n: z.number().int().positive(), line: z.string().min(1) });
+/** plays/<client>/<play>/next-time.json: what approving Gate B accepted for the client's later plays, signed by gw. */
+export const NextTimeRecord = z.object({
+  play: z.string().min(1),
+  by: z.string(),
+  at: z.string().min(1),
+  lessons: z.array(KeptLesson),
+  /** Lessons a person took out of the markdown. They aren't written again. */
+  withdrawn: z.array(KeptLesson),
+  /** The other files that keep something from this play, as the markdown lists them. */
+  pointers: z.array(z.string()),
+  mac: z.string().min(1),
+});
+export type NextTimeRecord = z.infer<typeof NextTimeRecord>;

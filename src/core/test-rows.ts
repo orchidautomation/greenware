@@ -192,11 +192,13 @@ export function generatedRows(dir: string, supplied: ReadonlySet<string> = new S
   return rows;
 }
 
-function personRows(path: string): TestRow[] {
-  const [header, ...body] = parseCsv(readFileSync(path, "utf8").replace(/^\uFEFF/, ""));
-  if (!header) return [];
-  return body.slice(0, MAX_ROWS).map((cells, i) => ({ label: `your row ${i + 1}`, inputs: Object.fromEntries(header.map((h, j) => [h.trim(), (cells[j] ?? "").trim()])) }));
+/** Every row of a person's CSV, as the inputs of a run. */
+export function personRowInputs(text: string): Record<string, string>[] {
+  const [header, ...body] = parseCsv(text.replace(/^\uFEFF/, ""));
+  return header ? body.map((cells) => Object.fromEntries(header.map((h, j) => [h.trim(), (cells[j] ?? "").trim()]))) : [];
 }
+
+const personRows = (path: string): TestRow[] => personRowInputs(readFileSync(path, "utf8")).slice(0, MAX_ROWS).map((inputs, i) => ({ label: `your row ${i + 1}`, inputs }));
 
 export interface TestRowFile {
   trigger: string;
@@ -226,14 +228,6 @@ export function writeTestRows(dir: string, supplied: ReadonlySet<string> = new S
     out.push({ trigger: name, file, from: mine.length ? "person" : "greenware", ...(mine.length ? { csv: `${TEST_ROWS_DIR}/${name}.csv` } : {}), rows: rows.length });
   }
   return out;
-}
-
-/** Whether the plan's own test cases give its signal trigger events, so Verify needs none from a person. */
-export function casesCoverSignal(dir: string): boolean {
-  const raw = rawPrereqs(dir);
-  const all = triggers(raw);
-  const signals = all.filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name);
-  return testCases(raw).some((c) => signals.includes(all.find((t) => t.name === c.trigger)?.name ?? defaultTrigger(all)?.name ?? ""));
 }
 
 /** The CSVs a person put in test-rows/, as a stage finds them. */

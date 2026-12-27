@@ -43,6 +43,8 @@ const denyFor = (stage: string) => [
   "Bash(gw retire *)",
   "Bash(gw todo *)",
   "Bash(gw accept *)",
+  "Bash(gw pause *)",
+  "Bash(gw resume *)",
   "WebFetch",
   "WebSearch",
   "Read(//T/factory/clients/**)",
@@ -63,6 +65,7 @@ const denyFor = (stage: string) => [
   "Edit(//T/factory/plays/acme/p1/search-size.json)",
   "Edit(//T/factory/plays/acme/p1/segment-count.json)",
   "Edit(//T/factory/plays/acme/p1/segment-saved.json)", "Edit(//T/factory/plays/acme/p1/build/graph.json)",
+  "Edit(//T/factory/plays/acme/p1/next-time.json)", "Edit(//T/factory/plays/acme/p1/made-events.json)",
   "Edit(//T/factory/plays/acme/p1/.claude/**)",
   "Edit(//T/factory/plays/acme/p1/CLAUDE.md)",
   "Edit(//T/factory/plays/acme/p1/CLAUDE.local.md)",
@@ -105,7 +108,7 @@ for (const stage of STAGES)
     const settings = `${JSON.stringify(
       {
         apiKeyHelper: "/opt/key-helper",
-        env: { HTTPS_PROXY: "http://proxy.example", GW_SLACK_WEBHOOK_URL: "" },
+        env: { HTTPS_PROXY: "http://proxy.example", GW_SLACK_WEBHOOK_URL: "", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" },
         disableAllHooks: true,
         permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [], allow: ALLOW, deny },
       },

@@ -33,12 +33,13 @@ import {
 } from "./factory.ts";
 import { agentSettings } from "./agents.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
+import { keepReading, READING_OUTPUT, readingBrief, readingErrors, wordsToRead } from "./icp-onboard.ts";
 import { collectAudienceProfiles } from "./onboard-profiles.ts";
 import { FIELD_ENTITIES, proposeFieldMap } from "./fields.ts";
 import { nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { hideClay, hideClayText } from "./private-data.ts";
 import type { ClientConfig } from "./schemas.ts";
-import { ProposedStandards } from "./standards.ts";
+import { ProposedStandards, withClientLock } from "./standards.ts";
 import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
 
 /**
@@ -51,6 +52,7 @@ import { ONBOARD_HEADINGS, validateOnboarding } from "./validate.ts";
  */
 
 export const ONBOARD_PROMPT = join(PACKAGE_ROOT, "prompts", "client", "research.md");
+const READING_PROMPT = join(PACKAGE_ROOT, "prompts", "client", "icp-reading.md");
 
 /** Connection types onboarding asks Clay about. `app-accounts list` needs one type per call; unknown types return none. */
 export const INTEGRATION_TYPES = [
@@ -105,6 +107,8 @@ export type ContextReason = "template" | "proposal" | "edited";
 export interface OnboardResult {
   /** Field mappings written to fields.proposed.yaml for a person to review, as "concept → field" lines. */
   proposedFields: string[];
+  /** The client's own customer profile was read, and research's rewording of it waits among the proposed standards. */
+  profileRead: boolean;
   workDir: string;
   installed: "CLAUDE.md" | "CLAUDE.proposed.md";
   /** `template`: installed CLAUDE.md; `proposal`: the last research's own context (or a waiting proposal) is newer; `edited`: a person wrote CLAUDE.md. */
@@ -172,13 +176,15 @@ export function loginWorkspaces(f: Factory, clientId: string): { active: SignedI
 /**
  * One client = one Clay login = one workspace. Pin the workspace the login resolves to when the client has
  * none; refuse when it is pinned to a different one (the login belongs to someone else's workspace). The
- * workspace's name is kept in client.yaml so status and the ownership check can show it.
+ * workspace's name is kept in client.yaml so status and the ownership check can show it. `only`: the workspace a
+ * person chose, so one signed in to since is never pinned instead.
  */
-export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
+export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: boolean; only?: string } = {}): { client: ClientConfig; workspace: { id: string; name?: string } } {
   const client = loadClient(f, clientId);
   const { active, all } = loginWorkspaces(f, clientId);
   const id = active.id;
   const name = active.name ?? undefined;
+  if (opts.only && opts.only !== id) throw new FactoryError(signedInElsewhere(clientId));
   if (client.clayWorkspaceId && client.clayWorkspaceId !== id) {
     throw new FactoryError(`${clientId} is pinned to workspace ${client.clayWorkspaceId}, but its Clay login resolves to ${id}${name ? ` (${name})` : ""}. Sign in to the right workspace, or fix clayWorkspaceId in client.yaml.`);
   }
@@ -194,6 +200,9 @@ export function pinWorkspace(f: Factory, clientId: string, opts: { confirmed?: b
     : client;
   return { client: pinned, workspace: { id, name } };
 }
+
+export const signedInElsewhere = (clientId: string): string =>
+  `${clientId} signed in to another Clay workspace while this question was open, so nothing was pinned. Run gw client login ${clientId} again.`;
 
 /**
  * Why a play can't use this workspace yet, and the one command that fixes it. Only a person at a terminal
@@ -623,6 +632,9 @@ async function runWithMcp<T>(f: Factory, run: (mcpConfigFile?: string) => Promis
   }
 }
 
+/** What research writes beside its reading of the customer profile. */
+const RESEARCH_OUTPUTS = ["CLAUDE.md", "brief.md", "standards.json", "fields.json"];
+
 function headingsBlock(): string {
   return Object.entries(ONBOARD_HEADINGS)
     .map(([file, hs]) => `- ${file}: ${hs.join(" · ")}`)
@@ -674,6 +686,12 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   const contextReason: ContextReason = template ? "template" : prior.contextHash && prior.contextHash === contextHash ? "proposal" : "edited";
   if (!template) cpSync(priorContext, join(contextDir, "current-CLAUDE.md"));
 
+  // The customer profile in the client's own words, for the agent to read clause by clause (ORCHID-745).
+  const profile = await readingBrief(f, client, factsDir, contextReason === "edited");
+  facts.push(...profile.facts);
+  for (const x of profile.facts) log(`  ${x.ok ? "✓" : "✗"} ${x.source}: ${x.detail}`);
+  const icpReading = profile.skip ? `Skip this file: ${profile.skip}.` : renderTemplate(readFileSync(READING_PROMPT, "utf8"), { words: wordsToRead(profile, factsDir, workDir), factsDir });
+
   const basePrompt = renderTemplate(readFileSync(ONBOARD_PROMPT, "utf8"), {
     client: clientId,
     clientName: client.name,
@@ -688,27 +706,43 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
       ? "None: the client's CLAUDE.md is still the blank template."
       : `\`${join(contextDir, "current-CLAUDE.md")}\`: written or edited by a human. Every fact in it stands unless you have stronger, cited evidence; keep its **(confirm)** marks unless you resolved them.`,
     headings: headingsBlock(),
+    icpReading,
   });
 
   const model = opts.model ?? agentSettings(f, "onboarding").model.value;
   let errors: string[] = [];
   let costUsd = 0;
-  for (let attempt = 1; attempt <= 2; attempt++) {
-    const prompt = errors.length
-      ? `${basePrompt}\n\n## Fix these validation errors from your previous attempt\n${errors.map((e) => `- ${e}`).join("\n")}\n`
-      : basePrompt;
-    log(attempt === 1 ? `Researching ${domain} (${runner === "scripted" ? "scripted" : `claude ${model}`}, web + workspace facts)…` : "Fixing validation errors…");
+  const runAgent = async (prompt: string) => {
     const r =
       runner === "scripted"
         ? runScripted(workDir)
         : await runWithMcp(f, (file) => runClientAgent(f, researchAgent(f, model, file), { cwd: workDir, prompt, onEvent: opts.onEvent }));
     costUsd += r.costUsd ?? 0;
+    return r;
+  };
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const prompt = errors.length
+      ? `${basePrompt}\n\n## Fix these validation errors from your previous attempt\n${errors.map((e) => `- ${e}`).join("\n")}\n`
+      : basePrompt;
+    log(attempt === 1 ? `Researching ${domain} (${runner === "scripted" ? "scripted" : `claude ${model}`}, web + workspace facts)…` : "Fixing validation errors…");
+    const r = await runAgent(prompt);
     if (!r.ok) throw new FactoryError(`The research agent failed: ${r.error ?? "unknown error"} (work folder: ${workDir})`);
     errors = validateOnboarding(workDir);
     if (!errors.length) break;
   }
   if (errors.length) {
     throw new FactoryError(`Research output is invalid after a retry; nothing was installed (work folder: ${workDir}):\n${errors.map((e) => `  - ${e}`).join("\n")}`);
+  }
+
+  // One more try at the profile's reading alone. It never costs the research: whatever else that run touched is put back.
+  const mend = readingErrors(workDir, profile);
+  if (mend.length) {
+    log(`Asking the agent to mend its reading of the customer profile (${mend.length} ${mend.length === 1 ? "problem" : "problems"})…`);
+    const written = RESEARCH_OUTPUTS.flatMap((name) => (existsSync(join(workDir, name)) ? [{ name, body: readFileSync(join(workDir, name)) }] : []));
+    const r = await runAgent(`# Greenware · client onboarding · ${client.name}: mend ${READING_OUTPUT}\n\nYou researched this client and wrote \`${join(workDir, READING_OUTPUT)}\`. gw checked it and found problems. Write that one file again and change nothing else; no web research is needed.\n\n${icpReading}\n\n## The problems\n${mend.map((e) => `- ${e}`).join("\n")}\n\nIf a clause is right as it is, leave it: a person is then asked about it.\n`);
+    if (!r.ok) log(`  the agent couldn't mend it: ${r.error ?? "unknown error"}`);
+    for (const name of RESEARCH_OUTPUTS) rmSync(join(workDir, name), { force: true });
+    for (const x of written) writeFileSync(join(workDir, x.name), x.body);
   }
 
   const cdir = clientDir(f, clientId);
@@ -720,13 +754,17 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
   // Proposed standards (optional output): a person adopts them with `gw client standards <id> --accept`.
   const proposed = join(workDir, "standards.json");
   if (existsSync(proposed)) {
+    let parsed: ReturnType<typeof ProposedStandards.parse> | null = null;
     try {
-      const parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
-      if (parsed.standards.length) writeJson(join(cdir, "standards.proposed.json"), parsed);
+      parsed = ProposedStandards.parse(JSON.parse(readFileSync(proposed, "utf8")));
     } catch (e) {
       log(`  (standards.json from the research agent was not valid and was skipped: ${(e as Error).message.slice(0, 160)})`);
     }
+    // Never while a person's approval is being saved: it saves the proposal it showed.
+    if (parsed?.standards.length) withClientLock(f, clientId, () => writeJson(join(cdir, "standards.proposed.json"), parsed));
   }
+  const reading = keepReading(f, clientId, workDir, profile);
+  log(`  ${reading.says}`);
   // Proposed field map (optional output): a person adopts it with `gw client research <id> --accept-proposal`.
   const proposedFields = proposeFieldMap(f, client.id, join(workDir, "fields.json"), join(factsDir, "audience-fields.json"), log);
   const briefPath = join(cdir, "research", "brief.md");
@@ -745,5 +783,5 @@ export async function onboardClient(f: Factory, clientId: string, opts: OnboardO
     facts,
     costUsd: costUsd || null,
   });
-  return { workDir, installed, contextReason, briefPath, facts, workspacePinned, proposedFields, costUsd: costUsd || undefined };
+  return { workDir, installed, contextReason, briefPath, facts, workspacePinned, proposedFields, profileRead: reading.ofClient && existsSync(join(cdir, "standards.proposed.json")), costUsd: costUsd || undefined };
 }

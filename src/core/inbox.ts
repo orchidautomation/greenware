@@ -16,19 +16,24 @@ import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { cutShort, inspectRun } from "./lease.ts";
+import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease, unrun } from "./lease.ts";
+import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep } from "./next.ts";
+import { nextStep, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
+import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
+import { leftLine, recipesOutLine, unsaved, useMine } from "./record-git.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
-export const INBOX_KINDS = ["broken", "off", "drift", "spend", "quiet", "stopped", "waiting", "stale"] as const;
+export const INBOX_KINDS = ["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet", "stopped", "waiting", "stale", "unsaved"] as const;
 export type InboxKind = (typeof INBOX_KINDS)[number];
+/** What the inbox says about a play that is live, as opposed to one on its way there. */
+export const LIVE_KINDS: ReadonlySet<InboxKind> = new Set(["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet"]);
 
 export interface InboxItem {
   /** Stable id for acknowledge/snooze: `<kind>:<client>/<play>[:<detail key>]`. */
@@ -52,6 +57,8 @@ export interface InboxItem {
   detail?: string;
   /** Set when a file of the play or its client can't be read. Never hidden by an acknowledgement: nobody can see what the play needs. */
   damaged?: true;
+  /** On `off` and `opt-out`: nothing could start the play when Clay was last read. An opt-out like that is listed, but no notice is sent for it. */
+  stopped?: true;
   /** Set on items listed with `includeHidden`: the acknowledgement or snooze hiding it. */
   ack?: Ack;
 }
@@ -64,7 +71,8 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
     // list asks this of every play.
     requireReadable(join(playDir(f, play), "plan.md"));
     requireReadable(ledgerPath(f, play.client));
-    nextStep(f, play);
+    // Every refresh of the board asks this of every play, so it starts no `ps`.
+    nextStep(f, play, play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined);
     return null;
   } catch (e) {
     return damageFrom(f, play, e);
@@ -90,9 +98,15 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
 function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
-  const step = nextStep(f, play);
+  const step = showFirst(nextStep(f, play));
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
+  /** A process has it and was found not to answer (silent.ts), one whose lock file can't be read included. */
+  const silentItem = (run: RunInspection): InboxItem[] => {
+    const lease = run.state === "live" ? run.lease : run.lease ? null : unreadLease(leasePath(f, play));
+    const stop = lease && stopCommand({ ref: play, lease });
+    return lease && knownSilent(f, play, lease) ? [{ ...base, key: `stopped:${ref}:silent`, kind: "stopped", title: `${title}: ${silentTitle(lease)}`, facts: `${lease.runId}:${lease.heartbeatAt}`, ...(stop ? { next: stop } : {}) }] : [];
+  };
   switch (play.status) {
     case "waiting_human": {
       if (isHeld(play)) {
@@ -116,10 +130,16 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     case "running": {
       // The process running it died: nothing moves until someone retries it.
       const run = inspectRun(f, play);
+      const silent = silentItem(run);
+      if (silent.length || run.state === "live") return silent;
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
-    case "ready":
-      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+    case "ready": {
+      const run = inspectRun(f, play);
+      const silent = silentItem(run);
+      if (silent.length || run.state === "live") return silent;
+      return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : unrun(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} hasn't started, and nothing is running it`, next }] : [];
+    }
     default:
       return [];
   }
@@ -141,23 +161,29 @@ export function staleItems(f: Factory, play: PlayState): InboxItem[] {
   }];
 }
 
+/** Plays whose last save to git or GitHub didn't get all the way (it is tried again at the play's next milestone), or left a file as someone changed it on GitHub. */
+function unsavedItems(f: Factory, client?: string): InboxItem[] {
+  return unsaved(f, client).map((r) => ({ key: `unsaved:${r.play}`, kind: "unsaved", client: r.play.split("/")[0]!, play: r.play, since: r.at, ...(r.problem ? { title: `not saved yet: ${r.problem}`, next: r.next, facts: r.problem } : r.left ? { title: leftLine(r.left), next: useMine(r.play), facts: r.left.join() } : { title: recipesOutLine(r), next: `gw save ${r.play}`, facts: r.recipesOut! }) }));
+}
+
 /**
  * Every item, worst first, then oldest first: plays waiting on a person or stopped, what the last `gw check` found
- * wrong with published workflows (cached, so no Clay call), and stale briefs. Acknowledged and snoozed items are
+ * wrong with published workflows (cached, so no Clay call), live plays that hold an old opt-out list, stale briefs, and plays not saved to git yet. Acknowledged and snoozed items are
  * left out unless `includeHidden`, which lists them with their `ack`. A damaged play is always listed, as one
  * item in place of what it would have said, and never keeps another play's items from the list.
  */
 export function listInbox(f: Factory, opts: { client?: string; includeHidden?: boolean; now?: Date } = {}): InboxItem[] {
   const { plays, problems } = listPlaysWithProblems(f, opts.client);
   const fromPlays = inOnePass(f, () => plays.flatMap((p) => {
+    const damage = playDamage(f, p);
+    if (damage) return [damagedItem(damage)];
     try {
-      requireFiles(f, p);
       return [...playItems(f, p), ...staleItems(f, p)];
     } catch (e) {
       return [damagedItem(damageFrom(f, p, e))];
     }
   }));
-  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...checkedItems(f, opts.client)];
+  const all = [...problems.map((p) => damagedItem(damageFrom(f, p.ref, p.message, p.path))), ...fromPlays, ...liveItems(f, opts.client), ...unsavedItems(f, opts.client)];
   const acks = new Map<string, Record<string, Ack>>();
   const ackOf = (x: InboxItem) => {
     if (!acks.has(x.client)) acks.set(x.client, loadAcks(f, x.client));

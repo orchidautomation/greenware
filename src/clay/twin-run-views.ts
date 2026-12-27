@@ -39,6 +39,10 @@ export function nodeViews(run: RunHead, steps: Step[], o: { detail: boolean; ver
       return {
         stepId: stepId(run, s.nodeId), nodeId: s.nodeId, nodeName: s.name, nodeType: s.nodeType, status: s.status, startedAt: at, completedAt: at,
         ...(s.error === undefined ? {} : { errors: [s.error] }),
+        // The twin's own fields: Clay declares none here, and only `runs steps` has a statusDetail. Verify's evidence check
+        // reads clayWouldFail (core/verify-evidence.ts).
+        ...(s.detail === undefined || s.status === "skipped" ? {} : { simulatorNote: s.detail }),
+        ...(s.clayWouldFail === undefined ? {} : { clayWouldFail: s.clayWouldFail }),
         ...(s.entries ? {
           mapReduce: mapReduce(run, s, o.only !== undefined),
           entryProgress: { total, completed: done(s), failed: total - done(s), active: 0, waiting: 0, pending: 0, percentage: 100 },

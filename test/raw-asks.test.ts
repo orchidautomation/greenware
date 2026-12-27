@@ -627,6 +627,27 @@ describe("7. slips on the command line", () => {
     "gw new play acme lookalikes": "gw idea acme lookalikes",
     "gw create workflow acme lookalikes": "gw idea acme lookalikes",
   };
+  /** Where the client isn't the first word, in a factory with the clients acme and globex. */
+  const SENTENCES: Record<string, string> = {
+    "gw new workflow for acme that scores": "gw idea acme workflow for acme that scores",
+    "gw create a play for Acme": "gw idea acme a play for Acme",
+    "gw new workflow Acme lookalikes": "gw idea Acme lookalikes",
+    "gw new workflow for (globex)": 'gw idea globex workflow for "(globex)"',
+    "gw new workflow that scores": 'gw idea <client> "<raw idea>"',
+    "gw new workflow score leads": 'gw idea <client> "<raw idea>"',
+    "gw new workflow for acme and globex": 'gw idea <client> "<raw idea>"',
+  };
+  test("gw new with the client further on: the client goes first and every word stays, or it is a blank", () => {
+    for (const [typed, to] of Object.entries(SENTENCES)) expect([typed, otherWordCommand(typed.split(" ").slice(1), ["acme", "globex"])]).toEqual([typed, to]);
+    expect(otherWordCommand(["new", "workflow for acme that scores"], ["acme"])).toBe('gw idea acme "workflow for acme that scores"');
+    // With no factory to ask, a word that only goes on with the sentence is no client.
+    expect(otherWordCommand(["new", "workflow", "for", "acme"])).toBe('gw idea <client> "<raw idea>"');
+    const f = factory("acme");
+    expect(gw(f.root, ["new", "workflow", "for", "acme", "that", "scores"]).err).toContain("next: gw idea acme workflow for acme that scores\n");
+    expect(gw(f.root, ["idea", "acme", "workflow", "for", "acme", "that", "scores", "--no-run"]).code).toBe(0);
+    expect(gw(f.root, ["new", "workflow", "that", "scores"]).err).toContain('next: gw idea <client> "<raw idea>"\n');
+  });
+
   test("what a word gw doesn't have is corrected to is always a command gw takes as it stands", () => {
     for (const [typed, to] of Object.entries(SLIPS)) {
       const next = otherWordCommand(typed.split(" ").slice(1))!;
@@ -705,11 +726,11 @@ describe("9. next: speaks to the person reading it", () => {
       action: "approve_gate",
       command: "gw approve acme/la-01 --gate B",
       needsHuman: true,
-      reason: `first tell the user what still needs them, because nothing publishes without it: ${todo}. Gate B is the user's decision (approving publishes snapshot wfs_1): show them the engine's verdicts (gw show: audit.json), every unverified assertion included; tell them A5 didn't stop the play because an earlier ruling of theirs covers it (gw show has each with that ruling), and ask whether it still holds`,
+      reason: `tell the user this before anything else, word for word: "Nothing was confirmed on real records: 0 of 4 checks." Then tell the user what still needs them, because nothing publishes without it: ${todo}. Gate B is the user's decision (approving publishes snapshot wfs_1): show them the engine's verdicts (gw show: audit.json), every unverified assertion included; tell them A5 didn't stop the play because an earlier ruling of theirs covers it (gw show has each with that ruling), and ask whether it still holds`,
       alternatives: [{ action: "approve_gate", command: "gw approve acme/la-01 --gate B --ack-todo slack.channel", needsHuman: true, reason: "only if the user says to publish without slack.channel" }],
     } as never);
     expect(said.reason).toBe(
-      `first, what still needs you, because nothing publishes without it: ${todo}. Gate B is your decision (approving publishes snapshot wfs_1): review the engine's verdicts (gw show: audit.json), every unverified assertion included; A5 didn't stop the play because an earlier ruling of yours covers it (gw show has each with that ruling): check that it still holds`,
+      `Nothing was confirmed on real records: 0 of 4 checks. Then: what still needs you, because nothing publishes without it: ${todo}. Gate B is your decision (approving publishes snapshot wfs_1): review the engine's verdicts (gw show: audit.json), every unverified assertion included; A5 didn't stop the play because an earlier ruling of yours covers it (gw show has each with that ruling): check that it still holds`,
     );
     expect(said.alternatives![0]!.reason).toBe("only to publish without slack.channel");
   });

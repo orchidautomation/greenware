@@ -17,7 +17,7 @@ Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most 
 ## The raw idea
 
 ```bash
-gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
+gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AEs; we don'\''t have Audiences on our plan' --id csv-01
 ```
 
 With real agents the reading matches the `lookalikes` blueprint and takes a CSV as the source:
@@ -61,7 +61,7 @@ What happens on import:
 - The list is saved to `clients/acme/suppression/<name>.csv`, with the code node it becomes (`<name>.py`) beside it. The folder is gitignored: it's client data.
 - Up to 10,000 entries per list. A code node has a 1-second limit; past that, split the list.
 
-The generated node is plain set membership, no network:
+The generated node is plain set membership, no network (shortened here):
 
 ```python
 # [GREENWARE] suppress: customers · 7 domains from suppression-customers.csv
@@ -69,9 +69,12 @@ The generated node is plain set membership, no network:
 SUPPRESSED = frozenset(["brightpath-freight.example","copperline-health.example", …])
 
 def handler(context):
-    key = _norm(context.get_input("domain"))
-    return {"suppressed": key in SUPPRESSED, "key": key}
+    key, why = _read(context.get_input("domain"))
+    listed = key in SUPPRESSED
+    return {"clear": bool(key) and not listed, "suppressed": listed, "reason": "on the list" if listed else why, "key": key}
 ```
+
+Only a company it is `clear` for goes on. One without a domain, or with something that isn't one domain, is stopped as well, and `reason` says so (`no domain`, `not one readable domain`).
 
 It matches the normalized domain exactly, so `eu.brightpath-freight.example` does not match `brightpath-freight.example`. If subdomains matter, add them to the list too. Don't ask for a step that shortens each address to a main domain: it can merge two companies that share an ending, such as `acme.asso.fr` and `other.asso.fr`.
 
@@ -136,11 +139,12 @@ gw client suppression acme customers --csv ~/.greenware/app/examples/csv/suppres
 gw client suppression acme competitors --csv ~/.greenware/app/examples/csv/suppression-competitors.csv --yes
 gw client suppression acme dnc --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv --yes
 gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
-gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
+gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AEs; we don'\''t have Audiences on our plan' --id csv-01
 gw answer acme/csv-01 --defaults
 gw show acme/csv-01
 gw approve acme/csv-01 --gate A
-gw approve acme/csv-01 --gate B --accept-unverified "practice run: the sample holdout is too small to score" --ack-no-standards
+gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
+gw approve acme/csv-01 --gate B --accept-unverified 'practice run: the sample holdout is too small to score' --ack-no-standards
 ```
 
 The CSVs above are the sample files; use your own exports for a real client. Then look at the two flags at the end of the Gate B line:
@@ -156,7 +160,7 @@ gw export acme/csv-01                         # → plays/acme/csv-01/deliverabl
 
 **Running the CSV each week is your step, in Clay.** `gw clay workflows triggers csv run` is a spend-class command, and `gw clay` lets people run reads and save `[GREENWARE]` audiences only. `gw` refuses it with `stage_permission_denied` (exit 77). Upload the week's export to the published workflow's CSV trigger in the Clay app. [`closed-won-seeds.csv`](https://github.com/orchidautomation/greenware/blob/main/examples/csv/closed-won-seeds.csv) shows the shape: one row per seed, with its domain and owner AE. Two things to know about CSV runs: a run executes the **current draft**, and it is not idempotent, so check the runs list before you rerun after a timeout.
 
-`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
+`gw export` reads the runs back through Clay's run export: one row per completed run with the `[GREENWARE] result` node's output. An account on an opt-out list never gets to that node, so it has no result there. `--status` picks which runs (default `completed`). Simulated Clay doesn't model run exports, so on a practice run `gw export` stops with `twin_unsupported`.
 
 ## Cost levers
 

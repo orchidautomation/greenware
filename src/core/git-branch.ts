@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { loadFactory } from "./factory.ts";
 import { FactoryError } from "./fsutil.ts";
 
 /**
@@ -38,6 +39,15 @@ function gitIn(root: string): Git {
 
 const lines = (s: string) => s.split("\n").filter((l) => l.trim());
 
+/**
+ * What the working tree holds that no commit does, as `git status` lists it. When gw saves plays by itself (ORCHID-753),
+ * the plays and index entries not merged yet are on branches of their own, so here they aren't unfinished work.
+ */
+function unfinished(git: Git, root: string): string[] {
+  const saved = Boolean(loadFactory(root).config.saves);
+  return lines(git(["status", "--porcelain"]).stdout).filter((l) => !(saved && /^\?\? "?(?:plays|index)\//.test(l)));
+}
+
 /** A `<change>` fit for a ref: letters, digits, `.`, `_`, `-`; no leading/trailing dots or dashes, no `..`. */
 export function branchSlug(text: string): string {
   const s = text
@@ -76,7 +86,7 @@ function preflight(git: Git, root: string, client: string): { base: string } {
       throw new FactoryError(`--branch commits ${client}'s folder, but git already tracks ${path} (${what}), so .gitignore doesn't keep it out. Stop tracking it (git rm -r --cached ${path}, which keeps the file on disk), commit that, then run it again. Nothing was changed.`);
     }
   }
-  const dirty = lines(git(["status", "--porcelain"]).stdout);
+  const dirty = unfinished(git, root);
   if (dirty.length) {
     throw new FactoryError(
       `--branch needs a clean working tree, so the branch holds only this change: ${dirty.length} uncommitted or untracked ${dirty.length === 1 ? "change" : "changes"} (${dirty.slice(0, 3).map((l) => l.slice(3)).join(", ")}${dirty.length > 3 ? ", …" : ""}). Commit or stash ${dirty.length === 1 ? "it" : "them"} first (git status lists them), then run it again. Nothing was changed.`,
@@ -130,8 +140,13 @@ export async function onClientBranch<T>(
   try {
     result = await run();
   } catch (e) {
-    if (!lines(git(["status", "--porcelain"]).stdout).length) backToBase();
-    else onFailure(`The command failed on branch ${branch}, and its partial changes are there (git status). ${base} is as it was. To drop them and go back: git checkout -- . && git clean -fd && git switch ${base} && git branch -D ${branch}`);
+    if (!unfinished(git, root).length) backToBase();
+    else {
+      const dir = `clients/${change.client}`;
+      // Only this command's own changes: plays that aren't merged yet lie in the folder untracked, and stay.
+      const others = unfinished(git, root).map((l) => l.slice(3)).filter((p) => !p.replace(/^"/, "").startsWith(`${dir}/`));
+      onFailure(`The command failed on branch ${branch}, and its partial changes are there (git status). ${base} is as it was. To drop what it changed for ${change.client} and go back: git checkout -- ${dir} && git clean -fd -- ${dir} && git switch ${base} && git branch -D ${branch}${others.length ? `. It also left ${others.slice(0, 3).join(", ")}${others.length > 3 ? ` and ${others.length - 3} more` : ""}: look at ${others.length === 1 ? "that" : "those"} first, the commands above don't touch ${others.length === 1 ? "it" : "them"}` : ""}`);
+    }
     throw e;
   }
   git(["add", "--all", "--", `clients/${change.client}`]);
@@ -145,7 +160,7 @@ export async function onClientBranch<T>(
     }
     commit = git(["rev-parse", "--short", "HEAD"]).stdout.trim();
   }
-  const leftover = lines(git(["status", "--porcelain"]).stdout).map((l) => l.slice(3));
+  const leftover = unfinished(git, root).map((l) => l.slice(3));
   if (leftover.length) return { result, outcome: { kind: "stayed", branch, base, commit, files: staged, leftover, remote } };
   if (!commit) {
     backToBase();
@@ -154,6 +169,9 @@ export async function onClientBranch<T>(
   must(git, ["checkout", "--quiet", base], `switch back to ${base}`);
   return { result, outcome: { kind: "committed", branch, base, commit, files: staged, remote } };
 }
+
+/** The branch checked out now: inside a `--branch` command, the one its change goes on. */
+export const branchNow = (root: string): string => must(gitIn(root), ["symbolic-ref", "--short", "HEAD"], "name the current branch");
 
 /** What to tell the person after `--branch`: where the change is and the commands that send it (never run here). */
 export function branchOutcomeLines(o: BranchOutcome): string[] {

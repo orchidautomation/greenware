@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "./fsutil.ts";
 import { canonical, fingerprintOf, isKeyed } from "./integrity.ts";
 import { hideClay } from "./private-data.ts";
+import { type NamesRep, withoutRepCode } from "./rep-code.ts";
 
 /**
  * What a draft node *is*, as opposed to how Clay happens to return it. `workflows graph get --mode full` returns
@@ -100,11 +101,11 @@ function short(value: unknown): string {
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
-/** The top-level keys whose content differs, as `key before → after`, without what is private in either. Wiring is left to `edgeChanges`. */
-export function contentChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
+/** The top-level keys whose content differs, as `key before → after`, without what is private in either: `reps` knows the client's rep list. Wiring is left to `edgeChanges`. */
+export function contentChanges(before: Record<string, unknown>, after: Record<string, unknown>, reps: NamesRep): string[] {
   const a = nodeContent(before);
   const b = nodeContent(after);
-  const [was, now] = [hideClay(a), hideClay(b)];
+  const [was, now] = withoutRepCode([a, b] as const, reps).map((x) => hideClay(x)) as [typeof a, typeof b];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => !(EDGE_LISTS as readonly string[]).includes(k) && !isDeepStrictEqual(a[k], b[k]))
     .map((k) => (isDeepStrictEqual(was[k], now[k]) ? `a hidden value in \`${k}\` changed` : `${k} ${short(was[k])} → ${short(now[k])}`));

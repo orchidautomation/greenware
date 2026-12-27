@@ -10,7 +10,7 @@ The naive version of this play works in a demo and fails in production. People k
 ## The raw idea
 
 ```bash
-gw idea acme "when a champion from a paying customer lands at an ICP company, get them to their old AE within a week" --id champions-01
+gw idea acme 'when a champion from a paying customer lands at an ICP company, get them to their old AE within a week' --id champions-01
 ```
 
 `gw questions acme/champions-01` shows how Decompose read it. With real agents it matches the `champion-tracking` blueprint:
@@ -29,19 +29,19 @@ This play leans on standards more than any other. Set them before the idea, so C
 
 ```bash
 gw client standard acme customer.definition \
-  --rule "Active, paused and in-trial accounts are customers, including the Ledgerly and Paywise brands acquired in 2025" \
-  --impl "Account.Type in (Customer, Paused, Trial) OR Brand_Customer__c = true" \
-  --golden "companies:2077=excluded as customer (acquired brand)"
+  --rule 'Active, paused and in-trial accounts are customers, including the Ledgerly and Paywise brands acquired in 2025' \
+  --impl 'Account.Type in (Customer, Paused, Trial) OR Brand_Customer__c = true' \
+  --golden 'companies:2077=excluded as customer (acquired brand)'
 
 gw client standard acme reach.company.exclude \
-  --rule "Never reach an account that is a customer, has an open opp, or shares a domain or company LinkedIn URL with one" \
-  --golden "companies:5531=excluded: shares its domain with a customer account"
+  --rule 'Never reach an account that is a customer, has an open opp, or shares a domain or company LinkedIn URL with one' \
+  --golden 'companies:5531=excluded: shares its domain with a customer account'
 
 gw client standard acme reach.company.cooldown \
-  --rule "Skip accounts with an ADR or AE task or event in the last 30 days (system tasks don't count)"
+  --rule 'Skip accounts with an ADR or AE task or event in the last 30 days (system tasks don'\''t count)'
 
-gw client decide acme outreach.handoff "AE rep task with draft attached; no auto-enroll" --note "kickoff, 2026-11-20"
-gw client decide acme budget.credits "600 data+action credits per month for this play"
+gw client decide acme outreach.handoff 'AE rep task with draft attached; no auto-enroll' --note 'kickoff, 2026-11-20'
+gw client decide acme budget.credits '600 data+action credits per month for this play'
 ```
 
 A holdout of known champions with their usage tier lets Verify check the copy rule:
@@ -103,7 +103,7 @@ Check, in this order:
 2. **"Same company" compares the most recent current role by start date**, not any current role.
 3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** with `field:[GREENWARE] champions-01: Status=held:kill_switch_off`, on the play's own status field (exact equality; not all holds; another play can't overwrite it). The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
 4. **No release trigger in this publish.** Releasing held rows is a second trigger on the HELD LIST, added as a follow-up change when you turn the switch ON.
-5. **A `golive.md`**, if test runs write differently (test output stays in run outputs; the live ledger is unchanged). Each edit is one line, for example `- node "Run mode" tools.0.inputMappingConfig.run_mode.value: "test" → "production"`. The tested draft keeps the test values; Gate B shows "Will go live as" with each edit, and Publish applies them after approval and reads them back.
+5. **A `golive.md`**, if test runs write differently (test output stays in run outputs; the live ledger is unchanged). Each edit is one line, for example `- node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"`. The tested draft keeps the test values; Gate B shows "Will go live as" with each edit, and Publish applies them after approval and reads them back.
 
 **The cost** isn't a figure yet. The plan lists the paid steps, what drives each, and the volume. Spend is bounded by construction, not a counter node: a batch size and a schedule. Verify measures what a person costs, one row first. In one live build an 8-step paid path came to about 22 credits a person (13.9 data, the rest actions), so a batch of 6 a week stays near 600 a month and a batch of 25 doesn't. Because `budget.credits` above sets a cap, the contract carries `cost:600/month`: Gate B compares the measured figure with it and warns you when it's over. It never stops the play.
 
@@ -134,29 +134,30 @@ cp ~/.greenware/app/examples/client/standards.sh ~/.greenware/app/examples/clien
 bash standards.sh acme
 bash decisions.sh acme
 gw client gold acme champions --audience "<champions-audience-id>"
-gw idea acme "when a champion from a paying customer lands at an ICP company, get them to their old AE within a week" --id champions-01
+gw idea acme 'when a champion from a paying customer lands at an ICP company, get them to their old AE within a week' --id champions-01
 gw questions acme/champions-01
-gw answer acme/champions-01 Q1 "Contact roles on closed-won opps in the last 24 months plus NPS 9-10; 2 signals minimum; LinkedIn URL required"
+gw answer acme/champions-01 Q1 'Contact roles on closed-won opps in the last 24 months plus NPS 9-10; 2 signals minimum; LinkedIn URL required'
 gw answer acme/champions-01 --defaults
 gw show acme/champions-01                        # Gate A: graph, prereqs.json, golive.md, cost
-gw approve acme/champions-01 --gate A
+gw approve acme/champions-01 --gate A --waive-gold 'practice run'
 gw show acme/champions-01                        # Gate B: verification.md, accepted findings
 gw approve acme/champions-01 --gate B
 ```
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line. The recorded play wants a holdout you don't have there, so approve its gates with these two lines instead:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line. The recorded play wants a holdout you don't have there, so approve its gates with these lines instead:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/champions-01 --gate A --waive-gold "practice run"
-gw approve acme/champions-01 --gate B --accept-unverified "practice run"
+gw approve acme/champions-01 --gate A --waive-gold 'practice run'
+gw show acme/champions-01
+gw approve acme/champions-01 --gate B --accept-unverified 'practice run'
 ```
 
 A few weeks later, after you've read the held rows, release them as a follow-up play:
 
 ```bash
-gw idea acme "champions-01: switch ON, add a second trigger on the HELD LIST to release held rows, reset the batch to the per-run cap" --id champions-02
+gw idea acme 'champions-01: switch ON, add a second trigger on the HELD LIST to release held rows, reset the batch to the per-run cap' --id champions-02
 ```
 
 ## Cost levers

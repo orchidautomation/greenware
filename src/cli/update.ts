@@ -3,7 +3,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { markUpdating } from "../core/engine-version.ts";
 import { findFactoryRoot, PACKAGE_ROOT } from "../core/factory.ts";
-import { liveRuns } from "../core/lease.ts";
+import { holderName, liveRuns } from "../core/lease.ts";
 import { dim, green, nextLine, yellow } from "./format.ts";
 
 export const RELEASE_REPO = process.env.GREENWARE_REPO ?? "orchidautomation/greenware";
@@ -140,7 +140,7 @@ export function installKind(dir: string = PACKAGE_ROOT): InstallKind {
  */
 export function updateBlockers(): string[] {
   const root = findFactoryRoot();
-  return root ? liveRuns({ root }).map((r) => r.ref + " (pid " + r.lease.pid + " on " + r.lease.host + ", since " + r.lease.startedAt + ")") : [];
+  return root ? liveRuns({ root }).map((r) => r.ref + " (" + holderName(r.lease) + ", since " + r.lease.startedAt + ")") : [];
 }
 
 /** `plan` is for tests: a fake installer step, never the network. */

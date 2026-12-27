@@ -9,7 +9,7 @@ import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -96,7 +96,7 @@ test("a cost cap a person set is compared with the measured cost at Gate B: over
   expect(play).toMatchObject({ stage: "gate_b", status: "gate", buildLoops: 0 });
   expect(gateCreditWarning(t.f, ref, "B")).toMatch(/^Warning: over a cost cap\. A9: measured [\d.]+ credits a run \(from \d+ runs\), above the 1 a person set\. It doesn't stop the play/);
   expect(play.statusMessage).toContain("over a cost cap");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout in this fixture", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout in this fixture", ackNoStandards: true });
   expect((await advance(t.f, ref, { runner })).status).toBe("done");
 });
 
