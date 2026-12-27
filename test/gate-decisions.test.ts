@@ -642,7 +642,11 @@ test("a standing approval takes a yes to all only where it can't mean anything e
   }
   send("all as recommended");
   t!.cleanup();
+  // A question without the plan's mark is one the person hasn't been shown.
   await atGateA(skip, scope);
+  for (const asIs of [undefined, true] as const) expect(refusal(() => send("yes to all", asIs))).toContain("would be shown back to you at the gate before it counts");
+  t!.cleanup();
+  await atGateA(skip, { ...scope, yes: scope.recommended });
   send("yes to all");
   const dir = join(playDir(t!.f, REF), "feedback");
   const file = readdirSync(dir).find((n) => n.startsWith("gate-A-"))!;
