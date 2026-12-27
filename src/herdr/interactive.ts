@@ -19,7 +19,8 @@ import { isHeld } from "../core/hold.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
 import { askLines, withConsents } from "../core/gate-asks.ts";
-import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
+import { StepNeeded } from "../core/fsutil.ts";
+import type { ApprovalStep } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
@@ -666,7 +667,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         }
         // A reason goes on record, so it is read as every other words are.
         const typed = step.word === null ? ((await taken(asked, reply.trim())) ?? "") : reply.trim();
-        const took = typed ? takeStep(step, typed) : null;
+        const took = typed ? takeStep(step, typed, vouched?.notASecret === true) : null;
         if (took && "gives" in took) return took.gives;
         if (took && "confirm" in took) return askStep(took.confirm);
         if (took) refused = true;

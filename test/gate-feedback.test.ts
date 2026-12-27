@@ -51,9 +51,9 @@ test("Gate A shows the holdout it has no data for; a reason given there and one 
   writeFileSync(report, raw);
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
-  await popup("approve", "Limited pilot with manual labels", "y");
+  await popup("approve", "Limited pilot with manual labels", "yes", "y");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
-  await popup("approve", "Limited pilot with manual labels", "no standards");
+  await popup("approve", "Limited pilot with manual labels", "yes", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 
@@ -67,7 +67,8 @@ test("reopening Gate A carries its gold waiver reason into the next gate and an 
   const returned = await advance(t.f, ref, { runner: scripted });
   expect(returned).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(returned.statusMessage).toContain(`last reason: ${reason}`);
-  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  // It is shown back like any reason of theirs, and this is the yes to it.
+  const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: [reason] });
   expect(reused.waiveGold).toBe(reason);
 }, 30_000);
 
@@ -240,7 +241,7 @@ test("a replan reuses the last Gate A gold waiver instead of restating it", asyn
   reopenGate(t.f, ref, { gate: "A", comment: "Check the destination again" });
   await advance(t.f, ref, { runner: scripted });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "" });
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: ["Pilot has no holdout labels"] });
   expect(loadApproval(t.f, ref, "A")!.waiveGold).toBe("Pilot has no holdout labels");
 }, 30_000);
 

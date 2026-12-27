@@ -10,7 +10,7 @@ import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readFile, readJson, sha256 } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256, StepNeeded } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
@@ -518,13 +518,6 @@ export interface ApprovalStep {
   ready?: string;
   /** What it adds to the approval. */
   gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "confirmed" | "ackLive" | "ackNoStandards">;
-}
-
-/** An approval refused for want of something only a read of Clay shows. The popup and the board ask `step` and approve again. */
-export class StepNeeded extends FactoryError {
-  constructor(message: string, readonly step?: ApprovalStep) {
-    super(message);
-  }
 }
 
 export class FieldBudgetError extends StepNeeded {}

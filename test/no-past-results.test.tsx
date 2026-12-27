@@ -241,6 +241,16 @@ test("Gate B shows it, on every surface, and still asks for its own reason", asy
   expect(() => decideGate(t.f, P, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("--accept-unverified");
 });
 
+test("gw's own words for it read as what the person did, not as their reason", async () => {
+  t = await factoryAtGateA(false);
+  approveShown(t.f, P, { waiveGold: "Going ahead without past results" });
+  const play = await advance(t.f, P, { runner: new ScriptedRunner("lookalikes") });
+  for (const text of [play.statusMessage!, gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n"), approvalSteps(t.f, play, "B").flatMap((s) => s.lines).join("\n")]) {
+    expect(text).toContain("ot checked, because you went ahead without past results (A2)");
+    expect(text).not.toContain('because "Going ahead');
+  }
+});
+
 test("Gate B says it only of the checks whose data was missing: another one's own result is shown", async () => {
   t = await factoryAtGateA(false);
   const dir = playDir(t.f, P);

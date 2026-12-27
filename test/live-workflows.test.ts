@@ -97,9 +97,9 @@ test("the Gate B popup shows v1 and approves only when the person types keep", a
   await advance(t.f, v1, { runner });
   const v2 = await toGateB("lookalikes-02", "change Closed-won lookalikes to the last 30 days");
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
-  await popup("approve", "Twin demo has no holdouts", "");
+  await popup("approve", "Twin demo has no holdouts", "yes", "");
   expect(loadApproval(t.f, v2, "B")).toBeNull();
-  await popup("approve", "Twin demo has no holdouts", "keep", "no standards");
+  await popup("approve", "Twin demo has no holdouts", "yes", "keep", "no standards");
   expect(loadApproval(t.f, v2, "B")?.acknowledgedLive?.map((x) => x.id)).toEqual(["wf_twin1"]);
 }, 90_000);
 

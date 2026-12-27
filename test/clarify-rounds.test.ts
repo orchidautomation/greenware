@@ -86,7 +86,7 @@ test("the gates popup shows the assumed answers at Gate A", async () => {
   }
   const out = printed.join("\n");
   expect(out).toContain("Assumed answers (defaults and the agent's own answers)");
-  expect(out).toContain("  Q4 [P0] Who reviews each account before anyone contacts it? assumed: The account owner (default)");
+  expect(out.replace(/\s+/g, " ")).toContain(" Q4 [P0] Who reviews each account before anyone contacts it? assumed: The account owner (you accepted the default)");
   expect(out).toContain('change one: gw reject acme/many-01 --gate A --to research');
   expect(loadPlay(t.f, ref).status).toBe("gate");
 });

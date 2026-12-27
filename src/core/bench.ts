@@ -10,7 +10,7 @@ import { advance } from "./engine.ts";
 import { pendingWait } from "./wait-out.ts";
 import { addClient, type Factory, FactoryError, initFactory, loadFactory, PACKAGE_ROOT } from "./factory.ts";
 import { decideGate, gateBCoverage, gateBStandards, needsReason, reviewGate } from "./gates.ts";
-import { WITHOUT_RESULTS } from "./own-reason.ts";
+import { WITHOUT_RESULTS } from "./no-data.ts";
 import { readyReason } from "./ready-reason.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
