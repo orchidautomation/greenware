@@ -1,4 +1,4 @@
-import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { afterAll, afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import { testRender } from "@opentui/solid";
@@ -19,6 +19,8 @@ let t: TempFactory;
 let setup: Awaited<ReturnType<typeof testRender>> | undefined;
 const original = fs.readFileSync;
 const reads = spyOn(fs, "readFileSync");
+// Every file of a test group shares one process: a spy left on would be the next file's "original", and call itself.
+afterAll(() => reads.mockRestore());
 afterEach(() => {
   setup?.renderer.destroy();
   setup = undefined;
