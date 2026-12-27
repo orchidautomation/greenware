@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
+import { goesOnUnasked } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
@@ -27,9 +28,9 @@ import { ChromeReporter } from "./reporter.ts";
 import { tidyStagePane } from "./layout.ts";
 import { ensureMaestro, maestroMessage } from "./maestro.ts";
 import { MaestroMail } from "./maestro-mail.ts";
-import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
+import { diedLongAgo, goesOnByItself, pendingWait, readSettingsAgain, sameWait, stillGoesOn, stopWaiting } from "../core/wait-out.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
-import { onThisHost, withPlayLease } from "../core/lease.ts";
+import { onThisHost, runAsRead, withPlayLease } from "../core/lease.ts";
 
 export interface Attention {
   state: AgentStatus;
@@ -407,7 +408,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   let shown: PlayState | null = null; // as last read
   let again = false; // read on the next tick though no file moved: a run ended, or what stops this driver changed
   // A run whose process died moves no file, so a running play's lease is looked at every time (not this driver's own).
-  const run = () => (shown?.status === "running" && !advancing ? inspectRun(f, shown, { ps: false }).state : "");
+  const run = () => (shown?.status === "running" && !advancing ? runAsRead(f, shown, { ps: false }).state : "");
   // Nor does a wait that ends, so a driver asks that every time too. It costs a look at the clock until then.
   const goes = () => (driving && !advancing && shown !== null && shown.status !== "running" && goesOnByItself(f, shown) ? "goes on" : "");
   // The pane's size too: the view is fitted to it.
@@ -440,13 +441,20 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       });
     }
     const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
-    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
+    if (mayAdvance && driving && ((goesOnUnasked(f, play) && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
       if (goesOn && pendingWait(play)) {
         // The wait may have lasted days: what the person set meanwhile holds for this try.
         try {
           readSettingsAgain(f, ref);
         } catch (e) {
-          withPlayLease(f, ref, () => stopWaiting(f, loadPlay(f, ref), (e as Error).message));
+          try {
+            withPlayLease(f, ref, () => {
+              const now = loadPlay(f, ref);
+              if (sameWait(play, now)) stopWaiting(f, now, (e as Error).message); // else someone moved it on
+            });
+          } catch (x) {
+            if (!(x instanceof PlayBusyError)) throw x;
+          }
           void tellAboutWait(f, ref);
           return;
         }
@@ -521,7 +529,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       await tick(mayAdvance, n);
     } else chrome?.idle(n);
     // After a read too: recoverIfStale also sees a reused pid, which run() can't everywhere.
-    if (mayAdvance && driving && !advancing && (read || (run() === "stale" && !diedLongAgo(shown!, inspectRun(f, shown!, { ps: false }))))) recoverIfStale(f, ref);
+    if (mayAdvance && driving && !advancing && (read || (run() === "stale" && !diedLongAgo(shown!, runAsRead(f, shown!, { ps: false }))))) recoverIfStale(f, ref);
     if (driverError || terminalGone()) break;
     if (await mail?.deliver(n)) again = true;
     const waited = waitsOn();

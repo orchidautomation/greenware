@@ -9,10 +9,6 @@ sidebar:
 
 Commands that move a play (`idea`, `answer`, `approve`, `reject`, `accept`, `reopen`, `retry`, `run`) run it on to the next stop in your terminal and print where it landed and the next step. Add `--no-run` (on all of them but `retry` and `run`) to record the decision without running, or `--detach` to run it in the background (see [Long runs, detach and wait](#long-runs-detach-and-wait)). Under `runner: herdr` the play's tab runs it instead. When an approval, rejection or reopening is refused, the `approve`, `reject` and `reopen` commands it prints keep these flags as you typed them.
 
-:::note[New in v0.9.0]
-The exit codes below, strict flag parsing (unknown flags exit 2, `--flag=value`, `--`), `--json` beyond `status` and `version`, the compact `status --json` (`--full` for the old output), `--detach`, `gw wait`, interrupted-run recovery with `gw retry`, `gw stop --force` and `gw clay --client` arrived in v0.9.0. On v0.8.0 and earlier, every command exits 0 or 1 and `status --json` prints full play states.
-:::
-
 ## Exit codes
 
 Every command except `gw clay` and `gw clay-read` exits with one of these. `gw clay` keeps the Clay CLI's codes and adds its own ([gw clay](#gw-clay)); `gw clay-read` adds `77` for a command that isn't a read ([gw clay-read](#gw-clay-read)).
@@ -108,10 +104,6 @@ gw init ~/twin-factory --runner scripted --clay twin
 ```
 
 ### gw update, gw upgrade
-
-:::note[New in v0.8.0]
-`gw upgrade`, `--check`, `--json`, the fuller `gw version`, `gw help <command>` and `gw models` arrived in v0.8.0. v0.7.0 has `gw update [vX.Y.Z]` and `gw version`.
-:::
 
 ```bash
 gw upgrade [vX.Y.Z]
@@ -339,12 +331,12 @@ Approves the page `gw client sheet` printed, with your corrections in the same c
 When a correction doesn't say everything it would save (a new company size, a rep without "active"), the command shows what that is, saves nothing, exits `1` and ends with the command that approves the page with exactly that. Its code covers the reading, so other words, or a count that moved, need a new one.
 
 ```bash
-gw client approve acme --expect 2825dc05a296 \
+gw client approve acme --expect 7c855c9b5656 \
   --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
 ```
 
 ```txt
-✓ Approved acme's sheet: 9 facts. Every play started from now on uses it.
+✓ Approved acme's sheet: 8 facts. Every play started from now on uses it.
 
 Corrected:
   rules.persona.default
@@ -491,7 +483,7 @@ gw client decide acme constraint.persona-input \
   '{"requiresInput":[{"function":"t_persona","input":"Persona","matches":"ICP-A"}]}'
 ```
 
-`verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then approves without `--waive-gold`, and Gate B without `--accept-unverified` for the holdouts alone, and both gates show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`. Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
+`verify.holdouts` records once whether the client has holdouts (golden records Verify backtests against). `"none: <reason>"` says it has none: Gate A then stops listing the missing holdouts, Gate B approves without `--accept-unverified` for the holdouts alone, and both gates show `Proceeding without holdouts: client decision by <who> on <date>: <reason>`. Failed assertions and `maxUnverifiedShare` still need their reasons. `"required"` revokes it, and the gates ask again. Only a person outside a play stage can record it.
 
 ```bash
 gw client decide acme verify.holdouts "none: no closed-won history yet, first quarter on Clay"
@@ -598,19 +590,19 @@ The first run reads who owns the client's won and open deals, and the names wher
 Words that don't say all of it save nothing. The command shows how they read, with the command that saves exactly that:
 
 ```text
-$ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example'
-Nothing was saved yet. That reads as: 005SIM000000001AAA → Riley Novak, riley@acme.example, active. If that is right: gw client reps acme --rep "005SIM000000001AAA = Riley Novak, riley@acme.example, active"
+$ gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example'
+Nothing was saved yet. That reads as: 005SIM000000106AAA → Riley Novak, riley@acme.example, active. If that is right: gw client reps acme --rep "005SIM000000106AAA = Riley Novak, riley@acme.example, active"
 ```
 
 A name that says someone is gone or in doubt, such as `Sam Idris (left)` or `unsure`, is refused. When it is somebody's real name, put it in quotes, as the message shows: `005… = "Jordan Left", jordan@acme.example, active`.
 
 ```text
-$ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+$ gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000103AAA = left, Riley Novak takes over'
 ✓ Saved 2 reps of acme. Every play that hands work to a rep uses this list.
 
 OWNER ID            NAME         WORK EMAIL          NOW                 DEALS                     CONFIRMED
-005SIM000000001AAA  Riley Novak  riley@acme.example  active              26 won and 15 open deals  pat, 2026-12-25
-005SIM000000002AAA                                   left → Riley Novak  17 won and 8 open deals   pat, 2026-12-25
+005SIM000000106AAA  Riley Novak  riley@acme.example  active              26 won and 15 open deals  pat, 2026-12-25
+005SIM000000103AAA                                   left → Riley Novak  17 won and 8 open deals   pat, 2026-12-25
 ```
 
 `NOW` is `active`, `left → <who takes over>`, or `held`: nobody receives what that owner has. An owner nobody has confirmed is always held. The command names the plays built with the earlier list; they keep working. A stage agent can't save to the list.
@@ -708,7 +700,7 @@ gw idea acme - < call-notes.txt
 
 The words are saved exactly as gw got them, and the command prints them back as `idea:` (a long one is shortened, with the file that has all of it). A shell changes some characters before gw runs: in double quotes, `"companies over $50M ARR"` arrives as `companies over 0M ARR`. Single quotes keep a `$`; `-` reads the idea from stdin, where nothing is changed, so use it for anything pasted. Only a `-` reads stdin: piped text without one is refused, and an empty idea is an error, so a loop over a file never hands one client's line to another.
 
-One line warns, with the command that undoes the play, when the idea is only the client's name or repeats one of the client's plays word for word. In `--json` the warnings are in `warnings`, and `idea` is the saved text.
+One line warns, with the command that undoes the play, when the idea is only the client's name or repeats one of the client's plays word for word. Another warns when the shell seems to have dropped part of a dollar amount (`! The shell may have dropped part of a dollar amount. If so: …`). In `--json` the warnings are in `warnings`, and `idea` is the saved text.
 
 When the idea names another client, gw asks at a terminal which one it's for. With nobody there to ask (a pipe, a script, an agent, `--json`), the play is saved and not started, and gw prints both ways on: the command that runs it, and the one that moves the same words to the other client. `--json` has them in `held` (`clients`, `run` and `move`). The play stays `waiting_human` until someone names it with `gw run <client>/<play>`:
 
@@ -744,7 +736,7 @@ gw resume [--detach] [--json]                 # every play whose run died
 gw resume <client>/<play> [--yes] [--json]    # a live play you paused with gw pause
 ```
 
-**Without a play:** after a reboot, goes on with every play whose run died, across every client: its process is gone, or a signal nobody typed ended it (`SIGTERM`, `SIGHUP`). It prints one line for each play it resumes and each unfinished one it leaves, with the reason. It leaves a play that another process runs (on another computer, while its last heartbeat is under two minutes old), one that waits for you at a gate or on questions, one that is `blocked`, `manual` or stopped, one whose run you ended with Ctrl-C, one that [waits by itself](/guides/running-plays#when-a-play-waits-by-itself) (it resumes it when that wait is over), one whose run died more than 24 hours ago (`gw retry` goes on with it), and one that is `ready` but was never cut short. It never starts a live play you paused: only naming that play does. Running it again does nothing more.
+**Without a play:** after a reboot, goes on with every play whose run died, across every client: its process is gone, or a signal nobody typed ended it (`SIGTERM`, `SIGHUP`). It prints one line for each play it resumes and each unfinished one it leaves, with the reason. It leaves a play that another process runs (on another computer, while its last heartbeat is under two minutes old), one that waits for you at a gate or on questions (when `gw` was cut off after it saved your approval or last answer, it [applies that](/guides/running-plays#if-gw-stops-partway) instead, unless you approved more than 24 hours ago), one that is `blocked`, `manual` or stopped, one whose run you ended with Ctrl-C, one that [waits by itself](/guides/running-plays#when-a-play-waits-by-itself) (it resumes it when that wait is over), one whose run died more than 24 hours ago (`gw retry` goes on with it), and one that is `ready` but was never cut short. It never starts a live play you paused: only naming that play does. Running it again does nothing more.
 
 Plays run one after another, as with `gw run`: in this terminal, or with `--detach` in one background process that writes to `.greenware/logs/resume.log`. A queued play stays as it is until its turn. Under Herdr it opens each play's tab, which goes on by itself. A play whose `state.json` can't be read, or whose signature doesn't verify, is printed as `damaged` and never run. `--json` prints `resumed` (each play's result as `gw run` prints it, plus `why`; with `--detach`, `queued`), `left` (`ref`, `stage`, `status`, `why`), `damaged` (`ref`, `why`) and, with `--detach`, `background` (`pid`, `log`). Exits `3` when a resumed play lands `blocked` or `manual`, and `1` when one couldn't start or is damaged. It is refused inside a play stage.
 
@@ -785,7 +777,7 @@ gw inbox ack <key> --reason "<why>" [--not-a-secret]
 gw inbox snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
 ```
 
-Hides one item (a damaged play can't be hidden: nobody can see what it needs) (its `key` from `gw inbox --json`, such as `off:acme/lookalikes`) until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them. A reason that holds a password, key or login is refused and nothing is hidden ([`--not-a-secret`](#gw-answer)).
+Hides one item, by its `key` from `gw inbox --json` (such as `off:acme/lookalikes`), until its facts change: another failed run, a different published snapshot, a spend band twice as high, a new question. A damaged play can't be hidden, because nobody can see what it needs. `snooze` also ends after `--for` (`12h`, `3d`, `2w`; default `1d`). The reason is required. Acknowledgements are kept per client in `clients/<id>/inbox-acks.json`, so a team that commits its factory shares them. A reason that holds a password, key or login is refused and nothing is hidden ([`--not-a-secret`](#gw-answer)).
 
 ### gw check
 
@@ -875,6 +867,8 @@ When the plan has decisions for you or a requirement is blocked, `--comment "<yo
 
 When an approval had more than a yes, it prints what became of the words, with the `gw stop` and `gw reopen` commands that would make them a change. `--json` has the same in `comment`: `standing` (`ruling`: Build follows it; `record`: it changes nothing), `text`, `message`, and `change` (the commands, in order).
 
+When the client's ledger [lost records](/reference/troubleshooting#the-ledger-has-lost-records-of-a-play), the approval prints what is known of them first. `--json` has the same lines in `ledger`, a list that is left out when nothing was lost.
+
 `gw approve`, `reject`, `reopen`, `stop` and `answer` are refused (exit `1`) inside a stage session, where `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` is set, as `gw accept` is.
 
 `--expect <gate hash>` binds the approval to the review `gw show` printed. Before anything is written or created, the engine compares the hash with the artifacts now: on a mismatch it refuses with both hashes and the files that changed (or says the client's standards, checked decisions or field map changed), so an edit between reading and approving is never approved by accident. At Gate A the hash also holds what a yes covers with no flag of its own: the plan's risks, the answers it says you settled, what "Approving also accepts" lists, what an earlier approval left, and the change to each saved audience. The refusal then prints the list as it is now, with the command that approves it. Without the flag, an approval at Gate A goes through only when none of those is there; otherwise it is refused once, with the lines and the command. Every approval command `gw` prints for what it has just shown you has the flag filled in, and the board and the Herdr popup pass the hash of what they showed. At Gate B the hash also covers the draft's steps as Clay showed them in that review, and approving reads them again: if they differ, it refuses, says what is different and prints the new review with its own `--expect`. Without the flag, Gate B compares with the last review somebody opened, and the answer says which one it covered: its hash and when it was shown. When nobody was shown a review since the play reached Gate B, the first approval refuses once, whatever way it comes in: it prints the whole review and the command with its `--expect` ([details](/guides/running-plays#what-approving-gate-b-checks)).
@@ -889,7 +883,9 @@ Gate A checks every holdout's named file under the client's `gold/` before creat
 
 Gate B for a workflow also prints how many client standards apply to the plan. When zero client standards apply (either `standards.json` is empty or none apply), publishing requires `--ack-no-standards` from a person at the terminal, recorded in the signed decision.
 
-Gate B for a workflow also checks the client's other published workflows. Any that share this play's name or trigger source would stay live next to it (a new play never replaces one, and Greenware cannot unpublish), so approval is refused until you unpublish them in Clay or name each one with `--ack-live <wf_ID>`. The acknowledgement is recorded in the signed decision and `ops.md` lists it as "still live; unpublish in Clay".
+Gate B for a workflow also checks the client's other published workflows. Any that share this play's name, trigger source or source audience would stay live next to it (a new play never replaces one, and Greenware cannot unpublish), so approval is refused until you unpublish them in Clay or name each one with `--ack-live <wf_ID>`. A live workflow whose play can't be compared, because its `state.json`, `prereqs.json` or `plan.md` is damaged or missing, needs the same; where the damage hides which workflow it is, name the play (`--ack-live <client>/<play>`). The acknowledgement is recorded in the signed decision and `ops.md` lists it as "still live; unpublish in Clay". Publish checks again just before it publishes: a workflow that went live after the approval sends the play back to Gate B with nothing published. One client's workflows publish one at a time.
+
+Both gates also list the client's [other plays](/guides/running-plays#other-plays-that-could-reach-the-same-people), unfinished, paused or live, with the source audience, destination or records they share. That list refuses nothing.
 
 If a workflow's `prereqs.json` declares `"existingTables":["source:t_abc123","destination:t_def456"]`, review both uses with the person and pass `--allow-table source:t_abc123 --allow-table destination:t_def456` only for the uses they approved (`gw show` and `next.command` name each use but never pre-fill the flag; `next.command` carries a quoted placeholder per use). Gate A confirms the IDs in the pinned workspace. A source permits Build and Verify to read rows. A destination is a manual CSV import into an existing regular table, **not** permission to write records, change settings or create tables. Missing or extra uses are refused; a replan requires fresh consent.
 

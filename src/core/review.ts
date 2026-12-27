@@ -9,6 +9,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { overlapLines } from "./overlap.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
@@ -17,7 +18,7 @@ import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
-import { ledgerNotes } from "./ledger-notes.ts";
+import { ledgerNotes, unreadLines } from "./ledger-notes.ts";
 import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
@@ -358,9 +359,10 @@ const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unsee
 /**
  * What a gate shows. `opened` is what the review whose hash the same screen prints was read with (reviewGate): Gate A's
  * list, and Gate B's steps. Without it a pane shows the last list read.
+ * `others`: false leaves out the client's other plays (overlap.ts), which change without this one.
  */
-export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", opened?: { list?: GateAList | null; steps?: DraftSteps } | null): ReviewLine[] {
-  const ledger = ledgerNotes(f, play.client).map((text): ReviewLine => ({ text, tone: "bad" }));
+export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", opened?: { list?: GateAList | null; steps?: DraftSteps } | null, { others = true } = {}): ReviewLine[] {
+  const ledger = ledgerNotes(f, play).map((text): ReviewLine => ({ text, tone: "bad" }));
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -380,19 +382,25 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
   const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
   const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
-  return [...plainLines([...ledger, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
+  return [...plainLines([...ledger, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
   return text ? [{ text, tone: "warn" }] : [];
+}
+
+/** `ledgerNotes` in a few words. */
+function ledgerInShort(f: Factory, play: PlayState): string[] {
+  const unread = unreadLines(f, play.client) !== null;
+  return [...(ledgerNotes(f, play).length > (unread ? 1 : 0) ? ["the ledger isn't whole"] : []), ...(unread ? ["part of the ledger can't be read"] : [])];
 }
 
 /**
@@ -416,9 +424,9 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     }
     const marked = play.deliverable !== "workflow" ? 0 : gateReviewLines(f, play, gate).filter((l) => (l.tone === "warn" || l.tone === "bad") && !l.text.startsWith("Clay: ")).length;
     if (marked) warnings.push(`${marked} warning${s(marked)} in the review`);
-    else if (ledgerNotes(f, play.client).length) warnings.push("part of the ledger can't be read");
+    else warnings.push(...ledgerInShort(f, play));
   } else {
-    if (ledgerNotes(f, play.client).length) warnings.push("part of the ledger can't be read");
+    warnings.push(...ledgerInShort(f, play));
     const r = gateBReport(f, play, steps);
     const missed = r.counts.failed + r.counts.unverified;
     const oneWay = r.goLive?.doors.filter((x) => x.door === "one-way").length ?? 0;
@@ -726,7 +734,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.coverage?.requiresAcceptance) {
       const why = [
         r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
-        r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} was waived at Gate A and did not pass`,
+        r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} had no gold data at Gate A and did not pass`,
         r.coverage.unverifiedHoldouts.length && r.coverage.unverifiedHoldouts.map((h) => `holdout ${h.id} did not pass (${cut(h.evidence, 120)})`).join("; "),
       ].filter(Boolean).join("; ");
       lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });

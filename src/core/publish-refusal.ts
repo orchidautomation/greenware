@@ -3,6 +3,7 @@ import type { Factory } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, isKeyed } from "./integrity.ts";
 import { heldPublish, isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, resolveInterruptedCall, unanswered } from "./ledger.ts";
+import { lostLines } from "./spent-record.ts";
 import { refString } from "./play.ts";
 import { hideClayText } from "./private-data.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
@@ -202,7 +203,7 @@ export interface EarlierPublishes {
 }
 
 export function earlierPublishes(f: Factory, play: PlayState): EarlierPublishes {
-  const ledger = readLedger(f, play.client);
+  const ledger = readLedger(f, play.client, undefined, lostLines(f, play)); // one the ledger lost may land all the same
   // Under every approval, not only the last: one from an earlier Gate B can land late too.
   const mine = (c: { ts: string; play: string | null; stage: string; mode: string; args: string[] }) => isPublishCall(c) && c.play === refString(play) && c.mode === f.config.clay && c.ts >= play.createdAt;
   const sent = [...ledger.calls, ...ledger.interrupted, ...ledger.resolved].filter(mine).sort((a: PublishCall, b: PublishCall) => a.ts.localeCompare(b.ts)) as PublishCall[];
@@ -242,6 +243,9 @@ export function openPublishes(play: PlayState, ask: PublishCall[], workflowId: s
   const what = [silent.length && `A publish sent at ${at(silent)} ${NO_ANSWER}`, said.length && `A publish sent at ${at(said)} ${NOT_SEEN}`].filter(Boolean).join(". ");
   return { what, todo: `Look at ${workflowId} in Clay. If no version of it went live${ask.some((c) => c.args[0] === "workflows") ? " and no request to publish it waits there" : ""}, record that: ${ask.map((c) => notLiveCommand(play, c)).join(" and ")}` };
 }
+
+/** How the stop begins after gw was killed while it asked Clay to publish. */
+export const CUT_OFF = "Greenware was cut off while it asked Clay to publish";
 
 /** Where a person says that a publish never went live, once they have looked in Clay. */
 export const notLiveCommand = (play: PlayState, c: PublishCall): string => `gw client resolve-call ${play.client} ${c.callId} did-not-happen`;

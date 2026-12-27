@@ -1,6 +1,7 @@
 import type { Factory } from "./factory.ts";
 import { hostName, inspectRun } from "./lease.ts";
 import { isHeld } from "./hold.ts";
+import { goesOnUnasked } from "./pick-up.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, type PlayRef, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
@@ -37,6 +38,8 @@ function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {
     const { pid, host, heartbeatAt } = run.lease!;
     return leave(!pid ? "another gw process is running it" : host === hostName() ? `pid ${pid} is running it` : `${host} runs it (last heartbeat ${heartbeatAt})`);
   }
+  // Killed after a decision or the last answer was recorded, before the play moved. Everything it was given on is checked again.
+  if (play.status !== "ready" && goesOnUnasked(f, play)) return { resume: true, why: "it was stopped before what was decided was applied" };
   switch (play.status) {
     case "running":
       // `gw resume` also runs after a reboot with nobody there, so it keeps the limit gw run and the board have.

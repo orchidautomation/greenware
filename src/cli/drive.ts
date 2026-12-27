@@ -13,10 +13,11 @@ import { playDamage } from "../core/inbox.ts";
 import { attemptChild, inspectRun, killGroupSync, knownPid, openAttempt } from "../core/lease.ts";
 import { type Next, nextStep, renderNext, showFirst } from "../core/next.ts";
 import { tellAboutWait } from "../core/notices.ts";
+import { goesOn } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { engineSkew } from "../core/engine-version.ts";
 import { withPlayLease } from "../core/lease.ts";
-import { type Clock, goesOnByItself, heldByAnother, holdWait, pendingWait, readSettingsAgain, stillGoesOn, stopWaiting, systemClock, takeTurn, waiterAlive } from "../core/wait-out.ts";
+import { type Clock, goesOnByItself, heldByAnother, holdWait, pendingWait, readSettingsAgain, sameWait, stillGoesOn, stopWaiting, systemClock, takeTurn, timeIsUp, waiterAlive } from "../core/wait-out.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
@@ -105,9 +106,6 @@ export interface RunHereOptions {
   say?: (line: string) => void;
 }
 
-/** Whether the play is still in the wait it was in: nobody stopped it, tried it or moved it on meanwhile. */
-const sameWait = (a: PlayState, b: PlayState): boolean => pendingWait(b) !== undefined && b.wait?.until === a.wait?.until && b.wait?.tries === a.wait?.tries;
-
 /** Change the play under its lease, or null when another process holds it for longer than a moment. */
 async function changePlay(f: Factory, ref: PlayRef, change: (now: PlayState) => PlayState): Promise<PlayState | null> {
   for (const until = Date.now() + 2_000; ; await Bun.sleep(50)) {
@@ -159,8 +157,12 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
     play = taken;
     if (pendingWait(play)?.until !== wait.until || heldByAnother(play.wait!)) return play;
     (o.say ?? console.error)(`${refString(ref)}: ${play.statusMessage}`);
-    await clock.sleep(Date.parse(wait.until!), signal);
-    let now = loadPlay(f, ref);
+    let now: PlayState;
+    // It wakes early when the clock was set back: the time left is then another one, or over (timeIsUp).
+    do {
+      await clock.sleep(Date.parse(wait.until!), signal);
+      now = loadPlay(f, ref);
+    } while (!signal.aborted && sameWait(play, now) && !timeIsUp(wait, clock.now()));
     if (wait.kind === "usage_limit") {
       // The other plays waited for the same reset: one goes on at a time.
       for (let turn = 0; !signal.aborted && sameWait(play, now) && (turn = takeTurn(f, clock.now())) > clock.now(); now = loadPlay(f, ref)) await clock.sleep(turn, signal);
@@ -280,7 +282,7 @@ export async function detachRun(f: Factory, ref: PlayRef, ms = 3_000): Promise<{
     const play = loadPlay(f, ref);
     const run = inspectRun(f, play);
     if (run.state === "live") return { pid, log, play, started: true };
-    if (play.status !== "ready" && !(play.status === "running" && run.state === "stale" && !gone)) return { pid, log, play, started: false };
+    if (!goesOn(f, play) && !(play.status === "running" && !gone)) return { pid, log, play, started: false };
     if (gone) {
       const tail = readFileSync(log, "utf8").trim().split("\n").slice(-3).join(" | ");
       throw new FactoryError(`the background gw run of ${refString(ref)} exited ${exited} without taking the play (${tail}); see ${log}`);
@@ -342,7 +344,7 @@ export async function carryOn(
     if (!io.json) for (const x of lines) io.print(x);
   };
   say(opts.lines);
-  const runnable = play.status === "ready" || (play.status === "running" && run.state === "stale");
+  const runnable = goesOn(f, play) || (play.status === "running" && run.state === "stale");
   if (!opts.noRun && play.status === "running" && run.state === "live" && l.command === "run") throw new PlayBusyError(l.ref, run.lease!);
   // A damaged play isn't started: its stage would stop at its first Clay call, with an attempt spent.
   if (opts.noRun || !runnable || playDamage(f, play)) return emit(io, landing(f, { ...l, play }));
@@ -389,6 +391,7 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
   for (;;) {
     const play = loadPlay(f, ref);
     const run = inspectRun(f, play);
+    if (play.status === "running" && run.state === "idle") continue; // it ended as this looked: read where it landed
     const now = Date.now();
     // A wait someone sits out moves by itself, so gw wait stays with it.
     const waits = pendingWait(play);
@@ -400,7 +403,7 @@ export async function waitFor(f: Factory, io: Io, ref: PlayRef, timeoutSec: numb
         return emit(io, interrupted ? { ...idle, code: 3 } : idle);
       }
     } else idleSince = null;
-    const moving = (play.status === "ready" || play.status === "running") && run.state === "live";
+    const moving = (goesOn(f, play) || play.status === "running") && run.state === "live";
     if (!moving && play.status !== "ready") return emit(io, landing(f, { command: "wait", ref, play, t0: startIso, extra: { waited: Math.round((now - t0) / 1000) } }));
     if (now - t0 >= timeoutSec * 1000) return emit(io, timedOut(f, play, run, now - t0));
     // Wake no later than the timeout, or the moment an idle play has been idle long enough.

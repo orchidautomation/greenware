@@ -7,6 +7,7 @@ import { mayStillRun, onThisHost, readIdentity } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import type { Passing } from "./passing.ts";
 import { parseRef, playDir } from "./play.ts";
+import { keepSpent, lostOfClient } from "./spent-record.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /**
@@ -188,30 +189,36 @@ export const ledgerPath = (f: Factory, clientId: string): string => join(clientD
  * still runs here (same boot and start time, so a recycled pid doesn't count), or when another machine sharing the
  * factory wrote it (its process can't be seen from here); otherwise it is interrupted, unless a person resolved it:
  * the first valid resolution line for a call wins, but for a publish a person corrected (`corrects`), and a resolution never hides a call that is still running. A
- * malformed resolution line is skipped like a torn one. `now` is for tests.
+ * malformed resolution line is skipped like a torn one. `lost` is what plays' own copies hold and the ledger no longer does
+ * (src/core/spent-record.ts), for a question about calls it may have lost. `now` is for tests.
  */
-export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledger {
+export function readLedger(f: Factory, clientId: string, now = Date.now(), lost: readonly unknown[] = []): Ledger {
   const path = ledgerPath(f, clientId);
+  requireReadable(path); // a link whose file is gone is no empty ledger
+  return ledgerOf(existsSync(path) ? readFile(path) : "", now, lost);
+}
+
+/** The same for the text of a ledger, or of its last part (ledger-mark.ts). */
+export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[] = []): Ledger {
   const calls: LedgerCall[] = [];
   const started = new Map<string, LedgerStart>();
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
   const corrections = new Map<string, LedgerResolution>();
   const unread: number[] = [];
-  requireReadable(path); // a link whose file is gone is no empty ledger
-  for (const [at, line] of (existsSync(path) ? readFile(path).split("\n") : []).entries()) {
+  const entries: unknown[] = [...lost];
+  for (const [at, line] of text.split("\n").entries()) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {
       entry = JSON.parse(line);
     } catch {
-      unread.push(at + 1);
-      continue;
+      /* counted below */
     }
-    if (!entry || typeof entry !== "object") {
-      unread.push(at + 1);
-      continue;
-    }
+    if (entry && typeof entry === "object") entries.push(entry);
+    else unread.push(at + 1);
+  }
+  for (const entry of entries) {
     const e = entry as Partial<LedgerStart> & Partial<LedgerCall>;
     if (e.phase === "started") {
       if (typeof e.callId === "string") started.set(e.callId, { ...(e as LedgerStart), ...readIdentity(e) });
@@ -270,7 +277,7 @@ export function resolveInterruptedCall(
   // Only a person's words are checked: gw's own note names the snapshot it read.
   if (!o.seenLive) refuseSecrets(o.note, "--note", o.vouched);
   const now = o.now ?? Date.now();
-  const ledger = readLedger(f, clientId, now);
+  const ledger = readLedger(f, clientId, now, lostOfClient(f, clientId));
   const answered = ledger.calls.find((c) => c.callId === callId);
   const settled = ledger.resolved.find((c) => c.callId === callId);
   const r = settled?.resolution ?? answered?.resolution;
@@ -287,6 +294,7 @@ export function resolveInterruptedCall(
   const note = o.note?.trim();
   const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}), ...(o.seenLive ? { seenLive: true } : {}) };
   appendJsonl(ledgerPath(f, clientId), resolution);
+  if (ref && existsSync(playDir(f, ref))) keepSpent(f, ref);
   return { ...call, resolution };
 }
 

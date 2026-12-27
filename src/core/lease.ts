@@ -5,7 +5,7 @@ import { hostname, uptime } from "node:os";
 import { join } from "node:path";
 import { FactoryError, nowIso } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
-import { type PlayRef, refString } from "./play.ts";
+import { loadPlay, type PlayRef, refString } from "./play.ts";
 import type { PlayState, StageAttempt } from "./schemas.ts";
 
 /**
@@ -617,7 +617,14 @@ export function heldLease(f: Factory, ref: PlayRef): Lease | null {
   return l && l.held() ? l : null;
 }
 
+/** Refresh what this process holds, where a heartbeat is due: called before each Clay call, since a timer can't run while a stage works synchronously. */
+export function refreshHeld(now = Date.now()): void {
+  for (const l of [...HELD.values()]) if (now - Date.parse(l.info.heartbeatAt) >= HEARTBEAT_MS) l.heartbeat();
+}
+
 export interface AcquireOptions {
+  /** Never take over a lease of another machine, however old its heartbeat: this one can't see whether that process still works. */
+  keepForeign?: boolean;
   /** Called once if a heartbeat finds another process has taken the lease. */
   onLost?: (reason: string) => void;
   heartbeatMs?: number;
@@ -647,15 +654,16 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   const ts = nowIso();
   const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
   const body = leaseText(info);
+  const free = (l: LeaseInfo) => leaseExpiry(l) !== null && !(opts.keepForeign && l.host !== hostName());
   const until = Date.now() + (opts.settleMs ?? 1_000);
   for (;;) {
     const cur = readLeaseFile(path);
-    if (cur && !leaseExpiry(cur)) return { busy: cur };
+    if (cur && !free(cur)) return { busy: cur };
     const letGo = holdReclaim(path);
     if (letGo) {
       try {
         const again = readLeaseFile(path);
-        if (again && !leaseExpiry(again)) return { busy: again };
+        if (again && !free(again)) return { busy: again };
         // Where there is no lease there is nothing to remove: only to create, which fails if another process was first.
         if ((!again || removeLease(path, again)) && createExclusive(path, body)) return makeLease(ref, path, info, opts);
       } finally {
@@ -773,6 +781,18 @@ export function unsure(lease: LeaseInfo, ps = true): string {
  * there is no /proc (macOS) it starts no `ps`, so it sees that a process is gone, but not that its pid was reused, nor what gw can't tell about it.
  */
 export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
+  const seen = runAsRead(f, play, { ps });
+  if (seen.state !== "stale") return seen;
+  // `play` was read before the lease. A run that ended in between left no lease, and wasn't cut short: the play says so by now.
+  try {
+    return runAsRead(f, loadPlay(f, play), { ps });
+  } catch {
+    return seen;
+  }
+}
+
+/** `inspectRun` for `play` as it was read, without a second read: for a view's look every second, which reads the play again as soon as its file moves. */
+export function runAsRead(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
   const lease = readLease(f, play) ?? undefined;
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
@@ -810,7 +830,7 @@ export function liveRuns(f: Pick<Factory, "root">): Array<{ ref: string; lease: 
   const runs = new Map<string, LeaseInfo>();
   for (const name of readdirSync(dir)) {
     const m = name.match(/^(.+?)--(.+?)(?:\.(?:build-test|pause))?\.lock$/);
-    if (!m) continue;
+    if (!m || m[2]!.startsWith(".")) continue; // a client's own lock (overlap.ts): the play that holds it has its own lease
     const lease = readLeaseFile(join(dir, name));
     if (lease && !leaseExpiry(lease)) runs.set(m[1] + "/" + m[2], lease);
   }

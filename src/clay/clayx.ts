@@ -9,13 +9,14 @@ import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
 import { hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
+import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId } from "../core/lease.ts";
+import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId, refreshHeld } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
@@ -484,6 +485,7 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
 }
 
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
+  refreshHeld();
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {
@@ -669,6 +671,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
   const callId = randomUUID();
   const ts = Date.now();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
+  if (o.play) requireSpentFolder(o.factory, o.play);
   appendJsonl(ledgerPath(o.factory, o.client.id), {
     phase: "started",
     callId,
@@ -688,6 +691,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...identityFields(),
     deadline: new Date(ts + timeoutMs + START_GRACE_MS).toISOString(),
   });
+  if (o.play) keepSpent(o.factory, o.play);
   return callId;
 }
 
@@ -757,6 +761,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   }
   appendJsonl(ledgerPath(o.factory, o.client.id), entry);
   if (o.play) {
+    if (callId) keepSpent(o.factory, o.play);
     appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
   }
 }

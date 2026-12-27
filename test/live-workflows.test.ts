@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { ClayUnavailableError } from "../src/clay/clayx.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { liveSiblings } from "../src/core/live-workflows.ts";
@@ -44,7 +45,7 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
 
   const v2 = await toGateB("lookalikes-02", "change Closed-won lookalikes to the last 30 days");
   const gate = loadPlay(t.f, v2);
-  expect(gate.statusMessage).toContain(`still live next to this one: ${v1Workflow} "Closed-won lookalikes" (same name)`);
+  expect(gate.statusMessage).toContain(`still live next to this one: ${v1Workflow} "Closed-won lookalikes" (same name and audience)`);
   expect(gate.statusMessage).toContain(`--ack-live ${v1Workflow}`);
 
   const next = nextStep(t.f, gate);
@@ -58,11 +59,11 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
   expect(() => decideGate(t.f, v2, { gate: "B", decision: "rejected", comment: "redo", ackLive: [v1Workflow] })).toThrow("--ack-live applies only");
 
   decideShown(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackLive: [v1Workflow], ackNoStandards: true });
-  expect(loadApproval(t.f, v2, "B")?.acknowledgedLive).toEqual([{ id: v1Workflow, name: "Closed-won lookalikes", reasons: ["name"] }]);
+  expect(loadApproval(t.f, v2, "B")?.acknowledgedLive).toEqual([{ id: v1Workflow, name: "Closed-won lookalikes", reasons: ["name", "audience"] }]);
   await advance(t.f, v2, { runner });
   const ops = readFileSync(join(playDir(t.f, v2), "ops.md"), "utf8");
   expect(ops).toContain("## Still live; unpublish in Clay");
-  expect(ops).toContain(`- ${v1Workflow} "Closed-won lookalikes" (same name): still live; unpublish in Clay`);
+  expect(ops).toContain(`- ${v1Workflow} "Closed-won lookalikes" (same name and audience): still live; unpublish in Clay`);
   expect(readFileSync(join(playDir(t.f, v1), "ops.md"), "utf8")).not.toContain("Still live");
 }, 90_000);
 
@@ -148,6 +149,10 @@ test("a Clay read that fails is an error, never an empty list", () => {
   const ref = createPlay(t.f, "acme", "lookalikes", { id: "new" });
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows list") echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1;;`);
   expect(() => liveSiblings(t.f, ref, "wf_new")).toThrow("Cannot check the client's other published workflows");
+  // Clay being away says nothing about the workflows, so it is said as that.
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows list") echo '{"error":{"code":"network_error","message":"connection reset"}}' >&2; exit 5;;`);
+  expect(() => liveSiblings(t.f, ref, "wf_new")).toThrow(ClayUnavailableError);
+  expect(() => liveSiblings(t.f, ref, "wf_new")).toThrow("Clay is unavailable, so the client's other published workflows can't be checked");
 });
 
 test("Document refuses a README whose 'How to change it' leaves out unpublishing the old workflow", async () => {

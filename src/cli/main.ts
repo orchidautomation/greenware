@@ -21,6 +21,7 @@ import { inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
+import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
@@ -325,9 +326,9 @@ Clients
       corrections go in the same command. If a line changed since, it shows the
       change and approves nothing. Only a person can run it, never a stage
   gw client audience list <id> [--json]
-      list the client's inventoried audiences (filters, counts,
-      owner, plays and signals) from workspace.json, and its
-      audience recipes (the cuts approved plays ran on)
+      the client's audiences and its audience recipes
+      from workspace.json: filters, counts, owner, plays and signals; the
+      recipes are the cuts approved plays ran on
   gw client audience forget <id> <key>
       remove one audience recipe and re-render audiences.md
   gw client standard <id> <key> --rule "..." [--impl "..."]
@@ -370,30 +371,30 @@ Clients
       the decisions in force
   gw client read-only <id> [<function-agent-or-address>] [--play <play>]
         [--note "..."] [--not-a-secret] [--revoke] [--json]
-      say that a table function (t_...) or a saved Claygent (c_...) only
-      reads, as it is now, or that a GET to a web address ("https://...")
-      only looks something up. It holds for every play of the client until
-      it changes in Clay, and an address for that address only; when Clay
-      doesn't show it in full, for the --play you name. It never overrides
-      a column or a tool that writes. A wrong declaration could let a test
-      send something real. Without an id, list the declared ones; --revoke
-      takes one back
+      say that a function, agent or web address only reads
+      a table function (t_...) or a saved Claygent (c_...) as it is now, or a
+      GET to a web address ("https://..."). It holds for every play of the
+      client until it changes in Clay, and an address for that address only;
+      when Clay doesn't show it in full, for the --play you name. It never
+      overrides a column or a tool that writes. A wrong declaration could let
+      a test send something real. Without an id, list the declared ones;
+      --revoke takes one back
   gw client reps <id> [--refresh] [--accept --expect <hash>]
         [--rep "<owner-id> = ..."]... [--json]
-      the client's sales reps: CRM owner ID, name, work email, whether they
-      left and who takes over. Every play that hands work to a rep uses
-      this list, and Gate A asks about an owner who isn't on it. The first
-      run reads who owns the won and open deals, and names where Clay has
-      them (free, read-only); --refresh reads them again. --accept saves the
-      names shown as active, with the --expect printed beside them. --rep
-      adds or corrects one: "005... = Riley Novak, riley@acme.example,
+      the client's sales reps, and who takes over for one who left
+      CRM owner ID, name and work email of each. Every play that hands work to
+      a rep uses this list, and Gate A asks about an owner who isn't on it.
+      The first run reads who owns the won and open deals, and names where
+      Clay has them (free, read-only); --refresh reads them again. --accept
+      saves the names shown as active, with the --expect printed beside them.
+      --rep adds or corrects one: "005... = Riley Novak, riley@acme.example,
       active", or "005... = left, Riley Novak takes over". Words that don't
       say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
         [--note "..."] [--not-a-secret] [--json]
-      record what a Clay call that never answered did, once you have
-      checked Clay (gw show and gw doctor print the call id and this
-      command); appended to the ledger once, and the call is no longer
+      record what a Clay call that never answered did
+      once you have checked Clay (gw show and gw doctor print the call id and
+      this command); appended to the ledger once, and the call is no longer
       reported as interrupted. A person runs it, never an agent
   gw client precedent <id> [--forget <key>... [--branch]] [--json]
       what earlier plays established for the client
@@ -461,9 +462,10 @@ Clay
 Herdr (runner=herdr: every client is a workspace, every play a tab, every stage
 a live Claude Code pane)
   gw herdr setup [--chrome] [--toasts] [--undo-chrome]
-      check Herdr, link the plugin, install the views; asks before adding
-      sidebar rows, a tab-bar counter and toasts to Herdr's config
-      (--chrome/--toasts: add without asking; --undo-chrome: take them out)
+      check Herdr, link the plugin, install the views
+      asks before adding sidebar rows, a tab-bar counter and toasts to Herdr's
+      config (--chrome/--toasts: add without asking; --undo-chrome: take them
+      out)
   gw herdr open <client>/<play>
       open (or re-open) a play's tab
   gw herdr focus <client>/<play>
@@ -1160,19 +1162,27 @@ async function main(argv: string[], io: Io): Promise<number> {
         return carryOn(f, io, { command: "run", ref, from: playState(before), t0: nowIso() }, { detach });
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
-      // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
-      const ready = listPlays(f).filter((x) => sound(x) && (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
+      // Also what goes on by itself (a wait that is over, a login that works again, a run whose process died, wait-out.ts),
+      // and what a kill left half-way at a gate or at Clarify (pick-up.ts).
+      const ready = listPlays(f).filter((x) => sound(x) && (goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x))));
       if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
+      const failed = (x: PlayRef, e: unknown) => {
+        const c = classify(e);
+        console.error(`gw: ${refString(x)}: ${c.message}`);
+        if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
+        results.push({ command: "run", ref: refString(x), ok: false, error: { code: c.code, message: c.message, ...c.details } });
+        code = worse(code, c.exit);
+      };
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
         const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
           // The other plays don't sit its waits out: one is left to the background below.
-          const play = await runHere(f, x, { onWait: "return", ...(unasked ? { mayGoOn: stillGoesOn(f) } : {}) });
+          const play = await runHere(f, x, { onWait: "return", ...(pendingWait(x) !== undefined || x.status === "running" ? { mayGoOn: stillGoesOn(f) } : {}) });
           const r = landing(f, { command: "run", ref: x, play, from: playState(x), t0 });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
@@ -1180,17 +1190,17 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           // Another process took it up first: nothing is wrong.
           if (e instanceof PlayBusyError && unasked) continue;
-          const c = classify(e);
-          console.error(`gw: ${refString(x)}: ${c.message}`);
-          if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);
-          results.push({ command: "run", ref: refString(x), ok: false, error: { code: c.code, message: c.message, ...c.details } });
-          code = worse(code, c.exit);
+          failed(x, e);
         }
       }
       for (const x of listPlays(f).filter(sound)) {
-        leaveWaiting(f, x);
-        const run = inspectRun(f, x);
-        if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
+        try {
+          leaveWaiting(f, x);
+          const run = inspectRun(f, x);
+          if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
+        } catch (e) {
+          failed(x, e); // the other plays still get their process
+        }
       }
       sayHeld();
       if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
@@ -1669,6 +1679,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       let comment: ApprovalComment | undefined;
       let answers: AnswerRuling[] | undefined;
       let covered: string | undefined;
+      let ledger: string[] | undefined;
       try {
         decideGate(f, ref, {
           gate,
@@ -1694,6 +1705,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           // Said after what was recorded, which comes first (OUTPUT-STYLE.md). With --json nothing is printed there.
           ...(io.json ? {} : { covered: (line: string) => void (covered = line) }),
           commented: (c) => void (comment = c),
+          ledgerSaid: (notes) => void (ledger = notes),
           answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
@@ -1710,7 +1722,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         // Answers in the comment can send it to Research, so the play says where it went, not the flag.
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: comment ? { comment } : answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...(covered ? wrapHanging(covered, termWidth()) : [])] });
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: { ...(comment ? { comment } : answers ? { answers } : {}), ...(ledger ? { ledger } : {}) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...(covered ? wrapHanging(covered, termWidth()) : [])] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);

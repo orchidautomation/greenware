@@ -333,10 +333,10 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest");
   expect(refused.code).not.toBe(0);
-  expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name)');
+  expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name and audience)');
   expect(refused.err).toContain("unpublish it in Clay and approve again, or approve with --ack-live wf_twin1");
   expect(gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-live", "wf_twin1", "--ack-no-standards").out).toContain("done");
-  expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name): still live; unpublish in Clay');
+  expect(readFileSync(join(root, "plays", "acme", "p-02", "ops.md"), "utf8")).toContain('- wf_twin1 "Closed-won lookalikes" (same name and audience): still live; unpublish in Clay');
 }, 120_000);
 
 test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one goes back to Build, the other waits unruled until accepted, and Gate B shows both", () => {
@@ -907,7 +907,7 @@ test("reads of a missing play or client fail instead of looking like success", (
     expect(r.code).toBe(1);
     // With --json the same error is also the one line on stdout, and stderr keeps its single `gw:` line.
     if (args.includes("--json")) {
-      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean-" } });
+      expect(JSON.parse(r.out)).toEqual({ ok: false, error: { code: "not_found", message: expect.stringContaining('Unknown client "nope"'), docs: "https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean" } });
       expect(r.err.trim().split("\n")).toHaveLength(1);
       expect(r.err).toStartWith('gw: Unknown client "nope"');
     } else {
@@ -938,7 +938,7 @@ test("a client id `gw client add` would refuse is called invalid, with no `gw cl
   // A valid id with no folder: the clients there are, then how to add it, because `gw client add` can.
   const missing = gw("status", "nosuch");
   expect(missing.code).toBe(1);
-  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean-\n');
+  expect(missing.err).toBe('gw: Unknown client "nosuch". Your clients: acme. To add it, run `gw client add nosuch`.\ndocs: https://docs.greenware.sh/reference/troubleshooting#unknown-client--did-you-mean\n');
 }, 60_000);
 
 test("errors are one line: usage and schema errors exit 2, internal errors exit 1 with the stack behind GW_DEBUG", () => {

@@ -23,27 +23,27 @@ Each client has one list: CRM owner ID, name, work email, whether they left, and
 gw client reps acme
 ```
 
-The first time, Greenware reads who owns the client's won and open deals. The read is free and changes nothing.
+The first time, Greenware reads who owns the client's won and open deals. The read is free and changes nothing. Two of the owners it lists:
 
 ```text
 OWNER ID            NAME  WORK EMAIL  NOW   DEALS                     CONFIRMED
-005SIM000000001AAA  ?     ?           held  26 won and 15 open deals  no
-005SIM000000002AAA  ?     ?           held  17 won and 8 open deals   no
+005SIM000000106AAA  ?     ?           held  26 won and 15 open deals  no
+005SIM000000103AAA  ?     ?           held  17 won and 8 open deals   no
 
 Deals read 2026-12-25. 41 have no owner: a play holds those, with that reason.
 ! Clay's users couldn't be read, so no name or email is proposed.
 
 For someone who left, write "left, " and who takes over.
-next: gw client reps acme --rep '005SIM000000001AAA = <name, work email, active>'
+next: gw client reps acme --rep '005SIM000000106AAA = <name, work email, active>'
 ```
 
 Say who they are, and who left:
 
 ```bash
-gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000002AAA = left, Riley Novak takes over'
+gw client reps acme --rep '005SIM000000106AAA = Riley Novak, riley@acme.example, active' --rep '005SIM000000103AAA = left, Riley Novak takes over'
 ```
 
-Write it in full like this and it is saved. Anything shorter or less clear is shown back as Greenware reads it (`005SIM000000001AAA → Riley Novak, riley@acme.example, active`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
+Write it in full like this and it is saved. Anything shorter or less clear is shown back as Greenware reads it (`005SIM000000106AAA → Riley Novak, riley@acme.example, active`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
 
 Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. Nobody receives anything until a person has confirmed them.
 
@@ -77,7 +77,7 @@ The answer is shown back to you first, as Greenware reads it, with the command t
 
 Change a rep after a play is built, and the play tells you. If someone in the draft has left, or their address was corrected, it has to go back to Build before it can be published.
 
-With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000002AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
+With several owners, answer in the order asked with ` | ` between them, or start each with its ID: `005SIM000000103AAA = left, Riley Novak takes over`. It asks about five owners at a time, those with the most deals first. The rest stay held until the list has them. Answer `as recommended` to hold what they own for now; the next play asks again.
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
 
