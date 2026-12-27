@@ -217,7 +217,7 @@ test("an approval gw was stopped in, given on a list that asks nothing, is finis
 });
 
 test("everything else the gate shows stays when the question changes, and the play says what it waits for", () => {
-  noteAudienceChanges(t.f, play(), [{ id: "aud_1", name: "Customers", lines: ["Customers: 3 → 4 filters"], saved: { a: 1 }, reviewed: { a: 2 } } as never]);
+  noteAudienceChanges(t.f, play(), [{ id: "aud_1", name: "Customers", lines: ["Customers: 3 → 4 filters"], saved: { a: 1 }, reviewed: { a: 2 }, reach: ["acme/other"] } as never]);
   const audience = () => gateAList(t.f, play()).asks.filter((a) => a.kind === "audience").map((a) => a.text);
   const said = audience();
   expect(said).toHaveLength(1);
