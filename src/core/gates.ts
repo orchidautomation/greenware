@@ -43,7 +43,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { type DraftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, openSteps, RUN_MODE_REPLAN, runModeNeverOpens } from "./gate-steps.ts";
+import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -2341,7 +2341,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
           refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
           ...refused.changed.map((x) => `- ${x}`),
           "The review now:",
-          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : draftStepLines(refused.list)).map((l) => l.text),
+          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list)]).map((l) => l.text),
           `If that is what you want live: ${approveCommand(state, "B", { ...d, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
         ].join("\n"),
       );
@@ -2363,8 +2363,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     covers = { hash: last!.hash, at: last!.at };
   }
   // After the reading above, so it judges the draft as Clay shows it now.
-  const shut = d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? runModeNeverOpens(f, state) : null;
-  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${RUN_MODE_REPLAN}"`);
+  const shut = d.gate === "B" && d.decision === "approved" ? neverTurnsOn(f, state) : null;
+  if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut.why}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${shut.replan}"`);
+  // Publish sends a play back here before it ends the approval: one a kill left standing in between is never finished.
+  const now = d.recorded && d.gate === "B" && state.deliverable === "workflow" ? neverOnAtPublish(f, state) : null;
+  const unseen = !now ? null : "off" in now ? offUnseen(now, d.recorded!.staysOff) : "shut" in now ? now.shut.why : now.unread;
+  if (unseen) throw new FactoryError(`Gate B: your approval doesn't cover this: ${unseen}`);
   /** Taken last, once setup has changed what the gate lists. Not worth refusing an approval for: without it, one cut short is asked again. */
   const shownNow = () => {
     try {
@@ -2394,6 +2398,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     review: covers?.at || covers?.hash ? covers : undefined,
+    // One being finished keeps what the person was shown, never what is there now.
+    staysOff: d.recorded ? d.recorded.staysOff : d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
     ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });
@@ -2677,7 +2683,7 @@ function restoreTested(f: Factory, state: PlayState): void {
 /** Who a voided approval names when no person took it back. */
 export const ENGINE = "greenware";
 
-/** Gate B's approval ends with the draft it was for: Clay refused to publish that draft, and Build makes another. */
+/** Ends Gate B's approval without a person: Clay refused the draft it was for. */
 export function voidGateB(f: Factory, play: PlayState, why: string): void {
   const voided = Approval.parse({ gate: "B", decision: "rejected", by: ENGINE, at: nowIso(), comment: why, artifactHash: gateHash(f, play, "B", true) });
   writeSignedRecord(f, approvalPath(f, play, "B"), "approval", voided as unknown as Record<string, unknown>);
