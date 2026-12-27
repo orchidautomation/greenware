@@ -171,7 +171,7 @@ Then restart Claude Code or run `/reload-plugins`. From then on `gw upgrade` upd
 
 ### `gw skills link` says "the name is taken"
 
-`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. To keep yours, do nothing: `gw doctor` shows it as a note.
+`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. Until you do, `gw skills status` lists it as a problem and exits 1. You can also keep yours: Codex and OpenCode then use it instead of Greenware's skill of that name, and `gw doctor` shows it as a note, which alone doesn't make it exit 1. A link to a folder that no longer exists is a problem in both: it is nobody's skill.
 
 ### "Can't link the skills into … "
 
