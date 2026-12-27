@@ -1,6 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { FactoryError } from "./fsutil.ts";
 
 /**
  * Integrity for engine-owned records that live inside a play folder (state.json, approvals, snapshot.json).
@@ -79,6 +80,27 @@ export function signRecord<T extends Record<string, unknown>>(root: string, reco
   const mac = createHmac("sha256", factorySecret(root)).update(canonical(body)).digest("hex");
   return { ...(body as T), mac };
 }
+
+/**
+ * A value's hash under the factory's secret: equal values match, and without the secret nobody can guess the value from
+ * it, as they could from a plain hash of a short filter. Null in a factory without its secret, where none is made.
+ */
+export function keyedHash(root: string, value: string): string | null {
+  const key = readFactorySecret(root);
+  return key && createHmac("sha256", key).update(value).digest("hex");
+}
+
+/** Before a keyed hash in a committed record, so an older record's plain hash is never read as one. */
+const KEYED = "keyed:";
+
+/** What a committed record keeps of a value it leaves out or that holds something private: its keyed hash, marked as one. */
+export function fingerprintOf(root: string, value: string): string {
+  const hash = keyedHash(root, value);
+  if (!hash) throw new FactoryError(`can't record a fingerprint: ${MISSING_SECRET_HINT}`);
+  return `${KEYED}${hash}`;
+}
+
+export const isKeyed = (recorded: string) => recorded.startsWith(KEYED);
 
 export function verifyRecord(root: string, record: Record<string, unknown>): boolean {
   const { mac, ...body } = record;

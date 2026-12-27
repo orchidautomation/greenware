@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { snapshotOf } from "../src/core/checks.ts";
-import { draftDrift } from "../src/core/freeze.ts";
+import { draftDrift, readDraftFreeze } from "../src/core/freeze.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -208,6 +208,33 @@ describe("a play from before the freeze is sent through Build once, not dead-end
     decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
     expect((await advance(t.f, ref, { runner: scripted })).status).toBe("done");
   }, 180_000);
+});
+
+describe("credentials typed into a trigger (ORCHID-765)", () => {
+  test("a new snapshot holds none, and one an older gw recorded with them still matches the same draft", async () => {
+    t = tempFactory();
+    const { ref, snap } = await toGateB();
+    const [id, recorded] = Object.entries(snap.triggerSettings!)[0]!;
+    const key = ["q7Zp2Lx9", "Vb4Nc8Rt", "5Wm1Ks6Hd3"].join("");
+    const headers = { "X-Api-Key": key, "Content-Type": "application/json" };
+    expect(clayx(["workflows", "triggers", "update", id, "--input", JSON.stringify({ headers })], opts(ref, "build")).exitCode).toBe(0);
+
+    const freeze = readDraftFreeze(t.f, ref, snap.workflowId, "human");
+    if (typeof freeze === "string") throw new Error(freeze);
+    expect(JSON.stringify(freeze.triggerSettings)).not.toContain(key);
+    expect(freeze.triggerSettings[id]!.headers).toMatchObject({ "Content-Type": "application/json" });
+
+    // As main wrote it: the settings as Clay answered them, signed.
+    const path = join(playDir(t.f, ref), "snapshot.json");
+    const { mac: _, triggerHashes: __, ...record } = JSON.parse(readFileSync(path, "utf8"));
+    const asMain = (settings: object) => writeFileSync(path, JSON.stringify(signRecord(t.f.root, { ...record, triggerSettings: { ...record.triggerSettings, [id]: { ...recorded, ...settings } } })));
+    asMain({ headers });
+    expect(draftDrift(t.f, ref, "publish")).toEqual([]);
+    // Any other change is still caught, and the message doesn't show the key.
+    asMain({ headers: { ...headers, "Content-Type": "text/plain" } });
+    expect(draftDrift(t.f, ref, "publish").join(" ")).toContain(`trigger ${id} changed after Build: headers`);
+    expect(draftDrift(t.f, ref, "publish").join(" ")).not.toContain(key);
+  }, 60_000);
 });
 
 describe("Gate A's audience filters are frozen (GREE-16 #4)", () => {

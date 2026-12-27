@@ -737,3 +737,28 @@ test("a boolean go-live edit is claimed only by a line that assigns it, not one 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("go-live edits publish when a trigger holds private values: they are compared by hash, and written back nowhere (ORCHID-765)", async () => {
+  t = tempFactory();
+  const inputs = { owner: "jane.doe@northwind.example", headers: { "X-Acme-Env": "sandbox", "X-Api-Key": "q7Zp2Lx9Vb4Nc8Rt" } };
+  const { ref } = await toGateA(GOLIVE);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const play = await advance(t.f, ref, {
+    runner: runner({
+      build: async (ctx) => {
+        const wf = (JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string }).workflowId;
+        const id = (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+        expect(buildEdit(ref, ["workflows", "triggers", "update", id, "--input", JSON.stringify({ inputs })]).exitCode).toBe(0);
+      },
+    }),
+    maxSteps: 20,
+  });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  const snap = snapshotOf(t.f, ref)!;
+  expect(JSON.stringify(snap)).not.toContain("sandbox");
+  approveB(ref);
+  const done = await advance(t.f, ref, { runner: scripted });
+  expect([done.stage, done.status, done.statusMessage]).toEqual(["document", "done", done.statusMessage]);
+  // Clay still has the real values, beside the go-live edit of the same trigger.
+  expect(triggerOf(ref, snap)).toMatchObject({ inputs, batchProcessing: { batchSize: 50 } });
+}, 60_000);

@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { sha256 } from "./fsutil.ts";
-import { canonical } from "./integrity.ts";
+import { canonical, fingerprintOf, isKeyed } from "./integrity.ts";
+import { hideClay } from "./private-data.ts";
 
 /**
  * What a draft node *is*, as opposed to how Clay happens to return it. `workflows graph get --mode full` returns
@@ -31,13 +32,24 @@ export function nodeContent(body: Record<string, unknown>): Record<string, unkno
   return out;
 }
 
-/** The fingerprint Build records for a node (snapshot.json `draftNodes`). */
+/** A node's content as a plain hash, to compare two reads in memory. A file keeps `recordedFingerprint` instead. */
 export const nodeFingerprint = (body: Record<string, unknown>) => sha256([canonical(nodeContent(body))]);
 
-/** True when `hash` is this node's fingerprint, or (for a play recorded before content fingerprints) its raw-read hash. */
-export function matchesFingerprint(hash: string, body: Record<string, unknown>): boolean {
+/**
+ * The fingerprint Build records for a node (snapshot.json `draftNodes`), under the factory's secret: the file is
+ * committed beside a record of the node, and a plain hash would let anyone try values for what that record leaves out.
+ */
+export const recordedFingerprint = (root: string, body: Record<string, unknown>) => fingerprintOf(root, canonical(nodeContent(body)));
+
+/** True when `hash` is this node's fingerprint, or an older record's: a plain hash of its content, or of the raw read. */
+export function matchesFingerprint(root: string, hash: string, body: Record<string, unknown>): boolean {
+  if (isKeyed(hash)) return hash === recordedFingerprint(root, body);
   return hash === nodeFingerprint(body) || hash === sha256([canonical(body)]);
 }
+
+/** The `(edges)` fingerprint, and whether a recorded one is this wiring's. */
+export const edgesFingerprint = (root: string, edges: unknown) => fingerprintOf(root, canonical(edgesContent(edges ?? null)));
+export const matchesEdges = (root: string, hash: string, edges: unknown) => hash === (isKeyed(hash) ? edgesFingerprint(root, edges) : sha256([canonical(edgesContent(edges ?? null))]));
 
 /** The graph's summary edges as wiring: no ids, in a stable order (the `(edges)` fingerprint). */
 export function edgesContent(edges: unknown): unknown {
@@ -88,11 +100,12 @@ function short(value: unknown): string {
   return text.length > 80 ? `${text.slice(0, 77)}...` : text;
 }
 
-/** The top-level keys whose content differs, as `key before → after`. Wiring is left to `edgeChanges`. */
+/** The top-level keys whose content differs, as `key before → after`, without what is private in either. Wiring is left to `edgeChanges`. */
 export function contentChanges(before: Record<string, unknown>, after: Record<string, unknown>): string[] {
   const a = nodeContent(before);
   const b = nodeContent(after);
+  const [was, now] = [hideClay(a), hideClay(b)];
   return [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .filter((k) => !(EDGE_LISTS as readonly string[]).includes(k) && !isDeepStrictEqual(a[k], b[k]))
-    .map((k) => `${k} ${short(a[k])} → ${short(b[k])}`);
+    .map((k) => (isDeepStrictEqual(was[k], now[k]) ? `a hidden value in \`${k}\` changed` : `${k} ${short(was[k])} → ${short(now[k])}`));
 }

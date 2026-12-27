@@ -225,6 +225,17 @@ next: Review plays/acme/lookalikes-01/plan.md, then: gw approve acme/lookalikes-
 
 Gate A is a person's approval of what they read, not whatever is on disk later. `gw show` prints the gate hash at a gate, and passing it back with `--expect` refuses the approval if the artifacts changed in between, naming both hashes and the changed files; the Herdr popup passes the hash it displayed for you. Approving without `--expect` still works.
 
+`gw show` prints the whole filter of each audience the plan uses, in words, recipes and reused saved audiences included. Read those lines before you approve: Clay gets exactly that filter.
+
+```txt
+    [GREENWARE] Fit (source), left out where email is exactly: stop@globex.example (other capitals may still be reached)
+    [GREENWARE] Fit (source), left out where domain contains: globex.example
+    [GREENWARE] Fit (source): country is "United States"
+    [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
+```
+
+"Left out" and "reached" appear only where they are certain: the value is exactly one address or one domain, in a plain list of conditions that all have to hold. They name the field that is compared and its exact value: Clay's help doesn't say whether capitals count, so `Jo@acme.example` may not match `jo@acme.example`. For a company name, or anything else beside an address, gw prints the condition and says it can't tell whom that leaves out. Clay's help doesn't say what a list of values does under operators such as "is not", so gw refuses one in a plan, several addresses in one text included, and says of a saved audience that has one that it can't tell. A record named only by its number, or a value this machine doesn't have, is said to be one gw can't name.
+
 ```txt
 $ gw show acme/lookalikes-01
 gate A hash 4bdb7d13…
@@ -1012,7 +1023,7 @@ gw board --client acme             # one client's board
 2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin25 · …"}
 ```
 
-Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way.
+Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way. The log leaves out file text, Clay inputs, contact details and keys, so you can commit it ([what it leaves out](/guides/factory-in-git#what-the-committed-records-leave-out)).
 
 ### Long runs: run in the background and wait
 

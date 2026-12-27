@@ -1,7 +1,15 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { sha256 } from "../src/core/fsutil.ts";
-import { canonical } from "../src/core/integrity.ts";
-import { contentChanges, edgeChanges, matchesFingerprint, nodeContent, nodeFingerprint } from "../src/core/graph-diff.ts";
+import { canonical, signRecord } from "../src/core/integrity.ts";
+import { contentChanges, edgeChanges, matchesFingerprint, nodeContent, nodeFingerprint, recordedFingerprint } from "../src/core/graph-diff.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+let t: TempFactory;
+beforeAll(() => {
+  t = tempFactory();
+  signRecord(t.f.root, {}); // the first signature makes the factory's secret
+});
+afterAll(() => t.cleanup());
 
 /**
  * The graph from GitHub #163, in the shape `workflows graph get --mode full` returns: edges carry `wfe_` ids on
@@ -35,7 +43,9 @@ describe("a draft node is compared on content, not on how Clay returned it (GitH
     for (let i = 0; i < tested.length; i++) {
       expect(contentChanges(tested[i]!, live[i]!)).toEqual([]);
       expect(nodeFingerprint(live[i]!)).toBe(nodeFingerprint(tested[i]!));
-      expect(matchesFingerprint(nodeFingerprint(tested[i]!), live[i]!)).toBe(true);
+      expect(matchesFingerprint(t.f.root, recordedFingerprint(t.f.root, tested[i]!), live[i]!)).toBe(true);
+      // What an older gw recorded, a plain hash, matches too.
+      expect(matchesFingerprint(t.f.root, nodeFingerprint(tested[i]!), live[i]!)).toBe(true);
     }
     expect(edgeChanges(nodes(tested), nodes(live))).toEqual([]);
   });
@@ -48,8 +58,8 @@ describe("a draft node is compared on content, not on how Clay returned it (GitH
 
   test("a play recorded before content fingerprints still matches a byte-identical node by its raw hash", () => {
     const raw = sha256([canonical(tested[3]!)]);
-    expect(matchesFingerprint(raw, tested[3]!)).toBe(true);
-    expect(matchesFingerprint(raw, { ...tested[3]!, tools: [{ actionKey: "tag-someone-else" }] })).toBe(false);
+    expect(matchesFingerprint(t.f.root, raw, tested[3]!)).toBe(true);
+    expect(matchesFingerprint(t.f.root, raw, { ...tested[3]!, tools: [{ actionKey: "tag-someone-else" }] })).toBe(false);
   });
 });
 
@@ -57,7 +67,7 @@ describe("a real change still shows, spelled out (GitHub #163, negative)", () =>
   test("an unnamed node change names the node's key with its before and after", () => {
     const changed = { ...live[3]!, tools: [{ actionKey: "tag-someone-else" }] };
     expect(contentChanges(tested[3]!, changed)).toEqual(['tools [{"actionKey":"tag-owner"}] → [{"actionKey":"tag-someone-else"}]']);
-    expect(matchesFingerprint(nodeFingerprint(tested[3]!), changed)).toBe(false);
+    expect(matchesFingerprint(t.f.root, recordedFingerprint(t.f.root, tested[3]!), changed)).toBe(false);
   });
 
   test("an added key and a removed key each count", () => {
@@ -90,6 +100,6 @@ describe("a real change still shows, spelled out (GitHub #163, negative)", () =>
 
   test("a node whose wiring changed no longer matches its fingerprint", () => {
     const rewired = { ...tested[1]!, incomingEdges: [{ id: "wfe_01JTYW", sourceNode: "wfn_trigger" }] };
-    expect(matchesFingerprint(nodeFingerprint(tested[1]!), rewired)).toBe(false);
+    expect(matchesFingerprint(t.f.root, recordedFingerprint(t.f.root, tested[1]!), rewired)).toBe(false);
   });
 });
