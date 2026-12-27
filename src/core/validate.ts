@@ -24,6 +24,7 @@ import { validateBriefs } from "./briefs.ts";
 import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
+import { readable, readFile } from "./fsutil.ts";
 import { foldName, saysNothing } from "./lenient.ts";
 import { optOutLineErrors } from "./opt-out-lines.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -55,7 +56,11 @@ function checkHeadings(dir: string, file: string, errors: string[], mayBeEmpty: 
     errors.push(`${file} is missing`);
     return;
   }
-  const text = readFileSync(path, "utf8");
+  const text = readable(path);
+  if (text === null) {
+    errors.push(`${file} can't be read: it isn't an ordinary file`);
+    return;
+  }
   for (const h of REQUIRED_HEADINGS[file] ?? []) {
     const re = new RegExp(`^${h.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
     if (!re.test(text)) errors.push(`${file} is missing the heading "${h}"`);
@@ -71,7 +76,7 @@ function nothingToFix(dir: string): boolean {
 
 function readOptionalJson(path: string): Record<string, unknown> | null {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+    return JSON.parse(readFile(path)) as Record<string, unknown>;
   } catch {
     return null;
   }
@@ -120,7 +125,7 @@ function checkJson<S extends z.ZodType>(dir: string, file: string, schema: S, er
   }
   let raw: unknown;
   try {
-    raw = JSON.parse(readFileSync(path, "utf8"));
+    raw = JSON.parse(readFile(path));
   } catch (e) {
     errors.push(`${file} is not valid JSON: ${(e as Error).message}`);
     return null;

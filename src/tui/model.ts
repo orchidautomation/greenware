@@ -1,9 +1,8 @@
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
-import { readJson } from "../core/fsutil.ts";
+import { readable, readJson } from "../core/fsutil.ts";
 import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
@@ -159,8 +158,7 @@ export function tabWindow<T extends string>(tabs: readonly T[], active: T, width
 }
 
 function read(dir: string, file: string): string | null {
-  const p = join(dir, file);
-  return existsSync(p) ? readFileSync(p, "utf8") : null;
+  return readable(join(dir, file));
 }
 
 /** A Mermaid file as box-drawing text fitted to `width` columns, or as an outline when no drawing fits (graph.ts). */

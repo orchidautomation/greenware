@@ -1,10 +1,10 @@
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { type Factory, FactoryError } from "./factory.ts";
 import { signRecord } from "./integrity.ts";
-import { writeJson } from "./fsutil.ts";
+import { readFile, writeJson } from "./fsutil.ts";
 import { GateReview } from "./gate-steps.ts";
 import { MadeEvents } from "./made-guard.ts";
 import { AudienceChanges } from "./gate-asks.ts";
@@ -77,12 +77,20 @@ export function writeArtifact<T>(dir: string, name: SharedArtifact, value: T): T
   return value;
 }
 
+function stampOf(path: string): string {
+  try {
+    return createHash("sha256").update(readFile(path)).digest("hex");
+  } catch {
+    return "can't be read";
+  }
+}
+
 /** The bytes' hash of every shared artifact in `dir` (null when absent), taken when a stage attempt starts. */
 export function sharedArtifactStamps(dir: string): Record<SharedArtifact, string | null> {
   const out = {} as Record<SharedArtifact, string | null>;
   for (const name of SHARED_ARTIFACTS) {
     const p = join(dir, name);
-    out[name] = existsSync(p) ? createHash("sha256").update(readFileSync(p)).digest("hex") : null;
+    out[name] = existsSync(p) ? stampOf(p) : null;
   }
   return out;
 }
@@ -100,7 +108,7 @@ export function stageArtifactErrors(dir: string, before: Record<SharedArtifact, 
     if (now[name] === null || (now[name] === before[name] && !refused.includes(name))) continue;
     let value: unknown;
     try {
-      value = JSON.parse(readFileSync(join(dir, name), "utf8"));
+      value = JSON.parse(readFile(join(dir, name)));
     } catch (e) {
       errors.push(`${name} was written by this stage but isn't valid JSON (${(e as Error).message.split("\n")[0]}): rewrite it as JSON`);
       continue;

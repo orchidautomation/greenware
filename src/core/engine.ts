@@ -1,6 +1,6 @@
 import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
 import { clayBinEnv } from "../clay/bin.ts";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
@@ -16,7 +16,7 @@ import { ensureWorkspaceFacts } from "./workspace.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
 export { ensureShim } from "./factory.ts";
-import { nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
+import { moveAside, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan, legacyContractMessage } from "./upgrade.ts";
 import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
@@ -92,7 +92,7 @@ import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { auditedChanges, auditedHashes, auditProblem, filesSaid } from "./audited.ts";
+import { auditAgain, auditedHashes, auditProblem, auditReads, buildFileGone, buildFileStop, changedDuringAudit, filesSaid } from "./audited.ts";
 import { confirmGuide, datasetRows, needsSignalEvents, reportHash, verifyRows, verifySources, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
@@ -1047,15 +1047,13 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     throw new FactoryError(`${refString(play)} is ${play.stage} · ${play.status}; accept applies to a play that Verify or Audit stopped for a human`);
   }
   const title = stageDef(play.stage).title;
+  const again = auditAgain(f, play);
+  if (again) throw new FactoryError(`${again.why}. ${again.command.includes("--from") ? "To have Build write it again, and Verify and Audit run after it" : "Run Audit again"}: ${again.command}`);
   if (buildsFunction(play.deliverable) && lastAttempt(play)?.outcome !== "success") {
     throw new FactoryError("Function testing did not complete successfully; retry Verify instead of accepting invalid or missing test evidence.");
   }
   if (play.attempts.at(-1)?.outcome === "flawed" || (play.stage === "verify" && (!play.verifiedReportHash || play.verifiedReportHash !== reportHash(f, play)))) {
     throw new FactoryError(`${title} did not produce a valid unchanged report; retry the stage before ruling on findings`);
-  }
-  const changed = play.stage === "audit" ? auditedChanges(f, play) : null;
-  if (changed?.length) {
-    throw new FactoryError(`${filesSaid(changed)} changed after Audit ran, so a ruling now could be on something Audit never said. Run Audit again: gw retry ${refString(play)}`);
   }
   if (!d.comment.trim()) {
     throw new FactoryError(d.fix ? "Sending findings back to Build needs a comment: your ruling, which Build follows." : "Accepting findings needs a comment: what you accept and why.");
@@ -1500,6 +1498,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const { problem } = readSnapshot(f, play);
     if (problem) return setStatus(f, play, "blocked", snapshotMismatch(f, play, problem));
   }
+  if (play.stage === "verify" || play.stage === "audit") {
+    // Before anything is paid for: Audit can't pass without it, and neither stage writes it.
+    const gone = buildFileGone(f, play);
+    if (gone) return setStatus(f, play, "blocked", `${def.title}: ${buildFileStop(gone)}`);
+  }
   takeOffNeeded(f, play);
   if (def.system) {
     const system = () => {
@@ -1695,6 +1698,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const questionsBefore = existsSync(questionsFile) ? readFileSync(questionsFile, "utf8") : null;
   const decidedIn = join(ctx.dir, decisionsFile(play.deliverable) ?? "");
   const decisionsBefore = decisionsFile(play.deliverable) && existsSync(decidedIn) ? readFileSync(decidedIn, "utf8") : null;
+  // The agent couldn't write its result where a pipe or a folder stands.
+  if (play.stage === "build" || play.stage === "verify" || play.stage === "audit") {
+    for (const name of def.outputs) {
+      const aside = moveAside(join(ctx.dir, name));
+      if (aside) appendEvent(f, ref, "note", { message: `${name} wasn't an ordinary file, so ${def.title} couldn't write it: it is now ${basename(aside)}` }, play.stage);
+    }
+  }
   // Every shared artifact as the attempt found it: whatever the agent creates or changes must parse (ORCHID-568).
   const artifactsBefore = sharedArtifactStamps(ctx.dir);
   const personRows = personRowFiles(ctx.dir);
@@ -1714,6 +1724,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // A run that was killed left files nobody looked at.
   const killed = play.attempts.slice(0, -1).reverse();
   const unseen = killed.slice(0, Math.max(0, killed.findIndex((a) => a.outcome !== "interrupted"))).at(-1)?.startedAt;
+  const readByAudit = play.stage === "audit" ? auditReads(f, play) : null;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
   // However the run ended, what it wrote is on disk, and the person may commit it now.
   const keepOut = () => keepRepsOut(f, play, filesBefore, unseen ? Date.parse(unseen) : undefined);
@@ -1745,9 +1756,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const lastTry = trailingFlawed({ ...play, attempts: play.attempts.slice(0, -1) }) + 1 >= f.config.maxStageAttempts;
     wroteItself = found && !told && !lastTry;
   }
-  // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
   const audited = play.stage === "audit" ? { auditedHashes: auditedHashes(f, play) } : {};
+  const movedOn = readByAudit ? changedDuringAudit(f, play, readByAudit) : [];
+  // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
   // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
@@ -1802,11 +1814,18 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     }
   }
 
+  const lost = play.stage === "audit" ? buildFileGone(f, play) : null;
+  if (lost) {
+    play = finishAttempt(f, ref, run, key, "blocked", [`${lost.why}, so there is nothing this audit can stand on`], result.sessionId);
+    return setStatus(f, play, "blocked", `${def.title}: ${buildFileStop(lost)}`);
+  }
+
   let errors: string[];
   try {
     errors = forcedErrors ?? (blockedReport.error ? [blockedReport.error] : unrewritten.map((name) => `${name} was not rewritten by this run: it still holds what an earlier run wrote, so the feedback in feedback/ hasn't been applied to it. Rewrite ${name} to reflect it (rewrite it as it stands only if the feedback changes nothing there, and explain why in unchanged.md using the format - ${name}: <a sentence naming the file or output it is about>)`));
     if (!errors.length) errors = answerErrors;
     if (!errors.length && blockedStop) errors = blockedStop.errors;
+    if (!errors.length && movedOn.length) errors = [`${filesSaid(movedOn)} changed while Audit ran, so this audit may not be about what ${movedOn.length === 1 ? "it says" : "they say"} now. Audit only reads ${movedOn.length === 1 ? "that file" : "those files"}: review the draft again and write only audit.json and audit.md`];
     if (!errors.length) errors = stageErrors();
     // After the stage's own validation, whose messages are more specific: anything else it wrote must still parse.
     if (!errors.length) errors = schemaErrors;
@@ -1985,7 +2004,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   }
   // Starting Build over on purpose is the person's word that what it stopped on is dealt with.
   const stub = join(playDir(f, play), "build.json");
-  if (from === "build" && existsSync(stub) && /"blocked"\s*:\s*true/.test(readFileSync(stub, "utf8"))) rmSync(stub);
+  if (from === "build" && statSync(stub, { throwIfNoEntry: false })?.isFile() && /"blocked"\s*:\s*true/.test(readFileSync(stub, "utf8"))) rmSync(stub);
   let stage = play.stage;
   if (from === "verify" && stuckOnRetest(f, play)) {
     // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.

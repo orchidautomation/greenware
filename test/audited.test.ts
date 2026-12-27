@@ -114,7 +114,7 @@ describe("a file Gate B rests on changes", () => {
     change("audit.json", { findings: [] });
     const play = await advance(t.f, REF, { runner: scripted });
     expect(play.status).not.toBe("done");
-    expect(play.statusMessage).toContain("Gate B is not approved for the current artifacts");
+    expect(play.statusMessage).toStartWith("Publish: Gate B's approval no longer counts: audit.json changed after Audit passed");
     expect(published()).toBe(false);
   });
 
@@ -216,7 +216,7 @@ describe("what an audit asks for is never approved unruled, whoever wrote it", (
     t = await factoryAt("gate_b");
     show();
     put("audit.json", "{");
-    expect(refused()).toContain("audit.json asks for changes that nobody has ruled on (it can't be read)");
+    expect(refused()).toContain("because audit.json can't be read. To have");
     rmSync(file("audit.json"));
     expect(refused()).toContain(COMMAND);
     expect(paste(`${COMMAND} --no-run`).code).toBe(0);
@@ -261,6 +261,119 @@ describe("between Audit passing and Gate B opening", () => {
     expect(() => acceptFindings(t.f, REF, { comment: "Send it as Sam", by: "sam" })).toThrow(`audit.json changed after Audit ran, so a ruling now could be on something Audit never said. Run Audit again: gw retry ${NAME}`);
     expect(now().accepted).toBeUndefined();
     expect(resetForRetry(t.f, REF)).toMatchObject({ stage: "audit", status: "ready" });
+  });
+});
+
+describe("Audit stands on the files it was given", () => {
+  const RETRY = `gw retry ${NAME} --from build`;
+  /** Runs `also` while the stage's agent works, and counts how often each stage's agent ran. */
+  const during = (stage: string, also: () => void) => {
+    const ran: string[] = [];
+    const runner: Runner = { name: "scripted+", runStage: async (ctx) => {
+      ran.push(ctx.stage);
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === stage && ran.filter((x) => x === stage).length === 1) also();
+      return r;
+    } };
+    return { ran, runner };
+  };
+
+  test("build.json, or Verify's report, written to while Audit runs: that audit doesn't count, and Audit runs again on what is there", async () => {
+    for (const [name, write] of [["build.json", () => change("build.json", { notes: "written by a Claude left open from Build" })], ["verification.md", () => put("verification.md", `${readFileSync(file("verification.md"), "utf8")}\nCheap.\n`)]] as const) {
+      t = await factoryAt("audit");
+      const { ran, runner } = during("audit", write);
+      const play = await advance(t.f, REF, { runner });
+      expect(ran).toEqual(["audit", "audit"]);
+      const audits = play.attempts.filter((a) => a.stage === "audit");
+      expect(audits.map((a) => a.outcome)).toEqual(["flawed", "success"]);
+      expect(audits[0]!.errors[0]).toStartWith(`${name} changed while Audit ran, so this audit may not be about what it says now`);
+      expect(play).toMatchObject({ stage: "gate_b", status: "gate", auditedHashes: auditedHashes(t.f, REF) });
+      show();
+      expect(approve().decision).toBe("approved");
+      t.cleanup();
+    }
+  });
+
+  test("build.json gone or unreadable when Audit ends: Audit doesn't pass, and the play names the way through Build", async () => {
+    for (const [harm, says] of [[() => rmSync(file("build.json")), "is missing"], [() => put("build.json", "{"), "can't be read"]] as const) {
+      t = await factoryAt("audit");
+      const { runner } = during("audit", harm);
+      const play = await advance(t.f, REF, { runner });
+      expect(play).toMatchObject({ stage: "audit", status: "blocked", statusMessage: `Audit: build.json ${says}, and only Build writes it. To have Build write it again, and Verify and Audit run after it: ${RETRY}` });
+      expect(play.auditedHashes).toBeUndefined();
+      expect(nextStep(t.f, play)).toMatchObject({ action: "retry", command: RETRY });
+      t.cleanup();
+    }
+  });
+
+  test("build.json gone before Verify or Audit starts: neither agent runs, so nothing is paid for", async () => {
+    for (const stage of ["verify", "audit"] as const) {
+      t = await factoryAt("audit");
+      savePlay(t.f, { ...now(), stage, status: "ready" });
+      rmSync(file("build.json"));
+      const { ran, runner } = during("", () => {});
+      const play = await advance(t.f, REF, { runner });
+      expect(ran).toEqual([]);
+      expect(play).toMatchObject({ stage, status: "blocked" });
+      expect(play.statusMessage).toEndWith(RETRY);
+      expect(nextStep(t.f, play)).toMatchObject({ action: "retry", command: RETRY });
+      t.cleanup();
+    }
+  });
+
+  test("a play from an older gw stopped at Audit, with build.json gone: no ruling is recorded", async () => {
+    t = await factoryAt("audit");
+    fromOlder(await advance(t.f, REF, { runner: auditing(HUMAN) }));
+    rmSync(file("build.json"));
+    expect(() => acceptFindings(t.f, REF, { comment: "Send it as Sam", by: "sam" })).toThrow(`build.json is missing, and only Build writes it. To have Build write it again, and Verify and Audit run after it: ${RETRY}`);
+    expect(now()).toMatchObject({ stage: "audit", status: "manual" });
+    expect(now().accepted).toBeUndefined();
+  });
+});
+
+describe("the other files of Gate B's review", () => {
+  test("one that is gone, or is a pipe: the refusal and the next step name the command that makes it again", async () => {
+    const pipe = (name: string) => { rmSync(file(name)); expect(Bun.spawnSync(["mkfifo", file(name)]).exitCode).toBe(0); };
+    for (const [name, to] of [["verification.md", "verify"], ["verification.json", "verify"], ["snapshot.json", "build"]] as const) {
+      for (const [harm, says] of [[(x: string) => rmSync(file(x)), "is missing"], [pipe, "can't be read"]] as const) {
+        t = await factoryAt("gate_b");
+        show();
+        harm(name);
+        const said = refused();
+        expect(said).toStartWith(`Gate B: nothing was approved, because ${name} ${says}`);
+        const line = /again: (gw reject .*)$/.exec(said)![1]!;
+        expect(line).toContain(` --gate B --to ${to} --comment "`);
+        expect(nextStep(t.f, now())).toMatchObject({ action: "reject_gate", command: line });
+        t.cleanup();
+      }
+    }
+  });
+
+  test("verification.md gone: that command, pasted, leads to an approval", async () => {
+    t = await factoryAt("gate_b");
+    rmSync(file("verification.md"));
+    expect(paste(nextStep(t.f, now()).command!)).toMatchObject({ code: 0 });
+    show();
+    expect(approve().decision).toBe("approved");
+  });
+
+  test("a file changed after the approval: a retry stops again, so the next step is the reopening, and pasted it leads to an approval", async () => {
+    t = await factoryAt("gate_b");
+    approve(show());
+    change("audit.json", { findings: [] });
+    const line = `gw reopen ${NAME} --gate B --comment "the reviewed files changed after the approval: change nothing in the draft, and run the tests again"`;
+    for (let i = 0; i < 2; i++) {
+      const play = await advance(t.f, REF, { runner: scripted });
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toEndWith(line);
+      expect(nextStep(t.f, play)).toMatchObject({ action: "reopen", command: line });
+      if (!i) resetForRetry(t.f, REF);
+    }
+    expect(published()).toBe(false);
+    expect(paste(line)).toMatchObject({ code: 0 });
+    expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
+    show();
+    expect(approve().decision).toBe("approved");
   });
 });
 

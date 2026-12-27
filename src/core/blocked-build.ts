@@ -1,10 +1,10 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, loginRejected } from "../clay/clayx.ts";
 import { auditFixLine, type HumanFinding } from "./checks.ts";
 import { adviseOnCredits, withoutCostCaps } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { readJson, sha256 } from "./fsutil.ts";
+import { readFile, readJson, sha256 } from "./fsutil.ts";
 import { gateDecisions, quotedAside, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { isGateApproved, loadApproval, PLANNERS_TEXT, ruledAtGateA } from "./gates.ts";
 import { type BuildReason, BUILD_REASONS, oneLineOf, openTodos, rawPrereqs, reasonProblem } from "./open-settings.ts";
@@ -64,7 +64,7 @@ function readStub(dir: string): Record<string, unknown> | null {
   const file = join(dir, "build.json");
   if (!existsSync(file)) return null;
   try {
-    const raw: unknown = JSON.parse(readFileSync(file, "utf8"));
+    const raw: unknown = JSON.parse(readFile(file));
     return raw && typeof raw === "object" && (raw as { blocked?: unknown }).blocked === true ? (raw as Record<string, unknown>) : null;
   } catch {
     return null; // the schema check reports unreadable JSON
@@ -249,7 +249,7 @@ function raisedBy(f: Factory, play: PlayState): Raised[] {
   const word = (v: unknown) => (typeof v === "string" && v.trim() ? oneLineOf(v) : undefined);
   const read = <T>(file: string, key: string, parse: (raw: unknown) => T[]): (T & { cites: Pick<Raised, "ruling" | "changed"> })[] => {
     try {
-      const raw = JSON.parse(readFileSync(join(playDir(f, play), file), "utf8")) as Record<string, unknown>;
+      const raw = JSON.parse(readFile(join(playDir(f, play), file))) as Record<string, unknown>;
       const cited = Array.isArray(raw[key]) ? raw[key] : [raw[key]];
       return parse(raw).map((x, i) => {
         const { ruling, changed } = (cited[i] ?? {}) as Record<string, unknown>;

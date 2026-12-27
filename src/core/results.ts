@@ -7,7 +7,7 @@ import { BuildRecord } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { currentApproval } from "./gates.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { writeAtomic } from "./fsutil.ts";
+import { readFile, writeAtomic } from "./fsutil.ts";
 import { parseCsv } from "./suppression.ts";
 
 function tableImportCsv(raw: string, nodeId: string): string {
@@ -47,7 +47,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
   const dir = playDir(f, ref);
   const buildFile = join(dir, "build.json");
   if (!existsSync(buildFile)) throw new FactoryError(`${refString(ref)} has no build yet; results come from its built workflow.`);
-  const build = BuildRecord.parse(JSON.parse(readFileSync(buildFile, "utf8")));
+  const build = BuildRecord.parse(JSON.parse(readFile(buildFile)));
   const table = opts.table;
   if (table !== undefined) {
     if (!currentApproval(f, ref, "A")?.tableConsent?.uses.includes(`destination:${table}`)) throw new FactoryError("This table is not a Gate A-approved destination of the current plan.");

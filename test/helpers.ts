@@ -215,10 +215,18 @@ export function planRow(dir: string, name: string, gets: string, type = "tool"):
 /** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
 export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };
 
+/** The build.json a play has once Build ran, for one that a test puts past Build by hand: neither Verify nor Audit goes on without it. */
+export function builtPlay<T extends PlayRef>(f: Factory, play: T): T {
+  const file = join(playDir(f, play), "build.json");
+  if (!existsSync(file)) writeFileSync(file, JSON.stringify({ workflowId: "wf_made", workflowName: "Made by a test", triggerIds: ["trg_made"], nodes: [{ id: "wfn_made", name: "Made", nodeType: "code" }] }));
+  return play;
+}
+
 /** A play a test puts at Gate B without running Audit: with a clean audit, and the record of it that Audit's pass leaves. */
 export function auditedPlay(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
-  const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n", "build.json": "{}" };
+  const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n" };
   for (const [name, text] of Object.entries(made)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), text);
+  builtPlay(f, play);
   return { ...play, auditedHashes: auditedHashes(f, play) };
 }

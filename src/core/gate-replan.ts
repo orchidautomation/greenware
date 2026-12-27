@@ -193,7 +193,7 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
     return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
   }
   const audit = play.stage === "gate_b" && play.status === "gate" ? auditProblem(f, play) : null;
-  if (audit) return [{ ref, where, summary: "needs Verify and Audit again", checks: [audit.why], command: audit.command, reaudit: true }];
+  if (audit) return [{ ref, where, summary: `needs ${audit.to === "build" ? "Build, " : ""}Verify and Audit again`, checks: [audit.why], command: audit.command, reaudit: true }];
   const noPathNode = assertionsWithoutPathNode(f, play);
   if (noPathNode) {
     return [{ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` }];

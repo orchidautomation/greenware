@@ -1,11 +1,11 @@
 import { checkAdvice, ownWords, refuseAdvice } from "./advice.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { confirmedChecks, WEAK, type Weak, weakWords } from "./confirmed.ts";
 import { withoutCostCaps } from "./credits.ts";
-import { nowIso, readJson, sha256, writeAtomic } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
@@ -103,7 +103,7 @@ function revisionStage(kind: Deliverable, gate: "A" | "B"): StageId {
 export interface GateFingerprint {
   /** The approval hash: every bound artifact plus the Clay mode, workspace, standards and checked decisions. */
   hash: string;
-  /** Each bound artifact's own digest (or "missing" for a required one a rejection hashes), so a mismatch can name what changed. */
+  /** Each bound artifact's own digest (or "missing" or "unreadable" for a required one a rejection hashes), so a mismatch can name what changed. */
   files: Record<string, string>;
 }
 
@@ -116,16 +116,19 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     const optional = entry.endsWith("?");
     const file = optional ? entry.slice(0, -1) : entry;
     const p = join(dir, file);
-    if (!existsSync(p)) {
-      if (optional) return [];
+    const missing = !existsSync(p);
+    if (missing && optional) return [];
+    let text: string;
+    try {
+      text = readFile(p);
+    } catch {
       // Gate B is also sent back because one of its files is gone.
       if (rejecting && (deliverable !== "workflow" || gate === "B")) {
-        files[file] = "missing";
-        return ["missing: " + file];
+        files[file] = missing ? "missing" : "unreadable";
+        return [`${files[file]}: ${file}`];
       }
-      throw new FactoryError(`Cannot hash gate ${gate}: ${file} is missing`);
+      throw new FactoryError(`Cannot hash gate ${gate}: ${file} ${missing ? "is missing" : "can't be read"}`);
     }
-    const text = readFileSync(p, "utf8");
     // The contract's definitions are what Gate A approves; verdicts written later by the engine are not.
     const part = file === "contract.json" ? `${file}\n${contractDefinitions(text)}` : `${file}\n${text}`;
     files[file] = sha256([part]);
@@ -422,6 +425,14 @@ export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Appr
   }
 }
 
+/** Gate B was approved, and a file its approval covers isn't as it was. Publish never goes by the new one, and a retry stops here again. */
+function staleGateB(f: Factory, ref: PlayRef): string {
+  const play = loadPlay(f, ref);
+  if (play.deliverable !== "workflow" || play.stage !== "publish") return "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
+  const why = auditProblem(f, play)?.why;
+  return `Gate B's approval no longer counts: ${why ?? "a file it covers changed after it"}. To have the draft built, verified and audited again, and then approve that: gw reopen ${refString(ref)} --gate B --comment "the reviewed files changed after the approval: change nothing in the draft, and run the tests again"`;
+}
+
 /**
  * Why a gate's approval doesn't count, in words that name the actual cause, for when `currentApproval` returns null:
  * an engine-signed file that fails its signature (approvals/<gate>.json, or setup.json for a workflow's Gate A) is
@@ -446,7 +457,7 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   if (gate === "B" && existsSync(join(playDir(f, ref), "snapshot.json"))) {
     let snap: unknown = null;
     try {
-      snap = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8"));
+      snap = JSON.parse(readFile(join(playDir(f, ref), "snapshot.json")));
     } catch {}
     if (!snap || typeof snap !== "object" || Array.isArray(snap) || !verifyRecord(f.root, snap as Record<string, unknown>)) {
       return `${unverifiedRecordProblem(f.root, "snapshot.json")}, so the engine ignores it and Gate B no longer counts. ${
@@ -486,7 +497,7 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
     }
     return gate === "A"
       ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"
-      : "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
+      : staleGateB(f, ref);
   }
   if (workflowA) {
     const s = loadSetup(f, ref);
