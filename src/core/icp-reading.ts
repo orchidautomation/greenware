@@ -122,8 +122,8 @@ function refusal(p: Placed, industries: readonly string[]): string | null {
     if (!p.size) return `${said(e.size)} isn't one size range`;
     const given = sizesOf(m.items);
     // Numbers of money are masked: no size is made of them, and none of "Revenue size: 50-500".
-    if (!given.length && [p.line.text.slice(0, p.from).split(/[,;.]/).at(-1)!, quote, p.block.over.at(-1) ?? ""].some((x) => OF_MONEY.test(x))) return `"${short(quote)}" isn't said to be employees`;
     if (given.length ? !given.some((s) => same(s, p.size!)) : digits(e.size).some((x) => !digits(m.text).includes(x))) return `it doesn't give the size ${said(e.size)}`;
+    if (!given.length && [p.line.text.slice(0, p.from).split(/[,;.]/).at(-1)!, quote, p.block.over.at(-1) ?? ""].some((x) => OF_MONEY.test(x))) return `"${short(quote)}" isn't said to be employees`;
   }
   if (e.means === "never") return kinds(p) || namesSomething(quote, industries) ? null : "it says no without saying to what: give the countries, industries or size it is about";
   if (p.block.is === "never") return `it is under "${p.block.heading}"`;
