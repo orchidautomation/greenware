@@ -17,7 +17,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, SAYS_NO, settledInClarify, takesNoYes, yesIsPlain } from "./gate-decisions.ts";
+import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
@@ -464,8 +464,6 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   options?: DecisionOption[];
   /** What the person said about it in Clarify, and what the plan changes. */
   earlier?: string;
-  /** Its question as the plan asks it, whole and with nothing of gw's in it. */
-  asks?: string;
   /** It is about all the planner wrote itself (`planAsks.aside`): only a plain yes, or words the person lets stand once gw has shown them back, answers it. */
   planners?: true;
 }
@@ -495,7 +493,6 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
     ...data.map((d): OpenDecision => ({
       name: d.name,
       question: `${short(d.question)}${d.settles ? ` (settles ${d.settles.key}: ${short(d.settles.need)})` : ""}`,
-      asks: d.question,
       recommendation: d.pick && short(d.pick.what),
       follow: d.follow,
       asked: true,
@@ -1061,14 +1058,15 @@ function splitAnswers(line: string, open: OpenDecision[]): string[] {
 const RECOMMENDS = /\b(?:recommend|suggest)/i;
 /**
  * Whether "yes to all" could say something else than its recommendation: "Should we leave customers out?" can recommend
- * "Include them". Only a recommendation that is the yes to its question goes through at once (yesIsPlain), beside
- * questions no yes could answer. A plan read from text has no such mark, so its recommendation must start with the yes.
+ * "Include them", and "Which contacts should we leave out?" only a few. Only a recommendation that is the yes to its
+ * question goes through at once (yesIsPlain), never one guessed from how the question is worded. A plan read from text has
+ * no such mark, so its recommendation must be a plain yes.
  */
 const yesCouldBeEither = (d: OpenDecision): boolean => {
-  if (!d.options) return !/^\W*yes\b/i.test(d.recommendation ?? "");
+  if (!d.options) return !isPlainYes(d.recommendation ?? "");
   const pick = d.options.find((o) => o.recommended);
   if (!pick || RECOMMENDS.test(d.question) || d.options.some((o) => o.yes && !o.recommended) || SAYS_NO.test(pick.what)) return true;
-  return !yesIsPlain(pick) && !takesNoYes(d.asks ?? d.question);
+  return !yesIsPlain(pick);
 };
 
 /** What a typed text names that is open, and what it says about it; null when it names nothing open. No label: `all as recommended`, or the rest. */

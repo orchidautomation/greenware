@@ -29,7 +29,7 @@ const decision = (id: string, question: string, yes: string | undefined, ...opti
 const DATA = [
   decision("icp-or-wins", "Which accounts are used as seeds?", "closed-won", ["closed-won", "Closed-won accounts"], ["icp-list", "The written ICP"]),
   decision("skip-personal", "Skip personal emails?", "skip-them", ["skip-them", "Skip them"], ["keep-them", "Keep them"]),
-  decision("send-zone", "Which time zone?", undefined, ["new-york", "America/New_York"], ["utc-time", "UTC"]),
+  decision("send-zone", "Which time zone?", "new-york", ["new-york", "America/New_York"], ["utc-time", "UTC"]),
 ];
 
 /** The play back at Gate A, asking this. */
@@ -142,7 +142,10 @@ describe("nothing is guessed", () => {
       for (const words of ["go with your recommendations", "all as recommended"]) expect([question, say(words, text(question, recommended))]).toEqual([question, [`as recommended: ${recommended}`, "as recommended: UTC"]]);
     }
     // The plan's text has no mark, so any recommendation that doesn't start with the yes is shown.
-    for (const [question, recommended] of [["For EU leads: which list?", "the EU list"], ["Seed from the ICP or from closed-won?", "closed-won"]] as const) expect([question, say("yes to all", text(question, recommended))]).toEqual([question, expect.stringContaining(back(question, recommended))]);
+    for (const [question, recommended] of [["For EU leads: which list?", "the EU list"], ["Seed from the ICP or from closed-won?", "closed-won"], ["Mail customers?", "yes, but only the US ones"]] as const) expect([question, say("yes to all", text(question, recommended))]).toEqual([question, expect.stringContaining(back(question, recommended))]);
+    // On its own: a yes with a condition is no plain yes, and one with what comes along is.
+    expect(say("yes to all", "1. Mail customers? Recommended: yes, but only the US ones.\n")).toContain('1. Mail customers? → "as recommended: yes, but only the US ones"');
+    expect(say("yes to all", "1. Mail customers? Recommended: yes, with an opt-out.\n")).toEqual(["as recommended: yes, with an opt-out"]);
     // On the plan's options, its own mark says what a yes means.
     const customers = (yes?: string) => [decision("customers", "Should we leave customers out?", yes, ["include", "Include them"], ["drop", "Leave them out"]), DATA[2]!];
     for (const yes of [undefined, "drop"]) expect([yes, say("yes to all", customers(yes))]).toEqual([yes, expect.stringContaining(`1. Should we leave customers out? → as recommended: Include them; 2. Which time zone? → as recommended: ${ZONE}`)]);
@@ -153,19 +156,28 @@ describe("nothing is guessed", () => {
     const one = (question: string, what: string, other = "Something else") => [decision("the-one", question, undefined, ["first-one", what], ["other-one", other])];
     for (const [question, what] of [
       ["Skip personal emails?", "Skip them"], ["Should we skip personal emails?", "Skip them."], ["Exclude existing customers?", "Exclude them"], ["Hold the sends for review?", "Hold the sends for review"], ["Keep competitors out?", "Keep competitors out"], ["Post it in Slack?", "Yes, in #sales"],
-      ["Which time zone?", "UTC"], ["To whom does it go?", "The seed AE"], ["How often should it run?", "Daily"], ["When do we send?", "At 9am"],
-    ] as const) for (const words of ["yes to all", ...(/^(?:Which|To|How|When)/.test(question) ? [] : ["1 yes"])]) expect([question, words, say(words, one(question, what))]).toEqual([question, words, [`as recommended: ${what}`]]);
+    ] as const) for (const words of ["yes to all", "1 yes"]) expect([question, words, say(words, one(question, what))]).toEqual([question, words, [`as recommended: ${what}`]]);
     for (const [question, what] of [
       // The opposite of the yes, and it does more.
       ["Should we leave existing customers out?", "Email all 5,000 customers"], ["Exclude existing customers?", "Include them"], ["Keep competitors out?", "Keep them"], ["Hold the sends for review?", "Send them at once"], ["Leave customers out?", "Leave them"], ["Keep competitors excluded?", "Keep them"], ["Stop when they reply?", "Keep sending"],
       // The verb repeats, and what limits it doesn't.
       ["Email customers only after they opt in?", "Email them"], ["Email customers without consent?", "Email them"], ["Email customers, or skip them?", "Email them"], ["Exclude nobody?", "Exclude them"], ["Exclude customers or partners?", "Exclude them"], ["Don't email customers?", "Email them"], ["Why not email customers?", "Email them"], ["Skip customers? We email 5,000 today.", "Skip them"],
-      // They start like a question no yes answers.
+      ["Email fewer contacts?", "Email them"], ["Email less often?", "Email them"], ["Email customers weekly?", "Email them"], ["Email every customer?", "Email them"], ["Email 25 contacts?", "Email them"], ["Email more partners?", "Email them"],
+      // A yes with a condition is less than one.
+      ["Skip personal emails?", "Yes, but keep Gmail"], ["Email customers?", "Yes, except in the EU"], ["Email customers?", "Yes, only the US ones"], ["Email customers?", "Yes, if they opted in"], ["Email customers?", "Yes, once legal signs"],
+      // What a question starts with never spares the look.
+      ["What do you think about leaving existing customers out?", "Email all 5,000 customers"], ["How do you feel about leaving existing customers out?", "Email all 5,000 customers"], ["Where do you stand on leaving existing customers out?", "Email all 5,000 customers"], ["What would you say to a cap?", "No limit on sends"],
+      ["Which contacts should we leave out?", "Only the opt-outs"], ["Which time zone?", "UTC"], ["To whom does it go?", "The seed AE"], ["How often should it run?", "Daily"],
       ["What if we leave customers out?", "Email them"], ["What about leaving customers out?", "Email them"], ["How about leaving customers out?", "Email them"], ["When a customer replies, should we stop?", "Keep sending"], ["Which list? We leave customers out.", "Email them"], ["Seed from the ICP or from closed-won?", "Closed-won"], ["Which one do you recommend?", "The first"], ["Who is left out?", "Nobody"],
-    ] as const) for (const words of question.startsWith("Should") ? ["yes to all", "Yes to everything", "ok to all"] : ["yes to all"]) {
+    ] as const) for (const words of /^(?:Should|What do you|Which contacts)/.test(question) ? ["yes to all", "Yes to everything", "ok to all", "yes to the rest"] : ["yes to all"]) {
       expect([question, words, say(words, one(question, what))]).toEqual([question, words, expect.stringContaining(`→ as recommended: ${what}`)]);
-      expect(again("go with your recommendations")).toEqual([`as recommended: ${what}`]);
+      // Naming the recommendation needs no second look, but for one whose own text could mean a wait.
+      if (!/\b(?:if|once)\b/.test(what)) expect(again("go with your recommendations")).toEqual([`as recommended: ${what}`]);
     }
+    const both = [...one("Which contacts should we leave out?", "Only the opt-outs", "All existing customers"), DATA[1]!];
+    expect(say("yes to both", both)).toContain("→ as recommended: Only the opt-outs");
+    // The plan's mark is what spares it.
+    expect(say("yes to both", [{ ...both[0]!, yes: "first-one" }, both[1]!])).toEqual(["as recommended: Only the opt-outs", "as recommended: Skip them"]);
     // Two options could be the yes, or the plan says another one is.
     expect(say("yes to all", one("Skip personal emails?", "Skip them", "Yes, but keep Gmail"))).toContain("Build would be told exactly this");
     expect(say("yes to all", [decision("the-one", "Skip personal emails?", "other-one", ["first-one", "Skip them"], ["other-one", "Email them"])])).toContain("Build would be told exactly this");

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { openInSpec, optionWorks, plain, short } from "./open-decisions.ts";
+import { openInSpec, optionWorks, plain, setsCondition, short } from "./open-decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { asksToWait, isYes, oneLine, visible } from "./reasons.ts";
 import { blockedRequirements, type ClarifyAnswer, clarifyAnswers } from "./requirements.ts";
@@ -208,7 +208,7 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
     // One for after go-live leaves this version on the recommendation, so that one has to work, and its doubts count.
     const doubts = (o: { action: DecisionAction; what: string }) => (o.action === "later" ? follow && doubtful(options[at]!.what) : o.action === "approve" && doubtful(o.what));
     const clean = options.map((o, i): DecisionOption => ({ id: once(o.id) && isOptionId(o.id, o.action) ? o.id : null, key: bareId(o.id), action: o.action, what: plannerText(o.what), gives: o.action === "later" ? follow : o.action === "approve", ...(doubts(o) ? { doubted: true as const } : {}), ...(i === at ? { recommended: true as const } : {}) }));
-    const meant = yes !== undefined ? (once(yes) ? options.findIndex((o) => o.id === yes) : -1) : at >= 0 && options.every((o, i) => saysYes(question, o.what) === (i === at)) ? at : -1;
+    const meant = yes !== undefined ? (once(yes) ? options.findIndex((o) => o.id === yes) : -1) : at >= 0 && options.every((o, i) => (i === at ? saysYes(question, o.what) : !saysYes(question, o.what) && !/^\W*yes\b/i.test(o.what))) ? at : -1;
     if (meant >= 0) clean[meant]!.yes = true;
     const said = clarify && answers.get(clarify.question);
     if (said && once(clarify.answer)) clean.forEach((o, i) => options[i]!.id === clarify.answer && (o.answered = true));
@@ -225,22 +225,22 @@ function askedFor(question: string): string | null {
 }
 /** Verbs that mean the same with "them" after them. "Keep competitors out?" isn't "Keep them", so `keep`, `leave`, `take` and the like aren't here. */
 const WITH_THEM = /^(skip|exclude|include|drop|remove|add|email|mail|contact|enrich|suppress|block|use|watch|score|sync) (.+)$/;
-/** In what the verb is done to, a word that could turn it around or limit it: "Email customers only after they opt in?" isn't "Email them". */
-const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless|while|once|twice|until|till|after|before|since|because|except|without|with|to|for|from|of|in|on|at|by|as|via|per|than|then|out|off|up|down|away|back|over|into|onto|under|again|instead|rather|too|also|even|still|yet|now|later|first|last|both|either|neither|daily|weekly|monthly|hourly|always|automatically|manually)$/;
+/** In what the verb is done to, a word that could turn it around or limit it: "Email customers only after they opt in?" and "Email fewer contacts?" aren't "Email them". A number and a word like "weekly" are limits too. */
+const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless|while|once|twice|until|till|after|before|since|because|except|without|with|to|for|from|of|in|on|at|by|as|via|per|than|then|out|off|up|down|away|back|over|into|onto|under|again|instead|rather|too|also|even|still|yet|now|later|first|last|both|either|neither|always|often|sometimes|seldom|every|each|per|fewer|less|least|more|most|some|half|max|min|maximum|minimum|sooner|later|faster|slower|longer|shorter|bigger|larger|smaller|higher|lower|\p{L}+ly|.*\d.*)$/u;
+/** What makes a yes less than one: "Yes, but only the US", "Yes, unless they opted out". */
+const HEDGED = /\b(?:but|except|excluding|only|just|unless|if|once|when|while|after|before|until|till|provided|providing|assuming|depending|though|although|however|instead|rather|not|no|never|without)\b|n['\u2019]?t\b/i;
+/** A recommendation that says yes and sets no condition. */
+export const isPlainYes = (what: string): boolean => /^\W*yes(?:$|[\s,.:;!\u2013\u2014-])/i.test(what) && !HEDGED.test(what) && !setsCondition(what);
 /** Whether an option is a yes to its question for certain: it says yes, repeats what was asked, or repeats its verb with "them" ("Skip personal emails?", "Skip them"). In any doubt it isn't. */
 function saysYes(question: string, what: string): boolean {
   const asked = askedFor(question);
   const said = plain(oneLine(what)).toLowerCase().replace(/[.!]$/, "").trim();
   if (!asked || SAYS_NO.test(said)) return false;
-  if (/^yes(?:$|[,.:;\u2013\u2014-])/.test(said) || said === asked) return true;
+  if (isPlainYes(said) || (said === asked && !HEDGED.test(said) && !setsCondition(said))) return true;
   const [, verb, about] = WITH_THEM.exec(asked) ?? [];
   const words = about?.split(" ") ?? [];
   return words.length > 0 && words.length <= 5 && words.every((w) => /^[\p{L}\p{N}][\p{L}\p{N}'\u2019-]*$/u.test(w) && !LIMITS.test(w)) && new RegExp(`^${verb} (?:them|it|these|those)$`).test(said);
 }
-const ASKS_WHICH = /^(?:(?:and|so|then) )?(?:(?:at|to|for|from|in|on|by|with|of) )?(?:(?:which|who|whom|whose)\b|what (?!if\b|about\b)|(?:where|when|how) (?:should|shall|do|does|is|are|will|can|must)\b|how (?:many|much|often|long|soon|far|big|large|old|early|late)\b)[^.?!,;:()\u2013\u2014]*\?$/i;
-/** A question no yes could answer, so "yes to all" can only mean what was recommended: one plain sentence like "Which time zone?". */
-export const takesNoYes = (question: string): boolean => ASKS_WHICH.test(plain(oneLine(question)));
-
 const doubtful = (what: string) => !optionWorks(plain(oneLine(what)));
 /** An option that opens with a no: a "yes" that picks it is shown back first, whatever the plan says. */
 export const SAYS_NO = /^\W*(?:no|nope|none|not|never|nobody|nothing|do not|don\W?t)\b/i;

@@ -18,7 +18,7 @@ setDefaultTimeout(60_000);
  * questions, where a yes can't be anything else, and only when the requirement's own recommendation is a yes too. On
  * every other one the person is shown what it takes first.
  */
-const YES_IS_CLEAR = ["named in the option", "not named", "a yes", "a yes skips them"];
+const YES_IS_CLEAR = ["a yes", "a yes skips them"];
 /** Where a yes to the question and the recommendation are opposites, and the recommendation does more. */
 const OPPOSITE = ["a yes leaves customers out", "a yes keeps competitors out", "a yes holds the sends", "a yes excludes customers"];
 const REF: PlayRef = { client: "acme", id: "p-01" };
