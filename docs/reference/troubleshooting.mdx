@@ -1774,6 +1774,24 @@ Only a new plan settles the last three, so the line ends with the command that a
 Greenware can't tell who gets the 3 real rows tested (3: only a live run shows whether they pass "Fit?"). To settle it, change the plan: gw reject acme/p-01 --gate B --to plan --comment 'ask what "Fit?" asks of the row in a step before the live-run check, and let that check ask only for the live run'
 ```
 
+### "Clay names 2 people for owner …", or "Changed: the list says …"
+
+```txt
+Clay names 2 people for owner 005SIM000000001AAA: Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal). What they own is held until you say who it is
+```
+
+The client's deals, or the deals and Clay's own users, don't agree on who has that owner ID. Often one deal kept the name of an earlier owner. Greenware picks nobody. Look the ID up in the CRM, then use `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`. `Clay has who owns … as not active` asks the same about one person.
+
+`Changed: the list says …, and Clay now says …` is about a rep you confirmed earlier. That person keeps getting the work until you choose. Write who it is, or the same rep again to keep them.
+
+### "The rep list changed since you approved the plan"
+
+```txt
+The rep list changed since you approved the plan: what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak. This play was built with the new list
+```
+
+Someone changed the list after you approved Gate A. When `reps.json` was deleted in between, the line says that the approved list isn't on record: check every rep with `gw client reps <client>`. If the line ends with "This play was built with the new list", check that the change is right and go on. Otherwise the draft still holds the earlier list, and the line has the command that builds it again.
+
 ### "This factory has no rep list for …"
 
 The plan hands work to the client's reps, and the list isn't on this machine. Git ignores it, so a fresh clone doesn't have it. Copy `clients/<client>/reps/` from the machine that does, or confirm the reps again with `gw client reps <client>`. Then `gw retry <client>/<play>`.

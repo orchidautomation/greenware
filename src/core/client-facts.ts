@@ -20,8 +20,11 @@ export interface SheetFact {
   state: FactState;
   /** When it was read (ISO). */
   asOf: string;
-  /** The one question it needs, when the evidence disagrees with what was stated. */
-  ask?: { question: string; options: string[]; recommended: string };
+  /**
+   * The one question it needs, when the evidence disagrees with what was stated. Without `recommended` nothing
+   * is approved until a person picks. `form` is how an answer in their own words is written, for a hint that would else show only the option numbers.
+   */
+  ask?: { question: string; options: string[]; recommended?: string; form?: string };
 }
 
 export interface SheetSection {
@@ -38,6 +41,6 @@ export interface ClientPart {
   collect(f: Factory, client: ClientConfig): Promise<string[]>;
   /** Null until something was collected. */
   section(f: Factory, clientId: string): SheetSection | null;
-  /** Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. */
-  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string): void;
+  /** Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. `after`: what to print once it is saved. */
+  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string): { after: string[] } | void;
 }

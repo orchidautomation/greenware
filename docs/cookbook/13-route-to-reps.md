@@ -45,7 +45,7 @@ gw client reps acme --rep '005SIM000000001AAA = Riley Novak, riley@acme.example,
 
 Write it in full like this and it is saved. Anything shorter or less clear is shown back as what it would mean (`Riley Novak still works there and gets the work, at riley@acme.example (owner 005SIM000000001AAA)`), with the command that saves exactly that. So a note such as "Sam Idris (left)" never becomes an active rep.
 
-Where Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. Nobody receives anything until a person has confirmed them.
+Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. Nobody receives anything until a person has confirmed them.
 
 | The record's owner | What happens |
 |---|---|
@@ -83,7 +83,13 @@ The names and emails go to the client's list and nowhere else. The approval on r
 
 ### When the list changes later
 
-A play that is already built keeps working on the earlier list, and `gw show` and Gate B say that it changed and how to rebuild. Some drafts can't be published until they are rebuilt: one that still hands work to someone who has left since, or uses a name, an address or a takeover that you corrected since.
+Saving a change lists the plays it touches and what happens to each:
+
+- **Published**: it still sends to the earlier rep until you update it. The line has the command.
+- **Built, not published**: it holds the earlier list until it is built again, from Gate B.
+- **Not built yet**: it will be built with the new list. If you had approved its plan already, Gate B says who replaced whom: "The rep list changed since you approved the plan: what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak."
+
+`gw show` says it too. Some drafts can't be published until they are rebuilt: one that still hands work to someone who has left since, or uses a name, an address or a takeover that you corrected since.
 
 The list is in `clients/<id>/reps/`, which git ignores: it holds staff contact details. Greenware signs it, so change it with the command, never by hand.
 

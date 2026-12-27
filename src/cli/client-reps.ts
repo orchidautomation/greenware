@@ -1,6 +1,6 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
-import { dealsOf, handsTo, heldReps, loadReps, ownerKey, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners } from "../core/reps.ts";
+import { type AffectedPlay, candidatesLine, changedReps, dealsOf, doubtOf, handsTo, heldReps, loadReps, ownerKey, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen } from "../core/reps.ts";
 import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
@@ -22,8 +22,9 @@ export interface RepsView {
   /** What Clay couldn't say. */
   problems: string[];
   saved: RepSaid[];
-  /** Plays told that the list they were built with changed. */
-  told: string[];
+  /** The plays the new list means something for, and what to print of each. */
+  plays: AffectedPlay[];
+  after: string[];
 }
 
 function repFlag(value: string): { rep: RepSaid; words: string } {
@@ -53,7 +54,7 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
   const named = new Set(said.map((s) => ownerKey(s.ownerId)));
   const all = [...(o.accept ? proposedReps(before).filter((p) => !named.has(ownerKey(p.ownerId))) : []), ...said];
   const result = all.length ? saveReps(f, clientId, all, o.by) : null;
-  return { record: result?.record ?? loadReps(f, clientId), problems, saved: all, told: result?.told ?? [] };
+  return { record: result?.record ?? loadReps(f, clientId), problems, saved: all, plays: result?.plays ?? [], after: result?.after ?? [] };
 }
 
 export function renderReps(clientId: string, v: RepsView): string {
@@ -70,14 +71,16 @@ export function renderReps(clientId: string, v: RepsView): string {
   if (reps.length || unknown.length) {
     lines.push(table(["OWNER ID", "NAME", "WORK EMAIL", "NOW", "DEALS", "CONFIRMED"], [
       ...reps.map((r) => [r.ownerId, r.name ?? "", r.email ?? "", gets(r.ownerId), deals(r.ownerId), `${r.by}, ${r.at.slice(0, 10)}`]),
-      ...unknown.map((o) => [o.ownerId, o.name ?? "?", o.email ?? "?", "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}` : "no"]),
+      ...unknown.map((o) => [o.ownerId, o.name ?? "?", o.email ?? "?", "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}${o.active ? "" : " *"}` : "no"]),
     ]));
   } else lines.push(found ? `No won or open deal of ${clientId} has an owner.` : `${clientId} has no rep list yet.`);
   if (found) lines.push("", `Deals read ${found.at.slice(0, 10)}${found.partial ? "; there are more, so the counts are partial" : ""}${found.noOwner ? `. ${found.noOwner} have no owner: a play holds those, with that reason` : ""}.`);
   for (const p of v.problems) lines.push(`! ${p}.`);
   for (const h of heldReps(reps)) lines.push(`! ${h.why}, so what they own is held. Who takes over? gw client reps ${clientId} --rep '${h.rep.ownerId} = left, <who> takes over'`);
-  if (v.told.length) lines.push("", `Built with the earlier list, and told so: ${v.told.join(", ")}. They keep working; gw show <client>/<play> says how to move one to the new list.`);
-  if (proposedReps(v.record).length) lines.push("", "Nothing uses the names Clay gave until you say they are right. This says that each of them still works there and gets the work:", nextCommand(`gw client reps ${clientId} --accept --expect ${proposalsHash(v.record)}`, "save the names Clay gave, as active"));
+  for (const o of unknown) { const all = doubtOf(o); if (all.length) lines.push(`! Clay ${all.length > 1 ? `names ${all.length} people for owner ${o.ownerId}` : `has who owns ${o.ownerId} as not active`}: ${candidatesLine(all)}. What they own is held until you say who it is.`); }
+  for (const { rep, now } of changedReps(v.record)) lines.push(`! Changed: the list says ${rep.ownerId} is ${repLine(reps, rep)}, and Clay now says ${candidatesLine(now)}. ${untilChosen(reps, rep)}. Say who it is, or the same again to keep it: gw client reps ${clientId} --rep '${rep.ownerId} = <name, work email, active>'`);
+  if (v.after.length) lines.push("", "Plays that hand work to these reps:", ...v.after.map((x) => `- ${x}`));
+  if (proposedReps(v.record).length) lines.push("", "Nothing uses the names Clay gave until you say they are right." + (unknown.some((o) => o.name && o.email && !o.active) ? " For the ones marked with a *, it isn't known whether they still work there." : "") + " This says that each of them still works there and gets the work:", nextCommand(`gw client reps ${clientId} --accept --expect ${proposalsHash(v.record)}`, "save the names Clay gave, as active"));
   const blank = unknown.find((o) => !o.name || !o.email);
   if (blank) lines.push("", 'For someone who left, write "left, " and who takes over.', nextCommand(`gw client reps ${clientId} --rep '${blank.ownerId} = <name, work email, active>'`));
   return lines.join("\n");
@@ -85,7 +88,8 @@ export function renderReps(clientId: string, v: RepsView): string {
 
 /** The same for `--json`. */
 export const repsJson = (clientId: string, v: RepsView) => ({
-  command: "client reps", client: clientId, saved: v.saved.map((s) => s.ownerId), problems: v.problems, told: v.told,
+  command: "client reps", client: clientId, saved: v.saved.map((s) => s.ownerId), problems: v.problems, plays: v.plays,
   reps: v.record.reps.map((r) => { const h = handsTo(v.record.reps, r); return { ...r, summary: repLine(v.record.reps, r), receives: "to" in h ? h.to.ownerId : null, held: "held" in h ? h.held : null }; }),
+  changed: changedReps(v.record).map((x) => ({ ownerId: x.rep.ownerId, now: x.now })),
   unconfirmed: unknownOwners(v.record), dealsReadAt: v.record.found?.at ?? null, dealsWithoutOwner: v.record.found?.noOwner ?? null,
 });

@@ -13,10 +13,10 @@ import { goLiveEdits } from "./golive.ts";
 import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
-  checkReps, codeHash, currentRepsHash, dealsOf, handsTo, heldReps, loadReps, ownerKey, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
-  FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
+  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, dealsOf, doubtOf, handsTo, heldReps, loadReps, ownerKey, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
+  FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, untilChosen, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
-import type { PlayState } from "./schemas.ts";
+import { type PlayState, STAGES } from "./schemas.ts";
 import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -276,7 +276,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
   }
   const keep = (said: RepSaid[]): RepsRuling => {
     if (said.length) checkReps(f, ref.client, said);
-    return { comment: words.join("\n"), save: () => (said.length ? told(ref.client, saveReps(f, ref.client, said, by), said) : []) };
+    return { comment: words.join("\n"), save: () => (said.length ? told(ref.client, saveReps(f, ref.client, said, by, refString(ref)), said) : []) };
   };
   if (pick?.id === MATCHES) {
     const r = loadReps(f, ref.client);
@@ -294,8 +294,18 @@ const told = (clientId: string, saved: RepsSaved, said: readonly RepSaid[]): str
   return [
     `Saved to ${clientId}'s rep list, for this play and the next ones:`,
     ...said.map((x) => `  ${x.ownerId}: ${repLine(reps, repOf(reps, x.ownerId)!)}`),
+    ...saved.after,
   ];
 };
+
+/** Keep on record which list was in force when Gate A was approved, so Gate B can say what changed since. The hash alone: the event names nobody. */
+export function noteApprovedList(f: Factory, play: PlayState): void {
+  if (!usesReps(f, play)) return;
+  const list = readable(f, play.client);
+  const hash = typeof list === "string" ? null : currentRepsHash(list);
+  if (hash) appendEvent(f, play, "note", { repsApproved: hash }, play.stage);
+}
+const approvedList = (f: Factory, ref: PlayRef): string | null => readEvents(f, ref).flatMap((e) => { const h = (e.data as { repsApproved?: unknown }).repsApproved; return typeof h === "string" ? [h] : []; }).at(-1) ?? null;
 
 /** One line under the rule every surface shows first at Gate A. */
 export const NOTHING_HANDED_OFF = "Without this, nothing will be handed off";
@@ -344,11 +354,14 @@ export function repsGateLines(f: Factory, play: PlayState): string[] {
   if (!usesReps(f, play)) return [];
   const r = readable(f, play.client);
   if (typeof r === "string") return []; // nothingHandedOff says it
-  const matched = unknownOwners(r).filter((o) => o.name && o.email);
+  const unknown = unknownOwners(r);
+  const doubts = unknown.flatMap((o) => { const all = doubtOf(o); return all.length ? [{ o, all }] : []; });
   const unread = ownersUnread(f, play);
   return [
     ...(unread === null ? [] : [`Greenware couldn't read who owns ${play.client}'s deals while planning (${unread || "Clay gave no answer"}), so an owner who isn't on the rep list wasn't asked about, and what they own would be held. Read them again: gw client reps ${play.client} --refresh`]),
-    ...matched.map((o) => `Clay says owner ${o.ownerId} is ${o.name}, ${o.email} (${dealsOf(o)}); nobody has confirmed it. A yes saves them as active`),
+    ...unknown.filter((o) => o.name && o.email).map((o) => `Clay says owner ${proposalLine(o)} (${dealsOf(o)}); nobody has confirmed it. A yes saves them as active`),
+    ...doubts.map(({ o, all }) => `Clay ${all.length > 1 ? `names ${all.length} people for owner ${o.ownerId}` : `has who owns ${o.ownerId} as not active`}: ${candidatesLine(all)}. What they own is held until you say who it is`),
+    ...changedReps(r).map(({ rep, now }) => `The rep list says ${rep.ownerId} is ${repLine(r.reps, rep)}, and Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}: gw client reps ${play.client}`),
     ...heldReps(r.reps).map((x) => `Held: ${x.why}. Say who takes over: gw client reps ${play.client}`),
   ];
 }
@@ -595,28 +608,74 @@ export function leftSinceBuild(f: Factory, ref: PlayRef, hash: string | undefine
 }
 const rebuild = (ref: PlayRef) => `gw reject ${refString(ref)} --gate B --to build --comment "use the current rep list"`;
 
-/** What a person is told about a play built on an earlier list, wherever the play is shown. Null when there is nothing to say. */
+/** What each owner's work does on one version of the list that it didn't on another: who gets it instead of whom. Null when either isn't on record. */
+export function listChanges(r: RepsRecord, from: string, to: string): string[] | null {
+  const at = (hash: string) => r.versions.filter((v) => v.hash === hash).at(-1)?.receives;
+  const [was, is] = [at(from), at(to)];
+  if (!was || !is) return null;
+  const of = (list: typeof was, id: string) => list.find((x) => ownerKey(x.ownerId) === ownerKey(id));
+  return [...new Map([...was, ...is].map((x) => [ownerKey(x.ownerId), x.ownerId])).values()].flatMap((id) => {
+    const [a, b] = [of(was, id), of(is, id)];
+    if (a && b && ownerKey(a.to) === ownerKey(b.to) && a.name === b.name && a.email === b.email) return [];
+    const who = (x: typeof a) => (x ? `${x.name}${a?.name === b?.name ? ` (${x.email})` : ""}` : "");
+    return [`what owner ${id} has ${b ? `goes to ${who(b)}` : "is held"} instead of ${a ? (b ? who(a) : `going to ${who(a)}`) : "being held"}`];
+  });
+}
+
+/** Whether its workflow runs in Clay: published, though Publish or the documents after it may not have finished. */
+const isLive = (f: Factory, play: PlayState): boolean => play.status === "done" || ((play.stage === "publish" || play.stage === "document") && existsSync(join(playDir(f, play), "published.json")));
+const updateCommand = (play: PlayRef) => `gw idea ${play.client} "change ${refString(play)}: use the current rep list"`;
+
+/** What a person is told about a play when the rep list isn't the one they approved, or the one it was built with. Null when there is nothing to say. */
 export function repsChangedLine(f: Factory, play: PlayState): string | null {
   const hash = play.deliverable === "workflow" ? snapshotOf(f, play)?.repsHash : undefined;
   if (!hash) return null;
   const list = readable(f, play.client);
   if (typeof list === "string") return list;
-  if (currentRepsHash(list) === hash) return null;
+  const now = currentRepsHash(list);
+  const live = isLive(f, play);
+  const approved = live ? null : approvedList(f, play);
+  const since = approved && now && approved !== now ? listChanges(list, approved, now) : [];
+  const lead = !since ? "The rep list was replaced since you approved the plan, and the one you approved isn't on record, so Greenware can't say who changed." : since.length ? `The rep list changed since you approved the plan: ${since.join("; ")}.` : "";
+  if (now === hash) return lead ? `${lead} This play was built with the new list` : null;
   const why = stillSends(play.client, list, hash);
   const gone = why ? ` It ${why}.` : "";
-  const live = play.status === "done";
-  const change = live ? `gw idea ${play.client} "change ${refString(play)}: use the current rep list"` : rebuild(play);
-  return `${play.client}'s rep list changed after this ${live ? "workflow was published. It keeps running" : "play was built. It keeps working"} on the earlier list.${gone} To use the new one: ${live || (play.stage === "gate_b" && play.status === "gate") ? change : `at Gate B, ${change}`}`;
+  const change = live ? updateCommand(play) : rebuild(play);
+  const own = `${play.client}'s rep list changed after this ${live ? "workflow was published. It keeps running" : "play was built. It still holds"}${live ? " on" : ""} the earlier list.${gone} To use the new one: ${live || (play.stage === "gate_b" && play.status === "gate") ? change : `at Gate B, ${change}`}`;
+  return lead ? `${lead} ${own}` : own;
 }
 
-/** Tell every play that holds, or is being built with, an earlier list. The event says that it changed, never who. */
-export function announceReps(f: Factory, clientId: string): string[] {
-  const current = currentRepsHash(loadReps(f, clientId));
-  return listPlays(f, clientId).filter((play) => {
-    if (play.status === "retired" || !usesReps(f, play)) return false;
+/**
+ * What the list as it is now means for each play that hands work to reps, and a note of it in each play's log. The note
+ * says that the list changed, never who. A play not built yet takes the new list; one that is built keeps the earlier
+ * one until it is built again. `from` is the play the change was said at.
+ */
+export function announceReps(f: Factory, clientId: string, from?: string): AffectedPlay[] {
+  const list = loadReps(f, clientId);
+  const current = currentRepsHash(list);
+  return listPlays(f, clientId).flatMap((play): AffectedPlay[] => {
+    const ref = refString(play);
+    if (ref === from || play.status === "retired" || !usesReps(f, play)) return [];
+    const live = isLive(f, play);
+    const note = (message: string) => appendEvent(f, play, "note", { message: `The client's rep list changed${message}` });
+    // What an earlier Build left behind says nothing once the play is back at Build or before it.
+    if (!live && STAGES.indexOf(play.stage) <= STAGES.indexOf("build")) {
+      if (play.stage === "build" && play.status === "running") {
+        note(" while this play was being built. Gate B says which list it holds");
+        return [{ play: ref, state: "building", sendsToEarlier: false, says: `${ref} is being built now, and may already hold the earlier list. Gate B says which one it has`, command: null }];
+      }
+      note(". This play will be built with the new one");
+      return [{ play: ref, state: "waiting", sendsToEarlier: false, says: `${ref} will be built with the new one`, command: null }];
+    }
     const built = snapshotOf(f, play)?.repsHash;
-    if (built === current || (!built && play.stage !== "build")) return false;
-    appendEvent(f, play, "note", { message: "The client's rep list changed after this play was built with it. The play keeps working on the earlier list" });
-    return true;
-  }).map(refString);
+    if (!built || built === current) return [];
+    note(` after this ${live ? "workflow was published. It keeps running on the earlier list until it is updated" : "play was built. It holds the earlier list until it is built again"}`);
+    const sendsToEarlier = stillSends(clientId, list, built) !== null;
+    const now = listChanges(list, built, current!);
+    const what = now?.length ? ` On the new list, ${now.join("; ")}` : "";
+    const atGate = play.stage === "gate_b" && play.status === "gate";
+    const holds = sendsToEarlier ? "still sends to the earlier rep" : "holds the earlier list";
+    if (live) return [{ play: ref, state: "published", sendsToEarlier, says: `${ref} is published, and ${holds} until it's updated.${what}`, command: updateCommand(play) }];
+    return [{ play: ref, state: "built", sendsToEarlier, says: `${ref} is built and not published. It ${holds} until it's built again${atGate ? "" : ", which Gate B offers"}.${what}`, command: atGate ? rebuild(play) : null }];
+  });
 }

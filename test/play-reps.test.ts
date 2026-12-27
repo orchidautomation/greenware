@@ -4,13 +4,14 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { clientReps, renderReps } from "../src/cli/client-reps.ts";
 import { addClient, clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { draftDrift } from "../src/core/freeze.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
@@ -124,7 +125,7 @@ test("several owners: in the order asked, or by ID", () => {
 });
 
 /** The list as a read that found these owners left it, with the question Plan asks about them. */
-function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string }[]): Record<string, unknown> {
+function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string; active?: true; says?: { name?: string; email?: string; won: number; open: number }[] }[]): Record<string, unknown> {
   const { mac: _, ...was } = loadReps(t.f, "acme");
   const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", owners, noOwner: 0, partial: false } };
   writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", record as unknown as Record<string, unknown>);
@@ -211,7 +212,7 @@ test("the names Clay has are confirmed at the gate by one answer, and only the o
   const decision = found([riley, sam]);
   expect(decision.recommended).toBe("accept-the-matches");
   expect(JSON.stringify(decision)).not.toContain("Riley Novak");
-  expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL} (2 won and 0 open deals); nobody has confirmed it. A yes saves them as active`);
+  expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL}, not known whether they still work there (2 won and 0 open deals); nobody has confirmed it. A yes saves them as active`);
   // Clay says something else by the time they answer: nothing they haven't seen is confirmed.
   found([riley, sam]);
   const asked = prereqs().decisions;
@@ -369,8 +370,8 @@ test("Build passes the first time, every row with an active rep goes to them, an
   expect(repsChangedLine(t.f, built)).toBeNull();
   expect(repsPrompt(t.f, { ...built, stage: "verify" })).toContain(`\`${RILEY}\` (2 won and 0 open deals): gets their own rows`);
 
-  expect(confirm([SAM, "Sam Idris, sam@acme.example"]).told).toEqual(["acme/p-01"]);
-  expect(repsChangedLine(t.f, built)).toContain("acme's rep list changed after this play was built. It keeps working on the earlier list. To use the new one: gw reject acme/p-01 --gate B --to build");
+  expect(confirm([SAM, "Sam Idris, sam@acme.example"]).after).toEqual([`acme/p-01 is built and not published. It holds the earlier list until it's built again. On the new list, what owner ${SAM} has goes to Sam Idris instead of being held: gw reject acme/p-01 --gate B --to build --comment "use the current rep list"`]);
+  expect(repsChangedLine(t.f, built)).toContain("acme's rep list changed after this play was built. It still holds the earlier list. To use the new one: gw reject acme/p-01 --gate B --to build");
   expect(gateB(built).join("\n")).toContain("rep list changed after this play was built");
   expect(draftDrift(t.f, REF, "human")).toEqual([]);
   const told = readEvents(t.f, REF).filter((e) => JSON.stringify(e.data).includes("rep list changed"));
@@ -381,6 +382,63 @@ test("Build passes the first time, every row with an active rep goes to them, an
   confirm([RILEY, "left, Sam Idris takes over"]);
   expect(draftDrift(t.f, REF, "human").join()).toContain(`the draft still hands work to a rep who left after it was built (owner ${RILEY})`);
   expect(repsChangedLine(t.f, { ...built, status: "done" })).toContain(`It keeps running on the earlier list. It still hands work to a rep who left after it was built (owner ${RILEY}). To use the new one: gw idea acme "change acme/p-01`);
+});
+
+test("an owner changed after Gate A: the command names the running play, its log says what it gets, and Gate B says who replaced whom", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  // Said at this play's own gate, so it isn't told; and nothing has changed since.
+  expect(readEvents(t.f, REF).filter((e) => JSON.stringify(e.data).includes("rep list changed"))).toEqual([]);
+  const saved = confirm([RILEY, "Pat Osei, pat@acme.example"]);
+  expect(saved.plays).toEqual([{ play: "acme/p-01", state: "waiting", sendsToEarlier: false, says: "acme/p-01 will be built with the new one", command: null }]);
+  expect(saved.after).toEqual(["acme/p-01 will be built with the new one"]);
+  const notes = () => readEvents(t.f, REF).map((e) => (e.data as { message?: unknown }).message).filter((x) => String(x).includes("rep list changed"));
+  expect(notes()).toEqual(["The client's rep list changed. This play will be built with the new one"]);
+
+  const built = await toGateB();
+  const since = `The rep list changed since you approved the plan: what owner ${RILEY} has goes to Pat Osei instead of Riley Novak.`;
+  expect(gateB(built)).toContain(`${since} This play was built with the new list`);
+  expect(JSON.stringify(readEvents(t.f, REF))).not.toContain("Pat Osei");
+  // The same list again as at Gate A is no change to say, though the draft holds the other one.
+  const back = confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  expect(back.plays).toMatchObject([{ state: "built", sendsToEarlier: true, command: 'gw reject acme/p-01 --gate B --to build --comment "use the current rep list"' }]);
+  expect(repsChangedLine(t.f, built)).toStartWith("acme's rep list changed after this play was built.");
+  confirm([RILEY, "left, nobody takes over"]);
+  expect(repsChangedLine(t.f, built)).toStartWith(`The rep list changed since you approved the plan: what owner ${RILEY} has is held instead of going to Riley Novak. acme's rep list changed after this play was built.`);
+  rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true });
+  confirm([RILEY, "Pat Osei, pat@acme.example"]);
+  expect(repsChangedLine(t.f, built)).toBe("The rep list was replaced since you approved the plan, and the one you approved isn't on record, so Greenware can't say who changed. This play was built with the new list");
+});
+
+test("a published workflow still sends to the earlier rep, and saving the change says so with the command, on the sheet too", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  const built = await toGateB();
+  savePlay(t.f, { ...loadPlay(t.f, REF), stage: "document", status: "done" });
+  expect(built.stage).toBe("gate_b");
+  const { after, plays } = repsPart.accept(t.f, "acme", { [RILEY]: "Pat Osei, pat@acme.example, active" }, "dana");
+  const says = `acme/p-01 is published, and still sends to the earlier rep until it's updated. On the new list, what owner ${RILEY} has goes to Pat Osei instead of Riley Novak`;
+  const command = 'gw idea acme "change acme/p-01: use the current rep list"';
+  expect(plays).toEqual([{ play: "acme/p-01", state: "published", sendsToEarlier: true, says, command }]);
+  expect(after).toEqual([`${says}: ${command}`]);
+  expect(JSON.stringify(readEvents(t.f, REF).at(-1))).toContain("The client's rep list changed after this workflow was published. It keeps running on the earlier list until it is updated");
+  const flag = async (words: string) => clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${RILEY} = ${words}`], by: "dana" });
+  expect(renderReps("acme", await flag("left, nobody takes over"))).toContain(`Plays that hand work to these reps:\n- acme/p-01 is published, and still sends to the earlier rep until it's updated. On the new list, what owner ${RILEY} has is held instead of going to Riley Novak`);
+  // Nobody new gets anything, and nobody loses anything: the workflow only lacks the new one.
+  await flag(`Riley Novak, ${EMAIL}, active`);
+  expect(confirm([SAM, "Sam Idris, sam@acme.example"]).plays).toMatchObject([{ state: "published", sendsToEarlier: false, says: expect.stringContaining("holds the earlier list until it's updated") }]);
+  savePlay(t.f, { ...loadPlay(t.f, REF), stage: "build", status: "running" });
+  expect(confirm([SAM, "left"]).plays).toMatchObject([{ state: "building", command: null }]);
+});
+
+test("Gate A shows each person Clay names for one owner, and approving as recommended picks none", () => {
+  const says = [{ name: "Riley Novak", email: EMAIL, won: 9, open: 0 }, { name: "Pat Osei", email: "pat@acme.example", won: 0, open: 1 }];
+  const decision = found([{ ownerId: RILEY, won: 9, open: 1, says }]);
+  expect(decision.recommended).toBe("hold-their-accounts");
+  expect(JSON.stringify(decision)).not.toContain("Riley Novak");
+  expect(lines()).toContain(`Clay names 2 people for owner ${RILEY}: Riley Novak, ${EMAIL} (9 won deals); Pat Osei, pat@acme.example (1 open deal). What they own is held until you say who it is`);
+  approve("1: as recommended");
+  expect(loadReps(t.f, "acme").reps).toEqual([]);
 });
 
 test("Gate B says how many rows go to whom, and why the others are held", async () => {
