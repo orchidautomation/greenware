@@ -542,6 +542,15 @@ function refuseTyped(f: Factory, clientId: string, a: Pick<Yes, "corrections" | 
   loadClient(f, clientId);
   for (const text of a.corrections ?? []) refuseSecrets(text, "This correction", a.vouched);
 }
+/**
+ * Whether the page has to be read again before anybody's yes to it: what was read of a part is another workspace's, or
+ * from before gw noted which (ORCHID-798), so it counts as nothing and no line stands behind the page they were shown.
+ */
+export function readAgainFirst(f: Factory, clientId: string, a: Pick<Yes, "corrections" | "vouched" | "parts">): boolean {
+  refuseTyped(f, clientId, a);
+  const [client, { read }] = [loadClient(f, clientId), loadNotes(f, clientId)];
+  return (a.parts ?? clientParts()).some((p) => p.id !== "rules" && !!read[p.id] && !readHere(client, read[p.id]!.workspace));
+}
 /** The files a yes writes are committed, all but a private part's: a client's rep has a work email. */
 function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed: readonly string[], parts: readonly ClientPart[]): void {
   const { domain } = loadClient(f, clientId);

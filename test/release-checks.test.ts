@@ -160,6 +160,24 @@ test("B4 passes when the owner's ID sits on companies instead of deals, and says
   expect(await alone("B4")).toEqual(["fail", "No deal field and 0 company fields could hold the owner's ID; #369 needs exactly one."]);
 });
 
+test("B5 reads on until a Clay user is linked, and nobody linked says nothing about Clay", async () => {
+  const linked = [{ source: "salesforce", externalId: "005SIM000000001AAA" }];
+  const none = Array.from({ length: 6 }, () => []);
+  clay({ users: [...none, "gone", linked, linked] });
+  expect(await alone("B5")).toEqual(["pass", "One of the 7 Clay users read, of 9 listed, is linked to a CRM owner. 1 of the 9 listed is gone from Clay and was skipped."]);
+  expect(sent("external-ids").length).toBe(8);
+  clay({ users: none });
+  expect(await alone("B5")).toEqual(["couldn't tell", "None of the 6 Clay users read, of 6 listed, is linked to a CRM owner, so this says nothing about Clay's answer for one who is."]);
+  // It ends somewhere, also in a big workspace.
+  clay({ users: [...Array.from({ length: 60 }, () => []), linked] });
+  expect(await alone("B5")).toEqual(["couldn't tell", expect.stringContaining("None of the 50 Clay users read, of 61 listed,")]);
+  // An answer gw can't read is what fails it.
+  for (const odd of [null, [{ source: "salesforce", id: "005SIM000000001AAA" }]]) {
+    clay({ users: [[], odd] });
+    expect(await alone("B5")).toEqual(["fail", "Clay's answer about a user has another shape than gw reads."]);
+  }
+}, 60_000);
+
 test("B6 counts by a date field that some companies hold, and needs yes and no to be everybody", async () => {
   clay({ dates: { audf_old1: 0, audf_since1: 9, audf_since2: 4 } });
   expect(await alone("B6")).toEqual(["pass", "All three types were accepted, and each set adds up to the 10 companies."]);
@@ -185,18 +203,67 @@ test("B7 skips an agent that is gone from Clay, says so, and judges on the rest"
   expect(await alone("B7")).toEqual(["couldn't tell", "None of the 1 Claygents read has an integration tool, so no key was seen. 1 of the 2 listed is gone from Clay and was skipped."]);
   clay({ agents: ["gone", "gone"] });
   expect(await alone("B7")).toEqual(["couldn't tell", "No Claygent could be read. 2 of the 2 listed are gone from Clay and were skipped."]);
+  // A key gw doesn't know fails it, also when Clay can't show another one.
+  clay({ agents: ["busy", "strange"] });
+  expect(await alone("B7")).toEqual(["fail", "1 of 1 tool keys aren't in gw's copy of Clay's action list."]);
   // Any other error settles nothing, also beside an agent with a tool.
   clay({ agents: ["gone", "busy", true] });
   expect(await alone("B7")).toEqual(["couldn't tell", expect.stringContaining("Clay gave no usable answer")]);
 });
 
-/** Part B with a yes to nothing but its counts. */
-const counts = (pick: string | null = "") => {
-  const io = person();
-  const { ask } = io;
-  io.ask = async (question) => (/Type its number/.test(question) ? ((io.screen += question), pick) : ask(question));
-  return go("b", io, {}, ["--only", "B12"]);
-};
+test("B8 knows a published function by what Clay calls it, in either form of its id, and a table function is none", async () => {
+  const table = { id: "t_theirs1", kind: "table_function", name: "Ptarmigan table" };
+  const steps = ["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too. Functions read: 1 of 1."];
+  // The bare id is what live Clay lists.
+  for (const id of ["wf_theirs1", "workflow:wf_theirs1"]) {
+    clay({ others: 1, functions: [table, { id, kind: "workflow_function", name: "Ptarmigan check" }] });
+    expect([id, ...(await alone("B8"))]).toEqual([id, ...steps]);
+    // `workflows get` finds a workflow only by its bare id.
+    expect(sent("workflows get")).toEqual([["workflows", "get", "wf_theirs1"]]);
+  }
+  clay({ others: 1, functions: [table, { ...table, id: "function:t_theirs2" }] });
+  expect(await alone("B8")).toEqual(["couldn't tell", "This client has no published workflow function."]);
+  expect(sent("workflows get")).toEqual([]);
+});
+
+test("B8 reads on until a function has a tool step, skips one that is gone, and names how many it read", async () => {
+  /** Three functions and one that is gone. The first `plain` of them have a code step only. */
+  const functions = ["wf_theirs1", "wf_gone1", "wf_theirs2", "wf_theirs3"].map((id) => ({ id, kind: "workflow_function", name: "Ptarmigan check" }));
+  const world = (plain: number, is: Record<string, unknown> = {}) => {
+    clay({ others: 3, functions, ...is });
+    const s = read();
+    for (const w of s.workflows.slice(0, plain)) w.snapshots.snap_theirs1 = [{ id: "wfn_1", name: "Tidy", nodeType: "code" }];
+    writeFileSync(state, JSON.stringify(s));
+  };
+  const opened = (what: string) => sent(what).map((c) => c[3]);
+  world(1);
+  expect(await alone("B8")).toEqual(["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too. Functions read: 2 of 4. 1 of the 4 listed is gone from Clay and was skipped."]);
+  expect([opened("workflows snapshots get"), opened("workflows graph get")]).toEqual([["wf_theirs1", "wf_theirs2"], ["wf_theirs2"]]);
+  world(3);
+  expect(await alone("B8")).toEqual(["couldn't tell", "The snapshots show 3 steps, but none is a tool step. Functions read: 3 of 4. 1 of the 4 listed is gone from Clay and was skipped."]);
+  expect([opened("workflows snapshots get"), opened("workflows graph get")]).toEqual([["wf_theirs1", "wf_theirs2", "wf_theirs3"], []]);
+  // One nobody finished is no failure, wherever it stands on the list; with nothing else there, nothing is settled.
+  const unfinished = (n: number, is: Record<string, unknown> = {}) => {
+    world(0, is);
+    const s = read();
+    for (const w of s.workflows.slice(0, n)) w.publishedSnapshotId = null;
+    writeFileSync(state, JSON.stringify(s));
+  };
+  unfinished(2);
+  expect(await alone("B8")).toEqual(["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too. Functions read: 1 of 4. 1 of the 4 listed is gone from Clay and was skipped. 2 of the 4 listed have no published snapshot and were skipped."]);
+  unfinished(3, { functions: functions.filter((f) => f.id !== "wf_gone1") });
+  expect(await alone("B8")).toEqual(["couldn't tell", "No function could be read. 3 of the 3 listed have no published snapshot and were skipped."]);
+  world(0);
+  const empty = read();
+  empty.workflows[0].snapshots.snap_theirs1 = [];
+  writeFileSync(state, JSON.stringify(empty));
+  expect(await alone("B8")).toEqual(["fail", expect.stringContaining("The snapshot came back without steps. Functions read: 1 of 4.")]);
+  world(0, { functions: functions.slice(1, 2) });
+  expect(await alone("B8")).toEqual(["couldn't tell", "No function could be read. 1 of the 1 listed is gone from Clay and was skipped."]);
+});
+
+/** B12 alone, with a yes to all it asks. */
+const counts = () => go("b", person(), {}, ["--only", "B12"]);
 const AGREE = 'On a yes/no field, everybody who isn\'t a yes counted by = false, != true, is_null; nobody counted by = false and is_not_null; only the yes counted by is_not_null. On a text field, blank counted by != "x": yes, is empty: yes.';
 const PASSES = "Each filter that #355 and #359 use counts a blank in live Clay as it does in simulated Clay.";
 /** What B12 says of a dropdown, each answer for itself. */
@@ -400,7 +467,7 @@ test("B12 asks everything before it counts, so records that change while a perso
   const { ask } = io;
   io.ask = async (question) => {
     asked.push(read().calls.length);
-    return /Type its number/.test(question) ? ((io.screen += question), "1") : ask(question);
+    return ask(question);
   };
   await go("b", io, {}, ["--only", "B12"]);
   expect(verdicts().B12).toBe("pass");
@@ -789,10 +856,10 @@ test("a stop keeps an earlier result too, but never one that says how things are
   expect(verdicts().C1).toBe("couldn't tell");
 });
 
-test("B12 offers only fields with more than a few blanks", async () => {
+test("B12 takes only a field with more than a few blanks", async () => {
   clay({ flags: { audf_b: 4, audf_c: 5 } });
-  const { io } = await counts(null);
-  expect([io.screen.includes("Type its number"), sent("audf_c != true").length, sent("audf_b != true").length, verdicts().B12]).toEqual([false, 1, 0, "pass"]);
+  const { io } = await counts();
+  expect([io.screen.includes("yes/no field counted here"), sent("audf_c != true").length, sent("audf_b != true").length, verdicts().B12]).toEqual([true, 1, 0, "pass"]);
 });
 
 test("B12 settles nothing without a field that is blank on some records, or when the counts move", async () => {
@@ -808,16 +875,13 @@ test("B12 settles nothing without a field that is blank on some records, or when
   expect(yesNoSides({ all: 10, yes: 5, counts: [5, 5, 0, 5, 5] }).every((s) => s.live === s.simulated)).toBe(true);
 });
 
-test("B12 lets the person pick among several yes/no fields, and Enter picks none", async () => {
+test("B12 takes the first of several yes/no fields by itself, and names it on the screen only", async () => {
   clay({ flags: { audf_a: 0, audf_b: 5, audf_c: 6 } });
-  const { io } = await counts("2");
-  expect(io.screen).toContain('2. "VIP Kestrel" on companies: 6 of 10 no, or not filled in');
-  expect([verdicts().B12, sent("audf_c != true").length, sent("audf_b != true").length]).toEqual(["pass", 1, 0]);
-  for (const pick of ["", "9", null]) {
-    clay({ flags: { audf_b: 5, audf_c: 6 } });
-    await counts(pick);
-    expect([pick, verdicts().B12, why("B12").includes("the yes/no field, because you picked none"), sent("audf_c != true").length + sent("audf_b != true").length]).toEqual([pick, "couldn't tell", true, 0]);
-  }
+  const { io } = await counts();
+  expect(io.screen).toContain('The yes/no field counted here is "VIP Kestrel" on companies: 5 of 10 no, or not filled in.');
+  expect(io.screen).not.toContain("Type its number");
+  expect([verdicts().B12, sent("audf_b != true").length, sent("audf_c != true").length]).toEqual(["pass", 1, 0]);
+  expect(readFileSync(join(out, "results.json"), "utf8")).not.toContain("VIP");
 });
 
 test("Part C on a Clay that behaves and asks: every check passes, and everything it made is gone", async () => {

@@ -620,7 +620,7 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 ### `workspace.json can't be used` (a stage stops, or `gw doctor` reports it)
 
-`clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
+`clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Or `it was read from another Clay workspace than the client is pinned to now`, or `it doesn't say which Clay workspace it was read from`: its counts and audiences aren't this client's, so no stage gets them. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
@@ -3469,6 +3469,12 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 `gw client approve` takes the code of the page you read. Something on it reads differently now (a refresh moved a count, a rule somebody set, a file edited by hand), so your yes would have covered a line you never saw. The command prints each change as `was` and `now`, and ends with the same command for the page as it is, your corrections included: read the changes, then run it. "isn't the code of …'s sheet as it stands" is the same refusal for a page this factory has no record of showing; the current page is printed under it. "Nothing was approved again" means somebody already said yes to the sheet; send a correction with the new code if you still want one.
 
 `Not kept: reps.005SIM000000001AAA=Riley Novak, riley@acme.example, active. The page doesn't ask that any more, or no longer has that answer` means that the answer you picked isn't among the new page's answers, so the printed command leaves it out: answer that question again. `A number says something only on the page it was read on, and that one isn't known here` is the same for a number sent with a code this computer has no page for.
+
+### "Nothing was approved yet: what gw had read of … came from another Clay workspace"
+
+The page you are saying yes to was read from the workspace the client was pinned to before, or by an older gw that didn't note the workspace. gw doesn't use such a reading any more. It has read the client again and shows the page as it is now. Read that one, then run the command under it: your corrections are in it. This happens once per client after an update, unless you ran `gw client sheet <client>` first.
+
+On the page, `approved before, and not counted in this Clay workspace yet` means that a field's meaning still holds as a person approved it, and that its counts were of the other workspace. `gw client refresh <client>` counts it again.
 
 ### "Nothing is saved yet. Your words would save this"
 
