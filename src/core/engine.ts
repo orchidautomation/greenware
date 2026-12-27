@@ -100,6 +100,7 @@ import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungat
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
+import { startedAgain } from "./same-stop.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -1885,7 +1886,9 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { 
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const lease = takeLease(f, ref, newRunId());
   try {
-    return resetHeld(f, ref, from, inspected, opts);
+    const stopped = loadPlay(f, ref);
+    const reset = resetHeld(f, ref, from, inspected, opts);
+    return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
   } finally {
     lease.release();
   }

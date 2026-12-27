@@ -2161,6 +2161,29 @@ manual: Build failed validation 2 times: attempt 2 failed with the same errors a
 
 The cause is rarely the agent's output. Read every error with `gw logs <client>/<play> --errors`, fix what they point at (the client's files or settings, the plan, the draft in Clay), then `gw retry <client>/<play>`.
 
+### "ended in the same stop as last time (2 times now)"
+
+You ran `gw retry` or `gw reopen`, and the play stopped again exactly where it had stopped before, for the same reason. Nothing it depends on changed in between, so the same command would most likely end there once more. The next step leads with something else:
+
+```text
+next: gw retry ended in the same stop as last time (2 times now), so the same again will most likely
+      end here too. Research failed validation after the agent saw the errors (research.md is
+      missing the heading "## Client context"). Read them all with gw logs; if the cause is in the
+      client's files or settings (standards, decisions, gw client refresh), fix that first, then
+      retry
+  → gw logs acme/lookalikes-01 --errors
+  or gw retry acme/lookalikes-01
+     (to try once more anyway, best after a change in what the stage reads)
+  or gw stop acme/lookalikes-01 --comment "<why>"
+     (to leave it here; gw retry resumes it)
+```
+
+- **Before Gate A,** read the errors, then change what they come from: the client's files or settings, or an earlier stage (`gw retry <client>/<play> --from <stage>`).
+- **At Build, Verify or Audit,** when the output keeps failing its checks: `gw reopen <client>/<play> --gate A --comment '<what to do differently this time>'`. When gw had written the comment itself, put it in your own words, because the same words get the same plan.
+- **When the stop asks for something first** (a to-do, a login, an unpublish in Clay), the command stays the same: do that first.
+
+Nothing is refused. The command you ran is still listed under `or`, and it works. The count starts again when the play stops for another reason.
+
 ### A play is `blocked` with "The contract names no pathNode"
 
 The play was specced before v0.10.0, and Verify now needs every assertion to name the node real rows must reach. Nothing ran and no credits were spent. Rerun Spec: `gw reopen <client>/<play> --gate A --comment '<why>'`, then approve the new plan at Gate A. See [Plays in flight](/install).
