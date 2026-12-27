@@ -686,6 +686,9 @@ const GreenwareName = z.string().regex(/^\[GREENWARE\] \S/, "must start with \"[
 export const AUDIENCE_COUNT_QUERY = /^count\s+from\s+(people|companies)(?:\s+where\s+(\S[\s\S]*))?$/i;
 /** An audience id a plan reuses as existing: audseg_ in a live workspace, seg_ in the twin's fixtures. */
 export const SAVED_AUDIENCE_ID = /^(?:audseg|seg)_[A-Za-z0-9_]+$/;
+/** An exclusion of the client's audience map a play doesn't apply, and why it may reach those people (ORCHID-746). */
+export const LeftIn = z.object({ entry: z.string().min(1), why: z.string().trim().min(1) }).strict();
+export type LeftIn = z.infer<typeof LeftIn>;
 const AudiencePrereq = z.object({
   /**
    * A saved audience this plan reuses and reviews a filter for, whoever created it: `name` is then its current name
@@ -889,6 +892,7 @@ export const Prereqs = z.object({
     .array(z.object({ key: z.string().regex(/^[a-z][a-z0-9_.-]*$/), what: z.string().min(1), neededBy: NeededBy.default("launch") }))
     .default([]),
   signals: z.array(SignalPrereq).default([]),
+  leftIn: z.array(LeftIn).optional(),
 }).superRefine((p, ctx) => {
   p.triggers.forEach((t, i) => {
     if (p.triggers.findIndex((x) => x.name === t.name) !== i) ctx.addIssue({ code: "custom", path: ["triggers", i, "name"], message: `two triggers are named "${t.name}"; each needs its own name so golive.md can name one` });
@@ -1403,6 +1407,255 @@ export type AudienceRecipe = z.infer<typeof AudienceRecipeSchema>;
 export const AudienceRecipesFile = z.object({ recipes: z.array(AudienceRecipeSchema), mac: z.string().optional() });
 export type AudienceRecipesFile = z.infer<typeof AudienceRecipesFile>;
 
+/** Where one entry of the audience map gets its records. `filter` is Greenware's own, which no saved audience holds yet. */
+export const AudienceMapSource = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("audience"), id: z.string().min(1), name: z.string() }).strict(),
+  z.object({ kind: z.literal("filter") }).strict(),
+  /** Saved suppression lists (`gw client suppression`), on a plan with no Audiences. */
+  z.object({ kind: z.literal("lists"), names: z.array(z.string().min(1)).min(1) }).strict(),
+  z.object({ kind: z.literal("table"), id: z.string().min(1), name: z.string(), column: z.string() }).strict(),
+]);
+export type AudienceMapSource = z.infer<typeof AudienceMapSource>;
+
+/** One cut an entry stands for, or could. `count` is null when it couldn't be counted, never 0. */
+const mapCut = {
+  source: AudienceMapSource,
+  entityType: z.enum(["companies", "people"]),
+  filter: z.unknown().optional(),
+  /** The filter in words. */
+  says: z.string(),
+  count: z.number().int().nonnegative().nullable(),
+  countedAt: z.string().nullable(),
+  /** Why this cut, from its filter, its count and who uses it. */
+  why: z.string(),
+  /** Where Clay can't count all of it at once: at least and at most how many it holds. `count` is null then. */
+  between: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).optional(),
+  /** For a field that is asked for everybody but its fine values: the same people by the values it has today. */
+  today: z.unknown().optional(),
+  /** The fields its filter asks about, by id, as they were called then: one that is deleted since has no other name. */
+  uses: z.record(z.string(), z.string()).optional(),
+  /** The saved audience this filter was of, which is deleted or says something else since. */
+  was: z.string().optional(),
+  /** How many of a recent-wins cut won new business; null when Clay's deals don't say. */
+  newBusiness: z.number().int().nonnegative().nullable().optional(),
+};
+export const AudienceMapCut = z.object(mapCut).strict();
+export type AudienceMapCut = z.infer<typeof AudienceMapCut>;
+
+/** One list or field of an exclusion. */
+export const AudienceMapPart = z
+  .object({
+    cut: AudienceMapCut,
+    /** How many only this one holds: whom dropping it lets back in. Null when it couldn't be counted. */
+    alone: z.number().int().nonnegative().nullable(),
+    /** What two of those are called. */
+    like: z.array(z.string()).optional(),
+    /** Lists that hold the very same records as this one, itself included, and whom dropping all of them lets back in. */
+    same: z.object({ ids: z.array(z.string()), alone: z.number().int().nonnegative() }).strict().optional(),
+    /** Set until a person has said yes to it: why it is here now and wasn't when they agreed. It is left out meanwhile. */
+    new: z.string().optional(),
+    /** Why it may not mean this, until a person says yes: it is left out, and said to be doubtful. */
+    doubt: z.string().optional(),
+  })
+  .strict();
+export type AudienceMapPart = z.infer<typeof AudienceMapPart>;
+
+/** How somebody is told apart who was let back in, or refused: by the audience's id and its filter as it was then. */
+const refusedCut = z.object({ id: z.string(), filter: z.string(), label: z.string(), count: z.number().int().nonnegative().nullable() }).strict();
+/** A list or field gw can't read the meaning of. `says` names it with its size. */
+export const AudienceMapUnsure = refusedCut.extend({ name: z.string(), says: z.string(), field: z.string().optional() }).strict();
+export type AudienceMapUnsure = z.infer<typeof AudienceMapUnsure>;
+
+export const AudienceMapEntry = z
+  .object({
+    /** The role's name (`customers`, …), or the key of a recipe that is no role's. */
+    key: z.string().min(1),
+    title: z.string().min(1),
+    entityType: z.enum(["companies", "people"]),
+    state: z.enum(["confirmed", "proposed", "gap"]),
+    cut: AudienceMapCut.nullable(),
+    /** Why the entry can't be established. */
+    gap: z.string().optional(),
+    /** A person's word that the client has no such records, and why. */
+    none: z.string().optional(),
+    /** Entries whose records a play that starts here must leave out, and how many of them it holds now (null: not counted). */
+    leaveOut: z.array(z.object({ entry: z.string(), count: z.number().int().nonnegative().nullable() }).strict()).optional(),
+    /** An exclusion is everyone on any of these; `cut` is all of them together. */
+    parts: z.array(AudienceMapPart).optional(),
+    /** What a person agreed to and Clay refuses now, so it leaves nobody out: said first until they answer. `had` is how many the entry held before. */
+    lost: z.object({ had: z.number().int().nonnegative().nullable(), parts: z.array(z.object({ cut: AudienceMapCut, why: z.string() }).strict()).min(1) }).strict().optional(),
+    /** Lists a person let back in, with how many that was when they said so (`count`) and how many it is now. */
+    dropped: z.array(refusedCut.extend({ now: z.number().int().nonnegative().nullable().optional() }).strict()).optional(),
+    /** What a person answered "none of these" to, so it isn't offered again unless something new turns up. */
+    rejected: z.array(refusedCut).optional(),
+    /** Fields and lists that might mean the same, and gw can't tell: a person hears of each by name. */
+    unsure: z.array(AudienceMapUnsure).optional(),
+    /** Those of them a person was shown when they answered: a play's gate names only the others. */
+    seen: z.array(z.string()).optional(),
+    /** A fingerprint of the records its cut holds, so as many other ones don't pass for the same. Missing when there are too many to read. */
+    who: z.string().optional(),
+    /** A person said there were none, and there are some now. */
+    saidNone: z.object({ why: z.string(), by: z.string(), at: z.string() }).strict().optional(),
+    /** People who aren't on the lists but share an email with somebody who is. Null: too many to check. */
+    sameEmail: z.object({ count: z.number().int().nonnegative().nullable(), names: z.array(z.string()) }).strict().optional(),
+    /** Smaller cuts of the same thing, and what else a reader should know. */
+    notes: z.array(z.string()).default([]),
+    /** The recipe an approved play left for this cut (audience-recipes.json). */
+    recipe: z.string().optional(),
+    by: z.string().optional(),
+    at: z.string().optional(),
+    /** What was last agreed: a change is measured against it. */
+    base: z.object({ filter: z.unknown().optional(), count: z.number().int().nonnegative().nullable(), name: z.string().optional(), at: z.string() }).strict().optional(),
+    flag: z.object({ kind: z.enum(["filter", "count", "gone", "unread", "name", "new"]), says: z.string(), count: z.number().int().nonnegative().nullable().optional(), at: z.string() }).strict().optional(),
+    /** The first option is the recommended one. A null cut is "none of these". */
+    ask: z.object({ question: z.string(), options: z.array(z.object({ label: z.string(), cut: AudienceMapCut.nullable() }).strict()).min(2) }).strict().optional(),
+  })
+  .strict();
+export type AudienceMapEntry = z.infer<typeof AudienceMapEntry>;
+
+/** A real company shown to a person: what Greenware would do with it, and what they said about that. */
+export const AudienceMapExample = z
+  .object({
+    recordId: z.number().int().positive(),
+    name: z.string(),
+    side: z.enum(["target", "leave_out"]),
+    /** The entry that decided it. */
+    entry: z.string(),
+    why: z.string(),
+    confirmed: z.boolean().default(false),
+    /** What the person said instead, and the standard whose golden records hold it. `filed` once they do. */
+    correction: z.object({ side: z.enum(["target", "leave_out"]), reason: z.string(), standard: z.string(), filed: z.boolean(), by: z.string(), at: z.string() }).strict().optional(),
+  })
+  .strict();
+export type AudienceMapExample = z.infer<typeof AudienceMapExample>;
+
+export const OptOutValue = z.object({ value: z.union([z.string(), z.number(), z.boolean()]), count: z.number().int().nonnegative() }).strict();
+export type OptOutValue = z.infer<typeof OptOutValue>;
+/** A saved audience, or a field, that could say somebody must not be contacted, as Clay has it. */
+export const OptOutItem = z
+  .object({
+    id: z.string().min(1),
+    kind: z.enum(["audience", "field"]),
+    entityType: z.enum(["companies", "people"]),
+    name: z.string(),
+    /** An audience's filter, and the same in words. Missing when Clay gave none. */
+    filter: z.unknown().optional(),
+    says: z.string().optional(),
+    /** The fields that filter asks about, by id: renaming one changes what the audience says. */
+    uses: z.record(z.string(), z.string()).optional(),
+    dataType: z.string().optional(),
+    /** Who is on it, or who the field says something of. Null when it couldn't be counted. */
+    count: z.number().int().nonnegative().nullable(),
+    /** What a field holds; a yes/no field's yes. All of it, unless `different` says how many there are. */
+    values: z.array(OptOutValue).optional(),
+    /** Why its filter or values couldn't be read. */
+    failed: z.string().optional(),
+    /** What its name and values suggest. It decides the order and what is preselected, never whether a person sees it. */
+    guess: z.enum(["out", "check", "rest"]),
+    /** The values that don't mean it: the suggested ones, then the ones a person marked. */
+    fine: z.array(OptOutValue.shape.value).optional(),
+    /** The only values that do mean it, in a field with too many to mark the rest. */
+    only: z.array(OptOutValue.shape.value).optional(),
+    /** Why its values aren't here: too many to list, none, a date, or a field or audience Greenware made itself. */
+    plain: z.enum(["many", "empty", "date", "own"]).optional(),
+    /** How many different values it has, when they aren't all here. `partly`: Greenware stopped reading before the last. */
+    different: z.number().int().positive().optional(),
+    partly: z.boolean().optional(),
+    /** Clay never gives the values of this kind of field (a list, another record), so reading it again doesn't help. */
+    unlisted: z.boolean().optional(),
+    /** Clay refuses this audience's own filter, as when a field it asks about is gone. */
+    refused: z.boolean().optional(),
+    /** Its filter is every value but the fine ones, so one added later counts too. Without it, a select is asked for today's values alone. */
+    later: z.boolean().optional(),
+  })
+  .strict();
+export type OptOutItem = z.infer<typeof OptOutItem>;
+/** How many a list over a window that moves holds without its dates, and with any date in their place: what tells people who aged out from people somebody let back in. */
+const Undated = z.object({ without: z.number().int().nonnegative().nullable(), dated: z.number().int().nonnegative().nullable() }).strict();
+/** The same as a person answered it. `shown`: they saw every value it held, so a new one is news. `old`: who a list held before it changed or was deleted, still left out. */
+export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional(), shown: z.boolean().optional(), undated: Undated.optional() }).strict();
+export type OptOutAnswer = z.infer<typeof OptOutAnswer>;
+const OptOutSizes = z.object({ people: z.number().int().nonnegative().nullable(), companies: z.number().int().nonnegative().nullable() }).strict();
+export const RefusedCut = z.object({ entityType: z.enum(["companies", "people"]), all: z.array(z.string()).min(1) }).strict();
+export type RefusedCut = z.infer<typeof RefusedCut>;
+/** Who opted out: everything that could say it, and the one answer that settled the whole list. `settled.unread` is what that answer didn't cover, `settled.most` where a person agreed to leaving out more than half. */
+export const OptOuts = z
+  .object({
+    items: z.array(OptOutItem),
+    /** The lists of audiences or fields Clay didn't give, so nobody knows what is on them. */
+    unread: z.array(z.object({ entityType: z.enum(["companies", "people"]), kind: z.enum(["audience", "field"]) }).strict()),
+    /** How many people and companies the client has, for the share an opt-out leaves out. */
+    totals: z.object({ people: z.number().int().nonnegative().nullable(), companies: z.number().int().nonnegative().nullable() }).strict(),
+    /** How many are left out as of this reading; `settled.leaves` when a person agreed. */
+    leaves: OptOutSizes.optional(),
+    /** The same, as it was last read with everything a person agreed to in use. */
+    last: OptOutSizes.optional(),
+    /** How many a filter a person agreed to holds today, where its list or field is gone or isn't what it was. */
+    still: z.record(z.string(), z.object({ count: z.number().int().nonnegative().nullable() }).strict()).optional(),
+    /** The same of a list over a window that moves and holds fewer than was agreed, as it is counted without its dates. */
+    undated: z.record(z.string(), Undated).optional(),
+    /** What Clay refuses now, of all that is agreed to and all that a play leaves people out by: conditions that stand together, by their keys. One of them in a filter and Clay refuses the whole filter. */
+    refused: z.array(RefusedCut).optional(),
+    /** Why Clay couldn't be asked that: then what was known stands. */
+    unchecked: z.string().optional(),
+    settled: z.object({ by: z.string(), at: z.string(), leaves: OptOutSizes.optional(), none: z.string().optional(), items: z.array(OptOutAnswer), unread: z.array(z.string()), /** What a person was asked about and has yet to answer by name. */ asked: z.array(z.string()).optional(), most: z.array(z.enum(["companies", "people"])).default([]), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
+  })
+  .strict();
+export type OptOuts = z.infer<typeof OptOuts>;
+
+/** What each audience a play needs is, for this client (ORCHID-746): the whole map, which stays on this machine. gw is the only writer. */
+export const AudienceMapSchema = z
+  .object({
+    collectedAt: z.string().min(1),
+    /** The Clay workspace it was read from. */
+    workspace: z.string().optional(),
+    entries: z.array(AudienceMapEntry),
+    /** What `never_contact` and `never_contact_companies` are made from, where the client has Audiences. */
+    optOuts: OptOuts.optional(),
+    setAside: z.array(z.object({ id: z.string(), name: z.string(), entityType: z.string(), count: z.number().nullable(), kind: z.string(), why: z.string(), confirmed: z.boolean().default(false) }).strict()),
+    /** Audiences a person brought back after gw set them aside. */
+    keep: z.array(z.string()).default([]),
+    examples: z.array(AudienceMapExample).default([]),
+    /** What the last read couldn't tell, in plain words. */
+    unread: z.array(z.string()).default([]),
+    /** The people lists that ask what somebody's company isn't, and how many people Clay links to no company: such a list never holds them. Null: it can't be told. */
+    noCompany: z.object({ people: z.number().int().positive().nullable(), lists: z.array(z.string()).min(1) }).strict().optional(),
+    /** When the oldest part of it was read, where that is before `collectedAt`: a yes reads only what it rests on again. */
+    oldest: z.string().optional(),
+    /** The fields whose values a first reading took from one that was stopped, and when those were read. A yes reads them again. */
+    resumed: z.array(z.string()).optional(),
+    /** Why its values aren't here, on a clone or in a file somebody edited. Then every entry is a gap, and it is never saved. */
+    away: z.string().optional(),
+    /** The saved audiences offered for a required entry nothing establishes. */
+    choices: z.object({ key: z.string(), audiences: z.array(z.object({ id: z.string(), name: z.string(), filter: z.unknown() }).strict()) }).strict().optional(),
+  })
+  .strict();
+export type AudienceMap = z.infer<typeof AudienceMapSchema>;
+/** clients/<id>/audience-map.json, which git takes: names, types, how filters are built and counts, and no value of any field (audience-map-hidden.ts). */
+export const AudienceMapKept = z.object({
+  /** Which map in `.greenware/audience-maps/` is the whole one. */
+  kept: z.uuid(),
+  collectedAt: z.string().min(1),
+  oldest: z.string().optional(),
+  workspace: z.string().optional(),
+  entries: z.array(
+    z.object({
+      key: z.string().min(1),
+      title: z.string(),
+      entityType: z.enum(["companies", "people"]),
+      state: z.enum(["confirmed", "proposed", "gap"]),
+      /** A person said there are none. Why is in the whole map; an earlier gw wrote the reason here. */
+      none: z.union([z.boolean(), z.string()]).optional(),
+      by: z.string().optional(),
+      at: z.string().optional(),
+      count: z.number().nullable().optional(),
+      lists: z.array(z.object({ id: z.string().optional(), name: z.string().optional(), count: z.number().nullable(), /** What each field its filter asks about is called, by `<whose>.<id>`. */ fields: z.record(z.string(), z.string()).optional(), conditions: z.number().optional(), filter: z.unknown().optional() })).default([]),
+    }),
+  ),
+  /** The audiences and fields that say who opted out, or may. `values`: how many a field has. */
+  optOuts: z.object({ by: z.string().optional(), at: z.string().optional(), seen: z.number().default(0), items: z.array(z.object({ kind: z.string(), id: z.string(), name: z.string(), entityType: z.string(), dataType: z.string().optional(), count: z.number().nullable(), values: z.unknown().optional(), leftOut: z.boolean().default(false) })) }).optional(),
+});
+export type AudienceMapKept = z.infer<typeof AudienceMapKept>;
 /** .greenware/spent/<client>/<id>.json: engine-signed, the ledger's own lines of a play as they were written (src/core/spent-record.ts). */
 export const SpentRecord = z.object({ play: z.string().min(1), createdAt: z.string().min(1), lines: z.array(z.record(z.string(), z.unknown())), mac: z.string().optional() });
 
@@ -1453,6 +1706,10 @@ export const AudienceRoleSchema = z
     chosen: z.string().min(1).optional(),
     /** Why the chosen candidate isn't rank 1 (required then). */
     reason: z.string().trim().min(1).optional(),
+    /** The client's audience-map entry the choice came from. The engine writes it. */
+    mapEntry: z.string().min(1).optional(),
+    /** Why no entry of the client's audience map fits, when the map has some and the choice is none of them. */
+    whyNotMap: z.string().trim().min(1).optional(),
   })
   .strict()
   .superRefine((r, ctx) => {
@@ -1468,7 +1725,7 @@ export const AudienceRoleSchema = z
 export type AudienceRole = z.infer<typeof AudienceRoleSchema>;
 
 /** `<play>/audiences.json`: Research's audience resolution, one block per role (ORCHID-418). */
-export const AudienceResolutionSchema = z.object({ roles: z.array(AudienceRoleSchema).min(1) }).strict();
+export const AudienceResolutionSchema = z.object({ roles: z.array(AudienceRoleSchema).min(1), leftIn: z.array(LeftIn).optional() }).strict();
 export type AudienceResolution = z.infer<typeof AudienceResolutionSchema>;
 
 /** A name that becomes a folder or a table cell: lowercase letters, digits and dashes (benchmark plays and configurations). */

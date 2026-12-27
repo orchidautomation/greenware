@@ -21,7 +21,7 @@ setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
 const RILEY = "005SIM000000001AAA";
 /** The sample play's own rep task, as both gates show it at the end. */
-const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list", tone: "warn" as const };
+const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.", tone: "warn" as const };
 /** The steps of the sample play that the plan says send nothing, which share one line. */
 const NOBODY = "the plan says these only read or save in Clay; Build refuses any it can see sending.";
 const quiet = (...more: string[]) => ({ text: `${["Find similar companies", "Suppression check", "Find buyers by persona (max 3)", ...more, "Audiences: pending_ae_review", "Audiences: rejected"].join(", ")} → nobody: ${NOBODY}` });
@@ -92,6 +92,16 @@ test("the Salesforce play: the task goes to the rep's own CRM user, and Build pa
   expect(atA).toEqual([{ text: "Create the task → rep, as the client's rep list says, or nobody" }, SEED, LOOKS]);
   expect(atB[0]).toEqual({ text: "Create the task → rep, `OwnerId` = `send_to`." });
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
+});
+
+test("a Clay rep task that the workflow really holds is under WHO at Gate B, with where to check whom it goes to", async () => {
+  // The sample play leaves its rep task out of the draft, so this one builds it, for the Clay user each row names.
+  const task: Extra = { name: "Rep task: seed AE", gets: "a Clay user", spec: `inputSchema: { type: "object", properties: { assigneeId: pin(owner, "$.owner_id") } }, repTask: { taskType: "call", assignee: { type: "input" }, due: null }` };
+  const { atB, built } = await toGateB({ task: false, extra: [task] });
+  const text = 'Rep task: seed AE → a Clay user, not checked against your rep list, `assigneeId` = the record\'s owner (`$.owner_id` of "Account owner"). Check in Clay who that is: the confirmed list holds CRM owners.';
+  expect(atB).toContainEqual({ text, tone: "warn" });
+  const who = gateBlock(t.f, built, "B").sections.find((s) => s.id === "who")!;
+  expect([who.title, who.lines.filter((l) => l.text.startsWith("Rep task: seed AE"))]).toEqual(["WHO", [expect.objectContaining({ text, severity: "warn" })]]);
 });
 
 test("honest plays pass the first time, and the message to the prospect keeps its recipient", async () => {
@@ -294,7 +304,7 @@ test("Gate A shows every row that names somebody, whatever its type says", async
     if (type !== "webhook") expect(shown(type, "nobody")).toEqual([expect.objectContaining({ text: expect.stringContaining(`→ nobody: ${NOBODY}`) })]);
     else expect(shown(type, "nobody")).toEqual([{ text: "Tell the team → nobody, says the plan, and the plan's own words for it say that it may send. Check what it does.", tone: "warn" }]);
   }
-  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list", tone: "warn" }]);
+  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.", tone: "warn" }]);
   expect(shown("rep task", "fixed: Dana Lee")).toEqual([{ text: "Tell the team → fixed: Dana Lee" }]);
 });
 

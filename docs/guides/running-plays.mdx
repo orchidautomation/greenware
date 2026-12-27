@@ -169,6 +169,66 @@ A correction runs Decompose again with your words, so the deliverable, blueprint
 
 ### Which audience the play runs on
 
+Research starts from the client's [audience map](/guides/onboarding#agree-what-each-audience-is) when it has one. Just before Research runs, Greenware reads Clay again and flags a filter that changed, a count that moved more than 20%, an audience that is gone, and a new list of people to leave out. It compares counts, not who is on a list, so an equal number of people joining and leaving isn't flagged. Research then uses the entry that fits and looks further only when none does, saying why. Its rows in `research.md` end with `- from the client's audience map: customers`, or `- not from the client's audience map: <why>`. A cut an approved play ran on is in the map too, so a repeat play uses it.
+
+**Who the play leaves out.** What looks like an opt-out on the map, even before anybody has settled it, and every other group a person confirmed there (customers, open deals, contacted recently) has to be left out by a suppression role in `audiences.json` and a suppression row in the plan. Greenware compares the filters, so calling an audience a suppression isn't enough. When the play may reach them, the agent gives the reason instead, in `audiences.json` or `prereqs.json`:
+
+```json
+"leftIn": [{ "entry": "customers", "why": "This play is an upsell to customers." }]
+```
+
+A stage that does neither is sent back once with the filter to add. A play that starts from lost deals needs customers left out even before anybody has confirmed them.
+
+Gate A shows the map's gaps and changes, and each group the plan doesn't leave out, on `Audience map:` lines. They compare the plan with the map as it is now, so a play that was already waiting hears of a list you confirmed since:
+
+```txt
+Audience map: this plan doesn't leave out never contact: 25 people. To leave them out: gw reject acme/win-back --gate A --to plan --comment "leave out never_contact"
+Audience map: this play may reach 40 companies in customers; the plan says why: This play is an upsell to customers.
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
+```
+
+Gate B says again whom the plan doesn't leave out and when Clay was read, since a list can be agreed after the play was built:
+
+```txt
+Audience map: this plan doesn't leave out never contact: 12 people. To leave them out: gw reject acme/win-back --gate B --to plan --comment "leave out never_contact"
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
+```
+
+They are warnings, so approving Gate B still publishes the play. Both gates also say when a dropdown field can be left out only by the values it has today, because somebody who gets a new value later is then contacted until the play is planned again.
+
+These lines stand under `COULD GO WRONG`. When somebody you agreed to leave out no longer is, that stands under `READ THIS FIRST` at both gates, before everything but a ledger that isn't whole, with the plays it concerns:
+
+```txt
+Audience map: 4 people you agreed to leave out no longer are: "Do not contact" (4 people) is refused by Clay now, because the field "Do Not Contact" it asks about is no longer in Clay, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". Accept the map again only if letting them go is right (gw client audience map acme). Clay refuses a filter that these plays leave people out by, so they leave nobody out by it: acme/win-back (published).
+Audience map: Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: gw reject acme/lookalikes --gate B --to plan --comment "leave out never_contact"
+```
+
+Customers, open deals and people contacted recently work the same way. The line starts with the group, like `Audience map: Customers: 8 companies you agreed to leave out no longer are: …`, and the comment names it: `"leave out customers"`. A plan with the filters the map has now passes its check, and one that still uses the refused filter doesn't. So answer the map first, then plan again.
+
+If Clay can't be read, both gates say that Greenware couldn't check it, and nothing changes. Publish records in `published.json` whom the version it turned on leaves out. That file holds no values, because git takes it: they stay on this machine, so a play that is planned again is still judged by what is live.
+
+On a clone the values aren't there, so both gates say what they can't tell instead of nothing:
+
+```txt
+Audience map: Who opted out, and who else no play may contact, can't be told here: its values aren't on this machine, because git never takes them. Run gw client audience map acme --refresh, then answer it again. Until then nothing shows whom this play fails to leave out
+Audience map: Greenware can't tell whether this play leaves out everyone who opted out: acme/win-back (published). A published one goes on sending meanwhile.
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
+```
+
+Reading Clay again doesn't end this. Until a person has answered the map on this machine, both gates say `Opt-outs aren't settled` and keep naming those plays.
+
+Beside the prompt that takes your yes, in the popup and on the board, each of these has a row of its own at both gates, so no other warning pushes it off:
+
+```txt
+! people you agreed to leave out no longer are
+! who opted out can't be told here
+! who opted out isn't settled
+```
+
+Your yes is to what the map said in the review you read. When one of its lines about this play changes before you approve, Greenware approves nothing and shows the new line with the command that approves that. A later date for when Clay was read, and what the map says of your other plays, ask for no new yes.
+
+They don't block approval.
+
 When the client has an audience inventory (`gw client refresh` saved audiences with their filters in `workspace.json`), Research resolves each audience role the play needs before Spec designs anything. The agent writes its judgment in `audiences.json`, one block per role (`source` always, `suppression` and others when the play uses them). When it finishes, the engine ranks the client's saved audiences for each role, completes the file and writes the same rows under `## Existing data` in `research.md`, so at Gate A you see `reuse / remix / new` with counts instead of a cut designed from prose:
 
 ```txt
@@ -312,7 +372,8 @@ ONCE LIVE, IT ACTS OUTSIDE CLAY (the plan's words)
     ! Can't be undone: switches the run mode of "Play settings" from "test" to "live". What it lets
       out stays out
 WHO   Once live, this acts outside Clay:
-        ! Rep task: seed AE → a Clay user, not checked against your rep list
+        ! Rep task: seed AE → a Clay user, not checked against your rep list. Check in Clay who that
+          is: the confirmed list holds CRM owners.
         Add buyers to the email campaign → a system: Smartlead
         Tell the AE in Slack → fixed: C0SALES
         Email each buyer → the prospect (in `to`)
@@ -547,7 +608,7 @@ Once live, this acts outside Clay:
   Tell the team → fixed: C0SALES
   Email the rep → rep (in `to`), as the client's rep list says, or nobody
   Create the lead → a system: Salesforce, owner: whoever connected Salesforce
-  Call them → a Clay user, not checked against your rep list
+  Call them → a Clay user, not checked against your rep list. Check in Clay who that is: the confirmed list holds CRM owners.
   Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
 ```
 
@@ -1945,7 +2006,31 @@ A step may already have run, in a test an older `gw` started. The line then says
 
 Two steps with the same name are told apart by Clay's id for each. A play that an older `gw` brought to Gate B gets the same list when you open its review; until then the panes say that Greenware hasn't read it yet.
 
-After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, pause the trigger if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+After Publish, `ops.md` has a **First live check** with the same steps, read from Clay again after publishing: pick two or three records you know, run `gw pause <client>/<play>` if you want the check to come first, run the workflow on them in Clay, and look at what arrived. Only a person starts it.
+
+The approval's last screen and `gw show` print it whole, under the link to the workflow in Clay:
+
+```txt
+acme/lookalikes-01 is done: read deliverables/README.md
+
+Live in Clay:
+  https://app.clay.com/workflows/wf_twin1
+
+First live check
+  Greenware's tests don't prove these 2 steps, because a test can't take back a
+  message or a record:
+
+  - "Write to Audiences: skipped:below_fit": writes to Audiences
+  - "Write to Audiences: held:pending_ae_review": writes to Audiences
+
+  A person starts the first real run, on two or three records they choose by
+  name:
+  …
+
+next: gw check acme   # reads in Clay what runs now
+```
+
+It says `Live in Clay` only when the publish is on record with its version. A play you paused says `Published, and paused with gw pause on <date>` with the `gw resume` that starts it again. One whose record is missing, or names another workflow or no version, says `Not confirmed live` and why. One where the run mode keeps off a step that writes or sends says `Published, but not all of it runs`. This is what Greenware recorded; `gw check` reads what Clay runs now.
 
 Each line gives the reason Greenware had for not running the step. For a function or an agent that Clay doesn't show in full, it ends with the command that settles it. Gate A asks about the ones the plan reuses; one that Build added shows up here first:
 
