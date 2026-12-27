@@ -172,8 +172,8 @@ export interface StartsInput {
   signals?: readonly { ids: string[]; label: string }[];
 }
 
-const TYPES = [...new Set(Object.values(TRIGGER_BY_NEED as Record<TriggerNeed, { type: string }>).map((x) => x.type))].sort((a, b) => b.length - a.length);
-const typeIn = (text: string): string | null => TYPES.find((t) => new RegExp(`(?<![\\w-])${t}(?![\\w-])`).test(text)) ?? null;
+const types = () => [...new Set(Object.values(TRIGGER_BY_NEED as Record<TriggerNeed, { type: string }>).map((x) => x.type))].sort((a, b) => b.length - a.length);
+const typeIn = (text: string): string | null => types().find((t) => new RegExp(`(?<![\\w-])${t}(?![\\w-])`).test(text)) ?? null;
 const same = (a: string, b: string) => oneLine(a).toLowerCase() === oneLine(b).toLowerCase();
 
 export function plannedStarts({ declared, sentences, rows, sources, signals = [] }: StartsInput): PlannedStart[] {

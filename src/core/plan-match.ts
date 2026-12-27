@@ -196,13 +196,14 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
 // ---------------------------------------------------------------------------------------------------------------------
 // One step against the other
 
-/** Which app an action's package belongs to, by the names of the package's own actions; null when none of them says. */
-const APPS: ReadonlyMap<string, string> = (() => {
+/** Which app an action's package belongs to, by the names of the package's own actions; null when none of them says. Made when it is first asked for: open-settings.ts may not have its list yet while this file loads. */
+let packages: ReadonlyMap<string, string> | null = null;
+function appsByPackage(): ReadonlyMap<string, string> {
   const keys = new Map<string, string[]>();
   for (const a of catalog.actions as { package: string; key: string }[]) keys.set(a.package, [...(keys.get(a.package) ?? []), a.key]);
   const names = [...CONNECTIONS.map((x) => x.replace(/-key-pair$/, "")), "google-bigquery", "google-sheets", "gmail", "outlook", "notion", "airtable"];
   return new Map([...keys].flatMap(([pkg, own]) => { const app = names.find((x) => own.some((k) => k.startsWith(`${x}-`))); return app ? [[pkg, app.replace("google-bigquery", "bigquery")] as const] : []; }));
-})();
+}
 
 interface Tool { action?: string; pkg?: string; app?: string; function?: string; special?: "message" | "rep_task"; raw: string }
 function toolOf(raw: string): Tool {
@@ -210,7 +211,7 @@ function toolOf(raw: string): Tool {
   const fn = /^(?:clay_function:(?:function:)?([^/]+)\/|subworkflow:(.+)$)/.exec(raw);
   if (fn) return { function: fn[1] ?? fn[2]!, raw };
   const [, pkg = "", action = ""] = /^clay_action:([^/]*)\/([^?]*)/.exec(raw) ?? [];
-  const app = APPS.get(pkg);
+  const app = (packages ??= appsByPackage()).get(pkg);
   return action ? { action, pkg, ...(app ? { app } : {}), raw } : { raw };
 }
 const withApp = (action: string, app?: string) => `${action}${app ? ` (${appName(app)})` : ""}`;

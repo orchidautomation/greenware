@@ -130,3 +130,14 @@ test("an app counts where a sentence names one, never as a part of an id or as a
 test("a step that reaches somebody in other words has its own mark", () => {
   for (const says of ["Tool: reaches out to each buyer with a personal note.", "Tool: contact every buyer."]) expect([says, six(says, "One more", "tool").loud]).toEqual([says, true]);
 });
+
+test("the files that load each other can be loaded in any order", async () => {
+  const files = ["open-settings", "login-links", "plan-sends", "plan-match", "numbers", "trigger-match", "gate-steps", "gate-block"];
+  const root = join(import.meta.dir, "..", "src", "core");
+  const loaded = await Promise.all(files.map(async (file) => {
+    const p = Bun.spawn([process.execPath, "-e", `await import(${JSON.stringify(join(root, `${file}.ts`))}); process.exit(0)`], { stdout: "ignore", stderr: "pipe" });
+    const said = await new Response(p.stderr).text();
+    return [file, await p.exited, said];
+  }));
+  expect(loaded).toEqual(files.map((file) => [file, 0, ""]));
+}, 60_000);

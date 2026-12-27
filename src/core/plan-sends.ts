@@ -72,8 +72,8 @@ const DOING = new RegExp(`${WRITES.source}|\\b(?:adding|appending|assigning|call
 const SENDS = /\b(?:sends?|sending|sent|e-?mail(?:s|ed|ing)?|messag(?:es?|ed|ing)|notif(?:y|ies|ied|ying|ication|ications)|invit(?:es?|ed|ing)|texted|posted|posting|repl(?:y|ies)|enrol(?:l|s|ls|ling|ment)?|posts? (?:to|in|on|it|them|each|every|the|a)|dms?|sms|texts? (?:to|each|every|the|them)|calls? (?:each|every|them|the (?:buyer|lead|contact|person))|pings?|whatsapp|telegram|discord|twilio|mailchimp|sendgrid|rep task|webhook out|reach(?:es|ed|ing)? out|contact(?:s|ing)? (?:each|every|them)|personal (?:note|message)s?)\b/i;
 /** The same said as an order, for a step whose own name or condition may be about an email: "Work email?" sends nothing. */
 const TELLS = /\b(?:sends?|sending|notif(?:y|ies)|invites?|enrol(?:l|s|ls)?|(?:posts?|e-?mails?|messages?|texts?|dms?|calls?|pings?|repl(?:y|ies)) (?:to|in|on|it|them|each|every|all|the|a|an|this|that|our|their))\b/i;
-/** The apps a plan can name, by the name it writes. */
-const APP_NAMES = CONNECTIONS.map((x) => x.replace(/-key-pair$/, ""));
+/** The apps a plan can name, by the name it writes. Asked for when it is used: open-settings.ts loads this file too, and may not have its list yet while this one loads. */
+const appNames = (): string[] => CONNECTIONS.map((x) => x.replace(/-key-pair$/, ""));
 /** App names that are plain words too. They count as an app only where a sentence uses them as one: `through Outreach`. */
 const PLAIN_WORDS: ReadonlySet<string> = new Set(["outreach", "instantly", "dynamics"]);
 const spaced = (app: string) => app.replace(/-/g, "[ -]?");
@@ -81,12 +81,13 @@ const spaced = (app: string) => app.replace(/-/g, "[ -]?");
 const standing = (app: string) => (PLAIN_WORDS.has(app)
   ? new RegExp(`(?:\\b(?:in|into|to|with|through|via|from|using|on|and|or)\\s+|[(,/]\\s*)(?:${app.replace(/^./, (c) => c.toUpperCase())}(?![\\w-])|${app}(?=\\s*(?:$|[.,;:)])))`)
   : new RegExp(`(?<![\\w-])${spaced(app)}(?![\\w-])`, "i"));
-const NAMED_APPS = APP_NAMES.map((app) => [app, standing(app)] as const);
+let appPatterns: (readonly [string, RegExp])[] | null = null;
+const namedApps = () => (appPatterns ??= appNames().map((app) => [app, standing(app)] as const));
 /** What a plan declares about a step before its sentence starts: its type, its action and its app. */
 const headOf = (text: string) => /^[^:]*(?=:)/.exec(oneLine(text))?.[0] ?? /^\W*\w+\s*\([^)]*\)/.exec(oneLine(text))?.[0] ?? "";
-const inHead = (text: string) => { const head = headOf(text).replace(/_/g, " "); return APP_NAMES.filter((x) => new RegExp(`(?<![a-z])${spaced(x)}(?![a-z])`, "i").test(head)); };
+const inHead = (text: string) => { const head = headOf(text).replace(/_/g, " "); return appNames().filter((x) => new RegExp(`(?<![a-z])${spaced(x)}(?![a-z])`, "i").test(head)); };
 /** Every app a step's text names: where it is declared, or by itself in the sentence. Never one that is only a part of an id. */
-export const appsIn = (text: string): string[] => [...new Set([...inHead(text), ...NAMED_APPS.filter(([, is]) => is.test(ownNames(oneLine(text)))).map(([app]) => app)])];
+export const appsIn = (text: string): string[] => [...new Set([...inHead(text), ...namedApps().filter(([, is]) => is.test(ownNames(oneLine(text)))).map(([app]) => app)])];
 /** The text without the names of Greenware's own fields, which hold the play's id. A field's name says nothing about what a step does. */
 const ownNames = (text: string) => text.replace(/\[GREENWARE\]\s+[^`:|,;.]*/g, "");
 /** Somewhere outside Clay, besides the apps. */
@@ -214,7 +215,7 @@ export function planSends(input: PlanSendsInput): PlanSends {
     // All of the step is read for it, its inputs and outputs too, but for the names of Greenware's own fields.
     const text = ownNames(step.whole);
     const speaks = SENDS.test(text) || (WRITES.test(text) && PLACES.test(text));
-    const names = PLACES.test(text) || (!!action && APP_NAMES.some((x) => action.startsWith(`${x}-`)));
+    const names = PLACES.test(text) || (!!action && appNames().some((x) => action.startsWith(`${x}-`)));
     const does: Finding[] | null = action ? namedAction(action, twin) : null;
     const sending = [...new Set([...(action ? [action] : []), ...actionsIn(item.text, twin)])].filter((x) => namedAction(x, twin)?.some((y) => leavesClay(y)));
     const calls = callsOf(item.text, functions);
