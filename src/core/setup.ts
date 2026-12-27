@@ -10,7 +10,7 @@ import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readFile, readJson, sha256 } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256, zodIssues } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
@@ -26,6 +26,7 @@ import { type GivenValue, seenInDraft } from "./draft-values.ts";
 import { type GateDecision, loadApproval } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
+import { printable } from "./printable.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, type PlayState, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
 import { shownSnapshot } from "./snapshot.ts";
 import { ANSWER, bringsOf, SECRET_PLACE, UNSAID } from "./todo-values.ts";
@@ -356,6 +357,9 @@ export function doneWithoutValue(f: Factory, ref: PlayRef): PersonTodo[] {
   });
 }
 
+/** How a stop at Publish on what a person owes reads. */
+export const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built|gw can't see .* in the draft)/;
+
 /** Why Publish stops on what only a person can supply, and the commands that work there. */
 export interface PublishStop {
   problem: string;
@@ -392,7 +396,8 @@ export function publishStop(f: Factory, play: PlayState): PublishStop | null {
 
 /**
  * The engine-signed setup record for a play; an unsigned or edited one is ignored. One that isn't JSON throws: read as
- * "nothing made", it would have gw make a second signal beside the one a person recorded there.
+ * "nothing made", it would have gw make a second signal beside the one a person recorded there. So does a signed one this
+ * gw can't read, or another play's.
  */
 export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");
@@ -400,18 +405,21 @@ export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const text = readFile(p);
   if (!isJson(text)) throw new FactoryError(unsettledSetup(p, ref, NOT_JSON));
   const raw = JSON.parse(text) as Record<string, unknown>;
-  return raw && verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
+  if (!raw || !verifyRecord(f.root, raw)) return null;
+  const r = readSetup(raw, ref);
+  if (typeof r === "string") throw new FactoryError(unsettledSetup(p, ref, r));
+  return r;
 }
 
 const unsettledSetup = (path: string, ref: PlayRef, problem: string) =>
   `${path}${problem.replace(/^setup\.json/, "")}, so gw can't know any more which signals ${refString(ref)} already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled. Restore it from git`;
 
 /**
- * Gate A writes setup.json anew, from what the last one says the play has in Clay. So one the engine won't read stops
- * the play there, however it was damaged: read as "nothing made", approving would make a second signal. Only for a play
- * whose Gate A was approved before: until then nothing is recorded in it.
+ * Throws for a setup.json the engine won't read, however it was damaged. Gate A writes it anew from what the last one says
+ * the play has in Clay: read as "nothing made", approving would make a second signal. After Gate A the next run stops on
+ * it, so every view says so first. Only for a play whose Gate A was approved before: until then nothing is recorded in it.
  */
-export function requireSetupAtGateA(f: Factory, ref: PlayRef): void {
+export function requireSetup(f: Factory, ref: PlayRef): void {
   const problem = hasFactorySecret(f.root) ? setupProblem(f, ref) : null; // without the secret no record can be read, and the gate says so
   if (problem) throw new FactoryError(unsettledSetup(join(playDir(f, ref), "setup.json"), ref, problem));
 }
@@ -422,7 +430,7 @@ export function requireSetupAtGateA(f: Factory, ref: PlayRef): void {
  */
 export function setupProblem(f: Factory, ref: PlayRef): string | null {
   const p = join(playDir(f, ref), "setup.json");
-  return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
+  return existsSync(p) ? setupTextProblem(f, ref, readFileSync(p, "utf8")) : null;
 }
 
 /**
@@ -439,11 +447,25 @@ export function namedInSetup(f: Factory, ref: PlayRef): { kind: "field" | "audie
 }
 
 const NO_JSON = "isn't valid JSON (cut short, or edited by hand?)";
-/** What every message about a setup.json that isn't JSON says; next.ts names the way on. */
-export const NOT_JSON = `setup.json ${NO_JSON}`;
+/** What every message about a setup.json that isn't JSON says. */
+const NOT_JSON = `setup.json ${NO_JSON}`;
+
+/** Signed, with something in it of a type this gw doesn't take, as when a newer gw wrote it: `NOT_READ`, and what it is. */
+const NOT_READ = "setup.json isn't a setup record this version of gw reads";
+/** Signed for another play, whose folder it was copied from. */
+const NOT_OURS = "setup.json is another play's record";
+/** Whether a message names a setup.json whose content can't be put right by hand: only the file itself, from git, helps. */
+export const setupLost = (message: string): boolean => [NOT_JSON, NOT_READ, NOT_OURS].some((x) => message.includes(x));
+
+/** A record whose signature holds, or what is wrong with it for this play. */
+function readSetup(signed: unknown, ref: PlayRef): SetupRecord | string {
+  const r = SetupRecord.safeParse(signed);
+  if (!r.success) return `${NOT_READ} (${printable(zodIssues(r.error))})`;
+  return r.data.play === undefined || r.data.play === refString(ref) ? r.data : `${NOT_OURS} (${printable(r.data.play)})`;
+}
 
 /** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
-function setupTextProblem(f: Factory, text: string): string | null {
+function setupTextProblem(f: Factory, ref: PlayRef, text: string): string | null {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -452,7 +474,8 @@ function setupTextProblem(f: Factory, text: string): string | null {
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
   if (!verifyRecord(f.root, raw as Record<string, unknown>)) return unverifiedRecordProblem(f.root, "setup.json");
-  return SetupRecord.safeParse(raw).success ? null : `setup.json is signed but isn't a setup record this version of gw reads`;
+  const r = readSetup(raw, ref);
+  return typeof r === "string" ? r : null;
 }
 
 /** The longest value `gw todo done --value` takes: an id or a short name, never a document. */
@@ -488,7 +511,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     throw new FactoryError(`${where} has no setup.json yet: Gate A writes it when it's approved. Approve Gate A first (gw approve ${where} --gate A${ack}), then record the to-do.`);
   }
   const text = readFileSync(p, "utf8");
-  const problem = setupTextProblem(f, text);
+  const problem = setupTextProblem(f, ref, text);
   if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where, problem) : `Copy the original .greenware/secret in (see above), then run the command again.`}`);
   const raw = JSON.parse(text) as Record<string, unknown> & { external: Array<Record<string, unknown>> };
   const setup = SetupRecord.parse(raw);
@@ -555,7 +578,7 @@ export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay 
 
 /** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said. */
 export const SETUP_REPAIR = (where: string, problem: string) =>
-  problem.startsWith(NOT_JSON)
+  setupLost(problem)
     ? `Restore it from git, then gw retry ${where}. ${SETUP_WITHOUT_COPY}`
     : `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
 
@@ -1119,6 +1142,7 @@ export function applySetup(
       return b.doneBy === ENGINE_SIGNAL_BY && readSignalClaim(f, ref, x.key)?.triggerId ? undefined : b;
     };
     const setup = SetupRecord.parse({
+      play: refString(ref),
       appliedAt: nowIso(),
       mode: f.config.clay,
       workspaceId: client.clayWorkspaceId ?? null,
