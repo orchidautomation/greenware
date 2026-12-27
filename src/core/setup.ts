@@ -12,6 +12,7 @@ import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
+import { audienceReach } from "./live-lists.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
 import { visible } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
@@ -488,7 +489,11 @@ export class ListChanged extends FactoryError {
 }
 
 /** A saved audience approving would change, as Clay holds it now, and the lines that show the change. */
-export interface SavedAudienceChange extends AudienceChange { lines: string[] }
+export interface SavedAudienceChange extends AudienceChange {
+  lines: string[];
+  /** Of those lines, what says which live plays it starts or feeds, and what nobody could check about them. */
+  reach: string[];
+}
 
 /** Other plays of the client that run on an audience: changing its filter changes theirs too. */
 function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
@@ -507,7 +512,7 @@ export interface AudienceConsent {
   /** The new fields the gate's list showed for the plan's field-budget request. Approving accepts exactly those; a token typed with --waive-field-budget works as before. */
   shownFields?: readonly string[];
   /** Whether the person was shown this change as Clay holds it now. A filter someone edited since is never replaced on a yes to the old one. */
-  wasShown?: (change: SavedAudienceChange) => boolean;
+  wasShown?: (change: SavedAudienceChange) => boolean | "reach";
   /** Put these changes on the gate's list, and give the command that approves with them: a refusal shows both. */
   showInstead?: (changes: SavedAudienceChange[]) => string;
   /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
@@ -703,13 +708,15 @@ export function applySetup(
     const savedCount = uncounted ? null : size(["--audience-id", c.id]);
     const reviewedCount = size(["--filter", JSON.stringify(c.reviewed)]);
     const others = otherPlaysUsing(f, ref, c.id);
+    const reach = audienceReach(f, ref.client, "Gate A", ["audiences", "update", c.id, "--filter", JSON.stringify(c.reviewed)]).lines.map(visible);
     const lines = [
       `audience ${JSON.stringify(c.name)} (${c.id}, ${c.entityType}): saved ${savedCount === null ? "(can't be counted)" : savedCount.toLocaleString("en-US")} → reviewed ${reviewedCount.toLocaleString("en-US")} records`,
       ...(c.textForm ? ["  the same cut, which an older Greenware saved with its value as text: the reviewed filter gives it in the field's own type"] : []),
       ...filterDiff(c.saved, c.reviewed),
       ...(others.length ? [`  also used by ${others.join(", ")}: the change reaches ${others.length === 1 ? "it" : "them"} too`] : []),
+      ...reach.map((l) => `  ${l}`),
     ].map(visible);
-    return { ...c, savedCount, reviewedCount, lines };
+    return { ...c, savedCount, reviewedCount, lines, reach };
   };
   const changes = reused.filter((r) => !sameFilter(r.saved, r.reviewed)).map(withLines);
   if (consent.preview) {
@@ -722,10 +729,11 @@ export function applySetup(
     // A short place shows the reason alone, so it leaves out the words that lead in to the change.
     return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
   };
+  const reachMoved = (c: AudienceChange) => `The live plays that the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) starts or feeds changed after you were shown them, so its filter wasn't replaced and nothing was approved. This is the change now:`;
   const movedSince = (c: AudienceChange) => `Someone changed the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) in Clay after you were shown it, so its filter wasn't replaced and nothing was approved. This is the change now:`;
   if (changes.some((c) => !consented.has(c.id))) throw ask("Gate A won't change a saved audience without your consent. No prerequisites were created. The saved filter differs from the reviewed AST:", changes);
-  const moved = changes.find((c) => consent.wasShown && !consent.wasShown(c));
-  if (moved) throw ask(movedSince(moved), changes);
+  const moved = changes.find((c) => consent.wasShown && consent.wasShown(c) !== true);
+  if (moved) throw ask(consent.wasShown!(moved) === "reach" ? reachMoved(moved) : movedSince(moved), changes);
 
   // Existing tables.
   const uses = prereqs.existingTables;

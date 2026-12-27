@@ -1102,6 +1102,14 @@ gw clay [--client <id>] <args...>
 
 The guarded Clay CLI (clayx): stage permissions, the workspace check, the budget and the ledger. A call that can change Clay or spend credits writes a `started` line to the ledger before it runs, so one that is killed mid-call still leaves a record (`gw show` and `gw doctor` report it, and a person settles it with [`gw client resolve-call`](#gw-client-resolve-call)). Arguments after the client pass through to `clay` untouched. Run by a person, it allows reads, saving `[GREENWARE]` audiences and adding `[GREENWARE]` fields.
 
+A new `--filter` for an audience that live plays use (their trigger, a step that reads it, or a signal that watches it) changes who they contact. Greenware names those plays, refuses while one holds an old opt-out list, and otherwise asks at the terminal. Without a terminal it is refused:
+
+```txt
+Live plays and workflows this audience starts or feeds, which would reach whoever it now
+holds: acme/lookalikes-01.
+Change who they reach? [y/N] ›
+```
+
 Inside a play (`GW_PLAY` set, as for stage agents) it runs for that play's client, and a different `--client` or `GW_CLIENT` is refused (`client_mismatch`). Otherwise it runs for `--client`, else `GW_CLIENT`. With one client in the factory, that one. With several and none of those, it refuses to guess (`client_ambiguous`, listing the client ids) instead of picking the first. See the [security model](/reference/security#clayx-clay-permissions-per-stage).
 
 ```bash
@@ -1116,6 +1124,7 @@ Output is the Clay CLI's JSON on stdout; an error is `{"error":{"code","message"
 | --- | --- | --- |
 | `stage_permission_denied` | 77 | This stage (or a person) may not run that command class. `details` has `stage`, `class`, `allowedClasses`, `permittedStages`, `retryable` and a `hint` |
 | `segment_denied`, `path_outside_play` | 77 | A name, audience or file argument the factory may not use. Retryable with fixed arguments |
+| `suppression_list_changed`, `audience_update_refused` | 77 | An opt-out list was saved again after the play was built, so a test run or a wider audience could contact someone on it. The message has the way back |
 | `workflow_scope_denied`, `person_confirmation_required` | 77 | The resource isn't owned by the play, the draft couldn't be verified, a stage's run export names another play's workflow, or a destructive command needs a person |
 | `synthetic_test_rows_denied` | 77 | Verify tried to add synthetic rows with `--count`; use `--rows` with real record ids |
 | `untrusted_stage` | 77 | Stage environment variables don't match an active engine-started context; leave them unset in a person's shell |
@@ -1181,7 +1190,28 @@ A person runs **one** command in the play's pinned workspace. The first `--` sep
 
 Supported actions: create/update/pause/resume/delete signals; create/update/delete agent schedules; create/update/delete/subscribe to workflow alerts; register or update routines; reconnect audience writeback; publish a node group as a function; archive audiences; update/delete fields; and delete a node from the play's unpublished draft (`workflows nodes delete <workflow-id> <node-id>`, then `gw retry --from audit`). Signal creation is always paused. Confirm resume separately when you're ready to spend credits. A Clay agent schedule, in contrast, starts **active**, so Greenware pauses it right after creating it; if the pause fails, the command exits 2 and names the schedule to pause in Clay. Publishing, approving Clay requests, deleting workflows, managing connections and launching sequences are not operator actions. If Clay returns `approval_required`, inspect and decide the request in Clay: approval executes it, so don't repeat the write.
 
-Every action is scoped to the play. Greenware looks up who owns the ID you name (for alerts, routines, writeback and function publishing, the workflow's ID) in the client's `resources.json` and the plays' signed records, and refuses an ID that belongs to another play. An ID Greenware didn't create at all (a signal or schedule built in Clay, a workflow no play owns) is refused until you repeat the command with `--acknowledge-unowned <id>`, naming that exact ID; that flag never overrides another play's ownership, and it doesn't apply to audience archive or field changes, which stay limited to the play's own resources. An action that starts something is held to the opt-out lists like [`gw resume`](#gw-resume): making or activating a schedule, or changing what an active one is told; registering a routine; publishing a function; resuming a signal. It is refused, with no override, while a play that would run was built with a list you saved again since, and the refusal has the command that updates it. If a schedule would run something no play here made, repeat with `--acknowledge-unowned <id>` for each id it names. Pausing is never held up.
+Every action is scoped to the play. Greenware looks up who owns the ID you name (for alerts, routines, writeback and function publishing, the workflow's ID) in the client's `resources.json` and the plays' signed records, and refuses an ID that belongs to another play. An ID Greenware didn't create at all (a signal or schedule built in Clay, a workflow no play owns) is refused until you repeat the command with `--acknowledge-unowned <id>`, naming that exact ID; that flag never overrides another play's ownership, and it doesn't apply to audience archive or field changes, which stay limited to the play's own resources.
+
+Before it sends an action, Greenware works out which plays could run after it that couldn't before, or whom they could newly reach, and holds each to the opt-out lists like [`gw resume`](#gw-resume). That covers making or activating a schedule, telling it something else or giving it a later end date; registering a routine; publishing a function; resuming a signal, or changing anything of a running one but its name; and changing a field's type. Which workflows listen to a signal is read from Clay, so if that read fails the action is refused. An action Greenware doesn't recognise counts as one that could start any live play. It is refused, with no override, while a play that would run was built with a list you saved again since, and the refusal has the command that updates it. Pausing and deleting are never held up.
+
+Two things are asked at the terminal, one after the other, and no flag answers them:
+
+- whether an ID you gave with `--acknowledge-unowned` is the client's, when the action starts something
+- whether you checked the opt-out lists of anything that would start and that Greenware can't check itself, such as a workflow no play here made; and whether a play you paused with [`gw pause`](#gw-pause) may run all the same. Both are one question, and it names each paused play, wherever it is in the chain
+
+```txt
+Opt-out lists not checked: the Clay schedule "Monday run" names wf_elsewhere, which no
+play here made.
+Paused by a person: acme/champions-02 is paused (gw pause, 2026-12-27) and would run again.
+Did you check those opt-out lists yourself, and start acme/champions-02 though it is
+paused? [y/N] ›
+```
+
+A yes starts it this way only: the play's own triggers stay paused until `gw resume acme/champions-02`.
+
+A schedule or signal `--input` file is read once. What Greenware checked is what it sends, so a change to the file in between has no effect.
+
+Without a terminal (a script, an agent) such an action is refused, and nothing is sent.
 
 What an action creates (signals, schedules, alerts) is recorded in `resources.json` for the play, and the ledger records every target ID.
 
