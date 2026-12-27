@@ -89,7 +89,7 @@ One decision a message, and name the play it is for. When two plays wait, take t
 Read `idea`, `gate`, `credits`, `assumed` and `next` from `gw show <client>/<play> --json`, and note `gate.hash`: it is the version you're about to explain. `gate.summary` is the engine's own list, and it cuts long ones short. If the output was too long and was saved to a file, read that whole file before you explain anything, never only the preview.
 
 - **Before the build**, also read `spec.md`, `plan.md` and, if there is one, `golive.md` in the play's `dir`.
-- **Before publishing**, also read all of `gate.report`: `goLive`, `mismatches`, `problems`, `audit.findings`, and every entry of `planGraph.differences`.
+- **Before publishing**, `next.reason` quotes how many checks were confirmed on real records and, when a test run failed or couldn't be read, a warning. Tell the user that first, word for word, also when every check was confirmed. Then read all of `gate.report`: `goLive`, `mismatches`, `problems`, `audit.findings`, and every entry of `planGraph.differences`.
 
 **Open with these, however long it gets.** Leave none out, and put each in plain words:
 

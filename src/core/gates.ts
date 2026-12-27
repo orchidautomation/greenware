@@ -2,6 +2,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { confirmedChecks, WEAK, type Weak, weakWords } from "./confirmed.ts";
 import { withoutCostCaps } from "./credits.ts";
 import { nowIso, readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
@@ -609,9 +610,10 @@ export function holdoutsCoveredByDecision(f: Factory, ref: PlayRef): HoldoutsDec
 }
 
 /**
- * What Gate B approval must be told about: every verdict that isn't a pass counts toward maxUnverifiedShare;
- * a holdout Gate A went ahead without gold data for, and that never passed, needs a reason whatever the share; and a failed
- * assertion that was accepted needs its own. `requiresAcceptance` is what needs --accept-unverified.
+ * What Gate B approval must be told about. A check confirmed by nothing, only by a step test, or by something nobody can
+ * vouch for needs a person's reason, one for all of them (ORCHID-782); so does a holdout that never passed, unless the client's
+ * standing decision covers it. Those covered ones still count toward maxUnverifiedShare, and a failed assertion that was
+ * accepted needs its own reason. `requiresAcceptance` is what needs --accept-unverified.
  */
 export function gateBCoverage(f: Factory, ref: PlayRef) {
   const dir = playDir(f, ref);
@@ -643,17 +645,23 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
     .filter(({ verdict }) => verdict?.status !== "passed" && verdict?.status !== "failed")
     .map(({ id, verdict }) => ({ id, evidence: verdict?.evidence ?? "no verdict recorded" }));
   const unverifiedHoldoutIds = unverifiedHoldouts.map((h) => h.id);
+  const by = confirmedChecks(f, ref)?.by;
+  const weak: Weak = { step_test: by?.step_test ?? [], file: by?.file ?? [], copied: by?.copied ?? [], unread: by?.unread ?? [] };
+  const excusedHoldoutIds = standing ? notPassedWaived : [];
+  const exceedsShare = coverage.requiresAcceptance && coverage.unverifiedIds.length > 0;
   return {
     ...coverage,
+    weak,
     waivedHoldoutIds,
     /** What the person said at Gate A about having no past results, for the checks that then didn't pass. */
     notChecked,
     unverifiedHoldouts,
     unverifiedHoldoutIds,
-    excusedHoldoutIds: standing ? notPassedWaived : [],
+    excusedHoldoutIds,
     holdoutsDecision: standing,
-    exceedsShare: coverage.requiresAcceptance && coverage.unverifiedIds.length > 0,
-    requiresAcceptance: (coverage.requiresAcceptance && coverage.unverifiedIds.length > 0) || waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0,
+    exceedsShare,
+    requiresAcceptance: exceedsShare || (by?.unverified ?? []).some((id) => !excusedHoldoutIds.includes(id)) ||
+      waivedHoldoutIds.length > 0 || unverifiedHoldoutIds.length > 0 || WEAK.some((k) => weak[k].length > 0),
     requiresFailedAcceptance: coverage.failedIds.length > 0,
   };
 }
@@ -673,19 +681,30 @@ export function gateBStandards(f: Factory, ref: PlayRef): { total: number; appli
   return { total: standards.length, applied, requiresAck: applied.length === 0 };
 }
 
+type AcceptanceCoverage = Pick<ReturnType<typeof gateBCoverage>, "total" | "unverifiedIds" | "failedIds" | "waivedHoldoutIds" | "unverifiedHoldouts" | "weak">;
+
+/** Every check the one --accept-unverified reason covers. */
+export const acceptanceIds = (c: AcceptanceCoverage): string[] =>
+  [...new Set([...c.unverifiedIds, ...c.waivedHoldoutIds, ...c.unverifiedHoldouts.map((h) => h.id), ...WEAK.flatMap((k) => c.weak[k])])];
+
+/** Why Gate B asks for that reason: each check by name first, then what Verify wrote of a holdout, which can be long. */
+export function acceptanceWhy(c: AcceptanceCoverage): string[] {
+  const waived = c.waivedHoldoutIds;
+  return [
+    ...(c.unverifiedIds.length ? [`${c.unverifiedIds.length + c.failedIds.length}/${c.total} assertions ${c.failedIds.length ? "not passed" : "unverified"} (${c.unverifiedIds.join(", ")})`] : []),
+    ...weakWords(c.weak),
+    ...(waived.length ? [`${waived.join(", ")} ${waived.length === 1 ? "is a holdout" : "are holdouts"} whose gold data was missing at Gate A, so ${waived.length === 1 ? "it" : "they"} didn't pass`] : []),
+    ...c.unverifiedHoldouts.map((h) => `${h.id} is a holdout that did not pass (${h.evidence.slice(0, 300)})`),
+  ];
+}
+
 /** The refusal Gate B gives when an approval lacks the reason its evidence needs, or null. */
 function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pick<GateDecision, "acceptUnverified" | "acceptFailed">): string | null {
   if (coverage.requiresFailedAcceptance && !d.acceptFailed) {
     return `Gate B: ${coverage.failedIds.join(", ")} failed. A failed assertion publishes only with a reason on record: review ${coverage.failedIds.length === 1 ? "it" : "them"} and pass --accept-failed "<reason>".`;
   }
   if (!coverage.requiresAcceptance || d.acceptUnverified) return null;
-  const notPassed = coverage.unverifiedIds.length + coverage.failedIds.length;
-  const share = coverage.exceedsShare ? `${notPassed}/${coverage.total} assertions ${coverage.failedIds.length ? "not passed" : "unverified"} (${coverage.unverifiedIds.join(", ")})` : "";
-  const waived = coverage.waivedHoldoutIds.length ? `${coverage.waivedHoldoutIds.join(", ")} ${coverage.waivedHoldoutIds.length === 1 ? "is a holdout" : "are holdouts"} whose gold data was missing at Gate A, so ${coverage.waivedHoldoutIds.length === 1 ? "it" : "they"} didn't pass` : "";
-  const unverifiedHoldout = coverage.unverifiedHoldouts.length
-    ? coverage.unverifiedHoldouts.map((h) => `${h.id} is a holdout that did not pass (${h.evidence})`).join("; ")
-    : "";
-  return `Gate B: ${[share, waived, unverifiedHoldout].filter(Boolean).join("; ")}. Review ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ")} and pass --accept-unverified "<reason>" to publish.`;
+  return `Gate B: ${acceptanceWhy(coverage).join("; ")}. Review ${acceptanceIds(coverage).join(", ")} and pass --accept-unverified "<reason>" to publish: one reason covers ${acceptanceIds(coverage).length === 1 ? "it" : "all of them"}.`;
 }
 
 /**
