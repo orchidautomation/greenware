@@ -85,6 +85,9 @@ export function price(action: Obj | undefined): number | null {
 }
 
 const id = (x: Obj) => String(x.id ?? "");
+/** One that was deleted since, or that a list still names: Clay's own "not found" and nothing else. */
+const isGone = (a: Answer) => a.exitCode === 6 && a.error?.code === "not_found";
+const skips = (gone: number, listed: number) => (gone ? ` ${gone} of the ${listed} listed ${gone === 1 ? "is" : "are"} gone from Clay and ${gone === 1 ? "was" : "were"} skipped.` : "");
 /** The count in an answer. NaN, which equals nothing, when Clay refused or gave none. */
 const counted = (a: Answer | undefined): number => {
   const n = a?.exitCode === 0 ? obj(a.json).count : undefined;
@@ -335,10 +338,8 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       answers.push(clay.run(ran, show(a)));
       if (tools(answers.at(-1)!).length) break;
     }
-    // One that was deleted since, or that the list still names: Clay's own "not found" and nothing else.
-    const gone = answers.filter((a) => a.exitCode === 6 && a.error?.code === "not_found");
-    const skipped = gone.length ? ` ${gone.length} of the ${agents.length} listed ${gone.length === 1 ? "is" : "are"} gone from Clay and ${gone.length === 1 ? "was" : "were"} skipped.` : "";
-    const rest = answers.filter((a) => !gone.includes(a));
+    const rest = answers.filter((a) => !isGone(a));
+    const skipped = skips(answers.length - rest.length, agents.length);
     const read = rest.filter((a) => a.exitCode === 0);
     const bad = refusedBy(rest);
     if (bad) return read.length ? { verdict: "couldn't tell", why: `Clay wouldn't show one of them (${said(bad)}).${skipped}` } : { verdict: "fail", why: `Clay wouldn't show one (${said(bad)}).${skipped}` };
@@ -354,21 +355,34 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
   await check(C.published, async (ran): Promise<Outcome> => {
     const [functions] = await clay.asked(ran, [["functions", "list", "--filter", "source=custom", "--limit", "100"]]);
     // Clay lists a workflow function by its bare id and says what it is in `kind`. `workflows get` takes only the bare id.
-    const found = data(need(functions!, "list its functions")).find((f) => isWorkflowFunction({ id: id(f), ...(typeof f.kind === "string" ? { kind: f.kind } : {}) }));
-    const wf = found && bareId(id(found));
-    if (!wf) return { verdict: "couldn't tell", why: "This client has no published workflow function." };
-    const [workflow] = await clay.asked(ran, [["workflows", "get", wf]]);
-    const snapshot = obj(need(workflow!, "show the function").json).publishedSnapshotId;
-    if (typeof snapshot !== "string") return { verdict: "fail", why: "Clay lists the function as published, but gives no published snapshot for it." };
-    const [published, draft] = await clay.asked(ran, [["workflows", "snapshots", "get", wf, snapshot], ["workflows", "graph", "get", wf, "--mode", "full"]]);
-    if (refusedBy([published!])) return { verdict: "fail", why: `Clay wouldn't show the snapshot (${said(published!)}).` };
-    const steps = list(obj(published!.json).nodes);
-    const tools = steps.filter((s) => s.nodeType === "tool");
-    if (!steps.length) return { verdict: "fail", why: "The snapshot came back without steps." };
-    if (!tools.length) return { verdict: "couldn't tell", why: `The snapshot shows its ${steps.length} steps, but none is a tool step.` };
-    const bare = tools.filter((s) => ![...within(s)].some((x) => typeof x.actionKey === "string" || typeof x.tableId === "string" || typeof x.toolId === "string" || typeof x.workflowId === "string"));
-    const same = new Set(list(obj(draft!.json).nodes).map(id));
-    return bare.length ? { verdict: "fail", why: `${bare.length} of ${tools.length} tool steps don't say what they run.` } : { verdict: "pass", why: `All ${tools.length} tool steps say what they run; ${steps.filter((s) => same.has(id(s))).length} of ${steps.length} steps are in the draft too.` };
+    const ids = data(need(functions!, "list its functions")).filter((f) => isWorkflowFunction({ id: id(f), ...(typeof f.kind === "string" ? { kind: f.kind } : {}) })).map((f) => bareId(id(f)));
+    if (!ids.length) return { verdict: "couldn't tell", why: "This client has no published workflow function." };
+    const answers = await clay.asked(ran, ids.map((wf) => ["workflows", "get", wf]));
+    const there = answers.flatMap((a, i) => (isGone(a) ? [] : [{ wf: ids[i]!, snapshot: obj(need(a, "show the function").json).publishedSnapshotId }]));
+    const skipped = skips(ids.length - there.length, ids.length);
+    if (!there.length) return { verdict: "couldn't tell", why: `No function could be read.${skipped}` };
+    let [read, seen] = [0, 0];
+    const looked = () => ` Functions read: ${read} of ${ids.length}.${skipped}`;
+    const steps = (wf: string, snapshot: string) => ["workflows", "snapshots", "get", wf, snapshot];
+    const now = (wf: string) => ["workflows", "graph", "get", wf, "--mode", "full"];
+    const reads = there.flatMap(({ wf, snapshot }) => (typeof snapshot === "string" ? [steps(wf, snapshot), now(wf)] : []));
+    if (reads.length) await clay.agree(reads, there.length > 1 ? "It stops at the first function that has a tool step, and reads the draft of that one only:" : undefined);
+    for (const { wf, snapshot } of there) {
+      read++;
+      if (typeof snapshot !== "string") return { verdict: "fail", why: `Clay lists the function as published, but gives no published snapshot for it.${looked()}` };
+      const published = clay.run(ran, steps(wf, snapshot));
+      if (refusedBy([published])) return { verdict: "fail", why: `Clay wouldn't show the snapshot (${said(published)}).${looked()}` };
+      const nodes = list(obj(published.json).nodes);
+      if (!nodes.length) return { verdict: "fail", why: `The snapshot came back without steps.${looked()}` };
+      seen += nodes.length;
+      const tools = nodes.filter((s) => s.nodeType === "tool");
+      if (!tools.length) continue;
+      const draft = clay.run(ran, now(wf));
+      const bare = tools.filter((s) => ![...within(s)].some((x) => typeof x.actionKey === "string" || typeof x.tableId === "string" || typeof x.toolId === "string" || typeof x.workflowId === "string"));
+      const same = new Set(list(obj(draft.json).nodes).map(id));
+      return bare.length ? { verdict: "fail", why: `${bare.length} of ${tools.length} tool steps don't say what they run.${looked()}` } : { verdict: "pass", why: `All ${tools.length} tool steps say what they run; ${nodes.filter((s) => same.has(id(s))).length} of ${nodes.length} steps are in the draft too.${looked()}` };
+    }
+    return { verdict: "couldn't tell", why: `The snapshots show ${seen} steps, but none is a tool step.${looked()}` };
   });
 
   await check(C.build, async (ran): Promise<Outcome> => {

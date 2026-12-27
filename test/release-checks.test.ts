@@ -190,7 +190,7 @@ test("B7 skips an agent that is gone from Clay, says so, and judges on the rest"
 
 test("B8 knows a published function by what Clay calls it, in either form of its id, and a table function is none", async () => {
   const table = { id: "t_theirs1", kind: "table_function", name: "Ptarmigan table" };
-  const steps = ["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too."];
+  const steps = ["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too. Functions read: 1 of 1."];
   // The bare id is what live Clay lists.
   for (const id of ["wf_theirs1", "workflow:wf_theirs1"]) {
     clay({ others: 1, functions: [table, { id, kind: "workflow_function", name: "Ptarmigan check" }] });
@@ -201,6 +201,26 @@ test("B8 knows a published function by what Clay calls it, in either form of its
   clay({ others: 1, functions: [table, { ...table, id: "function:t_theirs2" }] });
   expect(await alone("B8")).toEqual(["couldn't tell", "This client has no published workflow function."]);
   expect(sent("workflows get")).toEqual([]);
+});
+
+test("B8 reads on until a function has a tool step, skips one that is gone, and names how many it read", async () => {
+  /** Three functions and one that is gone. The first `plain` of them have a code step only. */
+  const functions = ["wf_theirs1", "wf_gone1", "wf_theirs2", "wf_theirs3"].map((id) => ({ id, kind: "workflow_function", name: "Ptarmigan check" }));
+  const world = (plain: number, is: Record<string, unknown> = {}) => {
+    clay({ others: 3, functions, ...is });
+    const s = read();
+    for (const w of s.workflows.slice(0, plain)) w.snapshots.snap_theirs1 = [{ id: "wfn_1", name: "Tidy", nodeType: "code" }];
+    writeFileSync(state, JSON.stringify(s));
+  };
+  const opened = (what: string) => sent(what).map((c) => c[3]);
+  world(1);
+  expect(await alone("B8")).toEqual(["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too. Functions read: 2 of 4. 1 of the 4 listed is gone from Clay and was skipped."]);
+  expect([opened("workflows snapshots get"), opened("workflows graph get")]).toEqual([["wf_theirs1", "wf_theirs2"], ["wf_theirs2"]]);
+  world(3);
+  expect(await alone("B8")).toEqual(["couldn't tell", "The snapshots show 3 steps, but none is a tool step. Functions read: 3 of 4. 1 of the 4 listed is gone from Clay and was skipped."]);
+  expect([opened("workflows snapshots get"), opened("workflows graph get")]).toEqual([["wf_theirs1", "wf_theirs2", "wf_theirs3"], []]);
+  world(0, { functions: functions.slice(1, 2) });
+  expect(await alone("B8")).toEqual(["couldn't tell", "No function could be read. 1 of the 1 listed is gone from Clay and was skipped."]);
 });
 
 /** Part B with a yes to nothing but its counts. */
