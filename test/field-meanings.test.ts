@@ -72,7 +72,8 @@ test("each important field's meaning is recorded with its real values, counts an
   });
   // The CRM's own won and closed marks agree on every deal, so these need no judging; a name alone does.
   expect([fact("closed_won")!.settled, fact("closed_lost")!.settled, fact("new_business")!.settled]).toEqual([true, true, undefined]);
-  expect(fact("new_business")!.says).toBe('New business means the deal field "Opportunity Type" is "rt_new_business".');
+  // A record type is held as its id, as in Salesforce, and nothing here says which one is new business.
+  expect(fact("new_business")).toMatchObject({ state: "gap", says: "New business: not known yet.", evidence: expect.stringMatching(/^no value of "Opportunity Type" reads as new business: it holds "0125g\w+" \(2\)/) });
   expect(Date.now() - Date.parse(fact("closed_won")!.asOf)).toBeLessThan(60_000);
   // Not known to anybody else until a person says yes.
   expect(loadMeanings(t.f, "acme")).toBeNull();

@@ -154,16 +154,16 @@ describe("any other failure stays at Publish, and gw retry publishes once", () =
       await approved();
       injectFault(t.f.root, fault);
       const stopped = await step();
-      expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
-      expect(stopped.statusMessage).toContain(fault.message!);
-      expect(stopped.statusMessage).toContain("Clay shows no published version");
-      expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01");
+      const waits = what === "the network";
+      expect(stopped).toMatchObject({ ...(waits ? WAITS : { stage: "publish", status: "blocked" }), buildLoops: 0 });
+      if (!waits) {
+        expect(stopped.statusMessage).toContain(fault.message!);
+        expect(stopped.statusMessage).toContain("Clay shows no published version");
+        expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01");
+      }
       expect(loadApproval(t.f, ref, "B")!.decision).toBe("approved");
       expect(feedback()).toEqual([]);
-      // Longer than an unclear answer holds the drafts.
-      rmSync(join(t.f.root, ".greenware", "locks", "drafts"), { recursive: true, force: true });
-      resetForRetry(t.f, ref);
-      expect((await step()).stage).toBe("document");
+      expect((await retry()).stage).toBe("document");
       expect(publishes()).toEqual([fault.exitCode!, 0]);
     }, 60_000);
   }
@@ -180,9 +180,14 @@ describe("any other failure stays at Publish, and gw retry publishes once", () =
 const later = (s: number) => setSystemTime(new Date(Date.now() + s * 1000));
 const retry = () => {
   rmSync(join(t.f.root, ".greenware", "locks", "drafts"), { recursive: true, force: true });
-  resetForRetry(t.f, ref);
+  // One that waits by itself goes on once its time has come; a person runs gw retry on one that stopped.
+  const { wait } = loadPlay(t.f, ref);
+  if (wait?.until) setSystemTime(new Date(Math.max(Date.now(), Date.parse(wait.until))));
+  else resetForRetry(t.f, ref);
   return step();
 };
+/** An unclear answer from Clay passes with time, so the play waits and reads the workflow before it publishes again. */
+const WAITS = { stage: "publish", status: "ready", wait: { source: "clay" } };
 const showsLive = (id: string | null) => answer((args) => (is(args, "workflows get") ? { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: id }) } : undefined));
 const realGet = (args: string[]) => realExec.call(new ClayTwin(t.f.root), args, t.f.root, undefined as never)!.stdout;
 
@@ -249,7 +254,7 @@ describe("a publish that lands after Clay refused a later one", () => {
   async function lostThenRefused() {
     await approved();
     injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
-    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(await step()).toMatchObject(WAITS);
     injectFault(t.f.root, REFUSED);
     later(600);
     return retry();
@@ -301,7 +306,7 @@ describe("a publish that lands after Clay refused a later one", () => {
       if (is(args, "workflows publish")) flags.push(args.includes("--no-launch-sequences")), sent++;
       if (sent < 2 && is(args, "workflows get")) return { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: null }) };
     });
-    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(await step()).toMatchObject(WAITS);
     const first = JSON.parse(realGet(["workflows", "get", wf()])).publishedSnapshotId;
     expect((await retry()).stage).toBe("document");
     expect(publishes()).toEqual([81, 0]);
