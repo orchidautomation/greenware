@@ -414,7 +414,7 @@ describe("clayx", () => {
       expect(other.exitCode).toBe(EXIT_DENIED);
       expect(other.stderr).toContain("belongs to acme/p1");
       expect(clayx(upd, { factory: t.f, client, stage: "build", play: p1, mode: "twin" }).exitCode).toBe(0);
-      expect(clayx(upd, { factory: t.f, client, stage: "human", mode: "twin" }).exitCode).toBe(0);
+      expect(clayx(upd, { factory: t.f, client, stage: "human", mode: "twin", audienceChecked: true }).exitCode).toBe(0);
     });
 
     test("pre-approval stages cannot save audiences; Gate A can", () => {

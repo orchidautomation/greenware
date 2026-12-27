@@ -171,12 +171,12 @@ Start these 2 again? [y/N] › y
 It starts only what `gw pause` stopped, and leaves the rest alone, with the reason:
 
 - a trigger someone had paused before, or resumed by hand since
-- one that also runs another play you paused. That play's own `gw resume` starts it
+- one that also runs another play you paused, directly or through a workflow it calls. That play's own `gw resume` starts it
 - one an earlier `gw resume` started and couldn't read back, because someone may have paused it since
 
 What changed since the pause is listed first: the steps, the triggers, the filters, and what each schedule tells its agent and when. If anything changes while you decide, nothing starts and you're asked to look again. Paused runs and sequences stay paused: start those in Clay.
 
-**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, one it calls, and every play a schedule's instructions name now. There is no way around it, `--yes` included, and `gw action` refuses to start a schedule, a routine, a function or a signal that would run one:
+**It refuses while an opt-out list is out of date.** That covers every play that would run again: this one, one that calls it, one it calls, and every play a schedule's instructions name now. There is no way around it, `--yes` included, and [`gw action`](/reference/cli#gw-action) refuses anything that would run one, or let it reach more people, such as a signal without its filter:
 
 ```txt
 ✗ Nothing was started: acme/lookalikes-01 can't be resumed yet.
@@ -195,6 +195,8 @@ Opt-out lists not checked:
 
 Did you check those opt-out lists yourself, and start these 2 again? [y/N] ›
 ```
+
+**A paused play stays paused until somebody names it.** If a [`gw action`](/reference/cli#gw-action) would run it, for example by turning on a schedule for another play that calls it, the question names the paused play, and Enter starts nothing.
 
 A play that is retired and unpublished doesn't hold up another workflow you paused with it. Its own trigger stays paused.
 

@@ -104,7 +104,7 @@ export const publishedVersion = (w: { publishedSnapshotId?: unknown } | null | u
   typeof w?.publishedSnapshotId === "string" ? w.publishedSnapshotId : w?.publishedSnapshotId === null ? null : undefined;
 
 /** Every workflow and function that runs in the workspace, with the versions to read. */
-export function listLive(s: Reads): { live: Listed[]; unknown: Listed[]; whole: boolean } {
+export function listLive(s: Reads): { live: Listed[]; unknown: Listed[]; names: Map<string, string>; whole: boolean } {
   const before = s.unread.length;
   const all = new Map<string, { id: string; name: string; published: string | null | undefined; fn: boolean }>();
   for (const w of s.attempt("couldn't list the client's other workflows, so a caller may still start it", () => pages(s.clay.read, ["workflows", "list", "--limit", "200"]).rows) ?? []) {
@@ -138,7 +138,7 @@ export function listLive(s: Reads): { live: Listed[]; unknown: Listed[]; whole: 
     const versions = [...new Set([...(published ? [published] : []), ...(pinned.get(w.id) ?? [])])];
     return versions.length ? [{ id: w.id, name: w.name, versions, fn: w.fn }] : [];
   });
-  return { live, unknown, whole };
+  return { live, unknown, names: new Map([...all.values()].map((w) => [w.id, w.name])), whole };
 }
 
 /** The live workflows with the graph of each version that runs. */
@@ -147,11 +147,13 @@ export interface LiveMap {
   graphs: ReadonlyMap<string, unknown[]>;
   /** Live, or maybe live, with a version whose steps couldn't be read. */
   unread: ReadonlySet<string>;
+  /** The name of every workflow Clay lists, published or not. */
+  names: ReadonlyMap<string, string>;
   /** Clay listed every workflow, function and pinned trigger. */
   whole: boolean;
 }
 const graphReads = (live: Listed[]) => live.flatMap((w) => w.versions.map((v) => ({ w, args: ["workflows", "snapshots", "get", w.id, v] })));
-function mapOf(s: Reads, { live, unknown, whole }: ReturnType<typeof listLive>, answers: ClayCallResult[]): LiveMap {
+function mapOf(s: Reads, { live, unknown, names, whole }: ReturnType<typeof listLive>, answers: ClayCallResult[]): LiveMap {
   const graphs = new Map<string, unknown[]>();
   const unread = new Set(unknown.map((w) => w.id));
   graphReads(live).forEach(({ w }, i) => {
@@ -162,7 +164,7 @@ function mapOf(s: Reads, { live, unknown, whole }: ReturnType<typeof listLive>, 
       s.failed(`couldn't read the live workflow "${w.name}" (${w.id}), which may call it: ${reason(r)}`);
     }
   });
-  return { live: [...live, ...unknown.filter((w) => !live.some((x) => x.id === w.id))], graphs, unread, whole };
+  return { live: [...live, ...unknown.filter((w) => !live.some((x) => x.id === w.id))], graphs, unread, names, whole };
 }
 export async function readMap(s: Reads): Promise<LiveMap> {
   const listed = listLive(s);
@@ -200,6 +202,31 @@ export function reachedFrom(map: LiveMap, id: string, also: Iterable<string> = [
     for (const to of known) if (names(map.graphs.get(at), to)) ids.add(to);
   }
   return { ids, unread };
+}
+
+/**
+ * Every workflow with a live trigger that a signal's events (`sig_…`, not the signal's own td_ id) or a saved audience
+ * starts. Both of Clay's lists count, as in readTriggers. Clay lists no signal's id with a trigger, so that is read from
+ * the trigger itself; one deleted in the draft, or edited there, may still listen to it, so it counts.
+ */
+export function startedBy(s: Reads, id: string, kind: "signal" | "audience"): Set<string> {
+  const out = new Set<string>();
+  const asked = new Set<string>();
+  for (const scope of [["--scope", "live"], []]) {
+    for (const t of pages(s.clay.read, ["workflows", "triggers", "list", ...scope]).rows) {
+      const wf = (t.reactionSettings as { workflowId?: unknown } | undefined)?.workflowId;
+      if (t.status === "paused" || t.status === "draft") continue;
+      if (typeof wf !== "string" || typeof t.id !== "string") throw new FactoryError("Clay listed a live trigger without its workflow");
+      if (out.has(wf)) continue;
+      if (strings(t.settings).some((x) => mentions(x, id))) out.add(wf);
+      else if (kind === "signal" && t.triggerType === "audience_signal" && !asked.has(t.id)) {
+        asked.add(t.id);
+        const got = s.clay.tryRead(["workflows", "triggers", "get", t.id]) as { signalId?: unknown } | null;
+        if (typeof got?.signalId !== "string" || got.signalId === id || t.hasUnpublishedChanges === true) out.add(wf);
+      }
+    }
+  }
+  return out;
 }
 
 /** Every trigger of a workflow that is live or paused. `ours`: live, so stopping it would be this pause's doing. */
