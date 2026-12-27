@@ -1,5 +1,6 @@
 import catalog from "../clay/action-catalog.json" with { type: "json" };
 import { nodeKind as itemKind } from "./contract-plan.ts";
+import { CLASSES, compareNumbers, keyWords, type Numbers, type Reading, type Said, saidNumbers } from "./numbers.ts";
 import { CONNECTIONS } from "./open-settings.ts";
 import { describeDifference, nodeKind, planRows, stepKey } from "./plan-graph.ts";
 import { actionOf, actionsIn, appsIn, appName, callsOf, fold, GUARDS, HOLDS, type PlanSends, type PlanStep, tokens } from "./plan-sends.ts";
@@ -11,8 +12,9 @@ import { primitiveNodes } from "./standard-constraints.ts";
  * it is there. A step goes by one key (stepKey), its whole name; two steps with one key can't be told apart, and that is
  * said. What Greenware can't find, can't read or can't compare is never taken for the same.
  *
- * It compares a step's type, its action, its app, the function it calls, where it sends, and what stood before it. It
- * doesn't compare the rule inside a condition, the text of a message, or the code of a code step.
+ * It compares a step's type, its action, its app, the function it calls, where it sends, its fixed numbers, and what
+ * stood before it. It calls no difference harmless, and says of nothing it didn't compare that it is the same: the rule
+ * inside a condition, the text of a message, the code of a code step, which record or field is sent or saved.
  *
  * Pure: both lists are plain data, made once from the plan (plannedSteps) and once from Clay's answer (gate-steps.ts).
  */
@@ -25,10 +27,8 @@ export type Role =
   | "sends"
   /** Saves to Clay's own Audiences. */
   | "saves"
-  /** Only prepares or formats data: declared as code or a merge, with a sentence that says nothing else. */
-  | "prepares"
-  /** Everything else: a condition, a filter, a wait, a lookup, a loop, and whatever can't be told. */
-  | "decides";
+  /** Everything else: a condition, a filter, a wait, a lookup, a loop, code, and whatever can't be told. */
+  | "other";
 
 export interface PlannedStep {
   key: string;
@@ -49,6 +49,10 @@ export interface PlannedStep {
   calls: "function" | "action" | null;
   /** The functions it names, by id. */
   functions: string[];
+  /** The numbers its name and its sentence say. */
+  numbers: Said[];
+  /** The numbers golive.md, approved with it, starts from and goes to. */
+  approved?: number[];
   /** Where it goes. `other`: on the default route, null when the plan doesn't say which. */
   goes: { key: string; other: boolean | null }[];
   /** A trigger starts it, or nothing leads to it. */
@@ -65,6 +69,11 @@ export interface BuiltStep {
   tools: string[];
   /** Where it sends, by its inputs; ELSEWHERE for one the draft doesn't fix. */
   to: Record<string, string>;
+  /** Its fixed numbers, and every number that stands anywhere in its settings. Neither when its settings weren't read. */
+  numbers?: Reading[];
+  anywhere?: number[];
+  /** What it sends or saves, one input each: `email from {{email}}`. */
+  holds?: string[];
   /** `nothing` only of a step that was read and judged. */
   does: Does;
   /** After its name: `writes or sends outside Clay (send-email)`. */
@@ -79,10 +88,6 @@ export interface BuiltSteps {
 // ---------------------------------------------------------------------------------------------------------------------
 // The plan's steps
 
-/** Types that only prepare, join or hand on data. */
-const PREPARES: ReadonlySet<string | null> = new Set(["code", "merge", "fork", "join", "collect", "reduce"]);
-/** Words by which a code step does more than that. */
-const DECIDING = /\b(?:drop\w*|skip\w*|only|filter\w*|keeps?|remov\w*|stops?|limit\w*|caps?|capped|dedup\w*|unless|reject\w*|holds?|held|allow\w*|block\w*|eligib\w*|qualif\w*|if|when|whether|must|leave|leaves|cut\w*|threshold|routes?)\b/i;
 /** A sentence that also says what not to use or where not to send: what it names is then not all approved. */
 const RULES_OUT = /\b(?:not|never|no|without|except|instead of|rather than|avoid)\b|n't\b/i;
 const OTHERWISE = /^(?:default|else|otherwise|no|false|fail\w*|none|not\b.*|reject\w*)(?: route)?$/i;
@@ -162,7 +167,6 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
   const found = (n: string, of: readonly PlanStep[]) => of.find((x) => x.n === n);
   return rows.map((row, r): PlannedStep => {
     const item = items[sentence.get(r) ?? -1];
-    const kind = nodeKind(row.type);
     const fine = fineRow(row.type, row.name) ?? (item ? fineItem(item.text) : null);
     const n = item?.n ?? "";
     const step = item && [sends.outside, sends.reps, sends.audiences, sends.unknown, sends.inside].map((x) => found(n, x)).find(Boolean);
@@ -170,7 +174,7 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
     const role: Role = fine === "rep_task" ? "person"
       : fine === "message" || found(n, sends.outside) || sends.unknown.some((x) => x.n === n && x.loud) ? "sends"
       : fine === "audiences" || found(n, sends.audiences) ? "saves"
-      : PREPARES.has(kind) && item && [null, kind].includes(kindOfItem(item.text)) && !DECIDING.test(text) && !GUARDS.test(text) ? "prepares" : "decides";
+      : "other";
     const action = item ? actionOf(item.text) : null;
     const elsewhere = /\bdefault(?: route)?\s*(?:→|->|goes to|:)\s*([^.;]+)/i.exec(item ? oneLine(item.text) : "")?.[1];
     const isOther = (to: string) => !!elsewhere && fold(elsewhere).includes(fold(to.replace(LABEL, "")));
@@ -182,6 +186,7 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
       apps: appsIn(text),
       calls: !item ? null : /^\W*tool\s*\(clay_function/i.test(item.text) || itemKind(item.text) === "function_call" ? "function" : /^\W*tool\s*\(clay_action/i.test(item.text) || action ? "action" : null,
       functions: item ? [...new Set([...callsOf(item.text, functions), ...[...functions].filter(([, name]) => fold(name).length > 3 && fold(item.text).includes(fold(name))).map(([id]) => id)])] : [],
+      numbers: saidNumbers(`${row.name}. ${item?.text ?? ""}`),
       goes: row.goes.map((x) => ({ key: stepKey(x.to), other: x.on ? OTHERWISE.test(x.on) : elsewhere && row.goes.some((y) => isOther(y.to)) ? isOther(x.to) : null })),
       ...(starts ? { starts: true as const } : {}),
     };
@@ -212,7 +217,6 @@ const withApp = (action: string, app?: string) => `${action}${app ? ` (${appName
 const toolWords = (t: Tool): string => t.special === "message" ? "a message" : t.special ? "a rep task" : t.function ? `a call to the function ${t.function}` : t.action ? withApp(t.action, t.app) : t.raw;
 
 const idLike = (v: string) => /^[\w-]*\d[\w-]*$/.test(v) || /^\d+$/.test(v);
-const CLASSES = ["channel", "campaign", "sequence", "list", "segment", "audience", "table", "spreadsheet", "sheet", "object", "pipeline", "board", "project", "database"] as const;
 const hosts = (s: string) => [...s.matchAll(/https?:\/\/([^\s/"'`<>)]+)/gi)].map((m) => m[1]!.toLowerCase());
 const emails = (s: string) => [...s.matchAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g)].map((m) => m[0].toLowerCase());
 
@@ -223,7 +227,6 @@ function placesIn(text: string, sort: string): string[] {
   const word = new RegExp(`\\b${sort}s?\\s+(?:ids?\\s+|named\\s+|called\\s+)?(?:"([^"]+)"|\`([^\`]+)\`|\\(?([A-Za-z]*\\d[\\w-]*)\\)?)`, "gi");
   return [...new Set([...[...text.matchAll(word)].map((m) => (m[1] ?? m[2] ?? m[3])!), ...(sort === "channel" ? [...text.matchAll(/(?<![\w&])#[a-z][\w-]*/gi)].map((m) => m[0]) : [])])];
 }
-const keyWords = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_|-]+/g, " ").toLowerCase();
 /** What sort of place an input holds, by its name; null when it holds none. */
 export function placeSort(key: string): string | null {
   const words = keyWords(key);
@@ -262,12 +265,12 @@ function differs(p: PlannedStep, b: BuiltStep): [string, string][] {
   const built = tools.length ? tools.map(toolWords).join(", ") : typeWords(b.type);
   // A row says "tool" of a call to a workflow function too, when its sentence says that it calls one.
   const same = was === is || (p.calls === "function" && calling(was) === calling(is));
-  if (was && is && !same && !(PREPARES.has(was) && PREPARES.has(is) && p.role === "prepares")) return [[typeWords(p.type), tools.length ? `${typeWords(b.type)} with ${built}` : typeWords(b.type)]];
+  if (was && is && !same) return [[typeWords(p.type), tools.length ? `${typeWords(b.type)} with ${built}` : typeWords(b.type)]];
   const fine = fineRow(p.type, p.name);
   const special = fine === "rep_task" ? "rep_task" : fine === "message" ? "message" : null;
   if (special && !tools.some((t) => t.special === special)) return [[special === "message" ? "a message" : "a rep task", built]];
   const extra = tools.filter((t) => t.special && t.special !== special && p.role !== "person");
-  if (extra.length && p.type && (p.calls || p.actions.length || p.role === "saves" || p.role === "prepares")) return [[p.actions.length ? p.actions.join(" or ") : `${typeWords(p.type)}`, built]];
+  if (extra.length && p.type && (p.calls || p.actions.length || p.role === "saves" || nodeKind(p.type) !== "tool")) return [[p.actions.length ? p.actions.join(" or ") : `${typeWords(p.type)}`, built]];
   if (p.role === "saves" && b.does !== "saves") return [["a save to Clay's own Audiences", built]];
   const actions = tools.filter((t) => t.action);
   const calls = tools.filter((t) => t.function);
@@ -289,6 +292,14 @@ function differs(p: PlannedStep, b: BuiltStep): [string, string][] {
 const unnamed = (p: PlannedStep, b: BuiltStep): string[] =>
   b.does !== "outside" && b.does !== "unknown" ? []
   : b.tools.map(toolOf).filter((t) => (t.action && !p.actions.includes(t.action)) || (t.function && !p.functions.includes(t.function) && !(p.whole ?? "").includes(t.function)) || (t.special && p.role !== "person" && p.role !== "sends")).map(toolWords);
+
+/** Steps whose work is a text: a number the plan names stands in that text or nowhere, and texts aren't compared. */
+const TEXTS = new Set(["code", "agent"]);
+function numbersOf(p: PlannedStep, b: BuiltStep): Numbers | null {
+  if (!b.numbers) return null;
+  const n = compareNumbers(p.numbers, b.numbers, b.anywhere ?? [], p.approved);
+  return TEXTS.has(nodeKind(b.type) ?? "") || b.tools.some((t) => t === "message" || t === "rep_task") ? { ...n, missing: [] } : n;
+}
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What stood before what
@@ -316,7 +327,7 @@ function movedSteps(planned: readonly PlannedStep[], built: BuiltSteps, pairs: r
   const ids = new Set(built.steps.map((x) => x.id));
   const now = built.wires.filter((w) => ids.has(w.from) && ids.has(w.to));
   const roots = built.steps.filter((x) => { const into = built.wires!.filter((w) => w.to === x.id); return !into.length || into.some((w) => !ids.has(w.from)); }).map((x) => x.id);
-  const guards = pairs.filter((x) => x.plan.role === "decides" || x.plan.role === "person" || x.plan.asks);
+  const guards = pairs.filter((x) => x.plan.role === "other" || x.plan.role === "person" || x.plan.asks);
   return acting.flatMap(({ plan, step }): Moved[] => {
     const out: Moved = { step, past: [], route: [], unsaid: [] };
     for (const g of guards) {
@@ -338,7 +349,7 @@ function movedSteps(planned: readonly PlannedStep[], built: BuiltSteps, pairs: r
 // All of it
 
 export interface StepMatch {
-  pairs: { plan: PlannedStep; step: BuiltStep; places: Placed[]; unnamed: string[] }[];
+  pairs: { plan: PlannedStep; step: BuiltStep; places: Placed[]; unnamed: string[]; /** Null when the settings of the draft's step weren't read. */ numbers: Numbers | null }[];
   /** Steps of the draft that the plan doesn't have. */
   added: BuiltStep[];
   /** Steps of the plan that the draft doesn't have. */
@@ -361,7 +372,7 @@ export function matchSteps(planned: readonly PlannedStep[], built: BuiltSteps): 
     const [plan, step] = [ps[0]!, bs[0]!];
     const places = step.does === "outside" || step.does === "unknown" ? placesOf(plan, step) : [];
     const what = [...differs(plan, step), ...places.filter((x) => x.is === "other").map((x): [string, string] => [`${x.key} ${x.planned}`, `${x.key} ${x.value}`])];
-    out.pairs.push({ plan, step, places, unnamed: what.length ? [] : unnamed(plan, step) });
+    out.pairs.push({ plan, step, places, unnamed: what.length ? [] : unnamed(plan, step), numbers: numbersOf(plan, step) });
     if (what.length) out.changed.push({ plan, step, planned: what.map((x) => x[0]).join(" and "), built: what.map((x) => x[1]).join(" and ") });
   }
   out.moved = movedSteps(planned, built, out.pairs);
@@ -393,7 +404,5 @@ export function reasonsIn(lines: readonly string[], planned: readonly PlannedSte
   return { of: (kind, key) => reasons.get(`${kind}\n${key}`), edges, stray };
 }
 
-/** Whether a step nobody planned only prepares data: a code step or a merge that was judged to do nothing else. */
-export const onlyPrepares = (b: BuiltStep): boolean => b.does === "nothing" && PREPARES.has(nodeKind(b.type));
-/** What a dropped step was, the heaviest first: one that asks for a person's word or keeps somebody out, a person's task, one that sends (each a line of its own), one that decides anything else, one that only prepares data. */
-export const weightOf = (p: PlannedStep): 0 | 1 | 2 | 3 | 4 => (p.role === "person" ? 1 : p.asks ? 0 : p.role === "sends" ? 2 : p.role === "prepares" ? 4 : 3);
+/** What a dropped step was, the heaviest first: one that asks for a person's word or keeps somebody out, a person's task, one that sends (each a line of its own), and every other one. */
+export const weightOf = (p: PlannedStep): 0 | 1 | 2 | 3 => (p.role === "person" ? 1 : p.asks ? 0 : p.role === "sends" ? 2 : 3);

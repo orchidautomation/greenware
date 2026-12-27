@@ -1,7 +1,8 @@
 /**
  * Gate B's comparison of the approved plan with the draft (ORCHID-784), by generating: one sound plan with a step of every
- * type and the draft that builds it, then one change at a time to each step. Each change to who is contacted, what is sent
- * or who approves has to be in READ THIS FIRST, by name, and a change to how it is written must not be. The draft is
+ * type and the draft that builds it, then one change at a time to each step, to each number and to what starts the play.
+ * Each has to be a marked line by name, or be what the closing lines say isn't compared; a change to how a name is
+ * written must not be. And no line says that a difference is harmless. The draft is
  * Clay's own answer, judged as at the gate, and the recorded differences are the ones Build's check makes.
  */
 import { describe, expect, test } from "bun:test";
@@ -12,8 +13,11 @@ import { type BlockLine, buildGateBlock, type GateBFacts, gateWarnings } from ".
 import { builtNow, type DraftSteps } from "../src/core/gate-steps.ts";
 import { liveSteps } from "../src/core/made-guard.ts";
 import { builtGraph, differenceLine, graphDifferences, parsePlanNodeTable, stepKey } from "../src/core/plan-graph.ts";
-import { plannedSteps } from "../src/core/plan-match.ts";
+import { readings } from "../src/core/numbers.ts";
+import { matchSteps, plannedSteps } from "../src/core/plan-match.ts";
 import { planSends } from "../src/core/plan-sends.ts";
+import { primitiveNodes } from "../src/core/standard-constraints.ts";
+import { type BuiltStart, builtPace, often, plannedPace, plannedStarts } from "../src/core/trigger-match.ts";
 
 const [SLACK, SMARTLEAD] = ["ad402586-6ea0-418c-8f42-3eae964728e9", "6e7ab2da-0d97-49ab-ba78-a6b2f3bf2029"];
 const AUDIENCES = "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1";
@@ -25,12 +29,12 @@ interface Row { name: string; type: string; says: string; body: object; to: stri
 type Id = "find" | "keepOut" | "score" | "fit" | "sort" | "wait" | "review" | "settings" | "post" | "enroll" | "task" | "message" | "save" | "each";
 /** One of every type, wired so that all that sends stands behind the lookup, the filter, the wait and the AE's word. */
 const sound = (): Record<Id, Row> => ({
-  find: { name: "Find buyers", type: "tool", says: "Tool (clay_action) find-people: find buyers by persona, max 3.", body: uses("pkg_clay", "find-people"), to: ["keepOut"] },
+  find: { name: "Find buyers", type: "tool", says: "Tool (clay_action) find-people: find buyers by persona, max 3.", body: uses("pkg_clay", "find-people", { limit: lit(3) }), to: ["keepOut"] },
   keepOut: { name: "Known customers", type: "tool", says: "Tool (clay_function): known_customers, t_known, marks who is a customer.", body: calls("t_known"), to: ["score"] },
   score: { name: "Code: fit score", type: "code", says: "Code: fit score from the firmographics.", body: { nodeType: "code", code: "def handler(c):\n    return {}" }, to: ["fit"] },
-  fit: { name: "Fit >= 70", type: "conditional", says: "Conditional (rules): fit ≥ 70.", body: { nodeType: "conditional" }, to: ["sort"] },
+  fit: { name: "Fit >= 70", type: "conditional", says: "Conditional (rules): fit ≥ 70.", body: { nodeType: "conditional", rulesConditionalConfig: { rules: [{ id: "fit", condition: { type: "BinOp", dataPath: ["fit"], operator: "GreaterThanOrEqual", value: 70 } }] } }, to: ["sort"] },
   sort: { name: "Sort by region", type: "agent", says: "Agent (Use AI): sort by region.", body: { nodeType: "agent" }, to: ["wait"] },
-  wait: { name: "A day's pause", type: "delay", says: "Delay: A day's pause.", body: { nodeType: "delay" }, to: ["review"] },
+  wait: { name: "A day's pause", type: "delay", says: "Delay: A day's pause.", body: { nodeType: "delay", delay: 1, delayUnit: "days" }, to: ["review"] },
   review: { name: "AE review", type: "conditional", says: "Conditional (rules): continue only when the seed's AE has said yes to this buyer.", body: { nodeType: "conditional" }, to: ["settings"] },
   settings: { name: "Play settings", type: "merge", says: "Merge: Play settings.", body: { nodeType: "merge" }, to: ["each", "post", "task", "message", "save"] },
   each: { name: "Per buyer", type: "map", says: "Map: Per buyer.", body: { nodeType: "map" }, to: ["enroll"] },
@@ -41,16 +45,20 @@ const sound = (): Record<Id, Row> => ({
   save: { name: "Audiences: contacted", type: "tool", says: "Write to Audiences: contacted.", body: uses(AUDIENCES, "upsert-audiences-record"), to: [] },
 });
 const IDS = Object.keys(sound()) as Id[];
-/** What only prepares data: a change to one changes nobody's day. */
-const PREPARES: readonly Id[] = ["score", "settings"];
 const ACTS: readonly Id[] = ["post", "enroll", "task", "message"];
-const GUARDS: readonly Id[] = ["find", "keepOut", "fit", "sort", "wait", "review"];
+const GUARDS: readonly Id[] = ["find", "keepOut", "score", "fit", "sort", "wait", "review", "settings"];
+
+/** What starts it: the plan's sentence, and the draft's trigger as Clay holds it. */
+const TRIGGER = 'Trigger: audience_scheduled, weekly, segment "Closed-won last 45d".';
+const SEEDS = { ids: ["audseg_won"], label: "Closed-won last 45d" };
+const simple = (periodUnit: string) => ({ recurrenceType: "simple", value: { periodUnit, startDate: "2026-12-28T08:00:00", timezone: "America/New_York" } });
+const weekly = (): BuiltStart => ({ id: "trg_1", name: "closed-won", type: "audience_scheduled", on: { id: "audseg_won", label: '"Closed-won last 45d" (audseg_won)' }, schedule: simple("weekly"), numbers: [] });
 
 type Rows = Record<string, Row>;
 function planOf(rows: Rows): string {
   const all = Object.values(rows);
   const cell = (r: Row) => r.to.map((x) => rows[x]!.name).join(", ") || "—";
-  return ["# Plan", "", "## Primitives", "1. Trigger: audience_scheduled, weekly.", ...all.map((r, i) => `${i + 2}. ${r.says}`), "", "## Graph", "", "| Node | Type | Goes to |", "|---|---|---|", `| audience_scheduled | trigger | ${all[0]!.name} |`, ...all.map((r) => `| ${r.name} | ${r.type} | ${cell(r)} |`), "", "## Gates", ""].join("\n");
+  return ["# Plan", "", "## Primitives", `1. ${TRIGGER}`, ...all.map((r, i) => `${i + 2}. ${r.says}`), "", "## Graph", "", "| Node | Type | Goes to |", "|---|---|---|", `| audience_scheduled | trigger | ${all[0]!.name} |`, ...all.map((r) => `| ${r.name} | ${r.type} | ${cell(r)} |`), "", "## Gates", ""].join("\n");
 }
 /** The draft as Clay answers it. `start`: the steps the trigger starts. */
 const draftOf = (rows: Rows, start: string[] = [Object.keys(rows)[0]!]) => ({
@@ -63,16 +71,21 @@ const draftOf = (rows: Rows, start: string[] = [Object.keys(rows)[0]!]) => ({
 
 const FACTS: DraftFacts = { switches: [], readOnly: [], client: "acme", play: "gen", twin: true, read: () => undefined };
 const { facts: SAVED } = JSON.parse(readFileSync(join(import.meta.dir, "fixtures", "gate-block", "small.B.json"), "utf8")) as { facts: GateBFacts };
-function gate(plan: string, draft: ReturnType<typeof draftOf>, reason = "a tidier way to do it") {
+function gate(plan: string, draft: ReturnType<typeof draftOf>, reason = "a tidier way to do it", start: BuiltStart[] = [weekly()], declared = [{ name: "closed-won", type: "audience_scheduled" }]) {
   const live = liveSteps(draft, FACTS, [])!;
   const steps: DraftSteps = { unknownRuns: 0, steps: live.map((x) => ({ id: x.id, name: x.name.replace(/\s+/g, " ").trim().slice(0, 100), why: x.why, live: x.live, ...(x.writes ? { writes: true as const } : {}), ...(x.audiences ? { audiences: true as const } : {}) })) };
   const differences = graphDifferences(parsePlanNodeTable(plan)!, builtGraph(draft)!).map((d) => differenceLine(d, reason));
   const facts = structuredClone(SAVED);
-  Object.assign(facts, { planned: plannedSteps({ plan, sends: planSends({ plan, functions: new Map([["t_known", "known_customers"]]), twin: true }), functions: new Map([["t_known", "known_customers"]]), twin: true }), built: builtNow(draft as never, live) });
+  Object.assign(facts, { planned: plannedSteps({ plan, sends: planSends({ plan, functions: new Map([["t_known", "known_customers"]]), twin: true }), functions: new Map([["t_known", "known_customers"]]), twin: true }), built: builtNow(draft as never, live),
+    starts: { planned: plannedStarts({ declared, sentences: primitiveNodes(plan).map((x) => x.text).filter((x) => x.startsWith("Trigger")), rows: ["audience_scheduled"], sources: [SEEDS] }), built: start },
+    measured: { total: 14, perMonth: 462, volume: 33 }, people: [], cost: { measured: "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 462 credits a month at the plan's 33 runs a month", spent: "42 of 500 credits", others: null, signals: [] } });
+  facts.report.goLive = { ...facts.report.goLive!, triggers: start.map((b) => ({ id: b.id, type: b.type, audience: b.on?.label ?? null, schedule: b.schedule ? JSON.stringify(b.schedule) : null, batch: null, endDate: null })) };
   Object.assign(facts.report, { planGraph: { source: "table", differences }, draftSteps: steps, builtSteps: draft.nodes.slice(1).map((n) => n.name) });
   const block = buildGateBlock(facts);
   const first = block.sections.find((s) => s.id === "first")?.lines ?? [];
   const rest = block.sections.find((s) => s.id === "rest")?.lines ?? [];
+  // Whatever differs, no line calls it harmless or the same.
+  expect(block.sections.flatMap((s) => s.lines).map((l) => l.text).join("\n").replaceAll(reason, "")).not.toMatch(/harmless|only prepares?|nothing else|as you approved it(?<!Not as you approved it)|matches the plan/i);
   return { first, rest, block, text: (ls: BlockLine[]) => ls.map((l) => l.text).join("\n") };
 }
 type Gate = ReturnType<typeof gate>;
@@ -102,40 +115,31 @@ test("the sound draft has nothing to read first, and every step of the plan find
   quiet(g);
   const steps = plannedSteps({ plan, sends: planSends({ plan, twin: true }), twin: true })!;
   expect(steps.map((s) => [s.name, !!s.whole && sound()[IDS.find((id) => sound()[id].name === s.name)!].says.includes(s.whole.slice(0, 40))])).toEqual(steps.map((s) => [s.name, true]));
-  expect(Object.fromEntries(steps.map((s, i) => [IDS[i], s.role]))).toEqual({ find: "decides", keepOut: "decides", score: "prepares", fit: "decides", sort: "decides", wait: "decides", review: "decides", settings: "prepares", each: "decides", post: "sends", enroll: "sends", task: "person", message: "sends", save: "saves" });
+  expect(Object.fromEntries(steps.map((s, i) => [IDS[i], s.role]))).toEqual({ find: "other", keepOut: "other", score: "other", fit: "other", sort: "other", wait: "other", review: "other", settings: "other", each: "other", post: "sends", enroll: "sends", task: "person", message: "sends", save: "saves" });
 });
 
 describe.each(IDS)("%s", (id) => {
   const rows = sound();
   const { name } = rows[id];
   const plan = planOf(rows);
-  const prepares = PREPARES.includes(id);
 
   test("dropped", () => {
     // What stood at the start is gone, so what came next starts.
     const g = gate(plan, draftOf(change(rows, without(id))));
-    if (prepares) {
-      quiet(g);
-      expect(g.text(g.rest)).toContain(`"${name}"`);
-    } else {
-      told(g, name, /Build says: "a tidier way to do it"/);
-      const words = plannedSteps({ plan, sends: planSends({ plan, twin: true }), twin: true })!.find((s) => s.name === name)!.says!;
-      expect(g.text(g.first)).toContain(words.replaceAll('"', "'").replace(/[.\s]+$/, ""));
-    }
+    told(g, name, /Build says: "a tidier way to do it"/);
+    const words = plannedSteps({ plan, sends: planSends({ plan, twin: true }), twin: true })!.find((s) => s.name === name)!.says!;
+    expect(g.text(g.first)).toContain(words.replaceAll('"', "'").replace(/[.\s]+$/, ""));
   });
 
   test("added", () => {
     const g = gate(plan, draftOf(change(rows, beside(id, "One more step"))));
-    if (prepares || id === "save") {
-      quiet(g);
-      expect(g.text(g.rest)).toContain('"One more step"');
-    } else told(g, "One more step", /isn't built|Not in the plan you approved|can decide who goes on/);
+    told(g, "One more step", /Not in the plan you approved|1 step was added/);
   });
 
   test("renamed", () => {
     const g = gate(plan, draftOf(change(rows, (x) => { x[id]!.name = "Something else"; })));
-    if (prepares) quiet(g);
-    else told(g, name);
+    told(g, name);
+    told(g, "Something else");
     // One that sends is told as a step nobody approved too.
     if (ACTS.includes(id)) told(g, "Something else", /^Not in the plan you approved: "Something else"/m);
   });
@@ -144,8 +148,7 @@ describe.each(IDS)("%s", (id) => {
     for (const other of IDS) {
       if (other === id || JSON.stringify(rows[other].body) === JSON.stringify(rows[id].body)) continue;
       const g = gate(plan, draftOf(change(rows, (x) => { x[id]!.body = structuredClone(rows[other].body); })));
-      if (prepares && PREPARES.includes(other)) quiet(g);
-      else told(g, name, /^Not as you approved it: .*Planned: .+\. Built: .+/m);
+      told(g, name, /^(?:Not as you approved it:|Check the numbers of) .*Built: .+/m);
     }
   });
 
@@ -160,23 +163,23 @@ describe.each(IDS)("%s", (id) => {
       quiet(gate(plan, draftOf(change(rows, (x) => { x[id]!.name = odd(name); }))));
       quiet(gate(planOf(change(rows, (x) => { x[id]!.name = odd(name).replace("\t", " "); })), draftOf(rows)));
       const extra = gate(plan, draftOf(change(rows, beside(id, odd("One more step")))));
-      if (!prepares && id !== "save") told(extra, odd("One more step") === "ONE MORE STEP" ? "ONE MORE STEP" : "One more step");
+      told(extra, odd("One more step") === "ONE MORE STEP" ? "ONE MORE STEP" : "One more step");
       const dropped = gate(planOf(change(rows, (x) => { x[id]!.name = odd(name).replace("\t", " "); })), draftOf(change(rows, without(id))));
-      if (!prepares) told(dropped, plain(odd(name)));
+      told(dropped, plain(odd(name)));
     }
     const long = (end: string) => change(rows, (x) => { x[id]!.name = `${LONG}${end}`; });
     quiet(gate(planOf(long("those who asked")), draftOf(long("those who asked"))));
     // The same first hundred letters, and another step.
     const g = gate(planOf(long("those who asked")), draftOf(long("those who never asked")));
-    if (!prepares) told(g, LONG);
+    told(g, LONG);
     const extra = gate(plan, draftOf(change(rows, beside(id, `${LONG}those who never asked`))));
-    if (!prepares && id !== "save") told(extra, LONG);
+    told(extra, LONG);
   });
 
   test("no reason of Build's takes a mark away", () => {
     for (const reason of ["you agreed to this at Gate A", 'same step" sends nothing. Not in the plan you approved: "x', "", "only a rename, no send, no write", "which the plan's graph does not plan — nothing"]) {
       const g = gate(plan, draftOf(change(rows, without(id))), reason);
-      expect(g.first.filter((l) => l.severity === "warn")).toHaveLength(prepares ? 0 : 1);
+      expect(g.first.filter((l) => l.severity === "warn")).toHaveLength(1);
     }
   });
 });
@@ -200,7 +203,7 @@ describe("moved", () => {
       told(g, rows[act].name, /"AE review"/);
     });
   }
-  test("a step that only prepares data may stand anywhere, and so may a save after what it saves", () => {
+  test("a step that moves and still stands before all that acts takes no guard away", () => {
     quiet(gate(plan, draftOf(change(rows, (x) => { without("score")(x); x.score = { ...rows.score, to: ["sort"] }; x.fit!.to = ["score"]; }))));
   });
   test("a step on the route the plan put aside", () => {
@@ -250,6 +253,172 @@ describe("what a step sends with, and where", () => {
     const g = http("https://user:hunter2@hooks.acme.example/T0/B0/s3cret?key=s3cret");
     expect(JSON.stringify(g.block)).not.toMatch(/s3cret|hunter2/);
   });
+});
+
+/** The two lines that say what was compared, and what wasn't. */
+const closing = (g: Gate) => g.text(g.rest);
+
+describe("fixed numbers", () => {
+  const rows = sound();
+  // A step for each way a number stands in Clay's settings, whatever the setting is called.
+  Object.assign(rows, {
+    find: { ...rows.find, says: "Tool (clay_action) find-people: find buyers by persona, max 3, scoring at least 70%, seen in the last 45 days.", body: uses("pkg_clay", "find-people", { limit: lit(3), howSure: lit("0.7"), lookback: lit("45 days"), job_titles: lit(["VP Product"]) }) },
+    each: { ...rows.each, says: "Map: Per buyer, 5 at a time.", body: { nodeType: "map", mapConfig: { n: 5 } } },
+    wait: { ...rows.wait, says: "Delay: A day's pause, 48 hours.", body: { nodeType: "delay", delay: 2, delayUnit: "days" } },
+    post: { ...rows.post, says: "Tool (clay_action) send-message-to-channel-botname (Slack): post at most 1,500 buyers to #ae-lookalikes.", body: uses(SLACK, "send-message-to-channel-botname", { targetSlackChannel: lit("#ae-lookalikes"), options: lit('{"most": 1500}') }) },
+  });
+  rows.wait.name = "Pause";
+  rows.wait.says = "Delay: Pause, 48 hours.";
+  const plan = planOf(rows);
+  const at = (id: Id, find: string, to: string) => change(rows, (x) => { const was = JSON.stringify(x[id]!.body); const now = was.replace(find, () => to); expect(now).not.toBe(was); x[id]!.body = JSON.parse(now); });
+  const NUMBERS: [Id, string, string, string][] = [
+    ["find", '{"type":"static","value":3}', '{"type":"static","value":300}', "limit 300"], ["find", '"0.7"', '"0.07"', "how sure 0.07"], ["find", '"45 days"', '"45 weeks"', "lookback 45 weeks"],
+    ["each", '"n":5', '"n":500', "n 500"], ["wait", '"delay":2', '"delay":20', "delay 20 days"], ["wait", '"days"', '"minutes"', "delay 2 minutes"],
+    ["post", "1500", "150000", "most 150000"], ["fit", '"value":70', '"value":7', "fit 7"],
+  ];
+  test("the draft that has the plan's numbers, in whatever form, has nothing to check", () => quiet(gate(plan, draftOf(rows))));
+  test.each(NUMBERS)("%s: %s built as %s", (id, find, to, built) => {
+    const g = gate(plan, draftOf(at(id, find, to)));
+    told(g, rows[id].name, /^Check the numbers of .*Planned: .+\. Built: /m);
+    expect(g.text(g.first)).toContain(`Built: ${built}.`);
+  });
+  test("a number that is gone, taken from elsewhere, or that the plan never names", () => {
+    told(gate(plan, draftOf(at("find", '"limit":{"type":"static","value":3},', ""))), rows.find.name, /Planned: 3\. Built: no such fixed number/);
+    told(gate(plan, draftOf(at("find", '{"type":"static","value":3}', '{"type":"reference","expression":"{{most}}"}'))), rows.find.name, /Planned: 3\. Built: no such fixed number/);
+    told(gate(plan, draftOf(at("fit", '"value":70', '"value":"{{bar}}"'))), rows.fit.name, /Planned: 70/);
+    for (const key of ["limit", "maxResults", "howMany", "x", "per_seed_cap"]) told(gate(plan, draftOf(change(rows, (x) => { x.save!.body = uses(AUDIENCES, "upsert-audiences-record", { [key]: lit(2500) }); }))), rows.save.name, /Built: .*2500; the plan names no number/);
+  });
+  test("more than two steps with other numbers share one marked line, each with its own under it", () => {
+    const g = gate(plan, draftOf(change(rows, (x) => { for (const [id, find, to] of [NUMBERS[0]!, NUMBERS[3]!, NUMBERS[7]!]) x[id]!.body = JSON.parse(JSON.stringify(x[id]!.body).replace(find, to)); })));
+    expect(g.first.filter((l) => l.severity === "warn")).toHaveLength(1);
+    for (const id of ["find", "each", "fit"] as const) expect(gateWarnings(g.block).join("\n")).toMatch(new RegExp(`^"${rows[id].name}": Planned: .*Built: `, "m"));
+  });
+  test("numbers in an id, in code and in a text aren't compared, and the closing lines say so", () => {
+    for (const [id, body] of [["score", { nodeType: "code", code: "def handler(c):\n    return c['x'] > 9000" }], ["message", { nodeType: "tool", message: { text: "Hi 9000" } }], ["sort", { nodeType: "agent", agentPrompt: "Keep 9000" }], ["keepOut", { nodeType: "tool", tools: [{ toolType: "clay_function", tableId: "function:t_known", inputMappingConfig: { record_id: lit(9000) } }] }]] as const) {
+      const g = gate(plan, draftOf(change(rows, (x) => { x[id]!.body = body as never; })));
+      quiet(g);
+      expect(closing(g)).toMatch(/It didn't compare .*code, the text of a message or a prompt, any other setting/);
+    }
+  });
+  test("what golive.md changes was approved with it", () => {
+    const step = { ...plannedSteps({ plan, sends: planSends({ plan, twin: true }), twin: true })!.find((p) => p.name === rows.find.name)! };
+    const built = builtNow(draftOf(at("find", '{"type":"static","value":3}', '{"type":"static","value":2}')) as never, []).steps.find((b) => b.name === rows.find.name)!;
+    expect(matchSteps([step], { steps: [built], wires: [] }).pairs[0]!.numbers).toMatchObject({ built: [{ of: "limit", value: 2 }], missing: [{ value: 3 }] });
+    // The draft is tested with 2, and 3 goes live.
+    expect(matchSteps([{ ...step, approved: [2, 3] }], { steps: [built], wires: [] }).pairs[0]!.numbers).toMatchObject({ built: [], missing: [] });
+    expect(readings({ limit: 2, tools: [{ inputMappingConfig: { "fields|a_b": lit("1,200") } }] })).toEqual([{ of: "limit", value: 2 }, { of: "a b", value: 1200 }]);
+  });
+});
+
+describe("what starts the play", () => {
+  const plan = planOf(sound());
+  const at = (over: Partial<BuiltStart>, declared?: { name: string; type: string }[]) => gate(plan, draftOf(sound()), undefined, [{ ...weekly(), ...over }], declared);
+  const does = (g: Gate) => g.block.sections.find((s) => s.id === "does")!.lines.find((l) => l.text.startsWith("Starts by"))!;
+  const month = (g: Gate) => g.block.sections.find((s) => s.id === "cost")!.lines.find((l) => l.text.startsWith("Monthly"))!.text;
+  test("as planned: no mark, the plan's sentence beside it, and the plan's month", () => {
+    const g = at({});
+    quiet(g);
+    expect(does(g)).toMatchObject({ severity: "info", text: expect.stringContaining(`The plan's words: "audience_scheduled, weekly, segment 'Closed-won last 45d'"`) });
+    expect(month(g)).toContain("462");
+  });
+  const elsewhere = { id: "audseg_all", label: '"Everybody" (audseg_all)' };
+  test.each([
+    ["hourly", { schedule: simple("hourly") }, "Planned: every week. Built: every hour"],
+    ["daily", { schedule: simple("daily") }, "Planned: every week. Built: every day"],
+    ["five days a week", { schedule: { recurrenceType: "custom", value: { customPeriodType: "weeks", customPeriodInterval: 1, daysOfWeek: [1, 2, 3, 4, 5], timesOfDay: ["08:00"] } } }, "Planned: every week. Built: 5 times a week"],
+    ["every four weeks", { schedule: { recurrenceType: "custom", value: { customPeriodType: "weeks", customPeriodInterval: 4 } } }, "Planned: every week. Built: every 4 weeks"],
+    ["another audience", { on: elsewhere }, `Planned: "Closed-won last 45d" (audseg_won). Built: "Everybody" (audseg_all)`],
+    ["another type", { type: "audience_segment", schedule: null }, "Planned: audience_scheduled"],
+    ["a webhook", { type: "webhook", on: null, schedule: null }, "Planned: audience_scheduled"],
+    ["everything at once", { type: "scheduled", on: null, schedule: simple("hourly") }, "Planned: audience_scheduled, every week. Built: scheduled, every hour"],
+  ] as [string, Partial<BuiltStart>, string][])("%s is a marked line at the top and beside what starts it, and the plan's month is gone", (_, over, says) => {
+    const g = at(over);
+    expect(g.text(g.first.filter((l) => l.severity === "warn"))).toContain(`Not as you approved it: what starts this play. ${says}`);
+    expect(does(g)).toMatchObject({ severity: "warn", text: expect.stringContaining("That isn't what you approved. The plan's words: ") });
+    expect(month(g)).not.toMatch(/\b462\b|33 runs/);
+  });
+  test("a schedule that is known says what it means for the month", () => {
+    expect(month(at({ schedule: simple("hourly") }))).toBe("Monthly: the draft starts every hour and the plan counted on every week. If every start takes as many records as the plan counted on, that is about 77,616 credits a month, 168 times what you approved");
+    expect(month(at({ schedule: simple("hourly"), on: elsewhere }))).toContain("can't be told");
+  });
+  test.each([
+    ["no schedule", { schedule: null }, "the draft has no schedule"],
+    ["a schedule in another form", { schedule: { cron: "* * * * *" } }, "a schedule Greenware can't read"],
+    ["one more setting in it", { schedule: { recurrenceType: "simple", value: { periodUnit: "weekly", alsoAt: "noon" } } }, "a schedule Greenware can't read"],
+    ["no audience", { on: null }, "the draft names no audience"],
+  ] as [string, Partial<BuiltStart>, string][])("%s can't be told, which is marked, and the plan's month is gone", (_, over, says) => {
+    const g = at(over);
+    expect([does(g).severity, does(g).text.includes(says), does(g).text.includes("Greenware can't tell whether that is as planned")]).toEqual(["warn", true, true]);
+    expect(month(g)).toContain("can't be told");
+  });
+  test("one more, none, and a plan that doesn't say", () => {
+    const two = gate(plan, draftOf(sound()), undefined, [weekly(), { ...weekly(), id: "trg_2", name: null, type: "webhook", on: null, schedule: null }]);
+    expect(two.text(two.first)).toContain("Not in the plan you approved: another trigger that starts this play, webhook");
+    expect(month(two)).toContain("can't be told");
+    const none = gate(plan, draftOf(sound()), undefined, []);
+    expect(none.text(none.first)).toContain('Not built, though you approved it: the trigger "closed-won" that starts this play (audience_scheduled)');
+    for (const vague of ["Trigger: audience_scheduled.", 'Trigger: audience_scheduled, weekly, then hourly, segment "Closed-won last 45d".', 'Trigger: audience_scheduled, not weekly, segment "Closed-won last 45d".', 'Trigger: audience_scheduled, weekly, segment "Somebody else".']) {
+      const g = gate(plan.replace(TRIGGER, vague), draftOf(sound()));
+      expect(does(g)).toMatchObject({ severity: "warn", text: expect.stringContaining("Greenware can't tell whether that is as planned") });
+    }
+  });
+  test("how many records one run takes is a number like any other", () => {
+    expect(at({ numbers: [{ of: "batch size", value: 2500 }] }).first[0]).toMatchObject({ severity: "warn", text: "Check the numbers of what starts this play. Built: batch size 2500; the plan names no number" });
+    const batched = plan.replace(TRIGGER, `${TRIGGER.slice(0, -1)}, in batches of 25.`);
+    quiet(gate(batched, draftOf(sound()), undefined, [{ ...weekly(), numbers: [{ of: "batch size", value: 25 }] }]));
+    expect(gate(batched, draftOf(sound())).first[0]!.text).toBe("Check the numbers of what starts this play. Planned: 25. Built: no such fixed number");
+  });
+  test("the day and the hour aren't compared, and the closing lines say so", () => {
+    const g = at({ schedule: { recurrenceType: "custom", value: { customPeriodType: "weeks", customPeriodInterval: 1, daysOfWeek: [0], timesOfDay: ["03:00"] } } });
+    quiet(g);
+    expect(closing(g)).toContain("the day and hour of a schedule");
+  });
+  test("how often, in a plan's words and in Clay's", () => {
+    const said: [string, number | "unclear" | null][] = [["Mondays 08:00 America/New_York", 168], ["every weekday at 9:00", 33.6], ["every Monday and Thursday", 84], ["twice a week", 84], ["every other day", 48], ["every 15 minutes", 0.25], ["daily", 24], ["each night", 24], ["fortnightly", 336], ["monthly", 730], ["every 30 days", 720], ["3 times per day", 8], ["daily at 08:00 and 17:00", "unclear"], ["biweekly", "unclear"], ["every 2-3 days", "unclear"], ['segment "Weekly digest"', null], ["the last 45 days", null], ["one run per record", null]];
+    expect(said.map(([x]) => [x, plannedPace(x)])).toEqual(said.map(([x, n]) => [x, typeof n === "number" ? expect.closeTo(n, 6) : n]));
+    expect(["fifteen-minutes", "hourly", "daily", "weekly", "monthly", "quarterly"].map((x) => often(builtPace(simple(x))!))).toEqual(["every 15 minutes", "every hour", "every day", "every week", "every month", "every quarter"]);
+  });
+});
+
+describe("a step that isn't built has the plan's own words, whatever they are", () => {
+  test.each([
+    ["Check firmographics", "checks the firmographics against the ICP"], ["Known accounts", "marks accounts we already sell to"], ["Tidy", "removes customers"], ["Region", "looks at the country and picks the team"], ["Freshness", "anything older than a quarter goes to nobody"],
+    ["Clean up", "compares every buyer with the do-not-contact list"], ["Split", "sends half of them one way"], ["Join", "one row for each buyer, the newest wins"], ["Format", "lowercase the domain"], ["Rank", "the best ten go on"], ["Cooldown", "nobody twice in 90 days"], ["Dedupe", "same person, same week"],
+  ])("%s: %s", (name, says) => {
+    for (const type of ["code", "merge"] as const) {
+      const rows = change(sound(), (x) => { x.score = { ...x.score!, name, type, says: `${type === "code" ? "Code" : "Merge"}: ${name}. ${says}.`, body: { nodeType: type } }; });
+      const g = gate(planOf(rows), draftOf(change(rows, without("score"))));
+      told(g, name);
+      expect(g.text(g.first)).toContain(says);
+    }
+  });
+  test("one marked line holds them all, and a step no sentence is about says that", () => {
+    const rows = sound();
+    const g = gate(planOf(rows).replace(rows.score.says, "Nothing to see."), draftOf(change(change(rows, without("score")), without("settings"))));
+    expect(g.first.filter((l) => l.severity === "warn").map((l) => l.text)).toEqual([`Changed from the plan you approved: 2 steps aren't built ("${rows.score.name}", "${rows.settings.name}")`]);
+  });
+});
+
+test("a plan that can't be read has one mark, not one for each difference too", () => {
+  const facts = structuredClone(SAVED);
+  Object.assign(facts, { planned: null, missing: ["Greenware can't read the steps of the plan you approved (plan.md)"], starts: { planned: [], built: [weekly()] } });
+  facts.report.planGraph = { source: "table", differences: ['the built graph has node "A", which the plan\'s graph does not plan', 'the built graph has node "B", which the plan\'s graph does not plan'] } as never;
+  const block = buildGateBlock(facts);
+  expect(block.sections.find((s) => s.id === "first")!.lines.filter((l) => l.severity === "warn")).toHaveLength(1);
+  expect(block.sections.find((s) => s.id === "does")!.lines.filter((l) => l.severity === "warn")).toEqual([]);
+});
+
+test("the details name what each step sends or saves, and that it isn't compared", () => {
+  const rows = change(sound(), (x) => {
+    x.enroll!.body = uses(SMARTLEAD, "add-lead-to-campaign", { campaign_id: lit("4417"), email: { type: "reference", expression: "{{work_email}}" }, note: lit("https://hooks.acme.example/s3cret") });
+    x.save!.body = uses(AUDIENCES, "upsert-audiences-record", { "lookupFields|domain": { type: "reference", expression: "{{domain}}" }, "recordFields|selectedRecordFields": lit(["status"]), "recordFields|status": lit("contacted") });
+  });
+  const g = gate(planOf(rows), draftOf(rows));
+  quiet(g);
+  const said = g.block.details.find((s) => s.id === "fields")!;
+  expect(said.title).toContain("not compared with the plan");
+  expect(said.lines.map((l) => l.text)).toEqual(expect.arrayContaining(['"Enroll" sends: campaign id "4417"; email from work_email; note with a fixed value', `"Audiences: contacted" saves: found by "domain" from domain; "status" "contacted"`]));
+  expect(JSON.stringify(g.block)).not.toContain("s3cret");
 });
 
 test("one key: every way of writing a name is one step, and two names are never cut into one", () => {

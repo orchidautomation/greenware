@@ -17,8 +17,10 @@ import { buildsFunction } from "./pipeline.ts";
 import { changeCommand } from "./questions.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { stepKey } from "./plan-graph.ts";
+import { keyWords, mentions, readings } from "./numbers.ts";
 import { type BuiltStep, type BuiltSteps, ELSEWHERE, placeSort } from "./plan-match.ts";
 import { answered } from "./read-only-functions.ts";
+import { secretsIn } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { passingOf } from "./wait-out.ts";
@@ -252,6 +254,26 @@ function sendsTo(body: Raw): Record<string, string> {
   return out;
 }
 
+const REFERS = /\{\{\s*([^{}]+?)\s*\}\}/g;
+const refers = (v: unknown): string[] => [...new Set([...JSON.stringify(v ?? "").matchAll(REFERS)].map((m) => oneLineOf(m[1]!).slice(0, 80)))];
+/** What a step sends or saves, one input each and where it comes from, as the draft says it: nothing compares it with the plan. A text or an address is only said to be there, because it can hold a secret. */
+function holdsOf(body: Raw): string[] {
+  const out: string[] = [];
+  for (const tool of Array.isArray(body.tools) ? body.tools.filter(isRecord) : []) {
+    for (const [key, set] of Object.entries(isRecord(tool.inputMappingConfig) ? tool.inputMappingConfig : {})) {
+      const [group, field = key] = key.split("|", 2) as [string, string?];
+      if (/^selected/.test(field)) continue;
+      const name = field === key ? keyWords(key) : `${/lookup/i.test(group) ? "found by " : ""}"${oneLineOf(field)}"`;
+      const value = literal(set);
+      const from = refers(set);
+      const short = typeof value === "number" || typeof value === "boolean" || (typeof value === "string" && value.length <= 60 && !/:\/\/|\n/.test(value) && !secretsIn(`${key}: ${value}`).length) ? oneLineOf(String(value)) : null;
+      out.push(`${name} ${from.length ? `from ${from.join(", ")}` : short !== null ? `"${short}"` : value === undefined ? "from another step or the record" : "with a fixed value"}`);
+    }
+  }
+  for (const [key, what] of [["message", "the message"], ["repTask", "the rep task"]] as const) if (body[key] !== undefined) out.push(`${what} names ${refers(body[key]).join(", ") || "no field"}`);
+  return out.map((x) => x.slice(0, 200)).slice(0, 60);
+}
+
 /** Every step of the draft as it is now, with what each was judged to do: what Gate B compares with the plan. One that isn't in `live` was judged and does nothing. */
 export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): BuiltSteps {
   const judged = new Map(live.map((x) => [x.id, x]));
@@ -263,7 +285,7 @@ export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): Bu
       const x = judged.get(id);
       const inside = x?.quiet ? x.within ?? [] : [];
       return {
-        id, key: stepKey(name), name, type: nodeType, tools, to: sendsTo(n),
+        id, key: stepKey(name), name, type: nodeType, tools, to: sendsTo(n), numbers: readings(n), anywhere: mentions(n), ...(x ? { holds: holdsOf(n) } : {}),
         ...(!x ? { does: "nothing" as const }
           : inside.length ? { does: inside.some((w) => w.writes) ? "outside" as const : "unknown" as const, why: `calls a function with ${inside.length === 1 ? "a step" : "steps"} that may send or write: ${inside.map((w) => `"${oneLineOf(w.name).slice(0, 100)}"`).join(", ")}` }
           : { does: x.audiences ? "saves" as const : x.writes ? "outside" as const : "unknown" as const, why: oneLineOf(x.why) }),

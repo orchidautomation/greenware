@@ -1253,7 +1253,7 @@ The plan doesn't declare what that step does: it is an agent, it calls a functio
 
 ### Gate B says "Not in the plan you approved"
 
-Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Remove <step>'`. "Not built, though you approved it" is the other way round: the plan has the step and the draft doesn't. "Changed from the plan you approved" lists the other conditions, waits and lookups that weren't built or were added. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands right under it.
+Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Remove <step>'`. "Not built, though you approved it" is the other way round: the plan has the step and the draft doesn't. "Changed from the plan you approved" lists all the other steps that weren't built or were added, whatever they do: a step that looks like it only prepares data can be what keeps customers out, so read the plan's sentence for each. "gw couldn't match this step to the plan" means the plan has the step in its graph and no sentence for it. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands right under it.
 
 ### Gate B says "Not as you approved it", "Not where you approved it" or "can't tell which is which"
 
@@ -1262,6 +1262,14 @@ The step has the name you approved, and the draft's one has another type, action
 ### Gate B says "The plan doesn't name what … uses" or "Check where … goes"
 
 The plan has the step and doesn't name the Clay action it was built with, or it names a channel or campaign while the draft holds its id. Greenware can't tell whether it is what you approved, so look at the step in Clay. To have the plan say it next time, name the action and the id in the step's sentence.
+
+### Gate B says "Not as you approved it: what starts this play", or marks "Starts by …"
+
+The draft starts by another trigger, on another audience or signal, or at another pace than the plan says: `Planned: every week. Built: every hour`. That decides who enters the play and what a month costs, so the monthly cost no longer uses the plan's runs. To have it built as planned: `gw reject <client>/<play> --gate B --to build --comment 'Build the trigger as planned: weekly'`. "Greenware can't tell whether that is as planned" means the plan or the draft leaves that part out, or has it in a form Greenware can't read. Look at the trigger in Clay. In simulated Clay a draft often names no audience and no schedule.
+
+### Gate B says "Check the numbers of …"
+
+A fixed number in that step's settings isn't in the plan's sentence for it, such as `Planned: 25. Built: limit 2500`, or the sentence has a number the step doesn't. If the draft's number is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Find similar companies: cap 25 per seed'`. "The plan names no number" means nobody approved one: have the plan name its limits next time.
 
 ### Gate B says "Build recorded a difference that Greenware can't match with the plan and the draft"
 

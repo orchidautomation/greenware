@@ -92,7 +92,7 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 }, 30_000);
 
-test("Gate B and ops.md show what test runs measured: data and action credits, how many runs, and a month at the plan's volume (ORCHID-740)", async () => {
+test("Gate B and ops.md show what test runs measured: data and action credits, how many runs, and a month only at the draft's own pace (ORCHID-740, ORCHID-784)", async () => {
   const ref = await gateB();
   const play = loadPlay(t.f, ref);
   const m = showJson(t.f, play).credits.measured!;
@@ -102,7 +102,9 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   const line = `${m.perRun} credits (${m.data} data + ${m.action} action), the mean of ${m.runs} completed test runs`;
   const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain(line);
-  expect(text).toContain(`${m.perMonth} credits a month at the plan's`);
+  // Simulated Clay's draft has no schedule, so the plan's runs a month aren't known to be its own.
+  expect(text).toContain("Monthly: what a month costs can't be told, because Greenware can't tell whether the draft starts as often, and for the same records, as the plan counted on");
+  expect(text).not.toContain("credits a month at the plan's");
 
   // A cap a person set below what was measured is said at Gate B; it doesn't stop the play or ask for --accept-failed.
   const contract = join(playDir(t.f, ref), "contract.json");
