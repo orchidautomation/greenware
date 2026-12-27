@@ -719,7 +719,7 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
   const names = signedTriggerNames(snap);
   const unsigned = edits.flatMap((e) => (e.target.kind === "trigger" && e.target.name && !names.has(e.target.name) ? [`trigger ${e.target.triggerType} "${e.target.name}"`] : []));
   const problem = plan?.errors.length
-    ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject --gate B --to plan) so it is rewritten as edits Publish can apply`
+    ? `golive.md can't be applied as written: ${plan.errors.join("; ")}. Reject Gate B to Plan (gw reject ${refString(ref)} --gate B --to plan --comment "write golive.md again as edits Publish can apply") so it is rewritten as edits Publish can apply`
     : unsigned.length
       ? `golive.md names ${unsigned.join(", ")}, but this snapshot has no signed record of that plan trigger. Build records each plan trigger's name and draft id in the signed snapshot; editing build.json after Build does not retarget an edit. Reject Gate B to Build to rebuild it`
       : null;

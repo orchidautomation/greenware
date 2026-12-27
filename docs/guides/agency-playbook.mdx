@@ -257,9 +257,9 @@ gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example && gw clie
 gw client add orbitly --name 'Orbitly' --domain orbitly.example && gw client login orbitly
 gw idea kestrel 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 gw answer kestrel/lookalikes-01 --defaults
-gw approve kestrel/lookalikes-01 --gate A --waive-gold 'practice run'
+gw approve kestrel/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
 gw show kestrel/lookalikes-01      # the Gate B review
-gw approve kestrel/lookalikes-01 --gate B --accept-unverified 'practice run' --ack-no-standards
+gw approve kestrel/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 ```
 
 `--runner scripted --clay twin` is saved in the practice factory's `factory.yaml`, so commands you run in that folder stay simulated, in a new terminal too. The gate flags stand in for what a practice client doesn't have. `--accept-unverified` covers the missing test data. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.

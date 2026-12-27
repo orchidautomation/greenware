@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { killedAt } from "./kill.ts";
 import { auditedHashes, auditProblem } from "../src/core/audited.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { approvalPath, decideGate, gateReview, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, gateReview, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { nextStep } from "../src/core/next.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import type { AuditRecord, PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { factoryAt, readBy, type TempFactory } from "./helpers.ts";
+import { decideConfirmed, factoryAt, readBy, type TempFactory } from "./helpers.ts";
 
 // ORCHID-802: Gate B is approved only on what Audit passed (audit.json, audit.md, build.json) and on the review last shown.
 
@@ -36,7 +36,7 @@ const file = (name: string) => join(playDir(t.f, REF), name);
 const put = (name: string, value: unknown) => writeFileSync(file(name), typeof value === "string" ? value : JSON.stringify(value, null, 2));
 const change = (name: string, by: Record<string, unknown>) => put(name, { ...JSON.parse(readFileSync(file(name), "utf8")), ...by });
 const show = () => gateReview(t.f, REF, "B")!.hash;
-const approve = (expectedArtifactHash?: string) => readBy(() => decideGate(t.f, REF, { ...YES, expectedArtifactHash }));
+const approve = (expectedArtifactHash?: string) => readBy(() => decideConfirmed(t.f, REF, { ...YES, expectedArtifactHash }));
 /** Why the approval was refused, with nothing approved and the play still at its gate. */
 function refused(expected?: string): string {
   let said = "";

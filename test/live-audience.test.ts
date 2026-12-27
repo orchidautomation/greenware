@@ -7,7 +7,7 @@ import { RECORDS } from "../src/clay/twin-records.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
 import { createPlay, loadPlay, playDir, readEvents, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -15,7 +15,7 @@ import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

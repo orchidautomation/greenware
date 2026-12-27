@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inspect as nodeInspect } from "node:util";
-import { approve, reviewSheet, sheetLines, showSheet, sinceLines } from "../src/cli/client-sheet.ts";
+import { approve, pageLines, reviewSheet, sheetLines, showSheet, sinceLines } from "../src/cli/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../src/core/client-facts.ts";
 import { factsHash, MADE_FROM } from "../src/core/client-facts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
@@ -77,9 +77,16 @@ describe("a stage is won, lost or open, never two of them", () => {
     expect(values()).toEqual({ closed_won: ["Closed Won", "Closed Won - Renewal"], closed_lost: ["Closed Lost"], open_deal: ["Demo"] });
   });
 
-  test("where every flag agrees, each of the three is known", async () => {
-    await clay([WON, LOST, DEMO]);
-    for (const key of ["closed_won", "closed_lost", "open_deal"]) expect([key, fact(`fields.${key}`)!.settled]).toEqual([key, true]);
+  test("where every flag agrees, won and lost are known, and open is a guess: a closed flag nobody filled in reads the same", async () => {
+    await clay([WON, LOST, DEMO, { value: "Dead", count: 200 }]);
+    for (const key of ["closed_won", "closed_lost"]) expect([key, fact(`fields.${key}`)!.settled]).toEqual([key, true]);
+    const open = () => fact("fields.open_deal")!;
+    expect(open().settled).toBeUndefined();
+    expect(open().evidence).toContain('"Is Closed" is no, or not filled in, for all 220');
+    expect(pageLines(sheet(), 400).join("\n")).toMatch(/guess {2}An open deal means .*"Dead"/);
+    // The count stays on the line once a person has said yes to it.
+    yes();
+    expect(open()).toMatchObject({ state: "confirmed", evidence: expect.stringContaining('"Is Closed" is no, or not filled in, for all 220') });
   });
 
   test("a closed stage no flag or name says was won or lost is neither", async () => {

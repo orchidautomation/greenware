@@ -6,7 +6,7 @@ import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { damagedPlays, listInbox } from "../src/core/inbox.ts";
 import type { Machine } from "../src/core/notice-channels.ts";
 import { notifyWaiting } from "../src/core/notices.ts";
@@ -18,7 +18,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { loadBoard } from "../src/tui/model.ts";
-import { decideShown, factoryAtGateA, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -125,7 +125,7 @@ test("gw inbox, status, show, approve and the board agree, and none of them prin
   expect(listInbox(t.f).map((x) => [x.play, x.damaged, x.next])).toEqual([["acme/p-01", true, "gw doctor"], ["acme/p-02", true, "gw doctor"]]);
   const json = JSON.parse(gw("inbox", "--json").out) as { items?: { next?: string }[] };
   expect(JSON.stringify(json)).toContain('"next":"gw doctor"');
-  for (const args of [["inbox"], ["inbox", "--json"], ["status"], ["status", "--json"], ["show", "acme/p-01"], ["show", "acme/p-01", "--json"], ["approve", "acme/p-01", "--gate", "A", "--waive-gold", "Twin fixture without holdouts"]]) {
+  for (const args of [["inbox"], ["inbox", "--json"], ["status"], ["status", "--json"], ["show", "acme/p-01"], ["show", "acme/p-01", "--json"], ["approve", "acme/p-01", "--gate", "A", "--waive-gold", "Going ahead without past results"]]) {
     const { all } = gw(...args);
     expect([args, all.includes("gw doctor"), all.includes("gw approve")]).toEqual([args, true, false]);
   }
@@ -141,7 +141,7 @@ test("gw inbox, status, show, approve and the board agree, and none of them prin
 
 describe("the way out: what gw doctor says to do about the ledger works, and then the same approval goes through", () => {
   const SPENT = `${JSON.stringify({ at: "2026-01-01T00:00:00.000Z", note: "kept" })}\n`;
-  const approve = () => gw("approve", "acme/p-01", "--gate", "A", "--waive-gold", "Twin fixture without holdouts", "--no-run");
+  const approve = () => gw("approve", "acme/p-01", "--gate", "A", "--waive-gold", "Going ahead without past results", "--no-run");
   const ways: [string, () => void, (doctor: string) => void, typeof test][] = [
     ["no permission: its chmod, as printed", () => fs.chmodSync(ledger(), 0), (doctor) => {
       const command = doctor.match(/chmod -R u\+rwX '[^']+'/)![0];

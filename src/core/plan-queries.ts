@@ -310,15 +310,15 @@ export function planQueryNotes(dir: string, clay: "live" | "twin", reads: Salesf
   ] as const;
   const guessed = wrong.filter(([of]) => of.size).map(([of, then]) => `${all([...of].map(([what, step]) => `${what} (${step})`))}. If it differs, ${then}`);
   const values = [
-    ...(unescaped.size ? [`nothing says ${steps(unescaped)} is escaped, so an apostrophe or a backslash in it can break the query or change what it finds`] : []),
-    ...(empty.size ? [`nothing says what happens when ${steps(empty)} is empty`] : []),
+    ...(unescaped.size ? [`the steps under "## Primitives" in plan.md, the only place Greenware looks, don't say in words it recognises that ${steps(unescaped)} is escaped. If it isn't, an apostrophe or a backslash in it can break the query or change what it finds`] : []),
+    ...(empty.size ? [`${unescaped.size ? "they also" : 'the steps under "## Primitives" in plan.md, the only place Greenware looks,'} don't say in words it recognises what happens when ${steps(empty)} is empty. The plan may say it elsewhere or in other words`] : []),
   ];
   return {
     ...(answered.size ? { answered: [...answered].join(" ") } : {}),
     ...(guessed.length ? { guesses: `Guess: nothing confirms for this client's Salesforce ${guessed.join(". Nor does anything confirm ")}: check it with whoever runs their Salesforce` } : {}),
     ...(gaps.size ? { notSimulated: `Simulated Clay can't answer ${all(gaps)}. Real Clay can, but Build here will stop on it: reject to Plan for another form, or run this play on live Clay` } : {}),
     ...(unchecked.size ? { unchecked: `Not checked in the plan's Salesforce queries: ${all(unchecked)}` } : {}),
-    ...(values.length ? { values: `Values put into a Salesforce query: ${values.join(". And ")}` } : {}),
+    ...(values.length ? { values: `Values put into a Salesforce query: ${values.join(". ")}` } : {}),
     ...(suspects.size ? { suspects: `May not work${silent ? "" : ", and Build will show it"}: ${all(suspects)}` } : {}),
   };
 }

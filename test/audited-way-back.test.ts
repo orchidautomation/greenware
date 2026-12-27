@@ -44,7 +44,9 @@ async function pasteRaw(t: TempFactory, line: string) {
 async function approves(t: TempFactory) {
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect((await paste(t, `gw show ${NAME}`)).out).not.toContain("can't be approved");
-  const r = await paste(t, `${APPROVE} --no-run`);
+  const { action, command } = await nextOf(t);
+  expect(action).toBe("approve_gate");
+  const r = await paste(t, `${command} --no-run`);
   expect(r).toMatchObject({ code: 0 });
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "publish" });
 }

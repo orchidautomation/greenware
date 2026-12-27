@@ -15,10 +15,10 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, gateHash, gateReview, isGateApproved, reviewGate } from "../src/core/gates.ts";
+import { gateHash, gateReview, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, factoryAtGateA } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };

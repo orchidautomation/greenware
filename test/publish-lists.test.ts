@@ -14,7 +14,7 @@ import { draftEstimate } from "../src/core/credits.ts";
 import { advance, refreshPendingFunctions, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { draftDrift, draftLists, readDraftFreeze } from "../src/core/freeze.ts";
-import { decideGate, type GateDecision, gateApprovalProblem, loadApproval } from "../src/core/gates.ts";
+import { type GateDecision, gateApprovalProblem, loadApproval } from "../src/core/gates.ts";
 import { idleLists, listEdits, listVerdicts, stepLists, stepScript, withCode } from "../src/core/held-lists.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { undeclared } from "../src/core/list-reads.ts";
@@ -41,7 +41,7 @@ import { reportHash } from "../src/core/verify-evidence.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { agreeing, approveShown, decideShown, endShell, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, approveShown, decideConfirmed as decideGate, decideShown, endShell, type TempFactory, tempFactory } from "./helpers.ts";
 import { addWorkflow, clonePlay, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, type TwinNode, twinState } from "./twin-post-publish.ts";
 
 // What is checked before a play goes live (ORCHID-762): the snapshot read is the play's own, a function play's opt-out
@@ -267,7 +267,7 @@ test("the gates popup asks the same question, and a yes there approves", async (
       await gatesPopup(f, { asker: { close: () => {}, question: async (q) => {
         asked.push(q);
         if (asked.length > 12) return null;
-        return q.includes("opt-out lists") ? answer : q.includes("Reason to publish") ? "The twin has no holdout data" : /type keep/i.test(q) ? "keep" : q.includes("no standards") ? "no standards" : asked.length === 1 ? "approve" : null;
+        return q.includes("opt-out lists") ? answer : q.startsWith("Type accept") ? "accept" : /type keep/i.test(q) ? "keep" : q.includes("no standards") ? "no standards" : asked.length === 1 ? "approve" : null;
       } } });
     } finally {
       console.log = log;
