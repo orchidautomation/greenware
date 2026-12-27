@@ -11,11 +11,11 @@ import { join, relative } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
-import { canonical } from "./integrity.ts";
+import { canonical, hasFactorySecret } from "./integrity.ts";
 import { acquireLease, hostName, leaseExpiry, leasePath, newRunId } from "./lease.ts";
 import { describeSibling, liveSiblings } from "./live-workflows.ts";
 import { stageDef } from "./pipeline.ts";
-import { listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { listPlaysWithProblems, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
 import type { ReviewLine } from "./review.ts";
 import { type Approval, Breakdown, type PlayState, type Prereqs, SIGNAL_AUDIENCE_REF } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
@@ -59,27 +59,50 @@ export async function publishInTurn(f: Factory, play: PlayState, run: { signal: 
   }
 }
 
-/** The workflow a play built, or null. */
-function workflowOf(f: Factory, play: PlayState): string | null {
-  try {
-    return play.deliverable === "workflow" ? snapshotOf(f, play)?.workflowId ?? null : null;
-  } catch {
-    return null;
-  }
+/** One of the client's plays. A damaged one has no state to go by: `broken` says why, and it may be anything, live included. */
+interface Any {
+  ref: PlayRef;
+  play?: PlayState;
+  broken?: string;
+}
+
+/** The client's plays besides `ref`, damaged ones included, that are or may be workflow plays: only a workflow contacts anyone. */
+function otherPlays(f: Factory, ref: PlayRef): Any[] {
+  const { plays, problems, unverified } = listPlaysWithProblems(f, ref.client);
+  // Without the factory's secret no play can be verified, and none can run either.
+  const edited = new Set(hasFactorySecret(f.root) ? unverified.map((x) => x.ref.id) : []);
+  return [
+    ...plays.flatMap((play): Any[] => (edited.has(play.id) ? [{ ref: play, broken: "its state.json was changed outside gw" }] : play.deliverable === "workflow" ? [{ ref: play, play }] : [])),
+    ...problems.map((x): Any => ({ ref: x.ref, broken: "its state.json is damaged or missing" })),
+  ].filter((x) => x.ref.id !== ref.id);
+}
+
+/** The workflow a play built. `unsure`: it built one, and the record of which can't be read. */
+function builtBy(f: Factory, ref: PlayRef): { id: string | null; unsure: boolean } {
+  const id = snapshotOf(f, ref)?.workflowId ?? null;
+  return { id, unsure: !id && ["snapshot.json", "published.json"].some((name) => existsSync(join(playDir(f, ref), name))) };
 }
 
 /** The play of this client that built a workflow, or null. */
-function playOf(f: Factory, client: string, workflowId: string): string | null {
-  const found = listPlays(f, client).find((p) => workflowOf(f, p) === workflowId);
-  return found ? refString(found) : null;
+function playOf(f: Factory, play: PlayRef, workflowId: string): string | null {
+  const found = otherPlays(f, play).find((x) => builtBy(f, x.ref).id === workflowId);
+  return found ? refString(found.ref) : null;
 }
 
-/** The workflows of the client's other plays, finished ones included, that start from an audience this play starts from too. */
-export function sameAudience(f: Factory, ref: PlayRef): Set<string> {
+/**
+ * Of the client's other live workflows, the ones whose play starts from an audience this play starts from too, or can't
+ * be compared with it because a file of either is damaged. Where the damage hides which workflow a play built, the play
+ * itself is named, unless every live workflow is known to be another play's.
+ */
+export function besideLive(f: Factory, ref: PlayRef, live: string[]): Map<string, "audience" | "unreadable"> {
   const mine = reachOf(f, ref);
-  return new Set(listPlays(f, ref.client).flatMap((p) => {
-    const id = p.id === ref.id ? null : workflowOf(f, p);
-    return id && sameSource(mine, reachOf(f, p)).length ? [id] : [];
+  const others = otherPlays(f, ref).map((x) => ({ ...x, ...builtBy(f, x.ref) }));
+  const unowned = live.some((id) => !others.some((x) => x.id === id));
+  return new Map(others.flatMap((x): [string, "audience" | "unreadable"][] => {
+    if (x.id ? !live.includes(x.id) : !(x.unsure && unowned)) return [];
+    const theirs = reachOf(f, x.ref);
+    const why = x.broken || mine.lost || theirs.lost ? "unreadable" : sameSource(mine, theirs).length ? "audience" : null;
+    return why ? [[x.id ?? refString(x.ref), why]] : [];
   }));
 }
 
@@ -96,7 +119,8 @@ export function liveBesides(f: Factory, play: PlayState, workflowId: string, app
     return { error: (e as Error).message };
   }
   if (!open.length) return null;
-  const named = open.map((x) => [playOf(f, play.client, x.id), describeSibling(x)].filter(Boolean).join(": "));
+  const named = open.map((x) => [playOf(f, play, x.id), describeSibling(x)].filter(Boolean).join(": "));
+  if (open.every((x) => x.reasons.every((why) => why === "unreadable"))) return { error: `Not published: ${named.join("; ")} may be live, and the Gate B approval doesn't name ${open.length === 1 ? "it" : "them"}, so both could reach the same people`, backToGateB: true };
   return { error: `Not published: ${named.join("; ")} ${open.length === 1 ? "is" : "are"} live now and ${open.length === 1 ? "wasn't" : "weren't"} when Gate B was approved, so both could reach the same people`, backToGateB: true };
 }
 
@@ -121,6 +145,8 @@ interface Reach {
   destinations: { key: string; label: string }[];
   /** Why its audience isn't known: it has no plan yet, or its plan can't be read. */
   unknown?: string;
+  /** Set when that is because a file of it is damaged or gone, for a play that must have had it. */
+  lost?: string;
 }
 
 const flat = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -165,19 +191,25 @@ function reachOf(f: Factory, ref: PlayRef): Reach {
   const dir = playDir(f, ref);
   let prereqs: Prereqs | null = null;
   let unknown: string | undefined;
+  let lost: string | undefined;
   try {
     prereqs = loadPrereqs(dir);
-    if (!prereqs) unknown = "it has no plan yet";
+    if (!prereqs) {
+      unknown = "it has no plan yet";
+      const built = builtBy(f, ref);
+      if (built.id || built.unsure) lost = "its prereqs.json is missing";
+    }
   } catch {
-    unknown = "its plan can't be read";
+    lost = "its prereqs.json can't be read";
   }
   let sources: Source[] = [];
   try {
     if (prereqs) sources = sourcesOf(f, ref, prereqs);
     if (prereqs && !sources.length) unknown = "its plan names no saved audience as its source";
   } catch {
-    unknown = "its plan can't be read";
+    lost = "its plan can't be read";
   }
+  unknown = lost ?? unknown;
   const destinations = new Map<string, string>();
   const to = (text: string) => {
     const table = /\bt_[A-Za-z0-9]+/.exec(text)?.[0];
@@ -191,7 +223,7 @@ function reachOf(f: Factory, ref: PlayRef): Reach {
     /* not decomposed yet: the plan's tables are all there is */
   }
   for (const use of prereqs?.existingTables ?? []) if (use.startsWith("destination:")) to(use.slice(12));
-  return { sources, destinations: [...destinations].map(([key, label]) => ({ key, label })), ...(unknown ? { unknown } : {}) };
+  return { sources, destinations: [...destinations].map(([key, label]) => ({ key, label })), ...(unknown ? { unknown } : {}), ...(lost ? { lost } : {}) };
 }
 
 const sameSource = (a: Reach, b: Reach): Source[] => a.sources.filter((x) => b.sources.some((y) => y.keys.some((k) => x.keys.includes(k))));
@@ -210,6 +242,8 @@ interface Count {
 }
 interface Counts {
   counts: Record<string, Count>;
+  /** When this play's gate last counted: a zero from before that may be out of date. */
+  at?: string;
   /** The plays the last counting didn't get to. */
   left?: string[];
   /** The client's published workflows when they were last listed. */
@@ -318,9 +352,8 @@ function countShared(f: Factory, play: PlayState, mine: Reach, others: { of: str
 // ── At the gate ──
 
 /** Another workflow play of the client, unfinished or live, and what it has in common with this one. */
-interface Beside {
-  play: PlayState;
-  /** Its workflow, when the play is finished: it runs next to this one. */
+interface Beside extends Any {
+  /** Its workflow, when the play is finished or damaged: it runs next to this one. */
   live?: string;
   sources: Source[];
   destinations: string[];
@@ -329,6 +362,8 @@ interface Beside {
   uncounted?: string;
   reach: Reach;
   of: string;
+  /** It needs no line: a play a person stopped may stay that way for good, and this gate's own count found nothing in both. */
+  hidden: boolean;
 }
 
 function besides(f: Factory, play: PlayState): { mine: Reach; others: Beside[] } | null {
@@ -336,28 +371,26 @@ function besides(f: Factory, play: PlayState): { mine: Reach; others: Beside[] }
   if (play.deliverable !== "workflow") return null;
   const mine = reachOf(f, play);
   const own = countsOf(f, play);
-  const others = listPlays(f, play.client)
-    .filter((p) => p.id !== play.id && p.deliverable === "workflow")
-    .flatMap((p): Beside[] => {
-      const over = p.status === "done" || p.status === "retired";
-      const live = over ? workflowOf(f, p) : null;
-      // A finished play still contacts people while its workflow is published. Clay says whether it is; before it was asked, a done one counts as live.
-      if (over && !(live && (own.live ? own.live.includes(live) : p.status === "done"))) return [];
-      const reach = reachOf(f, p);
-      const of = countKey(f, play.client, mine, reach);
-      const kept = [own.counts[p.id], countsOf(f, p).counts[play.id]].filter((c) => c !== undefined);
-      const count = kept.filter((c) => c.of === of).sort((a, b) => b.at.localeCompare(a.at))[0];
-      const uncounted = mine.unknown?.replace(/^its/, "this play's").replace(/^it /, "this play ") ?? reach.unknown ?? count?.why
-        ?? (kept.length ? "one of the two plans changed since they were counted" : own.left?.includes(p.id) ? `a gate makes at most ${MAX_READS} Clay reads for this, and starts with this play next time` : "they haven't been counted yet");
-      return [{ play: p, reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((x) => x.key === d.key)).map((d) => d.label), ...(live ? { live } : {}), ...(count?.shared !== undefined ? { count } : { uncounted }) }];
-    })
-    // A play a person stopped may stay that way for good: it gets no line only once it is known to share nothing.
-    .filter((x) => x.play.status !== "stopped" || overlaps(x) || !x.count);
+  const others = otherPlays(f, play).flatMap((p): Beside[] => {
+    const over = p.play?.status === "done" || p.play?.status === "retired";
+    const built = over || p.broken ? builtBy(f, p.ref) : null;
+    // A finished play still contacts people while its workflow is published. Clay says whether it is; before it was asked, a done one counts as live.
+    const live = built?.id && (own.live ? own.live.includes(built.id) : p.play?.status === "done") ? built.id : null;
+    if (over && !live && !built?.unsure) return [];
+    const reach: Reach = p.broken ? { sources: [], destinations: [], unknown: p.broken, lost: p.broken } : reachOf(f, p.ref);
+    const of = countKey(f, play.client, mine, reach);
+    const kept = [own.counts[p.ref.id], countsOf(f, p.ref).counts[play.id]].filter((c) => c !== undefined);
+    const count = kept.filter((c) => c.of === of).sort((a, b) => b.at.localeCompare(a.at))[0];
+    const uncounted = mine.unknown?.replace(/^its/, "this play's").replace(/^it /, "this play ") ?? reach.unknown ?? count?.why
+      ?? (kept.length ? "one of the two plans changed since they were counted" : own.left?.includes(p.ref.id) ? `a gate makes at most ${MAX_READS} Clay reads for this, and starts with this play next time` : "they haven't been counted yet");
+    const x: Omit<Beside, "hidden"> = { ...p, ...(reach.lost ? { broken: reach.lost } : {}), reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((y) => y.key === d.key)).map((d) => d.label), ...(live ? { live } : {}), ...(!reach.lost && count?.shared !== undefined ? { count } : { uncounted }) };
+    return [{ ...x, hidden: p.play?.status === "stopped" && !overlaps(x) && x.count !== undefined && own.at !== undefined && x.count.at >= own.at }];
+  });
   const rank = (x: Beside) => (x.count?.shared ? 0 : overlaps(x) ? 1 : x.count ? 3 : 2);
-  return { mine, others: others.sort((a, b) => rank(a) - rank(b) || (b.count?.shared ?? 0) - (a.count?.shared ?? 0) || a.play.id.localeCompare(b.play.id)) };
+  return { mine, others: others.sort((a, b) => rank(a) - rank(b) || (b.count?.shared ?? 0) - (a.count?.shared ?? 0) || a.ref.id.localeCompare(b.ref.id)) };
 }
 
-const overlaps = (x: Beside): boolean => x.sources.length > 0 || x.destinations.length > 0 || Boolean(x.count?.shared);
+const overlaps = (x: Pick<Beside, "sources" | "destinations" | "count">): boolean => x.sources.length > 0 || x.destinations.length > 0 || Boolean(x.count?.shared);
 
 const inBoth = (c: Count): string => `${c.atLeast ? "at least " : ""}${c.shared!.toLocaleString("en-US")} record${c.shared === 1 ? "" : "s"} in both`;
 
@@ -382,23 +415,24 @@ function liveNow(f: Factory, play: PlayState): string[] | undefined {
 export function overlapNote(f: Factory, play: PlayState): string {
   try {
     const before = countsOf(f, play);
-    const finished = listPlays(f, play.client).some((p) => p.id !== play.id && (p.status === "done" || p.status === "retired") && workflowOf(f, p));
-    const live = finished ? liveNow(f, play) : undefined;
+    const built = otherPlays(f, play).some((x) => (x.broken || x.play?.status === "done" || x.play?.status === "retired") && builtBy(f, x.ref).id);
+    const live = built ? liveNow(f, play) : undefined;
     writeJson(countsFile(f, play), { ...before, live });
     const found = besides(f, play);
     if (!found?.others.length) return "";
+    // Every one of them, also those the gate has no line for: what they share may have grown since.
     const known = found.mine.unknown ? [] : found.others.filter((x) => !x.reach.unknown);
     // Uncounted before counted, the ones that share nothing yet known before the rest, then the oldest count.
     const order = [...known].sort((a, b) => Number(Boolean(a.count)) - Number(Boolean(b.count)) || Number(overlaps(a)) - Number(overlaps(b)) || (a.count?.at ?? "").localeCompare(b.count?.at ?? ""));
     const shared = countShared(f, play, found.mine, [...new Map(order.map((x) => [x.of, { of: x.of, reach: x.reach }])).values()]);
     const at = nowIso();
-    const counts = { ...before.counts, ...Object.fromEntries(known.flatMap((x) => (shared.has(x.of) ? [[x.play.id, { of: x.of, at, ...shared.get(x.of)! }]] : []))) };
-    writeJson(countsFile(f, play), { counts, left: known.filter((x) => !shared.has(x.of)).map((x) => x.play.id), live });
+    const counts = { ...before.counts, ...Object.fromEntries(known.flatMap((x) => (shared.has(x.of) ? [[x.ref.id, { of: x.of, at, ...shared.get(x.of)! }]] : []))) };
+    writeJson(countsFile(f, play), { counts, at, left: known.filter((x) => !shared.has(x.of)).map((x) => x.ref.id), live });
     const now = besides(f, play)!.others.filter(overlaps);
     if (!now.length) return "";
     const named = now.slice(0, 3).map((x) => {
       const about = [x.live ? "live" : "", x.count ? inBoth(x.count) : ""].filter(Boolean);
-      return `${refString(x.play)}${about.length ? ` (${about.join("; ")})` : ""}`;
+      return `${refString(x.ref)}${about.length ? ` (${about.join("; ")})` : ""}`;
     });
     return `may reach the same people as ${named.join(", ")}${now.length > 3 ? ` and ${now.length - 3} more` : ""} (gw show ${refString(play)})`;
   } catch (e) {
@@ -410,34 +444,60 @@ export function overlapNote(f: Factory, play: PlayState): string {
 const MAX_LINES = 8;
 const MAX_OVERLAPS = 20;
 
-const refs = (xs: Beside[]) => `${xs.slice(0, 30).map((x) => refString(x.play)).join(", ")}${xs.length > 30 ? ` and ${xs.length - 30} more` : ""}`;
+const named = (xs: Beside[], name: (x: Beside) => string = (x) => refString(x.ref)) => `${xs.slice(0, 30).map(name).join(", ")}${xs.length > 30 ? ` and ${xs.length - 30} more` : ""}`;
+
+/** Where a play is: what tells the person whether it contacts anyone now. */
+const where = (x: Beside): string => (x.live ? `live: ${x.live}` : x.play ? `${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}` : "damaged");
+const labels = (x: Beside): string => x.sources.map((s) => s.label).join(", ");
+const going = (x: Beside): string => (x.destinations.length ? `same destination ${x.destinations.map((d) => `"${d}"`).join(", ")}` : "");
+const minute = (at: string): string => at.slice(0, 16).replace("T", " ");
+
+function line(x: Beside): ReviewLine {
+  const count = x.broken ? `not compared, because ${x.broken}` : x.count ? `${inBoth(x.count)} source audiences (Clay, ${minute(x.count.at)} UTC)` : `records in both: not known, because ${x.uncounted}`;
+  return { text: `  ${refString(x.ref)} (${where(x)}): ${[x.sources.length ? `same source audience ${labels(x)}` : "", going(x), count].filter(Boolean).join("; ")}`, tone: overlaps(x) || !x.count ? "warn" : "dim" };
+}
+
+/** Plays that all start from the same audience, on one line. What isn't the same for all of them stands with each name. */
+function groupLine(xs: Beside[]): ReviewLine {
+  const same = (of: (x: Beside) => string) => xs.every((x) => of(x) === of(xs[0]!));
+  const counted = (x: Beside) => (x.count ? inBoth(x.count) : `records in both: not known, because ${x.uncounted}`);
+  const [to, count] = [same(going), same(counted)];
+  const oldest = xs.map((x) => x.count?.at ?? "").sort()[0]!;
+  const all = [`same source audience ${labels(xs[0]!)}`, to ? going(xs[0]!) : "", count ? `${counted(xs[0]!)}${oldest ? ` source audiences (Clay, ${minute(oldest)} UTC)` : ""}` : ""].filter(Boolean);
+  return { text: `  ${xs.length} plays with the ${all.join("; ")}: ${named(xs, (x) => `${refString(x.ref)} (${[where(x), to ? "" : going(x), count ? "" : counted(x)].filter(Boolean).join("; ")})`)}`, tone: "warn" };
+}
+
+/** Plays on one audience from this many on share a line. */
+const GROUP = 3;
+
+/** One row per line, in the order given: a group stands where its first play did. */
+function rowsOf(xs: Beside[]): Beside[][] {
+  const on = new Map<string, Beside[]>();
+  for (const x of xs) if (x.sources.length) on.set(labels(x), [...(on.get(labels(x)) ?? []), x]);
+  return xs.flatMap((x) => {
+    const group = x.sources.length ? on.get(labels(x))! : [];
+    return group.length < GROUP ? [[x]] : group[0] === x ? [group] : [];
+  });
+}
 
 /** Both gates: the client's other plays that are unfinished or live, the ones that overlap first. Reads files only. */
 export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
-  let found: ReturnType<typeof besides>;
+  let others: Beside[];
   try {
-    found = besides(f, play);
+    others = besides(f, play)?.others.filter((x) => !x.hidden) ?? [];
   } catch (e) {
     return [{ text: `Could not compare this play with ${play.client}'s other plays: ${(e as Error).message}`, tone: "warn" }];
   }
-  if (!found?.others.length) return [];
-  const line = (x: Beside): ReviewLine => {
-    const same = [
-      x.sources.length ? `same source audience ${x.sources.map((s) => s.label).join(", ")}` : "",
-      x.destinations.length ? `same destination ${x.destinations.map((d) => `"${d}"`).join(", ")}` : "",
-    ].filter(Boolean);
-    const count = x.count ? `${inBoth(x.count)} source audiences (Clay, ${x.count.at.slice(0, 16).replace("T", " ")} UTC)` : `records in both: not known, because ${x.uncounted}`;
-    return { text: `  ${refString(x.play)} (${x.live ? `live: ${x.live}` : `${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}`}): ${[...same, count].join("; ")}`, tone: overlaps(x) || !x.count ? "warn" : "dim" };
-  };
-  const overlapping = found.others.filter(overlaps).length;
-  const listed = Math.max(Math.min(overlapping, MAX_OVERLAPS), MAX_LINES);
-  const rest = found.others.slice(listed);
+  if (!others.length) return [];
+  const rows = rowsOf(others);
+  const listed = Math.max(Math.min(rows.filter((r) => overlaps(r[0]!)).length, MAX_OVERLAPS), MAX_LINES);
+  const rest = rows.slice(listed).flat();
   const [over, open] = [rest.filter(overlaps), rest.filter((x) => !overlaps(x) && !x.count)];
   const none = rest.length - over.length - open.length;
-  const more = [over.length ? `${over.length} that overlap${over.length === 1 ? "s" : ""}: ${refs(over)}` : "", open.length ? `${open.length} not compared, which may overlap: ${refs(open)}` : "", none ? `${none} with no records in both` : ""].filter(Boolean);
+  const more = [over.length ? `${over.length} that overlap${over.length === 1 ? "s" : ""}: ${named(over)}` : "", open.length ? `${open.length} not compared, which may overlap: ${named(open)}` : "", none ? `${none} with no records in both` : ""].filter(Boolean);
   return [
     { text: `${play.client}'s other plays, unfinished or live, and whether they could reach the same people:`, tone: "heading" },
-    ...found.others.slice(0, listed).map(line),
+    ...rows.slice(0, listed).map((r) => (r.length > 1 ? groupLine(r) : line(r[0]!))),
     ...(more.length ? [{ text: `  and ${rest.length} more: ${more.join("; ")}`, tone: over.length || open.length ? ("warn" as const) : ("dim" as const) }] : []),
     { text: "  Destinations are compared as each play wrote them. This list stops nothing: to keep two plays apart, finish or stop one, or reject this one with what to leave out.", tone: "dim" },
   ];
@@ -445,5 +505,5 @@ export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
 
 /** What the list says, without what changes by itself (when it was counted, how far each play is). */
 export function overlapFacts(f: Factory, play: PlayState): unknown {
-  return (besides(f, play)?.others ?? []).map((x) => [x.play.id, x.live ?? null, x.sources.map((s) => s.label), x.destinations, x.count ? [x.count.shared, Boolean(x.count.atLeast)] : x.uncounted]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  return (besides(f, play)?.others ?? []).map((x) => [x.ref.id, x.live ?? null, x.sources.map((s) => s.label), x.destinations, x.count ? [x.count.shared, Boolean(x.count.atLeast)] : x.uncounted]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
 }

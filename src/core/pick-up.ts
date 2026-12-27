@@ -6,15 +6,16 @@
  * An approval is only ever finished for exactly what the person approved: decideGate runs again with the signed
  * approval's own hash and choices, so every check it makes is made again. What it refuses goes back to the gate.
  */
-import { ClayUnavailableError } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type Factory, FactoryError } from "./factory.ts";
+import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso } from "./fsutil.ts";
-import { approvalPath, decideGate, loadApproval, tellDecision } from "./gates.ts";
+import { approvalPath, decideGate, loadApproval, tellVoided } from "./gates.ts";
 import { inspectRun, type RunInspection } from "./lease.ts";
+import { gateBAudienceNote } from "./live-audience.ts";
 import type { Next } from "./next.ts";
 import { pipelineFor, stageDef } from "./pipeline.ts";
-import { appendEvent, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
+import { loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
 import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
 import { quoteArg } from "./reasons.ts";
 import { Approval, type PlayState } from "./schemas.ts";
@@ -63,14 +64,16 @@ export function goesOn(f: Factory, play: PlayState): boolean {
   return halfMoved(play) || unapplied(f, play) !== null;
 }
 
-/** The approval no longer counts. Who gave it, their words and their reasons stay on the record, and in the play's history. */
+/**
+ * The approval no longer counts. Who gave it, their words and their reasons stay on the record, and in the play's history.
+ * The record first: cut short there, the approval has ended, and `tellVoided` finishes the history later.
+ */
 export function voidApproval(f: Factory, ref: PlayRef, gate: "A" | "B", why: string): void {
   const a = loadApproval(f, ref, gate);
   if (a?.decision !== "approved") return;
-  tellDecision(f, ref, a);
-  appendEvent(f, ref, "note", { approvalVoided: { gate, by: a.by, at: a.at, comment: a.comment, why } }, gate === "A" ? "gate_a" : "gate_b");
   const voided = Approval.parse({ ...a, mac: undefined, decision: "rejected", voided: { at: nowIso(), why } });
   writeSignedRecord(f, approvalPath(f, ref, gate), "approval", voided as unknown as Record<string, unknown>);
+  tellVoided(f, ref, voided);
 }
 
 /**
@@ -95,6 +98,13 @@ const UNAVAILABLE = "Clay was unavailable while applying your approval";
 /** Whether a driver that runs by itself should try: not over and over while Clay is away. `gw run` tries again. */
 export const goesOnUnasked = (f: Factory, play: PlayState): boolean => goesOn(f, play) && !play.statusMessage?.includes(UNAVAILABLE);
 
+/** A person's free read. Clay being away is no reason to end their approval, so that is thrown as what it is. */
+function readForGate(f: Factory, play: PlayState, args: string[]): ReturnType<typeof clayx> {
+  const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
+  throwIfClayUnavailable(r);
+  return r;
+}
+
 /** Finish what a kill cut short. A play with nothing to finish comes back as it is. The caller holds the play's lease. */
 export function pickUp(f: Factory, play: PlayState): PlayState {
   if (play.status === "waiting_human" && answered(f, play)) {
@@ -112,11 +122,16 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     return setStatus(f, play, "ready", "Interrupted: an earlier gw stopped while it moved the play; gw run resumes");
   }
   const a = unapplied(f, play);
-  if (!a) return play;
+  if (!a) {
+    tellVoided(f, play, decidedHere(f, play));
+    return play;
+  }
   // #368 adds these two to an approval: the hash of all the person was shown, and the saved audiences they let it change.
   const { reviewHash, updatedAudiences } = a as Approval & { reviewHash?: string; updatedAudiences?: string[] };
   const pending = play.deliverable === "workflow" && a.gate === "A" ? pendingBuildTodos(f, play).map((x) => x.key) : null;
   try {
+    // Gate A counts its audiences again on every approval. Gate B showed what its triggers run on, so that is read again here.
+    if (a.gate === "B" && play.deliverable === "workflow") gateBAudienceNote(f, play, (args) => readForGate(f, play, args));
     decideGate(f, play, {
       gate: a.gate,
       decision: "approved",

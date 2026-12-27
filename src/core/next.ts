@@ -472,6 +472,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, GATE_B_FILES),
         };
       }
+      // Another machine's publish lock (overlap.ts): the person needs the whole path to delete it.
+      const lock = play.status === "blocked" && play.stage === "publish" ? /has been publishing since .*, delete (\S+\.lock), then gw retry/.exec(msg)?.[1] : undefined;
+      if (lock) {
+        return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `another machine was publishing for ${play.client} and stopped answering: once the user knows it no longer runs, they delete ${lock}, then retry publishes`, alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }] };
+      }
       const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
       if (unconfirmed) {
         return {

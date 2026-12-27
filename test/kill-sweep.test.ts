@@ -11,6 +11,7 @@ import { killedAt, sentToClay } from "./kill.ts";
 import { carryOn } from "../src/cli/drive.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
+import { decide } from "../src/core/decisions.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, isGateApproved, loadApproval, NEEDS_RULING, reopenGate } from "../src/core/gates.ts";
 import { inspectRun } from "../src/core/lease.ts";
@@ -285,6 +286,52 @@ for (const [gate, from, decision] of [["A", "gateA", A], ["B", "gateB", B]] as c
     expect(unapplied).toBeGreaterThan(1);
   }, 120_000);
 }
+
+test("a stop cut short at any of its writes leaves no approval to go on with, and the history is finished later", async () => {
+  for (const gate of ["A", "B"] as const) {
+    const base = await recorded(gate);
+    let cut = 0;
+    for (let n = 1; ; n++) {
+      const f = copy(base.root);
+      const { killed, wrote } = await killedAt(f, ref, n, () => stopPlay(f, ref, { comment: NO }));
+      if (!killed) break;
+      if (!wrote.length) continue; // nothing of the stop was said yet
+      cut++;
+      expect([n, wrote[0], isGateApproved(f, ref, gate)]).toEqual([n, `approvals/${gate}.json`, false]);
+      if (loadPlay(f, ref).status === "stopped") resetForRetry(f, ref);
+      const play = await advance(f, ref, { runner, maxSteps: 0 });
+      expect([play.stage, play.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
+      expect(events(f, "gate.decided").filter((e) => e.data.gate === gate && e.data.decision === "approved")).toHaveLength(1);
+      expect(events(f, "note").filter((e) => e.data.approvalVoided)).toHaveLength(1);
+      rmSync(f.root, { recursive: true, force: true });
+    }
+    expect(cut).toBeGreaterThan(2);
+  }
+}, 60_000);
+
+test("an approval is finished only under the client decisions the play goes by", async () => {
+  const at = await points;
+  /** The play killed right after the yes, with the client's rep list and a decision nothing in the play names. */
+  const approved = async (gate: "A" | "B") => {
+    const f = copy(at[gate === "A" ? "gateA" : "gateB"]);
+    decide(f, "acme", { key: "routing.reps", value: "Dana Whitfield, Lee Moreno", by: "sam" });
+    decide(f, "acme", { key: "reporting.channel", value: "#zz-weekly-numbers", by: "sam" });
+    writeFileSync(join(playDir(f, ref), "breakdown.md"), `${readFileSync(join(playDir(f, ref), "breakdown.md"), "utf8")}\nReps in turn: Dana Whitfield, then Lee Moreno.\n`);
+    await killedAt(f, ref, `approvals/${gate}.json`, () => decideGate(f, ref, gate === "A" ? A : B));
+    expect(loadApproval(f, ref, gate)?.decision).toBe("approved");
+    return f;
+  };
+  for (const gate of ["A", "B"] as const) {
+    const changed = await approved(gate);
+    decide(changed, "acme", { key: "routing.reps", value: "Dana Whitfield, Kim Osei", by: "sam" });
+    const back = await advance(changed, ref, { runner, maxSteps: 0 });
+    expect([back.stage, back.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
+    expect(back.statusMessage).toContain("Changed: the client decision routing.reps.");
+    const unrelated = await approved(gate);
+    decide(unrelated, "acme", { key: "reporting.channel", value: "#zz-monthly-numbers", by: "sam" });
+    expect((await advance(unrelated, ref, { runner, maxSteps: 0 })).stage).toBe(gate === "A" ? "build" : "publish");
+  }
+}, 60_000);
 
 test("an approval that no longer applies keeps the person's words and enters the history", async () => {
   const f = copy((await points).gateA);

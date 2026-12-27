@@ -2,13 +2,14 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
+import { RECORDS } from "../src/clay/twin-records.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
-import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { loadSetup } from "../src/core/setup.ts";
@@ -50,7 +51,7 @@ function editTwinAudience(id: string, change: (a: Record<string, unknown>) => Re
  * Runs the lookalikes play to Gate B. Build points the trigger at the cut Gate A created (the scripted build leaves
  * it on no audience); `afterBuild` stands for what a person does in Clay before Gate B.
  */
-async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) {
+async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void, runsOn?: string) {
   const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
   await advance(t.f, ref, { runner: scripted });
   acceptAllDefaults(t.f, ref);
@@ -62,7 +63,7 @@ async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void) 
     if (pointed) return;
     pointed = true;
     const graph = call(ctx.play, "human", ["workflows", "graph", "get", JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId, "--mode", "full"]).json as { summary: { triggers: { id: string }[] } };
-    const r = call(ctx.play, "build", ["workflows", "triggers", "update", graph.summary.triggers[0]!.id, "--input", JSON.stringify({ segmentId: audienceId })]);
+    const r = call(ctx.play, "build", ["workflows", "triggers", "update", graph.summary.triggers[0]!.id, "--input", JSON.stringify({ segmentId: runsOn ?? audienceId })]);
     expect(r.exitCode).toBe(0);
     afterBuild?.(ctx.play, audienceId);
   };
@@ -95,6 +96,32 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
     expect(text).toContain(`    Audience in Clay: "${RENAMED}" (${audienceId}) · 0 records`);
     // Shown, not blocked: the person approves the audience that will run.
     expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true })).not.toThrow();
+  }, 240_000);
+
+  test("an approval that was only recorded is finished on the audience's size as it is now: grown since, it is asked again", async () => {
+    t = tempFactory();
+    const { ref, play } = await toGateB(undefined, "audseg_closedwon45d");
+    const yes = { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true } as const;
+    // As a gw killed right after recording the approval leaves it.
+    decideGate(t.f, ref, yes);
+    savePlay(t.f, play);
+    RECORDS.companies.push({ ...RECORDS.companies[0]!, id: 199 });
+    try {
+      const back = await advance(t.f, ref, { runner: scripted, maxSteps: 0 });
+      expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
+      expect(back.statusMessage).toContain("Changed: the audience counts");
+      expect(showText(ref)).toContain("(audseg_closedwon45d) · 4 records");
+      // Clay away while it is counted: the approval still stands, and is finished on a later run.
+      decideGate(t.f, ref, yes);
+      savePlay(t.f, play);
+      injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
+      expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).statusMessage).toContain("it still stands, and gw run acme/lookalikes-01 tries again");
+      expect(loadApproval(t.f, ref, "B")?.decision).toBe("approved");
+      clearFaults(t.f.root);
+      expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).stage).toBe("publish");
+    } finally {
+      RECORDS.companies.pop();
+    }
   }, 240_000);
 
   test("a trigger on an audience the plan doesn't name, or one Clay no longer has, is flagged", async () => {

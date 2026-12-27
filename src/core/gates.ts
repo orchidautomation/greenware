@@ -1731,6 +1731,14 @@ export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { asIs
   appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos }, a.gate === "A" ? "gate_a" : "gate_b");
 }
 
+/** The same for an approval that ended before it was applied: that it was given, then why it no longer counts. */
+export function tellVoided(f: Factory, ref: PlayRef, a: Approval | null): void {
+  if (!a?.voided) return;
+  tellDecision(f, ref, { ...a, decision: "approved" });
+  if (readEvents(f, ref).some((e) => (e.data.approvalVoided as { at?: string } | undefined)?.at === a.at)) return;
+  appendEvent(f, ref, "note", { approvalVoided: { gate: a.gate, by: a.by, at: a.at, comment: a.comment, why: a.voided.why } }, a.gate === "A" ? "gate_a" : "gate_b");
+}
+
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   const state = loadPlay(f, ref);
   rejectPlaceholder(d.comment, "--comment");
@@ -1997,6 +2005,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
     ...(d.decision === "approved" ? { shown: d.recorded ? d.recorded.shown : shownNow() } : { sentBack: { to: d.to, rows: rows.length ? rows : undefined, approve: d.approveReplan || undefined, asIs: d.asIs === true || undefined } }),
   });
+  tellVoided(f, ref, loadApproval(f, ref, d.gate)); // the new decision takes its place
   let approval: Approval;
   try {
     approval = recorded();

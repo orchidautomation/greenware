@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import type { Factory } from "../src/core/factory.ts";
+import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { acquireLease, type Lease, leasePath, liveRuns } from "../src/core/lease.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
@@ -12,6 +12,7 @@ import { overlapLines, overlapNote, publishInTurn } from "../src/core/overlap.ts
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
+import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
 
@@ -124,6 +125,11 @@ test("a client's workflows publish one at a time, and a lock left by a dead proc
   const asked = await publishInTurn(t.f, play, run, publish);
   expect([asked.status, published]).toEqual(["blocked", 2]);
   expect(asked.statusMessage).toContain("Once you know it doesn't, delete .greenware/locks/acme--.publish.lock, then gw retry acme/p-01");
+  // The next step names the whole file: it is what the person has to delete.
+  const next = nextStep(t.f, savePlay(t.f, { ...asked, stage: "publish" }));
+  expect([next.command, next.needsHuman]).toEqual(["gw retry acme/p-01", true]);
+  expect(next.reason).toContain("they delete .greenware/locks/acme--.publish.lock, then");
+  savePlay(t.f, play);
   expect(JSON.parse(readFileSync(lock, "utf8")).host).toBe("another-machine");
   rmSync(lock);
 
@@ -186,6 +192,122 @@ test("a live workflow of another name on the same audience is named at Gate B an
   expect(() => decideGate(f, two, B)).toThrow(`approve with --ack-live ${live}`);
   decideGate(f, two, { ...B, ackLive: [live] });
   expect((await advance(f, two, { runner })).status).toBe("done");
+}, 60_000);
+
+test("a live play with a damaged state.json or prereqs.json is named as not compared, and needs --ack-live at Gate B and at Publish", async () => {
+  const f = await twoAtGateA();
+  for (const ref of [one, two]) decideGate(f, ref, A);
+  for (const ref of [one, two]) await advance(f, ref, { runner });
+  decideGate(f, one, B);
+  await advance(f, one, { runner });
+  const live = JSON.parse(readFileSync(join(playDir(f, one), "published.json"), "utf8")).workflowId as string;
+  rename(f, live, "West team outreach");
+  const gateB = `${f.root}-gate-b`;
+  cpSync(f.root, gateB, { recursive: true });
+  try {
+    const cases: [string, string | null, string, string][] = [
+      ["state.json", "{ not json", "its state.json is damaged or missing", live],
+      ["state.json", null, "its state.json is damaged or missing", live],
+      ["prereqs.json", "{ not json", "its prereqs.json can't be read", live],
+      ["prereqs.json", null, "its prereqs.json is missing", live],
+    ];
+    for (const [file, text, why, id] of cases) {
+      const root = `${gateB}-copy`;
+      cpSync(gateB, root, { recursive: true });
+      try {
+        const g = loadFactory(root);
+        const path = join(playDir(g, one), file);
+        const whole = readFileSync(path, "utf8");
+        const damage = () => (text === null ? rmSync(path) : writeFileSync(path, text));
+        damage();
+        overlapNote(g, loadPlay(g, two));
+        expect(lineOf(g, two, one)).toContain(`acme/p-01 (live: ${live}): `);
+        expect(lineOf(g, two, one)).toContain(`not compared, because ${why}`);
+        expect(() => decideGate(g, two, B)).toThrow(`${live} "West team outreach" (not compared: a file of one of the two plays is damaged). Greenware cannot unpublish: unpublish it in Clay and approve again, or approve with --ack-live ${id}`);
+        // Damaged only after the approval that didn't have to name it: Publish asks.
+        const other = join(root, ".greenware", "twin", "state.json");
+        const clay = readFileSync(other, "utf8");
+        const state = JSON.parse(clay);
+        const published = state.workflows[live].publishedSnapshotId;
+        state.workflows[live].publishedSnapshotId = null;
+        writeFileSync(other, JSON.stringify(state));
+        writeFileSync(path, whole);
+        decideGate(g, two, B);
+        damage();
+        const now = JSON.parse(readFileSync(other, "utf8"));
+        now.workflows[live].publishedSnapshotId = published;
+        writeFileSync(other, JSON.stringify(now));
+        const back = await advance(g, two, { runner });
+        expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
+        expect(back.statusMessage).toStartWith(`Not published: acme/p-01: ${live} "West team outreach" (not compared: a file of one of the two plays is damaged) may be live`);
+        decideGate(g, two, { ...B, ackLive: [id] });
+        expect(loadPlay(g, two).stage).toBe("publish");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+    // Which workflow it built can't be read either: the play itself is what the person names.
+    writeFileSync(join(playDir(f, one), "state.json"), "{ not json");
+    writeFileSync(join(playDir(f, one), "snapshot.json"), "{ not json");
+    expect(() => decideGate(f, two, B)).toThrow("the workflow of acme/p-01 (not compared: a file of one of the two plays is damaged)");
+    decideGate(f, two, { ...B, ackLive: ["acme/p-01"] });
+    expect(loadPlay(f, two).stage).toBe("publish");
+  } finally {
+    rmSync(gateB, { recursive: true, force: true });
+  }
+}, 120_000);
+
+test("a paused play that shared nobody is counted again at the next gate", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  from(f, one, "Banks", "industry", "Financial Services");
+  savePlay(f, { ...createPlay(f, "acme", "lookalikes in Canada", { id: two.id }), status: "stopped" });
+  planned(f, two, "Canada", { country: "Canada" });
+  expect(overlapNote(f, loadPlay(f, one))).toBe("");
+  expect(lineOf(f, one, two)).toBeUndefined();
+  // A bank in Canada is new in Clay. Neither plan changed.
+  RECORDS.companies.push({ id: 199, fields: { org_name: "Maple", domain: "maple.example", industry: "Financial Services", country: "Canada", employees: 90, origin_source_id: "2888755680" } });
+  try {
+    expect(overlapNote(f, loadPlay(f, one))).toBe("may reach the same people as acme/p-02 (1 record in both) (gw show acme/p-01)");
+    expect(lineOf(f, one, two)).toStartWith("  acme/p-02 (Decompose, stopped): 1 record in both source audiences");
+  } finally {
+    RECORDS.companies.pop();
+  }
+});
+
+test("a paused play that was not counted at this gate keeps its line, whatever an earlier gate found", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  from(f, one, "Banks", "industry", "Financial Services");
+  savePlay(f, { ...createPlay(f, "acme", "lookalikes in Canada", { id: two.id }), status: "stopped" });
+  planned(f, two, "Canada", { country: "Canada" });
+  overlapNote(f, loadPlay(f, one));
+  const file = join(f.root, ".greenware", "overlap", "acme", "p-01.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), at: new Date(Date.now() + 1000).toISOString() }));
+  expect(lineOf(f, one, two)).toStartWith("  acme/p-02 (Decompose, stopped): 0 records in both source audiences");
+});
+
+test("plays that share one audience are one line with their names, and what differs between them stands with the name", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  from(f, one, "US", "country", "United States");
+  const id = (n: number) => `q-${String(n).padStart(2, "0")}`;
+  for (let n = 1; n <= 20; n++) {
+    createPlay(f, "acme", `play number ${n}`, { id: id(n) });
+    cpSync(join(playDir(f, one), "prereqs.json"), join(playDir(f, { client: "acme", id: id(n) }), "prereqs.json"));
+  }
+  overlapNote(f, loadPlay(f, one));
+  const lines = overlapLines(f, loadPlay(f, one)).map((l) => l.text);
+  expect(lines).toHaveLength(3);
+  expect(lines[1]).toMatch(/^  20 plays with the same source audience \[GREENWARE\] US; 2 records in both source audiences \(Clay, [^)]+\): acme\/q-01 \(Decompose, ready\), acme\/q-02 \(Decompose, ready\), /);
+  for (let n = 1; n <= 20; n++) expect(lines[1]).toContain(`acme/${id(n)} (`);
+  // Another play that shares people on an audience of its own keeps its line; one with another destination says so by its name.
+  planned(f, { client: "acme", id: id(20) }, "Banks", { industry: "Financial Services" });
+  cpSync(join(playDir(f, one), "breakdown.json"), join(playDir(f, { client: "acme", id: id(19) }), "breakdown.json"));
+  overlapNote(f, loadPlay(f, one));
+  const now = overlapLines(f, loadPlay(f, one)).map((l) => l.text);
+  expect(now.find((l) => l.startsWith("  19 plays"))).toMatch(/acme\/q-18 \(Decompose, ready\), acme\/q-19 \(Decompose, ready; same destination "/);
+  expect(now.some((l) => l.startsWith("  acme/q-20 (Decompose, ready): 2 records in both"))).toBe(true);
 }, 60_000);
 
 test("with thirty plays, the one that shares people is found in a few reads and named first; the rest are counted, or named as not compared", async () => {
