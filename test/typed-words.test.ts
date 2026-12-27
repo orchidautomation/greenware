@@ -12,7 +12,7 @@ import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
-import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
+import { changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
@@ -150,12 +150,30 @@ const NOT_YES = [
 
 test("as-is: a yes is one of a closed list, matched whole", () => {
   expect(YES.filter((x) => !isYes(x))).toEqual([]);
-  expect(NOT_YES.filter(isYes)).toEqual([]);
+  expect(NOT_YES.filter((x) => isYes(x) || isGateYes(x, "A") || isGateYes(x, "B"))).toEqual([]);
 });
 
 test("as-is: several exact yeses on one line are a yes; one part that isn't on the list makes none", () => {
   for (const text of ["yes, publish it", "Looks good, ship it!", "Approved. Publish it.", "ok, looks good, publish it", "perfect, thanks", "Yes publish it"]) expect([text, isYes(text)]).toEqual([text, true]);
   for (const text of ["yes, no", "yes, but wait", "ok, hold", "yes, not yet", "yes?", "yes, ?", "yeah, right", "publish it, monday", "ok, us only", "yes,", "ok; but wait", "yes\nwait", "yes\nyes", "publish it\u2028tomorrow", "ok, ok, ok, ok", "thanks", ", thanks", "wait, thanks", "yes, thanks, wait"]) expect([text, isYes(text)]).toEqual([text, false]);
+});
+
+test("as-is: a yes that names what the gate does counts at that gate only, as a whole sentence (ORCHID-764)", async () => {
+  const build = ["Yes, build it as it is", "Yes, build it.", "yes, go ahead and build it!"];
+  const publish = ["Yes, publish it as it is"];
+  const beside = ["Yes, build it as it is, US only", "Yes, build it, but wait", "Yes, build it monday", "yes, build it as it is?", "yes, build it as it was", "Yes, publish it as it is, monday", "publish it as it is", "yes, build it\nyes"];
+  expect([...build, ...publish, ...beside].filter((x) => isYes(x))).toEqual([]);
+  expect([...build, ...publish, ...beside].filter((x) => isGateYes(x, "A"))).toEqual(build);
+  expect([...build, ...publish, ...beside].filter((x) => isGateYes(x, "B"))).toEqual(publish);
+
+  await atGateA();
+  for (const comment of [...publish, ...beside]) expect([comment, refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment }))]).toEqual([comment, expect.stringContaining("Nothing was approved")]);
+  expect(approvalWords(t.f, loadPlay(t.f, REF), "A", "Yes, build it as it is")).toBeNull();
+  expect(decideGate(t.f, REF, { gate: "A", decision: "approved", comment: "Yes, build it as it is" }).decision).toBe("approved");
+  expect(await advance(t.f, REF, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+  gateReview(t.f, REF, "B"); // they were shown it
+  for (const comment of [...build, ...beside]) expect([comment, refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }))]).toEqual([comment, expect.stringContaining("Nothing was approved")]);
+  expect(decideGate(t.f, REF, { gate: "B", decision: "approved", comment: "Yes, publish it as it is.", ...TWIN }).decision).toBe("approved");
 });
 
 test("as-is: at Gate B every other comment publishes nothing, writes nothing, and prints both commands", async () => {
@@ -1000,7 +1018,7 @@ test("review 8: the command printed for a play before Gate A has every answer, e
   t = tempFactory({ gold: true });
   await atClarify();
   setStatus(t.f, { ...loadPlay(t.f, REF), stage: "spec" } as PlayState, "blocked", "blocked");
-  const printed = changeCommand(loadPlay(t.f, REF), "Q1: EMEA only; Q2: --standing", { answers: true });
+  const printed = changeCommand(t.f, loadPlay(t.f, REF), "Q1: EMEA only; Q2: --standing", { answers: true });
   expect(printed).toEndWith(`gw answer ${NAME} Q1 -- "EMEA only" && gw answer ${NAME} Q2 -- "--standing" && gw retry ${NAME} --from research`);
   stopPlay(t.f, REF, { comment: "changing the plan" });
   expect(cli("answer", NAME, "Q1", "--", "EMEA only").code).toBe(0);

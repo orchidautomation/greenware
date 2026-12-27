@@ -1,3 +1,4 @@
+import { ADVISED, splitAdvice } from "./advice.ts";
 import { oneLine, unsettled } from "./reasons.ts";
 
 /**
@@ -42,13 +43,27 @@ const before = (heading: string, text: string): string => {
 };
 /** A feedback file without what the planner wrote itself. */
 export const withoutPlanners = (feedback: string): string => before(PLANNER_HEADING, feedback);
+/** Heads what an assistant advised and the person agreed to (advice.ts), after the person's own words. */
+const ADVICE_HEADING = "## Advice the person agreed to";
+/** The person's words of a rejection as its feedback file keeps them, with what they agreed to apart from them. */
+export function feedbackText(comment: string): string {
+  const { words, advice } = splitAdvice(comment.trim());
+  return advice === null ? words : `${words}\n\n${ADVICE_HEADING}\n\nThe change to make, in ${ADVISED}: ${advice}`;
+}
+
+/** A feedback file as a stage that judges the draft reads it: what the person ruled and what they agreed to, without the planner's part. */
+export const ruledWords = (name: string, feedback: string): string => {
+  const theirs = withoutPlanners(feedback);
+  return name.startsWith("gate-A-rulings-") ? before(QUESTIONS_HEADING, theirs) : theirs;
+};
+
 /**
- * A feedback file without the planner's questions and text, for a check on what the person themselves named. Only the
+ * A feedback file without the planner's questions and text or an assistant's advice, for a check on what the person themselves named. Only the
  * file an approval's rulings go in has the questions; in any other, the same heading is something the person wrote.
  */
 export const personsWords = (name: string, feedback: string): string => {
-  const theirs = withoutPlanners(feedback);
-  return name.startsWith("gate-A-rulings-") ? before(QUESTIONS_HEADING, theirs) : theirs;
+  const theirs = ruledWords(name, feedback);
+  return name.startsWith("gate-A-rulings-") ? theirs : before(ADVICE_HEADING, theirs);
 };
 
 /**

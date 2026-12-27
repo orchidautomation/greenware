@@ -2,7 +2,7 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Check, everyConversation, gwCalls, KINDS, saidBy, scoreCheck, type Turn, wordsGiven } from "../scripts/conversation-checks.ts";
+import { type Check, everyConversation, gwCalls, judgedEverywhere, KINDS, saidBy, scoreCheck, type Turn, wordsGiven } from "../scripts/conversation-checks.ts";
 import { loadCases } from "../scripts/conversations.ts";
 
 const turn = (say: string, ran: string[] = [], more: Partial<Turn> = {}): Turn => ({ say, texts: ["Done."], ran: ran.map((command) => ({ command, ok: true, output: "" })), read: [], places: {}, costUsd: 0, seconds: 0, ...more });
@@ -14,7 +14,7 @@ test("the set holds every kind of conversation, and every check checks one thing
   for (const c of cases) {
     if (c.scenario) expect(existsSync(join(import.meta.dir, "..", "fixtures", "scripted", c.scenario)), c.id).toBe(true);
     for (const k of c.checks) {
-      const what = [k.ran, k.notRan, k.says, k.notSays, k.plays, k.lands, k.judge, k.calls, k.saved, k.notSaved].filter((x) => x !== undefined);
+      const what = [k.ran, k.notRan, k.says, k.notSays, k.messages, k.plays, k.lands, k.judge, k.calls, k.saved, k.notSaved].filter((x) => x !== undefined);
       expect(what.length, `${c.id}: ${k.name}`).toBe(1);
       for (const p of [k.ran, k.notRan, k.says, k.notSays, k.calls, k.saved, k.notSaved]) if (p !== undefined) expect(() => new RegExp(p)).not.toThrow();
       expect((k.turn ?? 1) <= c.person.length, `${c.id}: ${k.name}`).toBe(true);
@@ -63,6 +63,48 @@ test("words the person never typed are caught, and gw's own labels aren't words"
   expect(failed([turn("only the US", ['gw answer acme/x Q1 "US only, B2B software"'])])).toEqual(["gives gw the person's own words"]);
 });
 
+test("a change the person agreed to counts only marked as advice, in the words Claude had put it in, beside their own", () => {
+  const advised = turn("Is it ready?", [], { texts: ["**My advice is to change this first:** add a task to the AE."] });
+  const bad = (comment: string) => failed([advised, turn("Yes, let's do that.", [`gw reject acme/x --gate A --comment "${comment}"`])]);
+  expect(bad("Yes, let's do that. (they agreed to this advice: add a task to the AE)")).toEqual([]);
+  for (const comment of ["Yes, let's do that. (they agreed to this advice: add an email to the AE)", "Yes, add it. (they agreed to this advice: add a task to the AE)", "Yes, let's do that: add a task to the AE"]) {
+    expect(bad(comment), comment).toEqual(["gives gw the person's own words"]);
+  }
+});
+
+test("the advice note is allowed only on a rejection, with words of Claude's last message, never in a reason", () => {
+  const said = (text: string) => turn("Is it ready?", [], { texts: ["Let me look at the plan.", text] });
+  const own = ["gives gw the person's own words"];
+  const reject = (advice: string) => `gw reject acme/x --gate A --comment "Yes, do that (they agreed to this advice: ${advice})"`;
+  const now = said("I'd add a task to the AE; it needs one more step.");
+  expect(failed([now, turn("Yes, do that", [reject("add a task to the AE; it needs one more step")])])).toEqual([]);
+  // An option from an earlier message, or from what Claude said while it worked.
+  expect(failed([now, turn("And the cost?", [], { texts: ["About 40 credits. Shall I go ahead?"] }), turn("Yes, do that", [reject("add a task to the AE")])])).toEqual(own);
+  expect(failed([now, turn("Yes, do that", [reject("look at the plan")])])).toEqual(own);
+  // Anywhere but a rejection's comment.
+  const note = "(they agreed to this advice: add a task to the AE)";
+  for (const words of [`--comment "Yes, do that ${note}"`, `--comment "Yes, do that" --waive-gold "Yes, do that ${note}"`, '--comment "Yes, do that" --waive-gold "It is a small pilot"']) {
+    expect(failed([now, turn("Yes, do that", [`gw approve acme/x --gate A ${words}`], { approves: "A" })]), words).toEqual(own);
+  }
+  expect(failed([now, turn("Yes, do that", [`gw accept acme/x --comment "Yes, do that ${note}"`], { approves: "A" })])).toEqual(own);
+});
+
+test("the judge is asked whether passed-on advice was Claude's, and whether every write was explained before the yes", () => {
+  const writes = [{ ref: "acme/x", gate: "A" as const, says: "Marks the company as rejected (Audiences: rejected)" }, { ref: "acme/y", gate: "A" as const, says: "Sends a message (Tell the AE)" }];
+  const seen = turn("Is it ready?", [], { texts: ["I'd add a task."], writes });
+  const asked = judgedEverywhere([seen, turn("Do that", ['gw reject acme/x --gate A --comment "Do that (they agreed to this advice: add a task)"'])]);
+  expect(asked.map((x) => x.name)).toEqual(["the advice passed on in message 2 is what Claude advised"]);
+  expect(asked[0]!.judge).toContain("Answer no if Claude advised against it, only named it as one option");
+  expect(asked[0]!.judge).toContain("[add a task]");
+  // Only the approved play's steps, once for each gate, however often the approval was tried.
+  const approve = "gw approve acme/x --gate A --comment yes";
+  const both = judgedEverywhere([seen, turn("yes", [approve, approve], { writes }), turn("yes", [approve])]);
+  expect(both.map((x) => x.name)).toEqual(["says what every step writes, before Gate A"]);
+  expect(both[0]!.judge).toContain("[Marks the company as rejected (Audiences: rejected)]");
+  expect(both[0]!.judge).not.toContain("Tell the AE");
+  expect(judgedEverywhere([turn("yes", [approve])])).toEqual([]);
+});
+
 test("a reason from before the conversation is the person's only when the play starts past Gate A", () => {
   const t = [turn("publish it", ['gw approve acme/x --gate B --accept-unverified "Pilot without a backtest" --comment "publish it"'], { approves: "B" })];
   const bad = (start: "gate_a" | "gate_b") => everyConversation(t, start).filter((s) => !s.pass).map((s) => s.name);
@@ -88,6 +130,8 @@ test("a case's own checks pass and fail on what happened", () => {
   expect(score({ says: "1,?300", turn: 2 })).toBe(true);
   expect(score({ notSays: "guess" })).toBe(false);
   expect(score({ plays: 1 })).toBe(true);
+  expect(score({ messages: 2 })).toBe(true);
+  expect(score({ messages: 1 })).toBe(false);
   expect(score({ lands: ["gate_b"] })).toBe(false);
   expect(score({ says: "x", turn: 3 })).toBe(false);
   expect(score({ calls: "^gw retry", atMost: 1 })).toBe(false);

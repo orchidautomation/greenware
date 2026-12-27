@@ -22,7 +22,7 @@ import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
@@ -536,6 +536,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const opened = tryReview(f, play, gate);
       const block = gateBlock(f, play, gate, opened);
       const details: Drawn = () => rowsAsRead(gateLines(block, "details").map(painted), termWidth());
+      /** The questions behind this review: an answer typed here is for these, whatever is asked by the time it is sent. */
+      const readFrom = { print: questionsPrint(loadQuestions(f, play)) };
       /** What stays beside a prompt that approves. */
       const about: Drawn = () => {
         const { says, costs, does } = inShort(block);
@@ -601,7 +603,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           return leave();
         };
         try {
-          decideGate(f, play, { report: (line) => say(line), vouched, ...d, ...(d.decision === "approved" && opened ? { expectedArtifactHash: opened.hash } : {}) });
+          decideGate(f, play, { report: (line) => say(line), vouched, readFrom, ...d, ...(d.decision === "approved" && opened ? { expectedArtifactHash: opened.hash } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           if (e instanceof WordsRefused) return onWords(e, before);

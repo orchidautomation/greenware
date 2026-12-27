@@ -7,7 +7,10 @@ import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadAppro
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
-import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
+import { ADVISED, splitAdvice } from "./advice.ts";
+import { saysNoPastResults } from "./no-data.ts";
+import { differencesReadOut } from "./plan-graph.ts";
+import { isGateYes, linesOf, oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
@@ -81,7 +84,7 @@ export const todoText = (f: Factory, play: PlayRef) => (text: string): string =>
 };
 
 export function cut(text: string, max = MAX_EVIDENCE): string {
-  const t = text.replace(/\s+/g, " ").trim();
+  const t = oneLine(text);
   return t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
@@ -436,27 +439,38 @@ export interface GateBAssertion {
 export interface GateAComment {
   decision: "approved" | "rejected" | "reopened";
   at: string;
+  /** Their own words. */
   text: string;
+  /** What an assistant had advised and they agreed to, in its words. */
+  advice?: string;
   /** Approved with `--as-is`: words that aren't a ruling changed nothing. */
   asIs?: boolean;
   /** Assertions that test an answer (`Q1: …`) the comment gives. */
   testedBy: string[];
 }
 
+/** An approval that only says yes, or that there are no past results: nothing in it could be tested or missing from the draft. */
+const onlyYes = (comment: string): boolean => linesOf(comment).every((l) => isGateYes(l, "A") || saysNoPastResults(l));
+
 /**
- * Every comment a person made at Gate A, whole: approving, rejecting or reopening. The event log holds them all; the
+ * Every comment a person made at Gate A that says something, whole: approving, rejecting or reopening. The event log holds them all; the
  * signed approval is read too, so the comment Gate A was approved with is shown whatever happened to the log.
  */
 function gateAComments(f: Factory, ref: PlayRef, contract: Contract | null): GateAComment[] {
   const said: Omit<GateAComment, "testedBy">[] = [];
+  const own = (comment: string) => {
+    const { words, advice } = splitAdvice(comment);
+    return { text: oneLine(words), ...(advice === null ? {} : { advice }) };
+  };
   for (const e of readEvents(f, ref)) {
     const d = e.data as { gate?: unknown; decision?: unknown; comment?: unknown; asIs?: unknown };
     if (d.gate !== "A" || typeof d.comment !== "string" || !d.comment.trim()) continue;
-    if (e.type === "gate.reopened") said.push({ decision: "reopened", at: e.ts, text: oneLine(d.comment) });
-    else if (e.type === "gate.decided") said.push({ decision: d.decision === "rejected" ? "rejected" : "approved", at: e.ts, text: oneLine(d.comment), asIs: d.asIs === true || undefined });
+    if (e.type === "gate.reopened") said.push({ decision: "reopened", at: e.ts, ...own(d.comment) });
+    else if (d.decision === "approved" && onlyYes(d.comment)) continue;
+    else if (e.type === "gate.decided") said.push({ decision: d.decision === "rejected" ? "rejected" : "approved", at: e.ts, ...own(d.comment), asIs: d.asIs === true || undefined });
   }
   const signed = loadApproval(f, ref, "A");
-  if (signed?.decision === "approved" && signed.comment?.trim() && !said.some((x) => x.text === oneLine(signed.comment!))) said.push({ decision: "approved", at: signed.at, text: oneLine(signed.comment) });
+  if (signed?.decision === "approved" && signed.comment?.trim() && !onlyYes(signed.comment) && !said.some((x) => x.text === oneLine(signed.comment!))) said.push({ decision: "approved", at: signed.at, text: oneLine(signed.comment) });
   return said.map((x) => {
     const ids = rulingAnswers(x.text).answers.map((a) => a.id);
     return { ...x, testedBy: (contract?.assertions ?? []).filter((a) => a.answers?.some((id) => ids.includes(id))).map((a) => a.id) };
@@ -497,6 +511,8 @@ export interface GateBReport {
   fixed: { finding: string | null; text: string }[];
   /** Everything the person typed at Gate A, oldest first, with the assertions that test the answers in it. No assertion tests the rest of a comment. */
   gateAComments: GateAComment[];
+  /** They wrote something at Gate A, and it only said yes or that there are no past results. */
+  onlyYesAtA?: true;
   /** What was built, to read those comments against: the draft's steps by name, from the signed snapshot. Empty when it doesn't record them. */
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
@@ -509,7 +525,7 @@ export interface GateBReport {
   /** Workflows: what goes live, from golive.md and the signed snapshot (Publish applies the edits after approval). */
   goLive?: GoLiveView;
   /** The planned-vs-built graph diff Build recorded in the signed snapshot (ORCHID-425). */
-  planGraph?: { source: "table"; differences: string[] };
+  planGraph?: { source: "table"; differences: string[]; /** Every step that differs, by name, in lines ready to be read out. */ readOut: string[] };
   /** Workflows: which client standards apply to this play (ORCHID-439). */
   standards?: { total: number; applied: string[]; requiresAck: boolean };
 }
@@ -632,6 +648,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     sentToBuild: rulings.sent.map(({ finding, text }) => ({ finding, text })),
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
     gateAComments: gateAComments(f, ref, contract.value),
+    ...(onlyYes(loadApproval(f, ref, "A")?.comment?.trim() || "?") ? { onlyYesAtA: true as const } : {}),
     builtSteps: Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.name).map(([, n]) => n.name),
     otherRulings: rulings.other,
     coverage,
@@ -643,7 +660,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     problems: goLive?.problem ? [...problems, goLive.problem] : problems,
     ...(goLive ? { goLive } : {}),
     ...(play?.deliverable === "workflow" ? { standards: gateBStandards(f, ref) } : {}),
-    ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences } } : {}),
+    ...(snap?.planGraph && play?.deliverable === "workflow" ? { planGraph: { source: snap.planGraph.source, differences: snap.planGraph.differences, readOut: differencesReadOut(snap.planGraph.differences).map(visible) } } : {}),
   };
 }
 

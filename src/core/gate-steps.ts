@@ -641,9 +641,9 @@ export const neverOnCommand = (play: PlayState): string | null => (play.statusMe
  * What a published play says of the steps that don't run, for gw show and ops.md. A draft the run mode keeps from
  * sending isn't published, so `shut` means that it already was: by an older gw, or by a publish that was only recorded now.
  */
-export function liveNotes(play: PlayState, found: AtPublish): PlayState["liveNotes"] {
+export function liveNotes(f: Factory, play: PlayState, found: AtPublish): PlayState["liveNotes"] {
   if ("shut" in found) {
-    const anew = changeCommand({ ...play, status: "done" }, found.shut.replan).replace(/^.*?: /, "");
+    const anew = changeCommand(f, { ...play, status: "done" }, found.shut.replan).replace(/^.*?: /, "");
     return { wrong: true, lines: [`This workflow is live, but not all of it runs. ${found.shut.why}. In Clay, set what holds it off to its live value and publish there. From then on it acts on real people, so try it on a few records first. Or start a new play: ${anew}`] };
   }
   if ("unread" in found) return { lines: [], unsure: [`This workflow is live, and gw couldn't check that every step that writes or sends runs. ${found.unread}. Look in Clay at what holds each one off`] };

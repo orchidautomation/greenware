@@ -246,7 +246,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const byAgent = assumed.filter((x) => x.answeredBy === "agent").length;
   const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
   const assumedCount = `${plural(assumed.length, "assumed answer")} (${byAgent} by the agent, ${plural(assumed.length - byAgent, "default")})`;
-  const change = changeAssumed(play);
+  const change = changeAssumed(f, play);
   const now: string[] = ["", `${c.bold}Now${c.reset}`];
   for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);

@@ -363,6 +363,19 @@ export function describeDifference(d: GraphDifference): string {
   }
 }
 
+const DIFFERS: readonly [RegExp, string][] = [
+  [/^the plan's graph has node "(.+?)", which the draft does not build(?: — |$)/, "Planned and not built"],
+  [/^the built graph has node "(.+?)", which the plan's graph does not plan(?: — |$)/, "Built and not in the plan"],
+  [/^node "(.+?)" is a \S.* in the draft but a \S.* in the plan(?: — |$)/, "Built as another kind of step"],
+];
+/** Recorded differences (`differenceLine`) as lines to read out, naming every step that differs. How steps are wired names none of its own. */
+export function differencesReadOut(differences: readonly string[]): string[] {
+  return DIFFERS.flatMap(([is, label]) => {
+    const names = differences.flatMap((d) => is.exec(d)?.[1] ?? []);
+    return names.length ? [`${label}: ${names.map((n) => `"${n}"`).join(", ")}.`] : [];
+  });
+}
+
 /** The `planDeltas` entry that records one difference, for the error message. */
 export function deltaExample(d: GraphDifference): string {
   switch (d.kind) {

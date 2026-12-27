@@ -46,6 +46,7 @@ import { snapshotOf } from "./snapshot.ts";
 import { catalogNames, declaredWriteSwitches, primitiveNodes } from "./standard-constraints.ts";
 import { TRIGGER_TYPES } from "../clay/triggers.ts";
 import { runCost } from "./run-cost.ts";
+import { ADVISED } from "./advice.ts";
 import { type FirstRun, firstRuns, publishStarts, runFor } from "./first-run.ts";
 import { type BuiltStart, builtPace, HOURS, matchStarts, often, onSchedule, plannedPace, type PlannedStart, plannedStarts, type StartMatch, type StartPair } from "./trigger-match.ts";
 import { audienceTable, section as planSection } from "./validate.ts";
@@ -918,10 +919,10 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
   let quotedYet = false;
   /** What they said at Gate A: whole the first time a reason leans on it, or at the end. */
   const theirs = (indent: number): BlockLine[] => {
-    if (!r.gateAComments.length) return [said(line("You left no comment at Gate A", "info", indent))];
+    if (!r.gateAComments.length) return [said(line(r.onlyYesAtA ? "What you wrote at Gate A only says yes, or that there are no past results" : "You left no comment at Gate A", "info", indent))];
     if (quotedYet) return [line("Your own words at Gate A stand above", "info", indent)];
     quotedYet = true;
-    return r.gateAComments.map((c) => said(line(`Your own words at Gate A (${c.decision} ${c.at.slice(0, 10)}): ${words(c.text)}`, "info", indent)));
+    return r.gateAComments.map((c) => said(line(`Your own words at Gate A (${c.decision} ${c.at.slice(0, 10)}): ${words(c.text)}${c.advice ? `. ${ADVISED}: ${words(c.advice)}` : ""}`, "info", indent)));
   };
   const under = (reason: string | undefined, indent = 1) => (AGREED.test(reason ?? "") ? theirs(indent) : []);
   const match = x.planned && x.built ? matchSteps(x.planned, x.built) : null;
@@ -1089,7 +1090,7 @@ function blockB(x: GateBFacts): GateBlock {
       ...firstReading(x.reading),
       ...section("said", "What you said at Gate A, word for word (check the draft does it)", r.gateAComments.length ? [
         ...r.gateAComments.flatMap((c) => [
-          line(`${c.decision}${c.asIs ? " as is" : ""} ${c.at.slice(0, 10)}: "${c.text}"`),
+          line(`${c.decision}${c.asIs ? " as is" : ""} ${c.at.slice(0, 10)}: "${c.text}"${c.advice ? ` · ${ADVISED}: "${c.advice}"` : ""}`),
           line(c.testedBy.length ? `${c.testedBy.join(", ")} test${c.testedBy.length === 1 ? "s" : ""} your answers in it; no check tests anything else in it` : "no check tests it", "info", 1),
         ]),
         ...(r.builtSteps.length ? [line(`What was built, to compare: ${r.builtSteps.join(" · ")}`)] : []),
@@ -1371,7 +1372,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     privateFields: fields.filter((x) => PRIVATE.test(x)),
     guesses: takenAs(requirements, "guess", asked), inferred: takenAs(requirements, "inferred", asked),
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, question: x.question, answer: x.answer ?? "none", by: x.answeredBy === "agent" ? "the agent's answer" : "the default" })),
-    changeAssumed: changeAssumed(play), list, decisions,
+    changeAssumed: changeAssumed(f, play), list, decisions,
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),

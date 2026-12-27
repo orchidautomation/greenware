@@ -256,7 +256,8 @@ test("gate.warnings has every line Gate A marks, whole, with the line it hangs u
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
   await advance(t.f, ref, { runner: scripted });
-  answerQuestion(t.f, ref, "Q1", `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`);
+  const theirs = `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`;
+  answerQuestion(t.f, ref, "Q1", theirs);
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: scripted });
   const dir = playDir(t.f, ref);
@@ -268,6 +269,9 @@ test("gate.warnings has every line Gate A marks, whole, with the line it hangs u
   expect(warnings.find((w) => w.includes("over this factory's limit of 0"))).toEndWith("and the last word");
   expect(warnings.filter((w) => w.startsWith("Check what became of your answer to Q1: Only Canada")).length).toBeGreaterThan(0);
   expect(summary.join("\n")).toContain("and the last word");
+  // Whole, as on the gate's list, for whoever explains it.
+  expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain("and the last word");
+  expect(warnings.some((w) => w.includes(theirs))).toBe(true);
 
   writeFileSync(join(dir, "requirements.json"), "{");
   expect(showJson(t.f, loadPlay(t.f, ref)).gate!.warnings[0]).toStartWith("requirements.json can't be read");
