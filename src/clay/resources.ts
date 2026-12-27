@@ -116,12 +116,10 @@ export function dropPendingResource(f: Factory, client: ClientConfig, pending: F
   updateResources(f, client, (all) => all.filter((x) => !sameResource(x, pending)));
 }
 
-/** Something taken for what a create made is an open question again: a person named another one. Nothing in Clay changes. */
-export function reopenResource(f: Factory, client: ClientConfig, taken: FactoryResource, call: string): FactoryResource {
+/** Something taken for what a create made, as an open question again: a person named another one (answers.ts). */
+export function reopened(taken: FactoryResource, call: string): FactoryResource {
   const { fromCall: _fromCall, takenAt: _takenAt, ...rest } = taken;
-  const pending: FactoryResource = { ...rest, id: `pending:${taken.kind}:${taken.name || taken.createdAt}`, pending: true, call };
-  updateResources(f, client, (all) => [...all.filter((x) => !sameResource(x, taken) && !sameResource(x, pending)), pending]);
-  return pending;
+  return { ...rest, id: `pending:${taken.kind}:${taken.name || taken.createdAt}`, pending: true, call };
 }
 
 /** Forget what a call was taken to have made: a person said that it was another one, or none. Nothing in Clay changes. */

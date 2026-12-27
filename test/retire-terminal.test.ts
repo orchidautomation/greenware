@@ -262,7 +262,10 @@ test("retire reads a pending create back by name, adopts it and cleans it up", (
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_late","name":"[GREENWARE] Late","entityType":"companies","createdAt":"2026-01-01T00:00:01.000Z"}]}';;
 "audiences archive") echo '{"ok":true}';;`);
   addResource(f, client, { kind: "audience", id: "pending:audience:[GREENWARE] Late", name: "[GREENWARE] Late", entityType: "companies", pending: true, since: "2026-01-01T00:00:00.000Z", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
-  expect(retirePlay(f, play, true).join(" ")).toContain("1 action(s)");
+  // Nobody has confirmed it, so confirming takes the code of the preview that names it.
+  expect(() => retirePlay(f, play, true)).toThrow("Greenware judges audience audseg_late to be this play's own");
+  const shown = /--shown ([0-9a-f]{6})$/.exec(retirePlay(f, play, false).join(" "))![1];
+  expect(retirePlay(f, play, true, shown).join(" ")).toContain("1 action(s)");
   expect(calls(f.root)).toContain("audiences archive audseg_late");
   expect(loadResources(f, client)).toMatchObject([{ id: "audseg_late", retiredAt: expect.any(String) }]);
 });

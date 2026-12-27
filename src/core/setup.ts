@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPending, reconcilePending } from "../clay/clayx.ts";
+import { carryOut } from "../clay/answers.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
@@ -545,6 +546,7 @@ export function applySetup(
   const play = loadPlay(f, ref);
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "gate_a" as const, play: ref, mode: f.config.clay };
+  if (!consent.preview) carryOut(f, client);
   // A Clay call that did not succeed stops Gate A before anything is approved.
   const failed = (args: string[], r: { exitCode: number; stderr: string }): never => {
     let msg = r.stderr.trim();

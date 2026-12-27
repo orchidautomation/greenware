@@ -14,6 +14,7 @@ import { canonical, keyedHash } from "../core/integrity.ts";
 import { isPublishCall, type LedgerCall, ledgerPath, type LedgerResolution, type LedgerStart, readLedger, type SentCall } from "../core/ledger.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { notOurs } from "./answers.ts";
 import { classify } from "./classes.ts";
 import { canBeMadeBy, confirmable, type Found, likeliest } from "./made-by.ts";
 import type { FactoryResource, ResourceKind } from "./resources.ts";
@@ -210,7 +211,7 @@ export const unreadWords = (s: Extract<Shown, { state: "unread" }>): string => (
 export type Shown =
   /** `own`: Clay's answer to the call itself named it. */
   | { state: "seen"; ids: string[]; found?: Found; own?: true }
-  /** `older`: of that name, but there before the call, so not what it made. */
+  /** `older`: of that name, but there before the call, or a person said that it isn't the play's. */
   | { state: "none"; older?: Found[] }
   /** Several, or one that Greenware may not take for it by itself. */
   | { state: "several"; ids: string[]; found?: Found[] }
@@ -257,6 +258,7 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
     // One that this very call made and gw registered, just before it was cut off.
     if (own.length === 1 && rows.some((r) => r.id === own[0]!.id)) return { state: "seen", ids: [own[0]!.id], own: true };
     const others = new Set(clay.owned.filter((r) => r.kind === kind && !r.pending && r.fromCall !== c.callId).map((r) => r.id));
+    const refused = notOurs(f, c.play!.split("/")[0]!, { kind, name, play: c.play, call: c.callId }).ids;
     const { use, note } = c.resolution;
     const noted = use ? [use] : notedIds(note, kind === "workflow" ? ["wf"] : ["aud", "audseg"]);
     const found: Found[] = [];
@@ -267,12 +269,13 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
       const j = canBeMadeBy({ kind, row: r, since: sentAt(c), until: endedBy(c), read: clay.json });
       if ("unread" in j) return unread(clay, j.unread);
       if (others.has(r.id)) j.found.why = "another play's";
+      else if (refused.has(r.id)) j.found.why = "said not ours";
       else if (isNoted && (use ? named(r) === false : !named(r)) && (!j.found.why || confirmable(j.found.why))) j.found.why = "another name";
       // The person confirmed this very id, so only what they alone can tell stops counting.
       else if (use && confirmable(j.found.why)) j.found.why = undefined;
       found.push(j.found);
     }
-    const could = found.filter((x) => x.why !== "older");
+    const could = found.filter((x) => x.why !== "older" && (x.why !== "said not ours" || noted.includes(x.id)));
     if (!could.length) return { state: "none", ...(found.length ? { older: found } : {}) };
     const picked = noted.length ? found.filter((x) => noted.includes(x.id)) : likeliest(could);
     if (picked.length === 1 && !picked[0]!.why) return { state: "seen", ids: [picked[0]!.id], found: picked[0]! };

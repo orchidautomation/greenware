@@ -2663,10 +2663,15 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const noteText = p.str("note")?.trim();
     if (noteText !== undefined && (noteText.length > RESOLUTION_NOTE_CAP || /[\r\n]/.test(noteText))) throw new UsageError(`--note is one line of at most ${RESOLUTION_NOTE_CAP} characters`);
     const { recordAnswer } = await import("../core/said-done.ts");
-    const { call: r, second, uses, tells } = recordAnswer(f, cid, callId, outcome, { by: userInfo().username, note: noteText, use: p.str("use")?.trim() || undefined, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
+    const { call: r, second, uses, tells, same } = recordAnswer(f, cid, callId, outcome, { by: userInfo().username, note: noteText, use: p.str("use")?.trim() || undefined, vouched: vouchedWords(p, argv.slice(2), { subject: cid, others: [outcome, ...[...readLedger(f, cid).interrupted, ...readLedger(f, cid).calls].flatMap((c) => c.callId ?? [])] }) });
     const call = { ts: r.ts, play: r.play, stage: r.stage, args: r.args, class: r.class };
     if (io.json) {
-      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call, ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) });
+      io.emit({ command: "client resolve-call", client: cid, callId, resolution: r.resolution, call, ...(same ? { alreadyRecorded: true } : {}), ...(uses ? { uses } : {}), ...(tells ? { tells } : {}) });
+      return 0;
+    }
+    if (same) {
+      console.log(`${green("✓")} ${cid}: call ${callId} was already recorded as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}), and Greenware goes by that. Nothing was added to the ledger.`);
+      if (tells) note(tells);
       return 0;
     }
     console.log(`${green("✓")} ${cid}: recorded call ${callId} (${r.ts} ${r.play ?? "(no play)"} ${r.stage}: clay ${r.args.join(" ")}) as ${outcome} (${r.resolution.by}, ${r.resolution.ts.slice(0, 10)}).`);

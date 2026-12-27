@@ -207,6 +207,11 @@ test("gw client resolve-call records the OS user, prints the call and refuses wh
   const out = JSON.parse(ok.stdout.toString());
   expect(out).toMatchObject({ command: "client resolve-call", client: "acme", callId: A, resolution: { outcome: "did-not-happen", by: userInfo().username, note: "no workflow in Clay" }, call: { stage: "build", play: "acme/p1" } });
   expect(readLedger(t.f, "acme").interrupted).toEqual([]);
+  // The same answer again succeeds and adds nothing; another one is refused.
+  const answered = bytes();
+  const same = gw({}, "client", "resolve-call", "acme", A, "did-not-happen");
+  expect([same.exitCode, same.stdout.toString()]).toEqual([0, expect.stringContaining(`call ${A} was already recorded as did-not-happen`)]);
+  expect(bytes()).toBe(answered);
   const again = gw({}, "client", "resolve-call", "acme", A, "happened");
   expect(again.exitCode).toBe(1);
   expect(again.stderr.toString()).toContain("already recorded as did-not-happen");

@@ -2,9 +2,10 @@ import { rmSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import { workflowOwner } from "../clay/actions.ts";
+import { carryOut, lateLine } from "../clay/answers.ts";
 import { clayErrorCode, clayx, type ClayCallResult, notFound } from "../clay/clayx.ts";
 import { type LivePause, pauseArgs } from "../clay/live-pause.ts";
-import { type Factory, FactoryError } from "./factory.ts";
+import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { nodeFacts, nodeReach } from "./golive.ts";
 import { canonical } from "./integrity.ts";
@@ -113,6 +114,11 @@ class Session extends Reads {
     return clayx(pauseArgs(s.kind, action, s.id), { factory: this.f, client: this.client, stage: "human", play: this.play, mode: this.f.config.clay, livePause: { action } });
   }
 
+  /** Whose a schedule is goes by what a person recorded, so that is carried out before anything is paused or started. */
+  followAnswers(say: (line: string) => void): void {
+    for (const x of carryOut(this.f, this.client)) if (x.resource.play === this.ref && x.resource.kind === "schedule" && !x.resource.retiredAt) say(`${lateLine(x)}.`);
+  }
+
   /** For what a pause doesn't stop anyway: not knowing is said there, and doesn't make the pause unproven. */
   look<T>(what: string, fn: () => T): T | null {
     try {
@@ -184,6 +190,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
   if (typeof target === "string") throw new FactoryError(target);
   return locked(f, ref, async () => {
     const s = new Session(f, ref, "gw pause");
+    s.followAnswers(say);
     const workspaceId = s.confirmWorkspace();
     const wf = s.clay.tryRead(["workflows", "get", target.workflowId]) as { name?: unknown; url?: unknown; publishedSnapshotId?: unknown } | null;
     if (!wf) {
@@ -557,6 +564,7 @@ async function handOver(f: Factory, to: PlayRef, start: Start, from: PauseRecord
 export async function resumePlay(f: Factory, ref: PlayRef, approved: Pick<ResumePreview, "shown">): Promise<ResumeResult> {
   refuseInStage("Resuming a live play");
   return locked(f, ref, async () => {
+    carryOut(f, loadClient(f, ref.client));
     const p = await previewResume(f, ref);
     if (p.blocked.length) throw new FactoryError(`${p.ref} can't be resumed: ${p.blocked.map((x) => `${x.ref}: ${x.why}`).join("; ")}. Nothing was started`);
     if (p.shown !== approved.shown) throw new FactoryError(`${p.ref} changed in Clay while you were deciding, so nothing was started. Run gw resume ${p.ref} again to see what is different`);

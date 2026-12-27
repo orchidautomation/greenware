@@ -1,16 +1,18 @@
 import { userInfo } from "node:os";
 import { clayReads, clayx, type ClayCallResult, errorEnvelope, lookAtPending, nameNow, notFound, type Readback, settlePending, WorkspaceSharedError } from "../clay/clayx.ts";
 import { DESTRUCTIVE_ACTIONS, ownedResources, personActionDenial } from "../clay/actions.ts";
+import { carryOut, followed, lateLine } from "../clay/answers.ts";
 import { classify } from "../clay/classes.ts";
 import { foundLine } from "../clay/made-by.ts";
-import { type FactoryResource, markResourceRetired, workflowScope } from "../clay/resources.ts";
+import { type FactoryResource, loadResources, markResourceRetired, workflowScope } from "../clay/resources.ts";
 import { sha256 } from "./fsutil.ts";
 import { snapshotOf } from "./checks.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { acquireLease, newRunId, PlayBusyError } from "./lease.ts";
 import { checkedStart } from "./live-lists.ts";
 import { ownJudgment } from "./said-done.ts";
-import { appendEvent, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
+import { readLedger } from "./ledger.ts";
+import { appendEvent, loadPlay, type PlayRef, readEvents, refString, setStatus } from "./play.ts";
 import type { ClientConfig } from "./schemas.ts";
 
 export interface PersonActionOptions {
@@ -94,6 +96,7 @@ export function runPersonAction(f: Factory, ref: PlayRef, args: string[], confir
   if ("busy" in lease) throw new PlayBusyError(ref, lease.busy);
   try {
     if (loadPlay(f, ref).status === "running") throw new FactoryError(`${ref.client}/${ref.id} is running a stage; stop it with gw stop before running a workspace action on it.`);
+    carryOut(f, loadClient(f, ref.client));
     return performAction(f, ref, args, opts);
   } finally {
     lease.release();
@@ -104,9 +107,27 @@ export function runPersonAction(f: Factory, ref: PlayRef, args: string[], confir
 function goneLine(r: FactoryResource, seen: Extract<Readback, { state: "gone" }>, confirm: boolean): string {
   const name = JSON.stringify(r.name);
   if (seen.said) return `A person recorded that the create of ${r.kind} ${name} made nothing, so whatever has that name in Clay stays as it is.`;
+  if (seen.theirs) return `${seen.theirs.join(", ")} has the name of the ${r.kind} ${name}, and a person recorded that it isn't this play's, so it stays as it is. Clay shows no other one of that name.`;
   const none = seen.older ? `${seen.older.map((x) => x.id).join(", ")} of that name was in Clay before the create of ${r.kind} ${name}, so it stays as it is, and nothing else has that name now.`
     : `Clay shows no ${r.kind} named ${name} now, and the create of it got no clear answer.`;
   return `${none} ${confirm ? "Greenware no longer looks for it. If somebody renamed what the create made, change that in Clay yourself." : `If somebody renamed what the create made, give it the name ${name} again in Clay, then run this again. Once you confirm, Greenware no longer looks for it.`}`;
+}
+
+/**
+ * Creates whose question gw closed because nothing of that name could be the play's (`settlePending` keeps the note). The play made
+ * another one then, and the first may be there under a new name.
+ */
+function stillOutThere(f: Factory, ref: PlayRef, all: FactoryResource[]): string[] {
+  const ledger = readLedger(f, ref.client);
+  const said = new Map([...ledger.resolved, ...ledger.calls].flatMap((c) => (c.callId && c.resolution ? [[c.callId, c.resolution.outcome] as const] : [])));
+  const notes = readEvents(f, ref).flatMap((e) => {
+    const d = (e.data as { dropped?: { kind?: string; name?: string; call?: string; sent?: string } } | undefined)?.dropped;
+    return d?.kind && !(d.call && (said.get(d.call) === "did-not-happen" || all.some((r) => r.fromCall === d.call || r.call === d.call))) ? [d] : [];
+  });
+  return [...new Map(notes.map((d) => [d.call ?? `${d.kind} ${d.name} ${d.sent}`, d])).values()].map((d) => {
+    const runs = d.kind === "field" || d.kind === "audience" ? "still be there" : "still be running";
+    return `Look in Clay for ${/^a/.test(d.kind!) ? "an" : "a"} ${d.kind} that was named ${JSON.stringify(d.name ?? "")}: an earlier create of it${d.sent ? ` (sent ${d.sent.slice(0, 16).replace("T", " ")} UTC)` : ""} got no clear answer, and Greenware stopped looking when Clay showed none of that name that could be this play's. What it made may ${runs} under another name, and Greenware doesn't change it.${d.call && !said.has(d.call) ? ` If the create made nothing: gw client resolve-call ${ref.client} ${d.call} did-not-happen` : ""}`;
+  });
 }
 
 /**
@@ -130,6 +151,9 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     const blockers: string[] = [];
     const left: string[] = [];
     const looks: { pending: FactoryResource; seen: Readback }[] = [];
+    // The person's word comes first: carried out before Clay is read or changed, or stopped here. The preview only goes by it.
+    const late = (confirm ? carryOut(f, client) : followed(f, client).late).filter((x) => x.resource.play === refString(ref));
+    for (const x of late) lines.push(`${lateLine(x)}.`);
     for (const { resource: r } of ownedResources(f, ref)) {
       if (!r.pending || r.retiredAt) continue;
       const found = lookAtPending(read, r);
@@ -142,6 +166,7 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
       else left.push(`Unconfirmed ${r.kind} create${r.name ? ` named ${JSON.stringify(r.name)}` : ""}: ${found.reason}. ${found.ask ? `Nothing was done to it. ${found.ask}` : "Look for it in Clay"}.`);
     }
     const taking = looks.flatMap(({ seen }) => (seen.state === "adopted" ? [seen.resource] : []));
+    left.push(...stillOutThere(f, ref, [...loadResources(f, client), ...taking]));
     const resources = ownedResources(f, ref, taking).filter(({ resource: r }) => !r.pending);
     const snap = snapshotOf(f, ref);
     if (play.status === "done" && play.deliverable === "workflow" && !snap) throw new FactoryError("Cannot verify the signed workflow snapshot for this completed play. No cleanup was performed.");
@@ -155,6 +180,8 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     /** Each thing this changes, with the name Clay has for it, as this run shows it. */
     const names: string[] = [];
     let renamed: string | undefined;
+    /** What nobody has confirmed to be this play's, as the person is told. */
+    const open: string[] = late.filter((x) => !x.resource.retiredAt).map((x) => `${lateLine(x)}.`);
     /** ` (Tier)`: its name in Clay. `changes`: this retires it, so it must be read. */
     const called = (r: FactoryResource, changes = false): string => {
       const now = nameNow(clay, r, lists);
@@ -172,8 +199,9 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
     if (done) lines.push(`Already retired: ${done} resource(s).`);
     for (const { resource: r, keep } of resources) {
       if (r.retiredAt) continue;
-      const judged = confirm ? null : ownJudgment(f, ref.client, r) ?? (taking.includes(r) && !r.fromCall ? `Greenware judges ${r.kind} ${r.id} to be this play's own from its name and the time it was created. If it isn't, give it another name in Clay before you confirm.` : null);
-      if (judged) lines.push(judged);
+      const judged = ownJudgment(f, ref.client, r) ?? (taking.includes(r) && !r.fromCall ? `Greenware judges ${r.kind} ${r.id} to be this play's own from its name and the time it was created. If it isn't, give it another name in Clay before you confirm.` : null);
+      if (judged) open.push(judged);
+      if (judged && !confirm) lines.push(judged);
       if (keep) lines.push(`Keep ${r.kind} ${r.id}${called(r)}: ${keep}.`);
       else if (r.kind === "workflow") {
         const { blocker } = workflowLiveness(f, ref, client, r.id, "No cleanup was performed.");
@@ -197,13 +225,14 @@ export function retirePlay(f: Factory, ref: PlayRef, confirm: boolean, shown?: s
         left.push(`Still live in Clay: ${r.kind} ${r.id}${called(r)}. The Clay CLI cannot remove it; remove it in Clay if it should go.`);
       } else throw new FactoryError(`Cannot retire ${r.kind} ${r.id}: invalid kind or entity type in resources.json. No cleanup was performed.`);
     }
-    const code = sha256([...names.sort(), ...writes.map((w) => w.args.join(" ")).sort()]).slice(0, 6);
+    const code = sha256([...names.sort(), ...open.sort(), ...writes.map((w) => w.args.join(" ")).sort()]).slice(0, 6);
     const command = `gw retire ${refString(ref)}`;
     if (!confirm) return [...lines, ...blockers, ...left, `Preview only: nothing was changed. ${blockers.length ? "Settle what is in the way, then run it again." : `Review the names and the IDs, then confirm exactly these: ${command} --confirm --shown ${code}`}`];
     if (blockers.length) throw new FactoryError(`${blockers.join(" ")} No cleanup was performed.`);
     if (shown !== undefined && shown !== code) throw new FactoryError(`What Clay shows isn't what the preview showed you: something was renamed, added or removed since. No cleanup was performed. Look again: ${command}`);
     // Without the code, nothing says that the person saw another name than the one gw recorded.
     if (shown === undefined && renamed) throw new FactoryError(`${renamed}. No cleanup was performed. Look at it first: ${command} shows it, and prints the command that confirms it.`);
+    if (shown === undefined && open.length) throw new FactoryError(`${open.map((x) => x.replace(/\.?$/, ".")).join(" ")} No cleanup was performed. Look at it first: ${command} shows it, and prints the command that confirms it.`);
     for (const { pending, seen } of looks) settlePending(read, pending, seen);
     const by = userInfo().username;
     if (play.status !== "retired") {

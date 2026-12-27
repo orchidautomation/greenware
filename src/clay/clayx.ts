@@ -7,7 +7,7 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PL
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger, resolveCallCommand, unanswered as unansweredCall } from "../core/ledger.ts";
+import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, type LedgerResolution, type LedgerStart, readLedger, resolveCallCommand, unanswered as unansweredCall } from "../core/ledger.ts";
 import { GENERATED_VALUE, hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
 import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
@@ -30,7 +30,8 @@ import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
 import { answerShape, type CallPart, callName, callTarget, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs, stillThere, unreadWords } from "./said.ts";
-import { canBeMadeBy, confirmable, type Found, foundLine, likeliest, whyNot } from "./made-by.ts";
+import { carryOut, type Late, lateLine, notOurs } from "./answers.ts";
+import { canBeMadeBy, CLOCKS_APART_MS, confirmable, type Found, foundLine, likeliest, whyNot } from "./made-by.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, RUNS, testRefusal } from "../core/test-guard.ts";
 import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
@@ -2043,6 +2044,19 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
   const triggerStatus = !classified.help && command === "workflows triggers update" && triggerUpdateChangesStatus(args, callDir(o));
   if (triggerStatus) classified = { ...classified, cls: "gated", reason: "changes a trigger's status: a person decides when a client's automation pauses or resumes" };
 
+  // What a person recorded about an earlier create says whose a thing is, so it is carried out before anything is changed.
+  if (!classified.help && classified.cls !== "read" && classified.cls !== "sizing") {
+    let late: Late[];
+    try {
+      late = carryOut(o.factory, o.client);
+    } catch (e) {
+      if (!(e instanceof FactoryError)) throw e;
+      return deny(EXIT_DENIED, "answer_not_carried_out", e.message, { retryable: true, hint: "nothing was sent; run the same command again in a moment. If it keeps failing, record it as a blocker" });
+    }
+    const theirs = o.livePause || !o.play ? undefined : late.find(({ resource: r }) => r.play === refString(o.play!) && r.kind !== "workflow" && args.some((a) => a.includes(r.id)) && !o.acknowledgedUnowned?.includes(r.id));
+    if (theirs) return deny(EXIT_DENIED, "not_this_plays", lateLine(theirs), { retryable: false, hint: "don't use it. Stop and record this message as a blocker" });
+  }
+
   if (o.consentedAudienceUpdate) {
     const why = audienceUpdateDenial(o, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "audience_update_denied", why, { retryable: false, hint: "A person approves it at Gate A: gw approve <client>/<play> --gate A --update-audience <id>." });
@@ -2514,6 +2528,13 @@ function requestedName(kind: ResourceKind, args: string[], pathLen: number): str
   }
 }
 
+/** What a call creates, and the name it asks for: empty when the ledger leaves that out. */
+export function whatItCreates(args: string[]): { kind: ResourceKind; name: string } | null {
+  const { path, help } = classify(args);
+  const kind = help ? null : createdKind(path);
+  return kind && { kind, name: requestedName(kind, args, path.length) };
+}
+
 /** Record what Clay just created in the client's resource registry; an unreadable answer leaves a pending entry. */
 function recordResource(o: ClayCallOptions, args: string[], classified: Classified, json: unknown, sent: { call?: string; since: string }): void {
   if (classified.path.join(" ") === "workflows groups create") {
@@ -2575,11 +2596,11 @@ function markRetiredByCommand(o: ClayCallOptions, args: string[], classified: Cl
 
 export type Readback =
   | { state: "adopted"; resource: FactoryResource; found: Found }
-  /** `older`: those of its name that were there before the create was sent. `said`: a person recorded that the create made nothing. */
-  | { state: "gone"; older?: Found[]; said?: true }
+  /** `older`: those of its name that were there before the create was sent. `theirs`: those a person said aren't this play's. `said`: a person recorded that the create made nothing. */
+  | { state: "gone"; older?: Found[]; theirs?: string[]; said?: true }
   | { state: "ambiguous"; found: Found[]; ask: string }
-  /** `ask`: what a person records or does to settle it. */
-  | { state: "unreadable"; reason: string; ask?: string }
+  /** `ask`: what a person records or does to settle it. `found`: Clay was read, and this is what it holds of that name. */
+  | { state: "unreadable"; reason: string; ask?: string; found?: Found[] }
   | { state: "refused"; result: ClayCallResult };
 
 function readbackArgs(r: FactoryResource): string[] | null {
@@ -2624,7 +2645,11 @@ export function allPages<T>(read: (cursor: string[]) => unknown): T[] | null {
 interface CreateOf { call?: string; since?: string; until?: string; outcome?: "happened" | "did-not-happen"; use?: string; stage?: string; answerable?: boolean }
 /** The create a pending entry stands for: its id in the ledger, when it was sent and when it ended, and what a person recorded of it. An older gw's entry has neither, so the ledger is asked by name. */
 function createOf(o: ClayCallOptions, pending: FactoryResource): CreateOf {
-  const calls = readLedger(o.factory, o.client.id).calls.filter((c) => c.callId && c.play === pending.play && c.mode === (pending.mode ?? o.mode) && (pending.call ? c.callId === pending.call : unansweredCall(c)));
+  const ledger = readLedger(o.factory, o.client.id);
+  // One that was cut off has only its started line, and a person's answer to it counts as much.
+  const cut = pending.call ? [...ledger.resolved, ...ledger.interrupted].find((c) => c.callId === pending.call) as (LedgerStart & { resolution?: LedgerResolution }) | undefined : undefined;
+  if (cut) return { call: cut.callId, since: cut.ts, until: cut.deadline, outcome: cut.resolution?.outcome, use: cut.resolution?.use, stage: cut.stage, answerable: true };
+  const calls = ledger.calls.filter((c) => c.callId && c.play === pending.play && c.mode === (pending.mode ?? o.mode) && (pending.call ? c.callId === pending.call : unansweredCall(c)));
   const c = calls.filter((x) => {
     const path = classify(x.args).path;
     return pending.call !== undefined || (createdKind(path) === pending.kind && requestedName(pending.kind, x.args, path.length) === pending.name);
@@ -2663,7 +2688,7 @@ export function checkUse(o: ClayCallOptions, pending: FactoryResource, use: stri
   if (!rows) return unread(`\`clay ${classify(list).path.join(" ")}\` didn't answer with a complete list`);
   const row = rows.find((r) => r?.id === use);
   if (!row) return { refused: `Clay lists no ${pending.kind} with the id ${id}, and the create was for a ${pending.kind} named ${JSON.stringify(pending.name)}.`, not: true };
-  const { since, until } = createOf(o, pending);
+  const { call, since, until } = createOf(o, pending);
   const j = canBeMadeBy({ kind: pending.kind, row, since, until, read: clay.json });
   if ("unread" in j) return unread(j.unread);
   const refused = (why: string, more = "") => ({ refused: `Clay shows the ${pending.kind} ${foundLine(j.found)}, and ${why}. Greenware doesn't use it.${more}`, not: true as const });
@@ -2671,7 +2696,10 @@ export function checkUse(o: ClayCallOptions, pending: FactoryResource, use: stri
     const name = JSON.stringify(pending.name);
     return refused(`the create asked for one named ${name}`, !j.found.why || confirmable(j.found.why) ? ` If it is what the create made, give it the name ${name} again in Clay, then run this again.` : "");
   }
-  if (clay.owned.some((r) => !r.pending && r.kind === pending.kind && r.id === use && r.fromCall !== pending.call)) return refused(whyNot({ ...j.found, why: "another play's" })!);
+  // Its own only as what this very call was taken to have made: two entries that name no call aren't of the same one.
+  const holds = clay.owned.filter((r) => !r.pending && r.kind === pending.kind && r.id === use);
+  if (holds.some((r) => r.play !== pending.play || !(r.id === pending.id || (call !== undefined && r.fromCall === call)))) return refused(whyNot({ ...j.found, why: "another play's" })!);
+  if (notOurs(o.factory, o.client.id, { kind: pending.kind, name: pending.name, play: pending.play, call }).ids.has(use)) return refused(whyNot({ ...j.found, why: "said not ours" })!);
   return j.found.why && !confirmable(j.found.why) ? refused(whyNot(j.found)!) : { found: j.found };
 }
 
@@ -2720,7 +2748,10 @@ export function lookAtPending(o: ClayCallOptions, pending: FactoryResource): Rea
   });
   if (!rows) return { state: "unreadable", reason: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list (exit ${exitCode})` };
   // Both: a wrong id must never hand over something of the person's own.
-  const found = rows.filter((row) => row?.name === pending.name && (!use || row.id === use) && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
+  const named = rows.filter((row) => row?.name === pending.name && (!use || row.id === use) && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
+  const refused = notOurs(o.factory, o.client.id, { kind: pending.kind, name: pending.name, play: pending.play, call });
+  const found = named.filter((row) => !refused.ids.has(row.id));
+  const theirs = named.filter((row) => refused.ids.has(row.id)).map((row) => row.id);
   const read = (args: string[]) => {
     const r = exec(args, o, 30_000);
     return r.exitCode === 0 ? parseJson(r.stdout) : undefined;
@@ -2730,6 +2761,7 @@ export function lookAtPending(o: ClayCallOptions, pending: FactoryResource): Rea
   for (const row of found) {
     const j = canBeMadeBy({ kind: pending.kind, row, since, until, read });
     if ("unread" in j) return { state: "unreadable", reason: j.unread };
+    if (!j.found.why && Date.parse(j.found.createdAt!) <= refused.until + CLOCKS_APART_MS) j.found.why = "may be said not ours";
     (j.found.why === "older" ? older : could).push(j.found);
   }
   const [first, ...more] = likeliest(could);
@@ -2740,18 +2772,25 @@ export function lookAtPending(o: ClayCallOptions, pending: FactoryResource): Rea
     const shown = other ? `${use} is called ${JSON.stringify(String(other.name ?? "").slice(0, 80))} there, not ${JSON.stringify(pending.name)}` : older.length ? `it holds ${older.map(foundLine).join("; ")}, which was there before the create` : use ? `it holds no ${use} that is free` : "it holds none of that name";
     return { state: "unreadable", reason: shown, ask: askAbout(o, pending, create, [], !older.length) };
   }
-  if (!first) return { state: "gone", ...(older.length ? { older } : {}) };
+  if (!first) return { state: "gone", ...(older.length ? { older } : {}), ...(theirs.length ? { theirs } : {}) };
   const only = first;
   // The person confirmed this very one, so only what they alone can tell stops counting.
-  if (only.why && !(use && confirmable(only.why))) return { state: "unreadable", reason: `it holds ${foundLine(only)}, and ${whyNot(only)}`, ask: askAbout(o, pending, create, [only]) };
+  if (only.why && !(use && confirmable(only.why))) return { state: "unreadable", reason: `it holds ${foundLine(only)}, and ${whyNot(only)}`, ask: askAbout(o, pending, create, [only]), found: [only] };
   const hit = found.find((x) => x.id === only.id)!;
   const { pending: _pending, call: _call, ...rest } = pending;
   const resource: FactoryResource = { ...rest, ...(since ? { since } : {}), ...(call ? { fromCall: call } : {}), id: hit.id, name: pending.name, entityType: hit.entityType ?? pending.entityType, dataType: hit.dataType ?? pending.dataType };
   return { state: "adopted", resource, found: only };
 }
 
-/** Records what a look showed: the one found becomes the play's, or the entry goes when there is nothing to take. */
+/**
+ * Records what a look showed: the one found becomes the play's, or the entry goes when there is nothing to take. What the
+ * create made may still be there under another name, so a note of it stays with the play for `gw retire`.
+ */
 export function settlePending(o: ClayCallOptions, pending: FactoryResource, seen: Readback): void {
+  if (seen.state === "gone" && !seen.said && o.play) {
+    const { call, since } = createOf(o, pending);
+    appendEvent(o.factory, o.play, "note", { dropped: { kind: pending.kind, name: pending.name, ...(call ? { call } : {}), sent: since ?? pending.createdAt } }, o.stage === "human" ? undefined : o.stage);
+  }
   if (seen.state === "gone") dropPendingResource(o.factory, o.client, pending);
   if (seen.state !== "adopted") return;
   const { resource, found } = seen;

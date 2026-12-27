@@ -583,7 +583,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
-| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made. The same answer again succeeds and changes nothing |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
@@ -2051,11 +2051,23 @@ When Clay holds several of that name, the message prints a `--use` command for e
 
 ### "Greenware judged … to be this play's own"
 
-`gw retire` found something with the name of a create that got no clear answer, made while that create could have been running. Nobody has confirmed it, so look at it in Clay. If it isn't the play's, run the `did-not-happen` command from the message: `gw` then leaves it alone.
+`gw retire` found something with the name of a create that got no clear answer, made while that create could have been running. Nobody has confirmed it, so look at it in Clay. If it isn't the play's, run the `did-not-happen` command from the message: `gw` then leaves it alone. If it is, confirm with the command the preview prints: `--confirm` without its `--shown` code is refused while something is unconfirmed.
+
+"An earlier Greenware took … without noting for which create" is the same for an entry of an older version. "can't tell whether call … made it" is what `did-not-happen` then answers, with nothing recorded: if the item isn't the play's, don't confirm `gw retire` while its preview names it.
+
+### "couldn't bring resources.json in line with that"
+
+Your answer to `gw client resolve-call` is saved in the ledger, and `resources.json` doesn't say the same yet, because another `gw` holds it or the file can't be written. Nothing in Clay is changed until it does. Run the same command again in a moment; the message says what is in the way.
+
+### "Look in Clay for a … that was named …"
+
+An earlier create got no clear answer, and Greenware stopped looking for what it made when nothing in Clay had that name any more. The play may have made a second one since. If somebody renamed the first, it may still be running: look for it in Clay and pause it there. If the create made nothing, record `did-not-happen`, and `gw retire` no longer mentions it.
 
 ### "has changed something in Clay with … since"
 
 You answered `did-not-happen`, or named another one with `--use`, after the play had already changed something in Clay with what Greenware took for the call. Nothing was recorded, because that can't be undone by an answer. If it isn't the play's, put it back in Clay yourself, and don't confirm `gw retire` for this play while it would archive, hide or pause it.
+
+When the answer was already on record, it can't be carried out any more either. Greenware then leaves the item as it is and says so. `gw retire` goes on with the rest once you confirm with the code from its preview. Build and Publish don't start: stop the play with `gw stop <client>/<play>` and give the idea to a new one.
 
 ### "What Clay shows isn't what the preview showed you"
 

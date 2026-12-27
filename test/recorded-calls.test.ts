@@ -3,10 +3,10 @@
  * happened is never sent again by itself, what didn't is sent once, and every play has a way on.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
-import { addResource, loadResources } from "../src/clay/resources.ts";
+import { addResource, loadResources, resourcesPath } from "../src/clay/resources.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { messageNow } from "../src/core/confirmed.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -337,7 +337,9 @@ describe("Clay doesn't bear out that it happened", () => {
     const d = await midBuild();
     const id = cutOff(CREATE, true);
     expect(say(id, "happened").tells).toMatch(/^Build will use "made once" \(wf_\w+\), created 20.* UTC, not published\. If that isn't what the call made, you can correct it until Build has changed something in Clay with it: gw client resolve-call acme \S+ did-not-happen/);
-    expect(() => say(id, "happened")).toThrow(/Clay shows it: "made once" \(wf_\w+\).*Nothing has to be recorded again/);
+    const before = readFileSync(ledgerPath(t.f, "acme"), "utf8");
+    expect(say(id, "happened")).toMatchObject({ same: true, tells: expect.stringMatching(/Clay shows it: "made once" \(wf_\w+\).*Nothing has to be recorded again/) });
+    expect(readFileSync(ledgerPath(t.f, "acme"), "utf8")).toBe(before);
     const edit = cutOff(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"once"}'], false);
     say(edit, "happened");
     expect(() => say(edit, "did-not-happen")).toThrow("make it in Clay yourself, then gw retry acme/p-01");
@@ -484,6 +486,32 @@ describe("a person's own workflow of the same name", () => {
     settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
     expect(clay(["workflows", "nodes", "create", first, "--input", code("by Build")]).exitCode).toBe(0);
     for (const again of [() => say(id, "did-not-happen"), () => say(id, "happened", undefined, right)]) expect(again).toThrow("has worked on it since, so that answer is final");
+  });
+
+  test("a saved answer that the registry hasn't followed yet counts before Build starts, and Build waits when it can't be carried out", async () => {
+    await midBuild();
+    const [first, right] = [theirs(() => {}), theirs(() => {}, "The right one")];
+    const id = cutOff(CREATE, false);
+    say(id, "happened");
+    settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+    expect(owned()).toContain(first);
+    // gw died right after the ledger had the correction.
+    rename(right);
+    appendJsonl(ledgerPath(t.f, "acme"), { phase: "resolved", callId: id, ts: new Date().toISOString(), outcome: "happened", by: "pat", clayShows: [first], use: right, showed: right, not: [first] });
+    const [dir, registry] = [join(t.f.root, "clients", "acme"), resourcesPath(t.f, "acme")];
+    const before = readFileSync(registry, "utf8");
+    chmodSync(dir, 0o555);
+    try {
+      const held = settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+      expect(held.status).toBe("blocked");
+      expect(held.statusMessage).toContain(`that call ${id} made ${right}, and Greenware couldn't bring resources.json in line with that`);
+      expect(held.statusMessage).toContain("Nothing was changed in Clay. Then gw retry acme/p-01");
+    } finally {
+      chmodSync(dir, 0o755);
+    }
+    expect(readFileSync(registry, "utf8")).toBe(before);
+    expect(settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" }).said).toMatchObject({ [id]: { ids: [right] } });
+    expect([owned().includes(first), owned().includes(right)]).toEqual([false, true]);
   });
 
   test("one nobody was shown isn't used: Clay couldn't be read when the answer was recorded", async () => {
