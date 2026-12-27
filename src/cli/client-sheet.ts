@@ -7,6 +7,7 @@ import { loadPlay } from "../core/play.ts";
 import { nextStep, showFirst } from "../core/next.ts";
 import { quoted } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
+import type { AffectedPlay } from "../core/reps.ts";
 import { SecretError, type Vouched } from "../core/secrets.ts";
 import { bold, dim, green, nextCommand, termWidth, wrap, yellow } from "./format.ts";
 import { type Screen, showToEnd } from "./read-to-end.ts";
@@ -27,17 +28,19 @@ export const yesCommand = (sheet: ClientSheet, corrections: readonly string[] = 
 /** The questions a yes with these corrections leaves as they are, and what that means: said beside the yes, because the questions themselves may have scrolled away. */
 export function openLine(sheet: ClientSheet, corrections: readonly string[] = [], width = termWidth()): string[] {
   const typed = new Set(corrections.map((x) => x.split(/[=:]/)[0]!.trim().toLowerCase()));
-  const left = sheet.sections.flatMap((s) => s.facts.filter((x) => x.ask && !typed.has(x.key.toLowerCase()) && !typed.has(`${s.id}.${x.key}`.toLowerCase())).map((x) => ({ rep: s.id === "reps", needs: x.ask!.recommended === undefined })));
+  const left = sheet.sections.flatMap((s) => s.facts.filter((x) => x.ask && !typed.has(x.key.toLowerCase()) && !typed.has(`${s.id}.${x.key}`.toLowerCase())).map((x) => ({ meanwhile: x.ask!.meanwhile, needs: x.ask!.recommended === undefined })));
   if (!left.length) return [];
   const needs = left.filter((x) => x.needs).length;
-  const held = left.filter((x) => x.rep && !x.needs).length;
-  const taken = left.length - needs - held;
+  const owners = (is: "held" | "kept") => left.filter((x) => x.meanwhile === is && !x.needs).length;
+  const [held, kept] = [owners("held"), owners("kept")];
+  const taken = left.length - needs - held - kept;
   const of = (n: number) => (n < left.length ? `${n} of them` : n === 1 ? "it" : "them");
   return wrap([
     `${count(left.length, "question")} still open.`,
     ...(needs ? [`Nothing is approved until you answer ${of(needs)}.`] : []),
     ...(taken ? [`Approving takes the recommended answer to ${of(taken)}.`] : []),
     ...(held ? [`What ${count(held, "owner")} own${held === 1 ? "s" : ""} stays held until you say who ${held === 1 ? "that is" : "they are"}.`] : []),
+    ...(kept ? [`${count(kept, "owner")} wait${kept === 1 ? "s" : ""} for your decision: the rep who has the work now keeps it until you choose.`] : []),
   ].join(" "), width).map((l) => yellow(l));
 }
 
@@ -84,6 +87,14 @@ function factLines(x: SheetFact & { full: string }, width: number, read: string,
 
 const gapLines = (gaps: readonly SheetGap[], width: number) => gaps.flatMap((g) => wrap(`${g.title}: ${oneLine(g.why)}`, width, "    ").map((l, i) => (i ? l : `  ${l.trimStart()}`)));
 
+/** How a question is answered: by the number of an option, or in a person's own words where the part says how those are written. */
+function answerHint(full: string, ask: NonNullable<SheetFact["ask"]>): string {
+  const number = `${ask.recommended === undefined ? "To answer" : "To pick another"}: --correct "${full}=<number>"`;
+  if (!ask.form) return number;
+  const words = `--correct "${full}=${ask.form}"`;
+  return ask.options.some((o) => o !== ask.recommended) ? `${number}. In your own words, for example: ${words}` : `To answer, for example: ${words}`;
+}
+
 function questionLines(sheet: ClientSheet, width: number, all: boolean): string[] {
   const asks = sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [{ full: `${s.id}.${x.key}`, ask: x.ask, evidence: [x.evidence, x.rest ?? ""].filter(Boolean).join("; ") }] : [])));
   if (!asks.length) return [];
@@ -95,7 +106,7 @@ function questionLines(sheet: ClientSheet, width: number, all: boolean): string[
     ...asks.flatMap(({ full, ask, evidence }) => [
       ...wrap(oneLine(ask.question), width, "    ").map((l, i) => (i ? l : yellow(`  ? ${l.trimStart()}`))),
       ...ask.options.flatMap((o, n) => wrap(`${n + 1}. ${oneLine(o)}${o === ask.recommended ? " (recommended)" : ""}`, width, "       ").map((l, i) => (i ? l : `    ${l.trimStart()}`))),
-      ...wrap(oneLine(`${all ? `${evidence.replace(/\.$/, "")}. ` : ""}${ask.recommended === undefined ? "To answer" : "To pick another"}: --correct "${full}=<number>"`), width, "    ").map(dim),
+      ...wrap(oneLine(`${all ? `${evidence.replace(/\.$/, "")}. ` : ""}${answerHint(full, ask)}`), width, "    ").map(dim),
     ]),
   ];
 }
@@ -177,11 +188,12 @@ export function sinceLines(sheet: ClientSheet, changes: readonly SheetChange[], 
   return changes.flatMap((c) => {
     const x = facts.get(c.key);
     if (!x || (x.state === "confirmed" && !x.ask)) return changeLines([c], width);
-    const why = x.evidence && x.evidence !== c.after ? x.evidence : "nobody has confirmed it";
+    // A question that repeats the evidence stands for both.
+    const why = x.ask?.counted ? x.ask.question : x.evidence && x.evidence !== c.after ? x.evidence : "nobody has confirmed it";
     return [
       ...changeLines([c], width),
       ...under(`${x.ask ? "asked" : standing(x)}: ${why}`).map((l) => yellow(l)),
-      ...(x.ask && !c.after?.startsWith(x.ask.question) ? [x.ask.question, ...x.ask.options.map((o, i) => `${i + 1}. ${o}${o === x.ask!.recommended ? " (recommended)" : ""}`)].flatMap((l) => wrap(oneLine(l), width, "       ").map((r, i) => (i ? r : `    ${r.trimStart()}`))) : []),
+      ...(x.ask && !c.after?.startsWith(x.ask.question) ? [...(x.ask.counted ? [] : [x.ask.question]), ...x.ask.options.map((o, i) => `${i + 1}. ${o}${o === x.ask!.recommended ? " (recommended)" : ""}`)].flatMap((l) => wrap(oneLine(l), width, "       ").map((r, i) => (i ? r : `    ${r.trimStart()}`))) : []),
     ];
   });
 }
@@ -215,6 +227,12 @@ function asksAgainLines(f: Factory, plays: readonly string[], width: number): st
   return ["", ...wrap(`! A rule or a mapped field changed, so Gate A asks again for ${plays.join(", ")}. Other running plays go on as they were.`, width).map((l) => yellow(l)), ...plays.map((p) => `  ${step(p)}`)];
 }
 
+/** The plays a changed rep list means something for: what each does now, with the command that moves it on. */
+function playsLines(plays: readonly AffectedPlay[], width: number): string[] {
+  if (!plays.length) return [];
+  return ["", "Plays that hand work to these reps:", ...plays.flatMap((p) => [...wrap(`- ${p.says}${p.command ? ":" : ""}`, width, "  ").map((l, i) => (i ? l : l.trimStart())), ...(p.command ? [`  ${p.command}`] : [])])];
+}
+
 /** Rules a play needs and nobody has given. Approving doesn't make them known, so the yes says so. */
 function notSetLines(sheet: ClientSheet, width: number): string[] {
   const unset = sheet.sections.filter((s) => s.id === "rules").flatMap((s) => s.facts.filter((x) => x.state === "gap"));
@@ -241,6 +259,7 @@ function approvedLines(f: Factory, o: Extract<SheetOutcome, { kind: "approved" }
     ...(o.corrected.length ? ["", "Corrected:", ...changeLines(o.corrected, width)] : []),
     ...(o.moved.length ? ["", "Changed with it:", ...changeLines(o.moved, width)] : []),
     ...(o.same.length ? ["", ...o.same.flatMap((key) => wrap(sameSays(o.sheet, key), width))] : []),
+    ...playsLines(o.plays, width),
     ...(sheet.gaps.length ? ["", "Still not known:", ...gapLines(sheet.gaps, width)] : []),
     ...(openLine(sheet).length ? ["", ...openLine(sheet, [], width)] : []),
     ...notSetLines(sheet, width),

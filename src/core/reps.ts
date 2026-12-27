@@ -658,10 +658,10 @@ function section(f: Factory, clientId: string): SheetSection | null {
       const now = changed.find((x) => x.rep === rep)?.now;
       if (now) {
         return { key, says: `Changed: the list says ${line}. Clay now says ${now.map((c) => `${personOf(c)}${c.gone ? ", not active in Clay" : ""}`).sort().join(", and ")}`, evidence: `${evidence}. Clay says: ${candidatesLine(now)}`, state: "proposed", asOf: r.found!.at,
-          ask: { question: `Who is owner ${rep.ownerId} now? The list says ${repLine(r.reps, rep)}. Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}. Pick one, or write ${REP_FORM}`, options: [...new Set([wordsOf(r.reps, rep), ...pickOf(rep.ownerId, now)]), DECIDE_LATER], recommended: DECIDE_LATER, form: ANSWER_FORM } };
+          ask: { question: `Who is owner ${rep.ownerId} now? The list says ${repLine(r.reps, rep)}. Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}. Pick one, or write ${REP_FORM}`, options: [...new Set([wordsOf(r.reps, rep), ...pickOf(rep.ownerId, now)]), DECIDE_LATER], recommended: DECIDE_LATER, form: ANSWER_FORM, meanwhile: "to" in handsTo(r.reps, rep) ? "kept" : "held", counted: true } };
       }
       return { key, says: line, evidence, state: "confirmed", asOf: rep.at,
-        ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "left, Riley Novak takes over" } } : {}) };
+        ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "left, Riley Novak takes over", meanwhile: "held" } } : {}) };
     }),
     ...unknownOwners(r).map((o): SheetFact => {
       const key = keys.get(o.ownerId)!;
@@ -669,11 +669,11 @@ function section(f: Factory, clientId: string): SheetSection | null {
       if (doubt.length) {
         const why = doubt.length > 1 ? `Clay names ${doubt.length} people` : "Clay has them as not active";
         return { key, says: `${o.ownerId} isn't on the list, and ${why}: ${doubt.map(personOf).sort().join("; ")}. What they own is held`, evidence: `Clay says: ${candidatesLine(doubt)}; ${dealsOf(o)} in all`, state: "gap", asOf: r.found!.at,
-          ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
+          ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held", counted: true } };
       }
       if (o.name && o.email) return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at };
       const said = candidatesOf(o);
-      return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
+      return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held" } };
     }),
   ];
   // Counts and dates move on their own; what a person approves is who each owner is.

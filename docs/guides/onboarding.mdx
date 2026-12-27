@@ -173,7 +173,8 @@ it.
   ? Who is owner 005SIM000000001AAA? Write "Riley Novak, riley@acme.example,
     active", or for someone who left "left, Riley Novak takes over"
     1. hold for now (recommended)
-    To pick another: --correct "reps.005SIM000000001AAA=<number>"
+    To answer, for example: --correct "reps.005SIM000000001AAA=Riley Novak,
+    riley@acme.example, active"
 
 Ideal customer profile
   gap    There is no profile to approve yet.
@@ -206,11 +207,25 @@ With every line's key, evidence and full list of values:
 
 To fix lines while approving, add for each: --correct
 "rules.customer.definition=<what is right>"
-next: gw client approve acme --expect 7c855c9b5656
+next: gw client approve acme --expect 55fd02aac545
 ```
 
 - **Questions** are at the top, when there are any: places where the evidence disagrees. Most have a recommended answer, which approving takes. Pick another by its number. One without a recommendation needs your answer before anything is approved.
-- A **guess** has its evidence under it. Read these.
+- **An owner Clay names two ways** is a question that shows each person with the deals that say so, and recommends neither. Approving as recommended holds what that owner has. Pick a person by number, or write who it is:
+
+  ```txt
+    ? Who is owner 005SIM000000001AAA? Clay names 2 people: Riley Novak,
+      riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal).
+      What they own stays held until somebody chooses. Pick one, or write "Riley
+      Novak, riley@acme.example, active", or for someone who left "left, Riley
+      Novak takes over"
+      1. Riley Novak, riley@acme.example, active
+      2. Pat Osei, pat@acme.example, active
+      3. hold for now (recommended)
+  ```
+
+- **A rep you confirmed whom Clay now calls someone else** is asked about too, with `decide later` recommended. The rep on your list keeps getting the work until you choose.
+- A **guess** has its evidence under it. Read these. A rep with `not known whether they still work there` is one Clay doesn't show as an active user: approving says that they do.
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
 - A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
 - When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
@@ -228,19 +243,21 @@ In a terminal, `gw start` and the Herdr popup, the page stops at each screenful,
 are.
 ```
 
+An owner who waits for your decision while the rep on the list keeps the work is counted apart: `1 owner waits for your decision: the rep who has the work now keeps it until you choose.`
+
 In `gw start` and the popup you can type a correction at any of those stops; it is taken once you have read to the end. An agent, a pipe or a file gets the whole page at once.
 
 Fix lines and approve in one command. Name each line by its key:
 
 ```bash
-gw client approve acme --expect 7c855c9b5656 \
+gw client approve acme --expect 55fd02aac545 \
   --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
 ```
 
 Some words don't say everything they would save: a company size that Clay has to count, or a rep without "active" or "left". gw then shows what they would save and approves nothing, until you run the command it ends with:
 
 ```txt
-$ gw client approve acme --expect 7c855c9b5656 --correct "icp.size=50-1,000"
+$ gw client approve acme --expect 55fd02aac545 --correct "icp.size=50-1,000"
 Nothing is saved yet. Your words would save this:
 
   icp.size
@@ -277,8 +294,9 @@ A line nobody has confirmed says how sure it is, and why: `guess`, `asked`, `gap
 ```txt
   reps.005SIM000000002AAA
     was: nothing
-    now: 005SIM000000002AAA is Sam Idris, sam@acme.example, active
-    guess: Clay's users; 2 won and 1 open deal
+    now: 005SIM000000002AAA is Sam Idris, sam@acme.example, not known
+           whether they still work there
+    guess: the deals themselves; 2 won and 1 open deal
 ```
 
 A line without one of those words was confirmed by a person, for example with `gw client reps`.
@@ -648,7 +666,7 @@ If the client's plays will hand work to reps, confirm who they are now. Otherwis
 gw client reps acme
 ```
 
-It lists who owns the client's won and open deals. Give each a name, a work email and `active`, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list).
+It lists who owns the client's won and open deals. Give each a name, a work email and `active`, or say who left and who takes over: [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). The client sheet has the same list. When your yes to it changes who gets what, gw lists the plays that hand work to those reps, each with the command that moves it to the new list. A published play keeps sending to the earlier rep until you run its command.
 
 ### Suppression lists
 

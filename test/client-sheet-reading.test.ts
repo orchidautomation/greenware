@@ -4,15 +4,16 @@
  * the yes.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approve, readThrough, reviewSheet, sheetLines, sinceLines } from "../src/cli/client-sheet.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { type ClientPart, factsHash, type SheetFact } from "../src/core/client-facts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
-import { approveSheet, buildSheet, refreshSheet } from "../src/core/client-sheet.ts";
+import { approveSheet, buildSheet, previewSheet, refreshSheet } from "../src/core/client-sheet.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { type FoundOwner, loadReps, readRep, saveReps } from "../src/core/reps.ts";
+import { createPlay, playDir, readEvents } from "../src/core/play.ts";
+import { type FoundOwner, loadReps, readRep, saveReps, WHO_NODE } from "../src/core/reps.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -105,6 +106,71 @@ test("40 reps: setup stops at each screenful, asks first, and says beside the pr
   expect(last.q).toStartWith("Press Enter to approve");
   expect(last.since.length).toBeLessThanOrEqual(22);
   expect(flat(last.since)).toContain("12 questions still open. What 12 owners own stays held until you say who they are.");
+});
+
+/** An owner the deals name one way and Clay's user link another. */
+const disputed = (n: number, won = 9, second = "Pat Osei"): FoundOwner => owner(n, { won, open: 1, says: [{ name: "Riley Novak", email: "riley@acme.example", won, open: 0 }, { name: second, email: "pat@acme.example", won: 0, open: 1 }] });
+
+test("an owner Clay names two ways: the page shows both and recommends neither, and one Enter holds the work", async () => {
+  found([disputed(1), known(2)]);
+  const { approved, log, asked } = await setup([...Array(9)].map(() => ""));
+  const page = flat(log);
+  expect(page).toContain("Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal)");
+  expect(page).toContain("1. Riley Novak, riley@acme.example, active 2. Pat Osei, pat@acme.example, active 3. hold for now (recommended)");
+  expect(page).toContain('To pick another: --correct "reps.own1=<number>". In your own words, for example: --correct "reps.own1=Riley Novak, riley@acme.example, active"');
+  expect(flat(asked.at(-1)!.since)).toContain("1 question still open. What 1 owner owns stays held until you say who that is.");
+  expect(approved).toBe(true);
+  expect(loadReps(t.f, "acme").reps.map((r) => r.ownerId)).toEqual(["own2"]);
+  // More deals make no other question, though another rep changed too; another person on it does.
+  const since = async (...owners: FoundOwner[]) => { found(owners); return (await refreshSheet(t.f, "acme", reps())).changes!.map((c) => c.key); };
+  expect(await since(disputed(1, 12), known(2), owner(3))).toEqual(["reps.own3"]);
+  expect(await since(disputed(1, 9, "Sam Idris"), known(2))).toEqual(["reps.own1"]);
+  // The number of a person picks them, in full.
+  expect(yes("reps.own1=2").kind).toBe("approved");
+  expect(loadReps(t.f, "acme").reps.find((r) => r.ownerId === "own1")).toMatchObject({ name: "Sam Idris", email: "pat@acme.example", status: "active" });
+});
+
+test("a confirmed rep Clay now calls someone else waits for a decision, and isn't counted among the held", () => {
+  saveReps(t.f, "acme", [readRep("own1", "Riley Novak, riley@acme.example")], "sam");
+  found([owner(1, { says: [{ name: "Pat Osei", email: "pat@acme.example", won: 1, open: 1 }] }), owner(2)]);
+  const page = flat(sheetLines(sheet(), 80));
+  expect(page).toContain("Riley Novak keeps getting this work until you choose");
+  expect(page).toContain("2 questions still open. What 1 owner owns stays held until you say who that is. 1 owner waits for your decision: the rep who has the work now keeps it until you choose.");
+  const o = yes();
+  expect(o).toMatchObject({ kind: "approved", sheet: { approved: { current: true } } });
+  expect(loadReps(t.f, "acme").reps).toMatchObject([{ name: "Riley Novak", by: "sam" }]);
+  // Someone who left with nobody to take over gets nothing meanwhile, whatever Clay calls them.
+  saveReps(t.f, "acme", [readRep("own1", "left, nobody takes over")], "sam");
+  expect(flat(sheetLines(sheet(), 80))).toMatch(/What 2 owners own stays held until you say who they are\. (?!.*waits for your decision)/);
+});
+
+test("nobody's page leaves out that a person may not work there any more, at 80 columns and before the yes", () => {
+  found([...Array(12)].map((_, i) => (i % 3 ? known(i + 1) : { ...known(i + 1), active: true as const })));
+  const lines = sheetLines(sheet(), 80).map((l) => Bun.stripANSI(l));
+  const until = lines.findIndex((l) => l.includes("--expect"));
+  expect(lines.slice(0, until).every((l) => l.length <= 80)).toBe(true);
+  const page = flat(lines.slice(0, until));
+  for (let n = 1; n <= 12; n++) expect(page).toContain(`person${n}@acme.example, ${(n - 1) % 3 ? "not known whether they still work there" : "active"}`);
+});
+
+test("the yes says which plays a changed rep touches, as the list tells it, and a preview tells no play", async () => {
+  const play = createPlay(t.f, "acme", "hand new accounts to their rep", { id: "p-01" });
+  writeFileSync(join(playDir(t.f, play), "plan.md"), `# Plan\n\n## Graph\n\n| Node | Type | Goes to | Who gets it |\n|---|---|---|---|\n| ${WHO_NODE} | code | — | — |\n`);
+  const told = () => readEvents(t.f, play).filter((e) => JSON.stringify(e.data).includes("rep list changed")).length;
+  found([known(1)]);
+  expect(previewSheet(t.f, "acme", { expect: sheet().hash, by: "dana", parts: reps() })).toMatchObject({ kind: "approved", plays: [] });
+  expect(told()).toBe(0);
+  const done = await approve(t.f, "acme", { expect: sheet().hash, corrections: [], parts: reps(), width: 80 });
+  expect(done.outcome).toMatchObject({ kind: "approved", plays: [{ play: "acme/p-01", state: "waiting", sendsToEarlier: false, command: null }] });
+  expect(told()).toBe(1);
+  const [said] = (done.outcome as { plays: { says: string }[] }).plays;
+  expect(flat(done.lines)).toContain(`Plays that hand work to these reps: - ${said!.says}`);
+  // The same list again is no change to tell.
+  expect(await approve(t.f, "acme", { expect: sheet().hash, corrections: [], parts: reps(), width: 80 })).toMatchObject({ outcome: { plays: [] } });
+  // One with something to run has its command whole on a line of its own.
+  const command = 'gw idea acme "change acme/p-02: use the current rep list, whatever else it does"';
+  const live: ClientPart = { ...part("reps", fact("own1")), accept: () => ({ plays: [{ play: "acme/p-02", state: "published", sendsToEarlier: true, says: "acme/p-02 is published, and still sends to the earlier rep until it's updated", command }] }) };
+  expect((await approve(t.f, "acme", { expect: buildSheet(t.f, "acme", [live]).hash, corrections: [], parts: [live], width: 80 })).lines).toContain(`  ${command}`);
 });
 
 test("stopping before the end approves nothing, and keeps what was typed for the code at the end", async () => {

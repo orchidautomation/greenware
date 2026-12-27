@@ -1,5 +1,6 @@
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
+import type { AffectedPlay } from "./reps.ts";
 import type { ClientConfig } from "./schemas.ts";
 
 /**
@@ -53,8 +54,10 @@ export interface SheetFact {
    * The one question it needs, when the evidence disagrees with what was stated. Without `recommended`, nothing is
    * approved until a person has picked an option. `words`: as above, for an option that isn't shown word for word. `form`:
    * how an answer in a person's own words is written, for a hint that would otherwise show only the option numbers.
+   * `meanwhile`: what happens to an owner's work while nobody answers: nobody gets it, or whoever had it keeps it.
+   * `counted`: the question repeats counts of the evidence, which move on their own, so `says` and the options tell it from another.
    */
-  ask?: { question: string; options: string[]; recommended?: string; words?: string; form?: string };
+  ask?: { question: string; options: string[]; recommended?: string; words?: string; form?: string; meanwhile?: "held" | "kept"; counted?: true };
 }
 
 /**
@@ -100,9 +103,9 @@ export interface ClientPart {
    * exactly as it was on the page the person approved: a part saves nothing that isn't in it, and saves it from the data
    * the section was made from (`MADE_FROM`). A part whose section has none is handed the yes only while its section still
    * has the hash that was shown. `preview`: nothing of the client's is saved, this is the copy a person is shown first, and
-   * it has no Clay login. What Clay says now is then what the page read (`shown`); only the yes itself asks Clay again. Returns `after` when there is something to say once it is saved.
+   * it has no Clay login. What Clay says now is then what the page read (`shown`); only the yes itself asks Clay again. Returns the plays it means something for, to tell once it is saved.
    */
-  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection, preview?: boolean): { after: string[] } | void;
+  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection, preview?: boolean): { plays: readonly AffectedPlay[] } | void;
   /**
    * What these corrections would save, when the words alone don't say it (a count Clay has to make, a name that was
    * guessed at). Null when they do. The sheet shows it and takes the yes afterwards. It saves nothing a play reads, may
