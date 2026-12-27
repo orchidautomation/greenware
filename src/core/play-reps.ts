@@ -485,7 +485,8 @@ export interface RejectionWords {
  * A rejection's words without the answers that say who the client's reps are: those would go into the approval, the
  * play's log and feedback/, which are committed, and a rejection saves nobody on the list. Only a line that is such an
  * answer from its first word to its last counts as one: an owner ID or the question's number, then a name, a work email,
- * active or left, and who takes over. `answers` says whether a line answers the question with this number. A name in
+ * active or left, and who takes over. One that answers the question or starts with an owner ID, and holds an address in
+ * any other form, is `mixed`. `answers` says whether a line answers the question with this number. A name in
  * the person's own sentence stays theirs.
  */
 export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, answers: (line: string, name: string) => boolean): RejectionWords {
@@ -495,7 +496,10 @@ export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, a
   const list = readable(f, ref.client);
   const known = new Set((typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)]).flatMap((x) => (x.name ? [x.name.toLowerCase()] : [])));
   const owners = new Set([...(asked?.owners ?? []), ...(typeof list === "string" ? [] : [...list.reps, ...(list.found?.owners ?? [])].map((x) => x.ownerId))].map(ownerKey));
-  const LABEL = /^\W*([A-Za-z0-9_-]{1,64})\s*([=:])\s*/;
+  // Letters of any script are words of the person's, never something to skip in front of an ID.
+  const LABEL = /^[^\p{L}\p{N}]*([A-Za-z0-9_-]{1,64})\s*([=:])\s*/u;
+  const FIRST = /^[^\p{L}\p{N}]*([A-Za-z0-9_-]{1,64})/u;
+  const ADDRESS = /\S@\S/;
   /** One answer: `whole` for sure, `unsure` when it may be a rep's name or anything else. `ours`: it stands where the question is answered. */
   const one = (text: string, ours: boolean): { kind: "whole" | "unsure"; full: boolean } | null => {
     const label = LABEL.exec(text);
@@ -535,11 +539,12 @@ export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, a
     const ours = !!asked && answers(line, asked.name);
     const number = ours && !owners.has(ownerKey(LABEL.exec(line)?.[1] ?? "")) ? /^[^=:.)]{1,64}[=:.)]\s*/.exec(line)?.[0].length ?? 0 : 0;
     const said = read(line.slice(number), ours);
-    if (said === null) kept.push(line);
+    // Written in a way gw can't read whole, an answer with somebody's address is shown to the person, never kept without a word.
+    if (said === null && !((ours || owners.has(ownerKey(FIRST.exec(line)?.[1] ?? ""))) && ADDRESS.test(line))) kept.push(line);
     else if (said === "whole") out.left.push(line);
     else {
       out.mixed.push(line);
-      if (typeof said === "object" && said.rest) kept.push(said.rest);
+      if (said && typeof said === "object" && said.rest && !ADDRESS.test(said.rest)) kept.push(said.rest);
     }
   }
   return out.left.length || out.mixed.length ? { ...out, comment: kept.join("\n") } : out;

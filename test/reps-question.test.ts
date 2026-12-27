@@ -279,6 +279,13 @@ const REJECTS: Record<string, (gate: "A" | "B", words: string) => Promise<string
 };
 const RILEY = `${OWNERS[0]} = Riley Novak, riley@acme.example, active`;
 const LONG = "The wait between the steps is too long, cut it to 3 days";
+/** Answers about a rep in ways gw can't read whole, each with an address. */
+const UNREAD = [
+  "2: Riley Novak riley@acme.example active", "2: Riley Novak (riley@acme.example)", `2: ${OWNERS[0]} is Riley Novak, riley@acme.example, active`, "2: Riley Novak - riley@acme.example - active",
+  "2: Riley Novak, email riley@acme.example, active", `${OWNERS[0]} = Riley Novak riley@acme.example active`, "2. Riley Novak <riley@acme.example> active", "client-reps: riley@acme.example is Riley Novak",
+  `${OWNERS[0]}: Riley Novak at riley@acme.example`, `${OWNERS[0]} is Riley Novak, riley@acme.example`, "2: Riley Novak, riley@acme.example, active. The next one is Riley Novak too, riley@acme.example",
+];
+const CUT = "Cut the wait to 3 days";
 /** Everything the play keeps, its scratch included. */
 const kept = () => spawnSync("grep", ["-rl", "Riley Novak", dir()], { encoding: "utf8" }).stdout;
 
@@ -316,6 +323,18 @@ for (const [surface, reject] of Object.entries(REJECTS)) {
     type(surface === "gw reject" ? command : `${command} --no-run`);
     expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: LONG });
 
+    // An answer gw can't read whole is shown the same way, beside a reason or alone. An address in a reason of its own is the person's.
+    rmSync(join(dir(), "approvals"), { recursive: true, force: true });
+    writeFileSync(join(dir(), "state.json"), fresh);
+    for (const line of UNREAD) {
+      const said = (await reject("A", `${line}; ${CUT}`)).replace(/\s/g, "");
+      for (const x of ["Nothing was rejected, and nothing was saved", `"${line}" says who a rep is`, `--comment "${CUT}"`]) expect(said).toContain(x.replace(/\s/g, ""));
+      expect([line, loadApproval(t.f, REF, "A"), kept(), committed().includes("riley@acme.example")]).toEqual([line, null, "", false]);
+    }
+    const ops = "Send alerts to ops@acme.example instead of the owner";
+    expect(await reject("A", ops)).not.toContain("Nothing was rejected");
+    expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: ops });
+
     // Nothing but an answer is left out, and shown whole, on the screen alone.
     writeFileSync(join(dir(), "state.json"), fresh);
     const left = await reject("A", `2: ${RILEY}; ${LONG}`);
@@ -332,6 +351,8 @@ test("a rejection leaves out each way to say who a rep is, and asks where only t
   for (const [words, command] of [
     [`${LONG}. ${RILEY}`, `${LONG}.`], [`2: ${RILEY} and ${LONG}`, LONG], ["2: Zoe Quist, left. Ask for fewer owners", "Ask for fewer owners"],
     [`2: ${RILEY} | ${OWNERS[1]} = Zoe Quist, left. ${LONG}`, LONG], ["2: Casey Doe; Make it shorter", "Make it shorter"],
+    // A reason in any script is a reason, also with nothing gw knows between it and the answer.
+    [`待ち時間が長すぎます。${RILEY}`, "待ち時間が長すぎます。"], [`2: Срок слишком долгий. ${RILEY}`, "Срок слишком долгий."],
   ]) {
     const said = reject(words!);
     expect(said).toContain("Nothing was rejected, and nothing was saved");
