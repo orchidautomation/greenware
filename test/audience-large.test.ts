@@ -106,7 +106,7 @@ test("Research names a large audience with the target the map gives for it, and 
       { ...role("source", people.find((a) => a.id === "audseg_more1")!.filter, "audseg_more1"), whyNotMap: "Webinar guests aren't on the map" },
       role("suppression_dnc", people.find((a) => a.id === "audseg_dnc")!.filter, "audseg_dnc"),
       role("suppression_oo", oo, "audseg_oo"),
-    ] }));
+    ], leftIn: ["customers", "open_deals", "contacted_recently"].map((entry) => ({ entry, why: "An invitation that existing accounts asked to get" })) }));
     const errors = completeAudienceResolution(dir, facts, [], map);
     return errors.length ? errors : validateAudienceResolution(dir, facts, [], map);
   };
