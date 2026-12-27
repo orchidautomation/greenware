@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
+import { planLeavesOut } from "../src/core/checks.ts";
 import { acceptFindings, advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -64,6 +65,8 @@ describe("the full factory on the Clay twin", () => {
     const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
     expect(published.publishedSnapshotId).toBe(snap.snapshotId);
     expect(published.sequencesLaunched).toBe(false);
+    // Whom this version leaves out, whatever is planned after it.
+    expect(published.leavesOut).toEqual(JSON.parse(JSON.stringify(planLeavesOut(t.f, ref))));
     expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("--no-launch-sequences");
     expect(existsSync(join(dir, "deliverables", "README.md"))).toBe(true);
   }, 30_000);

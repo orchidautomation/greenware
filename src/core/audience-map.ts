@@ -23,7 +23,7 @@ import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type Audi
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir } from "./play.ts";
 import { spaced } from "./opt-out-words.ts";
-import { all, asksHalf, audienceItem, fieldItem, filledIn, itemKey, keptValues, leaf, LEAVES, looks, namedForIt, NEVER_LISTED, neverKey, newlyHalf, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settleOptOuts, standing, yesNo } from "./audience-opt-outs.ts";
+import { all, asAgreed, asksHalf, audienceItem, bothForms, fieldItem, filledIn, itemKey, keptValues, leaf, LEAVES, looks, namedForIt, NEVER_LISTED, neverKey, newlyHalf, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settleOptOuts, standing, toAskAgain, yesNo } from "./audience-opt-outs.ts";
 import { oneLine } from "./reasons.ts";
 import { loadStandards, setStandard, standardsIn, withClientLock } from "./standards.ts";
 import { suppressionLists } from "./suppression.ts";
@@ -381,6 +381,25 @@ function fieldRead(dataType: string, r: ClayCallResult, always: boolean): Parame
   const kept = keptValues(read.values, always, dataType);
   return { ...kept, count: read.values.reduce((k, v) => k + v.count, 0), ...(read.cut ? { partly: true } : {}) };
 }
+/** How many a filter holds, or why Clay refuses it. Neither when Clay couldn't be asked. */
+function holdsNow(f: Factory, client: ClientConfig, entity: Entity, filter: unknown): { count: number | null; refused?: string } {
+  const r = clayx(["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(filter)], human(f, client));
+  // 2 is a filter Clay doesn't take, 6 a field it doesn't have, 80 one the twin doesn't answer: asking again changes none of them.
+  return r.exitCode === 0 ? { count: countIn(r.json) } : { count: null, ...([2, 6, 80].includes(r.exitCode) ? { refused: errorText(r.stderr) } : {}) };
+}
+/**
+ * A select asked for whoever has a value that isn't marked as fine, so a value added later counts too. Clay's help lists
+ * the operator and says nothing of a blank value, so both forms are counted: only the same number says that Clay reads it
+ * so. When nobody is left out today, what is compared is whether the "not blank" half finds everybody the field is filled in for.
+ */
+function askedForLater<T extends OptOutItem>(f: Factory, client: ClientConfig, i: T): T {
+  const forms = bothForms(i);
+  if (!forms) return i;
+  const { later: _later, ...rest } = i;
+  const count = (filter: unknown) => holdsNow(f, client, i.entityType, filter).count;
+  const [today, later] = [forms.today ? count(forms.today) : 0, count(forms.later)];
+  return (later !== null && later === today && (today > 0 || (Boolean(i.count) && count(forms.filled) === i.count)) ? { ...rest, later: true } : rest) as T;
+}
 
 /**
  * Every saved audience and every field that could say somebody must not be contacted: each one is an item, named on the page
@@ -412,7 +431,7 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
       const had = before.get(key);
       const named = again && (again.ids.has(key) || again.said.includes(oneLine(x.name)) || again.said.includes(x.id));
       if (ownField(x, entityType, names)) items.push(fieldItem(x, entityType, { count: null, plain: "own" }, mapped));
-      else if (again && had && !named) items.push(fieldItem(x, entityType, { count: had.count, ...(had.values ? { values: had.values } : {}), ...(had.failed ? { failed: had.failed } : {}), ...(had.plain ? { plain: had.plain } : {}), ...(had.different ? { different: had.different } : {}), ...(had.partly ? { partly: true } : {}), ...(had.unlisted ? { unlisted: true } : {}) }, mapped));
+      else if (again && had && !named) items.push(fieldItem(x, entityType, { count: had.count, ...(had.values ? { values: had.values } : {}), ...(had.failed ? { failed: had.failed } : {}), ...(had.plain ? { plain: had.plain } : {}), ...(had.different ? { different: had.different } : {}), ...(had.partly ? { partly: true } : {}), ...(had.unlisted ? { unlisted: true } : {}), ...(had.later ? { later: true } : {}) }, mapped));
       else items.push(fieldItem(x, entityType, fieldRead(x.dataType, answerTo(f, client, answers, readsOf(x, entityType)), namedForIt(x.name, mapped) || Boolean(answered.get(key)?.out)), mapped));
     }
   }
@@ -420,8 +439,22 @@ function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, na
   if (failed.length) unread.push(`${OPT_OUTS_UNREAD}${list(failed)}: Clay couldn't be read`);
   // Records come and go all day, and a yes is to the share that was read.
   const totals = again && prior ? prior.totals : { people: facts.recordCounts.people ?? null, companies: facts.recordCounts.companies ?? null };
-  return { items, unread: lists, totals, ...(prior?.settled ? { settled: prior.settled } : {}) };
+  // The answer says how a field it left out is asked; one that a person has yet to see, or of another type now, is tried.
+  const now = items.map((i): OptOutItem => {
+    const s = answered.get(itemKey(i));
+    if (i.kind !== "field" || (again && before.has(itemKey(i)) && !again.ids.has(itemKey(i)))) return i;
+    if (s?.out) return s.dataType !== i.dataType && askedForLater(f, client, asAgreed(s, i)).later ? { ...i, later: true } : i;
+    return i.guess === "rest" ? i : askedForLater(f, client, i);
+  });
+  const o: OptOuts = { items: now, unread: lists, totals, ...(prior?.settled ? { settled: prior.settled } : {}) };
+  const still = Object.fromEntries(toAskAgain(o).map((x) => [x.key, holdsNow(f, client, x.entityType, x.filter)]));
+  return Object.keys(still).length ? { ...o, still } : o;
 }
+/** How many are left out of each kind of record, as these entries were counted. */
+const leavesOf = (never: readonly AudienceMapEntry[]): NonNullable<OptOuts["leaves"]> => {
+  const of = (t: Entity) => never.filter((e) => e.entityType === t).map((e) => (e.cut ? e.cut.count : e.state === "gap" ? null : 0))[0] ?? null;
+  return { people: of("people"), companies: of("companies") };
+};
 /** Every read that list takes, four at a time. */
 async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts): Promise<Answers> {
   const names = fieldNames(f, client.id, facts);
@@ -1007,7 +1040,11 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
     }
     return newer ? seen(e) : seen(same(p, e) && p.base ? { ...e, base: p.base, ...(p.flag ? { flag: p.flag } : {}) } : e);
   });
-  if (optOuts) entries.push(...neverEntries(f, client, facts, names, optOuts, fresh.unread));
+  if (optOuts) {
+    const never = neverEntries(f, client, facts, names, optOuts, fresh.unread);
+    entries.push(...never);
+    optOuts = { ...optOuts, leaves: leavesOf(never) };
+  }
   for (const p of prior?.entries ?? []) {
     if (entries.some((e) => e.key === p.key)) continue;
     if (exclusionOf(p.key)) {
@@ -1026,7 +1063,9 @@ function merged(f: Factory, client: ClientConfig, prior: AudienceMap | null, fre
   const moved = entries.some((e) => prior?.entries.some((p) => p.key === e.key && cutKey(prior.entries, p.key) !== cutKey(entries, e.key)));
   const more = !facts.audiencesAvailable || (answered.length && !moved && answered.length === prior!.examples.length) ? [] : pickExamples(f, client, entries, facts);
   const examples = [...answered, ...more.filter((x) => !answered.some((y) => y.recordId === x.recordId))];
-  return { collectedAt: at, entries, ...(optOuts ? { optOuts } : {}), setAside, keep: prior?.keep ?? [], examples, unread: fresh.unread };
+  // While Clay gives no audiences at all, what a person agreed stands as it was, with nothing in it read.
+  const agreed = !optOuts && prior?.optOuts?.settled ? { ...prior.optOuts, unread: (["people", "companies"] as const).flatMap((entityType) => (["audience", "field"] as const).map((kind) => ({ entityType, kind }))) } : optOuts;
+  return { collectedAt: at, entries, ...(agreed ? { optOuts: agreed } : {}), setAside, keep: prior?.keep ?? [], examples, unread: fresh.unread };
 }
 
 /** What couldn't be read, and whether there is a new map at all. */
@@ -1361,8 +1400,9 @@ export function audienceMapWarnings(map: AudienceMap): string[] {
 /** What is worth a line at a gate and holds nothing: fields too long for Clay to give whole. */
 export const audienceMapNotes = (map: AudienceMap): string[] => [
   ...(map.optOuts ? [optOutNote(map.optOuts)] : []).filter((x) => x !== null),
-  `Clay was read for it on ${day(map.collectedAt)} at ${map.collectedAt.slice(11, 16)} UTC`,
 ];
+/** When what a gate says of the map was read. */
+export const readAt = (map: AudienceMap): string => `Clay was read for it on ${day(map.collectedAt)} at ${map.collectedAt.slice(11, 16)} UTC`;
 
 /** Every value Clay gives of one field, read now: what the map shows only in part. */
 export function fieldValues(f: Factory, clientId: string, typed: string): { id: string; name: string; entityType: Entity; values: Array<OptOutValue & { looksLikeOptOut: boolean }>; partly: boolean } {
@@ -1481,7 +1521,10 @@ function settledNow({ f, client, names }: Asked, map: AudienceMap, answer: strin
     return item({ values: read.values });
   };
   const next = settleOptOuts(o, answer, whole, bad, by, at, map.entries.find((e) => e.key === "never_contact")?.sameEmail?.count ?? (map.entries.some((e) => e.sameEmail) ? null : undefined));
-  return next ? { ...next, items: next.items.map((i) => reread.get(itemKey(i)) ?? i) } : o;
+  if (!next) return o;
+  // How each select is asked rests on the values the person marked as fine.
+  const settled = next.settled!.items.map((i) => (i.out && !i.old ? askedForLater(f, client, i) : i));
+  return { ...next, items: next.items.map((i) => reread.get(itemKey(i)) ?? i), settled: { ...next.settled!, items: settled } };
 }
 
 /** What an answer means for an entry that is one cut: another cut, the person's word that there is none, or that none here is right. */
@@ -1593,7 +1636,10 @@ function answered(f: Factory, client: ClientConfig, map: AudienceMap, facts: Wor
   if (half && LEAVES.exec(typedNever!)?.[1] !== half) throw new FactoryError(`never_contact: that leaves out ${half}, more than half. Nothing was saved. If that is right:\n  ${acceptCommand(clientId, code, { ...corrections, never_contact: `${typedNever!.replace(LEAVES, "")} (leaves out ${half})` })}\nIf some of its values are no opt-out, say "also <field> except <value>, <value>".`);
   // The person read how many of the client's people that is.
   // A question that stayed open is agreed to by nobody.
-  if (optOuts?.settled && optOuts !== map.optOuts) optOuts.settled = { ...optOuts.settled, most: overHalf(optOuts, never) };
+  if (optOuts?.settled && optOuts !== map.optOuts) {
+    optOuts.leaves = leavesOf(never);
+    optOuts.settled = { ...optOuts.settled, leaves: optOuts.leaves, most: overHalf(optOuts, never) };
+  }
   const entries = map.entries.map((was): AudienceMapEntry => {
     const mine = never.find((x) => x.key === was.key);
     if (mine) return { ...mine, who: was.who, sameEmail: was.sameEmail };

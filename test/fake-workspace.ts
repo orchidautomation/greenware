@@ -16,6 +16,10 @@ export interface FakeWorkspace {
   down?: boolean;
   /** Every call that has one of these in it fails, as when Clay is busy. */
   fails?: string[];
+  /** Fields that give no values, whatever their type. */
+  unlisted?: string[];
+  /** How Clay takes a condition that asks whether a value "isn't null", where it isn't as "is filled in". */
+  notNull?: "refused" | "nobody";
 }
 
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);

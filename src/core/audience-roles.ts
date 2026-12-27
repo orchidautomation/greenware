@@ -86,6 +86,7 @@ function implies(narrow: Node, wide: Node): boolean {
   if (narrow.operator === "Equal" && !listed(narrow) && valuesOf(narrow).length === 1) {
     if (wide.operator === "NotEmpty") return valuesOf(narrow)[0]!.trim() !== "";
     if (wide.operator === "ContainAny") return valuesOf(wide).includes(valuesOf(narrow)[0]!);
+    if (wide.operator === "NotEqual" && wide.value === null) return narrow.value !== null && valuesOf(narrow)[0]!.trim() !== "";
     if (wide.operator === "NotEqual") return !listed(wide) && valuesOf(wide).length === 1 && valuesOf(wide)[0] !== valuesOf(narrow)[0];
   }
   if (narrow.operator !== "WithinLast" || wide.operator !== "WithinLast") return false;
@@ -239,6 +240,7 @@ export function inWords(n: Node, entity: string, names: FieldNames): string {
   if (!said || !id || (n.type !== undefined && n.type !== "BinOp")) return canonical(n);
   const window = n.timeUnit === undefined ? "" : ` ${String(n.timeUnit).replace(/s$/, "")}${Number(n.value) === 1 ? "" : "s"}`;
   const raw = n.values ?? n.value;
+  if (raw === null && (op === "Equal" || op === "NotEqual")) return `${deal ? DEAL : ""}${name} ${op === "Equal" ? "is" : "isn't"} empty`;
   if (listed(n)) return `${deal ? DEAL : ""}${name} is compared (${op}) with a list, ${(raw as unknown[]).map((v) => JSON.stringify(v)).join(", ")}, which Clay's help describes only for ContainAny`;
   const value = raw === undefined || op === "True" || op === "False" ? "" : ` ${Array.isArray(raw) ? raw.map((v) => JSON.stringify(v)).join(", ") : typeof raw === "string" && !window ? JSON.stringify(raw) : String(raw)}${window}`;
   return `${deal ? DEAL : ""}${name} ${said}${value}`;

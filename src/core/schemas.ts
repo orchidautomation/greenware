@@ -1201,12 +1201,15 @@ export const OptOutItem = z
     partly: z.boolean().optional(),
     /** Clay never gives the values of this kind of field (a list, another record), so reading it again doesn't help. */
     unlisted: z.boolean().optional(),
+    /** Its filter is every value but the fine ones, so one added later counts too. Without it, a select is asked for today's values alone. */
+    later: z.boolean().optional(),
   })
   .strict();
 export type OptOutItem = z.infer<typeof OptOutItem>;
 /** The same as a person answered it. `shown`: they saw every value it held, so a new one is news. `old`: who a list held before it changed or was deleted, still left out. */
 export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional(), shown: z.boolean().optional() }).strict();
 export type OptOutAnswer = z.infer<typeof OptOutAnswer>;
+const OptOutSizes = z.object({ people: z.number().int().nonnegative().nullable(), companies: z.number().int().nonnegative().nullable() }).strict();
 /** Who opted out: everything that could say it, and the one answer that settled the whole list. `settled.unread` is what that answer didn't cover, `settled.most` where a person agreed to leaving out more than half. */
 export const OptOuts = z
   .object({
@@ -1215,7 +1218,11 @@ export const OptOuts = z
     unread: z.array(z.object({ entityType: z.enum(["companies", "people"]), kind: z.enum(["audience", "field"]) }).strict()),
     /** How many people and companies the client has, for the share an opt-out leaves out. */
     totals: z.object({ people: z.number().int().nonnegative().nullable(), companies: z.number().int().nonnegative().nullable() }).strict(),
-    settled: z.object({ by: z.string(), at: z.string(), none: z.string().optional(), items: z.array(OptOutAnswer), unread: z.array(z.string()), most: z.array(z.enum(["companies", "people"])).default([]), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
+    /** How many are left out as of this reading; `settled.leaves` when a person agreed. */
+    leaves: OptOutSizes.optional(),
+    /** What Clay says today of a filter a person agreed to, where its field is gone or isn't what it was: how many it holds, or why it is refused. */
+    still: z.record(z.string(), z.object({ count: z.number().int().nonnegative().nullable(), refused: z.string().optional() }).strict()).optional(),
+    settled: z.object({ by: z.string(), at: z.string(), leaves: OptOutSizes.optional(), none: z.string().optional(), items: z.array(OptOutAnswer), unread: z.array(z.string()), most: z.array(z.enum(["companies", "people"])).default([]), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
   })
   .strict();
 export type OptOuts = z.infer<typeof OptOuts>;

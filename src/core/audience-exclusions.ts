@@ -458,8 +458,8 @@ const savedNames = (saved: AudienceMapCut[]) => saved.flatMap((c) => (c.source.k
 // What a plan applies ------------------------------------------------------------------------------------------------------
 
 export interface Applied {
-  /** Each filter the plan leaves people out by, with the kind of record it holds. */
-  filters: Array<{ entityType: string; filter: unknown }>;
+  /** Each filter the plan leaves people out by, with the kind of record it holds, and the saved audience it reuses. */
+  filters: Array<{ entityType: string; filter: unknown; id?: string }>;
   /** Saved suppression lists it applies, on a plan with no Audiences. */
   lists: string[];
   /** The map entry its source is: lost deals bring customers with them. A source that is itself an exclusion owes a reason too: seeds for lookalikes and people to contact look the same here. */

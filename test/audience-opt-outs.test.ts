@@ -6,13 +6,14 @@ import { owedExclusions } from "../src/core/audience-exclusions.ts";
 import { parseArgs, SPECS } from "../src/cli/args.ts";
 import { audienceMapCommand } from "../src/cli/audience-map.ts";
 import { audienceMapNotes, audienceMapWarnings, audiencesPart, fieldValues, loadAudienceMap, recheckAudienceMap } from "../src/core/audience-map.ts";
-import type { FieldNames } from "../src/core/audience-roles.ts";
+import { covers, type FieldNames } from "../src/core/audience-roles.ts";
 import { type Factory, FactoryError, loadClient } from "../src/core/factory.ts";
-import { gateReviewLines, notLeftOutLines, publishedWithoutOptOuts } from "../src/core/review.ts";
+import { planLeavesOut } from "../src/core/checks.ts";
+import { gateReviewLines, notLeftOutLines, playsWithoutOptOuts } from "../src/core/review.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { readWorkspaceFacts, rereadAudiences } from "../src/core/workspace.ts";
 import { saysOptOut } from "../src/core/opt-out-words.ts";
-import { asksHalf, audienceItem, fieldItem, itemKey, keptValues, namedForIt, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settledSays, settleOptOuts, standing, unshownField } from "../src/core/audience-opt-outs.ts";
+import { asksHalf, audienceItem, fieldItem, itemKey, keptValues, namedForIt, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settledSays, settleOptOuts, standing, unshownFields } from "../src/core/audience-opt-outs.ts";
 import type { OptOutItem, OptOuts, OptOutValue } from "../src/core/schemas.ts";
 import { and, aud, company, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
 import { tempFactory } from "./helpers.ts";
@@ -68,7 +69,7 @@ describe("what a person is shown", () => {
     expect(more).toEqual([]);
     // 13 can be read, and 5 of them are left out.
     expect(yes).toBe("A yes also says that the other 8 lists and fields aren't opt-outs.");
-    expect(first).toBe('Never contact: until you answer, Greenware leaves out 7 of 100 people on any of these. By name: "Unsubscribed" (10 people, where "Source" is "b"); the field "Do Not Contact" (left out: "Yes" (4) and "No, do not call" (2); fine: "No" (30)). A number in brackets is how many people or companies that is.');
+    expect(first).toBe('Never contact: until you answer, Greenware leaves out 7 of 100 people on any of these. By name: "Unsubscribed" (10 people, where "Source" is "b"); the field "Do Not Contact" (left out: "Yes" (4) and "No, do not call" (2); fine: "No" (30)). Only Clay Audiences was read: Clay tables, deal fields and the unsubscribe list of the tool that sends weren\'t checked. A number in brackets is how many people or companies that is.');
     expect(page(PEOPLE()).join(" ").split("A number in brackets")).toHaveLength(2);
     expect(check).toBe('Looks like it, please check. Left out until you answer: "Never contacted" (10 people, where "Source" is "c"); "Legal" (10 people, already on the others); the field "Lead Status" (left out: "Do Not Contact" (12); fine: "New" (400) and "Open" (31)). Not left out: "Do not contact (everyone)" (10 people, can\'t be left out: its filter is empty, so it holds every record).');
     expect(unread).toBe('Couldn\'t be read, so no answer settles it yet: "Unread". --refresh reads the map again.');
@@ -97,7 +98,7 @@ describe("what a person is shown", () => {
     expect(conditions(PEOPLE(), "dnc")).toEqual([["NotEmpty"], ["NotEqual", "No"]]);
     expect(conditions(PEOPLE(), "lead")).toEqual([["NotEmpty"], ["NotEqual", "New"], ["NotEqual", "Open"]]);
     // It never says that nothing says it.
-    expect(page(of(field("vip", "boolean", 2)))).toEqual(['Never contact: not settled, and nobody is left out. Nothing below looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it. A number in brackets is how many people or companies that is.', 'People, not left out unless you say so.\nFields, with every value:\n  "Speaker": yes (2).', "Your answer also says that the one list or field here isn't an opt-out, unless you name it."]);
+    expect(page(of(field("vip", "boolean", 2)))).toEqual(['Never contact: not settled, and nobody is left out. Nothing below looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it. Only Clay Audiences was read: Clay tables, deal fields and the unsubscribe list of the tool that sends weren\'t checked. A number in brackets is how many people or companies that is.', 'People, not left out unless you say so.\nFields, with every value:\n  "Speaker": yes (2).', "Your answer also says that the one list or field here isn't an opt-out, unless you name it."]);
   });
 
   test("until somebody answers, the gate of a play says that opt-outs aren't settled", () => {
@@ -176,9 +177,9 @@ describe("after the answer only what is new is named", () => {
     ["one that looks like it there", refusedLead, [N7, UN, field("lead", "text", { New: 400, "Do Not Contact": 12, "Opted out": 5 }), VIP, FLAG], ["un", "lead until answered"], 'The field "Lead Status": a new value: "Opted out" (5); left out until a person answers.'],
     ["the first yes in a yes/no field that isn't one", settled, [N7, UN, LEAD, field("vip", "boolean", 4), FLAG], ["un", "lead"], 'New values in fields that aren\'t opt-outs, where nobody is left out for them: "Speaker": yes (4).'],
     ["a list that grew a lot", settled, [{ ...N7, count: 25 }, UN, LEAD, VIP, FLAG], ["un", "lead"], '"Nurture 7": it grew from 10 to 25; not left out.'],
-    ["a list that emptied out", settled, [N7, { ...UN, count: 0 }, LEAD, VIP, FLAG], ["un", "lead"], '"Unsubscribed": it fell from 40 to 0; left out.'],
+    ["a list that emptied out", settled, [N7, { ...UN, count: 0 }, LEAD, VIP, FLAG], ["un", "lead"], '"Unsubscribed" holds 0 now, and held 40 when it was agreed. Accept the map again only if that is right'],
     ["a list that is gone", settled, [N7, LEAD, VIP, FLAG], ["was", "lead"], '"Unsubscribed": it is no longer in Clay; who it held (40 people) stays left out.'],
-    ["a field that is gone", settled, [N7, UN, VIP, FLAG], ["un"], 'The field "Lead Status": it is no longer in Clay, so nobody is left out by it.'],
+    ["a field that is gone", settled, [N7, UN, VIP, FLAG], ["un"], 'the field "Lead Status" (12 people) is no longer in Clay, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>".'],
     ["a list whose filter was emptied", settled, [N7, { ...list("un", "Unsubscribed", and()), count: 900 }, LEAD, VIP, FLAG], ["was", "lead"], '"Unsubscribed": its filter is empty, so it holds every record; who it held (40 people) stays left out.'],
     ["a list over a moving window that grew a lot", settle(of(list("mv", "Demo requests", WINDOW), UN)), [list("mv", "Demo requests", WINDOW, 90), UN], ["un"], ""],
     ["an empty field that is filled in", settle(of(field("src", "text", {}), UN)), [field("src", "text", { Kein: 2, Chile: 3 }), UN], ["un"], 'The field "Source": it was empty, and is filled in for 5 now: "Chile" (3) and "Kein" (2); not left out.'],
@@ -213,6 +214,27 @@ describe("after the answer only what is new is named", () => {
   test("a field a person mapped to it since", () => {
     const mapped = fieldItem({ id: "vip", name: "Speaker", dataType: "boolean" }, "people", { values: [], count: 0 }, true);
     expect(gate(later(settled, N7, UN, LEAD, mapped, FLAG))).toContain('The field "Speaker": it is mapped to "do not contact" now; left out until a person answers.');
+  });
+
+  test("whoever is no longer left out comes before anything new, on the page and at the gate", () => {
+    const now = later(settled, list("n7", "Legal: do not contact", src("a")), { ...UN, count: 3 }, LEAD, VIP, FLAG, field("dnc", "boolean", 2));
+    for (const said of [gate(now), page(now)[0]!.slice(page(now)[0]!.indexOf("New or changed"))]) {
+      const at = ['"Unsubscribed" holds 3 now, and held 40', '"Nurture 7": it is called', 'he field "Do Not Contact" is new'].map((x) => said.indexOf(x));
+      expect([at, at.includes(-1)]).toEqual([[...at].sort((x, y) => x - y), false]);
+    }
+  });
+
+  test("a related field that turns up later is on the page, and no gate holds a play for it", () => {
+    const related = (name: string) => ({ ...field("rel", "related", {}, name), values: undefined, count: null, failed: "Clay never gives the values of a list or related field", unlisted: true as const });
+    const now = later(settled, N7, UN, LEAD, VIP, FLAG, related("Company"));
+    expect(gate(now)).toBe("");
+    expect(page(now).join("\n")).toContain('the field "Company"');
+    expect(gate(later(settled, N7, UN, LEAD, VIP, FLAG, related("Do not contact list")))).toContain('answer "without Do not contact list"');
+  });
+
+  test("one value of a dropdown is inside everybody who has a value that isn't fine", () => {
+    const wide = [and(person("sel", "NotEqual", null), person("sel", "NotEqual", "Email"))];
+    for (const [value, inside] of [["Unsubscribed", true], ["Email", false], ["", false], [null, false]] as const) expect([value, covers(wide, and(person("sel", "Equal", value)))]).toEqual([value, inside]);
   });
 
   test("a list left out as it was can be let back in by the id it is shown with", () => {
@@ -322,7 +344,7 @@ describe("a yes settles no value that nobody was told of", () => {
     expect(source).toStartWith('  "Source": "Partner" (5), "Asked us to stop" (1), "note 0" (1), ');
     for (let i = 0; i < 23; i++) expect(source).toContain(`"note ${i}" (1)`);
     expect([speaker, dates, long, lists]).toEqual(['  "Speaker": yes (2).', 'Dates: "Met on" (3).', 'Not shown, too many values (how many each has): "Lead Status" 26, "Email" 4,000. --values "<field>" lists them.', 'Lists: "Nurture".']);
-    expect(unshownField(o, "people")).toBe("Lead Status");
+    expect(unshownFields(o, "people")).toEqual([["Not shown, too many values", "Lead Status"]]);
     expect(fact(o, "yes")).toBe('Your answer also says that whatever you don\'t name of these 6 lists and fields isn\'t an opt-out. In 2 fields you haven\'t seen every value; --values "<field>" lists them. Greenware found no other opt-out it recognises there, and it can miss one. Later values there are named only if it recognises them.');
     // Every value is shown, so there is nothing to look up.
     expect(fact(of(field("src", "text", { a: 3, b: 2 })), "yes")).not.toContain("--values");
@@ -377,6 +399,14 @@ describe("a yes settles no value that nobody was told of", () => {
   });
 });
 
+test("a field with one very long value says that is why its values aren't shown", () => {
+  const o = of(field("src", "text", { Partner: 5, Fair: 3, ["a note ".repeat(40)]: 1 }), field("lead", "text", Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`Step ${i}`, 1]))));
+  const people = page(o).find((x) => x.startsWith("People"))!;
+  expect(people).toContain('\nNot shown, too many values (how many each has): "Lead Status" 30. --values "<field>" lists them.');
+  expect(people).toContain('\nNot shown, a value of over 200 characters (how many each has): "Source" 3. --values "<field>" lists them.');
+  expect(unshownFields(o, "people")).toEqual([["Not shown, too many values", "Lead Status"], ["Not shown, a value of over 200 characters", "Source"]]);
+});
+
 describe("more than half the client", () => {
   const es = (x: OptOuts, k: number) => optOutEntries(x, { count: () => k, like: () => [] }, names, () => []);
   const asks = (held: Record<string, number>, name = "Unsubscribe Status") => {
@@ -421,6 +451,17 @@ describe("a page that stays short", () => {
     for (const name of ["Germany - under 200", "Canada - under 200", "Chile - under 200"]) expect(line[0]!.evidence).toContain(`"${name}"`);
     // Every one of them is named at the gate all the same when it is new.
     expect(gate(later(settle(o, "also Speaker"), ...o.items, cut("f", "Peru", 200)))).toContain('"Peru - under 200" (companies) is new');
+  });
+
+  test("a list whose name says the opposite of its filter is named, and one that asks for a blank value repeats it", () => {
+    Object.assign(NAMES, { country: "Region", size: "Employee Count" });
+    const by = (id: string, name: string, ...conditions: unknown[]) => list(id, name, and(...conditions), 5, "companies");
+    const is = (name: string) => company("country", "Equal", name);
+    const plain = [by("a", "Austria", is("Austria")), by("b", "Chile", is("Chile")), by("c", "Peru", is("Peru"))];
+    const said = (...more: OptOutItem[]) => page(of(field("vip", "boolean", 1), ...plain, ...more)).find((x) => x.startsWith("Companies"))!;
+    for (const [name, filter] of [["No Austria", is("Austria")], ["Missing Austria", is("Austria")], ["Only Austria", is("Austria")], ["Over 200", company("size", "LessThan", 200)], ["Under 200", company("size", "GreaterThan", 200)], ["Austria", company("country", "NotEqual", "Austria")], ["Region", company("country", "Empty")]] as const) expect([name, said(by("x", name, filter), by("y", `${name} `, filter), by("z", ` ${name}`, filter)).includes(`"${name}"`)]).toEqual([name, true]);
+    const blank = ["No Region", "Missing Region", "Region missing"].map((name, k) => by(`n${k}`, name, company("country", "Empty")));
+    expect(said(...blank)).toContain('6 whose name only repeats their filter (6 by "Region"');
   });
 
   test("the same people are shown once, and one name can't let them back in while the other holds them", () => {
@@ -614,20 +655,22 @@ describe("on any client, every list and field Clay has is named, or named as unr
         expect([(e as Error).message, again]).toEqual([expect.stringContaining("more than half. Nothing was saved."), expect.stringContaining("(leaves out ")]);
         accept(f, { never_contact: again! });
       }
-      expect(map(f).optOuts!.settled!.items.filter((i) => lost.has(i.name) || never.has(i.name))).toEqual([]);
+      // A list or related field whose name says nothing is settled as one nobody can read, never as one that was.
+      const says = [...never].filter((name) => map(f).optOuts!.items.some((i) => i.name === name && i.guess !== "rest"));
+      expect(map(f).optOuts!.settled!.items.filter((i) => lost.has(i.name) || says.includes(i.name) || (never.has(i.name) && (i.out || !i.failed)))).toEqual([]);
       const told = () => audienceMapWarnings(map(f)).filter((x) => x.startsWith("Opt-outs")).join(" ");
       const named = (text: string, name: string) => text.includes(`"${name}"`) || ["people", "companies"].some((t) => w.fields[t]!.some((x) => x.name === name) && text.includes(`The ${t === "people" ? "people" : "company"} fields couldn't be read`));
-      for (const name of [...lost, ...never]) expect([name, named(told(), name)]).toEqual([name, true]);
+      for (const name of [...lost, ...says]) expect([name, named(told(), name)]).toEqual([name, true]);
       // Once Clay can be read, each of them is asked about, and only then can a yes end it.
       clay.edit((x) => { x.fails = []; });
       await recheckAudienceMap(f, "acme", {});
       for (const name of lost) if (!never.has(name)) expect([name, told().includes(`"${name}" can be read now`) || told().includes(`"${name}" (companies) can be read now`)]).toEqual([name, true]);
       accept(f, lines(f)[0]!.ask && !lines(f)[0]!.ask!.recommended ? { never_contact: "right as shown" } : {});
       await recheckAudienceMap(f, "acme", {});
-      for (const name of never) expect([name, named(told(), name)]).toEqual([name, true]);
+      for (const name of says) expect([name, named(told(), name)]).toEqual([name, true]);
       // What can never be read is ended by its name alone, with the words the line gives.
       const words = /answer "((?:without [^"]+)+)"/.exec(told())?.[1];
-      expect(Boolean(words)).toBe(never.size > 0);
+      expect(Boolean(words)).toBe(says.length > 0);
       if (words) accept(f, { never_contact: words });
       await recheckAudienceMap(f, "acme", {});
       expect(told()).toBe("");
@@ -739,15 +782,16 @@ describe("what Clay's reference allows", () => {
     for (const r of w.records.people) Object.assign(r.fields, { sel: r.id <= 3 ? "Do not contact" : r.id <= 5 ? "Unsubscribed" : r.id <= 30 ? "Email" : null });
     return w;
   };
-  test("a select field is asked for each value that isn't fine, so it is counted, and a plan that names them leaves them out", async () => {
+  test("a select field is asked for everybody but the fine values, so one added later is left out, and a plan that names today's values isn't enough", async () => {
     const { f, clay } = await read(withSelect());
-    expect(never(f).cut).toMatchObject({ count: 5, filter: { combinationMode: "Or", items: [{ operator: "Equal", value: "Do not contact" }, { operator: "Equal", value: "Unsubscribed" }] } });
+    expect(never(f).cut).toMatchObject({ count: 5, filter: { combinationMode: "And", items: [{ operator: "NotEqual", value: null }, { operator: "NotEqual", value: "Email" }] } });
     accept(f);
     expect(never(f).cut!.count).toBe(5);
-    const plan = (...items: unknown[]) => owedExclusions(map(f), { filters: [{ entityType: "people", filter: { type: "GroupOp", combinationMode: "Or", items } }], lists: [], leftIn: [] }).map((d) => d.entry.key).filter((x) => x === "never_contact");
-    expect(plan(person("sel", "Equal", "Do not contact"), person("sel", "Equal", "Unsubscribed"))).toEqual([]);
-    expect(plan(person("sel", "ContainAny", ["Do not contact", "Unsubscribed"]))).toEqual([]);
-    expect(plan(person("sel", "Equal", "Do not contact"))).toEqual(["never_contact"]);
+    const plan = (combinationMode: "And" | "Or", ...items: unknown[]) => owedExclusions(map(f), { filters: [{ entityType: "people", filter: { type: "GroupOp", combinationMode, items } }], lists: [], leftIn: [] }).map((d) => d.entry.key).filter((x) => x === "never_contact");
+    expect(plan("And", person("sel", "NotEqual", null), person("sel", "NotEqual", "Email"))).toEqual([]);
+    expect(plan("And", person("sel", "NotEqual", null))).toEqual([]);
+    expect(plan("Or", person("sel", "Equal", "Do not contact"), person("sel", "Equal", "Unsubscribed"))).toEqual(["never_contact"]);
+    expect(plan("And", person("sel", "NotEqual", null), person("sel", "NotEqual", "Email"), person("sel", "NotEqual", "Unsubscribed"))).toEqual(["never_contact"]);
     // A value nobody had used yet is left out as well, once it is there.
     clay.edit((w) => { w.records.people[39]!.fields.sel = "Legal hold"; });
     await recheckAudienceMap(f, "acme", {});
@@ -756,7 +800,7 @@ describe("what Clay's reference allows", () => {
     // Clay not saying what it holds today changes nobody.
     clay.edit((w) => { w.fails = ["list-values sel"]; });
     await recheckAudienceMap(f, "acme", {});
-    expect(never(f).cut!.count).toBe(5);
+    expect(never(f).cut!.count).toBe(6);
     expect(audienceMapWarnings(map(f)).join(" ")).toContain("couldn't be read; left out as before");
   });
 
@@ -779,8 +823,18 @@ describe("what Clay's reference allows", () => {
     await expect(printed(f, { values: "Tags" })).rejects.toThrow('Clay never gives the values of a list or related field, like "Tags"');
     accept(f);
     await recheckAudienceMap(f, "acme", {});
-    expect(audienceMapWarnings(map(f)).join(" ")).toContain('answer "without Tags"');
-    accept(f, { never_contact: "without Tags" });
+    // Nothing in its name says it, so the page says it once and no gate does.
+    expect(audienceMapWarnings(map(f))).toEqual([]);
+  });
+
+  test("one whose name says it stays at the gate until a person lets it go by its name", async () => {
+    const w = withSelect();
+    w.fields.people!.find((x) => x.id === "tags")!.name = "Do not contact tags";
+    const { f } = await read(w);
+    accept(f);
+    await recheckAudienceMap(f, "acme", {});
+    expect(audienceMapWarnings(map(f)).join(" ")).toContain('answer "without Do not contact tags"');
+    accept(f, { never_contact: "without Do not contact tags" });
     await recheckAudienceMap(f, "acme", {});
     expect(audienceMapWarnings(map(f))).toEqual([]);
   });
@@ -797,6 +851,194 @@ describe("what Clay's reference allows", () => {
       await recheckAudienceMap(f, "acme", {});
       expect([type, audienceMapWarnings(map(f)).join(" ")]).toEqual([type, expect.stringContaining("Clay couldn't count the people who opted out, so Greenware can't say how many a play has to leave out")]);
     }
+  });
+});
+
+/** What stands first at a play's gate about the client's audience map. */
+const first = (f: Factory) => audienceMapWarnings(map(f))[0] ?? "";
+
+describe("no reading of Clay lets anybody back in without saying so first", () => {
+  /** 14 of 40 people: 4 on a yes/no field and 10 by their subscription. */
+  const subscribed = (type: string) => {
+    const w = messyWorkspace({ audiences: [] });
+    w.fields.people!.push({ id: "sub", name: "Email Subscription Status", dataType: type });
+    for (const r of w.records.people) r.fields.sub = r.id > 4 && r.id <= 14 ? "Unsubscribed" : r.id <= 30 ? "Subscribed" : null;
+    return w;
+  };
+  const agreed = async (w: FakeWorkspace) => {
+    const { f, clay } = await read(w);
+    accept(f, { never_contact: "also Email Subscription Status except Subscribed" });
+    expect([never(f).cut!.count, audienceMapWarnings(map(f))]).toEqual([14, []]);
+    return { f, clay };
+  };
+  const sub = (w: FakeWorkspace) => w.fields.people!.find((x) => x.id === "sub")!;
+  const type = (to: string) => (w: FakeWorkspace) => { sub(w).dataType = to; };
+  const LOST = "10 people you agreed to leave out no longer are: the field \"Email Subscription Status\" (10 people)";
+  const WAYS: Array<[string, (w: FakeWorkspace) => void, number | null, string]> = [
+    ["it is a list field now", type("list"), 4, `${LOST} no longer gives its values, and Clay refuses the filter you agreed to, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>"`],
+    ["it is gone", (w) => { w.fields.people = w.fields.people!.filter((x) => x.id !== "sub"); for (const r of w.records.people) delete r.fields.sub; }, 4, `${LOST} is no longer in Clay, so it leaves nobody out`],
+    ["it is renamed", (w) => { sub(w).name = "Newsletter"; }, 14, 'it is called "Newsletter" now; left out'],
+    ["it is text now", type("text"), 14, ""],
+    ["it is a dropdown now", type("select"), 14, ""],
+    ["it is a yes/no field now", (w) => { type("boolean")(w); for (const r of w.records.people) r.fields.sub = null; }, 4, "10 people you agreed to leave out no longer are"],
+    ["it is a date now", (w) => { type("date")(w); for (const r of w.records.people) r.fields.sub = null; }, 4, "10 people you agreed to leave out no longer are"],
+    ["Clay gives no values of it, and still takes its filter", (w) => { w.unlisted = ["sub"]; }, 14, ""],
+    ["its values can't be read just now", (w) => { w.fails = ["list-values sub"]; }, 14, "couldn't be read; left out as before"],
+    ["people can't be counted just now", (w) => { w.fails = ["search-count --entity-type people --filter"]; }, null, "Clay couldn't count the people who opted out"],
+    ["ten people were let back in in Clay", (w) => { for (const r of w.records.people) if (r.fields.sub === "Unsubscribed") r.fields.sub = "Subscribed"; }, 4, '10 people you agreed to leave out no longer are: the field "Email Subscription Status" holds 0 now, and held 10 when it was agreed'],
+    ["Clay gives no audiences just now", (w) => { w.noAudiences = true; }, null, "Clay couldn't count the people who opted out"],
+  ];
+  for (const from of ["text", "select"]) {
+    for (const [what, edit, count, says] of WAYS) {
+      if (what === `it is ${from === "text" ? "text" : "a dropdown"} now`) continue;
+      test(`${from === "text" ? "a text field" : "a dropdown"}: ${what}`, async () => {
+        const { f, clay } = await agreed(subscribed(from));
+        clay.edit(edit);
+        await recheckAudienceMap(f, "acme", {});
+        expect([never(f).cut!.count, says ? first(f) : ""]).toEqual([count, says ? expect.stringContaining(says) : ""]);
+        if (count === 4) expect(first(f)).toContain("10 people you agreed to leave out no longer are");
+        // Clay as it was again: so is the answer.
+        clay.edit((w) => Object.assign(w, subscribed(from), { fails: [], unlisted: [], noAudiences: false }));
+        await recheckAudienceMap(f, "acme", {});
+        expect([never(f).cut!.count, audienceMapWarnings(map(f))]).toEqual([14, []]);
+      });
+    }
+  }
+
+  test("it is the first line of the page and of both gates, and only a person's yes ends it", async () => {
+    const { f, clay } = await agreed(subscribed("select"));
+    clay.edit(type("list"));
+    await recheckAudienceMap(f, "acme", {});
+    expect(lines(f)[0]!.says).toContain(`New or changed since dana answered on ${map(f).optOuts!.settled!.at.slice(0, 10)}: 10 people you agreed to leave out no longer are`);
+    const state = { ...createPlay(f, "acme", "x", { id: "p-01" }), deliverable: "workflow" as const };
+    expect(gateReviewLines(f, state, "A").find((l) => l.text.startsWith("Audience map:"))).toMatchObject({ text: expect.stringContaining("10 people you agreed to leave out no longer are"), tone: "warn" });
+    expect(gateReviewLines(f, state, "A").some((l) => l.text.includes("left out as before"))).toBe(false);
+    await recheckAudienceMap(f, "acme", {});
+    expect(first(f)).toContain("10 people you agreed to leave out no longer are");
+    accept(f);
+    await recheckAudienceMap(f, "acme", {});
+    expect(audienceMapWarnings(map(f))).toEqual([]);
+  });
+
+  test("a yes given while Clay gives no audiences lets nobody go either", async () => {
+    const { f, clay } = await agreed(subscribed("select"));
+    clay.edit((w) => { w.noAudiences = true; });
+    await recheckAudienceMap(f, "acme", {});
+    try {
+      accept(f);
+    } catch (e) {
+      expect((e as Error).message).toContain("Nothing was saved");
+    }
+    clay.edit((w) => { w.noAudiences = false; });
+    await recheckAudienceMap(f, "acme", {});
+    expect([never(f).cut!.count, map(f).optOuts!.settled!.items.filter((i) => i.out).map((i) => i.id)]).toEqual([14, ["audf_dnc", "sub"]]);
+  });
+
+  test("a saved audience that keeps them ends it with nobody let back in", async () => {
+    const { f, clay } = await agreed(subscribed("text"));
+    clay.edit((w) => { type("list")(w); w.audiences.push(aud("keep", "Kept opt-outs", and(person("audf_last", "WithinLast", 30)), "people")); for (const r of w.records.people) if (r.id <= 14) r.fields.audf_last = new Date().toISOString().slice(0, 10); });
+    await recheckAudienceMap(f, "acme", {});
+    expect(first(f)).toContain("no longer");
+    accept(f, { never_contact: "also Kept opt-outs" });
+    expect(never(f).cut!.count).toBeGreaterThanOrEqual(14);
+    expect(audienceMapWarnings(map(f)).join(" ")).not.toContain("no longer");
+  });
+});
+
+describe("a value added after the answer", () => {
+  const opted = (type: string, more: Partial<FakeWorkspace> = {}) => {
+    const w = messyWorkspace({ audiences: [], ...more });
+    w.fields.people = [{ id: "email", name: "Email", dataType: "text" }, { id: "sub", name: "Email Subscription Status", dataType: type }];
+    for (const r of w.records.people) r.fields.sub = r.id <= 9 ? "Unsubscribed" : r.id <= 20 ? "Subscribed" : null;
+    return w;
+  };
+  const dnc = (w: FakeWorkspace) => { for (const r of w.records.people) if (r.id > 35) r.fields.sub = "Do not call"; };
+  const optedOut = (f: Factory) => ({ name: "[GREENWARE] Opted out", entityType: "people", description: "Who opted out", query: "count from people where sub is not null", filter: never(f).cut!.filter });
+  /** What Gate B warns of the people who opted out. */
+  const owes = (f: Factory, play: Parameters<typeof notLeftOutLines>[1]) => notLeftOutLines(f, play, "B").filter((l) => l.tone === "warn" && /never contact|today's values/.test(l.text));
+  /** A play whose plan leaves out exactly what the map says today. */
+  const planned = (f: Factory, id: string, stage: "gate_a" | "build" | "document", published = false) => {
+    const play = createPlay(f, "acme", "x", { id });
+    savePlay(f, { ...loadPlay(f, play), deliverable: "workflow", stage });
+    const dir = playDir(f, play);
+    writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n| suppression | `[GREENWARE] Opted out` |\n");
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ fields: [], audiences: [optedOut(f)] }));
+    if (published) writeFileSync(join(dir, "published.json"), JSON.stringify({ leavesOut: planLeavesOut(f, play) }));
+    return loadPlay(f, play);
+  };
+  const TODAY = "For \"Email Subscription Status\" this leaves out only today's values. A value added later is contacted until the play is planned again.";
+
+  for (const type of ["text", "select"]) {
+    test(`a ${type} field: whoever gets it is left out by the map, and by a plan and a published play from before`, async () => {
+      const { f, clay } = await read(opted(type));
+      accept(f);
+      const plan = never(f).cut!.filter;
+      const live = planned(f, "p-live", "document", true);
+      const built = planned(f, "p-built", "build");
+      expect(JSON.stringify(lines(f))).not.toContain("only today's values");
+      clay.edit(dnc);
+      await recheckAudienceMap(f, "acme", {});
+      expect(never(f).cut!.count).toBe(14);
+      expect(never(f).cut!.filter).toEqual(plan);
+      expect(first(f)).toContain('a new value: "Do not call" (5); left out');
+      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: [], pastGateA: [] });
+      for (const play of [live, built]) expect(owes(f, play)).toEqual([]);
+    });
+  }
+
+  for (const notNull of ["refused", "nobody"] as const) {
+    test(`a dropdown where Clay takes "isn't null" for ${notNull === "refused" ? "an error" : "something else"} is asked for today's values, which the page and both gates say`, async () => {
+      const { f, clay } = await read(opted("select", { notNull }));
+      accept(f);
+      expect(never(f).cut).toMatchObject({ count: 9, filter: { items: [{ operator: "Equal", value: "Unsubscribed" }] } });
+      expect(lines(f)[0]!.says).toContain(TODAY);
+      const live = planned(f, "p-live", "document", true);
+      const built = planned(f, "p-built", "build");
+      const waiting = planned(f, "p-wait", "gate_a");
+      for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, waiting, gate).filter((l) => l.text === `Audience map: ${TODAY}`)).toEqual([{ text: `Audience map: ${TODAY}`, tone: "warn" }]);
+      expect((await printed(f)).text).not.toContain("still sending");
+      // The next reading finds the value: what doesn't leave it out is named before anybody has answered.
+      clay.edit(dnc);
+      await recheckAudienceMap(f, "acme", {});
+      expect(never(f).cut!.count).toBe(14);
+      expect(playsWithoutOptOuts(f, "acme")).toEqual({ published: ["acme/p-live"], pastGateA: ["acme/p-built"] });
+      const { text } = await printed(f);
+      expect(text).toContain("Published and still sending to people who opted out, because what was published doesn't leave them all out: acme/p-live.");
+      expect(text).toContain("Past Gate A with a plan that doesn't leave out everyone who opted out: acme/p-built.");
+      const at = gateReviewLines(f, waiting, "A").map((l) => l.text).join("\n");
+      expect(at).toContain("doesn't leave them all out: acme/p-live.");
+      expect(at).toContain("everyone who opted out: acme/p-built.");
+      for (const play of [live, built]) expect(owes(f, play).map((l) => l.text).join(" ")).toContain("this plan doesn't leave out never contact: 14 people");
+    });
+  }
+
+  test("a dropdown is asked for the values a person named, where they named those that count", async () => {
+    const { f } = await read(opted("select"));
+    accept(f, { never_contact: "only Email Subscription Status when Unsubscribed" });
+    expect(never(f).cut!.count).toBe(9);
+    expect(never(f).cut!.filter).toMatchObject({ items: [{ operator: "NotEqual", value: null }, { operator: "NotEqual", value: "Subscribed" }] });
+  });
+
+  test("a published play that is being planned again is judged by what is published", async () => {
+    const { f } = await read(opted("text"));
+    accept(f, { never_contact: "none: nobody was ever emailed" });
+    const live = createPlay(f, "acme", "x", { id: "p-live" });
+    savePlay(f, { ...loadPlay(f, live), deliverable: "workflow", stage: "document" });
+    writeFileSync(join(playDir(f, live), "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n");
+    writeFileSync(join(playDir(f, live), "published.json"), JSON.stringify({ leavesOut: planLeavesOut(f, live) }));
+    accept(f, { never_contact: "only Email Subscription Status except Subscribed" });
+    expect(playsWithoutOptOuts(f, "acme").published).toEqual(["acme/p-live"]);
+    // The new plan leaves them out, and nothing of it is published yet.
+    writeFileSync(join(playDir(f, live), "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n| suppression | `[GREENWARE] Opted out` |\n");
+    writeFileSync(join(playDir(f, live), "prereqs.json"), JSON.stringify({ fields: [], audiences: [optedOut(f)] }));
+    savePlay(f, { ...loadPlay(f, live), stage: "build" });
+    expect(owes(f, loadPlay(f, live))).toEqual([]);
+    expect(playsWithoutOptOuts(f, "acme").published).toEqual(["acme/p-live"]);
+    // One published before Greenware recorded it can't be judged by a plan written since.
+    writeFileSync(join(playDir(f, live), "published.json"), "{}");
+    expect(playsWithoutOptOuts(f, "acme").published).toEqual(["acme/p-live"]);
+    savePlay(f, { ...loadPlay(f, live), stage: "document" });
+    expect(playsWithoutOptOuts(f, "acme").published).toEqual([]);
   });
 });
 
@@ -834,22 +1076,25 @@ test("opt-outs agreed after a play was built are named at Gate B, and when they 
     expect(notLeftOutLines(f, state, gate)).toEqual(expect.arrayContaining(at(gate)));
   }
   expect(notLeftOutLines(f, { ...state, deliverable: "function" as never }, "B")).toEqual([]);
-  // Gate A says how old what it says is; it is no warning.
-  expect(gateReviewLines(f, state, "A").filter((l) => l.text.includes("Clay was read for it on"))).toEqual([{ text: expect.stringMatching(/^Audience map: Clay was read for it on \d{4}-\d\d-\d\d at \d\d:\d\d UTC$/), tone: "dim" }]);
+  // Both gates say how old what they say is, once; it is no warning.
+  for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, state, gate).filter((l) => l.text.includes("Clay was read for it on"))).toEqual([{ text: expect.stringMatching(/^Audience map: Clay was read for it on \d{4}-\d\d-\d\d at \d\d:\d\d UTC$/), tone: "dim" }]);
 
   savePlay(f, state);
   const agree = (answer: string) => printed(f, { accept: true, expect: audiencesPart.section(f, "acme")!.hash, set: [`never_contact=${answer}`] });
   expect((await agree("also Email (leaves out 40 of 40 people)")).text).not.toContain("still sending");
+  // Published before Greenware recorded whom a version leaves out: its plan is what went live.
+  savePlay(f, { ...state, stage: "document" });
   writeFileSync(join(dir, "published.json"), "{}");
-  expect(publishedWithoutOptOuts(f, "acme")).toEqual(["acme/p-01"]);
+  expect(playsWithoutOptOuts(f, "acme").published).toEqual(["acme/p-01"]);
   // A plan that says why it may reach them owes nobody a word.
   writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ fields: [], audiences: [], leftIn: [{ entry: "never_contact", why: "It only writes a score back to Clay." }] }));
-  expect(publishedWithoutOptOuts(f, "acme")).toEqual([]);
+  expect(playsWithoutOptOuts(f, "acme").published).toEqual([]);
   rmSync(join(dir, "prereqs.json"));
-  // Agreeing to nothing new says nothing.
-  expect((await agree("without Email")).text).not.toContain("still sending");
+  // It is said for as long as it is so, not only when they are agreed.
+  expect((await agree("without Email")).text).toContain("still sending");
+  expect((await printed(f)).text).toContain("still sending");
   const { text, commands } = await agree("also Last Contacted (leaves out 40 of 40 people)");
-  expect(text).toContain("Published and still sending to people who opted out, because its plan doesn't leave them all out: acme/p-01.");
+  expect(text).toContain("Published and still sending to people who opted out, because what was published doesn't leave them all out: acme/p-01.");
   // Only a Greenware that has the command names it.
   expect(commands.filter((c) => c[0] === "pause")).toEqual(Object.hasOwn(SPECS, "pause") ? [["pause", "acme/p-01"]] : []);
 });

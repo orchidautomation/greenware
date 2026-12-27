@@ -100,7 +100,7 @@ describe("people opt out in more than one place", () => {
     const w = people([], [dnc(2)]);
     w.records.people[8]!.fields.email = "p1@example.com";
     const { f, clay } = await read(w);
-    expect(fact(f, "never_contact").says).toEndWith('1 person more shares an email with somebody on these lists ("Person 9"); Greenware can\'t leave them out by itself. A number in brackets is how many people or companies that is.');
+    expect(fact(f, "never_contact").says).toEndWith('1 person more shares an email with somebody on these lists ("Person 9"); Greenware can\'t leave them out by itself. Only Clay Audiences was read: Clay tables, deal fields and the unsubscribe list of the tool that sends weren\'t checked. A number in brackets is how many people or companies that is.');
     accept(f);
     await again(f);
     expect(gate(f).join("\n")).not.toContain("shares an email");

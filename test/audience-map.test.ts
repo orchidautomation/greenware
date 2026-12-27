@@ -456,7 +456,7 @@ describe("keeping it true", () => {
     clay.edit((w) => { for (const p of w.records.people) p.fields.audf_dnc = false; for (const c of w.records.companies) Object.assign(c, { fields: { ...c.fields, audf_cust: false }, deals: [] }); });
     const says = audienceMapWarnings((await recheckAudienceMap(f, "acme", { profile: () => PROFILE }))!);
     expect(says).toContain("Who is already a customer isn't known: nobody is on any of its lists now");
-    expect(says[0]).toContain('"Do not contact": it fell from 4 to 0; left out.');
+    expect(says[0]).toContain('4 people you agreed to leave out no longer are: "Do not contact" holds 0 now, and held 4 when it was agreed');
     accept(f);
     expect(fact(f, "customers")).toMatchObject({ state: "gap", says: "Customers: can't be used now. Nobody is on any of its lists now." });
   });

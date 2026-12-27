@@ -13,18 +13,20 @@ if (state.down) fail(4, "network_error", "Clay can't be reached");
 
 type Node = { type: string; combinationMode?: string; items?: Node[]; dataPath?: string[]; operator?: string; value?: unknown };
 const age = (v: unknown) => (Date.now() - Date.parse(String(v))) / 86_400_000;
-const test = (v: unknown, x: Node): boolean => {
+const test = (held: unknown, x: Node): boolean => {
+  // A record without the field is blank in it, like one that holds null.
+  const v = held === undefined ? null : held;
   switch (x.operator) {
     case "True": return v === true;
     case "False": return v === false;
     case "Equal": return v === x.value;
     case "ContainAny": return (x.value as string[]).some((w) => String(v ?? "").toLowerCase().includes(w.toLowerCase()));
-    case "NotEqual": return v !== x.value;
+    case "NotEqual": return x.value === null && state.notNull === "nobody" ? false : v !== x.value;
     case "GreaterThan": return v !== undefined && v !== null && Number(v) > Number(x.value);
     case "LessThan": return v !== undefined && v !== null && Number(v) < Number(x.value);
     case "Empty": return v === undefined || v === null || v === "";
     case "NotEmpty": return v !== undefined && v !== null && v !== "";
-    case "WithinLast": return v !== undefined && age(v) >= 0 && age(v) <= Number(x.value);
+    case "WithinLast": return v !== null && age(v) >= 0 && age(v) <= Number(x.value);
   }
   return fail(2, "validation_error", `the fixture has no operator ${x.operator}`);
 };
@@ -51,6 +53,7 @@ function assertOperators(x: Node): void {
   for (const i of x.items ?? []) assertOperators(i);
   if (x.type === "GroupOp") return;
   const type = typeOf(ROOT[x.dataPath![0]!] ?? "", x.dataPath![2]!);
+  if (x.operator === "NotEqual" && x.value === null && state.notNull === "refused") fail(2, "validation_error", "NotEqual needs a value");
   if (type !== undefined && !OPERATORS[type]?.includes(x.operator!)) fail(2, "validation_error", `the operator ${x.operator} doesn't go with a ${type} field`);
 }
 
@@ -75,7 +78,7 @@ if (verb === "list") {
 if (verb === "get") ok(state.audiences.find((a) => a.id === args[2]) ?? fail(6, "not_found", "No audience with that id"));
 if (verb === "fields" && args[2] === "list-values") {
   const type = typeOf(entity, args[3]!);
-  if (type && !["text", "email", "url", "longtext", "number", "currency", "select", "date"].includes(type)) fail(2, "validation_error", `unsupported field: ${args[3]}`);
+  if (state.unlisted?.includes(args[3]!) || (type && !["text", "email", "url", "longtext", "number", "currency", "select", "date"].includes(type))) fail(2, "validation_error", `unsupported field: ${args[3]}`);
   const rows = entity === "deals" ? state.records.companies.flatMap((r) => r.deals ?? []) : state.records[entity].map((r) => r.fields);
   const values = rows.map((d) => d[args[3]!] ?? null);
   ok({ data: [...new Set(values)].map((value) => ({ value, count: values.filter((v) => v === value).length })) });

@@ -509,7 +509,7 @@ export function planApplies(dir: string, facts: WorkspaceFacts | null, prereqs: 
   const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
   const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string").map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
   const reused = planExistingAudiences(plan).filter((a) => a.role === "suppression").flatMap((a) =>
-    Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter }))),
+    Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter, id: x.id }))),
   );
   let research: AudienceResolution | undefined;
   try {
