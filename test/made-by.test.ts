@@ -407,13 +407,13 @@ describe("retiring a play after an unclear create", () => {
       expect([changes(), loadResources(f, client)]).toEqual([[], []]);
     });
 
-    if (kind === "signal" || kind === "schedule") test(`an answer that a ${kind} isn't the play's lands while --confirm runs: it stays, and no way around the answer is offered`, () => {
+    if (kind === "signal" || kind === "schedule") for (const [by, not, what] of [["this gw", { not: ["x_1"] }, "it isn't acme/watch's"], ["an earlier gw, which names nothing", {}, "an earlier create of this kind made nothing, so it may not be acme/watch's"]] as const) test(`an answer (${by}) that a ${kind} isn't the play's lands while --confirm runs: it stays, and no way around the answer is offered`, () => {
       const x = unclear(k, dated);
       const { f, client, play, retire, changes } = x;
       reconcilePending(o(x), loadResources(f, client)[0]!);
       const code = /--shown ([0-9a-f]{6})$/.exec(retire(false))![1];
       // The person answers in another terminal as this run reads the names, after it looked for saved answers.
-      const answer = JSON.stringify({ phase: "resolved", callId: "c1", ts: new Date().toISOString(), outcome: "did-not-happen", by: "pat", not: ["x_1"] });
+      const answer = JSON.stringify({ phase: "resolved", callId: "c1", ts: new Date().toISOString(), outcome: "did-not-happen", by: "pat", ...not });
       const list = kind === "signal" ? "signals list" : "schedules list";
       const fake = readFileSync(process.env.GW_CLAY_BIN!, "utf8");
       writeFileSync(process.env.GW_CLAY_BIN!, fake.replace('case "$1 $2" in', `if [ "$1 $2" = "${list}" ] && ! grep -q '"resolved"' "${ledgerPath(f, "acme")}"; then echo '${answer}' >> "${ledgerPath(f, "acme")}"; fi\ncase "$1 $2" in`));
@@ -423,7 +423,7 @@ describe("retiring a play after an unclear create", () => {
       } catch (e) {
         said = (e as Error).message;
       }
-      expect(said).toContain(`Refusing to change ${kind} x_1: a person recorded that it isn't acme/watch's, so it stays as it is.`);
+      expect(said).toContain(`Refusing to change ${kind} x_1: a person recorded that ${what}. It stays as it is.`);
       expect(said).not.toContain("--acknowledge-unowned");
       expect(changes()).toEqual([]);
       expect(play.id).toBe("watch");

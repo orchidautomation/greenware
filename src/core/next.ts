@@ -8,6 +8,7 @@ import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
+import { SETUP_USES_IT } from "../clay/answers.ts";
 import { neverOnCommand } from "./gate-steps.ts";
 import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -265,6 +266,12 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   const newPlan = play.status === "manual" && play.stage === "build" ? newPlanCommand(refString(play), play.attempts.at(-1)?.errors ?? []) : null;
   if (newPlan) {
     return { action: "reopen", command: newPlan, needsHuman: true, reason: `${msg} The user reopens Gate A so Plan writes it, then approves again`, review: existing(f, play, ["golive.md", "plan.md"]) };
+  }
+
+  // The setup uses what a person said isn't the play's: a retry would stop in the same place.
+  const rename = play.status === "blocked" && msg.includes(SETUP_USES_IT) ? /gw reopen \S+ --gate A --comment "[^"]+"/.exec(msg)?.[0] : undefined;
+  if (rename) {
+    return { action: "reopen", command: rename, needsHuman: true, reason: `${cut(msg.split(`. ${SETUP_USES_IT}`)[0]!, 300)}: the user reopens Gate A so Plan gives it another name, then approves again`, review: existing(f, play, ["prereqs.json", "plan.md"]) };
   }
 
   const waiting = waitStep(f, play);

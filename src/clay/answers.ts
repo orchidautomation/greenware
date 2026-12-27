@@ -8,7 +8,7 @@ import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { type Ledger, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, unanswered } from "../core/ledger.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import type { ClientConfig } from "../core/schemas.ts";
-import { loadSetup } from "../core/setup.ts";
+import { namedInSetup, SETUP_REPAIR, setupProblem } from "../core/setup.ts";
 import { whatItCreates } from "./clayx.ts";
 import { CLOCKS_APART_MS } from "./made-by.ts";
 import { type FactoryResource, loadResources, reopened, type ResourceKind, updateResources } from "./resources.ts";
@@ -186,6 +186,16 @@ export function saidOfNamed(f: Factory, client: ClientConfig, play: PlayRef, kin
   return `Clay's ${kind} ${JSON.stringify(row.name)} (${row.id}) ${ids.has(row.id) ? "isn't this play's, as a person recorded with gw client resolve-call" : "was there when a person recorded that an earlier create of that name made nothing, so it may not be this play's"}`;
 }
 
+/** What an answer on record says against using something as this play's, when it does. An older answer names nothing, so it only may be meant. */
+export function saidAgainst(f: Factory, play: PlayRef, kind: ResourceKind, id: string): string | null {
+  const { ids, may } = notOurs(f, play.client, { kind, play: refString(play) });
+  if (ids.has(id)) return `a person recorded that it isn't ${refString(play)}'s`;
+  return may(undefined) ? `a person recorded that an earlier create of this kind made nothing, so it may not be ${refString(play)}'s` : null;
+}
+
+/** How the message starts that only a new plan settles: next.ts goes by it. */
+export const SETUP_USES_IT = "The approved setup uses it, and the play could change it or write into it";
+
 /** Why a stage of this play can't change anything in Clay until a saved answer is carried out, or because one no longer can be. */
 export function answersInTheWay(f: Factory, play: PlayRef): string | null {
   let late: Late[];
@@ -198,9 +208,20 @@ export function answersInTheWay(f: Factory, play: PlayRef): string | null {
   const mine = late.filter((x) => x.resource.play === refString(play) && !x.resource.retiredAt);
   if (!mine.length) {
     // Gate A may have put it into the setup before the person said so.
+    let used: ReturnType<typeof namedInSetup>;
+    try {
+      used = namedInSetup(f, play);
+    } catch (e) {
+      // One that fails its signature reads as none: the Gate A check stops the stage and says so.
+      return `${setupProblem(f, play) ?? `setup.json can't be read (${(e as Error).message})`}, so Greenware can't tell what the play uses in Clay. ${SETUP_REPAIR(refString(play))}`;
+    }
     const client = loadClient(f, play.client);
-    const theirs = Object.entries(loadSetup(f, play)?.fields ?? {}).flatMap(([key, id]) => saidOfNamed(f, client, play, "field", { id, name: key.replace(/^(people|companies):/, ""), createdAt: "" }) ?? []);
-    return theirs.length ? `${theirs.join(". ")}. The approved setup uses it, and the play could write into it. Have Plan use another name: gw reopen ${refString(play)} --gate A --comment "give the field another name"` : null;
+    const theirs = used.flatMap((x) => {
+      const why = saidOfNamed(f, client, play, x.kind, { ...x, createdAt: "" });
+      return why ? [{ kind: x.kind, why }] : [];
+    });
+    const kinds = [...new Set(theirs.map((x) => x.kind))].join(" and the ");
+    return theirs.length ? `${theirs.map((x) => x.why).join(". ")}. ${SETUP_USES_IT}. Have Plan use another name: gw reopen ${refString(play)} --gate A --comment "give the ${kinds} another name"` : null;
   }
   return `${mine.map(lateLine).join(". ")}. This play was made to work with it, so it can't go on: stop it (gw stop ${refString(play)}) and give the idea to a new one`;
 }

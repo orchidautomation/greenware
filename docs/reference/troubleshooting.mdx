@@ -2176,10 +2176,12 @@ Clay's field "Tier" (audf_abc123) isn't this play's, as a person recorded with g
 The plan asks for a field or an audience by a name that Clay already has, and you answered `did-not-happen` for a create of that name. Using it would let the play write into something that isn't its own. Run the command: Plan picks another name, and you review Gate A again.
 
 - "was there when a person recorded that an earlier create of that name made nothing" is the same for an answer that doesn't say what Clay showed. It covers what was made from that create until the answer, and anything Clay gives no time for.
-- "The approved setup uses it" means that you answered after Gate A. Build, Verify and Publish don't start until you run the `gw reopen` command from the message.
+- "The approved setup uses it" means that you answered after Gate A, about a field or an audience. Build, Verify and Publish don't start until you run the `gw reopen` command from the message, which `gw retry` prints as the next step too.
+- An older answer that doesn't say what Clay showed is only checked at Gate A. If you gave one after Gate A was approved, look in the play's `setup.json`, which lists the fields and audiences it uses with their ids in Clay. If one isn't the play's, run `gw reopen <client>/<play> --gate A` with a comment that asks for another name.
+- "setup.json isn't valid JSON" means that the play's own `setup.json` is damaged, so Greenware can't tell what the play uses. Put the file back as it was, then run `gw retry <client>/<play>`.
 - An audience that the plan names by its id isn't held up: it was chosen as it is, and you review it at Gate A.
 
-"Refusing to change signal sig_abc123: a person recorded that it isn't acme/watch-01's" comes from `gw action` and `gw retire` for the same reason. Nothing was changed. After `gw retire`, preview again: it goes on with the rest.
+"Refusing to change signal sig_abc123: a person recorded that it isn't acme/watch-01's" comes from `gw action` and `gw retire` for the same reason. "may not be acme/watch-01's" is the same for an older answer that doesn't say what Clay showed. Nothing was changed. After `gw retire`, preview again: it goes on with the rest.
 
 ### "What Clay shows isn't what the preview showed you"
 

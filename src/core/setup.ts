@@ -260,6 +260,19 @@ export function setupProblem(f: Factory, ref: PlayRef): string | null {
   return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
 }
 
+/**
+ * What the approved setup uses because it has the name the plan asks for, or was created with it. Not a saved audience the
+ * plan names by its id: that one was chosen for what it is, and reviewed as such at Gate A.
+ */
+export function namedInSetup(f: Factory, ref: PlayRef): { kind: "field" | "audience"; id: string; name: string }[] {
+  const setup = loadSetup(f, ref);
+  if (!setup) return [];
+  const planned = (rawPrereqs(playDir(f, ref)) as { audiences?: unknown } | null)?.audiences;
+  const byId = new Set([...setup.existingAudiences, ...(Array.isArray(planned) ? planned : []).map((a) => (a as { id?: unknown } | null)?.id)]);
+  const named = (kind: "field" | "audience", of: Record<string, string>) => Object.entries(of).map(([key, id]) => ({ kind, id, name: key.replace(/^(people|companies):/, "") }));
+  return [...named("field", setup.fields), ...named("audience", setup.audiences).filter((a) => !byId.has(a.id))];
+}
+
 /** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
 function setupTextProblem(f: Factory, text: string): string | null {
   let raw: unknown;
