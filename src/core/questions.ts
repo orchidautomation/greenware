@@ -271,12 +271,12 @@ export function refuseInStage(what: string): void {
 }
 
 /** `fn` under the play's lease; when another process runs the play, the refusal says to stop it first, and what to run then. */
-export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[] }, fn: () => T): T {
+export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[]; busy?: string }, fn: () => T): T {
   try {
     return withPlayLease(f, ref, fn);
   } catch (e) {
     if (!(e instanceof PlayBusyError)) throw e;
-    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${(opts.answers && rereading(f, ref)) || changeCommand(loadPlay(f, ref), words, { ...opts, running: true })}`);
+    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${opts.busy ?? ((opts.answers && rereading(f, ref)) || changeCommand(loadPlay(f, ref), words, { ...opts, running: true }))}`);
   }
 }
 

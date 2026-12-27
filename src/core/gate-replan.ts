@@ -5,15 +5,16 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from "./gates.ts";
 import { neverTurnsOn } from "./gate-steps.ts";
-import { goLiveEdits } from "./golive.ts";
+import { type GoLiveEdit, goLiveEdits, runModeSetBy } from "./golive.ts";
 import { inspectRun } from "./lease.ts";
 import { newPlanCommand, switchesOf } from "./made-guard.ts";
-import { nextStep } from "./next.ts";
+import { approvalGone, nextStep, publishWaits } from "./next.ts";
+import { gateBNeeds, notLiveYet, owedTodos } from "./owed.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
-import { loadPrereqs, publishStop } from "./setup.ts";
+import { loadPrereqs, missingWords } from "./setup.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -175,7 +176,7 @@ export function uncheckedReplan(d: PlayDamage): InFlightReplan {
 /**
  * Every play this gw would refuse to take forward on its artifacts alone: a gate its approval refuses (gateReplan),
  * a play past Gate A whose contract, golive.md or audiences predate what Verify and Publish need, a plan that goes
- * back before Build (planNeverLive), or an approved play Publish stops on what a person still owes (publishStop). What
+ * back before Build (planNeverLive), or an approved play Publish stops on what a person still owes (publishWaits) or on an approval that doesn't count (approvalGone). What
  * `gw recheck` reports, and what `gw update` runs from the new code once it has replaced the old (ORCHID-569).
  * Read-only: it never migrates or rewrites a play. One that can't be read is listed as such; the rest are still checked.
  */
@@ -190,9 +191,15 @@ export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[
 }
 
 function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
+  const ref = refString(play);
+  if (play.status === "done" && play.deliverable === "workflow") {
+    // It is live, and a value the person gave isn't in it: only a new play puts it there.
+    const late = [...notLiveYet(f, play).values()];
+    const command = owedTodos(f, play).find((x) => x.isNewPlay)?.command;
+    return late.length && command ? [{ ref, where: "published", summary: "live without a value you gave", checks: [missingWords(late, "live workflow").join(". Also, ")], command, todo: true }] : [];
+  }
   if (play.status === "done" || play.status === "retired") return [];
   requireFiles(f, play);
-  const ref = refString(play);
   const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
   const gate = gateReplan(f, play);
   if (gate) {
@@ -213,7 +220,11 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (never) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [`${never}. It goes back to Plan by itself before Build starts, with your earlier answers, and you approve the new plan at Gate A`], command: nextStep(f, play).command ?? `gw show ${ref}` }];
   const again = play.stage === "build" && play.status === "manual" ? newPlanCommand(ref, play.attempts.at(-1)?.errors ?? []) : null;
   if (again) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [play.statusMessage ?? "Build can't finish on this plan"], command: again }];
-  const owed = publishStop(f, play);
+  const needs = gateBNeeds(f, play);
+  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem], command: needs.command, todo: true }];
+  const gone = approvalGone(f, play);
+  if (gone) return [{ ref, where, summary: "can't publish on this approval", checks: [gone.problem], command: gone.command, todo: true }];
+  const owed = publishWaits(f, play);
   if (owed) return [{ ref, where, summary: owed.record ? "still needs you before it publishes" : "needs one more build before it publishes", checks: [owed.problem], command: owed.record ?? owed.rebuild ?? `gw retry ${ref}`, todo: true }];
   return [];
 }
@@ -229,6 +240,11 @@ function plannedWrites(dir: string): string[] {
   ];
 }
 
+/** Whether an edit may be what switches a write on: any but one that plainly only names a place, a person or a time. */
+const PLAIN_VALUE = /channel|recipient|e-?mail|url|owner|cron|schedule|timezone/i;
+const maySwitch = (e: GoLiveEdit): boolean =>
+  switchesOf([e]).length > 0 || runModeSetBy(e).length > 0 || typeof e.to !== "string" || /^(?:live|prod(?:uction)?|on|yes|true|enabled?)$/i.test(e.to.trim()) || !PLAIN_VALUE.test(e.path.join("."));
+
 /**
  * Why no Build can finish on a plan an older gw wrote, or null: it writes or sends, Build holds every such step off until
  * go-live, and golive.md has no edit that turns one on. Build's own check of the draft finds the same (neverLiveErrors,
@@ -242,8 +258,7 @@ export function planNeverLive(f: Factory, play: PlayState): string | null {
   if (play.attempts.slice(play.attempts.map((a) => a.stage).lastIndexOf("plan") + 1).some((a) => a.stage === "build" && a.outcome === "success")) return null;
   const dir = playDir(f, play);
   const edits = goLiveEdits(f, play);
-  // A yes or no set at go-live may be a write switch.
-  if (typeof edits === "string" || switchesOf(edits).length || edits.some((e) => e.target.kind === "node" && typeof e.to === "boolean")) return null;
+  if (typeof edits === "string" || edits.some(maySwitch)) return null;
   const plan = join(dir, "plan.md");
   if (existsSync(plan) && /\bkill[\s_-]?switch/i.test(readFileSync(plan, "utf8"))) return null;
   const does = plannedWrites(dir);

@@ -1,4 +1,5 @@
 import { gateReplan, type PlayDamage } from "../core/gate-replan.ts";
+import { gateBNeeds } from "../core/owed.ts";
 import type { Factory } from "../core/factory.ts";
 import { inOnePass } from "../core/hold.ts";
 import { playDamage } from "../core/inbox.ts";
@@ -111,7 +112,7 @@ export function renderBoard(plays: PlayState[], width: number | BoardOptions = t
       const p = plays.find((x) => refString(x) === d.ref);
       return [refCell(d.ref), p ? stageStrip(p) : "", `damaged · ${d.problem}`];
     }),
-    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? inspectRun(f, p) : undefined)]),
+    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? inspectRun(f, p) : undefined, f ? gateBNeeds(f, p)?.short : null)]),
   ];
   return table(["PLAY", "STAGES", "STATUS"], rows, { width: w });
 }

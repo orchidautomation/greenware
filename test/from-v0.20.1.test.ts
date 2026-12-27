@@ -6,6 +6,10 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { acquireLease } from "../src/core/lease.ts";
+import { listInbox } from "../src/core/inbox.ts";
+import { renderPlay } from "../src/herdr/watch.ts";
+import { nowLines } from "../src/tui/now.ts";
 import { questionsJson, statusCell, statusItem } from "../src/cli/views.ts";
 import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -97,6 +101,13 @@ describe("approved at Gate A, on a plan that doesn't say how its writes are swit
     writeFileSync(path("plan.md"), `${plan}\nA kill switch holds every write.\n`);
     expect(planNeverLive(t.f, now())).toBeNull();
     writeFileSync(path("plan.md"), plan);
+    // An edit that may be the switch, in whatever way it is written, is left to Build; one that only names a place isn't.
+    const golive = (line: string) => (writeFileSync(path("golive.md"), `# Go-live changes\n\n- node "Play settings" ${line}\n`), planNeverLive(t.f, now()));
+    expect(golive('inputs.run_mode: "test" → "live"')).toBeNull();
+    expect(golive('code: "MODE = \\"test\\"" → "MODE = \\"live\\""')).toBeNull();
+    expect(golive('inputs.enabled: false → true')).toBeNull();
+    expect(golive('inputs.channel: "C1" → "C2"')).toContain("the plan writes to Audiences");
+    rmSync(path("golive.md"));
     const state = now();
     // Already sent back once, planned by this version, or built since: nothing is predicted.
     expect(planNeverLive(t.f, { ...state, replanned: { unseen: false, errors: [], kept: { gaps: [], todos: [], tables: [] } } } as never)).toBeNull();
@@ -148,6 +159,61 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
   });
 
+  test("the board and the inbox say it waits for the person, before Publish has run", async () => {
+    await approvedWith(channel);
+    const said = nowLines(t.f, now()).map((l) => l.text).join("\n");
+    expect(said).toContain("Publish waits for you: one thing only you can supply is still missing: slack.channel");
+    expect(said).toContain("next: gw todo done acme/old slack.channel");
+    expect(said).not.toContain("Nothing needed");
+    const pane = renderPlay(t.f, now(), { color: false, width: 200 });
+    expect(pane).toContain("Publish waits for you: one thing only you can supply");
+    expect(pane).not.toContain("Nothing needed");
+    expect(listInbox(t.f)).toMatchObject([{ kind: "waiting", play: "acme/old", next: "gw todo done acme/old slack.channel", title: expect.stringContaining("Publish: one thing only you can supply is still missing") }]);
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" });
+    expect(nowLines(t.f, now())[0]!.text).toBe("Publish is next. Nothing needed from you.");
+    expect(listInbox(t.f)).toEqual([]);
+  });
+
+  test("a play that waits at Publish goes back to Gate B before it has run, and never under a run that has begun", async () => {
+    await approvedWith(channel);
+    const lease = acquireLease(t.f, ref, "run-1");
+    if ("busy" in lease) throw new Error("busy");
+    const approval = loadApproval(t.f, ref, "B");
+    const back = () => reopenGate(t.f, ref, { gate: "B", comment: "publish without slack.channel" });
+    const elsewhere = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "reopen", "acme/old", "--gate", "B", "--comment", "publish without slack.channel"], { cwd: t.f.root });
+    expect(elsewhere.exitCode).not.toBe(0);
+    expect(elsewhere.stderr.toString()).toContain("Wait until it stops (gw wait acme/old), then run this again");
+    expect(elsewhere.stderr.toString()).not.toContain("--gate A");
+    expect(loadApproval(t.f, ref, "B")).toEqual(approval);
+    lease.release();
+    back();
+    expect(now()).toMatchObject({ stage: "build", status: "ready" });
+    // Whatever was started before that reads the play as it is now: it builds, and publishes nothing.
+    await go();
+    expect([now().stage, published()]).toEqual(["gate_b", 0]);
+  });
+
+  test("a version an older gw put live is recorded, not held up by the to-do, and no view says it isn't live", async () => {
+    await approvedWith(channel);
+    const [approved, open] = [now(), readFileSync(path("setup.json"), "utf8")];
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" });
+    await go();
+    expect(now().status).toBe("done");
+    // As v0.20.1 left it when its read of the live version failed: live, not recorded, and the to-do never asked about.
+    rmSync(path("published.json"));
+    writeFileSync(path("setup.json"), open);
+    savePlay(t.f, { ...approved, status: "blocked", statusMessage: "Publish: wf_1 is published at snapshot s, but the go-live read-back failed (x). Nothing was recorded. It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again" });
+    const before = published();
+    expect(nextStep(t.f, now()).command).toBe("gw retry acme/old");
+    for (const said of [JSON.stringify(nextStep(t.f, now())), JSON.stringify(recheck())]) expect(said).not.toMatch(/nothing is published|published nothing/);
+    resetForRetry(t.f, ref);
+    expect(nextStep(t.f, now()).command).toBe("gw run acme/old --detach");
+    await go();
+    expect([now().status, now().statusMessage]).toEqual(["done", "still needs you: slack.channel"]);
+    expect(published()).toBe(before + 1);
+    expect(readFileSync(path("published.json"), "utf8")).toContain("recoveredAfterInterruption");
+  });
+
   test("publishing without it is the person's to say, at Gate B", async () => {
     await approvedWith(channel);
     await stop();
@@ -166,14 +232,12 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     await approvedWith(channel);
     const prereqs = JSON.parse(readFileSync(path("prereqs.json"), "utf8")) as object;
     writeFileSync(path("prereqs.json"), JSON.stringify({ ...prereqs, external: [owner] }));
+    // Only what the stop says: a plan changed by hand voids Gate A, and ways-on-value.test.ts has the whole way with a real one.
     const said = publishStop(t.f, now())!;
     const build = 'gw reopen acme/old --gate B --comment "use the values I supplied"';
     expect(said).toMatchObject({ rebuild: build, without: null });
     expect(said.problem).not.toMatch(/without|--ack-todo/);
-    expect(recheck()).toMatchObject([{ todo: true, summary: "still needs you before it publishes" }]);
-    const next = nextStep(t.f, now());
-    expect(next.command).toStartWith("gw todo done acme/old owner.fallback --value ");
-    expect(next.alternatives!.map((a) => a.command)).toEqual([build]);
+    expect(said.record).toStartWith("gw todo done acme/old owner.fallback --value ");
   });
 });
 
@@ -235,10 +299,15 @@ test("a check that names gw doctor --fix comes with everything that command may 
   const log = console.log;
   console.log = (l = "") => void lines.push(String(l));
   try {
-    printDoctor([{ name: "factory .gitignore", ok: null, detail: "2 lines are missing", fix: "gw doctor --fix  # adds the missing lines at the end, with the other fixes gw doctor lists" }]);
-    expect(lines.join("\n")).toContain("What gw doctor --fix does");
-    const text = lines.join(" ").replace(/\s+/g, " ");
-    for (const x of FIX_DOES) expect(text).toContain(x);
+    // Alone, with words after it, and inside a sentence.
+    for (const fix of ["gw doctor --fix  # adds the missing lines at the end, with the other fixes gw doctor lists", "run gw doctor --fix to refresh the Clay catalog and official skills", "unset GW_CLAY_BIN, then gw doctor --fix (or point GW_CLAY_BIN at another)", "restore .gitignore from git, or move it aside, then run gw doctor --fix"]) {
+      lines.length = 0;
+      printDoctor([{ name: "a check", ok: null, detail: "2 lines are missing", fix }]);
+      expect(lines.join("\n")).toContain("What gw doctor --fix does");
+      const text = lines.join(" ").replace(/\s+/g, " ");
+      for (const x of FIX_DOES) expect(text).toContain(x);
+    }
+    expect(FIX_DOES.join()).toContain("takes the clay command an older Greenware put on your PATH away");
     lines.length = 0;
     printDoctor([{ name: "git", ok: true, detail: "2.43" }]);
     expect(lines.join("\n")).not.toContain("gw doctor --fix");

@@ -18,14 +18,15 @@ import { visible } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { planListsMissing } from "./suppression.ts";
 import { recipeReviewEntries } from "./audience-recipes.ts";
-import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingValueProblem } from "./open-settings.ts";
+import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingLine, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
+import { type GivenValue, seenInDraft } from "./draft-values.ts";
 import { type GateDecision, loadApproval } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { type Approval, AUDIENCE_COUNT_QUERY, ClayRecordIds, type PlayState, Prereqs, SetupRecord, type SignalPrereq, type TodoAsks } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
-import { ANSWER, asksValue } from "./todo-values.ts";
+import { ANSWER, bringsOf, SECRET_PLACE, UNSAID } from "./todo-values.ts";
 import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 /**
@@ -48,7 +49,7 @@ export function loadPrereqs(dir: string): Prereqs | null {
  */
 export type PersonTodo = Prereqs["external"][number] & {
   done: boolean; engine?: Prereqs["signals"][number]; savedLists?: string[]; readAsLaunch?: true;
-  required: boolean; reason?: string; connection?: string; setting?: OpenTodo["setting"];
+  required: boolean; reason?: string; connection?: string; setting?: OpenTodo["setting"]; brings?: OpenTodo["brings"];
 };
 
 /**
@@ -194,8 +195,8 @@ export function personTodos(f: Factory, ref: PlayRef): PersonTodo[] {
     const todo = open.find((o) => o.key === x.key) ?? { ...x, required: true };
     const savedLists = todo.setting ? null : listsSavedFor(x, lists);
     const due = dueBy(todo, raw);
-    const { reason, connection, setting, required } = todo;
-    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
+    const { reason, connection, setting, required, brings } = todo;
+    return { ...x, neededBy: due.neededBy as PersonTodo["neededBy"], ...(due.readAsLaunch ? { readAsLaunch: true as const } : {}), required, ...(reason ? { reason } : {}), ...(connection ? { connection } : {}), ...(setting ? { setting } : {}), ...(brings ? { brings } : {}), done: !!savedLists || answered(x, engine), ...(engine ? { engine } : {}), ...(savedLists ? { savedLists } : {}) };
   });
 }
 
@@ -221,59 +222,101 @@ export function playSettings(f: Factory, ref: PlayRef): OwedSetting[] {
  * kind: `acked` holds the keys they named in --ack-todo. `after` is the way on when the draft must be built again,
  * `again` when it needn't be. `without` says how to publish without the last kind where --ack-todo can't be given.
  */
-export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, after: string, opts: { acked?: readonly string[]; again?: string; without?: (keys: string[]) => string } = {}): string | null {
+export function goLiveProblem(f: Factory, ref: PlayRef, after: string, opts: { acked?: readonly string[]; again?: string; without?: (keys: string[]) => string; read?: string | null } = {}): string | null {
   const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
   const open = owedTodos(f, ref).filter((x) => x.holds && (x.needsValue || !opts.acked?.includes(x.key)));
-  const late = valuesSince(f, ref, Date.parse(snapshotAt));
-  if (!open.length && !late.length) return null;
+  const lacking = missingValues(f, ref);
+  const missing = lacking.filter((x) => x.how !== "unread");
+  const unread = opts.read === undefined ? [] : lacking.filter((x) => x.how === "unread");
+  const again = opts.again ?? "approve again";
+  if (!open.length && !missing.length) return unread.length ? `gw couldn't read the draft in Clay to see whether it holds ${unread.map((x) => x.name).join(" and ")}${opts.read ? ` (${opts.read})` : ""}. Once Clay answers, ${again}` : null;
   const line = (x: OwedTodo) => {
     const s = todos.get(x.key)?.setting;
-    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}${x.asksValue === "unsure" ? `; gw can't tell whether it asks for a value: if it does, add ${ANSWER}` : ""}): ${x.command}${x.needsValue || opts.without ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
+    return `${s?.name ?? x.key} (${x.what}${s?.where ? `; find it in ${oneLineOf(s.where)}` : ""}${x.check ? `; ${x.check}` : ""}${x.brings === "unsaid" ? `; ${UNSAID}` : x.brings === "secret" ? `; ${SECRET_PLACE}` : ""}): ${x.command}${x.needsValue || opts.without ? "" : `, or publish without it: --ack-todo ${x.key}`}`;
   };
-  const rebuild = late.length > 0 || open.some((x) => x.needsValue || x.asksValue === "yes");
-  const way = rebuild ? after : opts.again ?? "approve again";
+  const rebuild = missing.length > 0 || open.some((x) => x.needsValue);
+  const way = rebuild ? after : again;
   const parts = [
     open.length && `${open.length === 1 ? "one thing only you can supply is" : `${open.length} things only you can supply are`} still missing: ${open.map(line).join("; ")}`,
-    late.length && `${late.map((x) => x.name).join(", ")} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the draft doesn't hold ${late.length === 1 ? "it" : "them"}`,
+    ...missingWords(missing, "draft"),
   ].filter(Boolean);
   const free = opts.without ? open.filter((x) => !x.needsValue).map((x) => x.key) : [];
-  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}${late.filter((x) => x.notNeeded).map((x) => `. If the workflow doesn't need ${x.name}, because you did it in Clay yourself: ${x.notNeeded}, then ${opts.again ?? "approve again"}`).join("")}${free.length ? `. ${opts.without!(free)}` : ""}`;
+  return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}${missing.filter((x) => x.notNeeded).map((x) => `. If ${notNeededWhen(x)}: ${x.notNeeded}, then ${again}`).join("")}${free.length ? `. ${opts.without!(free)}` : ""}`;
 }
 
-/** A value a person recorded after a draft was built, or after it was published: what was made then doesn't hold it. */
-export interface LateValue {
+/** A value a person gave that the workflow doesn't show it holds. */
+export interface MissingValue {
   key: string;
   /** Its setting's name, else its key. */
   name: string;
+  value: string;
+  /** When it was recorded. */
   at: string;
-  /** Says that nothing has to hold it. Null for a setting: the workflow reads that one from its settings step. */
+  /** `late`: recorded after the draft was built, and not found in it. `unseen`: looked for, and not found. `unread`: nobody has looked yet. */
+  how: "late" | "unseen" | "unread";
+  /** Says that no step has to hold it. Null for a setting: the workflow reads that one from its settings step. */
   notNeeded: string | null;
 }
 
-export function valuesSince(f: Factory, ref: PlayRef, since: number): LateValue[] {
+/** Every value a person gave, as a step would hold it. One they said the workflow doesn't need isn't looked for. */
+export function givenValues(f: Factory, ref: PlayRef): GivenValue[] {
+  const lines = new Map(playSettings(f, ref).map((s) => [s.key, settingLine(s)]));
   const recorded = loadSetup(f, ref)?.external ?? [];
   return personTodos(f, ref).flatMap((x) => {
     const r = recorded.find((s) => s.key === x.key);
-    if (x.engine || !x.done || !r?.value || !r.doneAt || Date.parse(r.doneAt) < since) return [];
-    return [{ key: x.key, name: x.setting?.name ?? x.key, at: r.doneAt, notNeeded: x.setting ? null : `gw todo done ${refString(ref)} ${x.key} --no-value` }];
+    return x.engine || !x.done || !r?.value || r.noValue ? [] : [{ key: x.key, value: r.value, ...(lines.has(x.key) ? { line: lines.get(x.key)! } : {}) }];
   });
 }
+
+/**
+ * The values the tested draft, or the workflow published from it, isn't shown to hold. Only a value found in its steps
+ * counts as held (draft-values.ts). The time it was recorded can say that it came too late, never that it is there.
+ */
+export function missingValues(f: Factory, ref: PlayRef): MissingValue[] {
+  const snap = snapshotOf(f, ref);
+  if (!snap) return [];
+  const recorded = loadSetup(f, ref)?.external ?? [];
+  const todos = new Map(personTodos(f, ref).map((x) => [x.key, x]));
+  return givenValues(f, ref).flatMap((g) => {
+    const seen = seenInDraft(f, ref, snap.snapshotId, g);
+    if (seen) return [];
+    const at = recorded.find((s) => s.key === g.key)!.doneAt ?? "";
+    const setting = todos.get(g.key)!.setting;
+    return [{ key: g.key, name: setting?.name ?? g.key, value: g.value, at, how: Date.parse(at) >= Date.parse(snap.takenAt) ? "late" as const : seen === false ? "unseen" as const : "unread" as const, notNeeded: setting ? null : `gw todo done ${refString(ref)} ${g.key} --no-value` }];
+  });
+}
+
+const them = (xs: readonly unknown[]) => (xs.length === 1 ? "it" : "them");
+
+/** What is wrong with these values, one sentence for each way: they came too late, or gw can't find them. */
+export function missingWords(missing: readonly MissingValue[], where: "draft" | "live workflow"): string[] {
+  const late = missing.filter((x) => x.how === "late");
+  const unseen = missing.filter((x) => x.how === "unseen");
+  const names = (xs: readonly MissingValue[]) => xs.map((x) => x.name).join(", ");
+  return [
+    ...(late.length ? [`${names(late)} ${late.length === 1 ? "was" : "were"} supplied after this draft was built, so the ${where} doesn't hold ${them(late)}`] : []),
+    ...(unseen.length ? [`gw can't see ${names(unseen)} in the ${where}: no step holds ${unseen.map((x) => `"${x.value}"`).join(" or ")} as you gave ${them(unseen)}`] : []),
+  ];
+}
+
+/** When a person may say that no step has to hold the value. */
+export const notNeededWhen = (x: MissingValue): string =>
+  x.how === "unseen" ? `a step holds ${x.name} in another form, or the workflow doesn't need it` : `the workflow doesn't need ${x.name}, because you did it in Clay yourself`;
 
 /** Sends the draft back to Build for the values recorded since: from Gate B a rejection, once that gate is approved a reopening. */
 export const rebuildCommand = (play: PlayState): string => play.stage === "publish" ? `gw reopen ${refString(play)} --gate B --comment "use the values I supplied"` : `gw reject ${refString(play)} --gate B --to build --comment "use the values I supplied"`;
 
-/** The values the draft waiting at Gate B or Publish was built without. A play that goes to Build again gets them there. */
-export function draftLacks(f: Factory, play: PlayState): LateValue[] {
-  const at = play.deliverable === "workflow" && ["verify", "audit", "gate_b", "publish"].includes(play.stage) ? snapshotOf(f, play)?.takenAt : undefined;
-  return at ? valuesSince(f, play, Date.parse(at)) : [];
+/** The values the draft waiting at Gate B or Publish isn't shown to hold. A play that goes to Build again gets them there. */
+export function draftLacks(f: Factory, play: PlayState): MissingValue[] {
+  return play.deliverable === "workflow" && ["verify", "audit", "gate_b", "publish"].includes(play.stage) ? missingValues(f, play).filter((x) => x.how !== "unread") : [];
 }
 
-/** To-dos recorded done without the value their words ask for, by a gw that didn't ask: nobody said there is none. */
+/** To-dos an older gw recorded done without a value, whose plan doesn't say whether they bring one back: nobody was asked. */
 export function doneWithoutValue(f: Factory, ref: PlayRef): PersonTodo[] {
   const recorded = loadSetup(f, ref)?.external ?? [];
   return personTodos(f, ref).filter((x) => {
     const r = recorded.find((s) => s.key === x.key);
-    return x.done && !x.engine && !x.setting && !!r?.doneBy && r.doneBy !== CHECKED_BY && r.value === null && !r.noValue && asksValue(x.what) === "yes";
+    return x.done && bringsOf(x) === "unsaid" && !!r?.doneBy && r.doneBy !== CHECKED_BY && r.value === null && !r.noValue;
   });
 }
 
@@ -301,7 +344,7 @@ export function publishStop(f: Factory, play: PlayState): PublishStop | null {
   const reopen = (words: string) => `gw reopen ${ref} --gate B --comment "${words}"`;
   const rebuild = rebuildCommand(play);
   const around = (keys: string[]) => reopen(`publish without ${keys.join(" and ")}`);
-  const problem = goLiveProblem(f, play, snapshotOf(f, play)?.takenAt ?? nowIso(), `run ${rebuild}: Build puts them in, and Verify tests that draft`, {
+  const problem = goLiveProblem(f, play, `run ${rebuild}: Build puts them in, and Verify tests that draft`, {
     acked, again: `gw retry ${ref}`,
     without: (keys) => `To publish without ${keys.join(" and ")} instead, go back to Gate B and approve there with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}: ${around(keys)}`,
   });
@@ -351,6 +394,8 @@ export interface TodoDone {
   at: string;
   /** The value recorded before, when the to-do was already done (a re-record replaces it). */
   previous?: string | null;
+  /** The person said that no step has to hold the value, which stays on record, or that there is none. */
+  noValue?: true;
 }
 
 /**
@@ -382,30 +427,34 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     throw new FactoryError(`${where} has no to-do ${key}. ${keys.length ? `Its to-dos: ${keys.join(", ")}.` : "It lists no to-dos a person records after Gate A."}`);
   }
   if (entry.neededBy === "gate_a") throw new FactoryError(`${key} is a Gate A to-do: approving Gate A is what records it done, so there's nothing to record.`);
-  const value = opts.value == null ? null : opts.value.trim();
-  if (value !== null) {
+  // Recorded for what the plan asks now, which after a replan can differ from what this record was opened for.
+  const asked = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key);
+  const asks = asked ? asksNow(f, ref)(asked) : undefined;
+  const answers = entry.status === "done" && !!asked && !!asks && ["same", "unknown"].includes(standing(entry, asked, asks));
+  // A value on record stays there: --no-value only says that no step has to hold it, and a later Build still gets it.
+  const value = opts.value != null ? opts.value.trim() : answers && !asks?.signal ? entry.value : null;
+  if (opts.value != null && value !== null) {
     if (!value) throw new FactoryError("--value is empty; leave it out when the to-do has no value.");
     if (/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/.test(value)) throw new FactoryError("--value must be one line of plain text (an id, a name or a URL).");
     if (value.length > TODO_VALUE_MAX) throw new FactoryError(`--value is ${value.length} characters; it takes at most ${TODO_VALUE_MAX} (an id, a name or a URL).`);
   }
-  const setting = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key)?.setting;
+  const setting = asked?.setting;
   if (setting) {
-    if (value === null) throw new FactoryError(`${key} is a value the workflow needs (${setting.name}), so it needs --value: ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
+    if (opts.value == null || value === null) throw new FactoryError(`${key} is a value the workflow needs (${setting.name}), so it needs --value: ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
     const bad = settingValueProblem(setting.kind, value);
     if (bad) throw new FactoryError(`${key}: ${bad}. ${setting.name} is ${entry.what}${setting.where ? ` (${setting.where})` : ""}. Nothing was recorded.`);
   }
-  // Recorded for what the plan asks now, which after a replan can differ from what this record was opened for.
-  const asked = openTodos(rawPrereqs(playDir(f, ref))).find((x) => x.key === key);
-  const asks = asked ? asksNow(f, ref)(asked) : undefined;
   if (asks?.signal && value === null) throw new FactoryError(`${key} stands for a signal, so it needs --value "<its sig_ id>": the workflow listens to that id. Nothing was recorded.`);
   const engine = asks?.signal && value !== null ? loadPrereqs(playDir(f, ref))?.signals.find((s) => s.key === key) : undefined;
   const kept = engine && opts.by !== ENGINE_SIGNAL_BY ? keptSignal(f, ref, engine, value!, !pastGateA(f, ref)) : undefined;
   // The signal this one takes the place of stays in Clay, so it stays on file.
   const replaced = engine && entry.status === "done" && entry.value && entry.value !== value ? [{ key, id: entry.value }] : [];
   const oldSignals = [...(setup.oldSignals ?? []), ...replaced].filter((x) => x.id !== value);
-  const by = opts.by.trim() || "human";
-  const at = nowIso();
-  const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}) };
+  // The same value again is the record there already is: it wasn't given later than it was.
+  const again = answers && value !== null && value === entry.value && !!entry.doneBy && !!entry.doneAt;
+  const by = again ? entry.doneBy! : opts.by.trim() || "human";
+  const at = again ? entry.doneAt! : nowIso();
+  const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}), ...(opts.noValue ? { noValue: true as const } : {}) };
   // Under the play's lease (re-entrant for an engine caller that holds it), so no run starts and rewrites setup.json
   // between the read above and this write. Every other field stays exactly as the engine signed it.
   withPlayLease(f, ref, () => {
@@ -447,12 +496,17 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   assertNotRetired(play, "record a to-do");
   const run = inspectRun(f, play);
   if (run.state === "live") throw new FactoryError(`${refString(ref)} has a live run (${run.reason}); record the to-do once it stops: gw wait ${refString(ref)}.`);
+  // "--value --no-value" is a value left out, not one that reads like a flag.
+  if (/^--(?:value|no-value|not-a-secret|json)\b/.test(opts.value?.trim() ?? "")) throw new FactoryError(`--value has no value: "${opts.value!.trim()}" is a flag. Give the value, or say there is none with --no-value. Nothing was recorded.`);
   if (opts.value != null && opts.noValue) throw new FactoryError("--value and --no-value say opposite things: give the value, or say there is none. Nothing was recorded.");
   const todo = loadSetup(f, ref) ? personTodos(f, ref).find((x) => x.key === key) : undefined;
   // Asked once, never taken in silence: a value nobody gave would be missing from the workflow without a word.
-  if (todo && !todo.engine && !todo.setting && opts.value == null && !opts.noValue && asksValue(todo.what) === "yes") {
-    const again = `gw todo done ${refString(ref)} ${key}`;
-    throw new FactoryError(`${key} asks for a value: "${oneLineOf(todo.what)}". Nothing was recorded. With the value: ${again} ${ANSWER}. If you did it in Clay yourself and there is nothing to give: ${again} --no-value`);
+  const again = `gw todo done ${refString(ref)} ${key}`;
+  if (todo && opts.value == null && !opts.noValue && bringsOf(todo) === "unsaid") {
+    throw new FactoryError(`${key}: is there a value to give? It asks: "${oneLineOf(todo.what)}". Nothing was recorded. With the value: ${again} ${ANSWER}. If there is none, because you did it in Clay yourself: ${again} --no-value. ${SECRET_PLACE[0]!.toUpperCase()}${SECRET_PLACE.slice(1)}`);
+  }
+  if (todo && opts.value != null && bringsOf(todo) === "secret") {
+    throw new FactoryError(`${key} asks for a secret, and gw keeps none: ${SECRET_PLACE}. Nothing was recorded. Once it is in Clay: ${again}`);
   }
   return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue });
 }

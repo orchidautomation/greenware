@@ -6,6 +6,7 @@ import { addResource, loadResources, workflowScope } from "../clay/resources.ts"
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
 import { writeBuiltGraph } from "./built-graph.ts";
+import { noteDraftValues } from "./draft-values.ts";
 import { hideClayText } from "./private-data.ts";
 import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
@@ -37,7 +38,7 @@ import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
-import { loadPrereqs, loadSetup } from "./setup.ts";
+import { givenValues, loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
@@ -357,6 +358,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }),
   );
   writeBuiltGraph(f, play, { workflowId: wf, snapshotId: latest.id }, freeze.graph);
+  if (play.deliverable === "workflow") noteDraftValues(f, play, latest.id, freeze.graph, givenValues(f, play), Object.values(freeze.rawTriggers));
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
   const diagram = (d.json as { diagram?: string } | undefined)?.diagram;
   if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), hideClayText(`${diagram}\n`));
@@ -869,9 +871,10 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
 
 /**
  * Publish (a system stage, no agent): only with a Gate B approval of the current artifacts, only if the
- * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
+ * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences. `owed`: what the
+ * person still owes. Nothing is sent then, but a version an earlier publish put live is recorded all the same.
  */
-export function runPublish(f: Factory, play: PlayState): PublishResult {
+export function runPublish(f: Factory, play: PlayState, owed?: string): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
@@ -1020,6 +1023,10 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const { interrupted, inFlight } = readLedger(f, play.client, undefined, lostLines(f, play));
   const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
+  if (owed) {
+    const live = elsewhere();
+    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}` };
+  }
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   found = neverOnAtPublish(f, play);
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };

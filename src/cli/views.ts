@@ -344,14 +344,14 @@ export function statusLabel(play: PlayState): string {
  * A short, plain-words summary of why the play is where it is (about 60 characters; a stopped play's whole stop
  * reason); the full text is in `gw show`.
  */
-export function statusSummary(play: PlayState, replan?: GateReplan | null): string {
+export function statusSummary(play: PlayState, replan?: GateReplan | null, needs?: string | null): string {
   const msg = (play.statusMessage ?? "").trim();
   const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
   if (failed) return `${failed[1]} failed validation`;
   switch (play.status) {
     case "gate":
       // A gate its approval would refuse (gateReplan): it isn't ready for review, it needs a replan.
-      return replan ? replanSummary(replan) : "review and decide";
+      return replan ? replanSummary(replan) : needs ?? "review and decide";
     case "running":
       return stageDef(play.stage, play.deliverable).title;
     case "ready":
@@ -372,9 +372,9 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
 export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
 
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
 
@@ -430,9 +430,9 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   const ref = refString(play);
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   const title = stageDef(play.stage, play.deliverable).title;
   const text: Record<PlayState["status"], string> = {
     manual: `${ref} needs you: ${s || `${title} stopped`}`,

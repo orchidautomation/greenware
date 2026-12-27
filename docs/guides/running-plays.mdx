@@ -1704,7 +1704,7 @@ Each `--fix` round counts against `maxBuildLoops`; once none is left it is refus
 
 ### Reopen a passed gate
 
-When a later stage shows the approved plan or contract was wrong, or you or your client changed your mind, reopen the gate. The play must be `blocked`, `manual` or `stopped`; stop a running one first (`--force` if a stage is mid-run). The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
+When a later stage shows the approved plan or contract was wrong, or you or your client changed your mind, reopen the gate. The play must be `blocked`, `manual` or `stopped`; stop a running one first (`--force` if a stage is mid-run). An approved play that is `ready` at Publish goes back to Gate B the same way, without a stop: that is how a value you supplied late gets into the draft (`gw reopen acme/lookalikes-01 --gate B --comment 'use the values I supplied'`). The approval is voided and the play goes back to Plan (Gate A) or Build (Gate B) with your rulings:
 
 ```bash
 gw reopen acme/lookalikes-01 --gate A --comment 'Holdout must be closed_won_12m, not 45 days'
@@ -1863,6 +1863,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 | Questions waiting | each open question, a blank line apart, with what happens `if you skip:` it, and how many were answered or assumed; `2` then `enter` answers, `d` accepts the default; `next: gw answer <ref> --defaults`, then `or one at a time: gw questions <ref>`. Beside the inbox (`2`), where the questions are already at left: `N questions waiting, answer at left`, then each assumed answer with who assumed it and how to change one, then the same two commands | amber |
 | Gate A | the Clay target, the one limit on test spend, what approving creates, how many answers it builds on; `a` approves (you type `approve`), `x` rejects; `next: gw approve <ref> --gate A … --expect <hash>` | amber |
 | Running a stage | "Nothing needed from you", the stage and how long it has run, the last 3 things it did under `Recent activity (EST)`, on the Log tab's clock (the date too, for anything before today); in Build, Verify and Audit the assertion checklist filling in and the credits spent against the cap | blue |
+| Approved, but Publish waits for you (often right after an upgrade) | `Publish waits for you: …` with what is missing, and the command for it | amber |
 | Gate B | how many checks were confirmed on real records and what the others rest on, the verdicts, what publishing does; `next: gw show <ref> (prints the approve command with its hash)`, because this pane reads nothing from Clay | amber |
 | Stopped partway (its tab or terminal was closed mid-stage) | `Research stopped partway: …`, that it no longer runs, `r` runs the stage again (opening its tab again does too). The header counts it as stopped and the inbox lists it | red |
 | Stopped (`manual`, `blocked`) | one sentence on why, `full reason: gw show <ref>`, `r` retries; the fix command | red |

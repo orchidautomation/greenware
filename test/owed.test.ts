@@ -10,7 +10,8 @@ import { confirmedLines } from "../src/core/confirmed.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
-import { checkOwedTodos, connectionIn, owedLines, owedTodos, readProvesIt, withOwedSection } from "../src/core/owed.ts";
+import { checkOwedTodos, connectionIn, owedLines, owedTodos, withOwedSection } from "../src/core/owed.ts";
+import { readProvesIt } from "../src/core/todo-values.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -246,7 +247,7 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
 });
 
 test("the section in ops.md and the README is replaced, never repeated, and leaves the rest as it was", () => {
-  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, afterGoLive: false, needsValue: false, acknowledged: false, command: "gw todo done acme/p a" }];
+  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, afterGoLive: false, needsValue: false, acknowledged: false, brings: "nothing" as const, command: "gw todo done acme/p a" }];
   const once = withOwedSection("# Operations\n\ntext\n", owed);
   expect(withOwedSection(once, owed)).toBe(once);
   expect(withOwedSection(once, [])).toBe("# Operations\n\ntext\n");

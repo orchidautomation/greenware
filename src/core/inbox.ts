@@ -10,6 +10,7 @@
  * Keep InboxItem's fields stable: add optional fields only.
  */
 import { join } from "node:path";
+import { gateBNeeds } from "./owed.ts";
 import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
 import { checkedItems } from "./check.ts";
@@ -20,7 +21,7 @@ import { cutShort, inspectRun } from "./lease.ts";
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep, showFirst } from "./next.ts";
+import { nextStep, publishNeeds, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
@@ -112,7 +113,7 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     {
       // A gate its approval would refuse (ORCHID-565) says so, so nobody reviews what only a replan can fix.
       const replan = gateReplan(f, play);
-      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : "review and decide"}`;
+      const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : gateBNeeds(f, play)?.short ?? "review and decide"}`;
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
     case "manual":
@@ -123,8 +124,12 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       const run = inspectRun(f, play);
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
-    case "ready":
+    case "ready": {
+      // An upgrade can find an approved play that only a person gets further, before it has run and said so.
+      const needs = publishNeeds(f, play);
+      if (needs) return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: `${title}: ${needs}`, next }];
       return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+    }
     default:
       return [];
   }

@@ -26,13 +26,14 @@ import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
-import { owedSummary, owedTodos } from "./owed.ts";
-import { draftLacks, loadPrereqs, loadSetup, pendingBuildTodos, personTodos, publishStop, rebuildCommand } from "./setup.ts";
+import { SECRET_PLACE } from "./todo-values.ts";
+import { gateBNeeds, owedSummary, owedTodos } from "./owed.ts";
+import { draftLacks, loadPrereqs, loadSetup, missingWords, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, rebuildCommand } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
 import { readLedger } from "./ledger.ts";
-import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, earlierPublishes, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -164,12 +165,11 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
 /** The commands a stop's own text names as ways on, whole, in its order. One named without its play or comment gets them. */
 export function waysNamed(play: PlayState, message = play.statusMessage ?? ""): string[] {
   const ref = refString(play);
-  return [...message.matchAll(/\bgw (?:(retry)\b|(reopen)(?: ([\w-]+\/[\w-]+))?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.]|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
+  return [...message.matchAll(/\bgw (?:(retry)\b|(reopen)(?: ([\w-]+\/[\w-]+))?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value "[^"]*")?|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
     m[1] ? `gw retry ${ref}` : m[2] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] ?? '"<what to re-check>"'}` : m[0]);
 }
 
 /** Publish stopped on what a person owed. What they still owe is read anew, so that text can be out of date. */
-const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built)/;
 
 /** What a command does, whatever its words: `gw reopen acme/p --gate B`. */
 const does = (command: string | null) => command?.split(/ --(?:comment|value|from)\b| did-not-happen| "</)[0] ?? "";
@@ -179,7 +179,7 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|fro
  * its text doesn't name would only stop there again. What a person owes is read anew instead (owedAtPublish).
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || OWED_STOP.test(play.statusMessage ?? "") || publishStop(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play)) return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
@@ -219,16 +219,63 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
 }
 
+const SIGNATURE = /failed signature verification/;
+/** Why an approved play at Publish has no approval that counts, before anything else is said about it, and what a person runs. */
+export function approvalGone(f: Factory, play: PlayState): { problem: string; command: string; edited: boolean; gate: "A" | "B" } | null {
+  if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
+  const gate = !isGateApproved(f, play, "A") ? "A" : !isGateApproved(f, play, "B") ? "B" : null;
+  if (!gate) return null;
+  const problem = gateApprovalProblem(f, play, gate);
+  const edited = SIGNATURE.test(problem);
+  const first = waysNamed(play, problem)[0];
+  return { problem, edited, gate, command: (edited ? null : first) ?? `gw ${play.status === "ready" ? "run" : "retry"} ${refString(play)}` };
+}
+
+/** An engine-signed file was edited by hand: the engine ignores it, and refuses to write over it, until the edit is undone or the gate approved again. */
+const editedStep = (play: PlayState, problem: string, gate: "A" | "B"): Next => ({
+  action: play.status === "ready" ? "run" : "retry",
+  command: play.status === "ready" ? `gw run ${refString(play)} --detach` : `gw retry ${refString(play)}`,
+  needsHuman: true,
+  reason: `${cut(problem.replace(/^Publish: /, "").split(". ")[0]!, 160)}: the user undoes the edit (restores the values that were changed), then retries; a to-do is recorded with gw todo done, never by hand`,
+  alternatives: [{ action: "reopen", command: `gw reopen ${refString(play)} --gate ${gate} --comment "<the user's ruling>"`, needsHuman: true, reason: `when the edit can't be undone: review and approve Gate ${gate} again` }],
+});
+
+const goneStep = (f: Factory, play: PlayState, gone: NonNullable<ReturnType<typeof approvalGone>>): Next =>
+  gone.edited
+    ? editedStep(play, gone.problem, gone.gate)
+    : { action: gone.command.startsWith("gw reopen") ? "reopen" : "retry", command: gone.command, needsHuman: true, reason: `${cut(gone.problem.split(/: gw reopen /)[0]!, 300)}: running it only stops there`, review: existing(f, play, gone.gate === "A" ? GATE_A_FILES : GATE_B_FILES) };
+
+/** How a stop at Publish on what a person owes reads. */
+export const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built|gw can't see .* in the draft)/;
+
+/**
+ * What a person still owes before Publish, where that is what stops it. Not while an approval doesn't count, nor while
+ * the plan holds a list (listedAfterGateA), since a new plan asks again. After an earlier publish the stop itself says
+ * what comes first: Clay may show it live, and then it is only recorded.
+ */
+export function publishWaits(f: Factory, play: PlayState): PublishStop | null {
+  if (play.stage !== "publish" || play.deliverable !== "workflow" || !isGateApproved(f, play, "A") || !isGateApproved(f, play, "B") || listedAfterGateA(f, play)) return null;
+  const owed = publishStop(f, play);
+  return owed && (OWED_STOP.test(play.statusMessage ?? "") || !earlierPublishes(f, play).workflowId) ? owed : null;
+}
+
+/** What stops an approved play at Publish before it has run again, in one sentence for the board and the inbox. Null when nothing does. */
+export function publishNeeds(f: Factory, play: PlayState): string | null {
+  const gone = approvalGone(f, play);
+  return gone ? gone.problem.split(". ")[0]! : publishWaits(f, play)?.problem.split(". Then ")[0] ?? null;
+}
+
 /** Publish waits for something the person still owes: running it stops there again, and only Gate B takes a yes to publishing without it. */
 function owedAtPublish(f: Factory, play: PlayState): Next | null {
-  // A list in the plan needs a new plan first (listedAfterGateA), and that asks for its to-dos again.
-  const owed = listedAfterGateA(f, play) ? null : publishStop(f, play);
+  const owed = publishWaits(f, play);
   if (!owed) return null;
+  // A version Clay shows live comes with the stop, and has to be dealt with first.
+  const live = OWED_STOP.test(play.statusMessage ?? "") ? /gw published nothing now\. (.+)$/s.exec(play.statusMessage!)?.[1] : undefined;
   const keys = owed.without?.keys ?? [];
   const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and Gate B takes that yes with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
-  const notNeeded = owed.notNeeded.map((command): Next => ({ action: "record_todo", command, needsHuman: true, reason: "only if the user did it in Clay themselves and says the workflow doesn't need the value; then gw retry publishes" }));
+  const notNeeded = owed.notNeeded.map((command): Next => ({ action: "record_todo", command, needsHuman: true, reason: "only if the user says that no step needs the value, or that one holds it in another form; then gw retry publishes" }));
   const then: Next = owed.rebuild ? { action: "reopen", command: owed.rebuild, needsHuman: true, reason: "once every value is recorded: Build puts them in" } : { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "once it is recorded: this publishes" };
-  return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `nothing is published: ${owed.problem.split(/\. Then |\. Run gw /)[0]}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...notNeeded, ...around] };
+  return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `${owed.problem.split(/\. Then |\. Run gw /)[0]}${live ? `. First: ${live}` : ""}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...notNeeded, ...around] };
 }
 
 function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
@@ -293,6 +340,8 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     case "ready": {
       const r = run ?? inspectRun(f, play);
       if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: r.reason };
+      const gone = approvalGone(f, play);
+      if (gone && (gone.edited || gone.command.startsWith("gw reopen"))) return goneStep(f, play, gone);
       const owes = owedAtPublish(f, play);
       if (owes) return owes.action === "record_todo" ? { ...owes, alternatives: owes.alternatives!.map((a) => (a.action === "retry" ? { ...a, action: "run", command: `gw run ${ref} --detach` } : a)) } : owes;
       if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
@@ -496,21 +545,27 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const noStd = gateBStandards(f, play).requiresAck;
       const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
       const free = owed.filter((x) => !x.needsValue);
-      // Recorded since the draft was built: approving is refused, so the way on is the Build that puts it in.
-      const lacks = draftLacks(f, play);
-      if (lacks.length && !owed.length) {
-        const names = lacks.map((x) => x.name).join(", ");
+      // Approving is refused on these, so the way on is the value, and the Build that puts it in.
+      const needs = gateBNeeds(f, play);
+      if (needs?.value) {
+        const lacks = draftLacks(f, play);
+        const missing = owed.find((x) => x.needsValue);
         return {
-          action: "reject_gate", command: rebuildCommand(play), needsHuman: true, review: gateReviewFiles(f, play, "B"),
-          reason: `${names} ${lacks.length === 1 ? "was" : "were"} recorded after this draft was built, so the draft doesn't hold ${lacks.length === 1 ? "it" : "them"} and Gate B can't be approved: with the user's OK, Build puts ${lacks.length === 1 ? "it" : "them"} in and Verify tests that draft`,
-          alternatives: [...lacks.flatMap((x): Next[] => (x.notNeeded ? [{ action: "record_todo", command: x.notNeeded, needsHuman: true, reason: `only if the user did it in Clay themselves and says the workflow doesn't need ${x.name}` }] : [])), reject],
+          action: missing ? "record_todo" : "reject_gate", command: needs.command, needsHuman: true, review: gateReviewFiles(f, play, "B"),
+          reason: missing
+            ? `Gate B can't be approved yet: ${missing.key} (${missing.what}) is a value only the user can give. Once it is recorded, Build puts it in${lacks.length ? `, with ${lacks.map((x) => x.name).join(", ")}` : ""}, and Verify tests that draft`
+            : `${missingWords(lacks, "draft").join("; ")}. Gate B can't be approved on this draft: with the user's OK, Build puts ${lacks.length === 1 ? "it" : "them"} in and Verify tests that draft${owed.length ? `. ${owed.map((x) => x.key).join(", ")} still needs them too` : ""}`,
+          alternatives: [
+            ...(missing ? [{ action: "reject_gate" as const, command: rebuildCommand(play), needsHuman: true, reason: "once every value is recorded: Build puts them in" }] : []),
+            ...lacks.flatMap((x): Next[] => (x.notNeeded ? [{ action: "record_todo", command: x.notNeeded, needsHuman: true, reason: `only if the user says that ${notNeededWhen(x)}` }] : [])), reject,
+          ],
         };
       }
       const settled = [...settledIds(f, play)];
       // The line may quote Clay, so it is written escaped, and next-words.ts reads it back for a person.
       const escaped = JSON.stringify(opening).slice(1, -1);
       const openingNote = opening ? `tell the user this before anything else, word for word: "${escaped}" Then ` : "";
-      const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}${x.asksValue === "unsure" ? "; gw can't tell whether it asks for a value, so ask them, and add --value '<their answer>' if it does" : ""}): ${x.command}`).join("; ")}. ` : "";
+      const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}${x.brings === "unsaid" ? "; the plan doesn't say whether it brings a value back, so ask them: --value '<their answer>' if it does, --no-value if not" : x.brings === "secret" ? `; ${SECRET_PLACE}` : ""}): ${x.command}`).join("; ")}. ` : "";
       const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
       const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;
       return {
@@ -527,6 +582,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     }
     case "manual":
     case "blocked": {
+      // Before anything else the stop says: what the engine ignores also keeps its own commands from working.
+      const gone = approvalGone(f, play);
+      if (gone?.edited) return goneStep(f, play, gone);
+      if (SIGNATURE.test(msg)) return editedStep(play, msg, /approvals\/B\.json|snapshot\.json/.test(msg) ? "B" : "A");
       if (play.status === "manual" && play.attempts.at(-1)?.outcome !== "flawed" && (play.stage === "verify" || play.stage === "audit") && !(play.stage === "verify" && play.gateFeedback && !play.verifiedReportHash) && (!buildsFunction(play.deliverable) || play.attempts.at(-1)?.outcome === "success")) {
         const ids = stoppedOn(f, play).map((x) => x.id);
         const fixable = (() => {
@@ -620,9 +679,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, GATE_B_FILES),
         };
       }
-      const owes = play.status === "blocked" ? owedAtPublish(f, play) : null;
+      if (gone && OWED_STOP.test(msg)) return goneStep(f, play, gone);
+      const owes = owedAtPublish(f, play);
       if (owes) return owes;
-      if (play.status === "blocked" && play.stage === "publish" && OWED_STOP.test(msg)) {
+      if (play.stage === "publish" && OWED_STOP.test(msg)) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" };
       }
       // The Gate B approval is gone (a stop of a play v0.20.1 left half-way ended it): a retry finds it ended again.
@@ -683,17 +743,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         return /gw todo done/.test(msg)
           ? { action: "record_todo", command: `gw todo done ${ref} ${key} --value "<its sig_ id>"`, needsHuman: true, reason: `${cut(msg.slice(SIGNAL_STOP.length), 300)}`, review: retry.review, alternatives: [retry] }
           : retry;
-      }
-      // An engine-signed file was edited by hand: the engine ignores it until the edit is undone (or the gate approved again).
-      if (play.status === "blocked" && /failed signature verification/.test(msg)) {
-        const gate = /approvals\/B\.json|snapshot\.json/.test(msg) ? "B" : "A";
-        return {
-          action: "retry",
-          command: `gw retry ${ref}`,
-          needsHuman: true,
-          reason: `${cut(msg.split(". ")[0]!, 160)}: the user undoes the edit (restores the values that were changed), then retries; a to-do is recorded with gw todo done, never by hand`,
-          alternatives: [{ action: "reopen", command: `gw reopen ${ref} --gate ${gate} --comment "<the user's ruling>"`, needsHuman: true, reason: `when the edit can't be undone: review and approve Gate ${gate} again` }],
-        };
       }
       // A rejected Clay login needs a person to sign in once; retrying before that repeats the same block.
       if (play.status === "blocked" && /clay_session_expired|Clay session expired/.test(msg)) {

@@ -733,6 +733,7 @@ export function doctorGroup(name: string): (typeof DOCTOR_GROUPS)[number] {
 /** Everything `gw doctor --fix` may do (src/cli/main.ts), in its order. It is one command, so a check that names it says all of it first. */
 export const FIX_DOES = [
   "installs the pinned Clay CLI, in ~/.greenware",
+  "takes the clay command an older Greenware put on your PATH away again (one you installed yourself stays)",
   "refreshes the Clay catalog and Clay's official skills",
   "trusts the factory folder in Claude Code, when stages run in Herdr (backs up ~/.claude.json)",
   "deletes stage settings files a killed run left behind",
@@ -786,7 +787,7 @@ export function printDoctor(checks: Check[]): number {
       for (const l of fix.slice(1)) console.log(pad + (c.ok === false ? l : dim(l)));
     }
   }
-  if (checks.some((c) => c.ok !== true && fixCommand(c.fix) === "gw doctor --fix")) {
+  if (checks.some((c) => c.ok !== true && /\bgw doctor --fix\b/.test(`${c.fix ?? ""} ${c.detail}`))) {
     console.log(`\n${bold("What gw doctor --fix does")}, all in one go, each only where it's needed:`);
     for (const x of FIX_DOES) for (const l of wrapHanging(x, width - 4).map((line, i) => `  ${i ? " " : "·"} ${line}`)) console.log(dim(l));
   }
