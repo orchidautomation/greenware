@@ -135,10 +135,13 @@ const Journal = z.object({
 });
 type Journal = z.infer<typeof Journal>;
 
+/** An agent may read these messages, so neither asks for a file to be moved: a person's steps are in the docs. */
+const PERSON_LOOKS = 'A person has to look at that file first: the steps are under "A one-off search stopped before its end" at https://docs.greenware.sh/reference/troubleshooting';
+
 /** The record of an earlier start of this search, or null. An empty file is one a full disk cut short, before Clay was asked anything. */
 function readJournal(path: string): Journal | null {
   if (!existsSync(path) || !readFile(path).trim()) return null;
-  return readJson(path, Journal, "It is never in git. Look at deliverables/results.json for what the search found; then move this file aside, and gw retry starts the search again from its first page, which counts against the results quota again.");
+  return readJson(path, Journal, `It is never in git, and starting the search again would count against the results quota again. What it found so far is in deliverables/results.json. ${PERSON_LOOKS}`);
 }
 
 /** Whether running this search again after a failure loses nothing: no page was asked for without an answer, and it hasn't ended. */
@@ -318,6 +321,6 @@ function mayHaveRun(f: Factory, ref: PlayRef, searchId: string, before: number |
 /** What this search has saved so far; null when there is nothing of it. */
 function savedResults(file: string, searchId: string): z.infer<typeof Results> | null {
   if (!existsSync(file)) return null;
-  const saved = readJson(file, Results.partial(), "It is never in git. Move it aside, and gw retry goes on with the search's next page; the records in it aren't paged again.");
+  const saved = readJson(file, Results.partial(), `It is never in git, and the records in it aren't paged again. ${PERSON_LOOKS}`);
   return saved.searchId === searchId ? readJson(file, Results) : null;
 }

@@ -2944,7 +2944,10 @@ The same holds when `gw` was killed or the computer restarted in the middle of a
 - Up to 500 records may be missing: Clay gave no answer to a page of that size, so it may count against the quota without its records.
 ```
 
-`results.json` and Greenware's own record of the search (`.greenware/search-runs/<client>/<play>.json`) are never in git. If either can't be read, the message says what moving it aside does.
+`results.json` and Greenware's own record of the search (`.greenware/search-runs/<client>/<play>.json`) are never in git. If either can't be read, the play stops and asks for a person, because each way on costs something:
+
+- **`results.json` can't be read:** copy out any records you can still see in it, then move it out of the play's folder. `gw retry` goes on with the search's next page. The records in the old file aren't paged again.
+- **Greenware's record of the search can't be read:** look at `deliverables/results.json` first, which holds what the search found. If that is enough, stop there. Otherwise move the record out of `.greenware/search-runs/<client>/`, and `gw retry` starts the search again from its first page, which counts against the quota again.
 
 ### Saving a segment at Gate A was cut short, or Clay's answer never came
 

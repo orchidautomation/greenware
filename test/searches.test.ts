@@ -309,7 +309,7 @@ test("results.json changed or gone since: what the search used stays used, and a
   await killedAfterFirstPage((j) => ({ ...j, paged: 999 }));
   writeFileSync(join(dir, "deliverables", "results.json"), "{");
   const bad = await retry();
-  expect(bad.statusMessage).toMatch(/results\.json is not valid JSON.*Move it aside, and gw retry goes on/);
+  expect(bad.statusMessage).toMatch(/results\.json is not valid JSON.*the records in it aren't paged again\. A person has to look at that file first/);
   expect(nextStep(t.f, bad)).toMatchObject({ action: "retry" });
   rmSync(join(dir, "deliverables", "results.json"));
   expect(await retry()).toMatchObject({ status: "done" });
