@@ -1802,7 +1802,7 @@ A `gw` that was suspended (Ctrl-Z, a paused container) while it cleared a dead r
 gw: acme/lookalikes-01 can't be taken yet: pid 4242 on mac.local began to clear an earlier run's lock at 2026-12-25T18:40:00.000Z and hasn't finished. A person lets it go on with: kill -CONT 4242 (it may be suspended). If that doesn't help, end it with: kill -9 4242. Then run this again
 ```
 
-`gw stop --force` can't end that process, because it isn't running the play. One left by a crash or a power cut clears by itself: run the command again after 10 seconds.
+`gw stop --force` can't end that process, because it isn't running the play. One left by a crash or a power cut clears by itself: run the command again after 10 seconds. The message then says "another gw process" and gives no pid, because what that process left names nobody.
 
 ### "the factory's signing secret (.greenware/secret) is missing"
 
