@@ -26,7 +26,7 @@ import { type OwnerFrom, type PlayState, STAGES } from "./schemas.ts";
 import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
 import { followReps } from "./reps-question.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 
 /**
  * A client's rep list inside one play (ORCHID-772): Plan puts the step that decides who gets a row in the graph
@@ -1048,7 +1048,7 @@ const settling = (whys: readonly string[]): string => whys.flatMap((why) => [ONL
 
 /** What Gate B says of who the tested rows go to: `short` for one line, and a tone when somebody has to look. Null when the play hands nothing to a rep. */
 export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; tone?: "bad" | "warn" } | null {
-  const snap = snapshotOf(f, ref);
+  const snap = shownSnapshot(f, ref);
   if (!snap?.repsHash) return null;
   const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number> } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
   if (!rows) return null;
@@ -1069,7 +1069,7 @@ export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: str
 
 /** What Gate B says of a draft that hands off on the list alone, or null. */
 export function trustsListLine(f: Factory, play: PlayState): string | null {
-  return play.deliverable === "workflow" && snapshotOf(f, play)?.repsUnchecked ? `This draft uses no CRM, so it trusts ${play.client}'s rep list for who still works there. When a rep leaves, record it: gw client reps ${play.client} --rep '<owner ID> = left, <who> takes over'` : null;
+  return play.deliverable === "workflow" && shownSnapshot(f, play)?.repsUnchecked ? `This draft uses no CRM, so it trusts ${play.client}'s rep list for who still works there. When a rep leaves, record it: gw client reps ${play.client} --rep '<owner ID> = left, <who> takes over'` : null;
 }
 
 /** Who an earlier list still sends work to that it shouldn't, in one phrase, or null. */
@@ -1130,7 +1130,7 @@ const FIND_OUT = "To finish Publish, which looks in Clay first and never publish
 
 /** What a person is told about a play when the rep list isn't the one they approved, or the one it was built with. Null when there is nothing to say. */
 export function repsChangedLine(f: Factory, play: PlayState): string | null {
-  const hash = play.deliverable === "workflow" ? snapshotOf(f, play)?.repsHash : undefined;
+  const hash = play.deliverable === "workflow" ? shownSnapshot(f, play)?.repsHash : undefined;
   if (!hash) return null;
   const list = readable(f, play.client);
   if (typeof list === "string") return list;
@@ -1179,7 +1179,12 @@ export function announceReps(f: Factory, clientId: string, from?: string): Affec
       }
       return [{ play: ref, state: "waiting", sendsToEarlier: false, says: `${ref} ${play.status === "stopped" ? "is stopped. If it goes on, it will" : "will"} be built with the new one`, command: null }];
     }
-    const built = snapshotOf(f, play)?.repsHash;
+    const { snap, problem } = readSnapshot(f, play);
+    if (problem) {
+      note(`. Nobody can tell which one this play holds: ${problem}`);
+      return [{ play: ref, state: "unknown", sendsToEarlier: true, says: `Nobody can tell which rep list ${ref} holds, so it may still send to the earlier rep: ${snapshotMismatch(f, play, problem)}`, command: null }];
+    }
+    const built = snap?.repsHash;
     if (!built || built === current) return [];
     const maybe = maybeLive(f, play);
     note(` after this ${live ? "workflow was published. It keeps running on the earlier list" : maybe ? "play was approved at Gate B. It isn't known yet whether it's published. It holds the earlier list" : "play was built. It holds the earlier list until it is built again"}`);

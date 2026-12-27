@@ -45,7 +45,7 @@ export interface CalledFunction {
   node: string;
 }
 
-type GraphNode = Record<string, unknown> & { id?: string; name?: string; nodeType?: string };
+export type GraphNode = Record<string, unknown> & { id?: string; name?: string; nodeType?: string };
 
 /** The per-node configuration of `workflows graph get <wf> --mode full` (top-level `nodes`). */
 export function graphNodes(graph: unknown): GraphNode[] {

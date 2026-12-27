@@ -89,6 +89,18 @@ export function namesSend(text: string): boolean {
 const inside = (why: string): ActionReach => ({ reach: "inside", why });
 const outside = (why: string): ActionReach => ({ reach: "outside", why });
 
+/**
+ * Actions outside Clay that only tell the client's own team something: a message in their Slack or Teams. A record in a
+ * CRM isn't one: it can be a campaign's member or start a sequence. By package and key, each read by a person: an action that
+ * isn't here counts as one that can reach somebody (list-use.ts).
+ */
+const TEAM_NOTES: Readonly<Record<string, readonly string[]>> = {
+  "ad402586-6ea0-418c-8f42-3eae964728e9": ["send-message-to-channel-botname", "slack-send-for-approval-to-channel", "slack-send-message-to-dm"],
+  "e0c0107d-488e-47a6-bdc6-205768e50ae1": ["microsoft-teams-send-message-to-channel"],
+  [TWIN_PACKAGE]: ["send-message-to-channel-botname", "slack-send-message-to-dm"],
+};
+export const teamNote = (packageId: string, actionKey: string): boolean => Object.hasOwn(TEAM_NOTES, packageId) && TEAM_NOTES[packageId]!.includes(actionKey);
+
 /** Whether an action, by the package id and key a tool step holds, stays inside Clay, and why in plain words. */
 export function actionReach(packageId: string, actionKey: string): ActionReach {
   if (HTTP.test(actionKey)) return outside("it calls a web address, and Greenware can't tell what that does");
