@@ -121,10 +121,11 @@ const place = (f: Factory) => {
 
 interface Way { did: string; to: string; says: string; code: number; told: string }
 /** What a person is told to do first, when a command got the play no further: in its answer, and in the next step before they ran it. */
-const FIRST = [/undo(?:es)? the edit/i, /unpublish it/i, /is there a value to give|doesn't say whether it brings a value back/, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after|^gw can't see /, /still missing: |supplied after this draft was built|gw can't see /];
+const FIRST = [/undo(?:es)? the edit|setup\.json failed signature verification .*next: (?:gw doctor|restore \S+setup\.json from git)/i, /unpublish it/i, /is there a value to give|doesn't say whether it brings a value back/, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after|^gw can't see /, /still missing: |supplied after this draft was built|gw can't see /];
 /** The answer names something to do first, and what printed the command (`told`) had named the same thing. */
 const saidFirst = (w: Way): boolean => {
-  return FIRST.some((x) => x.test(w.says) && (!w.told || x.test(w.told)));
+  const says = w.says.replace(/\s+/g, " "); // gw doctor breaks its lines
+  return FIRST.some((x) => x.test(says) && (!w.told || x.test(w.told)));
 };
 
 /** A person at a gate: reads it and says yes, also to publishing without what may stay open. */
@@ -136,6 +137,16 @@ async function approve(f: Factory, play: PlayState, kind: Kind): Promise<{ code:
   } catch (e) {
     return { code: 1, text: (e as Error).message };
   }
+}
+
+/** A printed line as a person types it: each command after the one before went through. An approval among them is their own yes. */
+async function type(f: Factory, kind: Kind, line: string): Promise<{ code: number; text: string }> {
+  let last = { code: 0, text: "" };
+  for (const command of line.split(" && ")) {
+    last = /^gw approve /.test(command) ? await approve(f, loadPlay(f, ref), kind) : await gw(f, kind, typed(command));
+    if (last.code) return last;
+  }
+  return last;
 }
 
 /** Far more places than there are: two that are one place to a person were told apart. */
@@ -190,7 +201,7 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
           if (/^gw (?:show|logs|questions|approve) |^gw reject .*<their words>/.test(command)) continue; // read only, or the gate's own decision, taken above
           let said = "";
           await go(command, async (x) => {
-            const r = await gw(x, kind, typed(command));
+            const r = await type(x, kind, command);
             said = r.code ? r.text : "";
             return r;
           });
