@@ -19,7 +19,8 @@ type Answered = AnyCall & { callId: string; resolution: LedgerResolution };
 interface Create { c: AnyCall; kind: ResourceKind; name: string; at: number; how: "clean" | "unclear" | "cut off" }
 function createsIn(ledger: Ledger): Create[] {
   return [...ledger.calls, ...ledger.interrupted, ...ledger.inFlight, ...ledger.resolved].flatMap((c): Create[] => {
-    const made = whatItCreates(c.args);
+    // A line edited by hand, or cut short, can hold less than a call does.
+    const made = Array.isArray(c.args) ? whatItCreates(c.args) : null;
     const how = "phase" in c ? "cut off" : unanswered(c) ? "unclear" : c.exitCode === 0 ? "clean" : null;
     return made && how ? [{ c, ...made, at: Date.parse(c.ts), how }] : [];
   });
@@ -62,7 +63,7 @@ export function changedSince(f: Factory, ledger: Ledger, c: AnyCall, r: Pick<Fac
   const from = Math.min(...known.map((x) => (x ? Date.parse(x) : Infinity)));
   return sent.some((x: LedgerCall | LedgerStart) => {
     // A line without an id is of a call that gw answered itself: nothing went to Clay.
-    if (!x.callId || x.play !== c.play || x.mode !== c.mode || x.callId === c.callId || ["read", "sizing"].includes(x.class) || Date.parse(x.ts) < Date.parse(c.ts)) return false;
+    if (!x.callId || x.play !== c.play || x.mode !== c.mode || x.callId === c.callId || ["read", "sizing"].includes(x.class) || Date.parse(x.ts) < Date.parse(c.ts) || !Array.isArray(x.args)) return false;
     return namesId(f.root, x, r.id) ?? Date.parse(x.ts) >= from;
   });
 }
