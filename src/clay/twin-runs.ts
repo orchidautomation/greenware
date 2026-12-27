@@ -594,13 +594,12 @@ function tool(world: World, n: Node, c: Call): Outcome {
   if (action.actionKey === "lookup-audiences-record") {
     const entity: EntityType = /contact|people|person/i.test(String(c.inputs.entity_type ?? "")) ? "people" : "companies";
     const domain = String(c.inputs.domain ?? "").trim().toLowerCase();
-    const id = String(c.inputs.id ?? "").trim();
-    // ASSUMED: it takes a record's own ID, as Clay's guide says a write does (lookupFields|id). Its inputs aren't recorded.
-    const hits = id ? RECORDS[entity].filter((r) => String(r.id) === id) : domain ? RECORDS[entity].filter((r) => (entity === "people" ? r.fields.company_domain : r.fields.domain) === domain) : [];
+    const hits = domain ? RECORDS[entity].filter((r) => (entity === "people" ? r.fields.company_domain : r.fields.domain) === domain) : [];
     const records = hits.map((r) => ({ fields: { id: r.id, ...r.fields } }));
     // `found` and `record` are the catalog's outputs; `records[]` is where the mechanics reference (4.4) reads them.
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);
   }
+  if (action.actionKey === "lookup-in-audiences") return audienceLookup(c.inputs, done);
   if (action.actionKey === "use-ai" && c.inputs.useCase === "decision") return { ...classify(c, done), simulated: true };
   if (action.dropped) return recordedAction(action, action.dropped, c);
   return fromDirectory(action, c.inputs) ?? { ...done(simulate(resultSchema(action.outputParameters), [action.actionKey, c.inputs, c.item?.value ?? null]), didNotRun(action)), simulated: true };
@@ -633,6 +632,19 @@ function recordedAction(action: CatalogTool, droppedOf: (inputs: Fields) => stri
   }
   const result = simulate(resultSchema(action.outputParameters), [action.actionKey, inputs, c.item?.value ?? null]);
   return { output: { success: true, result }, notes: [action.actionKey === "outreach-create-task" ? NOTHING_SENT : didNotRun(action), ...notes], simulated: true };
+}
+
+/** Look up in Audiences: the records whose fields have these values. A record's own ID is the field `__entity_id__`. Clay declares no output: `records[].fields` is where its guide reads one [ASSUMED for the rest of the shape]. */
+function audienceLookup(inputs: Fields, done: (result: unknown, note: string) => Outcome): Outcome {
+  const entity: EntityType = inputs.entityType === "CONTACT" ? "people" : "companies";
+  const by = Array.isArray(inputs["fields|fieldsToFilterBy"]) ? (inputs["fields|fieldsToFilterBy"] as unknown[]).map(String) : [];
+  const empty = by.length ? by.map((x) => `fields|${x}`).filter((k) => inputs[k] === undefined || inputs[k] === null || inputs[k] === "") : ["fields|fieldsToFilterBy"];
+  // ASSUMED: Clay stops a step whose required input is empty, as for its other actions.
+  if (empty.length) return { error: `the required input${empty.length > 1 ? "s" : ""} ${quote(empty)} of lookup-in-audiences ${empty.length > 1 ? "are" : "is"} empty` };
+  const same = (r: (typeof RECORDS)[EntityType][number], x: string) => String((x === "__entity_id__" ? r.id : r.fields[x]) ?? "").toLowerCase() === String(inputs[`fields|${x}`]).trim().toLowerCase();
+  const limit = Math.min(50, Math.max(1, Number(inputs.limit) || 5));
+  const records = RECORDS[entity].filter((r) => by.every((x) => same(r, x))).slice(0, limit).map((r) => ({ fields: { id: r.id, ...r.fields } }));
+  return done({ records }, `read from this workspace's stored ${entity}. ${UNDECLARED}`);
 }
 
 /** Writes change no stored record: the answer says which record Clay would have matched, by the lookup fields. */

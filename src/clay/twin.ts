@@ -17,7 +17,7 @@ import pinnedCatalog from "./commands.json" with { type: "json" };
 import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAccountAgent, SOURCES, syncClaygent, upgradeToAccountAgent } from "./twin-agents.ts";
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { SEARCH_RECORDS } from "./twin-directory.ts";
-import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
+import { assertFilter, companiesOf, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
@@ -211,14 +211,17 @@ function bindable(params: CatalogParam[]): CatalogParam[] {
 
 /** Clay's Audiences writes. Only upsert's inputs are recorded (fixtures/twin/recorded-action-shapes.json). */
 const AUDIENCE_WRITE = /^(?:upsert|update)-audiences-record$/;
+/** Its actions that name their fields in a list and bind each one beside it: the writes, and Look up in Audiences. */
+const BY_FIELDS = /^(?:(?:upsert|update)-audiences-record|lookup-in-audiences)$/;
 const UNRECORDED_ACTION = "update-audiences-record";
 const unrecordedAction = `${UNRECORDED_ACTION}: its inputs are not recorded. Use upsert-audiences-record, whose schema is`;
 
 /**
- * What a Write to Audiences node maps wrongly (mechanics reference, 4.2 and the worked example): the record is matched by
- * `lookupFields|<field>`, the values are `recordFields|<field>`, and every field a selected* list names needs its binding.
+ * What a Write to Audiences or a Look up in Audiences node maps wrongly (mechanics reference, 4.2 and the worked examples):
+ * a write matches the record by `lookupFields|<field>` and its values are `recordFields|<field>`, a lookup goes by
+ * `fields|<field>`, and every field such a list names needs its binding.
  */
-function audienceWriteIssues(action: CatalogAction | undefined, mapping: Record<string, unknown>): string[] {
+function audienceIssues(action: CatalogAction | undefined, mapping: Record<string, unknown>): string[] {
   const out: string[] = [];
   const params = action?.inputParameters ?? [];
   const known = new Set(bindable(params).map((p) => p.name));
@@ -234,7 +237,7 @@ function audienceWriteIssues(action: CatalogAction | undefined, mapping: Record<
   };
   const entity = fixed("entityType");
   if (mapping.entityType !== undefined && entity !== "ACCOUNT" && entity !== "CONTACT") out.push('needs entityType as the static value "ACCOUNT" or "CONTACT"');
-  for (const [group, selected] of [["lookupFields", "selectedLookupFields"], ["recordFields", "selectedRecordFields"]] as const) {
+  for (const [group, selected] of [["lookupFields", "selectedLookupFields"], ["recordFields", "selectedRecordFields"], ["fields", "fieldsToFilterBy"]] as const) {
     const ids = fixed(`${group}|${selected}`);
     if (mapping[`${group}|${selected}`] === undefined) continue;
     if (!Array.isArray(ids) || !ids.every((x) => typeof x === "string")) out.push(`needs ${group}|${selected} as a static list of field ids`);
@@ -520,8 +523,8 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
         let required: string[] = [];
         if (tool.toolType === "clay_action") {
           const a = twinCatalog().actions.find((x) => x.actionKey === tool.actionKey && x.packageId === tool.actionPackageId);
-          if (AUDIENCE_WRITE.test(tool.actionKey ?? "")) {
-            for (const why of audienceWriteIssues(a, tool.inputMappingConfig ?? {})) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}" ${why}`, nodeId: n.id });
+          if (BY_FIELDS.test(tool.actionKey ?? "")) {
+            for (const why of audienceIssues(a, tool.inputMappingConfig ?? {})) errors.push({ code: "invalid_input_mapping", message: `Tool node "${n.name}" ${why}`, nodeId: n.id });
           }
           if (!a && tool.actionKey === UNRECORDED_ACTION) errors.push({ code: "twin_unsupported", message: `Tool node "${n.name}": simulated Clay does not model ${unrecordedAction}`, nodeId: n.id });
           else if (!a) errors.push({ code: "unknown_action", message: `Tool node "${n.name}" uses ${tool.actionPackageId}/${tool.actionKey}, which is not in the workspace catalog`, nodeId: n.id });
@@ -918,10 +921,11 @@ export class ClayTwin {
       if (ids.length > 100) return invalid(invalidOption(key, "--ids", rawIds, "--ids accepts at most 100 ids"));
       if (ids.some((x) => !/^\d+$/.test(x))) return invalid(invalidOption(key, "--ids", rawIds, "every id must be an integer"));
       const wanted = ids.map(Number);
-      // relatedRecords is left out, which its help allows and says does not mean there are none: the records are related
-      // (a company's deals), and the value Clay gives `relationship` is not recorded.
+      // A person's companies come in relatedRecords, in the shape real Clay gave on 2026-12-27. It is left out of companies
+      // and deals, which its help allows and says does not mean there are none: what Clay gives there isn't recorded.
+      const related = (r: { id: number; fields: Record<string, unknown> }) => (entityFlag === "people" ? { relatedRecords: { items: companiesOf(r as Parameters<typeof companiesOf>[0]).map((c) => ({ relationship: "company_role", entityType: "COMPANIES", recordId: c.id })), hasMore: false } } : {});
       const held = entityFlag === "deals" ? deals() : RECORDS[entityFlag as EntityType];
-      return ok({ data: held.filter((r) => wanted.includes(r.id)).map((r) => ({ recordId: r.id, fields: r.fields })) });
+      return ok({ data: held.filter((r) => wanted.includes(r.id)).map((r) => ({ recordId: r.id, fields: r.fields, ...related(r) })) });
     }
 
     const query = flagOf("query");

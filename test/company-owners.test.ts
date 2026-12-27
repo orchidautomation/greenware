@@ -270,7 +270,7 @@ test("a draft for people whose code or lookup takes one company is refused, and 
   const all = people("[GREENWARE] everybody", "first_name", "NotEmpty");
   const who = readFileSync(join(t.f.root, "clients", "acme", "reps", "who-no-crm.py"), "utf8");
   const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
-  const lookup = (more: object) => ({ id: "read", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "lookup-audiences-record", inputMappingConfig: { entity_type: { type: "static", value: "companies" }, domain: { type: "reference", expression: "{{domain}}" } } }], inputSchema: { type: "object", properties: { domain: pin("trigger", "$.fields.company_domain") } }, ...more });
+  const lookup = (more: object) => ({ id: "read", name: "Look up", nodeType: "tool", tools: [{ toolType: "clay_action", actionKey: "lookup-in-audiences", inputMappingConfig: { entityType: { type: "static", value: "ACCOUNT" }, "fields|fieldsToFilterBy": { type: "static", value: ["domain"] }, "fields|domain": { type: "reference", expression: "{{domain}}" } } }], inputSchema: { type: "object", properties: { domain: pin("trigger", "$.fields.company_domain") } }, ...more });
   const each = lookup({ listMode: true, listEntriesRef: { sourceNodeId: "trigger", path: "$.accounts" } });
   const errors = (read: object, code: string) => repsGraphErrors(t.f, REF, { nodes: [read,
     { id: "owner", name: "Owner", nodeType: "code", code: `def handler(context):\n${code}\n`, outputSchema: { owner_ids: "array" }, inputSchema: { type: "object", properties: { accounts: pin("trigger", "$.accounts", "array"), read: pin("read", "$.results", "array") } } },
@@ -332,27 +332,47 @@ test("Gate B says how many companies Clay gave with each tested person, and that
   // Before anything was seen, it says no less.
   expect(gate("B")).toContain(NOT_PROVEN);
   const pin = { type: "array", sourceNodeId: "trigger", sourcePath: "$.accounts" };
-  const graph = { nodes: [{ id: "read", name: "Read each company", nodeType: "tool", inputSchema: { type: "object", properties: { accounts: pin } } }] };
+  const graph = { nodes: [{ id: "read", name: "Read each company", nodeType: "tool", inputSchema: { type: "object", properties: { accounts: pin } } }, { id: "who", name: "[GREENWARE] who gets this", nodeType: "code", inputSchema: { type: "object", properties: {} } }] };
   const { snapshotId } = JSON.parse(readFileSync(join(dir(), "snapshot.json"), "utf8")) as { snapshotId: string };
   t.f.config.clay = "live";
-  /** Verify's note, with this many companies in each person's run; null where Clay doesn't show the step. */
-  const tested = async (...each: (number | null)[]) => {
-    const answers = each.map((n, i) => `*wfr_${i}*) echo '${JSON.stringify({ nodes: n === null ? [] : [{ nodeId: "read", inputs: { accounts: Array.from({ length: n }, (_, k) => ({ id: 100000000 + k })) } }] })}';;`).join(" ");
-    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows runs") case "$*" in ${answers} esac;;`);
+  /** What Clay lists of a person beside their run: how many companies, who owns them, and what it leaves out. */
+  interface InClay { companies?: number; owners?: (string | null)[]; used?: (string | null)[]; related?: object | null }
+  let wrong: string | null = null;
+  /** Verify's note, with this many companies in each person's run; null where Clay doesn't show the step. Clay lists the same ones, all Riley's, unless said otherwise. */
+  const tested = async (...each: (number | null | [number, InClay])[]) => {
+    const people = each.map((x, i) => { const [n, c] = Array.isArray(x) ? x : [x, {}]; return { n, id: 200 + i, listed: Array.from({ length: c.companies ?? n ?? 0 }, (_, k) => 1000 * (i + 1) + k), ...c }; });
+    const runs = people.map(({ n, id, used }, i) => `*wfr_${i}*) echo '${JSON.stringify({ nodes: n === null ? [] : [{ nodeId: "read", inputs: { accounts: Array.from({ length: n }, (_, k) => ({ id: 1000 * (i + 1) + k })) } }, { nodeId: "trigger", outputs: { fields: { id }, accounts: [] } }, { nodeId: "who", inputs: { owner_id: used ?? Array.from({ length: n }, () => RILEY) }, outputs: {} }] })}';;`).join(" ");
+    const items = (ids: number[]) => ids.map((recordId) => ({ relationship: "company_role", entityType: "COMPANIES", recordId }));
+    const persons = { data: people.map(({ id, listed, related }) => ({ recordId: id, fields: {}, ...(related === null ? {} : { relatedRecords: related ?? { items: [...items(listed), { relationship: "custom_object", entityType: "DEALS", recordId: 9 }], hasMore: false } }) })) };
+    const companies = { data: people.flatMap(({ listed, owners }) => listed.map((recordId, k) => ({ recordId, fields: { sfdc_owner_id: owners ? owners[k] : RILEY } }))) };
+    process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows runs") case "$*" in ${runs} esac;;\n"audiences records") case "$*" in *people*) echo '${JSON.stringify(persons)}';; *) echo '${JSON.stringify(companies)}';; esac;;`);
     const rows = each.map((_, i) => `row_${i}`);
-    await noteHandoffs(t.f, loadPlay(t.f, REF), snapshotId, graph, new Map(rows.map((x, i) => [x, `wfr_${i}`])), new Map([["read", new Set(rows)]]));
+    wrong = await noteHandoffs(t.f, loadPlay(t.f, REF), snapshotId, graph, new Map(rows.map((x, i) => [x, `wfr_${i}`])), new Map([["read", new Set(rows)], ["who", new Set(rows)]]));
     return companiesGivenLine(t.f, loadPlay(t.f, REF));
   };
   const one = (await tested(1, 1, 0, null))!;
   expect(one.tone).toBe("warn");
-  expect(one.text).toContain(`Clay gave 1 tested person no company and 2 tested people 1 company each. Greenware couldn't see how many companies Clay gave 1 tested person. ${NOT_PROVEN}. To find out, test a person who you know has two companies in Clay: `);
+  expect(one.text).toContain(`Clay gave 1 tested person no company and 2 tested people 1 company each. Greenware couldn't see how many companies Clay gave 1 tested person. Greenware can't tell whether the run had the right owner for 1 tested person: Clay didn't list all their companies and owners, or those have different owners. ${NOT_PROVEN}. To find out, test a person who you know has two companies in Clay: `);
   expect(one.text).toContain("gw reject acme/p-01 --gate B --to verify --comment \"test a person who has two companies in Clay\"");
   const ops = twoCompaniesCheck(t.f, loadPlay(t.f, REF));
   expect(ops).toContain("## Check a person with two companies");
   expect(ops).toContain("`accounts` in the trigger's output must list both");
-  // Somebody with two settles it.
-  expect(await tested(1, 2)).toEqual({ text: "Clay gave 1 tested person 1 company and 1 tested person 2 companies" });
-  expect(twoCompaniesCheck(t.f, loadPlay(t.f, REF))).toBe("");
+  // Somebody with two settles it, once Clay lists the same two and both have the owner that was used.
+  expect(await tested(1, 2)).toEqual({ text: "Clay gave 1 tested person 1 company and 1 tested person 2 companies. 1 tested person with several companies got all of them, with the owner Clay has on them" });
+  expect([wrong, twoCompaniesCheck(t.f, loadPlay(t.f, REF))]).toEqual([null, ""]);
+  // Never when Clay says less than that: more companies than it lists, nothing of them, or companies with different owners.
+  const items = [2000, 2001].map((recordId) => ({ relationship: "company_role", entityType: "COMPANIES", recordId }));
+  for (const unsure of [{ related: { items, hasMore: true } }, { related: { items } }, { related: null }, { owners: [RILEY, SAM], used: [RILEY, SAM] }, { used: [RILEY, null] }] satisfies InClay[]) {
+    const line = (await tested(1, [2, unsure]))!;
+    expect([unsure, line.tone, line.text.includes("can't tell whether the run had the right owner for 1 tested person"), line.text.includes(NOT_PROVEN), line.text.includes("with the owner Clay has"), wrong]).toEqual([unsure, "warn", true, true, false, null]);
+  }
+  // Clay lists a company the run didn't get, or has another owner on it: Verify fails, naming the step.
+  for (const [person, says] of [[[1, { companies: 3 }], "Clay lists 2 companies of 1 tested person that the run didn't get"], [[1, { owners: [SAM] }], "The run of 1 tested person used another owner than Clay has on their companies, or none"]] as [[number, InClay], string][]) {
+    const line = (await tested(2, person))!;
+    expect([line.tone, line.text]).toEqual(["bad", expect.stringContaining(says)]);
+    expect(line.text).toContain(NOT_PROVEN);
+    expect(wrong as string | null).toBe(`${says}. "[GREENWARE] who gets this" may give a person to the wrong rep. Mark the check on who gets a row as failed, with this as its evidence`);
+  }
 });
 
 test("Gate A says what is held for an owner who isn't a person, however few companies they have", () => {

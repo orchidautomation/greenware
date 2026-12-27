@@ -662,7 +662,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   }
   if (!errors.length && snap.repsHash) {
     const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"], "the draft's handoff steps");
-    await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode);
+    const wrong = await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode);
+    // A report with a failed check goes back to Build with it already.
+    if (wrong && !v.verdicts.some((x) => x.status === "failed")) errors.push(`verification.json: ${wrong}`);
   }
   if (errors.length) return errors;
   // Signed beside the draft it is about: Gate B shows how many test rows each opt-out list stopped, and why.

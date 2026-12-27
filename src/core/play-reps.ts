@@ -14,6 +14,7 @@ import { BUILT_GRAPH } from "./built-graph.ts";
 import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
+import { type Compared, compareCompanies } from "./person-companies.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
 import { neededFiles } from "./needed-files.ts";
@@ -1000,8 +1001,8 @@ function oneInCode(n: BuiltNode): string | null {
 function looksUpOne(n: BuiltNode): string | null {
   if (n.raw.listMode === true) return null;
   if (n.raw.agentType === "account") return "an agent that reads one account";
-  const lookup = (Array.isArray(n.raw.tools) ? n.raw.tools : []).find((x) => (x as { actionKey?: unknown } | null)?.actionKey === "lookup-audiences-record") as { inputMappingConfig?: Record<string, { value?: unknown } | null> } | undefined;
-  return lookup?.inputMappingConfig?.entity_type?.value === "companies" ? "one lookup, which finds one company" : null;
+  const lookup = (Array.isArray(n.raw.tools) ? n.raw.tools : []).find((x) => (x as { actionKey?: unknown } | null)?.actionKey === "lookup-in-audiences") as { inputMappingConfig?: Record<string, { value?: unknown } | null> } | undefined;
+  return lookup?.inputMappingConfig?.entityType?.value === "ACCOUNT" ? "one lookup, which finds one company" : null;
 }
 /** The steps that take one of a person's companies on the way to the `owner_id` of these. `people`: whether the play hands over people, so that one company may not be all. */
 function firstCompanies(nodes: readonly BuiltNode[], to: readonly BuiltNode[], people: boolean): { node: string; path: string }[] {
@@ -1135,9 +1136,10 @@ function wayTo(graph: unknown, live: unknown, from: string, hand: string, done: 
 /**
  * Record who the real rows in Verify's runs go to, and why the others don't. WHO_NODE decides who may get a row, and it
  * counts for them only when it got to a step that hands it over (wayTo), and that step surely sends to them. Owner IDs
- * only. `runs` has a run for each real row; `byNode` the rows that completed each step.
+ * only. `runs` has a run for each real row; `byNode` the rows that completed each step. Returns what makes the draft wrong
+ * whatever the checks say: a person whose companies, or whose owner, aren't the ones Clay has.
  */
-export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {
+export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>): Promise<string | null> {
   const who = builtNodes(graph).filter((n) => isWho(n.name));
   const asked = [...runs].map(([row, run]) => ({ row, run, ids: who.filter((n) => byNode.get(n.id)?.has(row)).map((n) => n.id) }));
   const answers = await clayxReads(asked.flatMap(({ run, ids }) => ids.map((id) => ["workflows", "runs", "get", run, "--node-id", id, "--verbose"])), {
@@ -1153,12 +1155,17 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
   const sends = new Map((snapshotOf(f, play)?.sends ?? []).map((x) => [x.id, x]));
   const add = (all: Record<string, number>, key: string) => { all[key] = (all[key] ?? 0) + 1; };
   let at = 0;
+  /** The owners the rep step was given for each row, by the step's own inputs. One it couldn't read holds the row, so those say nothing. */
+  const given = new Map<string, string[]>();
   for (const { row, ids } of asked) {
     const done = (id: string) => !!byNode.get(id)?.has(row);
     const said = ids.map((id) => {
       const answer = answers[at++]!;
-      const out = answer.exitCode === 0 ? ((answer.json as { nodes?: { nodeId?: string; outputs?: unknown }[] } | undefined)?.nodes ?? []).find((n) => n.nodeId === id)?.outputs : undefined;
-      const x = out as { send_to?: unknown; reason?: unknown } | undefined;
+      const node = answer.exitCode === 0 ? ((answer.json as { nodes?: { nodeId?: string; inputs?: Record<string, unknown> | null; outputs?: unknown }[] } | undefined)?.nodes ?? []).find((n) => n.nodeId === id) : undefined;
+      const owners = node?.inputs?.owner_id;
+      const all = Array.isArray(owners) ? owners : [owners];
+      if (all.every((x) => typeof x === "string" || typeof x === "number")) given.set(row, all.map(String));
+      const x = node?.outputs as { send_to?: unknown; reason?: unknown } | undefined;
       return typeof x?.send_to === "string" && typeof x.reason === "string" ? { to: x.send_to, reason: x.reason, id } : null;
     });
     const may = said.flatMap((x) => (x?.to ? [x] : []));
@@ -1173,52 +1180,84 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
     else if (!said.length) add(held, EARLIER[0]);
     else add(held, said.includes(null) ? UNKNOWN[0] : REASONS.find(([, re]) => re.test(said[0]!.reason))?.[0] ?? UNKNOWN[0]);
   }
-  const companies = peopleByCompany(f, play) ? await companiesGiven(f, play, graph, runs, byNode) : undefined;
-  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure, ...(companies ? { companies } : {}) } }, "verify");
+  const seen = peopleByCompany(f, play) ? await companiesGiven(f, play, graph, runs, byNode, given) : undefined;
+  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure, ...seen } }, "verify");
+  const wrong = seen && notAsInClay(seen.inClay);
+  return wrong ? `${wrong}. ${and(who.map((n) => `"${n.name}"`))} may give a person to the wrong rep. Mark the check on who gets a row as failed, with this as its evidence` : null;
 }
 
-/** How many companies Clay gave with each tested person: people by that number, or by "unseen" where no step showed it. Read from a step that takes all of the trigger's `accounts`. */
-async function companiesGiven(f: Factory, play: PlayState, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>): Promise<Record<string, number>> {
+/**
+ * How many companies Clay gave with each tested person: people by that number, or by "unseen" where no step showed it. Read
+ * from a step that takes all of the trigger's `accounts`. `inClay`: that, and the owner used, against Clay's own records.
+ */
+async function companiesGiven(f: Factory, play: PlayState, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>, owners: ReadonlyMap<string, string[]>): Promise<{ companies: Record<string, number>; inClay: Compared }> {
   const all = /(?:^|\.)accounts(?:\[\*?\](?:\.id)?)?$/;
   const takes = builtNodes(graph).flatMap((n) => {
     const list = n.raw.listMode === true ? (n.raw.listEntriesRef as { path?: unknown } | null | undefined)?.path : undefined;
-    const input = typeof list === "string" && all.test(list) ? "entries" : Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).find(([, x]) => typeof x?.sourcePath === "string" && all.test(x.sourcePath))?.[0];
-    return input ? [{ id: n.id, input }] : [];
+    if (typeof list === "string" && all.test(list)) return [{ id: n.id, input: "entries", from: (n.raw.listEntriesRef as { sourceNodeId?: unknown }).sourceNodeId }];
+    const [input, pin] = Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).find(([, x]) => typeof x?.sourcePath === "string" && all.test(x.sourcePath)) ?? [];
+    return input ? [{ id: n.id, input, from: pin!.sourceNodeId }] : [];
   });
   const asks = [...runs].flatMap(([row, run]) => takes.filter((x) => byNode.get(x.id)?.has(row)).map((x) => ({ row, run, ...x })));
-  const answers = await clayxReads(asks.map(({ run, id }) => ["workflows", "runs", "get", run, "--node-id", id, "--verbose"]), { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
-  const seen = new Map<string, number>();
+  const read = (calls: string[][]) => clayxReads(calls, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
+  // The trigger itself says who the person is.
+  const starts = [...runs].flatMap(([row, run]) => [...new Set(takes.map((x) => x.from))].flatMap((id) => (typeof id === "string" ? [{ row, run, id }] : [])));
+  const answers = await read([...asks, ...starts].map(({ run, id }) => ["workflows", "runs", "get", run, "--node-id", id, "--verbose"]));
+  const nodeIn = (i: number, id: string) => (answers[i]!.exitCode === 0 ? ((answers[i]!.json as { nodes?: { nodeId?: string; inputs?: Record<string, unknown> | null; outputs?: unknown }[] } | undefined)?.nodes ?? []).find((n) => n.nodeId === id) : undefined);
+  const seen = new Map<string, unknown[]>();
   asks.forEach(({ row, id, input }, i) => {
-    const node = answers[i]!.exitCode === 0 ? ((answers[i]!.json as { nodes?: { nodeId?: string; inputs?: Record<string, unknown> | null }[] } | undefined)?.nodes ?? []).find((n) => n.nodeId === id) : undefined;
-    const given = node?.inputs?.[input];
-    if (Array.isArray(given)) seen.set(row, Math.max(seen.get(row) ?? 0, given.length));
+    const given = nodeIn(i, id)?.inputs?.[input];
+    if (Array.isArray(given) && given.length >= (seen.get(row)?.length ?? 0)) seen.set(row, given);
   });
-  const out: Record<string, number> = {};
-  for (const row of runs.keys()) { const key = String(seen.get(row) ?? "unseen"); out[key] = (out[key] ?? 0) + 1; }
-  return out;
+  const person = new Map<string, string>();
+  starts.forEach(({ row, id }, i) => {
+    const own = (nodeIn(asks.length + i, id)?.outputs as { fields?: { id?: unknown } } | undefined)?.fields?.id;
+    if (typeof own === "string" || typeof own === "number") person.set(row, String(own));
+  });
+  const companies: Record<string, number> = {};
+  for (const row of runs.keys()) { const key = String(seen.get(row)?.length ?? "unseen"); companies[key] = (companies[key] ?? 0) + 1; }
+  const idOf = (x: unknown): string => { const id = x !== null && typeof x === "object" ? (x as { id?: unknown }).id : x; return typeof id === "string" || typeof id === "number" ? String(id) : ""; };
+  const field = ownerFieldsOf(f, play).find((x) => x.on === "companies")!.field.split(".").at(-1)!;
+  const inClay = await compareCompanies(read, [...runs.keys()].map((row) => ({ id: person.get(row) ?? null, companies: seen.get(row)?.map(idOf) ?? null, owners: owners.get(row) ?? null })), field);
+  return { companies, inClay };
+}
+
+const testedPeople = (x: number) => (x === 1 ? "1 tested person" : `${x} tested people`);
+/** Where the runs weren't as Clay has it, or "". */
+function notAsInClay(x: Compared): string {
+  return [
+    ...(x.missed ? [`Clay lists ${x.companies === 1 ? "1 company" : `${x.companies} companies`} of ${testedPeople(x.missed)} that the run didn't get`] : []),
+    ...(x.otherOwner ? [`The run of ${testedPeople(x.otherOwner)} used another owner than Clay has on their companies, or none`] : []),
+  ].join(". ");
 }
 
 /**
  * What the tests of this draft showed of how many companies Clay gives with a person, or null for a play it means nothing to.
- * Clay says nowhere that it gives all of them, so until a test shows somebody with several, `proven` is false.
+ * Clay says nowhere that it gives all of them, so `proven` is false until a tested person had several, the run got every one
+ * Clay lists, and the owner used is the one on them. `wrong`: a run that wasn't as Clay has it.
  */
-function companiesSeen(f: Factory, ref: PlayRef): { says: string; proven: boolean } | null {
-  const by = lastRepRows(f, ref)?.companies;
+function companiesSeen(f: Factory, ref: PlayRef): { says: string; proven: boolean; wrong: boolean } | null {
+  const { companies: by, inClay } = lastRepRows(f, ref) ?? {};
   if (!by) return null;
   const { unseen = 0, ...counted } = by;
-  const people = (x: number) => (x === 1 ? "1 tested person" : `${x} tested people`);
+  const people = testedPeople;
+  const wrong = inClay ? notAsInClay(inClay) : "";
   const each = Object.entries(counted).map(([k, x]) => `${people(x)} ${k === "0" ? "no company" : k === "1" ? "1 company" : `${k} companies`}${x > 1 && k !== "0" ? " each" : ""}`);
-  return { says: [...(each.length ? [`Clay gave ${and(each)}`] : []), ...(unseen ? [`Greenware couldn't see how many companies Clay gave ${people(unseen)}`] : [])].join(". "), proven: Object.keys(counted).some((k) => Number(k) > 1) };
+  return { says: [...(each.length ? [`Clay gave ${and(each)}`] : []), ...(unseen ? [`Greenware couldn't see how many companies Clay gave ${people(unseen)}`] : []),
+    ...(wrong ? [wrong] : []),
+    ...(inClay?.several ? [`${people(inClay.several)} with several companies got all of them, with the owner Clay has on them`] : []),
+    ...(inClay?.unsure ? [`Greenware can't tell whether the run had the right owner for ${people(inClay.unsure)}: Clay didn't list all their companies and owners, or those have different owners`] : []),
+  ].join(". "), proven: !!inClay?.several && !wrong, wrong: !!wrong };
 }
 /** What nobody has seen on real Clay. Both gates say it. */
 const NOT_PROVEN = "Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them";
 /** Whether the play hands over people, and finds who gets them by their companies. */
 const peopleByCompany = (f: Factory, play: PlayRef): boolean => ownerFieldsOf(f, play).some((x) => x.on === "companies") && handsOverPeople(f, play);
 /** What Gate B says of it. */
-export function companiesGivenLine(f: Factory, play: PlayState): { text: string; tone?: "warn" } | null {
+export function companiesGivenLine(f: Factory, play: PlayState): { text: string; tone?: "bad" | "warn" } | null {
   if (play.deliverable !== "workflow" || !usesReps(f, play) || !peopleByCompany(f, play)) return null;
   const seen = companiesSeen(f, play);
-  return seen?.proven ? { text: seen.says } : { tone: "warn", text: `${seen ? `${seen.says}. ` : ""}${NOT_PROVEN}. To find out, test a person who you know has two companies in Clay: gw reject ${refString(play)} --gate B --to verify --comment ${quoteArg("test a person who has two companies in Clay")}` };
+  return seen?.proven ? { text: seen.says } : { tone: seen?.wrong ? "bad" : "warn", text: `${seen ? `${seen.says}. ` : ""}${NOT_PROVEN}. To find out, test a person who you know has two companies in Clay: gw reject ${refString(play)} --gate B --to verify --comment ${quoteArg("test a person who has two companies in Clay")}` };
 }
 /** ops.md's part on trying that by hand, or "" when a test showed it. */
 export function twoCompaniesCheck(f: Factory, play: PlayState): string {
@@ -1226,7 +1265,7 @@ export function twoCompaniesCheck(f: Factory, play: PlayState): string {
   return !seen || seen.proven ? "" : `\n## Check a person with two companies\n\n${NOT_PROVEN}. Look at a run of a person who you know has two companies in Clay: \`accounts\` in the trigger's output must list both. If it lists one, pause the trigger, and hand over from an audience of companies instead.\n`;
 }
 /** Who the tested rows of the draft on show went to, as Verify last noted it. */
-interface RepRows { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number>; companies?: Record<string, number> }
+interface RepRows { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number>; companies?: Record<string, number>; inClay?: Compared }
 function lastRepRows(f: Factory, ref: PlayRef): RepRows | undefined {
   const snap = shownSnapshot(f, ref);
   return snap?.repsHash ? readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: RepRows }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1) : undefined;

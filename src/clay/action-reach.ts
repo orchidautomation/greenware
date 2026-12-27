@@ -61,7 +61,7 @@ export const REVIEWED_OUTSIDE: Readonly<Record<string, string>> = {
  * UUIDs). use-ai is not here: like the real one, only its own settings can prove it (golive.ts nodeFacts).
  */
 const TWIN_PACKAGE = "pkg_clay";
-const TWIN_INSIDE: ReadonlySet<string> = new Set(["find-similar-companies", "enrich-company", "find-people", "lookup-audiences-record", "upsert-audiences-record"]);
+const TWIN_INSIDE: ReadonlySet<string> = new Set(["find-similar-companies", "enrich-company", "find-people", "lookup-audiences-record", "lookup-in-audiences", "upsert-audiences-record"]);
 
 /** Use AI: Clay's action list leaves it out, so it is known by the package id Clay's CLI help gives it. */
 const USE_AI_PACKAGES: ReadonlySet<string> = new Set(["67ba01e9-1898-4e7d-afe7-7ebe24819a57", TWIN_PACKAGE]);

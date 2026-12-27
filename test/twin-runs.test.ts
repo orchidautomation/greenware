@@ -1,3 +1,5 @@
+import type { ClayCallResult } from "../src/clay/clayx.ts";
+import { compareCompanies } from "../src/core/person-companies.ts";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -476,7 +478,7 @@ test("a people trigger gives a person's own fields and the record IDs of their c
   try {
     const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
     const echo = d.node({ nodeType: "code", name: "Echo", inputSchema: inputs({ accounts: pin(d.start, "$.accounts", "array"), name: pin(d.start, "$.fields.first_name"), flat: pin(d.start, "$.first_name") }), code: 'def handler(context):\n    return {"got": [context.get_input(k) for k in ("name", "accounts", "flat")]}\n', outputSchema: { got: "array" }, incomingEdges: [{ sourceNode: d.start }] });
-    const read = d.node({ nodeType: "tool", name: "Read one", inputSchema: inputs({ id: pin(d.start, "$.accounts[0].id", "number") }), tools: action("lookup-audiences-record", { entity_type: lit("companies"), id: ref("{{id}}") }), incomingEdges: [{ sourceNode: echo }] });
+    const read = d.node({ nodeType: "tool", name: "Read one", inputSchema: inputs({ id: pin(d.start, "$.accounts[0].id", "number") }), tools: action("lookup-in-audiences", { entityType: lit("ACCOUNT"), "fields|fieldsToFilterBy": lit(["__entity_id__"]), "fields|__entity_id__": ref("{{id}}") }), incomingEdges: [{ sourceNode: echo }] });
     const [kofi, lena] = run(d.wf, [{ recordId: 107 }, { recordId: 108 }]) as [string, string];
     const got = (id: string) => steps(d.wf, id, "--node-id", echo)[0]!.stepOutputs.got;
     // Two companies, each only its record ID, and nothing of the person outside `fields`.
@@ -506,14 +508,14 @@ test("a filter on people judges all its conditions on the company on one company
   }
 });
 
-test("the steps the handoff reference gives for people read every company, and hold whoever has one that couldn't be read", () => {
+test("the steps the handoff reference gives for people read every company, and hold whoever has one that couldn't be read", async () => {
   const was = process.env.GW_TWIN_WORKSPACE;
   process.env.GW_TWIN_WORKSPACE = "company-owners";
   try {
     const part = readFileSync(join(PACKAGE_ROOT, "knowledge", "synthesis", "07-handoffs-graph.md"), "utf8").split("### The owners of a person's companies")[1]!;
     const [steps1, code] = ["json", "python"].map((x) => new RegExp("```" + x + "\\n([\\s\\S]*?)```").exec(part)![1]!) as [string, string];
     const d = draft({ triggerType: "audience_scheduled", entityType: "CONTACT", inputSchema: inputs({ first_name: { type: "string" } }) });
-    const lookupPackage = (action("lookup-audiences-record", {}) as { actionPackageId: string }[])[0]!.actionPackageId;
+    const lookupPackage = (action("lookup-in-audiences", {}) as { actionPackageId: string }[])[0]!.actionPackageId;
     const ids: Record<string, string> = { trigger: d.start, package: lookupPackage };
     for (const step of JSON.parse(steps1) as { name: string }[]) ids[step.name] = d.node({ ...JSON.parse(JSON.stringify(step).replace(/"<([^>]+)>"/g, (all, name: string) => (ids[name] ? JSON.stringify(ids[name]) : all))), ...("code" in step ? { code } : {}) });
     const RILEY = OWNER_ID;
@@ -523,11 +525,20 @@ test("the steps the handoff reference gives for people read every company, and h
     // Riley twice; Riley and Sam; Sam and a company without an owner; no company.
     const got = run(d.wf, [105, 104, 106, 108].map((recordId) => ({ recordId }))).map((id) => { const x = steps(d.wf, id, "--node-id", who)[0]!.stepOutputs; return x.send_to || x.reason; });
     expect(got).toEqual([RILEY, expect.stringMatching(/^held: this person's companies have different owners: /), SAM, expect.stringMatching(/^held: no owner was read for this person: /)]);
+    // Clay's own list of their companies, beside what the runs had: Riley twice is the one that shows something.
+    const read = async (calls: string[][]) => calls.map((x) => ({ exitCode: 0, json: clay(...x) }) as unknown as ClayCallResult);
+    const person = (id: number, companies: number, owners: string[]) => ({ id: String(id), companies: (clay("audiences", "records", "get", "--entity-type", "people", "--ids", String(id)).data[0].relatedRecords.items as { recordId: number }[]).slice(0, companies).map((x) => String(x.recordId)), owners });
+    expect(await compareCompanies(read, [person(105, 2, [RILEY, RILEY]), person(104, 2, [RILEY, SAM]), person(108, 0, [])], "sfdc_owner_id")).toEqual({ same: 2, several: 1, unsure: 1, missed: 0, companies: 0, otherOwner: 0 });
+    expect(await compareCompanies(read, [person(105, 1, [RILEY]), person(105, 2, [SAM, SAM])], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 1, companies: 1, otherOwner: 1 });
     // One lookup failed and is left out of the list, or found nothing.
     const answer = (...records: object[]) => ({ success: true, result: { records } });
     const found = answer({ fields: { sfdc_owner_id: RILEY } });
     const none = answer({ fields: { sfdc_owner_id: null } });
     const accounts = [{ id: 1 }, { id: 2 }];
+    const two = answer({ fields: { sfdc_owner_id: RILEY } }, { fields: { sfdc_owner_id: RILEY } });
+    // More than one match, and answers in a shape nobody has seen: none of them picks an owner.
+    const odd = [two, answer("x" as unknown as object), answer({ fields: [RILEY] }), { success: true, result: [{ sfdc_owner_id: RILEY }] }, { success: true, result: { records: { sfdc_owner_id: RILEY } } }, null];
+    expect(runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: odd.map((x) => ({ inputs: { accounts, read: [found, x] } })) }).map((r) => (r as { output: { owner_ids: unknown } }).output.owner_ids)).toEqual(odd.map(() => [RILEY, null]));
     const owners = runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: [[found], [found, answer()], [found, answer({ fields: { id: 1 } })], [found, none]].map((read) => ({ inputs: { accounts, read } })) }).map((r) => (r as { output: { owner_ids: unknown } }).output.owner_ids);
     expect(owners).toEqual([[RILEY, null], [RILEY, null], [RILEY, null], [RILEY, ""]]);
   } finally {

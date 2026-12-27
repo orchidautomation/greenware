@@ -538,7 +538,7 @@ Source: `WF/data-passing.md`.
 - **Rep task:** `$.result.taskId`, `.status`, `.created`, `.assigneeUserId`, `.dueAt`, plus `.notes` and `.transcript` for completed calls.
 - **Classify:** `$.result.categoryId`, `$.result.usedUncertain`.
 - **Write to Audiences / Update Audiences:** `$.result.entityId`. Enroll in sequence needs exactly this path, not `$.result`.
-- **Look up in Audiences:** `$.result.records[0].fields.id`. It declares no output schema, and its result list can be empty.
+- **Look up in Audiences:** `$.result.records[0].fields.id` [assumed]. It declares no output schema, and its result list can be empty or hold several records, so code that reads it checks that there is exactly one and holds the row otherwise.
 - **Function call:** `$.result.<publishedOutput>`.
 - **Agent:** its `outputSchema` fields at `$.<field>`, as in the data-passing example. [inferred: agent outputs are not wrapped in `result`. Confirm with `runs get --verbose`.]
 - **Schema validation:** a malformed schema is rejected on write. Only code and merge nodes check values at run time. Removing an output field does **not** fail validation on downstream references; they resolve to nothing at run time. Do a full graph read before removing an output field.
@@ -1040,6 +1040,21 @@ Write to Audiences for the fit branch (`write-fit.json`). Field ids here are ill
       "recordFields|org_name": { "type": "reference", "expression": "{{org_name}}" },
       "recordFields|icp_category": { "type": "reference", "expression": "{{icp}}" } } }],
   "incomingEdges": [{ "sourceNode": "RT", "ruleId": "icp_fit" }] }
+```
+
+To read one record from Audiences instead (`find-account.json`), use `lookup-in-audiences` of the same package. A record's own ID is the field `__entity_id__`, for companies (`ACCOUNT`) and people (`CONTACT`) alike, and it has no input named `id`. Optional: `segmentFilters|segmentIds`, `signalDaysLookback` (1 to 180, default 90), `dataToInclude`, and `limit` (default 5, at most 50). One lookup takes one ID, so several records need a Repeat.
+
+```json
+{ "nodeType": "tool", "name": "Look up in Audiences: account",
+  "inputSchema": { "type": "object", "properties": {
+    "record_id": { "type": "string", "sourceNodeId": "TN", "sourcePath": "$.record_id" } } },
+  "tools": [{ "toolType": "clay_action", "actionKey": "lookup-in-audiences",
+    "actionPackageId": "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1",
+    "inputMappingConfig": {
+      "entityType": { "type": "static", "value": "ACCOUNT" },
+      "fields|fieldsToFilterBy": { "type": "static", "value": ["__entity_id__"] },
+      "fields|__entity_id__": { "type": "reference", "expression": "{{record_id}}" } } }],
+  "incomingEdges": [{ "sourceNode": "TN" }] }
 ```
 
 The not-fit branch is a second writeback, `write-nofit.json`, with `"incomingEdges":[{"sourceNode":"RT","isDefaultRoute":true}]`. It is required: a conditional must always have a fallback.

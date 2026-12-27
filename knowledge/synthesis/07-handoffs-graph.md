@@ -89,14 +89,16 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 
 ### The owners of a person's companies
 
-The field here is `sfdc_owner_id`; use the one the plan names. A Repeat leaves out the lookups that failed, so `Owner` compares how many companies there are with how many came back. `result.records` is where Clay's guide reads a lookup's answer [assumed for a Repeat]: if it is elsewhere, every person is held and nobody is sent wrongly, so look at a tested run.
+The field here is `sfdc_owner_id`; use the one the plan names. A Repeat leaves out the lookups that failed, so `Owner` compares how many companies there are with how many came back. `__entity_id__` is a record's own ID, and one lookup takes one. Clay declares no output for it: `result.records` is where Clay's guide reads the answer [assumed]. No record, more than one, or an answer in another shape counts as a company that couldn't be read, so the person is held and never sent to a guess. If every tested person is held, look at where a run has the records.
 
 ```json
 [
   { "name": "Read each company", "nodeType": "tool", "listMode": true, "listFailureMode": "ignore_errors",
     "listEntriesRef": { "sourceNodeId": "<trigger>", "path": "$.accounts" },
-    "tools": [{ "toolType": "clay_action", "actionPackageId": "<package>", "actionKey": "lookup-audiences-record",
-      "inputMappingConfig": { "entity_type": { "type": "static", "value": "companies" }, "id": { "type": "item", "path": "$.id" } } }],
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "<package>", "actionKey": "lookup-in-audiences",
+      "inputMappingConfig": { "entityType": { "type": "static", "value": "ACCOUNT" },
+        "fields|fieldsToFilterBy": { "type": "static", "value": ["__entity_id__"] },
+        "fields|__entity_id__": { "type": "item", "path": "$.id" } } }],
     "incomingEdges": [{ "sourceNode": "<trigger>" }] },
   { "name": "Owner", "nodeType": "code", "code": "<owner.py>", "outputSchema": { "owner_ids": "array" },
     "inputSchema": { "type": "object", "properties": {
@@ -117,8 +119,8 @@ def handler(context):
         result = found.get("result") if isinstance(found, dict) else None
         records = result.get("records") if isinstance(result, dict) else None
         for record in records if isinstance(records, list) and len(records) == 1 else []:
-            fields = record.get("fields") or {}
-            if "sfdc_owner_id" in fields:
+            fields = record.get("fields") if isinstance(record, dict) else None
+            if isinstance(fields, dict) and "sfdc_owner_id" in fields:
                 owner = fields["sfdc_owner_id"] or ""
         owners.append(owner)
     return {"owner_ids": owners + [None] * (len(accounts) - len(read))}
