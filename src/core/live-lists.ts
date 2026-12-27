@@ -187,9 +187,9 @@ export function heldNow(f: Factory, play: PlayState, workflowId: string, now?: L
 /** Said while its live steps haven't been read. */
 export const NO_RECORD = "no record says which opt-out lists it holds, and its live steps haven't been read";
 
-/** What runs of a workflow. Null when a version of it couldn't be read. */
+/** What runs of a workflow. Null when a version of it couldn't be read, or Clay lists no such workflow: which one is live isn't known then. */
 export function liveNow(f: Factory, client: string, read: Reads["clay"]["read"], workflowId: string, map: LiveMap): LiveNow | null {
-  if (map.unread.has(workflowId)) return null;
+  if (map.unread.has(workflowId) || !map.names.has(workflowId)) return null;
   const graphs = map.graphs.get(workflowId) ?? [];
   let lists: StepLists | null | undefined;
   return {

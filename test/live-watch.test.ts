@@ -329,7 +329,7 @@ test("where a step writes: CRM and Audiences by field, without the ledger every 
 // ---------- changes in Clay ----------
 
 test("drift: every part of the live workflow is compared with what was approved", () => {
-  expect(check()).toEqual({ play: "acme/lookalikes", workflowId: wf, items: [], functions: ["t_suppress"], versions: [twinState(f).workflows[wf]!.publishedSnapshotId!] });
+  expect(check()).toEqual({ play: "acme/lookalikes", workflowId: wf, items: [], functions: ["t_suppress"] });
   const drift = () => check().items.map((x) => x.title);
   const pristine = readFileSync(join(f.root, ".greenware", "twin", "state.json"), "utf8");
   const reset = () => writeFileSync(join(f.root, ".greenware", "twin", "state.json"), pristine);

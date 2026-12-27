@@ -434,6 +434,25 @@ export const SnapshotRecord = z.object({
 export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
 
 /**
+ * A person's yes about opt-out lists Greenware can't check (ORCHID-762), so it is asked once and not at every start. It
+ * is about one live version of one workflow and the saved lists as they were: another version, or a list saved again,
+ * asks again. Signed, and kept in the factory's private folder, where no stage may read or write.
+ */
+export const ListCheck = z.object({
+  client: z.string(),
+  workflowId: z.string(),
+  /** The versions that ran, joined when a trigger was pinned to an older one. */
+  version: z.string().min(1),
+  /** Every saved list, with its hash: which one a step holds is what nobody could tell. */
+  lists: z.record(z.string(), z.string()),
+  /** What the person was told. */
+  why: z.string(),
+  by: z.string(),
+  at: z.string(),
+});
+export type ListCheck = z.infer<typeof ListCheck>;
+
+/**
  * What a play needs to exist in the client's workspace before Build (prereqs.json, written by Plan and
  * approved at Gate A). On approval the engine creates the fields and audiences (never an agent) and records
  * their ids in setup.json. External items (a sequencer campaign, a Slack channel) are for people.

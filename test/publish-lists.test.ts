@@ -730,6 +730,22 @@ test("Build's record counts only for the version gw published: another one publi
   expect(starting(mine, wf).unchecked).toMatchObject([{ id: wf, why: expect.stringContaining("Clay doesn't show the code of its step") }]);
 });
 
+test("a workflow Clay doesn't list has no known live version, so Build's record doesn't answer for it", async () => {
+  const { runner } = await askedForList();
+  approveB(mine);
+  await advance(f, mine, { runner });
+  const wf = snapshotOf(f, mine)!.workflowId;
+  const s = new Reads(f, mine, "a test");
+  const map = readMapSync(s);
+  const from = (m: typeof map) => {
+    const guard = new ListGuard(f, "acme", m, s.clay.read);
+    return guard.check(guard.reach([wf]));
+  };
+  expect(from(map)).toEqual({ blocked: [], unchecked: [], paused: [] });
+  const without = { ...map, live: map.live.filter((w) => w.id !== wf), names: new Map([...map.names].filter(([id]) => id !== wf)) };
+  expect(from(without).unchecked).toMatchObject([{ id: wf, why: expect.stringContaining("which version of it is live couldn't be read") }]);
+});
+
 test("the version that went live is signed at Publish", async () => {
   const wf = snapshotOf(f, mine)!.workflowId;
   approveB(mine);

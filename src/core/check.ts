@@ -461,7 +461,10 @@ function heldInClay(f: Factory, live: LivePlay, { read, map }: Reads): { held: P
   const now = liveNow(f, live.play.client, read, live.workflowId, map().map);
   if (!now) return { held: {}, unread: heldNow(f, live.play, live.workflowId, null).unsure.length ? ["couldn't read its live steps, so nobody can tell which opt-out lists it holds"] : [] };
   let lists: StepLists | null = null;
-  heldNow(f, live.play, live.workflowId, { ...now, steps: () => (lists = now.steps()) });
+  let looked = false;
+  const { undated, unsure, settled } = heldNow(f, live.play, live.workflowId, { ...now, steps: () => ((looked = true), (lists = now.steps())) });
+  // Build's record answers for the version that is live, as it does when nobody looked: there is nothing to add to it.
+  if (!looked && !undated.length && !unsure.length && !settled) return { held: {}, unread: [] };
   return { held: { versions: now.versions, ...(lists ? { lists } : {}) }, unread: [] };
 }
 

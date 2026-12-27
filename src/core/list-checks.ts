@@ -1,29 +1,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { z } from "zod";
 import type { Factory } from "./factory.ts";
-import { nowIso, writeJson } from "./fsutil.ts";
-import { canonical, signRecord, verifyRecord } from "./integrity.ts";
+import { writeSignedRecord } from "./artifacts.ts";
+import { nowIso } from "./fsutil.ts";
+import { canonical, verifyRecord } from "./integrity.ts";
+import { ListCheck } from "./schemas.ts";
 import { suppressionListHash, suppressionLists } from "./suppression.ts";
 
-/**
- * A person's yes about opt-out lists Greenware can't check (ORCHID-762), so it is asked once and not at every start. It
- * is about one live version of one workflow and the saved lists as they were: another version, or a list saved again,
- * asks again. Signed, and kept in the factory's private folder, where no stage may read or write.
- */
-const ListCheck = z.object({
-  client: z.string(),
-  workflowId: z.string(),
-  /** The versions that ran, joined when a trigger was pinned to an older one. */
-  version: z.string().min(1),
-  /** Every saved list, with its hash: which one a step holds is what nobody could tell. */
-  lists: z.record(z.string(), z.string()),
-  /** What the person was told. */
-  why: z.string(),
-  by: z.string(),
-  at: z.string(),
-});
-export type ListCheck = z.infer<typeof ListCheck>;
+/** A person's yes about lists Greenware can't check (the schema says what it covers), kept in the factory's private folder, where no stage may read or write. */
+export type { ListCheck };
 
 /** What a yes is about. */
 export type Vouched = Pick<ListCheck, "workflowId" | "version" | "lists">;
@@ -37,7 +22,7 @@ const path = (f: Factory, client: string, workflowId: string) => join(f.root, ".
 
 export function rememberListCheck(f: Factory, client: string, x: Vouched, why: string, by = process.env.USER ?? "unknown", at = nowIso()): void {
   if (!safe(x.workflowId) || !x.version) return;
-  writeJson(path(f, client, x.workflowId), signRecord(f.root, ListCheck.parse({ client, workflowId: x.workflowId, version: x.version, lists: x.lists, why, by, at })));
+  writeSignedRecord(f, path(f, client, x.workflowId), "list check", { client, workflowId: x.workflowId, version: x.version, lists: x.lists, why, by, at });
 }
 
 /** The yes that still covers this version and these lists, or null: a record that can't be trusted is no yes. */
