@@ -39,7 +39,7 @@ import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
 import { checkedItems } from "./check.ts";
-import { standingPause } from "./pause-record.ts";
+import { type PauseRecord, standingPause } from "./pause-record.ts";
 import { CANT_FINISH, DELETED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
@@ -234,6 +234,13 @@ function pausedOnce(f: Factory, play: PlayState): boolean {
   }
 }
 
+/** That gw paused it while another version was live than the one on record now, as gw resume says from what Clay shows. */
+function pausedOnOther(play: PlayState, was: PauseRecord): string {
+  const now = play.wentLive;
+  const then = was.states.find((x) => x.workflowId === now?.workflowId)?.publishedSnapshotId;
+  return !now || !then || then === now.snapshotId ? "" : `. When gw paused it, another version was live in Clay (snapshot ${then}); the approved one is snapshot ${now.snapshotId}, and gw resume lists what differs`;
+}
+
 /** The step of a finished play that gw pause still has stopped: it is live, and nothing runs until a person says so. */
 export function pausedStep(f: Factory, play: PlayState): Next | null {
   if (play.status !== "done") return null;
@@ -243,7 +250,7 @@ export function pausedStep(f: Factory, play: PlayState): Next | null {
     // The last gw check found it running all the same, which the inbox says.
     if (was && checkedItems(f, play.client).some((x) => x.key === `drift:${ref}:unpaused`)) return null;
     if (was?.resuming) return { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: "published, and a gw resume of it didn't finish: the same command goes on with it" };
-    return was && { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: `published, and still paused by gw's record (${was.by}, ${was.pausedAt.slice(0, 10)}): nothing starts it until the user resumes it` };
+    return was && { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: `published, and still paused by gw's record (${was.by}, ${was.pausedAt.slice(0, 10)}): nothing starts it until the user resumes it${pausedOnOther(play, was)}` };
   } catch (e) {
     return { action: "pause", command: pauseCommand(play), needsHuman: true, reason: `published, and whether it is still paused can't be told: ${cut((e as Error).message, 300)}` };
   }

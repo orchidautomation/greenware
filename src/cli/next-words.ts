@@ -60,7 +60,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user adds them, from events/, ". Only you can add them, from events"],
   [/\. Retry once the user has done what it says/, ". Retry once you have done what it says"],
   [/: the user undoes the edit \(restores the values that were changed\), then retries;/, ": undo the edit (restore the values that were changed), then retry;"],
-  [/: nothing starts it until the user resumes it$/, ": nothing starts it until you resume it"],
+  [/: nothing starts it until the user resumes it/, ": nothing starts it until you resume it"],
   [/^once the user has unpublished it in Clay: Build makes it again, and they approve again$/, "once you have unpublished it in Clay: Build makes it again, and you approve again"],
   [/\. Only the user can unpublish it, in Clay: once they have, they reopen Gate B, Build makes it again, and they approve again/, ". Only you can unpublish it, in Clay: once you have, reopen Gate B, Build makes it again, and you approve again"],
   [/\. Only the user can unpublish it, in Clay, or put it right there: once they have, retry goes on/, ". Only you can unpublish it, in Clay, or put it right there: once you have, retry goes on"],

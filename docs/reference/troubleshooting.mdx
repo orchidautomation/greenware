@@ -3599,6 +3599,8 @@ Greenware says this only of the triggers that the pause stopped. When Publish fi
 
 "whether it is still paused can't be told" means that the record of the pause can't be read: `gw pause <client>/<play>` checks what runs in Clay and writes a new one.
 
+When the play was paused while another version was live, `gw show` names both: "When gw paused it, another version was live in Clay (snapshot …); the approved one is snapshot …". `gw resume` starts the approved one, and lists what differs before it asks.
+
 ### "somebody edited the draft in Clay … while gw checked the go-live edits"
 
 Greenware names the draft's snapshot before it checks the draft, and again right before it publishes. Another snapshot came in between, so nothing was published. `gw retry` checks the draft again: it publishes when the edit left the content as approved, and otherwise says what changed and how to reopen Gate B.

@@ -86,6 +86,28 @@ test("a play that is done while gw pause still has it stopped says so, and how t
   expect(nextStep(w.f, w.play).action).toBe("none");
 }, 120_000);
 
+test("a play paused while a version somebody else published was live: gw show names both versions, and only then", async () => {
+  const w = new World(await approved("workflow"), "workflow");
+  w.publish();
+  const theirs = w.state((s) => s.workflows[w.wf].publishedSnapshotId);
+  await retry(w);
+  expect(await w.follow()).toMatchObject({ end: "done", ran: ["pause", "retry"] });
+  while (w.play.status === "ready") await w.run();
+  const ours = w.state((s) => s.workflows[w.wf].publishedSnapshotId);
+  expect(ours).not.toBe(theirs);
+  const says = `another version was live in Clay (snapshot ${theirs}); the approved one is snapshot ${ours}`;
+  expect(nextStep(w.f, w.play)).toMatchObject({ action: "resume", reason: expect.stringContaining(says) });
+  const shown = gw(w.f, "show", "acme/p-01").replace(/\s+/g, " ");
+  expect(shown).toContain(says);
+  expect(shown).toContain("nothing starts it until you resume it");
+  const preview = await previewResume(w.f, w.ref);
+  expect(preview.changes).toEqual([expect.stringContaining("another version was published in Clay")]);
+  // Paused again as approved, there is no other version to name.
+  await resumePlay(w.f, w.ref, preview);
+  await pausePlay(w.f, w.ref);
+  expect(nextStep(w.f, w.play)).toMatchObject({ action: "resume", reason: expect.not.stringContaining("another version") });
+}, 120_000);
+
 /** The publish answer is lost, somebody publishes another schedule by hand, and the person pauses the play as gw says. */
 const pausedAtPublish = async () => {
   const w = new World(await approved("workflow"), "workflow");
