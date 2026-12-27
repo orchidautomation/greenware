@@ -48,6 +48,8 @@ const Start = z.object({
   agreed: z.boolean().optional(),
   /** A resume sent it, and Clay hasn't been read since: if it is paused now, a person may have paused it. */
   sent: z.boolean().optional(),
+  /** Clay said yes to that. Without it nobody knows whether the start ever reached Clay. */
+  accepted: z.boolean().optional(),
   /** True when this pause stopped it. False: it was paused already, or a person left it running, so resume leaves it alone. */
   ours: z.boolean(),
 });

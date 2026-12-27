@@ -176,7 +176,15 @@ It starts only what `gw pause` stopped, and leaves the rest alone, with the reas
 
 - a trigger someone had paused before, or resumed by hand since
 - one that also runs another play you paused, directly or through a workflow it calls. That play's own `gw resume` starts it
-- one an earlier `gw resume` started and couldn't read back, because someone may have paused it since
+- one Clay accepted the start of in an earlier `gw resume`, which couldn't read it back, because someone may have paused it since
+
+**A resume that was cut off** may leave a trigger that nobody knows was started. When Clay shows it paused, it is offered again and says so, and you're asked even with `--yes`:
+
+```txt
+Would start:
+  - webhook trigger (trg_twin3): an earlier gw resume has no answer from Clay for it, and
+    Clay shows it paused: it may never have been started, or someone may have paused it since
+```
 
 What changed since the pause is listed first: the steps, the triggers, the filters, and what each schedule tells its agent and when. If anything changes while you decide, nothing starts and you're asked to look again. Paused runs and sequences stay paused: start those in Clay.
 

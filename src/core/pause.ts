@@ -157,13 +157,18 @@ function workflowAlso(s: Session, w: Caller, starts: Start[]): AlsoStarts {
   };
 }
 
+/** An earlier resume started it, by Clay's own answer: paused now, somebody paused it since. */
+const startedBefore = (x: Start): boolean => !!x.sent && !!x.accepted;
+/** What is said of one that a resume meant to start and has no answer about. It stays this pause's until Clay shows it live. */
+const NO_ANSWER = "an earlier gw resume has no answer from Clay for it, and Clay shows it paused: it may never have been started, or someone may have paused it since";
+
 /** Merge what this run found into what an earlier pause recorded: a start it stopped stays its to resume. */
 function merged(before: PauseRecord | null, found: Start[]): Start[] {
   const out = new Map((before?.starts ?? []).map((x): [string, Start] => [x.id, x]));
   for (const x of found) {
     const was = out.get(x.id);
     // Found live, so this pause stops it afresh. Found paused, it keeps what an earlier pause or resume left on it.
-    out.set(x.id, x.ours ? x : { ...x, ours: was?.ours ?? false, ...(was?.sent ? { sent: true } : {}) });
+    out.set(x.id, x.ours ? x : { ...x, ours: was?.ours ?? false, ...(was?.sent ? { sent: true, accepted: was.accepted } : {}) });
   }
   return [...out.values()];
 }
@@ -235,7 +240,7 @@ export async function pausePlay(f: Factory, ref: PlayRef, opts: PauseOptions = {
       const live = found.filter((x) => x.ours);
       result.already.push(...found.filter((x) => !x.ours).map((x) => {
         const was = same?.starts.find((y) => y.id === x.id);
-        return { ...x, ours: !!was?.ours && !was.sent };
+        return { ...x, ours: !!was?.ours && !startedBefore(was) };
       }));
       if (!found.length) return;
       const last: PauseRecord | null = record ?? same;
@@ -396,6 +401,8 @@ export interface ResumePreview {
   record: PauseRecord;
   /** What this pause stopped and resume will start. */
   starts: Start[];
+  /** Those of them a cut-off resume may have started before: said, and a person is asked, `--yes` or not. */
+  unsure: Array<{ start: Start; why: string }>;
   /** What it stopped but won't start, and why. */
   left: Array<{ start: Start; why: string; keptFor?: PlayRef }>;
   /** What is different from when it was paused. */
@@ -493,7 +500,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
     const shared = others.find((o) => o.ids.has(x.id) || (o.workflowId === null ? !!o.problem : runs.has(o.workflowId)));
     if (status === undefined) left.push({ start: x, why: "it no longer exists in Clay" });
     else if (status !== "paused") left.push({ start: x, why: status === "live" || status === "active" ? "it already runs again in Clay" : `it is "${String(status)}" in Clay now` });
-    else if (x.sent) left.push({ start: x, why: "an earlier gw resume started it and couldn't read it back, so someone may have paused it since. Start it in Clay if it should run" });
+    else if (startedBefore(x)) left.push({ start: x, why: "Clay accepted its start from an earlier gw resume, which couldn't read it back, so someone may have paused it since. Start it in Clay if it should run" });
     else if (shared?.problem) {
       // Not left out of this pause's record: nothing says which pause it would then belong to.
       starts.push(x);
@@ -524,8 +531,9 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
       return paused.rows.length ? [`${paused.more ? "at least " : ""}${paused.rows.length} paused run${paused.rows.length === 1 ? "" : "s"} of "${w.name}" stay${paused.rows.length === 1 ? "s" : ""} paused: resume or cancel ${paused.rows.length === 1 ? "it" : "them"} in Clay (${workflowUrl(w.workflowId)})`] : [];
     }),
   ];
-  const shown = sha256([canonical({ starts: starts.map((x) => x.id), left: left.map((x) => [x.start.id, x.why]), changes, blocked, unchecked: lists.unchecked, live: [...states.values()], schedules: wanted.flatMap((x) => (schedules.has(x.id) ? [savedSchedule(schedules.get(x.id)!)] : [])) })]);
-  return { ref: s.ref, record, ...clean({ starts, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), settled: lists.settled ?? [], ...(lists.unchecked.length ? { risk: listRisk(f, ref.client, lists.unchecked) } : {}), stays }), asks: lists.unchecked, shown };
+  const unsure = starts.filter((x) => x.sent).map((start) => ({ start, why: NO_ANSWER }));
+  const shown = sha256([canonical({ starts: starts.map((x) => x.id), unsure: unsure.map((x) => x.start.id), left: left.map((x) => [x.start.id, x.why]), changes, blocked, unchecked: lists.unchecked, live: [...states.values()], schedules: wanted.flatMap((x) => (schedules.has(x.id) ? [savedSchedule(schedules.get(x.id)!)] : [])) })]);
+  return { ref: s.ref, record, ...clean({ starts, unsure, left, changes, blocked, unchecked: lists.unchecked.map((x) => x.why), settled: lists.settled ?? [], ...(lists.unchecked.length ? { risk: listRisk(f, ref.client, lists.unchecked) } : {}), stays }), asks: lists.unchecked, shown };
 }
 
 function versionChanges(s: Session, was: LiveState, now: LiveState): string[] {
@@ -555,7 +563,7 @@ async function handOver(f: Factory, to: PlayRef, start: Start, from: PauseRecord
     const other = loadPause(f, to);
     if (!other) throw new FactoryError(`${refString(to)} was resumed while you were deciding, so nothing was started. Run gw resume ${from.play} again`);
     const had = other.starts.find((x) => x.id === start.id);
-    const mine: Start = { ...start, own: had?.own ?? (start.kind === "trigger" && start.workflowId === other.workflowId), ours: true, sent: undefined };
+    const mine: Start = { ...start, own: had?.own ?? (start.kind === "trigger" && start.workflowId === other.workflowId), ours: true };
     const add = <T>(list: T[], all: T[], same: (x: T) => boolean) => (list.some(same) ? list : [...list, ...all.filter(same)]);
     savePause(f, to, {
       ...other,
@@ -577,12 +585,15 @@ export async function resumePlay(f: Factory, ref: PlayRef, approved: Pick<Resume
     const s = new Session(f, ref, "gw resume");
     for (const { start, keptFor } of p.left) if (keptFor) await handOver(f, keptFor, start, p.record);
     const gone = new Set(p.left.map((x) => x.start.id));
-    let kept: PauseRecord = { ...p.record, starts: p.record.starts.map((x) => (gone.has(x.id) ? { ...x, ours: false, sent: undefined } : x)), proven: false, resuming: p.starts.map((x) => x.id) };
+    let kept: PauseRecord = { ...p.record, starts: p.record.starts.map((x) => (gone.has(x.id) ? { ...x, ours: false, sent: undefined, accepted: undefined } : x)), proven: false, resuming: p.starts.map((x) => x.id) };
     const sent = new Map<string, ClayCallResult>();
     for (const x of p.starts) {
       // Recorded before it is sent: if nothing after this is read back, the next resume knows it may have run since.
-      kept = savePause(f, ref, { ...kept, starts: kept.starts.map((y) => (y.id === x.id ? { ...y, sent: true } : y)) });
-      sent.set(x.id, s.send("resume", x));
+      const mark = (accepted?: true) => (kept = savePause(f, ref, { ...kept, starts: kept.starts.map((y) => (y.id === x.id ? { ...y, sent: true, accepted } : y)) }));
+      mark();
+      const r = s.send("resume", x);
+      sent.set(x.id, r);
+      if (r.exitCode === 0) mark(true);
     }
     /** What Clay shows of each start now. One that isn't here couldn't be read. */
     const seen = new Map<string, boolean>();
@@ -598,11 +609,12 @@ export async function resumePlay(f: Factory, ref: PlayRef, approved: Pick<Resume
       const r = sent.get(x.id)!;
       const waits = heldAs(r);
       s.problems.push(waits ? `${startName(x)} is still paused: Clay holds it for approval (${waits}). Approve it in Clay`
+        : !seen.has(x.id) && r.exitCode !== 0 ? `${startName(x)} may still be paused: Clay didn't confirm its start (${reason(r)}), and it couldn't be read back`
         : !seen.has(x.id) ? `${startName(x)} was started, but couldn't be read back, so gw resume won't start it again. Look at it in Clay`
         : `${startName(x)} didn't read back as live${r.exitCode !== 0 ? `: ${notFound(r) ? "it no longer exists in Clay" : reason(r)}` : ""}`);
     }
     // Live: done. Read back paused: still this pause's to start. Not read: `sent` stays on it.
-    const waiting = kept.starts.map((x) => (seen.has(x.id) ? { ...x, ours: !seen.get(x.id), sent: undefined } : x));
+    const waiting = kept.starts.map((x) => (seen.has(x.id) ? { ...x, ours: !seen.get(x.id), sent: undefined, accepted: undefined } : x));
     const finished = !waiting.some((x) => x.ours);
     if (finished) rmSync(pausePath(f, ref), { force: true });
     else savePause(f, ref, { ...kept, starts: waiting, resuming: undefined, problems: s.problems });

@@ -3461,6 +3461,10 @@ Something could still start the play, or Greenware couldn't read whether it can.
 
 Then run `gw pause <client>/<play>` again. It is safe to repeat.
 
+### "an earlier gw resume has no answer from Clay for it, and Clay shows it paused"
+
+A `gw resume` was cut off, or Clay gave no answer, while it started this trigger or schedule. It may never have been started, or it was and someone paused it since: Clay shows only that it is paused now. `gw resume` lists it under `Would start:` with that line and asks you, with `--yes` too. Answer yes if it should run. On a no it stays paused, and stays in the pause record, so the next `gw resume` offers it again.
+
 ### "… wasn't paused by gw pause, so there is nothing for gw resume to start"
 
 `gw resume <client>/<play>` starts only what `gw pause` stopped on this machine. To go on with a play whose run died, use `gw retry <client>/<play>`, or `gw resume` without a play for all of them. If someone paused the trigger in Clay, or `gw pause` ran on another machine, resume it in Clay.
@@ -4163,7 +4167,7 @@ A function or routine play made its function, or may have, and Clay doesn't show
 - "was there before the conversion was sent": the source workflow calls an older function, which this play didn't make.
 - "gives a version of function … no number": Clay lists the function's versions and doesn't number one of them, so Greenware can't tell whether the function runs the version the conversion made.
 - "was deleted in Clay": the source workflow or the function is gone.
-- "the tested group is gone from …", "calls … new functions": somebody changed the group in Clay.
+- "the tested group is gone from …", "calls … new functions": somebody changed the group in Clay. When no step calls a new function, the message lists the ones made since the conversion was sent, because one of them may be this play's.
 
 Greenware recorded nothing and sends nothing again, because another conversion would make a second function. When a function is still live there, the message names it, and `next:` starts with it:
 
