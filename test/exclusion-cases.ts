@@ -16,12 +16,12 @@ import { type Factory, loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { planLeavesOut } from "../src/core/leaves-out.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { gateReviewLines, playsWithoutOptOuts } from "../src/core/review.ts";
+import { playsWithoutOptOuts } from "../src/core/review.ts";
 import { loadPrereqs } from "../src/core/setup.ts";
 import { planApplies } from "../src/core/validate.ts";
 import { readWorkspaceFacts } from "../src/core/workspace.ts";
 import { and, aud, company, deal, type FakeClay, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 const map = (f: Factory) => loadAudienceMap(f, "acme")!;
 export const flat = (x: string) => x.replace(/\u001b\[[0-9;]*m/g, "").replace(/\s+/g, " ");
@@ -213,7 +213,7 @@ export function groupCases(name: keyof typeof GROUPS): void {
         const quiet = audienceMapWarnings(map(f));
         clay.edit(change.edit(g));
         await reread(f);
-        const gate = (id: string, at: "A" | "B") => gateReviewLines(f, loadPlay(f, { client: "acme", id }), at).filter((l) => l.text.startsWith("Audience map:"));
+        const gate = (id: string, at: "A" | "B") => gateText(f, loadPlay(f, { client: "acme", id }), at).filter((l) => l.text.startsWith("Audience map:"));
         const gates = { A: gate("p-wait", "A"), B: gate("p-built", "B") };
         const lines = await page(f);
         const texts = { page: flat(lines.join(" ")), A: gates.A.map((l) => l.text).join("\n"), B: gates.B.map((l) => l.text).join("\n") };
