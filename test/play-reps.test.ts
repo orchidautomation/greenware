@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { clientReps, renderReps } from "../src/cli/client-reps.ts";
 import { addClient, clientDir, type Factory, FACTORY_GITIGNORE, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { writeBuiltGraph } from "../src/core/built-graph.ts";
 import { draftDrift } from "../src/core/freeze.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
@@ -14,7 +15,7 @@ import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
-import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
+import { askForReps, nothingHandedOff, keepGraphOut, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -530,6 +531,170 @@ test("a file an agent wrote that names a rep stays out of git, and the play goes
   expect(keptOutOfGit(dir())).not.toContain("build/will.md");
   git("add", "-f", "plays/acme/p-01/build/who.json");
   expect(keptRepsLine(t.f, done)).toContain(`Git has build/who.json already, so it is still in the repository, on GitHub too if it was pushed. Taking it out deletes the copy on disk at the next pull, on this computer too once the commit is merged. Copy the file first, then run: git -C "${dir()}" rm --cached -- "build/who.json"`);
+});
+
+test("the record of what was built stays out of git while it names a rep, though the factory's .gitignore lets it in by name", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  git("init", "-q", ".");
+  writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE);
+  const play = loadPlay(t.f, REF);
+  const inGit = () => { git("add", "-A"); return git("ls-files").includes("plays/acme/p-01/build/graph.json"); };
+  const built = (description: string) => {
+    writeBuiltGraph(t.f, REF, { workflowId: "wf_1", snapshotId: "snap_1" }, { nodes: [{ id: "wfn_1", name: "Ask", description }] });
+    keepGraphOut(t.f, play, { written: true });
+  };
+  built(`Rows of ${RILEY} go to Riley Novak`);
+  expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+  expect(keptRepsLine(t.f, play)).toContain(`build/graph.json ("Riley Novak" beside owner ${RILEY})`);
+  // Written again without the name, it is in.
+  built("Rows go to their owner");
+  expect([keptOutOfGit(dir()), inGit(), keptRepsLine(t.f, play)]).toEqual([[], true, null]);
+});
+
+/** A draft with one step that says this, recorded as Build does when it passes, in a repository with a factory's own rules. */
+function record(description: string, more: object = {}) {
+  git("init", "-q", ".");
+  writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE);
+  writeBuiltGraph(t.f, REF, { workflowId: "wf_1", snapshotId: "snap_1" }, { nodes: [{ id: "wfn_1", name: WHO_NODE, description, ...more }] });
+  keepGraphOut(t.f, loadPlay(t.f, REF), { written: true });
+}
+const graphFile = () => join(dir(), "build", "graph.json");
+const inGit = () => { git("add", "-A"); return git("ls-files").includes("plays/acme/p-01/build/graph.json"); };
+
+test("a rep named beside their work email keeps the record of what was built out of git, though the address is taken out of it", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  expect(readFileSync(graphFile(), "utf8")).not.toContain(EMAIL);
+  expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+  expect(keptRepsLine(t.f, loadPlay(t.f, REF))).toStartWith("Greenware keeps 1 file of this play out of git, because it names the client's reps: build/graph.json. ");
+  // So does a name whose owner ID is on the next line.
+  record("The West goes to");
+  expect(keptOutOfGit(dir())).toEqual([]);
+  record(`The West goes to Riley\nNovak\n${RILEY}`);
+  expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+  // A play that hands nothing to reps says nothing of them.
+  writeFileSync(join(dir(), "plan.md"), readFileSync(join(dir(), "plan.md"), "utf8").replaceAll(WHO_NODE, "Someone"));
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  expect(readFileSync(graphFile(), "utf8")).not.toContain("namesReps");
+});
+
+test("a record of what was built from an earlier gw is looked at when its play goes on and when its gate is shown", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  git("init", "-q", ".");
+  writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE);
+  const built = await toGateB();
+  expect(keptOutOfGit(dir())).not.toContain("build/graph.json");
+  const passed = readFileSync(graphFile(), "utf8");
+  const code = whoCode(loadReps(t.f, "acme").reps, true).replaceAll(EMAIL, "[hidden-by-greenware: email]");
+  // With the code of a rep step in it, and with a name beside an address that is gone.
+  const old = [{ code }, { description: "Riley Novak <[hidden-by-greenware: email]> covers the West" }].map((x, i) => {
+    const { namesReps: _, ...graph } = JSON.parse(passed) as { namesReps?: boolean; nodes: object[] };
+    return JSON.stringify({ ...graph, nodes: [...graph.nodes, { id: `wfn_old${i}`, name: "Who?", ...x }] });
+  });
+  const log = () => readEvents(t.f, REF).filter((e) => String(e.data.message).startsWith("Greenware keeps build/graph.json out of git")).length;
+  writeFileSync(graphFile(), old[0]!);
+  expect(gateB(built).join("\n")).toContain("build/graph.json");
+  expect([keptOutOfGit(dir()).includes("build/graph.json"), inGit(), log()]).toEqual([true, false, 1]);
+  // Shown again, it isn't told twice; and a person who takes the line away keeps it that way.
+  edit(".gitignore", (x) => x.replace("/build/graph.json\n", ""));
+  gateB(built);
+  expect([keptOutOfGit(dir()).includes("build/graph.json"), log()]).toEqual([false, 1]);
+  atGateB();
+  writeFileSync(graphFile(), old[1]!);
+  expect(keptOutOfGit(dir())).not.toContain("build/graph.json");
+  const done = await advance(t.f, REF, { runner: runner() });
+  expect([done.stage, done.status, keptOutOfGit(dir()).includes("build/graph.json"), log()]).toEqual(["document", "done", true, 2]);
+});
+
+test("when the record of what was built can't be kept out of git, Gate B and gw show say so, the play goes on, and gw tries again", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  const built = await toGateB();
+  // A folder where the file belongs: gw can't write it, whoever runs this.
+  rmSync(join(dir(), ".gitignore"), { force: true });
+  mkdirSync(join(dir(), ".gitignore", "x"), { recursive: true });
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  const says = "build/graph.json names the client's reps, and Greenware couldn't keep it out of git, because it can't write plays/acme/p-01/.gitignore. Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown";
+  const show = () => {
+    const r = spawnSync(process.execPath, [join(PACKAGE_ROOT, "src", "cli", "main.ts"), "show", "acme/p-01"], { encoding: "utf8", env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_RUNNER: "scripted", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1" } });
+    expect([r.status, r.stderr]).toEqual([0, ""]);
+    return r.stdout.replace(/\s+/g, " ");
+  };
+  expect(gateB(built)).toContain(says);
+  expect(show()).toContain(says);
+  expect(readdirSync(dir()).filter((x) => x.includes(".tmp"))).toEqual([]);
+  // A list nobody can read is said too: gw can't tell then.
+  const reps = join(clientDir(t.f, "acme"), "reps", "reps.json");
+  const list = readFileSync(reps, "utf8");
+  writeFileSync(reps, "{ cut short");
+  record("The West");
+  expect(keptRepsLine(t.f, built)).toStartWith("Greenware can't tell whether build/graph.json names the client's reps: clients/acme/reps/reps.json was edited by hand or isn't this factory's, so it isn't used. Leave it out of what you commit.");
+  writeFileSync(reps, list);
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  atGateB();
+  const done = await advance(t.f, REF, { runner: runner() });
+  expect([done.stage, done.status]).toEqual(["document", "done"]);
+  expect(show()).toContain(says);
+  // The way is free again.
+  rmSync(join(dir(), ".gitignore"), { recursive: true });
+  expect(show()).not.toContain("couldn't keep it out of git");
+  expect([keptOutOfGit(dir()).includes("build/graph.json"), inGit()]).toEqual([true, false]);
+});
+
+test("a rep added to the list after Build is found in the record of what was built, though their address is gone from it", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  for (const name of ["Ask", WHO_NODE]) {
+    record("Pat Lee <pat.lee@acme.example> covers the West", { name });
+    expect(JSON.parse(readFileSync(graphFile(), "utf8"))).toMatchObject({ namesReps: false, nodes: [{ description: "Pat Lee <[hidden-by-greenware: email]> covers the West" }] });
+    expect([keptOutOfGit(dir()), keptRepsLine(t.f, loadPlay(t.f, REF))]).toEqual([[], null]);
+    const list = readFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), "utf8");
+    confirm([PAT, "Pat Lee, pat.lee@acme.example"]);
+    expect(gateB(loadPlay(t.f, REF)).join("\n")).toContain("Greenware keeps 1 file of this play out of git, because it names the client's reps: build/graph.json");
+    expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+    writeFileSync(join(clientDir(t.f, "acme"), "reps", "reps.json"), list);
+  }
+});
+
+test("a step in the record of what was built that can't be read keeps the file out of git, and gw says it can't tell", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  record("The West");
+  const said = "Greenware can't tell whether build/graph.json names the client's reps: a step in it can't be read. So it keeps that file out of git. To commit it anyway, delete its line in plays/acme/p-01/.gitignore";
+  const whole = JSON.parse(readFileSync(graphFile(), "utf8")) as { nodes: unknown[] };
+  for (const text of [JSON.stringify({ ...whole, nodes: [null, ...whole.nodes] }), "null", "{ cut short"]) {
+    writeFileSync(graphFile(), text);
+    takeOffNeeded(t.f, loadPlay(t.f, REF));
+    expect([keptOutOfGit(dir()), inGit()]).toEqual([["build/graph.json"], false]);
+    // As long as it is so, and not once a person took the line away.
+    for (const _ of [1, 2]) expect(keptRepsLine(t.f, loadPlay(t.f, REF))).toBe(said);
+    edit(".gitignore", (x) => x.replace("/build/graph.json\n", ""));
+    expect([keptRepsLine(t.f, loadPlay(t.f, REF)), keptOutOfGit(dir())]).toEqual([null, []]);
+  }
+});
+
+test("a line that an agent takes away before Build is there again at Gate A", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  await toGateB();
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  decideShown(t.f, REF, { gate: "B", decision: "rejected", by: "dana", comment: "plan the West again", to: "plan" });
+  const real = runner();
+  const seen: string[] = [];
+  const emptying: Runner = { name: real.name, runStage: async (ctx) => { seen.push(ctx.stage); writeFileSync(join(ctx.dir, ".gitignore"), ""); return real.runStage(ctx); } };
+  const play = await advance(t.f, REF, { runner: emptying });
+  expect([play.stage, play.status, seen]).toEqual(["gate_a", "gate", ["plan"]]);
+  expect([keptOutOfGit(dir()).includes("build/graph.json"), inGit()]).toEqual([true, false]);
+});
+
+test("what gw puts on the list while a stage runs is still there when the stage ends", () => {
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  record("The West");
+  const play = { ...loadPlay(t.f, REF), stage: "verify" as const };
+  const before = beforeRun(dir());
+  record(`Riley Novak <${EMAIL}> covers the West`);
+  writeFileSync(join(dir(), "notes.md"), "nobody");
+  keepRepsOut(t.f, play, before);
+  expect(keptOutOfGit(dir())).toEqual(["build/graph.json"]);
 });
 
 test("a file that the factory's own rules keep out of git gets no line and no word, unless git has it already", async () => {

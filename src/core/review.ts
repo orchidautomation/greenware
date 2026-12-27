@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 import { type Confirmed, confirmedChecks, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
-import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadApproval } from "./gates.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadApproval, type NotChecked } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { specLists, uncheckedNow } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -586,7 +586,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: NotChecked; unverifiedHoldouts: Array<{ id: string; evidence: string }>; weak: Weak; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */

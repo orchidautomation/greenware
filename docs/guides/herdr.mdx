@@ -69,7 +69,24 @@ Then start a play as usual. It opens in its own tab:
 gw idea acme 'route inbound demo requests to the right AE'
 ```
 
-Starting a play leaves you where you are: Herdr's focus, the window title and the client in the sidebar don't move to the new tab. If Herdr isn't running, the play is created and waits; it appears in its tab, ready to go, when you open Herdr. Opening Herdr brings back the tab of every active play ([after a restart](#after-herdr-restarts)). A play created before you switched to Herdr has no tab yet: `gw run` opens one for every active play. The exception is a play whose [idea names another client](/reference/cli#gw-idea): `gw run` names it and leaves it, and a tab it already has reads `which client?` and starts nothing until you run `gw run <client>/<play>`.
+Starting a play leaves you where you are: Herdr's focus, the window title and the client in the sidebar don't move to the new tab. If Herdr isn't running, the play is created and waits; it appears in its tab, ready to go, when you open Herdr. Opening Herdr brings back the tab of every active play ([after a restart](#after-herdr-restarts)). A play created before you switched to Herdr has no tab yet: `gw run` opens one for every active play.
+
+`gw idea`, `gw run`, `gw retry` and `gw herdr open` say that a play runs only once the process in its tab has reported in:
+
+```txt
+✓ Retrying acme/la-01 at Research
+acme/la-01 is running in Herdr: workspace gw:acme, tab la-01 (w2:t5).
+```
+
+A shell whose start-up files take long gets there later. After ten seconds you read that instead, with the command that starts it if it doesn't go on by itself:
+
+```txt
+acme/la-01 hasn't started yet: its window in Herdr is still starting (workspace gw:acme, tab la-01 (w2:t7)). It goes on by itself once the window is up. If it still hasn't in a minute: gw herdr open acme/la-01
+```
+
+A play that is ready and that nothing has run for a minute says so on the board, in `gw status` (`not started · nothing is running Research`) and in `gw inbox`, with the same command. A second `gw retry` or `gw run` starts it too.
+
+The exception is a play whose [idea names another client](/reference/cli#gw-idea): `gw run` names it and leaves it, and a tab it already has reads `which client?` and starts nothing until you run `gw run <client>/<play>`.
 
 ## What you see
 
@@ -91,13 +108,46 @@ Each client gets a workspace named `gw:<client>` the first time one of its plays
 
 When a stage fails and its agent is still there, its pane stays open and its title changes to `stopped · Plan (attempt 1)`, so you can see what the agent did. It closes when you move on: `gw retry` opens the next attempt in the same place, and accepting, rejecting or answering past it closes it at the next gate or question.
 
-A pane whose agent has ended is only a shell, so it closes by itself, within about a minute, and the viewer and the maestro get the room back. What the agent showed last is kept in the play's folder, in `.greenware/panes/<stage>-<attempt>.txt` (readable by you only, and never committed).
+A pane whose agent has ended is only a shell, so it closes by itself, within about a minute, and the viewer and the maestro get the room back. What the agent showed last is kept in the factory's folder, in `.greenware/panes/<client>--<play>/<stage>-<attempt>.txt`. Only you can read it: no stage agent and no maestro may, because Verify's pane can show holdout rows, and git leaves it out. A stage's next attempt replaces it, and it's deleted when the play is done or retired, or after two weeks. Words of yours that a stage's agent never got stay for the two weeks, whatever becomes of the play.
 
-Greenware closes a pane only when it can tell that nobody uses it: it made the pane, nothing runs in its shell and nothing was typed there. If you typed in it, or left text in its Claude, it's yours: it stays open, its title becomes `yours · Plan (attempt 1)`, and the play's Activity says `Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it`.
+Greenware closes a pane only when it can tell that nobody uses it: it made the pane, nothing runs in its shell and nothing was typed there. If you typed in its shell, or Greenware can't tell, it's yours: it stays open, its title becomes `yours, shell in use · Plan (attempt 1)`, and the play's Activity says `Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it`.
 
-Closing the pane of a running stage yourself stops that stage within a few seconds, and the play says so and how to run it again. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
+A finished stage's Claude Code always ends, even if you were typing to it: the rules that keep it inside its play end with the stage. What you had typed and not sent is kept, and the viewer shows it for a day (only the file's name when it looks like a password or key, or is a single word that mixes letters with digits or symbols):
 
-Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is.
+```txt
+You hadn't sent this to a stage's agent when its pane closed: "only count US accounts" It's kept in
+  .greenware/panes/acme--la-01/gw-la-01-pla1-x4f2.unsent.txt.
+```
+
+When Greenware can't read all of what stands in that box, it closes nothing: something you pasted (the box shows only `[Pasted text #1 +59 lines]`), a draft taller than the pane, or one you put aside with Ctrl+S. The pane stays open, and the play's Activity says so. The stage is finished all the same. Copy your text, then close the pane. Don't send it there: that Claude has no stage any more, but it could still change the play's files.
+
+If that Claude was still working, Greenware presses Esc there once and looks again a few seconds later. Activity then says that it stopped, or:
+
+```txt
+14:32 The Claude in the pane left open is still working, and can change this play's files. Press Esc there, once every few
+      seconds, until it stops. If its box then shows the stage's instructions, don't press Enter: that starts the work again
+```
+
+Greenware doesn't press Esc twice, because two in a row can clear your draft.
+
+The title of a pane left open says why, so you know what you would lose by closing it:
+
+| Title | What is in it |
+|---|---|
+| `yours, unsent paste · Plan (attempt 1)` | Something you pasted and didn't send |
+| `yours, unsent draft · …` | Text you typed and didn't send, longer than Greenware can read |
+| `yours, stashed draft · …` | A draft you put aside. Press Ctrl+S in the pane to get it back |
+| `yours, maybe unsent text · …` | A screen Greenware can't read: a draft taller than the pane, or a menu |
+| `yours, open question · …` | Claude was asking you something |
+| `yours, shell in use · …` | No Claude any more: a shell you may have typed in |
+
+When the next stage needs the room, these panes move to tabs of their own, named `yours · <play>`, with everything in them. The one you are in stays where it is.
+
+Claude's own suggestions for an empty box (`Try "fix the plan"`) are switched off in the panes Greenware opens. Your own Claude Code settings aren't changed.
+
+Closing the pane of a running stage yourself stops that stage within a few seconds, and the play says so and how to run it again. That is also how to stop waiting for a stage whose Claude doesn't come up: close its pane, then `gw retry <client>/<play>`. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
+
+Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone builds the play's tab again with the same layout and split sizes. No Claude is closed for that. The maestro moves into the new tab with your conversation and whatever you were typing to it; while you're in its pane it stays in the old tab, and the play's Activity says so. The Claude of a stage that stopped stays in the old tab until the play goes on. Then it closes, and words you hadn't sent there are kept as described above. A tab whose viewer is still running is left as it is. A viewer that ended and left a shell starts again in the same pane, unless something was typed in that shell, a program still runs in it after a few seconds, or Greenware can't tell: then the play opens in a new tab, and the old tab stays, named `<play>'s old window`. Greenware closes it later, once every pane in it is one it made that holds only an idle shell with nothing typed (it looks shortly after the play starts and when Herdr starts). One process runs a play: a window that wakes up after its play has moved to a new tab prints `acme/la-01 runs in its other tab now, so this window stopped. You can close it.` and does nothing. Ctrl+Z does nothing in a play's window, because a paused window would leave the play standing still. Once the window has ended, Ctrl+Z works in that shell as before. If something else pauses it, `gw show <client>/<play>` says `its window in Herdr is paused`, and `gw herdr open <client>/<play>` goes on in a new tab. A shell whose prompt ends in `>` always counts as one it can't tell, because shells show the same sign in the middle of an unfinished command, and Enter would run that.
 
 The board, in the client's `board` tab and on `prefix+m`, keeps the pane's own background, so it matches your Herdr and terminal theme. Each play shows its ref, then a progress strip with one mark per stage and the current stage by name, then how long it has waited and why:
 
@@ -115,9 +165,11 @@ In the Spec, Plan and Cost tabs, the play's documents read as formatted text wit
 
 You can stop Herdr, or lose it, and open it again:
 
-- Each active play's tab comes back with one viewer and one maestro. The shell the old maestro left is closed, unless you typed in it or Greenware has no record of making it; then it stays and the play's Activity says `Left an old maestro pane open: …`.
-- Each client's `board` tab runs its board again. If you typed something in that shell, it stays yours, and `prefix+m` opens a new board tab instead.
+- Each active play's tab comes back with one viewer and one maestro. The shell the old maestro left is closed, unless you typed in it or Greenware has no record of making it; then it stays and the play's Activity says `Left an old maestro pane open: …`. Greenware looks at it again at the next restart.
+- A shell with slow start-up files gets its time: up to half a minute before a play opens in a new tab instead.
+- Each client's `board` tab runs its board again. If you typed something in that shell, or its prompt ends in `>`, it stays yours, and `prefix+m` opens a new board tab instead.
 - A stage that was running when Herdr went away was cut short, and the play's viewer runs that stage again when it comes back, as an attempt that doesn't count against its retries. Nothing else moves: a play at a gate, waiting on answers, blocked or stopped stays there until you act.
+- A pane titled `yours, unsent paste · …` (or another reason) becomes `yours · …`: its Claude ended with Herdr, and the words with it.
 - A pane left by an older Greenware has no record, so it stays. Close it once by hand.
 
 The board and the viewer show a change within about a second. Left open with nothing happening they use almost no CPU, so you can keep a tab open for every play: each looks at its files' times once a second and reads or draws only when one has moved, with a full read every minute in case a disk kept a time wrong. A play that [waits by itself](/guides/running-plays#when-a-play-waits-by-itself) costs no more than an idle one, and starts within a second or two of its wait ending. Waiting times (`9m`) move with that full read. When its terminal closes, the board or viewer exits. If the terminal closed without ending a viewer that was running a stage, that viewer runs on unseen, stage after stage, until the play needs you (a question, a gate, a failure) or is done, and then exits.
@@ -348,7 +400,7 @@ gw run                          # make sure every active play has a live tab
   acme/inbound-01                  ready          tab=w2:t5 viewer=dead (gw herdr open acme/inbound-01 restarts it)
 ```
 
-`live` is a running `gw watch --drive`; `dead` is a pane left at a shell prompt, which `gw herdr open` (or `gw run`) restarts in place; `busy` is a pane running something else, which Greenware leaves alone; `gone` means the pane no longer exists, and `gw herdr open` rebuilds the tab.
+`live` is a running `gw watch --drive`; `dead` is a pane left at a shell prompt, which `gw herdr open` (or `gw run`) restarts in place, or in a new tab when that shell may be in use; `busy` is a pane running something else, such as a shell's start-up files or a program of yours: `gw herdr open` waits a few seconds, then leaves it alone and opens the play in a new tab; `gone` means the pane no longer exists, and `gw herdr open` rebuilds the tab.
 
 ## Settings
 

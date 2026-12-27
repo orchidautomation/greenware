@@ -772,7 +772,10 @@ test("a function play's draft is held to the same rule", async () => {
   const twin = (...args: string[]) => JSON.parse(new ClayTwin(t!.f.root).exec(args, t!.f.root)!.stdout) as Json;
   const [normalize] = snapshot.functionTarget.nodeIds as string[];
   const slack = twin("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Tell the AE", nodeType: "tool", tools: [real(SLACK)], incomingEdges: [{ sourceNode: normalize }] })).nodeId as string;
-  writeFileSync(path, JSON.stringify(signRecord(t.f.root, { ...snapshot, snapshotId: twin("workflows", "snapshots", "list", wf).data[0].id })));
+  const snapshotId = twin("workflows", "snapshots", "list", wf).data[0].id as string;
+  writeFileSync(path, JSON.stringify(signRecord(t.f.root, { ...snapshot, snapshotId })));
+  const built = loadPlay(t.f, play);
+  savePlay(t.f, { ...built, builtDraft: { ...built.builtDraft!, snapshotId } });
   const verify = { factory: t.f, client: loadClient(t.f, "acme"), play, stage: "verify" as const, mode: "twin" as const };
   const row = twin("workflows", "test-data", "add", wf, "--rows", '[{"inputs":{"domain":"a.example"}}]').data[0].id as string;
   for (const args of [["test-data", "run", wf, "--rows", row], ["nodes", "test", wf, slack, "--inputs", "{}"]]) expect(errorOf(clayx(["workflows", ...args], verify)).code).toBe("test_writes_outside");

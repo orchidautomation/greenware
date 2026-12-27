@@ -13,6 +13,7 @@ import { type Assertion, Contract, type PlayState, Verification } from "./schema
 import { errorShown } from "./secrets.ts";
 import { shownSnapshot } from "./snapshot.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
+import { withOtherClients } from "./workspace-owner.ts";
 
 /**
  * What each check was confirmed by, and the words every view uses for it (ORCHID-782): Gate B, `gw show`, the board,
@@ -271,7 +272,7 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
  * without it, or without its warning, so a view shows it from the play's files.
  */
 export function messageNow(f: Factory, play: PlayState): string | undefined {
-  const message = play.statusMessage;
+  const message = play.statusMessage && withOtherClients(f, play.client, play.statusMessage);
   if (play.stage !== "gate_b" || play.status !== "gate") return message;
   const opening = confirmedOpening(f, play);
   if (!opening.length || opening.every((l) => message?.includes(l))) return message;
