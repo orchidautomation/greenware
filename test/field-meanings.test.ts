@@ -301,7 +301,7 @@ test("the sheet says which way a yes/no field goes, with both counts, and a pers
   expect(loadMeanings(t.f, "acme")!.do_not_contact_value!.values).toEqual(["true"]);
 });
 
-const page = () => sheetLines(buildSheet(t.f, "acme"), 80).join(" ").replace(/\s+/g, " ");
+const page = () => sheetLines(t.f, buildSheet(t.f, "acme"), 80).join(" ").replace(/\s+/g, " ");
 
 test("when most people would be do-not-contact, the page asks which way the field goes, recommends nothing, and no yes goes through without an answer", async () => {
   askedToContact();

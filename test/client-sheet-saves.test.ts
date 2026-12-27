@@ -90,7 +90,7 @@ describe("a stage is won, lost or open, never two of them", () => {
 
   // Nine stages: the smallest is one no line of the short page has room for.
   const NINE = [{ ...WON, won: 0 }, LOST, ...["Demo", "Legal", "Trial", "Scoping", "Security", "Pricing"].map((value, i) => ({ value, count: 20 - i })), { value: "Signed", count: 9, closed: 9 }];
-  const page = () => sheetLines(sheet(), 80).join(" ").replace(/\s+/g, " ");
+  const page = () => sheetLines(t.f, sheet(), 80).join(" ").replace(/\s+/g, " ");
   test("such a stage is a question on the page, with its deals, and one yes settles it", async () => {
     await clay(NINE);
     expect(page()).toContain('"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?');
@@ -388,7 +388,7 @@ test("an approval that was killed partway says so on the next page, until one go
   await Bun.spawn(["bun", "-e", script]).exited;
   expect(loadStandards(t.f, "acme")).toHaveLength(1);
   expect(existsSync(file("sheet-approvals.jsonl"))).toBe(false);
-  const said = () => sheetLines(sheet(), 80).join(" ").replace(/\s+/g, " ");
+  const said = () => sheetLines(t.f, sheet(), 80).join(" ").replace(/\s+/g, " ");
   expect(said()).toContain("An approval by dana was cut short");
   // Where a person looks before starting a play says it too.
   const gw = (...args: string[]) => { const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: t.f.root, env: { ...process.env, GW_RUNNER: "scripted", GW_CLAY: "twin" } }); return `${r.stdout}${r.stderr}`.replace(/\s+/g, " "); };

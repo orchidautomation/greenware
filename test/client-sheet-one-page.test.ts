@@ -61,12 +61,24 @@ describe("the ideal customer profile", () => {
     expect(sheet().sections.map((s) => s.id)).toContain("icp");
     // Its one home: the rules don't show the same standard a second time.
     expect(fact(`rules.${ICP_STANDARD}`)).toBeUndefined();
-    const page = flat(sheetLines(sheet(), 80));
+    const page = flat(sheetLines(t.f, sheet(), 80));
     expect(page).toContain("should plays also target 51–199 employees?");
     expect(page).toContain("Plays target: 51–2,000 employees");
     expect(yes()).toMatchObject({ kind: "approved" });
     expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 51, max: 2000 });
     expect(clientFactsMarkdown(t.f, "acme", "9999")).toContain("51–2,000 employees");
+  });
+
+  test("the same yes again saves nothing in any part, also once Clay was read again with the same answer", async () => {
+    await live("smaller");
+    expect(yes()).toMatchObject({ kind: "approved", saves: true });
+    const files = () => ["sheet-approvals.jsonl", "standards.json", "icp.json", "field-meanings.json", "reps/reps.json"].map((x) => (existsSync(file(x)) ? readFileSync(file(x), "utf8") : null));
+    const before = files();
+    expect(before.filter((x) => x !== null).length).toBeGreaterThan(3);
+    expect(yes()).toMatchObject({ kind: "approved", saves: false, already: { by: "dana" } });
+    expect(files()).toEqual(before);
+    await collectSheet(t.f, "acme");
+    expect(yes()).toMatchObject({ kind: "approved", saves: false, already: { by: "dana" } });
   });
 
   test("a correction is read back with its count, and only the code printed with it saves it", async () => {

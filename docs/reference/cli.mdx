@@ -346,7 +346,7 @@ Corrected:
 next: gw idea acme "<the ask, in the client's words>"
 ```
 
-The result also names the reps this yes newly confirmed, and those of them Clay didn't show as active, whom your yes says still work there. The same yes to a page that was approved already, with nothing changed since, saves nothing and adds nothing to the record.
+The result also names the reps this yes newly confirmed, and those of them Clay didn't show as active, whom your yes says still work there. A line you held stays a guess, and the next yes without a correction for it saves it: the page and the prompt name such a rep beside the yes. A yes to an approved page that would save nothing writes nothing, adds nothing to the record, and says so.
 
 Each fact is written to its one home ([the list](/guides/onboarding#every-fact-has-one-home)), and the approval is added to `clients/<id>/sheet-approvals.jsonl`. If one correction can't be taken, nothing is saved, and the error ends with your words in the command to send again. Plays already running keep the field meanings they started with. A changed rule or mapped field makes Gate A ask again for a play that is at it or past it, as `gw client standard` does, and the command names those plays, each with its next command. The corrections are saved as you typed them; one that leaves its line as it was changes nothing, and the output says so with what the line still says (`No change: fields.closed_unclear still says: …`). It also names each rule nobody has set, such as who must never be contacted. A correction to `fields.customer`, `fields.do_not_contact` or `fields.new_business` changes what everything after it counts; it is saved alone, the client is read again, and the new page is shown for you to approve.
 

@@ -133,7 +133,7 @@ test("an owner Clay names two ways: the page shows both and recommends neither, 
 test("a confirmed rep Clay now calls someone else waits for a decision, and isn't counted among the held", () => {
   saveReps(t.f, "acme", [readRep("own1", "Riley Novak, riley@acme.example")], "sam");
   found([owner(1, { says: [{ name: "Pat Osei", email: "pat@acme.example", won: 1, open: 1 }] }), owner(2)]);
-  const page = flat(sheetLines(sheet(), 80));
+  const page = flat(sheetLines(t.f, sheet(), 80));
   expect(page).toContain("Riley Novak keeps getting this work until you choose");
   expect(page).toContain("2 questions still open. What 1 owner owns stays held until you say who that is. 1 owner waits for your decision: the rep who has the work now keeps it until you choose.");
   const o = yes();
@@ -141,7 +141,7 @@ test("a confirmed rep Clay now calls someone else waits for a decision, and isn'
   expect(loadReps(t.f, "acme").reps).toMatchObject([{ name: "Riley Novak", by: "sam" }]);
   // Someone who left with nobody to take over gets nothing meanwhile, whatever Clay calls them.
   saveReps(t.f, "acme", [readRep("own1", "left, nobody takes over")], "sam");
-  expect(flat(sheetLines(sheet(), 80))).toMatch(/What 2 owners own stays held until you say who they are\. (?!.*waits for your decision)/);
+  expect(flat(sheetLines(t.f, sheet(), 80))).toMatch(/What 2 owners own stays held until you say who they are\. (?!.*waits for your decision)/);
 });
 
 test("keeping a rep settles only what the page showed: a code from before Clay said more no longer fits, and the yes says what it settled", async () => {
@@ -168,7 +168,7 @@ test("keeping a rep settles only what the page showed: a code from before Clay s
 
 test("nobody's page leaves out that a person may not work there any more, at 80 columns and before the yes", () => {
   found([...Array(12)].map((_, i) => (i % 3 ? known(i + 1) : { ...known(i + 1), active: true as const })));
-  const lines = sheetLines(sheet(), 80).map((l) => Bun.stripANSI(l));
+  const lines = sheetLines(t.f, sheet(), 80).map((l) => Bun.stripANSI(l));
   const until = lines.findIndex((l) => l.includes("--expect"));
   expect(lines.slice(0, until).every((l) => l.length <= 80)).toBe(true);
   const page = flat(lines.slice(0, until));
@@ -226,7 +226,7 @@ test("a window too small to read in approves nothing", async () => {
 
 test("what is still open is said with the command, and a question that needs an answer isn't called recommended", () => {
   const ask = { question: "Which?", options: ["one", "two"] };
-  const tail = (...facts: SheetFact[]) => flat(sheetLines(buildSheet(t.f, "acme", [part("fields", ...facts)]), 80).slice(-7));
+  const tail = (...facts: SheetFact[]) => flat(sheetLines(t.f, buildSheet(t.f, "acme", [part("fields", ...facts)]), 80).slice(-7));
   expect(tail(fact("a", { ask }), fact("b", { ask: { ...ask, recommended: "one" } }))).toContain("2 questions still open. Nothing is approved until you answer 1 of them. Approving takes the recommended answer to 1 of them.");
   expect(tail(fact("a", { ask }))).toContain("1 question still open. Nothing is approved until you answer it.");
   expect(tail(fact("a"))).not.toContain("still open");

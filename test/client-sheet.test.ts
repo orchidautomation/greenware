@@ -120,7 +120,7 @@ describe("approving", () => {
     const never = "Never contact Globex, Initech, Umbrella or Hooli, their subsidiaries, their resellers, or anyone who has worked there this year";
     const rest = Array.from({ length: 12 }, (_, i) => fact(`r${i}`, `Rule ${i}`));
     const parts = [part("icp", "Who the client sells to", [...rest, fact("also", never, { state: "confirmed" })]), part("rules", "The rules", [...rest, fact("reach.company.exclude", never, { state: "confirmed", detail: true })])];
-    const text = sheetLines(buildSheet(t.f, "acme", parts), 80).join(" ").replace(/\s+/g, " ");
+    const text = sheetLines(t.f, buildSheet(t.f, "acme", parts), 80).join(" ").replace(/\s+/g, " ");
     expect(text.split(never).length - 1).toBe(2);
     approveSheet(t.f, "acme", { parts, expect: buildSheet(t.f, "acme", parts).hash });
     expect(files()["sheet-approvals.jsonl"]).toContain(never);
@@ -141,7 +141,7 @@ describe("approving", () => {
     await collectSheet(t.f, "acme", { parts });
     const sheet = buildSheet(t.f, "acme", parts);
     expect(sheet.gaps).toEqual([{ id: "audiences", title: "What its audiences mean", why: "couldn't read it: Clay timed out" }, { id: "reps", title: "Its reps", why: "reps.json line 3 isn't JSON" }]);
-    expect(sheetLines(sheet, 80).join("\n")).toContain("Not known\n  What its audiences mean: couldn't read it: Clay timed out");
+    expect(sheetLines(t.f, sheet, 80).join("\n")).toContain("Not known\n  What its audiences mean: couldn't read it: Clay timed out");
     expect(approveSheet(t.f, "acme", { parts, expect: sheet.hash })).toMatchObject({ kind: "approved" });
     expect(broken.accepted).toEqual([]);
   });
@@ -179,14 +179,14 @@ describe("approving", () => {
     const long = "Companies in the United States and Canada with 50 to 1,000 employees that run their own field service team";
     const parts = [part("icp", "Who the client sells to", [fact("rule", long, { settled: true }), fact("size", "50 to 1,000 employees"), fact("country", long, { state: "confirmed" })])];
     const sheet = buildSheet(t.f, "acme", parts);
-    const page = sheetLines(sheet, 80);
+    const page = sheetLines(t.f, sheet, 80);
     expect(page[0]).toContain("2 known, 1 guess, 0 gaps");
     const at = page.indexOf("Who the client sells to");
     const whole = [expect.stringMatching(/^ {2}known {2}Companies in /), expect.stringMatching(/^ {9}.*field service team$/)];
     expect(page.slice(at + 1, at + 7)).toEqual(["  guess  50 to 1,000 employees", "         icp.size; 12 of 40", ...whole, ...whole]);
     expect(page.filter((l) => l.length > 80)).toEqual([]);
     expect(page.join("\n")).toContain("gw client sheet acme --all");
-    expect(sheetLines(sheet, 80, true).join(" ").replace(/\s+/g, " ")).toContain(`${long} icp.rule; 12 of 40`);
+    expect(sheetLines(t.f, sheet, 80, true).join(" ").replace(/\s+/g, " ")).toContain(`${long} icp.rule; 12 of 40`);
   });
 
   test("a question shows its options and no more; the breakdown behind it is counted and in --all, but never a gap", () => {
@@ -194,14 +194,14 @@ describe("approving", () => {
     const detail = { detail: true };
     const parts = [part("icp", "Who the client sells to", [fact("rule", "The profile", { ask, evidence: "Counted: 91 won and 340 lost companies." }), fact("size", "Size: 50 to 1,000", detail), fact("country", "Country: US", detail), fact("deal_type", "Renewals may be in these counts", { ...detail, state: "gap" })])];
     const sheet = buildSheet(t.f, "acme", parts);
-    const page = sheetLines(sheet, 80).join("\n");
+    const page = sheetLines(t.f, sheet, 80).join("\n");
     for (const shown of [ask.question, "2. Widen: 90% of wins (recommended)", "3. Keep", "Renewals may be in these counts", "and 2 more lines, 2 guesses among them", '--correct "icp.rule=<number>"']) expect(page).toContain(shown);
     for (const behind of ["Size: 50", "Country: US", "91 won"]) expect(page).not.toContain(behind);
-    const all = sheetLines(sheet, 80, true).join("\n");
+    const all = sheetLines(t.f, sheet, 80, true).join("\n");
     for (const shown of ["Size: 50", "Country: US", "91 won"]) expect(all).toContain(shown);
     // Nothing but a part's own details is ever left out, however long the section.
     const long = part("reps", "Its reps", [...Array.from({ length: 12 }, (_, i) => fact(`r${i}`, `Rep ${i}`)), fact("left", "Nobody knows who left", { state: "gap" })]);
-    const cut = sheetLines(buildSheet(t.f, "acme", [long]), 80).join("\n");
+    const cut = sheetLines(t.f, buildSheet(t.f, "acme", [long]), 80).join("\n");
     expect(cut).toContain("Nobody knows who left");
     for (let i = 0; i < 12; i++) expect(cut).toContain(`Rep ${i}`);
     expect(cut).not.toContain("more lines");
@@ -241,7 +241,7 @@ describe("the page", () => {
 
   test("questions come first, guesses are marked, and a client with 69 audiences still fits a page", () => {
     const parts = [icp(), audiences(), reps()];
-    const lines = sheetLines(buildSheet(t.f, "acme", parts), 80);
+    const lines = sheetLines(t.f, buildSheet(t.f, "acme", parts), 80);
     expect(lines[0]).toBe("Acme: 67 known, 5 guesses, 0 gaps (read 2026-12-01)");
     const at = (s: string) => lines.findIndex((l) => l.includes(s));
     expect(at("? \"All customers\" leaves out 25 customers")).toBeGreaterThan(0);
@@ -253,7 +253,7 @@ describe("the page", () => {
     expect(lines.length).toBeLessThan(60);
     expect(lines.filter((l) => l.length > 80)).toEqual([]);
     expect(lines.at(-1)).toBe(`next: gw client approve acme --expect ${buildSheet(t.f, "acme", parts).hash}`);
-    expect(sheetLines(buildSheet(t.f, "acme", parts), 80, true).filter((l) => /^ {2}(known|guess) {2}Audience/.test(l))).toHaveLength(68);
+    expect(sheetLines(t.f, buildSheet(t.f, "acme", parts), 80, true).filter((l) => /^ {2}(known|guess) {2}Audience/.test(l))).toHaveLength(68);
   });
 
   test("approving takes the recommended answer, or the number a person gives", () => {

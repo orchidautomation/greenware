@@ -263,11 +263,19 @@ function sinceApproval(f: Factory, last: SheetApproval, now: readonly SheetSecti
     .map((c) => (c.after === NOT_IN_GIT || c.before === NOT_IN_GIT ? { key: c.key, before: c.before && `something else (${NOT_IN_GIT})`, after: words.get(c.key) ?? null } : c));
 }
 
-/** Whether this page says what the last yes left, line by line, with how sure each is. */
-function asApproved(f: Factory, sheet: ClientSheet, parts: readonly ClientPart[]): boolean {
-  const last = sheetApprovals(f, sheet.client).at(-1);
-  const lines = (all: ReadonlyArray<{ id: string; facts: unknown }>) => canonical(all.map((s) => [s.id, s.facts]));
-  return !!sheet.approved?.current && !!last && lines(last.sections) === lines(sheet.sections.map((s) => logged(f, s, parts)));
+/** When and by whom something was written, and when Clay was read for it: a yes that saves the same again moves these, and nothing else. */
+const STAMPS = new Set(["at", "by", "readAt", "mac"]);
+/** Whether a yes changed what the client's files say. */
+function filesChanged(before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): boolean {
+  const said = (text: string): string => {
+    try {
+      return canonical(JSON.parse(text, (key, value) => (STAMPS.has(key) ? undefined : value)));
+    } catch {
+      return text;
+    }
+  };
+  const names = (all: ReadonlyMap<string, string>) => [...all.keys()].filter((name) => name !== APPROVALS_FILE);
+  return names(before).some((name) => !after.has(name)) || names(after).some((name) => { const [was, is] = [before.get(name), after.get(name)!]; return was === undefined || (was !== is && said(was) !== said(is)); });
 }
 
 /** The reps a yes confirmed as the page had them, as their lines read now, and who of them is said to still work there by it alone. One a person typed is under what was corrected. */
@@ -411,8 +419,8 @@ const boundToGates = (f: Factory, clientId: string) => {
 };
 
 export type SheetOutcome =
-  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. `plays`: the plays a changed rep list means something for, each told in its own log. `settled`: lines that say what Clay has otherwise and this yes settled. `confirmed`: the reps' lines it confirmed. `stillThere`: those of them it alone says still work there. `already`: this very page was approved before, so nothing was saved again. */
-  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[]; plays: AffectedPlay[]; settled: string[]; confirmed: string[]; stillThere: string[]; already?: { by: string; at: string } }
+  /** Saved. `moved`: lines nobody corrected that a correction changed (a stage that is won now is no open deal). `same`: corrected lines that say what they said before. `asksAgain`: running plays whose Gate A a changed rule or mapped field reopens. `plays`: the plays a changed rep list means something for, each told in its own log. `settled`: lines that say what Clay has otherwise and this yes settled. `confirmed`: the reps' lines it confirmed. `stillThere`: those of them it alone says still work there. `saves`: whether it saved anything that wasn't in the client's files or in the last approval already. `already`: it would save nothing, so nothing was written. */
+  | { kind: "approved"; sheet: ClientSheet; corrected: SheetChange[]; moved: SheetChange[]; same: string[]; asksAgain: string[]; plays: AffectedPlay[]; settled: string[]; confirmed: string[]; stillThere: string[]; saves: boolean; already?: { by: string; at: string } }
   /** Something changed since the page the person read: nothing was saved. `changes` is null when that page isn't known here. */
   | { kind: "changed"; sheet: ClientSheet; changes: SheetChange[] | null }
   /**
@@ -531,6 +539,34 @@ function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | n
   }
 }
 
+/** Whether a yes without corrections would leave everything as it is. */
+function savesNothing(f: Factory, clientId: string, a: Yes): boolean {
+  try {
+    const o = previewSheet(f, clientId, { ...a, corrections: [] });
+    return o.kind === "approved" && !o.saves;
+  } catch {
+    return false; // then the yes itself says why it doesn't go through
+  }
+}
+
+/**
+ * Who a yes with these words says still works there, though nobody has said so and Clay doesn't show it: read off what
+ * that yes would save. Where that can't be worked out (words to fix first, no copy to be had), everybody the page marks
+ * whose line isn't being corrected: named once too often beats not at all.
+ */
+export function saidStillThere(f: Factory, sheet: ClientSheet, typed: readonly string[] = [], o: { parts?: readonly ClientPart[]; vouched?: Vouched } = {}): string[] {
+  const own = new Set(typed.map((x) => x.split(/[=:]/)[0]!.trim().toLowerCase()));
+  const marked = sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.stillThere && !own.has(x.key.toLowerCase()) && !own.has(`${s.id}.${x.key}`.toLowerCase()) ? [x.stillThere] : [])));
+  if (!marked.length) return [];
+  try {
+    const yes = previewSheet(f, sheet.client, { parts: o.parts, vouched: o.vouched, expect: sheet.hash, corrections: typed });
+    return yes.kind === "approved" ? yes.stillThere : yes.kind === "reread" ? [] : marked;
+  } catch (e) {
+    if (!(e instanceof FactoryError)) throw e;
+    return marked;
+  }
+}
+
 export const approveSheet = (f: Factory, clientId: string, a: Yes): SheetOutcome => approve(f, clientId, a, false);
 
 function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetOutcome {
@@ -562,7 +598,6 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
     const said = [...corrections.values()];
     const plays: AffectedPlay[] = [];
     const settled: string[] = [];
-    if (!typed.length && !preview && !sheet.interrupted && asApproved(f, sheet, parts)) return { kind: "approved", sheet, corrected: [], moved: [], same: [], asksAgain: [], plays, settled, confirmed: [], stillThere: [], already: { by: sheet.approved!.by, at: sheet.approved!.at } };
     // Each part gets its own section back as the page showed it, and saves nothing that isn't in it.
     const yes = (part: ClientPart, own: Array<{ key: string; text: string }>) => {
       const shown = sheet.sections.find((s) => s.id === part.id)!;
@@ -578,6 +613,8 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
     // Reading again approves nothing, and may answer the question or ask another. A preview goes on, and saves nothing for it.
     const [open] = again.length || preview ? [] : openQuestions(sheet, [...corrections.keys()].map((k) => `${k}=`));
     if (open) throw new UnansweredError(`${open.key} needs your answer: ${open.numbers}. ${open.ask.question} ${open.ask.options.map((o, i) => `${i + 1}. ${o}`).join(". ")}.`);
+    // By what this yes would save, never by how the page compares with the last one: a line held then is a guess on both, and this yes may be the one that takes it. A page that reads differently since is always approved anew.
+    if (!typed.length && !preview && sheet.approved?.current && !sheet.interrupted && savesNothing(f, clientId, { ...a, expect: sheet.hash })) return { kind: "approved", sheet, corrected: [], moved: [], same: [], asksAgain: [], plays, settled, confirmed: [], stillThere: [], saves: false, already: { by: sheet.approved.by, at: sheet.approved.at } };
     const proposals = loadProposed(f, clientId);
     // An earlier one that was cut short stays on record until one goes through: this one may be refused.
     const cutShort = sheet.interrupted ? readFileSync(approvingPath(f, clientId), "utf8") : null;
@@ -604,6 +641,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
         if (part.standards) dropProposed(f, clientId, part.standards, proposals);
       }
       const after = buildSheet(f, clientId, parts);
+      const last = sheetApprovals(f, clientId).at(-1);
       const approval: SheetApproval = {
         at: nowIso(),
         by,
@@ -618,7 +656,9 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       const corrected = changed.filter((c) => corrections.has(c.key));
       // A line with a question reads differently because the yes answered it. It moved when it doesn't read as that answer alone leaves it.
       const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && c.before !== c.after && !(asked.has(c.key) && answered?.get(c.key) === c.after)) : [];
-      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled, ...repsConfirmed(sheet, after, corrections) };
+      const lines = (all: SheetApproval["sections"]) => canonical(all.map((s) => [s.id, s.facts]));
+      const saves = !last || lines(last.sections) !== lines(approval.sections) || filesChanged(before, filesOf(dir));
+      return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, saves, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened(), plays, settled, ...repsConfirmed(sheet, after, corrections) };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
       for (const [name, text] of filesOf(dir)) if (!before.has(name)) removeFile(join(dir, name));

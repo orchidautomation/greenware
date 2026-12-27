@@ -1,8 +1,10 @@
 /**
  * ORCHID-763: a numbered answer is the person or the words that stood at that number on the page it was typed for, on
- * whatever page it is sent with later; and a yes that says somebody still works there says so where it is given.
+ * whatever page it is sent with later; a yes that says somebody still works there says so where it is given; and a yes
+ * saves every guess it covers, also one that was held at the yes before.
  */
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approve, reviewSheet, sheetLines } from "../src/cli/client-sheet.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -161,7 +163,7 @@ test("a yes that says people still work there names all of them beside the yes, 
   const people = [...Array(30)].map((_, i) => owner(i + 1, { name: `Rep ${"ABCDEFGHIJKLMNOPQRSTUVWXYZ"[i % 26]}${i > 25 ? "b" : "a"}`, email: `rep${i}@acme.example`, from: "Clay's users", ...(i === 4 ? { active: true as const } : {}) }));
   found(people);
   const names = people.filter((x) => !x.active).map((x) => `${x.name} (${x.ownerId})`);
-  const page = sheetLines(show(repsOnly()), 80).map((l) => Bun.stripANSI(l));
+  const page = sheetLines(t.f, show(repsOnly()), 80, false, repsOnly()).map((l) => Bun.stripANSI(l));
   const beside = flat(page.slice(page.findIndex((l) => l.startsWith("Approving says"))));
   expect(beside).toStartWith(`Approving says these 29 reps still work there and gives each the work they own: ${names.join(", ")}.`);
   expect(beside).toContain("--expect");
@@ -199,4 +201,140 @@ test("another person isn't said to be kept, 'Hold for now.' holds, and a refresh
   // The deals now put owner 2's people the other way round, and somebody new turns up.
   found([between([["Kim Lee", 5], ["Lou Ray", 9]]), between([["Mia Ott", 2], ["Ned Fox", 5]], 2), owner(3), owner(4)]);
   expect((await refreshSheet(t.f, "acme", repsOnly())).changes!.map((c) => c.key)).toEqual(["reps.own4"]);
+});
+
+// ------------------------------------------------------------------ what a yes saves is what it says, however often it is given
+
+const WAYS = ["on the command line", "in guided setup"] as const;
+/** Who a page or a prompt last said still works there. */
+const announced = (lines: readonly string[]): string[] => [...flat(lines).matchAll(/Approving says (?:this rep still works|these \d+ reps still work) there and gives (?:them|each) the work they own: (.*?)\. If one left/g)].at(-1)?.[1]!.split(", ") ?? [];
+
+/** One yes with these corrections, as a person gives it: whom it said beside the yes, and what came back. */
+async function yesWith(how: typeof WAYS[number], parts: ClientPart[], corrections: string[]): Promise<{ beside: string[] | null; said: string }> {
+  if (how === "on the command line") {
+    const page = sheetLines(t.f, show(parts), 80, false, parts);
+    const sent = await approve(t.f, "acme", { expect: buildSheet(t.f, "acme", parts).hash, corrections, parts, width: 80 });
+    expect(sent.outcome.kind).toBe("approved");
+    // With corrections there is no page in between: the result says it.
+    return { beside: corrections.length ? null : announced(page), said: flat(sent.lines) };
+  }
+  const log: string[] = [];
+  const answers = [...corrections];
+  let [beside, from] = [[] as string[], 0];
+  const approved = await reviewSheet(t.f, "acme", async (q) => {
+    const typed = answers.shift();
+    if (typed !== undefined) return typed;
+    const count = Number(/, saying (\d+) reps? still works? there/.exec(q)?.[1] ?? 0);
+    beside = count ? announced(log) : [];
+    expect([q, beside.length]).toEqual([q, count]);
+    from = log.length;
+    return "";
+  }, (l) => log.push(l), parts, () => ({ columns: 80, rows: null }));
+  expect(approved).toBe(true);
+  return { beside, said: flat(log.slice(from)) };
+}
+const NOTHING = "there was nothing to approve again";
+
+for (const how of WAYS) {
+  test(`${how}, a plain yes after a rep was held saves that rep, and the next one says there is nothing left`, async () => {
+    found([owner(1, { name: "Pat Osei", email: "pat@acme.example", from: "Clay's users" }), owner(2, { name: "Kim Lee", email: "kim@acme.example", from: "Clay's users", active: true })]);
+    const held = await yesWith(how, repsOnly(), ["reps.own1=hold for now"]);
+    expect(held.said).not.toContain("still works there");
+    expect(loadReps(t.f, "acme").reps.map((r) => r.ownerId)).toEqual(["own2"]);
+    const plain = await yesWith(how, repsOnly(), []);
+    expect(plain.beside).toEqual(["Pat Osei (own1)"]);
+    expect(plain.said).not.toContain(NOTHING);
+    expect(plain.said).toContain("This yes says this rep still works there: Pat Osei (own1).");
+    expect(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.name, r.status]).sort()).toEqual([["own1", "Pat Osei", "active"], ["own2", "Kim Lee", "active"]]);
+    const log = sheetApprovals(t.f, "acme").length;
+    const again = await yesWith(how, repsOnly(), []);
+    expect([again.beside, sheetApprovals(t.f, "acme").length]).toEqual([[], log]);
+    expect(again.said).toContain(NOTHING);
+  });
+
+  test(`${how}, whatever is held, guessed, confirmed or corrected: each yes saves what it says, and says there is nothing only when it saves nothing`, async () => {
+    /** Another part with guesses that can be held: what it saved, by line. */
+    const NOTES = "notes.json";
+    const notes = (f: typeof t.f): Record<string, string> => { const at = join(clientDir(f, "acme"), NOTES); return existsSync(at) ? JSON.parse(readFileSync(at, "utf8")) : {}; };
+    const lines = ["n1", "n2", "n3"];
+    const notesPart = (): ClientPart => ({
+      id: "fields", collect: async () => [],
+      section: (f) => {
+        const facts = lines.map((key) => fact(key, notes(f)[key] ? { says: notes(f)[key]!, state: "confirmed" } : { says: `${key} as guessed`, ...(key === "n3" ? { ask: { question: "Which?", options: ["n3 as guessed", "hold"], recommended: "n3 as guessed" } } : {}) }));
+        return { id: "fields", title: "Fields", facts, hash: factsHash(facts) };
+      },
+      accept: (f, _c, said) => writeFileSync(join(clientDir(f, "acme"), NOTES), JSON.stringify(Object.fromEntries(lines.flatMap((key) => { const is = said[key] === "hold" ? notes(f)[key] : said[key] ?? notes(f)[key] ?? `${key} as guessed`; return is ? [[key, is]] : []; })))),
+    });
+    const parts = () => [notesPart(), ...repsOnly()];
+    let [nothing, afterHold, people] = [0, 0, 0];
+    for (let seed = 1; seed <= (how === "in guided setup" ? 14 : 30); seed++) {
+      t.cleanup();
+      t = tempFactory();
+      const roll = dice(seed + (how === "in guided setup" ? 500 : 0));
+      const owners = shuffled(POOL, roll).map((name, i) => owner(i + 1, { name, email: mail(name), from: "Clay's users", ...(roll(3) === 0 ? { active: true as const } : {}) }));
+      found(owners, []);
+      const known = owners.filter(() => roll(4) === 0);
+      if (known.length) saveReps(t.f, "acme", known.map((o) => readRep(o.ownerId, `${o.name}, ${o.email}, active`)), "sam");
+      const now = () => ({ reps: Object.fromEntries(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.status === "left" ? "left" : `${r.name}, ${r.email}`])), notes: notes(t.f) });
+      // Two yeses in a row with corrections or without, and a plain one after them.
+      for (let round = 0; round < 3; round++) {
+        const plain = round === 2 || roll(4) === 0;
+        const before = now();
+        const want = structuredClone(before);
+        const corrections: string[] = [];
+        const still: string[] = [];
+        for (const o of owners) {
+          const act = plain ? 9 : roll(6);
+          const other = `New ${"ABCDEF"[o.won - 1]}by, new${o.won}@acme.example`;
+          if (act < 3) corrections.push(`reps.${o.ownerId}=hold for now`);
+          else if (act === 3) { corrections.push(`reps.${o.ownerId}=left, nobody takes over`); want.reps[o.ownerId] = "left"; }
+          else if (act === 4) { corrections.push(`reps.${o.ownerId}=${other}, active`); want.reps[o.ownerId] = other; }
+          else if (!before.reps[o.ownerId]) { want.reps[o.ownerId] = `${o.name}, ${o.email}`; if (!o.active) still.push(`${o.name} (${o.ownerId})`); }
+        }
+        for (const key of lines) {
+          const act = plain ? 9 : roll(5);
+          if (act === 0) corrections.push(`fields.${key}=hold`);
+          else if (act === 1) { corrections.push(`fields.${key}=${key} in my words`); want.notes[key] = `${key} in my words`; }
+          else if (!before.notes[key]) want.notes[key] = `${key} as guessed`;
+        }
+        const { beside, said } = await yesWith(how, parts(), corrections);
+        const at = `${how} ${seed}.${round} ${corrections.join(" | ")}`;
+        expect([at, now()]).toEqual([at, want]);
+        if (beside) expect([at, beside.sort()]).toEqual([at, still.sort()]);
+        const result = /This yes says (?:this rep still works|these \d+ reps still work) there: (.*?)\. If one left/.exec(said)?.[1]!.split(", ") ?? [];
+        expect([at, result.sort()]).toEqual([at, still.sort()]);
+        const same = Bun.deepEquals(before, want);
+        if (!corrections.length) expect([at, said.includes(NOTHING)]).toEqual([at, round > 0 && same]);
+        if (round === 2 && !same) afterHold++;
+        if (still.length) people++;
+      }
+      const log = sheetApprovals(t.f, "acme").length;
+      const last = await yesWith(how, parts(), []);
+      expect([seed, last.said.includes(NOTHING), last.beside, sheetApprovals(t.f, "acme").length]).toEqual([seed, true, [], log]);
+      nothing++;
+    }
+    // Each of them happens, or this says nothing.
+    expect(Math.min(nothing, afterHold, people)).toBeGreaterThan(3);
+  });
+}
+
+test("after an answer was dropped, typing another line leaves the extra Enter; answering again takes it away", async () => {
+  const start = () => { found([between([["Kim Lee", 5], ["Lou Ray", 2]]), owner(2, { name: "Zed Orr", email: "zed@acme.example", from: "Clay's users", active: true })], []); };
+  const setup = async (then: string[]) => {
+    start();
+    const log: string[] = [];
+    const answers = ["reps.own1=1", "", ...then];
+    let asked = 0;
+    const approved = await reviewSheet(t.f, "acme", async () => {
+      if (asked === 1) found([between([["Mia Ott", 5], ["Lou Ray", 2]]), owner(2, { name: "Zed Orr", email: "zed@acme.example", from: "Clay's users", active: true })], []);
+      return answers[asked++] ?? null;
+    }, (l) => log.push(l), repsOnly(), () => ({ columns: 80, rows: null }));
+    expect(flat(log)).toContain("Not kept: reps.own1=Kim Lee, kim@acme.example, active.");
+    return { approved, held: flat(log).includes("One of your answers wasn't kept"), asked };
+  };
+  expect(await setup(["reps.own2=left, nobody takes over", ""])).toEqual({ approved: false, held: true, asked: 5 });
+  expect(await setup(["reps.own2=left, nobody takes over", "", ""])).toEqual({ approved: true, held: true, asked: 5 });
+  t.cleanup();
+  t = tempFactory();
+  expect(await setup(["own1=1", ""])).toEqual({ approved: true, held: false, asked: 4 });
 });

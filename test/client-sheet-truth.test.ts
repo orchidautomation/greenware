@@ -39,7 +39,7 @@ const standard = (key: string) => loadStandards(t.f, "acme").find((s) => s.key =
 const sheet = () => buildSheet(t.f, "acme");
 const fact = (full: string) => sheet().sections.flatMap((s) => s.facts.map((x) => ({ ...x, full: `${s.id}.${x.key}` }))).find((x) => x.full === full);
 const yes = (...corrections: string[]) => approveSheet(t.f, "acme", { expect: sheet().hash, corrections, by: "dana" });
-const said = (all = false) => sheetLines(sheet(), 80, all).join(" ").replace(/\s+/g, " ");
+const said = (all = false) => sheetLines(t.f, sheet(), 80, all).join(" ").replace(/\s+/g, " ");
 
 interface Stage {
   value: string;
@@ -223,7 +223,7 @@ describe("everything a play will use is on the page and under its code", () => {
     propose({ key: "z.long", rule: long });
     yes();
     expect(said()).toContain(long);
-    expect(sheetLines(sheet(), 80).filter((l) => l.length > 80 || l.includes("…"))).toEqual([]);
+    expect(sheetLines(t.f, sheet(), 80).filter((l) => l.length > 80 || l.includes("…"))).toEqual([]);
   });
 
   test("every value a field holds is in --all, in --json and under the code", async () => {
@@ -244,7 +244,7 @@ describe("everything a play will use is on the page and under its code", () => {
   test("the page always ends with the command that approves it, its code included", async () => {
     await showSheet(t.f, "acme");
     yes();
-    const page = sheetLines(sheet(), 80).join("\n").replace(/ \\\n\s+/g, " ");
+    const page = sheetLines(t.f, sheet(), 80).join("\n").replace(/ \\\n\s+/g, " ");
     expect(sheet().approved!.current).toBe(true);
     expect(page).toContain(`gw client approve acme --expect ${sheet().hash}`);
   });
@@ -282,7 +282,7 @@ describe("everything a play will use is on the page and under its code", () => {
     await collectSheet(t.f, "acme", { parts });
     const round = () => {
       const s = buildSheet(t.f, "acme", parts);
-      const page = sheetLines(s, 80).join(" ").replace(/\s+/g, " ");
+      const page = sheetLines(t.f, s, 80).join(" ").replace(/\s+/g, " ");
       const before = new Map(loadStandards(t.f, "acme").map((x) => [x.key, x.version]));
       approveSheet(t.f, "acme", { parts, expect: s.hash, by: "dana" });
       const wrote = loadStandards(t.f, "acme").filter((x) => before.get(x.key) !== x.version);

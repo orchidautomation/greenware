@@ -2070,7 +2070,7 @@ async function sheetSince(f: Factory, cid: string): Promise<void> {
   }
   out.push(dim(`Other counts that moved aren't listed: gw client sheet ${cid} --all`));
   out.push(dim(`To fix one while approving, add --correct "${(changes?.[0] ?? grown[0])!.key}=<what is right>"`));
-  out.push(...yesLines(sheet), nextCommand(yesCommand(sheet)));
+  out.push(...yesLines(f, sheet), nextCommand(yesCommand(sheet)));
   await printToEnd(cid, out);
 }
 
@@ -2206,7 +2206,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     await researchClient(f, cid, { domain: p.str("domain"), model: p.str("model"), skipFunctions: p.bool("skip-functions") });
     const { sheetLines, showSheet } = await import("./client-sheet.ts");
     console.log("");
-    await printToEnd(cid, sheetLines(await showSheet(f, cid, { again: true })));
+    await printToEnd(cid, sheetLines(f, await showSheet(f, cid, { again: true })));
     return 0;
   }
   if (sub === "login") {
@@ -2336,7 +2336,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const sheet = await showSheet(f, cid);
     // `approve` is always there: correcting an approved page takes its code as well.
     if (io.json) io.emit({ ...sheet, approve: yesCommand(sheet), next: sheet.approved?.current ? null : yesCommand(sheet) });
-    else await printToEnd(cid, sheetLines(sheet, termWidth(), p.bool("all")));
+    else await printToEnd(cid, sheetLines(f, sheet, termWidth(), p.bool("all")));
     return 0;
   }
   if (sub === "approve") {
