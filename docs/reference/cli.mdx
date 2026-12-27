@@ -1054,6 +1054,16 @@ The comment is kept in the play's files, which go to git, so who a rep is doesn'
 
 An address broken in two at its `@`, by a line's end or a `;`, counts as one. After Gate A, only an address on the client's rep list, or one on the same line as an owner ID, is asked about. A command `gw` prints never repeats such an address: it has `<the same address>` there, which `gw` refuses until you fill it in. See [the refusal and both ways on](/reference/troubleshooting#nothing-was-rejected-and-nothing-was-saved--has-an-email-address).
 
+### gw test-more
+
+```bash
+gw test-more <client>/<play> [--credits <n>] [--no-run | --detach] [--json]
+```
+
+Goes on testing the draft that waits at Gate B, or that Verify stopped on. The checks proven on this draft stay proven, with the runs behind them, and Verify spends only on the others. It uses no build loop. `--credits` adds that many credits to what this play's tests may use, on top of `maxCreditsPerPlay` and for this play only. Before it starts, it prints how many more credits these tests may spend and in which Clay workspace; `--json` has them in `maySpend`: `{credits, workspace}`.
+
+When a limit ended the tests, Gate B prints the command with the number that is needed ([a sample of the source](/guides/running-plays#a-sample-of-the-source)). It works on workflows only. It is a person's command: inside a stage session it is refused (exit `1`). When Verify waits for a ruling, `gw accept` comes first.
+
 ### gw accept
 
 ```bash

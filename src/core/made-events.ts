@@ -11,7 +11,8 @@ import type { RowSource } from "./row-source.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
-import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { correctFunctions, sendBackCommand, testAgain } from "./untested.ts";
+import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers, wrongFields } from "./draft-reach.ts";
 import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, refString } from "./play.ts";
@@ -573,9 +574,24 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
   writeAtomic(file, `${rest}\n${block("Not yet seen on a real event", body)}\n`);
 }
 
+/** Without what stands in quotes: a step's or a column's own name. */
 const unquoted = (why: string) => why.replace(/"[^"]*"/g, '""');
-/** How to have Greenware test what it couldn't, for the person at Gate B. `why` only picks which: the commands are built from data (`say`), never cut out of it. A record of an earlier gw has no `say`, and its `why` names the command. */
-export const testableCommand = (ref: string, why = "", say?: string) => say || unquoted(why).includes("say so with gw client read-only ") ? `only if it changes nothing: ${say ? `${say} && ` : "say so with the command above, then "}gw reject ${ref} --gate B --to verify --comment "test it now"` : unquoted(why).includes(NO_ANSWER) ? `gw reject ${ref} --gate B --to verify --comment "test it now"` : why.includes(FULL) ? `gw test-data ${ref} delete --rows <ids> --confirm && gw reject ${ref} --gate B --to verify --comment "test on new events"` : `gw reject ${ref} --gate B --to build --comment "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step"`;
+/**
+ * How to have Greenware test what it couldn't, for the person at Gate B. None when nothing they can type would get it
+ * tested. `why` only picks which: the commands are built from data (`say`), never cut out of it. A record of an earlier
+ * gw has no `say`, and its `why` names the command.
+ */
+export function testableCommand(ref: string, why = "", say?: string): string | undefined {
+  const said = unquoted(why);
+  const field = wrongFields(why);
+  if (say || said.includes("say so with gw client read-only ")) return `only if it changes nothing: ${say ? `${say} && ` : "say so with the command above, then "}${testAgain(ref)}`;
+  if (said.includes(NO_ANSWER)) return testAgain(ref);
+  if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${testAgain(ref, "test on new events")}`;
+  if (field.functions.length) return `${correctFunctions(field.functions)}, then: ${field.own ? sendBackCommand(ref, ["field"]) : testAgain(ref)}`;
+  if (field.own) return sendBackCommand(ref, ["field"]);
+  // A step nobody can judge needs no live-run check, and Build leaves it without one, so asking for one gets nothing tested.
+  return /Greenware can't (?:tell|prove)/.test(said) ? undefined : sendBackCommand(ref, ["gate"]);
+}
 
 /** What Verify is told about the events: which row is on which branch, and what they may and may not prove. */
 export function madeEventsPrompt(f: Factory, play: PlayState): string {

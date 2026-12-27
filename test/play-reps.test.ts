@@ -1124,7 +1124,7 @@ test("whatever a step, a rep, a field or a rule is called, each command gw print
     const said = whoGotRows(t.f, REF)!.text;
     one(said.slice(said.lastIndexOf("change the plan: ") + "change the plan: ".length), "reject", "acme/p-01", "--gate", "B", "--to", "plan", "--comment");
     // A column or a rule in the way of a test, and a field of the client's.
-    one(testableCommand("acme/p-01", `The step "${name}" calls a function. If it only reads, say so with gw client read-only acme t_1`, "gw client read-only acme t_1").replace(/^only if it changes nothing: /, "").replace(" && ", " #"), "client", "read-only", "acme", "t_1");
+    one(testableCommand("acme/p-01", `The step "${name}" calls a function. If it only reads, say so with gw client read-only acme t_1`, "gw client read-only acme t_1")!.replace(/^only if it changes nothing: /, "").replace(" && ", " #"), "client", "read-only", "acme", "t_1");
     one(readOnlyCommand("acme", name), "client", "read-only", "acme");
     expect(inAShell(`gw client decide acme fields.x ${quotedName(name)}`)).toEqual([["client", "decide", "acme", "fields.x", name]]);
     // A person Clay names.
