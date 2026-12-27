@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addClient, initFactory, loadFactory } from "../src/core/factory.ts";
 import { main, parseArgs, standing } from "../scripts/release-checks.ts";
-import { verdictOf } from "../scripts/release-checks/balance.ts";
+import { type Idle, verdictOf } from "../scripts/release-checks/balance.ts";
 import { Made, refusal, shown } from "../scripts/release-checks/clay.ts";
 import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs } from "../scripts/release-checks/part-a.ts";
 import { CHECKS_B, leaf, price, yesNoSides } from "../scripts/release-checks/part-b.ts";
@@ -86,7 +86,8 @@ function person(answers: [RegExp, string | null][] = []): Io & { screen: string 
   };
   return io;
 }
-const go = async (part: "b" | "c", io = person(), waits: Partial<Waits> = {}, more: string[] = []) => ({ code: await main([part, "--client", "kestrel", "--factory", join(dir, "factory"), ...more], { io, out, keep: join(dir, "keep"), waits: { appear: 3_000, absent: 150, every: 20, settle: 0, ...waits } }), io });
+const STILL: Idle = { reads: 0, every: 5, most: 0 };
+const go = async (part: "b" | "c", io = person(), waits: Partial<Waits> = {}, more: string[] = [], idle: Partial<Idle> = {}) => ({ code: await main([part, "--client", "kestrel", "--factory", join(dir, "factory"), ...more], { io, out, keep: join(dir, "keep"), idle: { ...STILL, ...idle }, waits: { appear: 3_000, absent: 150, every: 20, settle: 0, ...waits } }), io });
 const saved = (): Report => JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
 const verdicts = () => Object.fromEntries(saved().results.map((r) => [r.id, r.verdict]));
 const why = (id: string) => saved().results.find((r) => r.id === id)!.why;
@@ -170,8 +171,20 @@ test("B7 reads until it finds an agent with a tool, up to all of them", async ()
   expect(await alone("B7")).toEqual(["pass", "All 1 tool keys are in gw's copy of Clay's action list."]);
   expect(sent("claygents get").length).toBe(7);
   clay({ agents: none });
-  expect(await alone("B7")).toEqual(["couldn't tell", "None of this client's 6 Claygents has an integration tool, so no key was seen."]);
+  expect(await alone("B7")).toEqual(["couldn't tell", "None of the 6 Claygents read has an integration tool, so no key was seen."]);
   expect(sent("claygents get").length).toBe(6);
+});
+
+test("B7 skips an agent that is gone from Clay, says so, and judges on the rest", async () => {
+  clay({ agents: ["gone", false, "gone", true] });
+  expect(await alone("B7")).toEqual(["pass", "All 1 tool keys are in gw's copy of Clay's action list. 2 of the 4 listed are gone from Clay and were skipped."]);
+  clay({ agents: ["gone", false] });
+  expect(await alone("B7")).toEqual(["couldn't tell", "None of the 1 Claygents read has an integration tool, so no key was seen. 1 of the 2 listed is gone from Clay and was skipped."]);
+  clay({ agents: ["gone", "gone"] });
+  expect(await alone("B7")).toEqual(["couldn't tell", "No Claygent could be read. 2 of the 2 listed are gone from Clay and were skipped."]);
+  // Any other error settles nothing, also beside an agent with a tool.
+  clay({ agents: ["gone", "busy", true] });
+  expect(await alone("B7")).toEqual(["couldn't tell", expect.stringContaining("Clay gave no usable answer")]);
 });
 
 /** Part B with a yes to nothing but its counts. */
@@ -406,6 +419,21 @@ test("B12 leaves only the field open that Clay gave no answer for", async () => 
   expect(why("B12")).toStartWith("Nothing was compared: ");
 });
 
+test("B12 says in the final list that the rest is answered when only the dropdown is missing, and doesn't ask for another run here", async () => {
+  clay({ select: null });
+  const { io } = await go("b", person(), {}, ["--only", "B12"]);
+  const answer = "On a dropdown: not answered, because this client has none on people or companies. The yes/no and text fields are answered, so don't run B12 again for this client: only one with a dropdown can settle the rest.";
+  expect([verdicts().B12, saved().results.find((r) => r.id === "B12")!.answer]).toEqual(["couldn't tell", answer]);
+  expect(io.screen.split("\nResults: ")[0]).toEndWith(`${answer}\n? B10  ${verdicts().B10!.padEnd(13)} The credit balance, before and after Part B\n`);
+  expect(io.screen).not.toContain("To run this one again");
+  expect(why("B12")).toEndWith("To run it for a client that has a dropdown: bun scripts/release-checks.ts b --client <client> --only B12");
+  // With another part open too, a second run here can still settle that one.
+  clay({ select: null, tier: 4 });
+  const more = await go("b", person(), {}, ["--only", "B12"]);
+  expect(saved().results.find((r) => r.id === "B12")!.answer).toEndWith("The yes/no field is answered.");
+  expect(more.io.screen).toContain("To run this one again");
+});
+
 test("one check of Part B can run alone, and a no or a stop keeps what this commit already has", async () => {
   // The first run: everything passes but B12, during which records keep changing.
   clay({ change: { at: "!= true", add: 1, times: 9 } });
@@ -466,6 +494,41 @@ test("B10 speaks for every run on this commit: a fall stays until all of Part B 
   expect(verdicts().B10).toBe("fail");
   const whole = await go("b");
   expect([whole.code, verdicts().B10, saved().balance!.length]).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
+});
+
+const reads = () => sent("credits balance").length;
+test("B10 can't tell in a workspace that also spends while nothing runs, and never passes there", async () => {
+  clay({ drift: { data: 1, action: 1 } });
+  const { code, io } = await go("b", person(), {}, [], { reads: 2 });
+  // The first reading and two more, which show it already; then the one that ends the run.
+  expect([code, reads(), io.screen.match(/release-checks: .*/)?.[0]]).toEqual([3, 4, undefined]);
+  expect([verdicts().B10, why("B10")]).toEqual(["couldn't tell", expect.stringContaining("This workspace spends on its own, so this can't be told here: the balance fell by 2 data and 2 action credits while nothing ran, and by 1 data and 1 action credits while the checks ran. Only a client")]);
+  expect(io.screen).toContain("the balance is read 2 more times while nothing runs");
+  // It began only after the checks.
+  clay({ drift: { data: 1, after: "soql_query" } });
+  await go("b", person(), {}, ["--only", "B1"], { reads: 2 });
+  expect([verdicts().B10, why("B10")]).toEqual(["couldn't tell", expect.stringContaining("It fell only after the last command, so it could also be what a check cost, booked late.")]);
+});
+
+test("B10 still fails when the balance falls only while the checks run, after a longer look at the idle workspace", async () => {
+  clay({ queryCost: 2 });
+  const { io } = await go("b", person(), {}, ["--only", "B1"], { reads: 1, most: 1_500 });
+  expect([verdicts().B10, why("B10")]).toEqual(["fail", expect.stringContaining("The balance fell by ")]);
+  expect(io.screen).toContain("It fell during the run. It is read for up to 1 more minutes");
+  expect(reads()).toBeGreaterThan(4);
+  clay();
+  await go("b", person(), {}, [], { reads: 2, most: 60_000 });
+  expect([verdicts().B10, reads()]).toEqual(["pass", 6]);
+});
+
+test("a workspace that spends on its own neither fails nor blocks what a quiet one settles", () => {
+  const run = (workspace: string, more: Partial<BalanceRun> = {}): BalanceRun => ({ commit: "c", at: "t", workspace, checks: ["B1"], spent: { data: 0, action: 0 }, ...more });
+  const noisy = run("w1", { spent: { data: 2, action: 1 }, idle: { data: 1, action: 0 } });
+  expect(verdictOf([noisy, run("w2")], ["B1"], "w1").verdict).toBe("couldn't tell");
+  expect(verdictOf([noisy, run("w2")], ["B1"], "w2")).toEqual({ verdict: "pass", why: "Nothing was spent. Data and action credits are reported apart. What ran in another client's workspace isn't counted: that one spends on its own." });
+  expect(verdictOf([noisy, run("w2", { spent: { data: 1, action: 0 } })], ["B1"], "w1").verdict).toBe("fail");
+  expect(verdictOf([run("w1", { idle: { data: 1, action: 0 } })], ["B1"], "w1").verdict).toBe("couldn't tell");
+  expect(verdictOf([noisy], ["B1"], "w2").verdict).toBe("couldn't tell");
 });
 
 test("a free first run never covers a later one that spends, whatever is answered then", async () => {
@@ -573,7 +636,7 @@ test("a run that is killed leaves B10 open, not on an earlier pass", async () =>
   await go("b");
   then({ killed: "soql_query" });
   const script = `import { main } from ${JSON.stringify(join(import.meta.dir, "../scripts/release-checks.ts"))};
-    await main(["b", "--client", "kestrel", "--factory", ${JSON.stringify(join(dir, "factory"))}, "--only", "B1"], { io: { isTerminal: true, say() {}, ask: async (q) => (/type the client's name/.test(q) ? "Kestrel" : "yes") }, out: ${JSON.stringify(out)}, keep: ${JSON.stringify(join(dir, "keep"))} });`;
+    await main(["b", "--client", "kestrel", "--factory", ${JSON.stringify(join(dir, "factory"))}, "--only", "B1"], { io: { isTerminal: true, say() {}, ask: async (q) => (/type the client's name/.test(q) ? "Kestrel" : "yes") }, out: ${JSON.stringify(out)}, keep: ${JSON.stringify(join(dir, "keep"))}, idle: ${JSON.stringify(STILL)} });`;
   const killed = Bun.spawnSync([process.execPath, "-e", script], { env: process.env });
   expect(killed.signalCode).toBe("SIGKILL");
   expect([verdicts().B1, verdicts().B10, why("B10")]).toEqual(["pass", "couldn't tell", expect.stringContaining("A run of Part B on this commit never reached its end")]);
@@ -594,7 +657,7 @@ test("a result from another client isn't kept, and the file can't say which work
   const other = (more: string[], as = person()) => {
     const { ask } = as;
     as.ask = async (question) => (/type the client's name/.test(question) ? "Plover" : ask(question));
-    return main(["b", "--client", "plover", "--factory", f.root, ...more], { io: as, out, keep: join(dir, "keep") });
+    return main(["b", "--client", "plover", "--factory", f.root, ...more], { io: as, out, keep: join(dir, "keep"), idle: STILL });
   };
   await other(["--only", "B12"]);
   const from = (id: string) => saved().results.find((r) => r.id === id)!;

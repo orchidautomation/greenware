@@ -19,6 +19,8 @@ export interface Outcome {
   why: string;
   /** What Clay does, in a few words, where a mark alone says too little: the summary and `show` print it. */
   answer?: string;
+  /** False when another run for the same client would end the same way. Not kept. */
+  again?: boolean;
 }
 
 export interface Result extends Outcome {
@@ -50,6 +52,8 @@ export interface BalanceRun {
   /** How far the balance fell. Null while that isn't known, and `open` says why. */
   spent: { data: number; action: number | null } | null;
   open?: string;
+  /** How far it fell while this script sent nothing. `after`: only after the last command, where a charge may be booked late. */
+  idle?: { data: number; action: number; after?: true };
 }
 
 export interface Report {

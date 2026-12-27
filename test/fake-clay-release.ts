@@ -20,10 +20,11 @@
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not_in` doesn't count a record whose field is blank
 //   ownerOn: "companies" when the owner's ID is a field of companies and not of deals, "nowhere" when it is on neither
-//   agents: the Claygents, and which of them have a tool: [false, true]     dates: how many companies hold each date field: { audf_old: 0 }
+//   agents: the Claygents, and which of them have a tool: [false, true], or "gone" or "busy" for one Clay lists but doesn't find, or gives no answer about     dates: how many companies hold each date field: { audf_old: 0 }
 //   whoami: { exit, times, after }: whoami fails so often with this exit, once there were so many calls
 //   noSalesforce: none is connected
 //   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
+//   drift: { data, action, after }: what each reading of the balance finds gone, whoever spent it, once a command with that word came
 //   topUp: credits that come in with the first query                         killed: the command with this word kills the script that sent it
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
 // What goes wrong:
@@ -109,7 +110,11 @@ if (args[0] === "whoami" && s.is.whoami && s.calls.length > s.is.whoami.after &&
 if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
 if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: s.is.role ?? "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
 if (s.is.killed && args.join(" ").includes(s.is.killed)) process.kill(process.ppid, "SIGKILL");
-if (two === "credits balance") ok({ balance: s.is.balanceIs ?? s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
+if (two === "credits balance") {
+  const { data = 0, action = 0, after = "" } = s.is.drift ?? {};
+  if (s.calls.some((c: string[]) => c.join(" ").includes(after))) (s.balance -= data), (s.action = (s.action ?? 900) - action);
+}
+if (two === "credits balance") ok({ balance: s.is.balanceIs ?? s.balance, actionExecutionBalance: s.action ?? 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
 if (two === "budgets list" && s.is.budgetsFail) fail(1, s.is.budgetsFail, "The plan of Ptarmigan Ltd has no budgets");
 if (two === "budgets list") ok({ data: [{ id: "budget_1a2b3", name: "Kestrel tests" }] });
 
@@ -294,9 +299,12 @@ if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "ro
 if (two === "users external-ids") ok({ identities: [{ source: "salesforce", externalId: "005SIM000000001AAA" }] });
 if (two === "app-accounts list" && s.is.noSalesforce) ok({ data: [] });
 if (two === "app-accounts list") ok({ data: [{ id: "aa_9z8y7", name: "Kestrel CRM", type: "salesforce", isClayManaged: false }] });
-const agents: boolean[] = s.is.agents ?? [true];
+const agents: (boolean | string)[] = s.is.agents ?? [true];
+const agent = two === "claygents get" ? agents[Number(args[2]!.slice("c_1a2b".length)) - 3] : undefined;
+if (agent === "gone") fail(6, "not_found", "No such Claygent");
+if (agent === "busy") fail(5, "server_error", "try later");
 if (two === "claygents list") ok({ data: agents.map((_, i) => ({ id: `c_1a2b${3 + i}`, name: "Ptarmigan researcher" })) });
-if (two === "claygents get") ok({ id: args[2], name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: !agents[Number(args[2]!.slice("c_1a2b".length)) - 3] ? [] : [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
+if (two === "claygents get") ok({ id: args[2], name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: !agent ? [] : [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
 if (two === "functions list") ok({ data: [{ id: "workflow:wf_theirs1", kind: "workflow_function", name: "Ptarmigan check" }] });
 if (three === "workflows actions list") ok({ data: [{ packageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", actionKey: "salesforce-lookup-via-soql", creditCost: s.is.queryCost ?? 0 }] });
 if (three === "workflows actions test") {
