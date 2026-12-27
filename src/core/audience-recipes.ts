@@ -55,6 +55,9 @@ export function rowAudienceIds(row: Pick<AudienceRow, "audience" | "origin">): s
   return [...new Set(`${row.audience} ${row.origin}`.match(AUDIENCE_ID) ?? [])];
 }
 
+/** What a person does about a recipes file gw can't trust. */
+export const recipesWayOut = (problem: string): string => (/\bsecret\b/.test(problem) ? "Then try again" : `Restore that file from git, or delete it and plan again the plays that reuse its audiences`);
+
 interface ReadRecipes {
   recipes: AudienceRecipe[];
   /** Why the file isn't trusted (unreadable, unsigned, edited); null when it is, or when there is none. */
@@ -124,9 +127,10 @@ function keptRecipe(root: string, r: AudienceRecipe): AudienceRecipe {
   return cut.hash ? { ...r, ...cut.shown, cutHash: cut.hash } : r;
 }
 
-/** The recipes file as a stage's context has it, which git ignores. Not signed: no stage checks a signature. */
+/** The recipes file as a stage's context has it, which git ignores. Not signed: no stage checks a signature, so a failed one is noted in it. */
 export function writeRecipesContext(f: Factory, clientId: string, path: string): void {
   const read = recipesHere(f, clientId);
+  if (read.problem && readRecipesFile(path).problem === null) writeJson(path, { ...(JSON.parse(readFileSync(path, "utf8")) as object), problem: read.problem });
   if (read.exists && !read.problem && readRecipesFile(path).recipes.some((r) => r.cutHash)) writeJson(path, { recipes: read.recipes });
 }
 
@@ -290,7 +294,7 @@ export function recordRecipes(f: Factory, ref: PlayRef, prereqs: Prereqs | null,
   const rows = audienceTable(section(planText, "## Audiences")).rows.filter((r) => (RECIPE_ROLES as readonly string[]).includes(r.role.toLowerCase()) && RECIPE_KEY.test(r.key));
   if (!rows.length) return { recorded: [], skipped: [] };
   const read = loadRecipes(f, play.client);
-  if (read.problem) return { recorded: [], skipped: [`${read.problem}. Restore clients/${play.client}/${RECIPES_FILE} from git, or delete it and plan again the plays that reuse its audiences`] };
+  if (read.problem) return { recorded: [], skipped: [`${read.problem}. ${recipesWayOut(read.problem)}`] };
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "human" as const, play: ref, mode: f.config.clay };
   const functions = reusedFunctions(planText);
@@ -359,7 +363,9 @@ export function recipeCitationErrors(dir: string, role: string, row: AudienceRow
   const read = readRecipesFile(join(context, RECIPES_FILE));
   if (!read.exists) return [];
   const where = 'plan.md "## Audiences"';
-  if (read.problem) return [`${where}: ${label} cites a recipe, but the client's ${read.problem}`];
+  if (read.problem) return [`${where}: ${label} cites a recipe, but the client's ${read.problem}. ${recipesWayOut(read.problem)}`];
+  // Written by writeRecipesContext: the file isn't as gw signed it, so what it lacks says nothing about the client.
+  const { problem: unsigned } = JSON.parse(readFileSync(join(context, RECIPES_FILE), "utf8")) as { problem?: string };
   const facts = readWorkspaceFacts(join(context, "workspace.json"));
   const errors: string[] = [];
   const known = read.recipes.filter((r) => r.status === "active").map((r) => `recipe ${RECIPE_KEY.exec(r.key)?.[2]} (${r.key})`);
@@ -367,6 +373,10 @@ export function recipeCitationErrors(dir: string, role: string, row: AudienceRow
   const justification = row.justification.replace(/(\d),(?=\d{3}\b)/g, "$1");
   for (const slug of slugs) {
     const r = findRecipe(read.recipes, slug, role);
+    if (!r && unsigned) {
+      errors.push(`${where}: ${label} cites recipe ${slug}, which can't be looked up: the client's ${unsigned}. ${recipesWayOut(unsigned)}`);
+      continue;
+    }
     if (!r) {
       errors.push(`${where}: ${label} cites recipe ${slug}, which isn't one of this client's audience recipes (audiences.md${known.length ? `: ${known.join(", ")}` : ", which lists none active"}); cite one it lists, a std: key or candidate, or say why no candidate fits`);
       continue;

@@ -4,7 +4,7 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore, unsureLine } from "../core/record-git.ts";
+import { answeredOffer, currentSaves, leftLine, newlyStaying, offerAnswered, onlyThereLine, type Differs, readSave, readSent, type SaveRecord, saveLine, saveNow, saveSettings, shownBefore, unsureLine } from "../core/record-git.ts";
 import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { differences } from "../core/send-save.ts";
 import { UsageError } from "./args.ts";
@@ -62,6 +62,7 @@ async function save(f: Factory, io: Io, o: SaveFlags): Promise<number> {
     else if (r.unchanged) say("The factory's own files are in git as they are now");
     else say(`Saved the factory's settings and client files: ${r.pullRequest ? `pull request ${r.pullRequest.url}` : `git branch ${r.branch} on this computer`}`);
     if (!io.json && r.unsure) io.print(yellow(`! ${unsureLine(r.unsure)}`));
+    if (!io.json && r.onlyThere) io.print(yellow(`! ${onlyThereLine(r.onlyThere)}`));
     if (!io.json && r.left.length) {
       io.print(yellow(`! But ${leftLine(r.left)}`));
       io.print(nextLine("gw save --files --use-mine"));

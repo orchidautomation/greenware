@@ -191,6 +191,52 @@ test("an older folder copied over a fresh clone: what it would replace is named 
   expect(onHub(BRANCH, OPS)).toBe(NOW);
 }, 60_000);
 
+/** A fresh clone with the signing secret, as another computer gets it. */
+function cloned(f: Factory, name: string): Factory {
+  const root = join(hub.dir, name);
+  hub.git(["clone", "--quiet", hub.bare, root]);
+  mkdirSync(join(root, ".greenware"));
+  cpSync(join(f.root, ".greenware/secret"), join(root, ".greenware/secret"));
+  return reload({ ...f, root });
+}
+
+for (const how of ["merge", "squash"] as const) test(`a clean clone isn't warned about a play's branch that is over (${how}), when a colleague changed main since`, async () => {
+  put(OPS, NOW);
+  const f = await onGitHub(t.f);
+  put("plays/acme/p-01/spec.md", "# Newer\n");
+  saveNow(f, ref);
+  hub[how](BRANCH); // and the branch stays there
+  dana("main", OPS, OLD);
+  dana("main", "plays/acme/p-01/spec.md", "# Corrected\n");
+  const b = cloned(f, "clone");
+  let shown: Sending;
+  const chosen = await onGitHub(b, (s) => ((shown = s), true));
+  expect(shown!.unsure).toEqual([]);
+  const r = saveNow(chosen, ref);
+  expect([r.problem, r.left, r.unsure]).toEqual([undefined, undefined, undefined]);
+  expect(onHub("main", OPS)).toBe(OLD);
+  // One that does differ from what the save replaces is still named.
+  put(OPS, NEXT, cloned(f, "older").root);
+  await expect(onGitHub(reload({ ...f, root: join(hub.dir, "older") }), (s) => ((shown = s), false))).rejects.toThrow();
+  expect(shown!.unsure).toEqual([OPS]);
+}, 60_000);
+
+test("a client removed here after cloning, before GitHub was chosen, is named and stays on GitHub", async () => {
+  put("clients/globex/client.yaml", here("clients/acme/client.yaml")!.replaceAll("acme", "globex"));
+  put("clients/globex/CLAUDE.md", "# Globex\n");
+  const f = await onGitHub(t.f);
+  const b = cloned(f, "clone");
+  rmSync(join(b.root, "clients/globex"), { recursive: true });
+  const chosen = await onGitHub(b);
+  expect(saveFactoryFiles(chosen).onlyThere).toEqual(["globex"]);
+  const lines: string[] = [];
+  await cmdSave(chosen, { json: false, print: (l) => lines.push(l), emit: () => {} }, { create: false, confirm: false, all: false, files: true });
+  expect(lines.join("\n")).toContain("Still on GitHub, and not in this folder: client globex. What is there stays");
+  expect(onHub("main", "clients/globex/CLAUDE.md")).toBe("# Globex\n");
+  if (hub.branches().includes("greenware-files")) expect(onHub("greenware-files", "clients/globex/CLAUDE.md")).toBe("# Globex\n");
+  expect(saveFactoryFiles(f).onlyThere).toBeUndefined(); // where it still is
+}, 60_000);
+
 // ------------------------------------------------------------------------------------------------ a second computer that is behind
 
 const cuts = (branch: string) => recipesIn(hub.file(branch, RECIPES)).map((x) => x.replace("audience.source.", ""));
@@ -262,7 +308,7 @@ test("a recipe edited by hand on this computer is never signed for GitHub", asyn
   put(OPS, NOW);
   const r = saveNow(f, ref);
   expect(r.problem).toBeUndefined();
-  expect(saveLine(r)).toContain(`But gw left out ${RECIPES}, because audience-recipes.json failed signature verification (edited by hand?). Restore that file from git, or delete it and plan again`);
+  expect(saveLine(r)).toContain(`But ${RECIPES} was left out, because audience-recipes.json failed signature verification (edited by hand?). Restore that file from git, or delete it and plan again`);
   expect(newlyNotSent(f).join()).toContain(RECIPES);
   expect(listInbox(f).find((x) => x.kind === "unsaved")?.title).toContain(RECIPES);
   expect(onHub(BRANCH, OPS)).toBe(NOW);

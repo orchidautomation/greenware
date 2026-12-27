@@ -346,8 +346,13 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote, told: Seen["told"
   const head = git.head();
   const side = (at: string) => ({ at, tree: treeAt(git, at) });
   const main = side(base);
-  const same = { main, here: treeAt(git, head), behind: head !== null && git.isAncestor(head, base), sent: treeAt(git, first), told };
-  const seen = (branch: string): Seen => ({ ...same, branch: tips.has(branch) ? side(tips.get(branch)!) : main });
+  const same = { main, parted: main.tree, here: treeAt(git, head), behind: head !== null && git.isAncestor(head, base), sent: treeAt(git, first), told };
+  const seen = (branch: string): Seen => {
+    const tip = tips.get(branch);
+    // As a save sees it: a branch the main branch holds already is over.
+    if (!tip || git.isAncestor(tip, base)) return { ...same, branch: main };
+    return { ...same, branch: side(tip), parted: treeAt(git, git.own(["merge-base", base, tip]).out.trim() || null) };
+  };
   /** The files as a save would send them, by version. Nothing is sent here, so one a save would refuse is only left out. */
   const versionsOf = (paths: string[]) => {
     const files = readyToCommit(gather(git, paths)).files;
@@ -400,6 +405,8 @@ export interface FilesSaved {
   differs?: Record<string, Differs>;
   /** See `Sent`. */
   unsure?: string[];
+  /** Clients GitHub has and this folder doesn't. */
+  onlyThere?: string[];
 }
 
 /** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. `over`: see `Parcel`. */
@@ -425,9 +432,12 @@ export function saveFactoryFiles(f: Factory, over?: Readonly<Record<string, Diff
       const snapshot = treeAt(git, commitTree(git, treeOf(git, files), [], message));
       const d = deliver(f, git, to, { branch: FILES_BRANCH, message, files: snapshot, known: { ...had, wrote: without(had.wrote), versions: without(had.versions) }, asked: true, ...(over ? { over } : {}) }, keep);
       keep(d.known);
-      if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left, differs: d.differs };
+      const here = existsSync(join(f.root, "clients")) ? readdirSync(join(f.root, "clients")) : [];
+      const onlyThere = [...new Set([...d.there.keys()].flatMap((p) => /^(?:clients|plays)\/([^/]+)\/./.exec(p)?.[1] ?? []))].filter((x) => !here.includes(x)).sort();
+      const also = { ...(d.unsure.length ? { unsure: d.unsure } : {}), ...(onlyThere.length ? { onlyThere } : {}) };
+      if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left, differs: d.differs, ...also };
       const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
-      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left, differs: d.differs, ...(d.unsure.length ? { unsure: d.unsure } : {}) };
+      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left, differs: d.differs, ...also };
     });
   } catch (e) {
     throw asFactoryError(e);

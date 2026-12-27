@@ -118,7 +118,9 @@ Put this computer's version of 1 file on GitHub? [y/N] y
 ✓ GitHub has this computer's version of plays/acme/lookalikes-01/spec.md. The other one stays in the history there
 ```
 
-Without a terminal it stops after showing them, and the same command with `--confirm` is the yes. That yes is only for what was shown: if either side changes in between, also while the question is open, `gw` replaces nothing of that file and shows it again. It shows at most 200 lines per file, and says before the question how many more there are; `--full` shows them all:
+Without a terminal it stops after showing them, and the same command with `--confirm` is the yes. That yes is only for what was shown: if either side changes in between, also while the question is open, `gw` replaces nothing of that file and shows it again. For the client's own files it is `gw save --files --use-mine`.
+
+It shows at most 200 lines per file, and says before the question how many more there are; `--full` shows them all:
 
 ```text
   103 more lines of this file aren't shown. All of them: gw save acme/lookalikes-01 --use-mine --full
@@ -126,11 +128,19 @@ Without a terminal it stops after showing them, and the same command with `--con
 
 In `audience-recipes.json`, only this play's audiences are replaced. Those of other plays stay as `gw` last signed them, also when this computer doesn't have them. One that somebody typed in on GitHub was never signed, so it goes, and the difference shows that.
 
-**When `audience-recipes.json` was edited here.** `gw` signs that file and doesn't send one whose signature fails. Everything else is saved, and the save says `But gw left out clients/acme/audience-recipes.json, because …`. Restore the file from git, or delete it and plan again the plays that reuse its audiences. For the client's own files it is `gw save --files --use-mine`.
+**When `audience-recipes.json` was edited here.** `gw` signs that file and doesn't send one whose signature fails. Everything else is saved, and the save says `But clients/acme/audience-recipes.json was left out, because …`. Restore the file from git, or delete it and plan again the plays that reuse its audiences.
 
 A play someone removed from GitHub whole isn't put back until you run `gw save <client>/<play>` for it.
 
 A client's own files (`CLAUDE.md`, standards, decisions), `factory.yaml` and blueprints are yours to change, so no milestone sends them. `gw save --files` puts them in one pull request of their own. Drafts you haven't taken yet (`*.proposed.*`, `blueprint.draft.md`, `scrub-report.md`) are left out.
+
+A file you pushed to GitHub by hand, and `gw` never saved, stays there when you delete it here: remove it on GitHub yourself. The same goes for a client you removed here after cloning the repository. `gw save --files` names it:
+
+```text
+$ gw save --files
+✓ The factory's own files are in git as they are now
+! Still on GitHub, and not in this folder: client globex. What is there stays: if it has to go, delete its folders under clients/, plays/ and index/ on GitHub
+```
 
 ### For next time
 

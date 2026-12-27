@@ -16,7 +16,7 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { decided } from "../cli/git-asked.ts";
 import { readyToCommit } from "../cli/private-files.ts";
-import { AUDIENCES_MD, readRecipesFile, RECIPES_FILE } from "./audience-recipes.ts";
+import { AUDIENCES_MD, readRecipesFile, RECIPES_FILE, recipesWayOut } from "./audience-recipes.ts";
 import { type Factory, FactoryError, stateDir } from "./factory.ts";
 import { nowIso, readText, writeJson } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
@@ -248,11 +248,12 @@ const named = (paths: readonly string[], most = 3) => `${paths.slice(0, most).ma
 export const leftLine = (left: readonly string[]): string => `someone changed ${named(left)} on GitHub, so gw left ${left.length === 1 ? "that file" : "those files"} as ${left.length === 1 ? "it is" : "they are"} there`;
 
 export const recipesOutLine = (r: Pick<SaveRecord, "play" | "recipesOut">): string => {
-  const path = `clients/${r.play.split("/")[0]}/${RECIPES_FILE}`;
-  return `gw left out ${path}, because ${r.recipesOut}. ${/secret/.test(r.recipesOut!) ? "Then save again" : "Restore that file from git, or delete it and plan again the plays that reuse its audiences"}`;
+  return `clients/${r.play.split("/")[0]}/${RECIPES_FILE} was left out, because ${r.recipesOut}. ${recipesWayOut(r.recipesOut!)}`;
 };
 
 export const unsureLine = (files: readonly string[]): string => `What is here took the place of GitHub's ${named(files, 10)}, and this folder's git log doesn't say who made ${files.length === 1 ? "that version" : "those versions"}: if someone else works there, look at the changes on GitHub`;
+
+export const onlyThereLine = (clients: readonly string[]): string => `Still on GitHub, and not in this folder: ${clients.length === 1 ? "client" : "clients"} ${named(clients, 10)}. What is there stays: if ${clients.length === 1 ? "it has" : "they have"} to go, delete ${clients.length === 1 ? "its" : "their"} folders under clients/, plays/ and index/ on GitHub`;
 
 /** The command that shows how GitHub's copy differs, and puts this computer's there after a yes. */
 export const useMine = (play: string): string => `gw save ${play} --use-mine`;

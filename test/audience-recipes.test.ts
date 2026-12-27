@@ -68,12 +68,12 @@ describe("Gate B writes a recipe; the next play reuses it (ORCHID-421)", () => {
     const why = "audience-recipes.json failed signature verification (edited by hand?)";
     const before = gateReviewLines(t.f, loadPlay(t.f, one), "B").map((x) => x.text).join("\n");
     expect(before).toContain(`No audience is recorded as a recipe: ${why}`);
-    expect(before).toContain("[lessons/one.md]");
+    expect(before).toMatch(/recipe closed-won-45d[^\n]*, not recorded as a recipe {2}\[lessons\/one\.md\]/);
     expect(before).not.toContain("[audiences.md]");
     const said: string[] = [];
     decideGate(t.f, one, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, report: (l) => said.push(l) });
     expect(isGateApproved(t.f, one, "B")).toBe(true);
-    expect(said.join("\n")).toContain(`Gate B is approved, but not every audience of this play is kept as a recipe for acme's later plays: ${why}. Restore clients/acme/audience-recipes.json from git, or delete it`);
+    expect(said.join("\n")).toContain(`Gate B is approved, but not every audience of this play is kept as a recipe for acme's later plays: ${why}. Restore that file from git, or delete it`);
     expect(readFileSync(recipesPath(t.f, "acme"), "utf8")).toBe('{"recipes":[]}');
   });
 
@@ -118,6 +118,22 @@ describe("Gate B writes a recipe; the next play reuses it (ORCHID-421)", () => {
     // Reviewing the client's audience at Gate A doesn't make it the factory's.
     const facts = await refreshWorkspace(t.f, "acme");
     expect(facts.audiences.companies!.find((a) => a.id === SEEDED)).toMatchObject({ owner: "client", usedBy: ["acme/one", "acme/two"] });
+  });
+
+  test("a play planned while the recipes file is bad hears that the file is, not that the client has no such recipe", async () => {
+    t = tempFactory();
+    approveB(await atGateB("acme", "one"));
+    const two = await atGateA("acme", "two");
+    const signed = readFileSync(recipesPath(t.f, "acme"), "utf8");
+    writeFileSync(recipesPath(t.f, "acme"), JSON.stringify({ ...JSON.parse(signed), recipes: [] }));
+    const wayOut = "Restore that file from git, or delete it and plan again the plays that reuse its audiences";
+    const edited = planErrors(two).join("\n");
+    expect(edited).toContain(`cites recipe closed-won-45d, which can't be looked up: the client's audience-recipes.json failed signature verification (edited by hand?). ${wayOut}`);
+    expect(edited).not.toContain("isn't one of this client's audience recipes");
+    writeFileSync(recipesPath(t.f, "acme"), "{ broken");
+    expect(planErrors(two).join("\n")).toContain(`cites a recipe, but the client's audience-recipes.json isn't valid JSON (edited by hand?). ${wayOut}`);
+    writeFileSync(recipesPath(t.f, "acme"), signed);
+    expect(planErrors(two)).toEqual([]);
   });
 
   test("a play whose Gate B is rejected writes no recipe", async () => {

@@ -887,6 +887,7 @@ Every `source` and `suppression` audience in `## Audiences` carries a Key and a 
 Audience recipes are the cuts a client's approved plays ran on ([Gate B records the cuts as recipes](/guides/running-plays#gate-b-records-the-cuts-as-recipes)). These checks apply only once the client has an `audience-recipes.json`. Plan retries once with the error; if it lands in `manual`, fix `plan.md` and `gw retry <client>/<play>`.
 
 - `cites recipe …, which isn't one of this client's audience recipes`: cite a recipe `audiences.md` lists (`gw client audience list <client>`), or justify the row another way. Recipes never come from another client.
+- `cites recipe …, which can't be looked up: the client's audience-recipes.json failed signature verification`: the file was edited by hand, so the recipe may be missing from it. Restore it from git, or delete it (the client then has no recipes), then `gw retry <client>/<play>`.
 - `cites recipe …, a suppression recipe (…); a source row reuses a source recipe`: the recipe is for the other role.
 - `cites recipe …, which is superseded: …`: the saved audience changed or is gone since the play that recorded it. Resolve the audience again (a `candidate` from `audiences.json`, or `no candidate fits: <reason>`). Gate A refuses the same plan with `was superseded since Plan`, so reject it to Plan.
 - `cites recipe …, whose saved audience is audseg_… (…); name it in the row as an existing audience`: a row that reuses a recipe names that audience's id, as the error's example row shows.
@@ -1819,7 +1820,9 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 
 `What is here took the place of GitHub's …, and this folder's git log doesn't say who made that version` means that `gw` replaced a file on GitHub and can't tell whether a colleague had changed it. If you work there alone, nothing is wrong. Otherwise compare the file in the pull request, and put back what is missing here, then save again. `Replaced there by what is here, at the next save: …`, before you choose a repository, is the same warning ahead of time ([when the log can't say](/guides/factory-in-git#a-change-made-on-github-stays)).
 
-`But gw left out clients/…/audience-recipes.json, because …`: the file here was edited by hand or can't be read, and `gw` signs what it sends. The rest of the play was saved. Restore the file from git, or delete it (the client then has no recipes) and plan again the plays that reuse its audiences. When it says the signing secret is missing, copy `.greenware/secret` from the machine that ran the plays, then save again.
+`But clients/…/audience-recipes.json was left out, because …`: the file here was edited by hand or can't be read, and `gw` signs what it sends. The rest of the play was saved. Restore the file from git, or delete it (the client then has no recipes) and plan again the plays that reuse its audiences. When it says the signing secret is missing, copy `.greenware/secret` from the machine that ran the plays, then save again.
+
+`Still on GitHub, and not in this folder: client …` comes from `gw save --files`: the repository has a client that this folder doesn't. If you removed it on purpose, delete its folders under `clients/`, `plays/` and `index/` on GitHub.
 
 `… changed after it was shown, so that wasn't replaced` comes from `gw save … --use-mine`: the file changed here or on GitHub before your yes was carried out. Read it again and answer again.
 

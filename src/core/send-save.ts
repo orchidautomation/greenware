@@ -202,6 +202,8 @@ export interface Delivered {
   replaced: string[];
   /** Files whose version on GitHub made way, from a commit this folder's git log says nothing about. */
   unsure: string[];
+  /** What GitHub has once this is merged. */
+  there: ReadonlyMap<string, string>;
   known: Known;
 }
 
@@ -466,7 +468,7 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   for (const [path, v] of put) if (v === undefined) end.delete(path);
   else end.set(path, v);
   const unsure = [...doubt].flatMap(([path, was]) => (left.includes(path) || p.over?.[path] || was.every((v) => v === end.get(path)) ? [] : [path])).sort();
-  const outcome = { left, replaced, unsure: [] as string[], differs: Object.fromEntries(left.map((x) => [x, { there: end.get(x) ?? "", mine: mine.get(x)! }])) };
+  const outcome = { left, replaced, unsure: [] as string[], there: end, differs: Object.fromEntries(left.map((x) => [x, { there: end.get(x) ?? "", mine: mine.get(x)! }])) };
   const changed = (from: Map<string, string>) => [...new Set([...from.keys(), ...end.keys()])].filter((x) => from.get(x) !== end.get(x));
 
   const versions = withVersions(known.versions, saved);
@@ -679,10 +681,12 @@ function sharedChanges(f: Factory, git: FactoryGit, s: NonNullable<Parcel["share
   });
 }
 
-/** What GitHub has on its main branch and on a play's (the same when it has none), and what this computer has. */
+/** What GitHub has on its main branch and on a play's (the same when it has none, or main holds it), and what this computer has. */
 export interface Seen {
   main: { at: string; tree: Map<string, string> };
   branch: { at: string; tree: Map<string, string> };
+  /** Where the two parted. */
+  parted: Map<string, string>;
   /** The commit the folder is checked out at, and whether GitHub's main branch holds it. */
   here: Map<string, string>;
   behind: boolean;
@@ -695,10 +699,11 @@ export interface Seen {
   told: (path: string) => boolean;
 }
 
-/** `fromHere`, with `told` for what the log can't say. */
-const isKnownHere = (git: FactoryGit, seen: Seen, at: string, path: string, as?: (v: string) => string): boolean => {
-  const by = fromHere(git, at, path, as);
-  return by === "here" || (by === "before" && seen.told(path));
+/** `fromHere`, with `told` for what the log can't say. A side where nothing changed since the two parted isn't what a save replaces when the other did. */
+const isKnownHere = (git: FactoryGit, seen: Seen, side: Side, path: string, as?: (v: string) => string): boolean => {
+  const by = fromHere(git, seen[side].at, path, as);
+  const [v, other, parted] = [seen[side].tree, seen[side === "main" ? "branch" : "main"].tree, seen.parted].map((x) => (as ? as(x.get(path) ?? "") : x.get(path)));
+  return by === "here" || (by === "before" && (v !== parted || other === v) && seen.told(path));
 };
 
 /**
@@ -713,12 +718,12 @@ export function recognize(git: FactoryGit, seen: Seen, mine: Map<string, string>
     known.versions = withVersions(known.versions, [[path, v]]);
     known.wrote[path] = v;
   };
-  for (const { at, tree } of [main, branch]) for (const [path, v] of tree) {
+  for (const side of ["main", "branch"] as const) for (const [path, v] of seen[side].tree) {
     if (!isOwn(path) || known.versions[path]?.includes(v)) continue;
-    if ([mine, sent].some((x) => x.get(path) === v) || isKnownHere(git, seen, at, path)) own(path, v);
+    if ([mine, sent].some((x) => x.get(path) === v) || isKnownHere(git, seen, side, path)) own(path, v);
   }
   // Taken out there, and here again: the next save puts it back.
-  for (const path of mine.keys()) if (isOwn(path) && !known.versions[path] && !main.tree.has(path) && !branch.tree.has(path)) isKnownHere(git, seen, main.at, path);
+  for (const path of mine.keys()) if (isOwn(path) && known.versions[path]?.at(-1) !== "" && !main.tree.has(path) && [undefined, seen.parted.get(path)].includes(branch.tree.get(path))) isKnownHere(git, seen, "main", path);
   for (const was of [...(behind ? [here] : []), sent]) for (const [path, v] of was) if (isOwn(path) && !main.tree.has(path) && !known.wrote[path]) own(path, v);
   return known;
 }
@@ -727,20 +732,20 @@ export function recognize(git: FactoryGit, seen: Seen, mine: Map<string, string>
 export function recognizePlay(git: FactoryGit, ref: PlayRef, seen: Seen, mine: Map<string, string>, parts: Map<string, string[]>, had?: Known): Known {
   const play = refString(ref);
   const known = recognize(git, seen, mine, (p) => (p.startsWith(`plays/${play}/`) && playFileKind(p.slice(`plays/${play}/`.length)) === "saved") || p === indexPath(ref) || p === lessonsPath(ref), had);
-  const sides = [seen.main, seen.branch];
   for (const [file, page] of sharedFiles()) {
     const [path, pagePath, mark] = [`clients/${ref.client}/${file}`, `clients/${ref.client}/${page}`, markOf(ref.client, file)];
     const part = (tree: Map<string, string>) => fingerprint(partOf(file, textAt(git, tree, path), play).own);
     const as = (v: string) => part(new Map([[path, v]]));
     const ours = [fingerprint(parts.get(path) ?? []), part(seen.sent)];
-    for (const { at, tree } of sides) {
+    for (const side of ["main", "branch"] as const) {
+      const { tree } = seen[side];
       const v = part(tree);
-      if (v !== PART_NONE && !known.versions[mark]?.includes(v) && (ours.includes(v) || isKnownHere(git, seen, at, path, as))) {
+      if (v !== PART_NONE && !known.versions[mark]?.includes(v) && (ours.includes(v) || isKnownHere(git, seen, side, path, as))) {
         known.versions = withVersions(known.versions, [[mark, v]]);
         known.wrote[mark] = v;
       }
       const id = tree.get(pagePath);
-      if (id && ([mine, seen.sent].some((x) => x.get(pagePath) === id) || isKnownHere(git, seen, at, pagePath))) known.versions = withVersions(known.versions, [[pagePath, id]]);
+      if (id && ([mine, seen.sent].some((x) => x.get(pagePath) === id) || isKnownHere(git, seen, side, pagePath))) known.versions = withVersions(known.versions, [[pagePath, id]]);
     }
   }
   return known;

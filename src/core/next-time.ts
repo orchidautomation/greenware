@@ -14,7 +14,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "./artifacts.ts";
-import { RECIPES_FILE, readRecipesFile } from "./audience-recipes.ts";
+import { RECIPES_FILE, readRecipesFile, recipesWayOut } from "./audience-recipes.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { readText, writeAtomic } from "./fsutil.ts";
 import { verifyRecord } from "./integrity.ts";
@@ -158,7 +158,9 @@ export function nextTime(f: Factory, ref: PlayRef, approvals: { a: Approval | nu
   // A recipes file gw can't trust takes no new one, so the audience is kept as a lesson then.
   const noRecipes = recipesProblem(f, ref) !== null;
   for (const x of audiencesUsed(f, ref)) {
-    kept.push({ kind: "audience", text: `${x.role}: ${short(x.name, 160)}${x.why ? ` (${short(x.why, 240)})` : ""}`, home: !noRecipes && /^audience\.(?:source|suppression)\./.test(x.key) ? `${client}/audiences.md` : lessonsPath(ref) });
+    const recipe = /^audience\.(?:source|suppression)\./.test(x.key);
+    // The plan's reason may cite a recipe: nothing under that name can be relied on then.
+    kept.push({ kind: "audience", text: `${x.role}: ${short(x.name, 160)}${x.why ? ` (${short(x.why, 240)})` : ""}${recipe && noRecipes ? ", not recorded as a recipe" : ""}`, home: recipe && !noRecipes ? `${client}/audiences.md` : lessonsPath(ref) });
   }
   const own = [...choices(f, ref, approvals.a, approvals.b), ...corrections(f, ref), ...problems(f, play)].map((x): Lesson => ({ ...x, home: lessonsPath(ref) }));
   // Approved again: a lesson keeps the number later plays name it by, and one a person took out stays out.
@@ -181,7 +183,7 @@ export function nextTimeLines(f: Factory, ref: PlayRef, approvals: { a: Approval
   const found = nextTime(f, ref, approvals);
   if (!found.length) return [];
   const problem = recipesProblem(f, ref);
-  return [`For next time: approving Gate B also keeps these for ${ref.client}'s later plays:`, ...found.map((x) => `  ${lessonLine(x)}  [${x.home.split("/").slice(2).join("/")}]`), ...(problem && audiencesUsed(f, ref).length ? [`  No audience is recorded as a recipe: ${problem}. Restore clients/${ref.client}/${RECIPES_FILE} from git, or delete it, before you approve`] : [])];
+  return [`For next time: approving Gate B also keeps these for ${ref.client}'s later plays:`, ...found.map((x) => `  ${lessonLine(x)}  [${x.home.split("/").slice(2).join("/")}]`), ...(problem && audiencesUsed(f, ref).length ? [`  No audience is recorded as a recipe: ${problem}. ${recipesWayOut(problem)}`] : [])];
 }
 
 /**
