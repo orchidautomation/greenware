@@ -8,11 +8,12 @@ import { bareId, calledFunctions } from "./function-contracts.ts";
 import { sha256 } from "./fsutil.ts";
 import type { GoLiveEdit } from "./golive.ts";
 import { canonical } from "./integrity.ts";
-import { isUnread, livePlays, targetOf } from "./live-plays.ts";
+import { isUnread, livePlays, pauseTarget, targetOf } from "./live-plays.ts";
 import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, startedBy, strings } from "./live-starts.ts";
 import { heldLists } from "./held-lists.ts";
+import { otherPauses } from "./pause-record.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { listPlays, listPlaysWithProblems, playDir, type PlayRef, refString } from "./play.ts";
+import { listPlays, listPlaysWithProblems, loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { quoted } from "./printable.ts";
 import { visible } from "./reasons.ts";
 import type { PlayState } from "./schemas.ts";
@@ -43,9 +44,16 @@ export interface Unchecked {
   why: string;
 }
 
+/** A play a person paused, that would run all the same: it starts only when a person says yes to a question that names it. */
+export interface PausedPlay {
+  ref: string;
+  why: string;
+}
+
 export interface ListCheck {
   blocked: Block[];
   unchecked: Unchecked[];
+  paused: PausedPlay[];
 }
 
 /** The play that brings a live workflow's list up to date: a change to a live play is a new play, approved like any other. */
@@ -80,6 +88,25 @@ function claims(f: Factory, client: string): Claims {
     if (id) claim(id, play);
   }
   return { byId, lost: lostPlays(f, client) };
+}
+
+interface Pause extends PausedPlay {
+  /** Null when its record is damaged and nothing else says which workflow it stopped. */
+  workflowId: string | null;
+}
+
+/** Every play of the client a person paused, or may have: a record that can't be used is never read as "not paused". */
+function pausesOf(f: Factory, client: string): Pause[] {
+  return otherPauses(f, { client, id: "" }).map(({ ref: play, record, problem }) => {
+    const ref = refString(play);
+    if (record) return { ref, workflowId: record.workflowId, why: `${ref} is paused (gw pause, ${record.pausedAt.slice(0, 10)}) and would run again` };
+    let workflowId: string | null = null;
+    try {
+      const target = pauseTarget(f, loadPlay(f, play));
+      if (typeof target !== "string") workflowId = target.workflowId;
+    } catch {}
+    return { ref, workflowId, why: `${ref} may be paused, and ${workflowId ? "would" : "may"} run again: ${problem}` };
+  });
 }
 
 /** Why a play may not start on the lists saved now, or null. `steps`: its live versions, as read from Clay. */
@@ -117,15 +144,22 @@ export interface WouldRun {
 /** One client's workflows and plays, to ask what a start would run. */
 export class ListGuard {
   private readonly claims: Claims;
+  private readonly pauses: Pause[];
   constructor(private readonly f: Factory, private readonly client: string, private readonly map: LiveMap) {
     this.claims = claims(f, client);
+    this.pauses = pausesOf(f, client);
+  }
+
+  /** Workflows Clay may call unpublished, and that count all the same: each is a play's, or was paused as one. */
+  own(): Set<string> {
+    return new Set([...this.claims.byId.keys(), ...this.pauses.flatMap((x) => x.workflowId ?? [])]);
   }
 
   /** What starting these workflows runs. A play's workflow counts though Clay says it isn't published: that isn't proof a call can't start it. */
   reach(ids: Iterable<string>, into: WouldRun = { ids: new Set(), direct: new Set(), unread: new Set(), unchecked: [] }): WouldRun {
     for (const id of ids) {
       into.direct.add(id);
-      const runs = reachedFrom(this.map, id, this.claims.byId.keys());
+      const runs = reachedFrom(this.map, id, this.own());
       runs.ids.forEach((x) => into.ids.add(x));
       runs.unread.forEach((x) => into.unread.add(x));
     }
@@ -186,7 +220,9 @@ export class ListGuard {
     }
     // A workflow no readable play claims may be the one a damaged record is about.
     if (unowned) for (const x of this.claims.lost) blocked.set(x.ref, { ref: x.ref, why: `it may start too, and nobody can tell which opt-out lists it holds: ${x.why}`, next: "gw doctor" });
-    return { blocked: [...blocked.values()], unchecked: [...unchecked.values()] };
+    // Which play a damaged pause was of may not be known either: then it may be any of them.
+    const paused = this.pauses.filter((x) => (x.workflowId ? run.ids.has(x.workflowId) : run.ids.size > 0)).map((x) => ({ ref: x.ref, why: x.why }));
+    return { blocked: [...blocked.values()], unchecked: [...unchecked.values()], paused };
   }
 
   private whose(id: string): string {
@@ -199,27 +235,31 @@ export class ListGuard {
   }
 }
 
-/** The JSON a command sends with `--input`, inline or from a file; the last one counts, as for Clay. */
-function inputOf(args: readonly string[], from: number): { body: Record<string, unknown>; args: string[] } | null {
+/**
+ * The arguments with the JSON of `--input` in them, inline, however it was given; the last one counts, as for Clay. What
+ * is checked is what is sent: a file is read once, here. Only a schedule's and a signal's input is checked.
+ */
+function withInput(path: readonly string[], args: string[]): string[] {
+  if (path[0] !== "schedules" && path[0] !== "signals") return args;
   let raw: string | undefined;
   const rest: string[] = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
-    if (i >= from && a === "--input") raw = args[++i];
-    else if (i >= from && a.startsWith("--input=")) raw = a.slice(8);
+    if (i >= path.length && a === "--input") raw = args[++i] ?? "";
+    else if (i >= path.length && a.startsWith("--input=")) raw = a.slice(8);
     else rest.push(a);
   }
-  if (raw === undefined) return null;
+  if (raw === undefined) return args;
+  const whose = `the ${path[0].slice(0, -1)}'s --input`;
   const text = raw.trim();
   let body: unknown;
   try {
     body = JSON.parse(/^[{[]/.test(text) ? text : readFileSync(text, "utf8"));
   } catch (e) {
-    throw new StartRefused(`Can't read the schedule's --input to check what it would start: ${(e as Error).message}. Pass inline JSON or a readable file. No action was performed.`);
+    throw new StartRefused(`Can't read ${whose} to check what it would start: ${(e as Error).message}. Pass inline JSON or a readable file. No action was performed.`);
   }
-  if (!body || typeof body !== "object" || Array.isArray(body)) throw new StartRefused("The schedule's --input isn't a JSON object. No action was performed.");
-  // Sent as it was read: a file changed in between can't carry something nobody checked.
-  return { body: body as Record<string, unknown>, args: [...rest, "--input", JSON.stringify(body)] };
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new StartRefused(`${whose[0]!.toUpperCase()}${whose.slice(1)} isn't a JSON object. No action was performed.`);
+  return [...rest, "--input", JSON.stringify(body)];
 }
 
 /** A command that may start something was refused before it was sent. */
@@ -265,22 +305,22 @@ export function startsNothing(path: readonly string[], args: readonly string[]):
 
 /**
  * The one answer to "after this command, which plays can run that couldn't before, or whom can they now reach?". Null:
- * none. A command it doesn't know may start any of them. `send`: the arguments the answer is about.
+ * none. A command it doesn't know may start any of them. `args`: as they are sent, with the JSON of `--input` in them.
  */
-function startsAfter(s: Reads, guard: ListGuard, map: LiveMap, path: readonly string[], args: string[]): { send: string[]; run: WouldRun } | null {
+function startsAfter(s: Reads, guard: ListGuard, map: LiveMap, path: readonly string[], args: string[]): WouldRun | null {
   if (startsNothing(path, args)) return null;
   const command = path.join(" ");
   const id = args[path.length] ?? "";
   const reach = (ids: Iterable<string>) => {
     const all = [...ids];
-    return all.length ? { send: args, run: guard.reach(all) } : null;
+    return all.length ? guard.reach(all) : null;
   };
   switch (command) {
     case "schedules create":
     case "schedules update": {
-      const input = inputOf(args, path.length);
-      if (!input) return null; // Clay refuses it: there is nothing to change.
-      const { body, args: send } = input;
+      const at = args.indexOf("--input", path.length);
+      if (at < 0) return null; // Clay refuses it: there is nothing to change.
+      const body = JSON.parse(args[at + 1]!) as Record<string, unknown>;
       let was: Record<string, unknown> = {};
       if (command === "schedules update") {
         if (body.status === "paused") return null;
@@ -292,7 +332,7 @@ function startsAfter(s: Reads, guard: ListGuard, map: LiveMap, path: readonly st
         was = found;
       }
       const next = { ...was, ...body } as { name?: unknown; prompt?: unknown };
-      return { send, run: guard.schedule({ id: id && !id.startsWith("-") ? id : "(new)", name: String(next.name ?? "new schedule"), prompt: String(next.prompt ?? "") }) };
+      return guard.schedule({ id: id && !id.startsWith("-") ? id : "(new)", name: String(next.name ?? "new schedule"), prompt: String(next.prompt ?? "") });
     }
     case "signals resume":
     case "signals update": {
@@ -322,7 +362,7 @@ function startsAfter(s: Reads, guard: ListGuard, map: LiveMap, path: readonly st
       return reach(target ? [target] : []); // without an id clayx refuses it
     }
     default:
-      return { send: args, run: guard.anything(command) };
+      return guard.anything(command);
   }
 }
 
@@ -336,7 +376,7 @@ export interface StartAnswer {
 }
 
 /** What a command would start, checked: blocked ones are refused here, and the rest is for the caller to say or ask. */
-function checkedReach(f: Factory, client: string, who: string, path: readonly string[], args: string[]): { send: string[]; unchecked: Unchecked[]; runs: string[] } | null {
+function checkedReach(f: Factory, client: string, who: string, path: readonly string[], args: string[]): (Asked & { runs: string[] }) | null {
   if (startsNothing(path, args)) return null;
   const s = new Reads(f, { client, id: "-" }, who);
   const unread = (why: string) => new StartRefused(visible(`Couldn't read what \`clay ${path.join(" ")}\` would start, so nobody can tell which opt-out lists would be used: ${why}. No action was performed.`));
@@ -351,12 +391,24 @@ function checkedReach(f: Factory, client: string, who: string, path: readonly st
   }
   if (!after) return null;
   if (s.unread.length) throw unread(s.unread[0]!);
-  const { blocked, unchecked } = guard.check(after.run);
+  const { blocked, unchecked, paused } = guard.check(after);
   if (blocked.length) throw new StartRefused(visible(`${blocked.map((x) => `${x.ref}: ${x.why}${x.next ? `. Fix it: ${x.next}` : ""}`).join("; ")}. No action was performed.`));
-  return { send: after.send, unchecked, runs: guard.names(after.run) };
+  return { unchecked, paused, runs: guard.names(after) };
 }
 
-const notChecked = (list: Unchecked[]) => (list.length ? [`Opt-out lists not checked: ${list.map((x) => x.why).join("; ")}.`] : []);
+/** What a person has to know, and say yes to, before something starts. */
+type Asked = Pick<ListCheck, "unchecked" | "paused">;
+const askedLines = ({ unchecked, paused }: Asked) => [
+  ...(unchecked.length ? [`Opt-out lists not checked: ${unchecked.map((x) => x.why).join("; ")}.`] : []),
+  ...(paused.length ? [`Paused by a person: ${paused.map((x) => x.why).join("; ")}.`] : []),
+];
+/** The one question about all of it. It names each paused play: that is the only yes that starts one here. */
+function askedQuestion({ unchecked, paused }: Asked): string[] {
+  const names = paused.map((x) => x.ref).join(", ");
+  if (!unchecked.length && !names) return [];
+  const start = names ? `start ${names} though ${paused.length === 1 ? "it is" : "they are"} paused?` : "start it?";
+  return [unchecked.length ? `Did you check those opt-out lists yourself, and ${start}` : start[0]!.toUpperCase() + start.slice(1)];
+}
 
 function ask(lines: string[], questions: string[], about: unknown, agreed: string | undefined): void {
   if (!questions.length) return;
@@ -366,39 +418,39 @@ function ask(lines: string[], questions: string[], about: unknown, agreed: strin
 
 /**
  * Holds every `gw action` to the same check as `gw resume`: refused while a play that could run holds an old opt-out
- * list, with no override. Whose a thing is, and whether an unchecked list is fine, are two questions, and only a person
- * at a terminal answers them. Returns the arguments to send.
+ * list, with no override. Whose a thing is, and whether an unchecked list is fine or a paused play may run, are two
+ * questions, and only a person at a terminal answers them. Returns the arguments to send.
  */
 export function checkedStart(f: Factory, ref: PlayRef, path: readonly string[], args: string[], answer: StartAnswer = {}): string[] {
-  const got = checkedReach(f, ref.client, "gw action", path, args);
-  if (!got) return args;
-  const lines = notChecked(got.unchecked);
+  if (classify([...args]).help) return args;
+  const send = withInput(path, args);
+  const got = checkedReach(f, ref.client, "gw action", path, send);
+  if (!got) return send;
+  const lines = askedLines(got);
   // A new schedule is paused as soon as it is made: starting it later asks.
   if (path.join(" ") === "schedules create") {
     for (const l of lines) answer.say?.(visible(l));
-    return got.send;
+    return send;
   }
   const ids = answer.acknowledged ?? [];
   ask(lines, [
     ...(ids.length ? [`Did you check in Clay that ${ids.map(visible).join(", ")} ${ids.length === 1 ? "is" : "are"} the client's, and do you mean to change ${ids.length === 1 ? "it" : "them"}?`] : []),
-    ...(lines.length ? ["Did you check those opt-out lists yourself, and start it?"] : []),
-  ], got.send, answer.agreed);
-  return got.send;
+    ...askedQuestion(got),
+  ], send, answer.agreed);
+  return send;
 }
 
 /** What a person is told before the filter of a saved audience changes under live plays. Throws while one of them holds an old opt-out list. */
-export function audienceReach(f: Factory, client: string, who: string, args: string[]): string[] {
+export function audienceReach(f: Factory, client: string, who: string, args: string[]): { lines: string[]; questions: string[] } {
   const got = checkedReach(f, client, who, ["audiences", "update"], args);
-  return got ? [`Live plays and workflows this audience starts or feeds, which would reach whoever it now holds: ${got.runs.join(", ")}.`, ...notChecked(got.unchecked)] : [];
+  if (!got) return { lines: [], questions: [] };
+  return { lines: [`Live plays and workflows this audience starts or feeds, which would reach whoever it now holds: ${got.runs.join(", ")}.`, ...askedLines(got)], questions: ["Change who they reach?", ...askedQuestion(got)] };
 }
 
 /** `gw clay audiences update` by a person: free to do while nothing live uses the audience; otherwise checked, and asked. */
 export function checkedAudienceUpdate(f: Factory, client: string, args: string[], agreed?: string): void {
-  const lines = audienceReach(f, client, "gw clay", args);
-  ask(lines, [
-    ...(lines.length ? ["Change who they reach?"] : []),
-    ...(lines.length > 1 ? ["Did you check those opt-out lists yourself?"] : []),
-  ], args, agreed);
+  const { lines, questions } = audienceReach(f, client, "gw clay", args);
+  ask(lines, questions, args, agreed);
 }
 
 /**

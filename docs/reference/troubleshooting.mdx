@@ -1623,6 +1623,10 @@ An opt-out list changed since a play that would start again went live, so starti
 
 Something that would start, or that the draft you are approving calls, isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
 
+### "Paused by a person: … would run again" (`gw action`, `gw clay audiences update`)
+
+What you are about to start or change also runs a play somebody stopped with `gw pause`, directly or through a workflow it calls. The question names that play. Answer `n` to leave it paused, and ask whoever paused it. To start the play itself again, use `gw resume <client>/<play>`. `may be paused` means its pause record is damaged: `gw pause <client>/<play>` stops it again and writes a new one.
+
 ### "a new filter changes who live plays reach" or "Live plays and workflows this audience starts or feeds" (`gw clay audiences update`)
 
 A live play runs on that saved audience, reads it in a step, or listens to a signal that watches it, so a new filter changes who it contacts. Greenware checks those plays' opt-out lists and asks you at the terminal before it sends the change. An audience nothing live uses is changed without a question.

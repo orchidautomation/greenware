@@ -992,13 +992,19 @@ Before it sends an action, Greenware works out which plays could run after it th
 Two things are asked at the terminal, one after the other, and no flag answers them:
 
 - whether an ID you gave with `--acknowledge-unowned` is the client's, when the action starts something
-- whether you checked the opt-out lists of anything that would start and that Greenware can't check itself, such as a workflow no play here made
+- whether you checked the opt-out lists of anything that would start and that Greenware can't check itself, such as a workflow no play here made; and whether a play you paused with [`gw pause`](#gw-pause) may run all the same. Both are one question, and it names each paused play, wherever it is in the chain
 
 ```txt
 Opt-out lists not checked: the Clay schedule "Monday run" names wf_elsewhere, which no
 play here made.
-Did you check those opt-out lists yourself, and start it? [y/N] ›
+Paused by a person: acme/champions-02 is paused (gw pause, 2026-12-27) and would run again.
+Did you check those opt-out lists yourself, and start acme/champions-02 though it is
+paused? [y/N] ›
 ```
+
+A yes starts it this way only: the play's own triggers stay paused until `gw resume acme/champions-02`.
+
+A schedule or signal `--input` file is read once. What Greenware checked is what it sends, so a change to the file in between has no effect.
 
 Without a terminal (a script, an agent) such an action is refused, and nothing is sent.
 

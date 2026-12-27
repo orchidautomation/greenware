@@ -226,6 +226,82 @@ test("what nobody can check is asked at a terminal: no flag answers it, and none
   expect(scheduleStatus()).toBe("active");
 });
 
+test("a play somebody paused is started only by a yes that names it, called directly or through another workflow", async () => {
+  listed("acme/lookalikes");
+  addWorkflow(f, "wf_between", "Between", { calls: d.workflowId });
+  await pausePlay(f, d.ref);
+  setSchedule({ status: "paused", prompt: `Run ${wf}` });
+  const starts = [["schedules", "update", ID, "--input", '{"status":"active"}'], ["routines", "create", "workflow", wf, "--name", "From the API"]];
+  const says = /acme\/second is paused \(gw pause, \d{4}-\d\d-\d\d\) and would run again/;
+  // Nothing P runs is paused: no question.
+  expect(act(...starts[0]!).exitCode).toBe(0);
+  setSchedule({ status: "paused" });
+  for (const [to, question] of [[d.workflowId, "Start acme/second though it is paused?"], ["wf_between", "Did you check those opt-out lists yourself, and start acme/second though it is paused?"]] as const) {
+    editPublished(f, wf, (g) => void (g.nodes = g.nodes.filter((n) => n.id !== "nd_calls")));
+    calls(ref, to);
+    for (const args of starts) {
+      const start = (agreed?: string) => runPersonAction(f, ref, args, true, { agreed });
+      await expect(asPerson(start, person(null).at)).rejects.toThrow(says);
+      const no = person(["n"]);
+      expect(await asPerson(start, no.at)).toBeNull();
+      expect(no.asked).toEqual([`${question} [y/N] › `]);
+      expect(no.said.join(" ").replace(/\s+/g, " ")).toMatch(says);
+    }
+  }
+  expect(scheduleStatus()).toBe("paused");
+  expect(twinState(f).routines).toEqual({});
+  expect((await asPerson((agreed) => runPersonAction(f, ref, starts[0]!, true, { agreed }), person(["y"]).at))?.exitCode).toBe(0);
+  expect(scheduleStatus()).toBe("active");
+});
+
+test("a pause record that can't be read counts as paused for whatever may start that play", async () => {
+  await pausePlay(f, d.ref);
+  writeFileSync(pausePath(f, d.ref), "{");
+  const start = () => checkedStart(f, ref, ["routines", "create"], ["routines", "create", "workflow", wf, "--name", "x"]);
+  expect(start()).toContain(wf);
+  calls(ref, d.workflowId);
+  expect(start).toThrow(/acme\/second may be paused, and would run again: the pause record of acme\/second can't be read/);
+  // Nothing says which workflow it stopped, so it may be any of them.
+  rmSync(join(playDir(f, d.ref), "published.json"));
+  rmSync(join(playDir(f, d.ref), "snapshot.json"));
+  editPublished(f, wf, (g) => void (g.nodes = g.nodes.filter((n) => n.id !== "nd_calls")));
+  expect(start).toThrow(/acme\/second may be paused, and may run again/);
+});
+
+test("a new filter for an audience names the paused play it would reach", async () => {
+  editPublished(f, wf, (g) => g.triggers.push({ id: "trg_aud", nodeId: "tn_aud", triggerType: "audience_segment", status: "live", settings: { segmentId: "audseg_x", entityType: "companies" } }));
+  calls(ref, d.workflowId);
+  const reach = () => audienceReach(f, "acme", "gw clay", ["audiences", "update", "audseg_x", "--filter", "{}"]);
+  expect(reach().questions).toEqual(["Change who they reach?"]);
+  await pausePlay(f, d.ref);
+  expect(reach()).toEqual({ lines: [expect.stringContaining("acme/second"), expect.stringContaining("Paused by a person: acme/second is paused")], questions: ["Change who they reach?", "Start acme/second though it is paused?"] });
+});
+
+test("what was read from a file is what is sent, so changing the file in between changes nothing", () => {
+  listed("acme/lookalikes");
+  setSchedule({ prompt: `Run ${wf}` });
+  signal();
+  const file = join(f.root, "input.json");
+  const sent = (...args: string[]) => checkedStart(f, ref, args.slice(0, 2), [...args, "--input", file]).slice(-2);
+  // Each of these starts nothing, and still goes out as it was read.
+  writeFileSync(file, '{"status":"paused"}');
+  expect(sent("schedules", "update", ID)).toEqual(["--input", '{"status":"paused"}']);
+  writeFileSync(file, '{"status":"completed"}');
+  expect(sent("schedules", "update", ID)).toEqual(["--input", '{"status":"completed"}']);
+  writeFileSync(file, '{"segmentIds":["audseg_x"]}');
+  expect(sent("signals", "create", "--type", "News")).toEqual(["--input", '{"segmentIds":["audseg_x"]}']);
+  signal({ runStatus: "Paused" });
+  expect(sent("signals", "update", "td_a")).toEqual(["--input", '{"segmentIds":["audseg_x"]}']);
+});
+
+test("resuming a play leaves alone a start that leads to a paused play Clay calls unpublished", async () => {
+  calls(ref, d.workflowId);
+  await pausePlay(f, d.ref);
+  await pausePlay(f, ref);
+  unpublish(f, d.workflowId);
+  expect(await previewResume(f, ref)).toMatchObject({ starts: [], left: [{ why: expect.stringContaining("acme/second, which is still paused") }] });
+});
+
 test("a completed schedule isn't revived by a later end date while a play it runs holds an old list", () => {
   listed("acme/lookalikes");
   old(ref);
