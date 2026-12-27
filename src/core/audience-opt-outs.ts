@@ -19,18 +19,10 @@ import type { AudienceMapCut, AudienceMapEntry, AudienceMapPart, OptOutAnswer, O
 type Entity = OptOutItem["entityType"];
 type Value = OptOutValue["value"];
 
-/** A field with more different values than this is named with how many it has: nobody reads a list of them. */
+/** The page shows every value of a field with up to this many. Of any other it says how many there are. */
 const FEW_VALUES = 25;
 /** Up to this many are kept when one of them looks like an opt-out, so a new one is noticed. Past it only those that look like it are. */
 const KEPT_VALUES = 100;
-/** A field that isn't one shows its values up to this many, when they take no more room than this. */
-const SHORT = 6;
-const ROOM = 80;
-/** Of any other it shows this many, the most common. */
-const COMMON = 3;
-/** When this share of those with a value have one of their own (an email), its most common ones say nothing. */
-const OWN = 0.9;
-const NAMED = 10;
 const NEWS_NAMED = 5;
 /** Company lists cut by the same fields are one count from this many on. */
 const FOLDED = 3;
@@ -47,6 +39,11 @@ const day = (iso: string) => iso.slice(0, 10);
 export const itemKey = (i: Pick<OptOutItem, "entityType" | "kind" | "id">): string => `${i.entityType}:${i.kind}:${i.id}`;
 const listKey = (l: OptOuts["unread"][number]) => `${l.entityType}:${l.kind}:*`;
 export const yesNo = (type: string | undefined): boolean => /^(?:boolean|checkbox)$/i.test(type ?? "");
+/** The operators Clay lists for these types include NotEmpty. A select, and any type it doesn't list, is asked for each value by name. */
+const byValue = (type: string | undefined) => !/^(?:text|longtext|string|email|url|image|json|unknown|number|integer|currency|percent.*|.*date.*)$/i.test(type ?? "unknown");
+/** Everybody a field says something of. Null when it holds no value to ask for. */
+export const filledIn = (entity: keyof typeof ROOTS, x: { id: string; dataType?: string }, values: readonly Value[]): unknown =>
+  !byValue(x.dataType) ? all(leaf(entity, x.id, "NotEmpty")) : values.length ? any(values.map((value) => leaf(entity, x.id, "Equal", { value }))) : null;
 const isNumber = (type: string | undefined) => /^(?:number|integer|currency|percent)/i.test(type ?? "");
 
 const ROOTS = { companies: ["account_entity_field_values", "ACCOUNT"], people: ["contact_entity_field_values", "CONTACT"], deals: ["opportunity", "CUSTOM"] } as const;
@@ -77,22 +74,20 @@ export function audienceItem(a: WorkspaceAudience, entityType: Entity, names: Fi
 /** Whether a field is on the list as an opt-out whatever it holds. */
 export const namedForIt = (name: string, mapped: boolean): boolean => mapped || optOutField(name) !== null;
 
-/** What is kept of a field's values. They can be names and notes, so only a short list is, or one a person has to weigh. */
-export function keptValues(values: OptOutValue[], always: boolean): Pick<OptOutItem, "values" | "different" | "plain" | "common"> {
+/** What is kept of a field's values. They can be names and notes, so only a short list is, or one a person has to weigh. One that is asked for by its values keeps them all. */
+export function keptValues(values: OptOutValue[], always: boolean, dataType?: string): Pick<OptOutItem, "values" | "different" | "plain"> {
   if (!values.length) return { values: [], plain: "empty" };
-  if (values.length <= FEW_VALUES) return { values };
+  if (values.length <= FEW_VALUES || (always && byValue(dataType))) return { values };
   const suspect = values.filter((v) => looks(v.value));
   if (values.length <= KEPT_VALUES && (always || suspect.length)) return { values };
   const some = always ? values.filter((v) => suspect.includes(v) || plainNo(v)) : suspect;
-  const filled = values.reduce((k, v) => k + v.count, 0);
-  const common = values.length < filled * OWN ? byCount(values.filter((v) => !suspect.includes(v))).slice(0, COMMON) : [];
-  return { ...(some.length ? { values: some } : {}), ...(common.length ? { common } : {}), different: values.length, plain: "many" };
+  return { ...(some.length ? { values: some } : {}), different: values.length, plain: "many" };
 }
 const byCount = (values: readonly OptOutValue[]) => [...values].sort((a, b) => b.count - a.count);
 const plainNo = (v: OptOutValue) => PLAIN_NO.test(String(v.value).trim());
 
 /** What a field's name and its values suggest. A field a person mapped to "do not contact" is one, whatever it is called. */
-export function fieldItem(x: { id: string; name: string; dataType: string }, entityType: Entity, read: Pick<OptOutItem, "values" | "count" | "failed" | "different" | "partly" | "plain" | "common">, mapped: boolean): OptOutItem {
+export function fieldItem(x: { id: string; name: string; dataType: string }, entityType: Entity, read: Pick<OptOutItem, "values" | "count" | "failed" | "different" | "partly" | "plain" | "unlisted">, mapped: boolean): OptOutItem {
   const says = mapped ? "yes" : optOutField(x.name);
   const values = read.values ?? [];
   const suspect = values.filter((v) => looks(v.value));
@@ -102,14 +97,16 @@ export function fieldItem(x: { id: string; name: string; dataType: string }, ent
   return { id: x.id, kind: "field", entityType, name: oneLine(x.name), dataType: x.dataType, ...read, guess: says === "yes" ? "out" : says || suspect.length ? "check" : "rest", ...(fine.length ? { fine } : {}), ...(only.length ? { only } : {}) };
 }
 
+export const NEVER_LISTED = "Clay never gives the values of a list or related field";
 /** Whether nobody could be left out by it: it holds every record, or nobody knows whom. */
-const holdsNobody = (i: OptOutItem): string | null => (i.kind === "field" ? null : !i.filter ? "its filter couldn't be read" : conjuncts(i.filter).length ? null : "its filter is empty, so it holds every record");
+const holdsNobody = (i: OptOutItem): string | null => (i.kind === "field" ? (i.unlisted ? NEVER_LISTED : filterOf(i) ? null : i.failed ? "its values couldn't be read" : "it holds no value yet that would mean it") : !i.filter ? "its filter couldn't be read" : conjuncts(i.filter).length ? null : "its filter is empty, so it holds every record");
 
-/** Everybody an item says it of. In a field that is every value but the ones marked as fine, so one nobody has used yet counts too. */
+/** Everybody an item says it of, or null when Clay can't be asked for them. In a field that is every value but the ones marked as fine, so one nobody has used yet counts too. */
 function filterOf(i: OptOutItem): unknown {
   const fine = i.fine ?? [];
   if (i.kind === "audience") return i.filter;
   if (yesNo(i.dataType)) return all(leaf(i.entityType, i.id, fine.includes(true) ? "False" : "True"));
+  if (i.unlisted) return null;
   if (i.only?.length) return any(i.only.map((value) => leaf(i.entityType, i.id, "Equal", { value })));
   if (isNumber(i.dataType) && fine.length) {
     // Clay can't say "isn't 0" of a number, so it is everything on either side.
@@ -118,6 +115,7 @@ function filterOf(i: OptOutItem): unknown {
     const under = (value: number) => leaf(i.entityType, i.id, "LessThan", { value });
     return any([under(at[0]!), ...at.slice(1).map((v, k) => all(over(at[k]!), under(v))), over(at.at(-1)!)]);
   }
+  if (byValue(i.dataType)) return filledIn(i.entityType, i, (i.values ?? []).map((v) => v.value).filter((v) => !fine.includes(v)));
   return all(leaf(i.entityType, i.id, "NotEmpty"), ...fine.map((value) => leaf(i.entityType, i.id, "NotEqual", { value })));
 }
 /** How many that is, as far as its own reading says. */
@@ -140,24 +138,24 @@ export interface News {
   first: boolean;
   /** It couldn't be read, so no yes settles it. */
   unread?: true;
-  /** For new values in fields that aren't opt-outs, which are one line: the fields, and the same in few words for a gate. */
+  /** The fields it is about, when they are new values: a gate names every one of them. */
   fields?: string[];
+  /** The same in few words, for a gate. */
   short?: string;
 }
 
 const called = (i: OptOutItem) => `${i.kind === "field" ? "the field " : ""}${quoted(i.name)}${i.entityType === "companies" ? " (companies)" : ""}`;
-const CUT = 40;
-const brief = (value: Value) => quoted(String(value).length > CUT ? `${String(value).slice(0, CUT - 1)}…` : String(value));
-const valueSays = (v: OptOutValue) => `${quoted(String(v.value))} (${n(v.count)})`;
+/** A value longer than this is cut on the page, and shorter still at a gate. */
+const CUT = 200;
+const cutTo = (value: Value, most: number) => quoted(String(value).length > most ? `${String(value).slice(0, most - 1)}…` : String(value));
+const valueSays = (v: OptOutValue) => `${cutTo(v.value, CUT)} (${n(v.count)})`;
 const capital = (text: string) => text.replace(/^./u, (c) => c.toUpperCase());
-/** Some of a field's values, and how many more it has. */
-const andMore = (values: readonly OptOutValue[], all: number) => {
-  const said = byCount(values).map((v) => `${brief(v.value)} (${n(v.count)})`);
-  return all > said.length ? `${said.join(", ")} and ${n(all - said.length)} more` : list(said);
-};
-const shown = (values: OptOutValue[], most: number) => {
+/** Values by how many have them: all of up to 25 on a page, the first three at a gate. */
+const shown = (values: OptOutValue[], gate = false) => {
   const by = byCount(values);
-  return `${list(by.slice(0, most).map(valueSays))}${by.length > most ? `, and ${n(by.length - most)} more values (${n(by.slice(most).reduce((k, v) => k + v.count, 0))})` : ""}`;
+  const most = gate ? 3 : FEW_VALUES;
+  const said = list(by.slice(0, most).map((v) => (gate ? `${cutTo(v.value, 40)} (${n(v.count)})` : valueSays(v))));
+  return by.length > most ? `${said}, and ${n(by.length - most)} more${gate ? "" : ` values (${n(by.slice(most).reduce((k, v) => k + v.count, 0))})`}` : said;
 };
 /** A list over a window that moves holds other people every day by itself. */
 const moving = (filter: unknown) => /"operator":"(?:Not)?Within(?:Last|Next)"/.test(JSON.stringify(filter ?? null));
@@ -166,7 +164,7 @@ const grew = (was: number | null, now: number | null, out: boolean) => was !== n
 const fell = (was: number | null, now: number | null) => was !== null && now !== null && now < was && (now === 0 || (was - now >= 5 && now < was * 0.8));
 
 /** What is different about an item since a person answered, and the values it holds that they have to see. */
-function changes(was: OptOutAnswer, now: OptOutItem): { said: string[]; first: boolean; whole: boolean; values: OptOutValue[]; quiet: string } {
+function changes(was: OptOutAnswer, now: OptOutItem, gate = false): { said: string[]; first: boolean; whole: boolean; values: OptOutValue[]; quiet: string } {
   const said: string[] = [];
   const renamed = was.name !== now.name;
   if (renamed) said.push(`it is called ${quoted(now.name)} now`);
@@ -180,12 +178,12 @@ function changes(was: OptOutAnswer, now: OptOutItem): { said: string[]; first: b
   const fresh = (now.values ?? []).filter((v) => !was.values?.some((x) => x.value === v.value));
   // The person saw no value in it, so they never said what its values mean.
   const filled = !was.out && was.plain === "empty" && now.count ? true : false;
-  if (filled) said.push(`it was empty, and is filled in for ${n(now.count!)} now${now.values?.length ? `: ${shown(now.values, NAMED)}` : now.common ? `: ${andMore(now.common, now.different!)}` : ""}`);
+  if (filled) said.push(`it was empty, and is filled in for ${n(now.count!)} now${now.values?.length ? `: ${shown(now.values, gate)}` : now.different ? `, with ${n(now.different)} different values` : ""}`);
   // In a field that is left out every new value is news. In one that isn't, only a value that looks like an opt-out is.
   const news = now.kind !== "field" || filled ? [] : was.out ? (yesNo(now.dataType) || !was.values ? [] : was.only ? fresh.filter((v) => looks(v.value)) : fresh) : now.guess === "rest" ? [] : fresh.filter((v) => looks(v.value) || (namedForIt(now.name, mapped) && !plainNo(v)));
-  if (news.length) said.push(yesNo(now.dataType) ? `it says yes for ${n(news[0]!.count)} now, and said it for nobody` : `${news.length === 1 ? "a new value" : `${n(news.length)} new values`}: ${shown(news, NAMED)}`);
+  if (news.length) said.push(yesNo(now.dataType) ? `it says yes for ${n(news[0]!.count)} now, and said it for nobody` : `${news.length === 1 ? "a new value" : `${n(news.length)} new values`}: ${shown(news, gate)}`);
   // The person saw all its values and said it isn't one. A new one is told, and nobody is held for it.
-  const plain = !was.out && was.shown && !filled && now.kind === "field" ? (now.different ? `${n(now.different)} values now, and ${n(was.values?.length ?? 0)} when it was shown` : yesNo(now.dataType) && fresh.length ? `yes (${n(fresh[0]!.count)})` : fresh.some((v) => !news.includes(v)) ? shown(fresh.filter((v) => !news.includes(v)), NAMED) : "") : "";
+  const plain = !was.out && was.shown && !filled && now.kind === "field" ? (now.different ? `${n(now.different)} values now, and ${n(was.values?.length ?? 0)} when it was shown` : yesNo(now.dataType) && fresh.length ? `yes (${n(fresh[0]!.count)})` : fresh.some((v) => !news.includes(v)) ? shown(fresh.filter((v) => !news.includes(v)), gate) : "") : "";
   if (plain && said.length && !yesNo(now.dataType)) said.push(`also new: ${plain}`);
   // More people of a yes/no field that isn't one is an ordinary day.
   const sized = now.kind === "audience" || (yesNo(now.dataType) && (was.out || now.guess !== "rest"));
@@ -214,7 +212,8 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[] } {
   const outs: Out[] = [];
   const news: News[] = o.unread.map((l) => ({ key: listKey(l), says: `${listSays(l)} couldn't be read, so nothing new in them is known`, first: true, unread: true as const }));
   const was = new Map(o.settled.items.filter((s) => !s.old && (!blind(s) || o.items.some((i) => letGo(o, i) && itemKey(i) === itemKey(s)))).map((s) => [itemKey(s), s]));
-  const quiet: Array<{ key: string; name: string; says: string }> = [];
+  const quiet: Array<{ key: string; name: string; says: string; short: string }> = [];
+  const never: OptOutItem[] = [];
   const nows = new Map(o.items.map((i) => [itemKey(i), i]));
   for (const { out, old, ...s } of o.settled.items) {
     if (!out) continue;
@@ -227,7 +226,9 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[] } {
       // The values the person marked, never the ones suggested today. Where they named the ones that count, one that looks like it joins them.
       const { fine: _fine, only: _only, ...rest } = now ?? s;
       const only = s.only && [...s.only, ...(now ? changes({ ...s, out }, now).values : []).map((v) => v.value)];
-      const item = { ...rest, ...(s.fine ? { fine: s.fine } : {}), ...(only ? { only } : {}) };
+      // One that is asked for by its values is asked for those it had as well.
+      const had = byValue(rest.dataType) ? (s.values ?? []).filter((v) => !rest.values?.some((x) => x.value === v.value)) : [];
+      const item = { ...rest, ...(had.length ? { values: [...(rest.values ?? []), ...had.map((v) => ({ ...v, count: 0 }))] } : {}), ...(s.fine ? { fine: s.fine } : {}), ...(only ? { only } : {}) };
       if (now) outs.push({ item, filter: filterOf(item) });
       else news.push({ key, says: `${called(s)}: it is no longer in Clay, so nobody is left out by it`, first: true });
     } else if (!now || !usable(now)) {
@@ -243,6 +244,10 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[] } {
     const s = was.get(key);
     if (unreadable(o, now)) {
       if (letGo(o, now)) continue;
+      if (now.unlisted && !s?.out) {
+        never.push(now);
+        continue;
+      }
       const held = !s && now.guess !== "rest" && usable(now);
       if (held) outs.push({ item: now, filter: filterOf(now), fresh: true });
       // A whole list that couldn't be read is one line.
@@ -251,10 +256,14 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[] } {
     }
     if (!s && now.plain === "own") continue;
     const c = s && changes(s, now);
-    if (c?.quiet) quiet.push({ key, name: called(now).replace(/^the field /, ""), says: c.quiet });
+    const brief = s && changes(s, now, true);
+    if (c?.quiet) quiet.push({ key, name: called(now).replace(/^the field /, ""), says: c.quiet, short: brief!.quiet });
     if (c && !c.said.length) continue;
     const late = !s && [key, listKey(now)].some((k) => o.settled!.unread.includes(k));
-    const say = (how: string) => news.push({ key, first: !c || c.first, says: `${called(s ?? now)}${c ? `: ${c.said.join("; ")}` : ` ${late ? "can be read now" : "is new"} (${describe(now)})`}${how}` });
+    const say = (how: string) => {
+      const of = (x: typeof c, gate: boolean) => `${called(s ?? now)}${x ? `: ${x.said.join("; ")}` : ` ${late ? "can be read now" : "is new"} (${describe(now, gate)})`}${how}`;
+      news.push({ key, first: !c || c.first, says: of(c, false), short: of(brief, true), ...(c?.values.length ? { fields: [key] } : {}) });
+    };
     if (s?.out) {
       if (usable(now)) say("; left out");
       continue;
@@ -266,9 +275,10 @@ export function standing(o: OptOuts): { outs: Out[]; news: News[] } {
     if (suspect) outs.push({ item: suspect, filter: filterOf(suspect), fresh: true });
     say(suspect ? "; left out until a person answers" : "; not left out");
   }
+  if (never.length) news.push({ key: "unlisted", first: true, unread: true, says: `${NEVER_LISTED}, so nobody can tell whether one of these says it: ${neverListed(never, o.items)}` });
   if (quiet.length) {
-    const say = (of: typeof quiet) => `new values in fields that aren't opt-outs, where nobody is left out for them: ${of.map((x) => `${x.name}: ${x.says}`).join("; ")}`;
-    news.push({ key: "values", fields: quiet.map((x) => x.key), first: false, says: say(quiet), short: `${say(quiet.slice(0, NEWS_NAMED))}${quiet.length > NEWS_NAMED ? `; and in ${n(quiet.length - NEWS_NAMED)} more fields` : ""}` });
+    const say = (of: Array<{ name: string; says: string }>) => `new values in fields that aren't opt-outs, where nobody is left out for them: ${of.map((x) => `${x.name}: ${x.says}`).join("; ")}`;
+    news.push({ key: "values", fields: quiet.map((x) => x.key), first: false, says: say(quiet), short: say(quiet.map((x) => ({ name: x.name, says: x.short }))) });
   }
   // What can be cut to a number comes last.
   return { outs, news: news.sort((a, b) => Number(b.first) - Number(a.first)) };
@@ -316,7 +326,7 @@ export const AS_SHOWN = "right as shown";
 const sizeOf = (i: OptOutItem) => (i.count === null ? "not counted" : records(i.count, i.entityType));
 
 /** What it is and how many, in brackets behind its name. */
-function describe(i: OptOutItem): string {
+function describe(i: OptOutItem, gate = false): string {
   if (i.kind === "audience") {
     const odd = i.filter ? windowMismatch(i.name, i.filter) : null;
     return `${i.failed ? "not counted" : sizeOf(i)}, ${holdsNobody(i) ? `can't be left out: ${holdsNobody(i)}` : `where ${i.says}`}${odd ? `; ${odd}` : ""}`;
@@ -325,18 +335,17 @@ function describe(i: OptOutItem): string {
   if (yesNo(i.dataType)) return i.fine?.includes(true) ? "whoever it says no of" : `yes for ${sizeOf(i)}`;
   if (i.plain === "empty" && i.guess === "rest") return "empty";
   const many = i.different ? `${n(i.different)}${i.partly ? " or more" : ""} different values${i.partly ? ", not all read" : ""}` : "";
-  const rest = i.common ? `like ${andMore(i.common, i.different!)}` : i.different ? OWN_SAYS : "";
-  if (!i.values) return `${many ? `${many}, ` : ""}filled in for ${sizeOf(i)}${rest ? `: ${rest}` : ""}`;
-  if (i.only) return `${many ? `${many}; ` : ""}left out: only ${shown(i.values.filter((v) => i.only!.includes(v.value)), NAMED)}${rest ? `, and none of its others, ${i.common ? `like ${andMore(i.common, i.different! - i.values.length)}` : OWN_SAYS}` : ""}`;
+  if (!i.values) return `${many ? `${many}, ` : ""}filled in for ${sizeOf(i)}`;
+  if (i.only) return `${many ? `${many}; ` : ""}left out: only ${shown(i.values.filter((v) => i.only!.includes(v.value)), gate)}${many ? "; the others aren't shown, and --values lists them" : ""}`;
   const fine = i.values.filter((v) => i.fine?.includes(v.value));
   const out = i.values.filter((v) => !fine.includes(v));
-  if (i.guess === "rest" && !out.length) return `values ${shown(fine, NAMED)}`;
-  if (many) return `${many}, filled in for ${sizeOf(i)}${out.length ? `, like ${shown(out, 3)}` : ""}${fine.length ? `; fine: ${shown(fine, NAMED)}` : ""}`;
-  return `left out: ${out.length ? shown(out, NAMED) : "any value from now on"}${fine.length ? `; fine: ${shown(fine, NAMED)}` : ""}`;
+  if (i.guess === "rest" && !out.length) return `values ${shown(fine, gate)}`;
+  if (many) return `${many}, filled in for ${sizeOf(i)}${out.length ? `, like ${shown(out, true)}` : ""}${fine.length ? `; fine: ${shown(fine, gate)}` : ""}; --values lists them`;
+  return `left out: ${out.length ? shown(out, gate) : "any value from now on"}${fine.length ? `; fine: ${shown(fine, gate)}` : ""}`;
 }
 /** An id that names one item: people and companies can share one. */
 const handle = (i: OptOutItem, among: readonly OptOutItem[]) => (among.filter((x) => x.id === i.id).length > 1 ? `${i.entityType}:${i.id}` : i.id);
-const TYPED = /[;"]|\s(?:except|when)\s|\((?:lets|leaves out) [^()]*\)$/i;
+const TYPED = /[;"]|\s(?:except|when)\s|\(leaves out [^()]*\)$/i;
 const unclear = (i: OptOutItem, among: readonly OptOutItem[]) => among.filter((x) => oneLine(x.name) === i.name).length > 1 || TYPED.test(i.name) || saysYes(i.name) || /^none\b/i.test(i.name);
 /** What to type for an item: its name, or its id when the name is another's too or would read as something else. */
 const typed = (i: OptOutItem, among: readonly OptOutItem[]) => (unclear(i, among) ? handle(i, among) : i.name);
@@ -356,6 +365,9 @@ function lines(outs: readonly Out[], of: readonly Out[], among: readonly OptOutI
     return `${names[0]} (${inside ? `${sizeOf(item)}, already on the others` : describe(item)})`;
   }).join("; ");
 }
+
+/** What to say of fields whose values Clay never gives: reading them again changes nothing. */
+const neverListed = (items: readonly OptOutItem[], among: readonly OptOutItem[]) => `${list(items.map((i) => label(i, among)))}; not left out. If ${items.length === 1 ? "it doesn't" : "none of them does"}, answer "${items.map((i) => `without ${typed(i, among)}`).join("; ")}"; if one does, save an audience in Clay for it`;
 
 const things = (items: readonly OptOutItem[]) => {
   const [audiences, fields] = [items.filter((i) => i.kind === "audience").length, items.filter((i) => i.kind === "field").length];
@@ -378,35 +390,41 @@ function folded(items: readonly OptOutItem[]): { named: OptOutItem[]; folds: str
   return { named: items.filter((i) => !inside.has(i)), folds: folds.length ? `${n(inside.size)} whose name only repeats their filter (${folds.map(([fields, of]) => `${n(of.length)} by ${fields}`).join(", ")}; --details names them)` : "" };
 }
 
-const OWN_SAYS = "a different value for nearly everyone";
-/** Whether the page shows every value of a field that isn't left out. */
-const showsAll = (i: OptOutItem): boolean => !i.different && ((i.values ?? []).length <= 1 || ((i.values ?? []).length <= SHORT && andMore(i.values!, 0).length <= ROOM)) && (i.values ?? []).every((v) => String(v.value).length <= CUT);
-/** A field that isn't left out, with what it holds: every value when they are few and short, else the most common. */
-function holds(i: OptOutItem): string {
-  if (yesNo(i.dataType)) return i.count ? `yes (${n(i.count)})` : "yes for nobody";
-  if (i.plain === "date") return `a date (${n(i.count ?? 0)})`;
-  if (i.plain === "empty") return "empty";
-  const all = i.different ?? i.values?.length ?? 0;
-  return `${andMore(i.common ?? byCount(i.values ?? []).slice(0, showsAll(i) ? SHORT : COMMON), all)}${i.partly ? ", not all read" : ""}`;
-}
-/** Whether it is a field of which the page leaves values unsaid, though a yes says that they are no opt-out. */
-function hides(i: OptOutItem, out: boolean): boolean {
-  if (i.kind !== "field" || i.failed || yesNo(i.dataType) || i.plain === "date" || i.plain === "empty" || i.plain === "own") return false;
-  return out ? Boolean(i.only) || (i.fine?.length ?? 0) > NAMED : i.guess === "rest" ? !showsAll(i) : Boolean(i.different) || (i.values?.length ?? 0) > NAMED;
-}
-/** Every list and field of one kind of record that isn't left out, by its name. */
+/** Whether the page shows every value of a field. */
+const showsAll = (i: OptOutItem): boolean => !i.different && (i.values ?? []).length <= FEW_VALUES && (i.values ?? []).every((v) => String(v.value).length <= CUT);
+const isDate = (i: OptOutItem) => i.plain === "date";
+/** Whether it is a field of which the page leaves values unsaid. */
+const hides = (i: OptOutItem): boolean => i.kind === "field" && !i.failed && !yesNo(i.dataType) && !isDate(i) && i.plain !== "own" && !showsAll(i);
+/** A field that isn't left out, with every value it holds. */
+const holds = (i: OptOutItem): string => (yesNo(i.dataType) ? (i.count ? `yes (${n(i.count)})` : "yes for nobody") : i.values?.length ? shown(i.values) : "empty");
+const size = (i: OptOutItem) => i.different ?? i.values?.length ?? 0;
+/** The field to list the values of first: the one with the fewest that the page doesn't show. */
+export const unshownField = (o: OptOuts, entity: Entity): string | null => {
+  const out = new Set(standing(o).outs.map((x) => itemKey(x.item)));
+  const first = o.items.filter((i) => i.entityType === entity && hides(i) && !out.has(itemKey(i))).sort((a, b) => size(a) - size(b))[0];
+  return first ? typed(first, o.items) : null;
+};
+/** How the line starts that names the fields whose values the page doesn't show. */
+export const NOT_SHOWN = "Not shown, too many values";
+/** Every list and field of one kind of record that isn't left out: one line for each field with its values, then the rest by name. Each line ends as a sentence would, so it reads on one line too. */
 function named(items: readonly OptOutItem[], among: readonly OptOutItem[], entity: Entity): string {
   const mine = items.filter((i) => i.entityType === entity);
-  const say = (of: OptOutItem[]) => of.map((i) => `${quoted(i.name)}${unclear(i, among) ? ` [${handle(i, among)}]` : ""}`).join(", ");
+  if (!mine.length) return "";
+  const name = (i: OptOutItem) => `${quoted(i.name)}${unclear(i, among) ? ` [${handle(i, among)}]` : ""}`;
   const { named: lists, folds } = folded(mine.filter((i) => i.kind === "audience" && i.plain !== "own"));
-  const fields = mine.filter((i) => i.kind === "field" && i.plain !== "own");
   const own = mine.filter((i) => i.plain === "own");
-  const who = entity === "people" ? "people" : "company";
+  const fields = mine.filter((i) => i.kind === "field" && i.plain !== "own");
+  const dates = fields.filter(isDate);
+  const long = fields.filter(hides).sort((a, b) => size(a) - size(b));
+  const whole = fields.filter((i) => !dates.includes(i) && !long.includes(i));
   return [
-    lists.length || folds ? `${who} lists: ${[say(lists), folds].filter(Boolean).join(", and ")}` : "",
-    fields.length ? `${who} fields: ${[...grouped(fields, (i) => (i.plain === "many" && !i.common ? `${OWN_SAYS}${i.partly ? ", not all read" : ""}` : itemKey(i)))].sort(([a], [b]) => Number(a.startsWith(OWN_SAYS)) - Number(b.startsWith(OWN_SAYS))).map(([key, of]) => `${say(of)}: ${key.startsWith(OWN_SAYS) ? key : holds(of[0]!)}`).join("; ")}` : "",
-    own.length ? `made by Greenware: ${say(own)}` : "",
-  ].filter(Boolean).map(capital).join(". ");
+    `${entity === "people" ? "People" : "Companies"}, not left out unless you say so.`,
+    ...(whole.length ? ["Fields, with every value:", ...whole.map((i, k) => `  ${name(i)}: ${holds(i)}${k === whole.length - 1 ? "." : ";"}`)] : []),
+    ...(dates.length ? [`Dates: ${dates.map((i) => `${name(i)} (${n(i.count ?? 0)})`).join(", ")}.`] : []),
+    ...(long.length ? [`${NOT_SHOWN} (how many each has): ${long.map((i) => `${name(i)} ${n(size(i))}${i.partly ? " or more, not all read" : ""}`).join(", ")}. --values "<field>" lists them.`] : []),
+    ...(lists.length || folds ? [`Lists: ${[lists.map(name).join(", "), folds].filter(Boolean).join(", and ")}.`] : []),
+    ...(own.length ? [`Made by Greenware: ${own.map(name).join(", ")}.`] : []),
+  ].join("\n");
 }
 
 const share = (count: number, entity: Entity, totals: OptOuts["totals"]) => (totals[entity] === null || totals[entity]! < count ? `the ${records(count, entity)}` : `${n(count)} of ${records(totals[entity]!, entity)}`);
@@ -417,52 +435,43 @@ function holding(entries: readonly AudienceMapEntry[], totals: OptOuts["totals"]
 }
 /** The kinds of record of which more than half are left out. */
 export const overHalf = (o: OptOuts, entries: readonly AudienceMapEntry[]): Entity[] => entries.flatMap((e) => (neverKey(e.key) && e.cut?.count && e.cut.count > (o.totals[e.entityType as Entity] ?? Number.POSITIVE_INFINITY) / 2 ? [e.entityType as Entity] : []));
-/** A value as it is typed in an answer. */
-const typedValue = (v: Value) => (/^[\p{L}\p{N}][\p{L}\p{N} .&/_-]*$/u.test(String(v)) ? String(v) : `"${oneLine(String(v))}"`);
-/** The question that asks of it, naming what does that by itself. It offers to let the value most of them have back in, never one that looks like an opt-out. */
-function halfAsk(o: OptOuts, entries: readonly AudienceMapEntry[], outs: readonly Out[]): { question: string; options: string[] } | null {
+/** The answers that drop one list, for those another list doesn't still hold: each of them can be given as it is printed. */
+const drops = (o: OptOuts, some: readonly Out[], outs: readonly Out[]): string[] => {
+  const key = (x: Out) => `${x.item.entityType} ${filterKey(x.filter)}`;
+  return [...new Set(some.filter((x) => !x.old && !x.item.failed && outs.some((y) => key(y) !== key(x)) && !outs.some((y) => y !== x && key(y) === key(x))).map((x) => `without ${typed(x.item, o.items)}`))].slice(0, 3);
+};
+/** The question that asks of it, naming what does that by itself. */
+function halfAsk(o: OptOuts, entries: readonly AudienceMapEntry[], outs: readonly Out[]): { question: string; alone: Out[] } | null {
   const over = overHalf(o, entries).filter((t) => !o.settled?.most.includes(t));
   if (!over.length) return null;
-  const alone = outs.map((x) => x.item).filter((i) => over.includes(i.entityType) && (leaves(i) ?? 0) > o.totals[i.entityType]! / 2);
-  const options = alone.flatMap((i) => {
-    if (i.kind !== "field" || yesNo(i.dataType) || i.only || i.different) return [];
-    const out = byCount((i.values ?? []).filter((v) => !i.fine?.includes(v.value)));
-    const most = out[0];
-    if (!most || out.length < 2 || looks(most.value) || most.count <= leaves(i)! / 2) return [];
-    const fine = [...(i.fine ?? []), most.value];
-    if (fine.some((v) => String(v).includes('"') || (i.values ?? []).filter((x) => same(x.value, oneLine(String(v)))).length !== 1)) return [];
-    // Some of them can be on another list as well, and stay left out.
-    const others = outs.some((x) => x.item !== i && x.item.entityType === i.entityType);
-    return [`also ${typed(i, o.items)} except ${fine.map(typedValue).join(", ")} (lets ${others ? "up to " : ""}${n(most.count)} back in)`];
-  });
-  return { question: `That is more than half of the client's ${list(over)}${alone.length ? `, and ${list(alone.map((i) => `${called(i)} alone leaves out ${n(leaves(i)!)}`))}` : ""}. Is that right, or are some of these no opt-out?`, options };
+  const alone = outs.filter(({ item: i }) => over.includes(i.entityType) && (leaves(i) ?? 0) > o.totals[i.entityType]! / 2);
+  return { question: `That is more than half of the client's ${list(over)}${alone.length ? `, and ${list(alone.map(({ item: i }) => `${called(i)} alone leaves out ${n(leaves(i)!)}`))}` : ""}. Is that right, or are some of these no opt-out?`, alone };
 }
 /** Whether the page asks about more than half, which no plain yes answers. */
 export const asksHalf = (o: OptOuts, entries: readonly AudienceMapEntry[]): boolean => halfAsk(o, entries, standing(o).outs) !== null;
 
 /** What couldn't be read, by name. */
-const lostOf = (o: OptOuts) => [...o.unread.map(listSays), ...o.items.filter((i) => i.failed && !letGo(o, i)).map((i) => label(i, o.items))];
+const lostOf = (o: OptOuts) => [...o.unread.map(listSays), ...o.items.filter((i) => i.failed && !i.unlisted && !letGo(o, i)).map((i) => label(i, o.items))];
 
-/** What a yes to the page says of all it doesn't leave out, and which field's values it doesn't show. Null when a yes settles nothing here. */
-export function yesSays(o: OptOuts, entries: readonly AudienceMapEntry[]): { says: string; field: string | null } | null {
+/** Fields nobody will ever read the values of, until a person lets them go by name. */
+const neverOf = (o: OptOuts) => o.items.filter((i) => i.unlisted && !letGo(o, i));
+
+/** What a yes to the page says of all it doesn't leave out, and of the values it doesn't show. Null when a yes settles nothing here. */
+export function yesSays(o: OptOuts, entries: readonly AudienceMapEntry[]): string | null {
   const { outs, news } = standing(o);
   if (o.settled && !news.some((x) => !x.unread) && !asksHalf(o, entries)) return null;
   const out = new Map(outs.filter((x) => !x.old && !unreadable(o, x.item)).map((x) => [itemKey(x.item), x.item]));
   const read = o.items.filter((i) => !unreadable(o, i));
   const no = read.filter((i) => !out.has(itemKey(i)) && !cutShort(i, false));
-  const hidden = read.map((i) => out.get(itemKey(i)) ?? i).filter((i) => hides(i, out.has(itemKey(i))));
+  const hidden = read.map((i) => out.get(itemKey(i)) ?? i).filter(hides);
   const cut = read.map((i) => out.get(itemKey(i)) ?? i).filter((i) => cutShort(i, out.has(itemKey(i))));
   if (!no.length && !hidden.length) return null;
   const one = no.length === 1;
-  const says = [
+  return [
     no.length ? (out.size || o.settled ? `${asksHalf(o, entries) ? "Your answer" : "A yes"} also says that the other ${one ? "list or field isn't an opt-out" : `${n(no.length)} lists and fields aren't opt-outs`}.` : `Your answer also says that ${one ? "the one list or field here isn't an opt-out, unless you name it" : `whatever you don't name of these ${n(no.length)} lists and fields isn't an opt-out`}.`) : "",
-    hidden.length ? `In ${hidden.length === 1 ? "1 field" : `${n(hidden.length)} fields`} you haven't seen every value ("and … more", or ${OWN_SAYS}); --values "<field>" lists them. Greenware found no other opt-out it recognises there, and it can miss one. Later values there are named only if it recognises them.` : "",
+    hidden.length ? `In ${hidden.length === 1 ? "1 field" : `${n(hidden.length)} fields`} you haven't seen every value; --values "<field>" lists them. Greenware found no other opt-out it recognises there, and it can miss one. Later values there are named only if it recognises them.` : "",
     cut.length ? `${list(cut.map((i) => quoted(i.name)))} ${cut.length === 1 ? "has" : "have"} more values than Clay gives, so no yes covers the rest.` : "",
   ].filter(Boolean).join(" ");
-  // The shortest one: a status is likelier to say it than a first name.
-  const size = (i: OptOutItem) => (i.different && !i.common ? Infinity : (i.different ?? i.values?.length ?? 0));
-  const first = [...hidden].sort((a, b) => (size(a) < size(b) ? -1 : size(a) > size(b) ? 1 : 0))[0];
-  return { says, field: first ? typed(first, o.items) : null };
 }
 /** The fields Greenware can't tell of because it couldn't read them to their end: one line at a gate, which holds nothing. */
 export function optOutNote(o: OptOuts): string | null {
@@ -488,13 +497,18 @@ export function optOutLines(o: OptOuts, entries: readonly AudienceMapEntry[], mo
   const { outs, news } = standing(o);
   const whole = holding(entries, o.totals);
   const half = halfAsk(o, entries, outs);
-  const everything = o.items.map((i) => `${called(i)} [${handle(i, o.items)}] (${i.failed ? `${i.failed}; ` : ""}${describe(i)})${i.values && i.values.length > NAMED ? `, all its values: ${i.values.map(valueSays).join(", ")}` : ""}`).join("; ");
+  const everything = o.items.map((i) => `${called(i)} [${handle(i, o.items)}] (${i.failed ? `${i.failed}; ` : ""}${describe(i)})${i.values && i.values.length > FEW_VALUES ? `, all its values: ${i.values.map(valueSays).join(", ")}` : ""}`).join("; ");
   const at = (says: string) => [says, more, o.settled ? "" : BRACKETS].filter(Boolean).join(" ");
   const yes = yesSays(o, entries);
-  const also: OptOutLine[] = yes ? [{ key: "never_contact.yes", state: "proposed", evidence: "a yes settles the whole list", says: yes.says }] : [];
+  const also: OptOutLine[] = yes ? [{ key: "never_contact.yes", state: "proposed", evidence: "a yes settles the whole list", says: yes }] : [];
   const open = half ? { open: true } : {};
   const lost = lostOf(o);
-  const unread: OptOutLine[] = lost.length ? [{ key: "never_contact.unread", state: "gap", evidence: o.items.filter((i) => i.failed && !letGo(o, i)).map((i) => `${called(i)}: ${i.failed}`).join("; ") || "Clay didn't give them", says: `Couldn't be read, so no answer settles ${lost.length === 1 ? "it" : "them"} yet: ${lost.join("; ")}. --refresh reads the map again.` }] : [];
+  const never = neverOf(o);
+  const unreadSays = [
+    lost.length ? `Couldn't be read, so no answer settles ${lost.length === 1 ? "it" : "them"} yet: ${lost.join("; ")}. --refresh reads the map again.` : "",
+    never.length ? `${NEVER_LISTED}, so nobody can tell whether one of these says it: ${neverListed(never, o.items)}.` : "",
+  ].filter(Boolean).join(" ");
+  const unread: OptOutLine[] = unreadSays ? [{ key: "never_contact.unread", state: "gap", evidence: o.items.filter((i) => i.failed && !letGo(o, i)).map((i) => `${called(i)}: ${i.failed}`).join("; ") || "Clay didn't give them", says: unreadSays }] : [];
   if (!o.settled) {
     const [out, check] = (["out", "check"] as const).map((g) => outs.filter((x) => x.item.guess === g)) as [Out[], Out[]];
     // One that looks like it and can't be used is still one to look at.
@@ -502,13 +516,13 @@ export function optOutLines(o: OptOuts, entries: readonly AudienceMapEntry[], mo
     const plain = o.items.filter((i) => !i.failed && !cant.includes(i) && !outs.some((x) => itemKey(x.item) === itemKey(i)));
     const rest = (["people", "companies"] as const).flatMap((t): OptOutLine[] => {
       const says = named(plain, o.items, t);
-      return says ? [{ key: `never_contact.${t}`, state: "proposed", evidence: "Greenware's guess is only that their names and values don't suggest it", says: `Not left out unless you say so. ${says}.` }] : [];
+      return says ? [{ key: `never_contact.${t}`, state: "proposed", evidence: "Greenware's guess is only that their names and values don't suggest it", says }] : [];
     });
     const first: OptOutLine = outs.length
       ? {
           key: "never_contact", state: "proposed", evidence: everything,
           says: at(`${title}: until you answer, Greenware leaves out ${whole} on any of these. ${out.length ? `By name: ${lines(out, outs, o.items)}.` : "None of them is named for it."}`),
-          ask: { question: `${half ? half.question : "Is that everyone who said no?"} Look through the names below too. To change it: "without <name>", "also <name>", "also <field> except <value>, <value>".`, options: [AS_SHOWN, ...(half?.options ?? []), ...check.filter((x) => !x.item.failed).slice(0, 3).map((x) => `without ${typed(x.item, o.items)}`)], ...open },
+          ask: { question: `${half ? half.question : "Is that everyone who said no?"} Look through the names below too. To change it: "without <name>", "also <name>", "also <field> except <value>, <value>".`, options: [AS_SHOWN, ...drops(o, [...(half?.alone ?? []), ...check], outs)], ...open },
         }
       : { key: "never_contact", state: "gap", evidence: everything, says: at(`${title}: not settled, and nobody is left out. ${plain.length ? 'Nothing below looks like it to Greenware, which goes by names and values alone: say "also <name>" for each one that means it.' : lost.length ? "Nothing that could say it was read." : "The client has no saved audience and no field that could say it."}`) };
     const looking = [check.length ? `left out until you answer: ${lines(check, outs, o.items)}` : "", cant.length ? `not left out: ${cant.map((i) => `${label(i, o.items)} (${describe(i)})`).join("; ")}` : ""].filter(Boolean);
@@ -523,7 +537,7 @@ export function optOutLines(o: OptOuts, entries: readonly AudienceMapEntry[], mo
     {
       key: "never_contact", state: told.length || half ? "proposed" : "confirmed", evidence: everything,
       says: at(`${title}: ${outs.length ? `Greenware leaves out ${whole} on any of these: ${lines(outs, outs, o.items)}.` : `Greenware leaves nobody out${o.settled.none ? ` (${by} said: ${o.settled.none})` : ""}.`}${told.length ? ` New or changed since ${by} answered on ${day(when)}: ${told.map((x) => capital(x.says)).join(". ")}.` : ""}`),
-      ...(told.length || half ? { ask: { question: half?.question ?? "Is it still right?", options: [AS_SHOWN, ...(half?.options ?? []), ...outs.filter((x) => x.fresh && !x.item.failed).slice(0, 3).map((x) => `without ${typed(x.item, o.items)}`)], ...open } } : {}),
+      ...(told.length || half ? { ask: { question: half?.question ?? "Is it still right?", options: [AS_SHOWN, ...drops(o, [...(half?.alone ?? []), ...outs.filter((x) => x.fresh)], outs)], ...open } } : {}),
     },
     ...unread,
     ...(optOutNote(o) ? [{ key: "never_contact.partly", state: "confirmed" as const, evidence: "Clay gives at most 24,999 values of a field", says: `${optOutNote(o)}.` }] : []),
@@ -542,17 +556,20 @@ const unchanged = (o: OptOuts): number => {
 export function optOutWarnings(o: OptOuts, entries: readonly AudienceMapEntry[]): string[] {
   const { outs, news } = standing(o);
   const half = halfAsk(o, entries, outs);
-  const lost = lostOf(o);
+  const lost = [...lostOf(o), ...neverOf(o).map((i) => label(i, o.items))];
   if (!o.settled) {
     const many = outs.length === 1 ? "one that looks" : `${n(outs.length)} that look`;
     return [`Opt-outs aren't settled: nobody has said yet which of the client's ${things(o.items) || "saved audiences and fields"} say that somebody must not be contacted. ${outs.length ? `Until then Greenware leaves out ${holding(entries, o.totals)} on the ${many} like it${half ? ", more than half" : ""}` : "Nobody is left out for it"}${lost.length ? `. Couldn't be read: ${lost.join("; ")}` : ""}`];
   }
-  if (!news.length && !half) return [];
+  // Nobody can see whom they leave out, or whether a plan does.
+  const blank = entries.filter((e) => neverKey(e.key) && e.cut && e.cut.count === null).map((e) => (e.entityType === "people" ? "people" : "companies"));
+  const uncounted = blank.length ? [`Clay couldn't count the ${list(blank)} who opted out, so Greenware can't say how many a play has to leave out, and can't tell that a plan does; --refresh counts them again`] : [];
+  if (!news.length && !half) return uncounted;
   const quiet = unchanged(o);
-  // New, renamed and refiltered ones are never cut.
-  const rest = news.filter((x) => !x.first);
-  const said = [...news.filter((x) => x.first), ...rest.slice(0, NEWS_NAMED)].map((x) => capital(x.short ?? x.says));
-  return [`Opt-outs, since ${o.settled.by} settled them on ${day(o.settled.at)}: ${[...said, ...(rest.length > NEWS_NAMED ? [`And ${n(rest.length - NEWS_NAMED)} more with new values or more people`] : []), ...(half ? [half.question] : entries.some((e) => neverKey(e.key) && e.cut && e.cut.count !== 0) ? [`In all ${holding(entries, o.totals)} are left out`] : [])].join(". ")}${half ? "" : "."}${quiet ? ` ${others(quiet)}, settled on ${day(o.settled.at)}` : ""}`];
+  // New, renamed and refiltered ones and fields with new values are never cut: only lists that grew.
+  const rest = news.filter((x) => !x.first && !x.fields);
+  const said = [...news.filter((x) => x.first), ...news.filter((x) => !x.first && x.fields), ...rest.slice(0, NEWS_NAMED)].map((x) => capital(x.short ?? x.says));
+  return [...uncounted, `Opt-outs, since ${o.settled.by} settled them on ${day(o.settled.at)}: ${[...said, ...(rest.length > NEWS_NAMED ? [`And ${n(rest.length - NEWS_NAMED)} more that grew`] : []), ...(half ? [half.question] : entries.some((e) => neverKey(e.key) && e.cut && e.cut.count !== 0) ? [`In all ${holding(entries, o.totals)} are left out`] : [])].join(". ")}${half ? "" : "."}${quiet ? ` ${others(quiet)}, settled on ${day(o.settled.at)}` : ""}`];
 }
 
 /** What a yes settled, so nobody settles eighty lists without knowing it. Null when it settled none. */
@@ -570,11 +587,18 @@ export function settledSays(before: OptOuts | undefined, now: OptOuts | undefine
     `This also settled ${n(items.length)} opt-out ${items.length === 1 ? "list or field" : "lists and fields"}: ${says.join(", and ")}.`,
     cut.length ? `Not settled, because Clay gives no more of their values: the rest of ${list(cut.map((i) => quoted(i.name)))}.` : "",
     lost.length ? `Not settled, because Clay couldn't be read: ${lost.join("; ")}.` : "",
+    neverOf(now).length ? `Not settled, because ${NEVER_LISTED}: ${neverOf(now).map((i) => label(i, now.items)).join("; ")}.` : "",
     letGoOf.length ? `Not left out, as you said, though Clay couldn't be read: ${letGoOf.join("; ")}.` : "",
   ].filter(Boolean).join(" ");
 }
 
-const LETS = /\s*\(lets (?:up to )?[\d,]+ back in\)$/i;
+/** The lists and fields an answer newly leaves people out for, or left out by another filter than before. */
+export function newlyOut(before: OptOuts | undefined, now: OptOuts | undefined): boolean {
+  if (!now?.settled || now.settled.at === before?.settled?.at) return false;
+  const key = (i: OptOutAnswer) => `${itemKey(i)} ${filterKey(filterOf(i))}`;
+  const had = new Set(before?.settled?.items.filter((i) => i.out).map(key));
+  return now.settled.items.some((i) => i.out && !i.old && !had.has(key(i)));
+}
 /** What an answer adds that leaves out more than half, once a person was asked: how many that is. */
 export const LEAVES = /\s*\(leaves out ([^()]*)\)$/i;
 /** How many more than half an answer leaves out, when the page it answers didn't show that many. Null when it did. */
@@ -610,14 +634,14 @@ export function settleOptOuts(o: OptOuts, answer: string | undefined, whole: (i:
   const here = (name: string, letting = false): OptOutItem | null => {
     const all = [...items.values()];
     const found = olds.find((x) => x.id === name) ?? exactly(name, all.map((i) => ({ id: handle(i, all), name: i.name, i })), bad)?.i ?? null;
-    if (found && !letting && !olds.some((x) => x === found) && unreadable(o, found)) throw bad(`${called(found)} couldn't be read, so it can't be settled yet; read the map again with --refresh`);
+    if (found && !letting && !olds.some((x) => x === found) && unreadable(o, found)) throw bad(found.unlisted ? `${called(found)}: ${NEVER_LISTED}, so it can't be left out by itself; save an audience in Clay for who it says it of, or say "without ${typed(found, all)}" if it doesn't mean it` : `${called(found)} couldn't be read, so it can't be settled yet; read the map again with --refresh`);
     return found;
   };
   // Two values can read the same on a screen, and then both are meant.
   const valuesCalled = (i: OptOutItem, x: string): Value[] => {
     if (yesNo(i.dataType) && /^(?:yes|true|no|false)$/i.test(x)) return [/^(?:yes|true)$/i.test(x)];
     const known = (i.values ?? []).filter((v) => same(v.value, x));
-    if (!known.length) throw bad(`${called(i)} has no value ${JSON.stringify(x)}; it has ${shown(i.values ?? [], 20) || "none gw could read"}`);
+    if (!known.length) throw bad(`${called(i)} has no value ${JSON.stringify(x)}; it has ${shown(i.values ?? []) || "none gw could read"}`);
     return known.map((v) => v.value);
   };
   const marked = (i: OptOutItem): unknown => filterOf({ ...i, fine: undefined, only: undefined, ...chosen.get(itemKey(i)) });
@@ -632,7 +656,7 @@ export function settleOptOuts(o: OptOuts, answer: string | undefined, whole: (i:
     olds = [];
   } else {
     for (const typed of said.match(/(?:"[^"]*"|[^;])+/g) ?? [said]) {
-      const clause = typed.trim().replace(LETS, "");
+      const clause = typed.trim();
       const m = /^(without|also|only)\s+(.+)$/i.exec(clause);
       if (!m) throw bad(`${JSON.stringify(clause)} isn't an answer here: say "without <name>", "also <name>" or "only <name>"`);
       const [how, what] = [m[1]!.toLowerCase(), m[2]!.trim()];
@@ -652,7 +676,8 @@ export function settleOptOuts(o: OptOuts, answer: string | undefined, whole: (i:
         olds = olds.filter((x) => x.id !== i!.id);
         continue;
       }
-      const cant = holdsNobody(i);
+      // Every value of a field nobody suspects is marked as fine until a person names the field.
+      const cant = i.kind === "field" && i.plain === "many" ? null : holdsNobody({ ...i, fine: undefined });
       if (cant) throw bad(`${called(i)} can't be left out: ${cant}`);
       if (how === "only") {
         chosen = new Map();
@@ -683,10 +708,10 @@ export function settleOptOuts(o: OptOuts, answer: string | undefined, whole: (i:
     // Nobody can have settled what nobody could read.
     if (unreadable(o, i)) return released.has(key) ? [{ ...i, failed: i.failed ?? "its list couldn't be read", out: false }] : was.has(key) ? [was.get(key)!] : [];
     const { fine, only } = chosen.get(key) ?? {};
-    const kept = i.values && i.values.length > KEPT_VALUES ? { ...keptValues(i.values, true), values: i.values.filter((v) => looks(v.value) || fine?.includes(v.value) || only?.includes(v.value)) } : {};
+    const kept = i.values && i.values.length > KEPT_VALUES && !(byValue(i.dataType) && chosen.has(key)) ? { ...keptValues(i.values, true), values: i.values.filter((v) => looks(v.value) || fine?.includes(v.value) || only?.includes(v.value)) } : {};
     const before = was.get(key);
     // Seen whole on the page, or seen whole before with every value that came since.
-    const saw = i.kind === "field" && (before && !blind(before) ? Boolean(before.shown) && !i.different && (i.values ?? []).filter((v) => !before.values?.some((x) => x.value === v.value)).length <= NAMED : o.settled || i.guess !== "rest" ? !i.different && (i.values ?? []).length <= NAMED : showsAll(i));
+    const saw = i.kind === "field" && (before && !blind(before) ? Boolean(before.shown) && !i.different && (i.values ?? []).filter((v) => !before.values?.some((x) => x.value === v.value)).length <= FEW_VALUES : showsAll(i));
     return [{ ...i, ...kept, ...(saw ? { shown: true } : {}), out: chosen.has(key), ...(fine?.length ? { fine } : {}), ...(only?.length ? { only } : {}) }];
   });
   const lost = [...o.unread.map(listKey), ...o.items.filter((i) => i.failed).map(itemKey)];

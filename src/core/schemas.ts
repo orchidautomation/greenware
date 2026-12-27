@@ -1199,8 +1199,8 @@ export const OptOutItem = z
     /** How many different values it has, when they aren't all here. `partly`: Greenware stopped reading before the last. */
     different: z.number().int().positive().optional(),
     partly: z.boolean().optional(),
-    /** The values most records have, of a field whose values aren't here. Missing when nearly every record has its own. */
-    common: z.array(OptOutValue).optional(),
+    /** Clay never gives the values of this kind of field (a list, another record), so reading it again doesn't help. */
+    unlisted: z.boolean().optional(),
   })
   .strict();
 export type OptOutItem = z.infer<typeof OptOutItem>;

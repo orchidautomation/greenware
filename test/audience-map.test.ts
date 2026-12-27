@@ -502,7 +502,7 @@ describe("what isn't known", () => {
     expect(() => accept(f, { customers: "yes" })).toThrow("there is nothing to say yes to");
 
     const play = createPlay(f, "acme", "x", { id: "p-01" });
-    const shown = () => gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:"));
+    const shown = () => gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:") && !l.text.includes("Clay was read for it on"));
     expect(shown()).toEqual([
       { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 8 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that look like it (gw client audience map acme)", tone: "warn" },
       { text: "Audience map: Who is already a customer isn't known: no saved audience, field or won deal says who is a customer: nobody is on the list where \"Active Customer\" is true (gw client audience map acme)", tone: "warn" },

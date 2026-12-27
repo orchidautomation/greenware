@@ -86,7 +86,7 @@ describe("people opt out in more than one place", () => {
     expect(gate(f).join("\n")).toContain("Audience map: Opt-outs aren't settled");
     accept(f);
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", none: "nothing on the list says it of a person" });
-    expect(gate(f).at(-1)).toContain("this plan doesn't leave out never contact: 1 company");
+    expect(gate(f).join("\n")).toContain("this plan doesn't leave out never contact: 1 company");
   });
 
   test("a hand-picked never-contact list is one of the lists, though it is never a source", async () => {

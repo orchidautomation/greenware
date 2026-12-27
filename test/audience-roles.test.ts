@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "../src/core/audience-resolution.ts";
-import { asideReason, type FieldNames, readFilter } from "../src/core/audience-roles.ts";
+import { asideReason, covers, type FieldNames, readFilter } from "../src/core/audience-roles.ts";
 import type { AudienceMap, WorkspaceAudience, WorkspaceFacts } from "../src/core/schemas.ts";
 import { audienceResolutionInputs } from "../src/core/validate.ts";
 import { and, company, deal, person } from "./fake-workspace.ts";
@@ -215,4 +215,20 @@ describe("Research starts from the map", () => {
     expect(Object.keys(r.role())).not.toContain("mapEntry");
     expect(validateAudienceResolution(...r.inputs)).toEqual([]);
   });
+});
+
+test("a list under an operator that Clay's help gives one value is never said to hold or leave out anybody", () => {
+  const email = (operator: string, value: unknown) => and(person("email", operator, value));
+  const names: FieldNames = { name: (_, id) => id, concept: () => null } as FieldNames;
+  for (const operator of ["Equal", "NotEqual", "NotContain"]) {
+    const { says } = readFilter(email(operator, ["a@x.example", "b@x.example"]), "people", names);
+    expect(says).toBe(`"email" is compared (${operator}) with a list, "a@x.example", "b@x.example", which Clay's help describes only for ContainAny`);
+  }
+  expect(readFilter(email("ContainAny", ["a", "b"]), "people", names).says).toBe('"email" contains any of "a", "b"');
+  // A plan with one doesn't leave out who the map says, even with one value in the list.
+  const both = { type: "GroupOp", combinationMode: "Or", items: [email("Equal", "a"), email("Equal", "b")] };
+  expect(covers([email("ContainAny", ["a", "b"])], both)).toBe(true);
+  expect(covers([email("NotEqual", "c")], both)).toBe(true);
+  for (const wide of [email("Equal", ["a", "b"]), email("NotEqual", ["c"]), email("NotEqual", ["c", "d"])]) expect(covers([wide], both)).toBe(false);
+  expect(covers([email("NotEmpty", undefined)], email("Equal", ["a"]))).toBe(false);
 });

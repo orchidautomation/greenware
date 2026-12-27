@@ -5,11 +5,12 @@ import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { type PlayRef, playDir, readEvents } from "./play.ts";
+import { listPlays, type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { type AudienceMap, AuditRecord, Contract, type PlayState, type Prereqs, Verification } from "./schemas.ts";
-import { howMany, notApplied, titleOf } from "./audience-exclusions.ts";
-import { audienceMapNote, audienceMapWarnings, loadAudienceMap } from "./audience-map.ts";
+import { type Debt, howMany, notApplied, titleOf } from "./audience-exclusions.ts";
+import { exclusionOf } from "./audience-roles.ts";
+import { audienceMapNotes, audienceMapWarnings, loadAudienceMap } from "./audience-map.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
@@ -308,7 +309,13 @@ function questionLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 /** Each exclusion the client's map knows and this plan doesn't apply, from the map and the plan as they are now, with how many that is. */
-function notLeftOut(f: Factory, play: PlayState, map: AudienceMap): string[] {
+function notLeftOut(f: Factory, play: PlayState, map: AudienceMap, gate: "A" | "B"): string[] {
+  return debts(f, play, map).map((d) =>
+    d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}` : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: gw reject ${play.client}/${play.id} --gate ${gate} --to plan --comment "leave out ${d.entry.key}"`,
+  );
+}
+/** Who the plan leaves in, as `plan.md` and `prereqs.json` are now. */
+function debts(f: Factory, play: PlayState, map: AudienceMap): Debt[] {
   const dir = playDir(f, play);
   if (!existsSync(join(dir, "plan.md"))) return [];
   let prereqs: Prereqs | null = null;
@@ -317,9 +324,29 @@ function notLeftOut(f: Factory, play: PlayState, map: AudienceMap): string[] {
   } catch {
     // Gate A's own check names what is wrong with the file.
   }
-  return notApplied(map, planApplies(dir, readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json")), prereqs)).map((d) =>
-    d.why ? `this play may reach ${howMany(d)} in ${titleOf(d.entry)}; the plan says why: ${d.why}` : `this plan doesn't leave out ${titleOf(d.entry)}: ${howMany(d)}. To leave them out: gw reject ${play.client}/${play.id} --gate A --to plan --comment "leave out ${d.entry.key}"`,
-  );
+  return notApplied(map, planApplies(dir, readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json")), prereqs));
+}
+/** The client's published plays whose plan doesn't leave out everybody who opted out, and doesn't say why. They go on sending. */
+export function publishedWithoutOptOuts(f: Factory, clientId: string): string[] {
+  const map = loadAudienceMap(f, clientId);
+  if (!map) return [];
+  return listPlays(f, clientId).filter((p) => p.deliverable === "workflow" && existsSync(join(playDir(f, p), "published.json")) && debts(f, p, map).some((d) => !d.why && exclusionOf(d.entry.key) === "never_contact")).map((p) => `${p.client}/${p.id}`);
+}
+
+/**
+ * Every group the client's audience map says to leave out and this play's plan doesn't, as warnings with the reject command
+ * for that gate. The map can have changed since the plan was approved, so Gate B says it again.
+ */
+export function notLeftOutLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  if (play.deliverable !== "workflow") return [];
+  let said: string[];
+  try {
+    const map = loadAudienceMap(f, play.client);
+    said = map ? notLeftOut(f, play, map, gate) : [];
+  } catch (e) {
+    said = [(e as Error).message];
+  }
+  return said.map((text) => ({ text: `Audience map: ${text}`, tone: "warn" }));
 }
 
 /**
@@ -333,8 +360,11 @@ function audienceMapLines(f: Factory, play: PlayState): ReviewLine[] {
   try {
     const map = loadAudienceMap(f, play.client);
     if (map) {
-      const note = audienceMapNote(map);
-      return [...[...audienceMapWarnings(map).map((text) => `${text} (${next})`), ...notLeftOut(f, play, map)].map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "warn" })), ...(note ? [{ text: `Audience map: ${note}`, tone: "dim" as const }] : [])];
+      return [
+        ...audienceMapWarnings(map).map((text): ReviewLine => ({ text: `Audience map: ${text} (${next})`, tone: "warn" })),
+        ...notLeftOutLines(f, play, "A"),
+        ...audienceMapNotes(map).map((text): ReviewLine => ({ text: `Audience map: ${text}`, tone: "dim" })),
+      ];
     }
     said = f.config.clay === "live" ? ["Who is already a customer and who must never be contacted aren't confirmed: this client has no audience map"] : [];
   } catch (e) {
@@ -352,7 +382,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...audienceMapLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
+  return [...plainLines([...owedLines(f, play), ...notLeftOutLines(f, play, "B"), target, ...cost]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

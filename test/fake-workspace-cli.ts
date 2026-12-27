@@ -37,6 +37,23 @@ const matches = (r: FakeWorkspace["records"]["companies"][number], x: Node): boo
   return items.filter((i) => !deals.includes(i)).every((i) => matches(r, i)) && (!deals.length || (r.deals ?? []).some((d) => deals.every((i) => test(d[i.dataPath![2]!], i))));
 };
 
+/** The operators Clay lists for each type of field (`clay audiences create --help`). A condition with another one is refused, as is a field nobody has. */
+const TEXT = ["Equal", "NotEqual", "Contain", "NotContain", "ContainAny", "StartsWith", "EndsWith", "Empty", "NotEmpty"];
+const NUMBER = ["GreaterThan", "LessThan", "Equal", "GreaterThanOrEqual", "LessThanOrEqual", "Empty", "NotEmpty"];
+const OPERATORS: Record<string, string[]> = {
+  date: ["WithinLast", "NotWithinLast", "WithinNext", "NotWithinNext", "Before", "After", "Empty", "NotEmpty"],
+  number: NUMBER, currency: NUMBER, boolean: ["True", "False"], select: ["Equal", "NotEqual", "ContainAny"],
+  text: TEXT, email: TEXT, url: TEXT, longtext: TEXT, image: TEXT, json: TEXT,
+};
+const ROOT: Record<string, string> = { account_entity_field_values: "companies", contact_entity_field_values: "people", opportunity: "deals" };
+const typeOf = (entity: string, id: string) => state.fields[entity]?.find((x) => x.id === id)?.dataType;
+function assertOperators(x: Node): void {
+  for (const i of x.items ?? []) assertOperators(i);
+  if (x.type === "GroupOp") return;
+  const type = typeOf(ROOT[x.dataPath![0]!] ?? "", x.dataPath![2]!);
+  if (type !== undefined && !OPERATORS[type]?.includes(x.operator!)) fail(2, "validation_error", `the operator ${x.operator} doesn't go with a ${type} field`);
+}
+
 const [group, verb] = args;
 if (group === "signals") ok({ data: [] });
 if (group === "tables") {
@@ -57,6 +74,8 @@ if (verb === "list") {
 }
 if (verb === "get") ok(state.audiences.find((a) => a.id === args[2]) ?? fail(6, "not_found", "No audience with that id"));
 if (verb === "fields" && args[2] === "list-values") {
+  const type = typeOf(entity, args[3]!);
+  if (type && !["text", "email", "url", "longtext", "number", "currency", "select", "date"].includes(type)) fail(2, "validation_error", `unsupported field: ${args[3]}`);
   const rows = entity === "deals" ? state.records.companies.flatMap((r) => r.deals ?? []) : state.records[entity].map((r) => r.fields);
   const values = rows.map((d) => d[args[3]!] ?? null);
   ok({ data: [...new Set(values)].map((value) => ({ value, count: values.filter((v) => v === value).length })) });
@@ -70,6 +89,7 @@ if (verb === "records") {
   const saved = id ? state.audiences.find((a) => a.id === id) : undefined;
   if (id && !saved) fail(6, "not_found", "No audience with that id");
   const filter = (saved?.filter ?? (flag("filter") ? JSON.parse(flag("filter")!) : { type: "GroupOp", items: [] })) as Node;
+  assertOperators(filter);
   const ids = rows.filter((r) => matches(r, filter)).map((r) => r.id);
   if (args[2] === "search-count") ok({ count: ids.length });
   if (args[2] === "search-ids") ok({ data: ids });

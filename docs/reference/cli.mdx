@@ -347,21 +347,21 @@ Shows the client's audience map: what each audience a play needs is for this cli
 |---|---|
 | `--refresh` | reads Clay again. Your answers stay; anything that changed since is flagged |
 | `--details` | adds the ids, the dates counted, where each entry came from, what was compared, and each company on its own line |
-| `--values <field>` | instead of the map, reads one people or company field from Clay and lists every value it holds, with how many have it. A value that looks like an opt-out is marked. Name the field by its name or id as the map shows it. Used by itself, or with `--json` |
+| `--values <field>` | instead of the map, reads one people or company field from Clay and lists every value it holds, with how many have it. A value that looks like an opt-out is marked. Clay never gives the values of a list or related field. Name the field by its name or id as the map shows it. Used by itself, or with `--json` |
 | `--accept` | confirms the map you read, taking the recommended answer to each question. It names the plays waiting at Gate A that need planning again |
 | `--expect <code>` | with `--accept`, and required: the 12-character code of the map you read. Every command this prints has it. Greenware reads Clay again first; if anything you were shown reads differently, an audience or a field appeared, the same number is other people (compared up to 20,000 records), or somebody else answered since, it saves nothing, says what changed and prints the new command |
 | `--set "<entry>=<answer>"` | with `--accept`, corrects one entry. Repeatable |
-| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, words?, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], unread}`. Only a fact with an `ask` is a question; `words` is a code for the filter and the records behind the line. With no map and Clay unreadable it exits 1 |
+| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, words?, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], unread}`. With `--accept` it adds `stillSending`: the published plays named after a new opt-out. Only a fact with an `ask` is a question; `words` is a code for the filter and the records behind the line. With no map and Clay unreadable it exits 1 |
 
 `recent_wins` counts new business apart from renewals and expansions, from the client's own deal types: lookalikes built on renewals find the wrong companies. When an audience mixes them, the new business alone is the recommended choice. When the deals have no type field, the entry says so. `lost_deals` leaves out customers, since a company that lost one deal may have signed another, unless you said the client has none.
 
 `never_contact`, `customers`, `open_deals` and `contacted_recently` are who a play leaves out. Each is everyone on any of several lists and fields.
 
-For who opted out, Greenware's words only suggest. Every saved audience and every field Clay has is on the map by name, or named as one that couldn't be read. First comes what is named for it, then what looks like it (`Never contacted`, or a `Lead Status` that says `Do Not Contact`) with its values and counts, then the rest, people first. A field shows all its values when they are few and short, and otherwise the three most common and how many more there are; one where nearly everybody has their own value, like `Email`, says so. A number in brackets is how many people or companies that is. `--values` lists what the map leaves unsaid. Greenware reads up to 24,999 values of a field, which is the most Clay gives. A field with more says "not all read": no yes covers its other values, and Gate A has one line that says so and asks nothing. Company lists whose name only repeats their filter (`Germany - under 200`) are one count, and `--details` names them. Above the `--accept` command the map says how many of these a yes settles as no opt-out, and that Greenware can miss one in the values you haven't seen. Until somebody answers, what is preselected is left out, and Gate A says that opt-outs aren't settled.
+For who opted out, Greenware's words only suggest. Every saved audience and every field Clay has is on the map by name, or named as one that couldn't be read. First comes what is named for it, then what looks like it (`Never contacted`, or a `Lead Status` that says `Do Not Contact`) with its values and counts, then the rest: people first, then companies, each in up to four parts. `Fields, with every value` has one field per line, with all its values when it has 25 or fewer. `Dates` are on one line. `Not shown, too many values` names each other field with how many different values it has, fewest first, and the `--values` command that lists them. `Lists` are the saved audiences. A number in brackets is how many people or companies that is. A list or related field is named too: Clay never gives its values, so say `without <name>`, or save an audience in Clay for it if it does say who opted out. A dropdown (select) field that is left out is asked for each value that isn't marked as fine, because Clay has no "is filled in" for it. A value added to it later is left out from the next time Greenware reads Clay. Greenware reads up to 24,999 values of a field, which is the most Clay gives. A field with more says "not all read": no yes covers its other values, and Gate A has one line that says so and asks nothing. Company lists whose name only repeats their filter (`Germany - under 200`) are one count, and `--details` names them. Above the `--accept` command the map says how many of these a yes settles as no opt-out, and that Greenware can miss one in the values you haven't seen. Until somebody answers, what is preselected is left out, and Gate A says that opt-outs aren't settled.
 
-The map says how many of the client's people that leaves out, and when it is more than half it asks whether some of it is no opt-out, like `Subscribed` in an `Unsubscribe Status`. That question has no recommended answer: a plain yes confirms the rest of the map and leaves it open, and the command prints one ready answer for each choice, with how many people a value lets back in. When an answer of your own leaves out more than half, nothing is saved the first time, and the message ends with the command that confirms it. What Clay couldn't read isn't settled by any answer: a field that says who opted out leaves out everyone it is filled in for until then, and Gate A keeps naming it. Once it can be read you are asked about its values. Every other answer is still saved. `without <name>` lets go of one that couldn't be read; a field whose values nobody had seen is asked about when they can be read.
+The map says how many of the client's people that leaves out, and when it is more than half it asks whether some of it is no opt-out, like `Subscribed` in an `Unsubscribe Status`. That question has no recommended answer: a plain yes confirms the rest of the map and leaves it open, and the command prints the values and the answers that let go of a whole list or field. Which values are fine is yours to type: `also <field> except <value>, <value>`. Answering another entry doesn't answer it. When an answer of your own leaves out more than half, nothing is saved the first time, and the message ends with the command that confirms it. What Clay couldn't read isn't settled by any answer: a field that says who opted out leaves out everyone it is filled in for until then, and Gate A keeps naming it. Once it can be read you are asked about its values. Every other answer is still saved. `without <name>` lets go of one that couldn't be read; a field whose values nobody had seen is asked about when they can be read.
 
-One answer settles the whole list, by each audience's id, name and filter, and by each field's id, name and values, and the command says how many lists and fields that was. In a field you chose, every value means it except an empty one and the ones you marked as fine, so a value nobody has used yet is left out too. After that Gate A names only what is new or changed: a new audience or field, a new name (also of a field a filter asks about), a changed filter, a list that grew by half or emptied, one that is gone, and a new value in a field that is left out. In a field you said isn't one, a new value that looks like an opt-out is named and left out until you answer. Any other new value is named when the map had shown you every value of that field: all these fields share one line, cut to five, and nobody is left out for it. In a field whose values were only counted, it isn't named. A list over a moving window ("in the last 30 days") can grow without a word. Something new that looks like an opt-out is left out until you answer; anything else is only named. A list whose filter changed is left out both ways, and one that was deleted by its old filter.
+One answer settles the whole list, by each audience's id, name and filter, and by each field's id, name and values, and the command says how many lists and fields that was. In a field you chose, every value means it except an empty one and the ones you marked as fine, so a value nobody has used yet is left out too. After that Gate A names only what is new or changed: a new audience or field, a new name (also of a field a filter asks about), a changed filter, a list that grew by half or emptied, one that is gone, and a new value in a field that is left out. In a field you said isn't one, a new value that looks like an opt-out is named and left out until you answer. Any other new value is named when the map had shown you every value of that field: all these fields share one line that names every one of them, with the first three new values of each cut to 40 characters, and nobody is left out for it. In a field whose values were only counted, it isn't named. A list over a moving window ("in the last 30 days") can grow without a word. Something new that looks like an opt-out is left out until you answer; anything else is only named. A saved audience that compares a field with a list of values under any operator but `ContainAny` is described as just that: Clay's help says what a list means only for `ContainAny`. A list whose filter changed is left out both ways, and one that was deleted by its old filter. When Clay couldn't count the people who opted out, Gate A says that too. It also says when Clay was read for the map.
 
 For the other three, lists are compared by how many each adds. After your yes, new companies on a list you agreed on are left out without asking; a new list, or one whose filter changed, is left out and becomes a question, and so does a list you let back in once it would let in more than you were told. People who share an email with somebody who opted out are counted and named, up to 500 opted-out people; Greenware can't leave those out by itself. On a list of over 20,000 records Greenware notices another count, not other people at the same count, and the map says so.
 
@@ -386,13 +386,24 @@ acme's audience map: 3 questions, 1 not known
     Is that everyone who said no? Look through the names below too. To change
     it: "without <name>", "also <name>", "also <field> except <value>, <value>".
     never_contact: right as shown (recommended)
-• Not left out unless you say so. People fields: "Last Contacted": a date (40);
-  "Email": a different value for nearly everyone.
-• Not left out unless you say so. Company lists: "Customers", "All customers",
-  "Customers EU", "Fresh logos", "Europe", "TEST customers". Company fields:
-  "Active Customer": yes (8); "ICP Tier": "A" (16) and "C" (14); "Region": "US"
-  (15) and "EU" (15); "Experiment Group": empty; "Company Name": a different
-  value for nearly everyone.
+• People, not left out unless you say so.
+    Dates: "Last Contacted" (40).
+    Not shown, too many values (how many each has): "Email" 40. --values
+      "<field>" lists them.
+      gw client audience map acme --values Email
+• Companies, not left out unless you say so.
+    Fields, with every value:
+      "Active Customer": yes (8)
+      "ICP Tier": "A" (16) and "C" (14)
+      "Region": "US" (15) and "EU" (15)
+      "Experiment Group": empty
+    Not shown, too many values (how many each has): "Company Name" 30. --values
+      "<field>" lists them.
+      gw client audience map acme --values "Company Name"
+    Lists: "Customers", "All customers", "Customers EU", "Current clients",
+      "Closed-won last 45d", "Fresh logos", "New logos last 90 days", "US
+      accounts won", "Autumn mailing", "Europe", "TEST customers", "Customers -
+      control", "Open deals (draft)", "Trial of one".
 ? Customers: Greenware would leave out the 10 companies on any of these:
   "Customers" (8, where "Active Customer" is true); "All customers" (10, where a
   deal's "Is Won" is true).
@@ -400,28 +411,30 @@ acme's audience map: 3 questions, 1 not known
     Leave out everyone on any of them?
     customers: everyone on any of these (recommended) · without All customers
     (lets 2 back in) · none of these
-? Recent wins: Greenware would use the 2 companies where a deal's "Is Won" is true
-  and its "Close Date" is in the last 30 days and its "Deal Type" is "New Business".
+? Recent wins: Greenware would use the 2 companies where a deal's "Is Won" is
+  true and its "Close Date" is in the last 30 days and its "Deal Type" is "New
+  Business".
     Start from new business only? That is 2 of the 4 companies in "Fresh logos";
-    the rest renewed, expanded or have no known deal type.
-    recent_wins: new business only (recommended) · Fresh logos · none of these
-! Fits the profile: not known. The client's ideal customer profile isn't set, and
-  no saved audience filters on a fit score or tier.
-• Open deals: Greenware will leave out the 3 companies where a deal's
-  "Is Closed" is false.
+    the rest renewed, expanded or have no known deal type. "New logos last 90
+    days" (a deal's "Is Won" is true and its "Close Date" is in the last 365
+    days) holds 1 more than "Fresh logos", like Example 10.
+    recent_wins: new business only (recommended) · Fresh logos · New logos last
+    90 days · none of these
+! Fits the profile: not known. The client's ideal customer profile isn't set,
+  and no saved audience filters on a fit score or tier.
+• Open deals: Greenware will leave out the 3 companies where a deal's "Is
+  Closed" is false.
 • Lost deals: Greenware will use the 4 companies where a deal's "Is Closed" is
   true and its "Is Won" is false. Customers are left out: 1 of these today.
 …
-A yes also says that the other 13 lists and fields aren't opt-outs. In 2 fields
-you haven't seen every value ("and … more", or a different value for nearly
-everyone); --values "<field>" lists them. Greenware found no other opt-out it
-recognises there, and it can miss one. Later values there are named only if it
-recognises them.
-  gw client audience map acme --values Email
+A yes also says that the other 21 lists and fields aren't opt-outs. In 2 fields
+you haven't seen every value; --values "<field>" lists them. Greenware found no
+other opt-out it recognises there, and it can miss one. Later values there are
+named only if it recognises them.
 One yes takes every recommendation. To choose another:
-  gw client audience map acme --accept --expect 0df9e3a142a0 --set "customers=without All customers"
+  gw client audience map acme --accept --expect 32289f2c5ddd --set "customers=without All customers"
 --details adds ids, dates and what was compared.
-next: gw client audience map acme --accept --expect 0df9e3a142a0
+next: gw client audience map acme --accept --expect 32289f2c5ddd
 ```
 
 A yes to a map that has changed since you read it saves nothing:
@@ -438,6 +451,12 @@ After a yes that settled opt-outs, the command says how much that was:
 
 ```txt
 This also settled 93 opt-out lists and fields: 3 leave out 99 of 2,792 people, and 90 aren't opt-outs.
+```
+
+When the yes adds an opt-out, or changes who one of them leaves out, the command names the client's published plays whose plan doesn't leave everyone on them out. They go on sending until you pause them or plan them again:
+
+```txt
+Published and still sending to people who opted out, because its plan doesn't leave them all out: acme/win-back.
 ```
 
 `--values` lists one field:

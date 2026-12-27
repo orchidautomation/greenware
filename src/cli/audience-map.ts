@@ -1,13 +1,15 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
 import { NONE, quoted } from "../core/audience-exclusions.ts";
 import { acceptCommand, type AudienceMapInputs, audienceMapPart, fieldValues, INPUTS, loadAudienceMap, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
-import { settledSays, yesSays } from "../core/audience-opt-outs.ts";
+import { newlyOut, NOT_SHOWN, settledSays, unshownField } from "../core/audience-opt-outs.ts";
 import type { SheetFact } from "../core/client-facts.ts";
 import { shellArg } from "../core/printable.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
 import type { AudienceMapExample } from "../core/schemas.ts";
+import { publishedWithoutOptOuts } from "../core/review.ts";
 import { loadStandards } from "../core/standards.ts";
+import { SPECS } from "./args.ts";
 import { bold, dim, green, nextCommand, termWidth, wrapHanging, yellow } from "./format.ts";
 
 export interface AudienceMapArgs {
@@ -24,6 +26,9 @@ export interface AudienceMapArgs {
   set: string[];
 }
 
+/** Whether this Greenware has `gw pause` (ORCHID-762). */
+const PAUSES = Object.hasOwn(SPECS, "pause");
+
 function corrections(set: readonly string[]): Record<string, string> {
   const out: Record<string, string> = {};
   for (const s of set) {
@@ -38,10 +43,18 @@ function corrections(set: readonly string[]): Record<string, string> {
 
 const mark = (x: SheetFact) => (x.ask ? yellow("?") : x.state === "gap" ? yellow("!") : x.state === "confirmed" ? green("✓") : "•");
 
-function factLines(x: SheetFact, width: number, details: boolean): string[] {
+/** `list`: the command that lists the values of a field a line says aren't shown. */
+function factLines(x: SheetFact, width: number, details: boolean, list?: string): string[] {
+  const [first, ...lines] = x.says.split("\n");
+  // A line of a block, by how deep it stands: a heading, then a field under it.
+  const under = (l: string) => {
+    const deep = l.startsWith("  ") ? 6 : 4;
+    return [...wrapHanging(l.replace(/;$|^( {2}.*)\.$/, "$1"), width - deep, "  ").map((y) => `${" ".repeat(deep)}${y}`), ...(list && l.startsWith(NOT_SHOWN) ? [`      ${dim(list)}`] : [])];
+  };
   const hang = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width - 4).map((l) => `    ${paint(l)}`);
   return [
-    ...wrapHanging(x.says, width - 2).map((l, i) => (i ? `  ${l}` : `${mark(x)} ${l}`)),
+    ...wrapHanging(first!, width - 2).map((l, i) => (i ? `  ${l}` : `${mark(x)} ${l}`)),
+    ...lines.flatMap(under),
     ...(x.ask ? [...hang(x.ask.question, bold), ...hang(`${x.key}: ${x.ask.options.map((o) => (o === x.ask!.recommended ? `${o} (recommended)` : o)).join(" · ")}`)] : []),
     ...(details ? hang(`${x.key}: ${x.evidence}`, dim) : []),
   ];
@@ -79,6 +92,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const width = termWidth();
   const notes: string[] = [];
   let unread: string[] = [];
+  let stillSending: string[] = [];
   if (a.accept) {
     const before = new Map(loadStandards(f, clientId).map((s) => [s.key, s.version]));
     // On stderr: it takes a while on a real workspace, and --json stays one value.
@@ -89,6 +103,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     const now = loadAudienceMap(f, clientId);
     const settled = settledSays(was, now?.optOuts, now?.entries ?? []);
     if (settled) notes.push(settled);
+    if (newlyOut(was, now?.optOuts)) stillSending = publishedWithoutOptOuts(f, clientId);
+    if (stillSending.length) notes.push(`Published and still sending to people who opted out, because ${stillSending.length === 1 ? "its plan doesn't" : "their plans don't"} leave them all out: ${stillSending.join(", ")}.${PAUSES ? " To stop one now:" : ""}`);
     if (changed.length) notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
     if (redo.length) notes.push(`${redo.join(", ")} ${redo.length === 1 ? "waits" : "wait"} at Gate A with a plan written under older standards, so ${redo.length === 1 ? "it needs" : "they need"} planning again: ${redo.map((ref) => `gw reject ${ref} --gate A --to plan --comment "the client's standards changed"`).join(" && ")}`);
   } else if (a.refresh || !loadAudienceMap(f, clientId)) unread = await part.collect(f, client);
@@ -98,7 +114,7 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const waiting = (map?.examples ?? []).filter((x) => x.correction && !x.correction.filed);
   for (const key of new Set(waiting.map((x) => x.correction!.standard))) notes.push(`${waiting.filter((x) => x.correction!.standard === key).map((x) => x.name).join(", ")}: kept here until ${clientId} has the standard ${key}, whose golden records it belongs to.`);
   if (a.json) {
-    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread });
+    emit({ client: clientId, ...(section ?? { id: part.id, facts: [] }), setAside: map?.setAside ?? [], unread, ...(a.accept ? { stillSending } : {}) });
     return section ? 0 : 1;
   }
   const say = (text: string, paint: (s: string) => string = (s) => s) => wrapHanging(text, width).forEach((l) => console.log(paint(l)));
@@ -118,23 +134,26 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const yes = section.facts.find((x) => x.key === "never_contact.yes");
   const isAside = (x: SheetFact) => x.key === "set_aside";
   const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x) && x !== yes), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
-  for (const x of a.details ? section.facts.filter((x) => x !== yes) : short) for (const l of factLines(x, width, a.details)) console.log(l);
+  for (const x of a.details ? section.facts.filter((x) => x !== yes) : short) {
+    const entity = x.key === "never_contact.people" ? "people" : x.key === "never_contact.companies" ? "companies" : null;
+    const field = entity && map?.optOuts ? unshownField(map.optOuts, entity) : null;
+    for (const l of factLines(x, width, a.details, field ? `gw client audience map ${clientId} --values ${shellArg(field)}` : undefined)) console.log(l);
+  }
   console.log("");
   // What opt-outs couldn't be read from has a line on the map.
   for (const u of unread.filter((x) => !x.startsWith(OPT_OUTS_UNREAD))) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
-  for (const x of notes) say(x);
-  if (yes) {
-    say(yes.says);
-    const field = map?.optOuts && yesSays(map.optOuts, map.entries)?.field;
-    if (field) console.log(dim(`  gw client audience map ${clientId} --values ${shellArg(field)}`));
+  for (const x of notes) {
+    say(x);
+    if (PAUSES && x.startsWith("Published and still")) for (const ref of stillSending) console.log(dim(`  gw pause ${ref}`));
   }
+  if (yes) say(yes.says);
   // More than half left out is never recommended, so it takes an answer of its own.
   const own = asked.find((x) => !x.ask!.recommended);
   if (own) {
-    say(`${own.key} has no recommended answer, and a plain yes leaves it open. Answer it with one of these:`);
+    say(`${own.key} has no recommended answer, and a plain yes leaves it open. Answer it with one of these, or name the values that are fine: "also <field> except <value>, <value>".`);
     for (const o of own.ask!.options) console.log(dim(`  ${acceptCommand(clientId, section.hash, { [own.key]: o })}`));
   }
-  const other = asked.filter((x) => x !== own).flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets (?:up to )?[\d,]+ back in\)$/, "") })))[0];
+  const other = asked.filter((x) => x !== own).flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })))[0];
   if (asked.length > (own ? 1 : 0)) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);
   if (other) {
     // On one line, however long: a wrapped command doesn't paste.

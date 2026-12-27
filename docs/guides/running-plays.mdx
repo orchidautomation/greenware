@@ -164,7 +164,16 @@ Gate A shows the map's gaps and changes, and each group the plan doesn't leave o
 ```txt
 Audience map: this plan doesn't leave out never contact: 25 people. To leave them out: gw reject acme/win-back --gate A --to plan --comment "leave out never_contact"
 Audience map: this play may reach 40 companies in customers; the plan says why: This play is an upsell to customers.
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
 ```
+
+Gate B says again whom the plan doesn't leave out, since a list can be agreed after the play was built:
+
+```txt
+Audience map: this plan doesn't leave out never contact: 12 people. To leave them out: gw reject acme/win-back --gate B --to plan --comment "leave out never_contact"
+```
+
+They are warnings, so approving Gate B still publishes the play.
 
 They don't block approval.
 
