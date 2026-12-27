@@ -17,6 +17,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | `2` | A command, flag or setting is mistyped. | [a mistyped command or flag](#a-mistyped-command-or-flag), [`GW_CLAY must be one of live, twin`](#gw_clay-must-be-one-of-live-twin-exit-2) |
 | `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway), [a process no longer answers](#a-process-has-a-play-and-no-longer-answers) |
 | `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
+| `5` | A `gw clay` command got no answer: the connection broke, or only part of the answer arrived. | [`answer_cut_off`](#answer_cut_off-exit-5) |
 | `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
 | `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
 | `79` | The play's test credit limit. | [`budget_exhausted`](#budget_exhausted-exit-79), [`budget_would_exceed`](#budget_would_exceed-exit-79), [`sample_full`](#sample_full-exit-79), [`budget_unverifiable`](#budget_unverifiable-exit-79), [`budget_unbounded`](#budget_unbounded-exit-79) |
@@ -551,6 +552,16 @@ Clay didn't answer the `whoami` that precedes every non-read call (a rate limit,
 ### A stage is `blocked` with "Clay unavailable"
 
 After an agent finishes, the engine reads Clay itself to check the output: the segment count, the Build's graph and snapshots, the Verify test dataset and cited runs. When one of those reads fails, the output is not judged wrong, and the stage's one validation retry isn't used. After a rate limit, a server error, a network error or a timeout the play [waits and tries again by itself](#a-play-says-waiting-until-and-a-time); after an expired login it [asks you to sign in](#needs-you-to-sign-in). Anything else, such as a workspace mismatch, stops as `blocked` with this message, and `gw show` suggests `gw retry <play>`. The next try runs only the checks again, without the stage agent, so no agent time or Clay spend is repeated. If you changed anything upstream in between (a reopened gate, `gw retry --from`), the stage runs normally.
+
+### `answer_cut_off` (exit 5)
+
+```text
+Clay's answer to `clay workflows list` didn't arrive whole, so it can't be read
+```
+
+The Clay CLI said that all went well, but only part of its answer reached Greenware. Half an answer is never taken for an empty list or a success. A read is asked again twice before you see this: run it again. A play waits and goes on by itself.
+
+A call that changes Clay isn't sent again, since it may have gone through. The message then ends with `the call may have gone through`: check in Clay. `gw show <client>/<play>` says what to record, as after a call that timed out.
 
 ### `workspace_shared` (exit 78), or "is already pinned to client …"
 

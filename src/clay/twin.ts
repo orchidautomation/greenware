@@ -1084,6 +1084,14 @@ export class ClayTwin {
    * check), or GW_TWIN_WORKSPACE_NAME to play a workspace that belongs to someone else.
    */
   exec(args: string[], cwd: string, scenario = process.env.GW_SCENARIO): TwinResult | null {
+    this.cutOff = false;
+    const r = this.answer(args, cwd, scenario);
+    return r && this.cutOff ? { ...r, stdout: r.stdout.slice(0, Math.floor(r.stdout.length / 2)) } : r;
+  }
+  /** Only half of this call's answer arrives (the fault `cut_off`). */
+  private cutOff = false;
+
+  private answer(args: string[], cwd: string, scenario: string | undefined): TwinResult | null {
     // Help never resolves a workspace or touches state; clayx answers it from the command list.
     if (args.includes("--help") || args.includes("-h") || args[0] === "help") return null;
     let ws: TwinWorkspace | undefined;
@@ -1196,6 +1204,10 @@ export class ClayTwin {
     if (!rule) return this.dispatch(args, cwd, scenario);
     if (rule.kind === "delay") {
       sleepSync(rule.delayMs ?? 250);
+      return this.dispatch(args, cwd, scenario);
+    }
+    if (rule.kind === "cut_off") {
+      this.cutOff = true;
       return this.dispatch(args, cwd, scenario);
     }
     if (rule.kind === "failed_rows") {

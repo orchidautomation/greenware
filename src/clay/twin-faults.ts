@@ -10,7 +10,7 @@ import { withTwinLock } from "./twin-store.ts";
  * across `gw` processes. Nothing here changes the twin unless a rule or `runTicks` is set.
  */
 
-export const FAULT_KINDS = ["error", "timeout", "approval_required", "failed_rows", "delay"] as const;
+export const FAULT_KINDS = ["error", "timeout", "approval_required", "failed_rows", "delay", "cut_off"] as const;
 
 const FaultRule = z.object({
   /** The Clay command path, e.g. "workflows create" or "audiences fields create". */
@@ -26,6 +26,7 @@ const FaultRule = z.object({
    * approval_required: Clay holds the call for a person; `approvals approve` then performs it.
    * failed_rows: `workflows test-data run` exits 0 but starts no runs for some rows (`rows` ids, or the first N).
    * delay: the call succeeds after `delayMs`, so two processes' multi-call sequences overlap.
+   * cut_off: the call succeeds and exits 0, and only the first half of its answer arrives.
    */
   kind: z.enum(FAULT_KINDS),
   exitCode: z.number().int().optional(),
