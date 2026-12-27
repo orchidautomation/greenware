@@ -2249,14 +2249,18 @@ function withoutRepsInRejection(f: Factory, ref: PlayRef, d: GateDecision): Gate
   if (!left.length && !mixed.length) return d;
   const quoted = (lines: readonly string[]) => lines.map((x) => `"${x}"`).join(", ");
   const list = `Who the client's reps are goes on their own private list: gw client reps ${ref.client}`;
-  const again = `gw reject ${refString(ref)} --gate ${d.gate}${d.to ? ` --to ${d.to}` : ""}${d.rows?.length ? ` --rows ${quoteArg(d.rows.join(","))}` : ""}${d.approveReplan ? " --approve" : ""}${d.asIs === true ? " --as-is" : ""}`;
+  // The flags they typed, after --gate and what else only gw adds.
+  const flags = `${d.rows?.length ? ` --rows ${quoteArg(d.rows.join(","))}` : ""}${d.approveReplan ? " --approve" : ""}${d.asIs === true ? " --as-is" : ""}`;
+  const at = `gw reject ${refString(ref)} --gate ${d.gate}${d.to ? ` --to ${d.to}` : ""}`;
+  const again = `${at}${flags}`;
   // An answer to a question of the play's own goes with the print of those questions, as in every other command (wordsAgain).
   const rest = wordsAgain(f, loadPlay(f, ref), comment, d.readFrom);
-  const command = comment.trim() ? `${again}${goOnWords(d.vouched?.typed, comment)}${d.gate === "A" ? rest.expect : ""} --comment ${quoteArg(asTyped(rest.words))}${rest.asks && `. ${rest.asks}`}` : "";
+  const command = comment.trim() ? `${at}${goOnWords(d.vouched?.typed, comment)}${d.gate === "A" ? rest.expect : ""}${flags} --comment ${quoteArg(asTyped(rest.words))}` : "";
+  const asks = rest.asks && `. ${rest.asks}`;
   // The lines themselves are for the person's screen alone: nothing here is written to the play or its log.
   if (mixed.length) {
     const one = mixed.length === 1;
-    throw new FactoryError(`Nothing was rejected, and nothing was saved: ${quoted(mixed)} ${one ? "says" : "say"} who a rep is and something else, as far as Greenware can tell. A rejection keeps its words in the play, where nobody's name belongs. ${list}. Give the reason on a line of its own. ${command ? `With ${left.length || one ? "that" : "those"} left out: ${command}` : `Then: ${again} --comment "<what is wrong>"`}`);
+    throw new FactoryError(`Nothing was rejected, and nothing was saved: ${quoted(mixed)} ${one ? "says" : "say"} who a rep is and something else, as far as Greenware can tell. A rejection keeps its words in the play, where nobody's name belongs. ${list}. Give the reason on a line of its own. ${command ? `With ${left.length || one ? "that" : "those"} left out: ${command}${asks}` : `Then: ${again} --comment "<what is wrong>"`}`);
   }
   if (!comment.trim()) throw new FactoryError(`Nothing was rejected: ${quoted(left)} only ${left.length === 1 ? "says" : "say"} who the client's reps are, and a rejection keeps its words in the play. ${list}. To send the plan back, say what is wrong with it: ${again} --comment "<what is wrong>"`);
   for (const line of left) d.report?.(`Left out of the rejection, because it only says who a rep is: "${line}". It isn't saved anywhere`);
