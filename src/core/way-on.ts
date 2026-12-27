@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { ClayUnavailableError, clayx, notFound } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { MADE_BEFORE } from "./conversion.ts";
+import { CANT_TELL, MADE_BEFORE } from "./conversion.ts";
 import { readJson } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
 import { goLiveJournal } from "./golive-publish.ts";
@@ -74,7 +74,7 @@ export function settleAccepted(f: Factory, play: PlayState, snapshotId: string):
 
 /** Stops that already say what the person does in Clay first. A workflow deleted since makes the first ones moot. */
 const liveSaid = () => [WENT_LIVE, NOT_APPROVED, NO_RECORD, "the go-live read-back"];
-const settledSaid = () => [DELETED, CANT_FINISH, MADE_BEFORE, MAY_LAND, UNDECIDED, CUT_OFF];
+const settledSaid = () => [DELETED, CANT_FINISH, CANT_TELL, MADE_BEFORE, MAY_LAND, UNDECIDED, CUT_OFF];
 
 /** Whether Clay made this play's function, or holds the request for it: what became of the source since is no way on. */
 function functionSent(f: Factory, play: PlayState): boolean {

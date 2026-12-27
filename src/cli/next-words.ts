@@ -63,6 +63,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user records that nothing went live, once they have looked; then they reopen Gate B/, ". Record that nothing went live once you have looked; then reopen Gate B"],
   [/\. Only the user can decide it, in Clay: once they have, retry goes on/, ". Only you can decide it, in Clay: once you have, retry goes on"],
   [/\. Only the user can delete it, in Clay, when it shouldn't be used: once they have, retry goes on/, ". Only you can delete it, in Clay, when it shouldn't be used: once you have, retry goes on"],
+  [/\. Only the user says so, once they have looked in Clay; then gw retry records it/, ". Say so once you have looked in Clay; then gw retry records it"],
   [/, so the user pauses it first$/, ", so pause it first"],
   [/^once the user has unpublished it in Clay, or put it right there: /, "once you have unpublished it in Clay, or put it right there: "],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
@@ -72,6 +73,9 @@ const REASONS: readonly [RegExp, string][] = [
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
   [/: ask which client it is for before running it$/, ": settle which client it is for"],
   [/^a person stopped it /, "it was stopped "],
+  [/ first: only the user says what they found, and gw retry goes on once it is recorded\. If they can't tell, /, " first: record what you found, and gw retry goes on. If you can't tell, "],
+  [/\. Only the user says that they looked\. If they can't tell, /, ". The code says that you looked. If you can't tell, "],
+  [/\. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on/, ". Look in Clay and answer again, with --use and the id when Clay shows what it made; then gw retry goes on"],
   [/; resume only with their OK$/, "; resume it when you're ready"],
   [/\. A person signs in once with `(gw client login \S+)` in their own terminal; /, ". Sign in once with `$1`; "],
 ];

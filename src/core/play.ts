@@ -11,6 +11,7 @@ import { hideEvent, hideInState } from "./private-data.ts";
 import { holdsOnlyKeys, isPlaceholder, WordsError } from "./reasons.ts";
 import { holdsSecret, NOT_A_SECRET, plain, refuseSecrets, shownBack } from "./secrets.ts";
 import { Breakdown, type Deliverable, PlayEvent, PlayState, type PlayStatus, type StageId } from "./schemas.ts";
+import { withoutOtherClients } from "./workspace-owner.ts";
 
 export interface PlayRef {
   client: string;
@@ -205,8 +206,9 @@ export function readEvents(f: Factory, ref: PlayRef): PlayEvent[] {
   return out;
 }
 
-export function setStatus(f: Factory, state: PlayState, status: PlayStatus, message?: string): PlayState {
+export function setStatus(f: Factory, state: PlayState, status: PlayStatus, words?: string): PlayState {
   const prev = state.status;
+  const message = words === undefined ? undefined : withoutOtherClients(words);
   const next = savePlay(f, { ...state, status, statusMessage: message });
   if (prev !== status || message) {
     appendEvent(f, state, "status.changed", { from: prev, to: status, message }, state.stage);

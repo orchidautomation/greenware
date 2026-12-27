@@ -33,12 +33,16 @@ export interface LeaseInfo {
   runId: string;
   startedAt: string;
   heartbeatAt: string;
+  /** Until when its process may be unable to refresh it, because it waits for one long Clay call. Absent on older files. */
+  quietUntil?: string;
   /** The boot this lease was taken in. A lease from an earlier boot is dead whatever pid exists now. Absent on older files. */
   bootId?: string;
   /** The owner process's start time, so a reused pid is never mistaken for the run. Absent on older files. */
   pidStart?: string | null;
   /** Set where a taker is told who is in its way: this process runs nothing, it stopped part way through clearing an earlier lock. Never written. */
   clearing?: true;
+  /** Set where a taker is told who is in its way and the lock file can't be read: which file. Never written. */
+  unread?: string;
 }
 
 export interface Lease {
@@ -47,8 +51,8 @@ export interface Lease {
   readonly info: LeaseInfo;
   /** True while the lease file still names this run. */
   held(): boolean;
-  /** Refresh the heartbeat. False (and the onLost callback) once another process has taken the lease. */
-  heartbeat(): boolean;
+  /** Refresh the heartbeat, saying for how long the next one may be late. False (and the onLost callback) once another process has taken the lease. */
+  heartbeat(quietMs?: number): boolean;
   /** Stop the heartbeat and remove the lease file if it is still this run's. Idempotent. */
   release(): void;
 }
@@ -71,7 +75,7 @@ export class PlayBusyError extends FactoryError {
 }
 
 /** Who has a lock, for a message. A process whose claim or lease was cut short, or is still being written, is not known. */
-export const holderName = (lease: LeaseInfo): string => (lease.pid ? `pid ${lease.pid} on ${lease.host}` : "another gw process");
+export const holderName = (lease: LeaseInfo): string => (lease.pid ? `pid ${lease.pid} on ${lease.host}` : lease.unread ? `a process gw can't name (${lease.unread} can't be read)` : "another gw process");
 
 /** A process id for --json: null when it isn't known, never 0, which `kill` takes for the caller's own process group. */
 export const knownPid = (pid: number | null | undefined): number | null => pid || null;
@@ -412,6 +416,7 @@ function parseLease(text: string): LeaseInfo | null {
         runId: v.runId,
         startedAt: v.startedAt ?? v.heartbeatAt,
         heartbeatAt: v.heartbeatAt,
+        ...(typeof v.quietUntil === "string" ? { quietUntil: v.quietUntil } : {}),
         ...(who.bootId ? { bootId: who.bootId } : {}),
         ...(who.start ? { pidStart: who.start } : {}),
       };
@@ -422,10 +427,16 @@ function parseLease(text: string): LeaseInfo | null {
   return null;
 }
 
+/** For how long after its last heartbeat a lease's process said it may be quiet, on its own clock; null when it didn't say (an older gw). */
+function saidQuiet(lease: LeaseInfo): number | null {
+  const ms = Date.parse(lease.quietUntil ?? "") - Date.parse(lease.heartbeatAt);
+  return Number.isFinite(ms) ? Math.min(ms, LONGEST_QUIET_MS) : null;
+}
+
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
 export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): string | null {
   const beat = Date.parse(lease.heartbeatAt);
-  const silent = !Number.isFinite(beat) || now - beat > STALE_MS;
+  const silent = !Number.isFinite(beat) || now - beat > Math.max(STALE_MS, saidQuiet(lease) ?? 0);
   // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
   // boot, or one whose pid now belongs to another process, protects nothing.
   if (onThisHost(lease)) {
@@ -444,6 +455,36 @@ export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): stri
   }
   if (silent && !(mayBeThisHost(lease) && mayStillRun({ ...lease, start: lease.pidStart }, ps))) return `no heartbeat from pid ${lease.pid} on ${lease.host} since ${lease.heartbeatAt}`;
   return null;
+}
+
+/** A clock that is a little ahead or behind says nothing. */
+const CLOCK_SLACK_MS = 5_000;
+/** How long a process of a gw that doesn't write `quietUntil` can be busy with one Clay call: clayx ends each after 10 minutes. */
+const LONGEST_QUIET_MS = 11 * 60_000;
+
+/**
+ * Whether a lease's last sign of life is too old, or dated in the future, for a process that works. Only a first look: a
+ * computer that just woke up leaves the same (silent.ts watches it before anything is said). A process in one long Clay
+ * call said until when it can't refresh its lease, so it isn't meant.
+ */
+export function looksSilent(lease: LeaseInfo, now = Date.now()): boolean {
+  if (lease.clearing) return false;
+  const beat = Date.parse(lease.heartbeatAt);
+  if (!Number.isFinite(beat)) return true;
+  const said = saidQuiet(lease);
+  const quiet = said ?? LONGEST_QUIET_MS;
+  // The clock was set back: how long ago that heartbeat was can't be told, so one before a long call says nothing.
+  if (beat > now + CLOCK_SLACK_MS) return said === null || quiet <= STALE_MS;
+  return now - beat > Math.max(STALE_MS, quiet);
+}
+
+/** Where silent.ts notes that a lease was watched and didn't move. */
+export const silentPath = (path: string): string => `${path}.silent`;
+
+/** Who is behind a lock file that is there and can't be read: nobody known, last heard of when the file was last written. Null when there is none. */
+export function unreadLease(path: string): LeaseInfo | null {
+  const at = statSync(path, { throwIfNoEntry: false })?.mtime.toISOString();
+  return at ? { pid: 0, host: "?", runId: "", startedAt: at, heartbeatAt: at, unread: path } : null;
 }
 
 /**
@@ -579,10 +620,18 @@ export function removeExactly(path: string, key: string, keyNow: () => string | 
 const leaseKey = (l: LeaseInfo) => JSON.stringify([l.runId, l.pid, l.host, l.startedAt]);
 
 function removeLease(path: string, lease: LeaseInfo): boolean {
-  return removeExactly(path, leaseKey(lease), () => {
+  const gone = removeExactly(path, leaseKey(lease), () => {
     const now = readLeaseFile(path);
     return now && leaseKey(now);
   });
+  if (gone) {
+    try {
+      rmSync(silentPath(path), { force: true });
+    } catch {
+      /* a note about a heartbeat that is gone says nothing */
+    }
+  }
+  return gone;
 }
 
 /**
@@ -617,9 +666,16 @@ export function heldLease(f: Factory, ref: PlayRef): Lease | null {
   return l && l.held() ? l : null;
 }
 
-/** Refresh what this process holds, where a heartbeat is due: called before each Clay call, since a timer can't run while a stage works synchronously. */
-export function refreshHeld(now = Date.now()): void {
-  for (const l of [...HELD.values()]) if (now - Date.parse(l.info.heartbeatAt) >= HEARTBEAT_MS) l.heartbeat();
+/**
+ * Refresh what this process holds, where a heartbeat is due: called before each Clay call, since a timer can't run while a
+ * stage works synchronously. A call that may take longer than a silent lease is given says so first, whether one is due or not.
+ */
+export function refreshHeld(callMs = 0): void {
+  const quiet = callMs + HEARTBEAT_MS;
+  for (const l of [...HELD.values()]) {
+    if (quiet > STALE_MS) l.heartbeat(quiet);
+    else if (Date.now() - Date.parse(l.info.heartbeatAt) >= HEARTBEAT_MS) l.heartbeat();
+  }
 }
 
 export interface AcquireOptions {
@@ -652,7 +708,7 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   const path = leasePath(f, ref);
   mkdirSync(join(f.root, ".greenware", "locks"), { recursive: true });
   const ts = nowIso();
-  const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
+  const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, quietUntil: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
   const body = leaseText(info);
   const free = (l: LeaseInfo) => leaseExpiry(l) !== null && !(opts.keepForeign && l.host !== hostName());
   const until = Date.now() + (opts.settleMs ?? 1_000);
@@ -670,7 +726,7 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
         letGo();
       }
     }
-    if (Date.now() >= until) return { busy: inTheWay(path) ?? cur ?? info };
+    if (Date.now() >= until) return { busy: inTheWay(path) ?? cur ?? unreadLease(path) ?? { pid: 0, host: "?", runId: "", startedAt: ts, heartbeatAt: ts } };
     Bun.sleepSync(1 + Math.random() * 4);
   }
 }
@@ -727,10 +783,11 @@ function makeLease(ref: PlayRef, path: string, info: LeaseInfo, opts: AcquireOpt
       const cur = readLeaseFile(path);
       return cur !== null && isMine(cur);
     },
-    heartbeat() {
+    heartbeat(quietMs = 0) {
       if (lost) return false;
       const heartbeatAt = nowIso();
-      if (!rewriteOwn(path, isMine, leaseText({ ...info, heartbeatAt }))) {
+      const quietUntil = new Date(Date.parse(heartbeatAt) + quietMs).toISOString();
+      if (!rewriteOwn(path, isMine, leaseText({ ...info, heartbeatAt, quietUntil }))) {
         lost = true;
         if (timer) clearInterval(timer);
         HELD.delete(path);
@@ -738,6 +795,7 @@ function makeLease(ref: PlayRef, path: string, info: LeaseInfo, opts: AcquireOpt
         return false;
       }
       info.heartbeatAt = heartbeatAt;
+      info.quietUntil = quietUntil;
       return true;
     },
     release() {
@@ -814,9 +872,8 @@ export function runAsRead(f: Factory, play: PlayState, { ps = true }: { ps?: boo
  * A `ready` play whose run was cut short, with nothing running it: it says so, or it still has the lease of a process
  * that is gone (killed between two stages). A play that is only waiting its turn has neither.
  */
-export function cutShort(f: Factory, play: PlayState): boolean {
-  if (play.status !== "ready") return false;
-  const run = inspectRun(f, play);
+export function cutShort(f: Factory, play: PlayState, run = play.status === "ready" ? inspectRun(f, play) : null): boolean {
+  if (play.status !== "ready" || !run) return false;
   return run.state === "idle" && (Boolean(run.lease) || Boolean(play.statusMessage?.startsWith("Interrupted: ")));
 }
 

@@ -168,6 +168,25 @@ test("a function that was there before the conversion was sent is never taken fo
   expect(w.play.statusMessage).toContain("was there before the conversion was sent");
 }, 60_000);
 
+test("a function made long after the conversion had ended is asked about, and recorded once the person says it is the play's", async () => {
+  const w = new World(await approved("function"), "function");
+  await publishWith(w, CONVERT, false);
+  const group = w.state((s) => s.workflows[w.wf].groups[0].id);
+  w.clay("workflows", "groups", "publish-as-function", w.wf, group);
+  w.state((s) => (s.workflows[w.functions()[0]!].createdAt = new Date(Date.now() + 600_000).toISOString()), true);
+  await retry(w);
+  expect({ status: w.play.status, published: w.published() }).toEqual({ status: "blocked", published: false });
+  expect(w.play.statusMessage).toContain("it was created after this call had ended");
+  const next = nextStep(w.f, w.play);
+  const command = next.command!;
+  expect(command).toMatch(/^gw client resolve-call acme \S+ happened$/);
+  expect(next).toMatchObject({ action: "resolve_call", needsHuman: true, alternatives: [{ action: "retry" }, { action: "stop" }] });
+  expect(() => reopenGate(w.f, w.ref, { gate: "B", comment: "Make the function trim the domain too" })).toThrow("gw can't tell whether this play's conversion made it");
+  resolveInterruptedCall(w.f, "acme", command.split(" ")[4]!, "happened", { by: "dana" });
+  await retry(w);
+  expect({ status: w.play.status, functions: w.functions().length }).toEqual({ status: "done", functions: 1 });
+}, 60_000);
+
 test("gw was killed before it noted the request Clay holds the conversion on: the reopening names it and says to deny it", async () => {
   const w = new World(await approved("function"), "function");
   process.env.GW_TWIN_PUBLISH_APPROVAL = "1";

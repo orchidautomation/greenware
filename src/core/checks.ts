@@ -714,8 +714,8 @@ function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, fail
 }
 
 /** Clay named the function, and it can't be confirmed as the one Gate B approved. Only what Clay couldn't show is worth another look. */
-function notConfirmed(play: PlayState, snap: SnapshotRecord, fn: string, found: Exclude<Converted, { fn: unknown }>): string {
-  const why = found === "none" ? "" : "unread" in found ? `: ${found.unread}` : "other" in found ? `: ${found.other}` : `: ${snap.workflowId} was deleted in Clay`;
+function notConfirmed(play: PlayState, snap: SnapshotRecord, fn: string, found: Exclude<Converted, { publishedSnapshotId: string }>): string {
+  const why = found === "none" ? "" : "unread" in found ? `: ${found.unread}` : "ask" in found ? `: ${found.ask}` : "other" in found ? `: ${found.other}` : `: ${snap.workflowId} was deleted in Clay`;
   const says = `Cannot confirm that function ${fn} is published and its conversion immediately followed source snapshot ${snap.snapshotId}${why}.`;
   return found !== "none" && "unread" in found ? `${says} Nothing is sent again; gw retry ${refString(play)} looks again. If that keeps failing, end the play: ${endPlay(play)}` : `${says} ${cantFinish(play)}`;
 }
@@ -732,7 +732,8 @@ function isRecorded(dir: string, snap: SnapshotRecord, fn: string): boolean {
 function madeOnApproval(f: Factory, play: PlayState, snap: SnapshotRecord, id: string): z.infer<typeof FunctionReceipt> | Extract<PublishResult, { ok: false }> {
   const says = `Clay approved ${id} but did not return a confirmed new function ID`;
   const found = lookForFunction(f, play, snap);
-  if (found !== "none" && "fn" in found) return { operation: "published", workflow: found.fn };
+  if (found !== "none" && "publishedSnapshotId" in found) return { operation: "published", workflow: found.fn };
+  if (found !== "none" && "ask" in found) return { ok: false, error: `${says}, and gw can't tell whether it made this one: ${found.ask}. ${cantFinish(play)}` };
   if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play)}` };
   if (found !== "none" && "deleted" in found) return { ok: false, error: `${says}, and ${snap.workflowId} was deleted in Clay. ${cantFinish(play)}` };
   return { ok: false, error: `${says}, and ${found === "none" ? `${snap.workflowId} still holds the tested group` : found.unread}. Nothing is sent again; gw retry ${refString(play)} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
@@ -849,7 +850,7 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   // On record since an earlier run, which stopped at the routine: what happened to the source since changes nothing.
   if (isRecorded(dir, snap, fn.id)) return { ok: true, versionNumber: null };
   const made = lookForFunction(f, play, snap, fn);
-  if (made === "none" || !("fn" in made)) return { ok: false, error: notConfirmed(play, snap, fn.id, made) };
+  if (made === "none" || !("publishedSnapshotId" in made)) return { ok: false, error: notConfirmed(play, snap, fn.id, made) };
   writeJson(join(dir, "published.json"), {
     deliverable: play.deliverable, functionId: fn.id, functionName: fn.name, publishedSnapshotId: made.publishedSnapshotId,
     sourceWorkflowId: snap.workflowId, functionGroupId: target.groupId, testedSnapshotId: snap.snapshotId,

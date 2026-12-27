@@ -249,7 +249,11 @@ export function killedCopy(root: string): Factory {
       if (statSync(p).isDirectory()) walk(p);
       else if (e !== "state.json" && (/\.(json|jsonl|lock)$/.test(e) || !e.includes("."))) {
         const text = readFileSync(p, "utf8");
-        if (text.includes(`"pid":${process.pid}`) || text.includes(`"pid": ${process.pid}`)) writeFileSync(p, text.replaceAll(new RegExp(`"pid": ?${process.pid}\\b`, "g"), '"pid":4194303'));
+        const gone = (x: string) => x.replaceAll(new RegExp(`"pid": ?${process.pid}\\b`, "g"), '"pid":4194303');
+        // The ledger is only added to: what was written before the kill stays as it is, but for the call it cut off.
+        const ids = e === "ledger.jsonl" ? text.split("\n").flatMap((l) => /"callId":"([^"]+)"/.exec(l)?.[1] ?? []) : [];
+        const dead = e === "ledger.jsonl" ? text.split("\n").map((l) => (ids.filter((id) => l.includes(`"callId":"${id}"`)).length === 1 ? gone(l) : l)).join("\n") : gone(text);
+        if (dead !== text) writeFileSync(p, dead);
       }
     }
   };
