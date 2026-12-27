@@ -926,7 +926,7 @@ export function untilChosen(reps: readonly Rep[], rep: Rep): string {
 export function repLine(reps: readonly Rep[], rep: Rep): string {
   if (rep.status === "not a person") return "not a person, so what it owns is held";
   const who = `${repName(rep)}${rep.email ? `, ${rep.email}` : ""}`;
-  if (rep.status === "active") return `${who}, active`;
+  if (rep.status === "active") return `${who}, active${rep.unsure ? ". Held until somebody says that this is a person" : ""}`;
   const h = handsTo(reps, rep);
   return `${who}, left. ${"to" in h ? `${repName(h.to)} takes over` : `Their accounts are held: ${h.held}`}`;
 }

@@ -13,7 +13,7 @@ import { type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { askForReps, leftSinceBuild, repsGraphErrors, repsPlanErrors, repsPrompt } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { currentRepsHash, loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsPart, saveReps } from "../src/core/reps.ts";
+import { currentRepsHash, loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsInForce, repsPart, saveReps } from "../src/core/reps.ts";
 import { gateDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, gateReview } from "../src/core/gates.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -217,7 +217,11 @@ test("somebody confirmed before the companies were counted is held until a perso
   await repsPart.collect(t.f, loadClient(t.f, "acme"));
   expect(code()).not.toContain("ben@acme.example");
   expect(listed(DEFAULT)).toMatchObject({ name: "Ben Novak", unsure: true });
+  expect(repsInForce(t.f, "acme").map((x) => x.says)).toEqual([`${DEFAULT} is Ben Novak, ben@acme.example, active. Held until somebody says that this is a person`]);
   expect(type("gw client reps acme")).toContain(`! Owner ${DEFAULT} ${LARGE}. What it owns is held until you say which.`);
+  // Said again with that word, they have it back.
+  expect(type(`gw client reps acme --rep '${DEFAULT} = Ben Novak, ben@acme.example, active, a person'`)).toContain("Saved 1 rep");
+  expect(code()).toContain("ben@acme.example");
 });
 
 const REFUSES = "asks Clay for the deal field `owner_id`, and acme's deals had no such field";
