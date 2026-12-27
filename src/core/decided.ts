@@ -111,7 +111,7 @@ function needsSpec(f: Factory, play: PlayState, keys: readonly string[]): boolea
 /** The command that sends the play back to go by these decisions. */
 export function goBack(f: Factory, play: PlayState, gate: "A" | "B", keys: readonly string[], typed?: readonly TypedFlag[]): string {
   if (!keys.length) return "";
-  const command = changeCommand(play, `Follow the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`, { typed }).replace(/^To change it: /, "");
+  const command = changeCommand(f, play, `Follow the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`, { typed }).replace(/^To change it: /, "");
   return needsSpec(f, play, keys) ? command.replace(/^(gw reject \S+ --gate [AB])(?: --to plan)?/, "$1 --to spec") : command;
 }
 
