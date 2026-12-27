@@ -155,11 +155,23 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     }
     await stop();
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
-    expect(nextStep(t.f, now()).command).toBe("gw retry acme/old");
+    // It stopped the same way three times, but not again: nothing says that the retry will.
+    expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" });
     expect(recheck()).toEqual([]);
     resetForRetry(t.f, ref);
     await go();
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
+  });
+
+  test("a value recorded after two of the same stops: having it built in is a new step, and a retry that skips it counts again", async () => {
+    await approvedWith(channel);
+    const same = () => /same stop as last time \((\d+) times now\)/.exec(nextStep(t.f, now()).reason)?.[1];
+    const again = async () => (resetForRetry(t.f, ref), await stop(), same());
+    await stop();
+    expect([same(), await again()]).toEqual([undefined, "2"]);
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", value: "C0123" });
+    expect(nextStep(t.f, now()).command).toBe('gw reopen acme/old --gate B --comment "use the values I supplied"');
+    expect([same(), await again(), await again()]).toEqual([undefined, undefined, "2"]);
   });
 
   test("the board and the inbox say it waits for the person, before Publish has run", async () => {

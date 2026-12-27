@@ -35,7 +35,7 @@ import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { SECRET_PLACE } from "./todo-values.ts";
 import { gateBNeeds, owedSummary, owedTodos } from "./owed.ts";
-import { draftLacks, loadPrereqs, loadSetup, missingWords, NOT_JSON, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, SETUP_WITHOUT_COPY } from "./setup.ts";
+import { draftLacks, loadPrereqs, loadSetup, missingWords, NOT_JSON, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, SETUP_WITHOUT_COPY, OWED_STOP } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
@@ -270,9 +270,6 @@ const goneStep = (f: Factory, play: PlayState, gone: NonNullable<ReturnType<type
   gone.edited
     ? editedStep(play, gone.problem, gone.gate)
     : { action: gone.command.startsWith("gw reopen") ? "reopen" : "retry", command: gone.command, needsHuman: true, reason: `${cut(gone.problem.split(/: gw reopen /)[0]!, 300)}: running it only stops there`, review: existing(f, play, gone.gate === "A" ? GATE_A_FILES : GATE_B_FILES) };
-
-/** How a stop at Publish on what a person owes reads. */
-export const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built|gw can't see .* in the draft)/;
 
 /**
  * What a person still owes before Publish, where that is what stops it. Not while an approval doesn't count, nor while
