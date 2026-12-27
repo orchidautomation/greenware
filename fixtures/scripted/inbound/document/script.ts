@@ -29,7 +29,7 @@ const brief = (name: string, title: string, sections: Record<string, string>) =>
 brief("decision-maker", "for the decision maker", {
   "The outcome": "Every demo request reaches the right person within minutes, with the reason it went to them.",
   "Who benefits": "Sales answers new requests sooner, and customers go to their CSM instead of a sales rep.",
-  Cost: "What a request costs was measured in the tests: the figures are in the operations notes. Looking up a company we know little about costs the most.",
+  Cost: "What it costs once live, from the operations notes:\n\n<cost>\n\nLooking up a company we know little about costs the most.",
   "Risks and safeguards": "- A request nobody can place goes to a named fallback owner, never to nobody.\n- Partners and competitors get no Task.",
   "What changes for the team": "Requests arrive as Salesforce Tasks instead of in a shared inbox.",
   "How we'll measure success": "At least 95% of past requests with a known owner get that owner, within 5 minutes.",

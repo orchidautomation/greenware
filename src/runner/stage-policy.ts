@@ -76,6 +76,8 @@ export function stagePolicy(ctx: StageContext): StagePolicy {
     // feedback/ holds the person's words (gate comments, rulings, acceptances) that later stages obey; only the engine writes it.
     // .clay-recheck.json lets the next attempt skip its agent; the engine signs it too, so a planted one is ignored.
     ...ENGINE_OWNED_PLAY_FILES.map((p) => write(inPlay(p))),
+    // Publish writes it, and the briefs' cost is held against it.
+    write(inPlay("ops.md")),
     ...AGENT_CONFIG_FILES.map((p) => write(inPlay(p))),
     // Bun reads bunfig.toml (preload scripts) and .env from its working directory, and gw clay runs from here: the gw
     // shim pins its own config and skips .env files (ORCHID-332), and stages may not plant them, or a package.json

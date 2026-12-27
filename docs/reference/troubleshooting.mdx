@@ -1349,6 +1349,18 @@ Greenware looks for each value you gave in the steps of the draft. `doesn't hold
 gw can't see owner.fallback in the draft: no step holds "005XX000001Sv6AAA" as you gave it
 ```
 
+Gate B says so under `YOUR ANSWER`, before it names any flag, and beside the prompt:
+
+```txt
+YOUR ANSWER
+  ! Gate B can't be approved yet, whatever flags you add: owner.fallback was supplied after this
+    draft was built, so the draft doesn't hold it
+    Have Build put it in, and Verify test that draft: gw reject acme/p --gate B --to build --comment
+    "use the values I supplied"
+    Or, if the workflow doesn't need owner.fallback, because you did it in Clay yourself: gw todo
+    done acme/p owner.fallback --no-value
+```
+
 Approving is refused, and Publish stops, until one of these is done:
 
 - **Put it in:** run the `gw reject … --gate B --to build` command shown (`gw reopen … --gate B` once Gate B is approved). Build puts the value in and Verify tests that draft.
@@ -3097,6 +3109,14 @@ Only a new plan settles the last three, so the line ends with the command that a
 Greenware can't tell who gets the 3 real rows tested (3: only a live run shows whether they pass "Fit?"). To settle it, change the plan: gw reject acme/p-01 --gate B --to plan --comment 'ask what "Fit?" asks of the row in a step before the live-run check, and let that check ask only for the live run'
 ```
 
+#### No record of who got the tested rows
+
+```txt
+Greenware can't tell who gets the 3 real rows tested, or whether any was held: its record of that is damaged, or an older gw wrote it. To test again and record it: gw reject acme/p-01 --gate B --to verify --comment "test again: the record of who gets the rows can't be read"
+```
+
+Verify records who gets each tested row, and Gate B reads that record. Here it can't be read, or the line says `the play has no record of it`. That says nothing about the rows: some may have gone to a rep, and some may have been held. Run the command. Verify tests the same draft again, which spends credits, and Gate B then names who gets the rows.
+
 ### "Clay names 2 people for owner …", or "Changed: the list says …"
 
 ```txt
@@ -3247,6 +3267,22 @@ Gate B says "could not read the trigger's audience from Clay" when the read fail
 ### Document is `blocked`: "Document needs the live trigger and its audience"
 
 Before Document writes the operator docs, the engine reads the published workflow's triggers and their audiences from Clay, so the docs describe what runs rather than what the plan said. The read failed (Clay unreachable, or a read refused). Nothing was written. Once Clay answers, `gw retry <client>/<play>`.
+
+### Document fails: "ops.md has no such figure", or another cost in a brief
+
+```txt
+deliverables/briefs/decision-maker.md: "About 14 to 16 credits a deal, and 1,300 credits a month" says 1,300 credits, and ops.md has no such figure. It has "A month, once it is on: about 2,433 to 2,781 credits, …". Give a cost as ops.md has it, with its "at least" or "not known", or leave it out
+```
+
+An agent writes the briefs and they go to the client, so Greenware holds every cost in them against `ops.md`, which it wrote itself at publish. The message quotes the sentence and says what is wrong:
+
+- `ops.md has no such figure`: often the plan's guess, or a figure somebody worked out.
+- `ops.md doesn't give that for a month` (or for one record, or one scheduled pass): the right figure for the wrong thing.
+- `ops.md says "at least" there, because it can cost more`, or `has a higher figure beside that one`: the brief makes it look cheaper than it may be.
+- `ops.md says that what a month costs isn't known`, or `"## Cost" doesn't say that what a month costs isn't known`: the brief has to say so.
+- `gives credits in words`, or `gives a cost in money`: nobody can compare those with `ops.md`.
+
+The agent gets one more try with the message. If that fails too, correct the sentence in the brief yourself (a line copied from `ops.md` always passes), then `gw retry <client>/<play>`. The client's own budget or limit may stand there, when the sentence calls it a budget, a limit or a cap.
 
 ### Document fails: "README.md must describe the audience the workflow runs on"
 

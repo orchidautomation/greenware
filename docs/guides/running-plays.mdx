@@ -1416,7 +1416,7 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 | `WHO` | How many records it reaches now, beside what the plan expected, and [who gets what each step sends](#who-gets-what-the-play-sends), as built |
 | `COULD GO WRONG` | Each check that failed or isn't proven with all of its evidence, a passed check that speaks of no send beside a draft that sends, every audit finding, the to-dos still open, and the client's other plays that could reach the same people |
 | `COST` | [Three costs](#the-three-costs), now measured: what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), one scheduled pass and what a run costs, and a month for the records it reaches now beside the plan's own ([only when the draft starts as planned](#what-starts-the-play)). A `!` when it's over a limit you set |
-| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag |
+| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag. While the draft lacks a value you gave, or one only you can give, no flag is enough: it starts with `Gate B can't be approved yet` and the command that does work ([what to do](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)) |
 | `MORE` | What is only in the details, and the command that shows it |
 
 ### What each check was confirmed by
@@ -1776,7 +1776,7 @@ At Gate B every one of these figures, the ones beside the prompt too, and every 
 - **The most a record can cost** is the higher of the costliest test run, also one that failed or waits, and Clay's own estimate of the whole draft. When that is more than the tests cost on average, you see both: `about 27 to 51 credits`.
 - **How many records** is the highest number there is: what the audience holds now, what the plan expects in it, and the plan's runs a month at its own pace, such as `for the 40 people the plan expects (it takes 38 now)`. The plan's numbers count only when the draft runs on the plan's audience, by its id or its name. For another audience it is what that one holds now. When there is no number, or nobody is there today and the plan gives none, the cost is `not known`.
 - **How often** is the schedule that goes live, with `golive.md`'s edits in it.
-- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a waterfall in the draft or in a function it calls, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too.
+- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a waterfall in the draft or in a function it calls, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too. When the only reason is that an older gw built the draft and didn't look inside the functions it calls, a line says so, with the `gw reject … --to build` command. Building it again gives an exact figure for a record, unless one of them has a waterfall or Clay doesn't show it.
 - **A limit you set** is compared with the most it can cost. A figure that says `at least` is never called within a limit.
 
 When one pass isn't known, the line says why and how to reckon it yourself:
@@ -1787,7 +1787,7 @@ COST  One scheduled pass: not known, because the draft doesn't say which audienc
       pass costs that many times what one record does. …
 ```
 
-The same figures go into everything written after Gate B: `ops.md`, a function's handoff and the decision maker's brief. `gw check` holds what the live runs cost against them. `ops.md` has them like this:
+Your approval keeps these figures, and they go into everything written after Gate B: `ops.md`, a function's handoff and the decision maker's brief. `gw check` holds what the live runs cost against them, also when the audience has grown since. `ops.md` has them like this:
 
 ```txt
 - Measured credits per run: 14 credits (5 data + 9 action), the mean of 3 completed test runs
@@ -2773,7 +2773,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
 | `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it |
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
-| `spend` | the runs of the last 30 days cost 1.5× or more of what Gate B said they would, or there were as many more runs than the plan counts on where Gate B couldn't say what a month costs |
+| `spend` | the runs of the last 30 days cost 1.5× or more of what Gate B said they would, or there were as many more runs than the plan counts on where Gate B couldn't say what a month costs. For a play approved before gw kept those figures, the title says what it compares with instead: `what its tests come to`, or `what its tests and the last count of its audience come to` |
 | `overlap` | another live play writes to the same campaign, list or field |
 | `quiet` | a scheduled trigger has missed 2 of its periods, counted from its start date when that is later than the publish or its last run; or its schedule ended, or starts only more than 30 days from now (the title names the date, which may be a typing mistake) |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
@@ -2852,6 +2852,8 @@ At publish, Document writes three briefs next to the runbook, in `deliverables/b
 gw brief acme/lookalikes-01 --for decision-maker
 gw brief acme/lookalikes-01 --for crm-admin --refresh   # rewrite it from the current inputs
 ```
+
+An agent writes the briefs, so Greenware checks what they say of the cost before Document passes. Every figure in credits must be one that `ops.md` has, for the same thing, with its `at least`; and where `ops.md` says that a cost isn't known, the decision maker's brief has to say so too. A brief that doesn't goes back to the agent with [the reason](/reference/troubleshooting#document-fails-opsmd-has-no-such-figure-or-another-cost-in-a-brief).
 
 Each brief records what it was written from: the published snapshot, the plan, and the client's standards and decisions. When any of them changes, `gw brief` says the brief is stale and what changed, and the inbox lists it as `stale`. In Claude Code, ask "explain this play to their CRM admin" or "draw the data flow"; for a play that isn't published yet, the guide skill draws it from `plan.md` and says so.
 
