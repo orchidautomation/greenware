@@ -583,7 +583,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
-| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final. Only one about a publish can be taken back, once ([when](/reference/cli#gw-client-resolve-call)) |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
@@ -2808,7 +2808,7 @@ The play is running, ready or at a gate, or it hasn't reached the gate you named
 
 Its workflow is live, so it can't be answered, rejected, retried or reopened. A play that stopped in Publish or Document after the workflow went live can't be reopened either; `gw retry` finishes it.
 
-"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function whose conversion Clay never confirmed is refused the same way, with the command that records whether it happened. When the workflow itself was deleted in Clay, nothing of it can be live and the reopening goes through. To leave that version as it is, start the new play the message prints: `gw idea <client> 'change <client>/<play>: …'`. Unpublish the old workflow in Clay once the new one is ready.
+"may already be published" means a publish of this play is live in Clay, or may still go live. `gw reopen` looks in Clay before it says so, and names what it found: a live version, an approval nobody decided ("Deny aar_… in Clay"), or a publish without an answer, with the `gw client resolve-call` command that records it. Do what it says and run `gw reopen` again. `gw retry <client>/<play>` checks Clay first too, and finishes the play when a version is live. A function play is refused the same way when Clay shows a function made from its tested group, holds a request to make one, or never confirmed the conversion. When the workflow itself was deleted in Clay, nothing of it can be live and the reopening goes through. To leave that version as it is, start the new play the message prints: `gw idea <client> 'change <client>/<play>: …'`. Unpublish the old workflow in Clay once the new one is ready.
 
 ### "can't be reopened yet: golive.md's go-live values are still in the draft"
 
@@ -2894,28 +2894,49 @@ gw reopen acme/lookalikes-01 --gate B --comment 'The draft was edited in Clay af
 
 ### Publish says "still shows no published version"
 
-A workflow play's Publish never trusts Clay's answer to `workflows publish`: it reads the workflow before and after. If Clay accepted the publish but `workflows get` still shows no published snapshot, nothing is recorded and the play is `blocked`. `gw retry` reads the workflow first and publishes only if it isn't already live, so retrying after a crash or an odd answer never publishes a second version. When the read finds the approved snapshot already live (an earlier run published it and stopped before saving its record), Publish records it, marks `published.json` with `recoveredAfterInterruption`, and says in `ops.md` that the version number is unknown.
+A workflow play's Publish never trusts Clay's answer to `workflows publish`: it reads the workflow before and after. If Clay accepted the publish but `workflows get` still shows no published snapshot, nothing is recorded and the play is `blocked`. `gw retry` reads the workflow first and publishes only if it isn't already live, so retrying after a crash or an odd answer never publishes a second version. When the read finds the approved snapshot already live (an earlier publish landed after all, or somebody published it in Clay), Publish compares its settings with the approved ones, records it, marks `published.json` with `recoveredAfterInterruption`, and says in `ops.md` that the version number is unknown.
 
 ### "Clay shows a version live that Gate B didn't approve"
 
 ```text
 Publish: Clay shows a version live that Gate B didn't approve: wf_123 is published at snapshot snap_9, not the snapshot
-snap_8 Gate B approved. gw recorded nothing. Unpublish it in Clay, then gw retry acme/lookalikes-01. To keep that version
-instead, end this play: gw stop acme/lookalikes-01 --comment "<why it stays live>"
+snap_8 Gate B approved. gw recorded nothing. It runs like that now, so stop it first: gw pause acme/lookalikes-01. Unpublish
+it in Clay, then gw retry acme/lookalikes-01. To keep that version instead, end this play: gw stop acme/lookalikes-01
+--comment "<why it stays live>"
 ```
 
-Somebody published the workflow in Clay, or edited it in the moment between Greenware's last look at the draft and the publish. Clay publishes the draft as it is and can't be told which snapshot to take, so Greenware reads what went live straight after and never records another version as approved. It is live, so decide what happens to it:
+Somebody published the workflow in Clay, or edited it in the moment between Greenware's last look at the draft and the publish. Clay publishes the draft as it is and can't be told which snapshot to take, so Greenware reads what went live straight after and compares it with what you approved: the version's snapshot, the settings its triggers run with (the schedule, the audience and its filter, the batch size), and the workflow's budget and what it does when a step fails. Clay takes no snapshot when only a setting changes, so the message can also say "is live at snapshot snap_8 with the approved steps, but" and then each setting that differs:
+
+- "runs with another setting for its schedule: …, not …": the first is what runs now, the second is what you approved.
+- "its onNodeFailure is …", "its budget is …": the workflow's own settings, which apply at once in Clay.
+- "a … trigger nobody approved is live", "the … trigger … isn't live": a trigger was added or removed.
+
+Two more say what Greenware did not do:
+
+- "gw published nothing over it": a version was live before this play published, and this play has no record of it.
+- "still runs snapshot …, which is older than what gw sent": Clay accepted the publish and doesn't show it yet, so it may still go live. After you have unpublished the old version, `gw retry` asks what became of the publish, and `gw reopen` waits for that too.
+
+It runs, so pause it first with `gw pause <client>/<play>`. Then decide what happens to it:
 
 - It shouldn't run: unpublish it in Clay (the Clay CLI has no command for that), then `gw retry <client>/<play>`. If the draft is still the approved one, it is published. If it was edited, the play stops at "the draft changed after Gate B" with the reopen that works now.
+- Only settings differ: set them back in Clay and publish it there. `gw retry` then compares again and records it.
 - It should stay: `gw stop <client>/<play> --comment '<why it stays live>'` ends the play and leaves that version running.
 
 `gw reopen` is refused while a version is live, because Build would change a workflow that runs. For a function or routine play the same message means that its source workflow was published in Clay.
+
+Greenware compares with several reads, one after the other. A change somebody makes in Clay between the last of them and the record, a moment later, isn't seen by Publish; [`gw check`](/reference/cli#gw-check) compares what is live again later.
+
+### "Clay couldn't show all the settings it runs with"
+
+The approved version is live, and a read of its triggers, its audience or its settings got no answer. Greenware records nothing it couldn't compare. `gw retry <client>/<play>` reads them again and publishes nothing. `gw pause <client>/<play>` stops it meanwhile.
 
 ### "somebody edited the draft in Clay … while gw checked the go-live edits"
 
 Greenware names the draft's snapshot before it checks the draft, and again right before it publishes. Another snapshot came in between, so nothing was published. `gw retry` checks the draft again: it publishes when the edit left the content as approved, and otherwise says what changed and how to reopen Gate B.
 
 ### "Clay holds this publish for approval, and somebody edited the draft in Clay"
+
+Also "somebody changed what it would go live with", for a trigger's or the workflow's settings.
 
 Your workspace asks for an approval before a publish, and Greenware gives it because you approved Gate B. The draft was edited while the request waited, and approving it would publish the edit, so Greenware left it undecided. Deny the request in Clay, then `gw retry <client>/<play>`.
 
@@ -2931,13 +2952,16 @@ The workflow the play built is gone from Clay. Run the reopen in the message: Bu
 gw reopen acme/lookalikes-01 --gate B --comment 'The workflow was deleted in Clay: build it again'
 ```
 
+"can't be reopened yet: Clay didn't say whether … is still there" means that Clay gave no answer. Nothing changed on the play: run the same `gw reopen` again.
+
 ### "The conversion into a function … never got a clear answer from Clay, so it may still go live"
 
 ```text
 Publish: The conversion into a function sent at 2026-12-27 16:41 UTC never got a clear answer from Clay, so it may still go
-live. Look at wf_123 in Clay. If no function was made from it and no request to make one waits there, record that: gw client
-resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then gw retry acme/function-01 sends it once more,
-without new tests. If the function is there, gw retry acme/function-01 finds it
+live. Look at wf_123 in Clay. Deny a request to make one that still waits there. If no function was made from it and no
+request to make one waits there, record that: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a
+did-not-happen. Then gw retry acme/function-01 sends it once more, without new tests. If the function is there, gw retry
+acme/function-01 finds it. If you can't tell, end the play: gw stop acme/function-01 --comment "<what Clay shows>"
 ```
 
 A function or routine play asked Clay to make a function of the tested group, and the answer was lost (a network error, a timeout, a reply Greenware couldn't read, or `gw` was killed). Greenware looks in Clay by itself first. When the source workflow shows that the tested group became a function, it records that function and goes on. This message means the group is still there, and only you can see whether the request can still go through:
@@ -2946,17 +2970,28 @@ A function or routine play asked Clay to make a function of the tested group, an
 - The function is there, or appears later: only `gw retry`.
 - A request waits for approval in Clay: decline it there, then answer `did-not-happen`.
 
-"was recorded as happened, but Clay doesn't show it" means somebody answered `happened` and the group is still a group. Look again; that answer can be taken back once with `did-not-happen`. Until it is settled, `gw reopen` is refused with the same command. If the source workflow was deleted since, look among the workspace's functions instead.
+"was recorded as happened, but Clay doesn't show it" means somebody answered `happened` and the group is still a group. Look again; either answer about a conversion can be taken back once, with the other one. When Clay shows the function although somebody answered `did-not-happen`, `gw retry` records what Clay shows. Until it is settled, `gw reopen` is refused with the same command; it looks in Clay too, whatever was answered. If the source workflow was deleted since, look among the workspace's functions instead.
 
 ### "Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it"
 
 Greenware looked for the function, and Clay didn't answer that. Nothing is sent again. `gw retry` looks again.
+
+### "This play made function … already, and another conversion would make a second one"
+
+An earlier conversion of this play made a function, and Build has made the tested group again since. Greenware never makes a second function next to the first, so you decide about the first one:
+
+- It shouldn't be used: delete it in Clay, then `gw retry <client>/<play>` converts what you approved now.
+- It should stay: end the play with the `gw stop` in the message.
+
+"An earlier conversion into a function … never got a clear answer from Clay" is the same case when Greenware can't find what it made. It lists the functions made since. If one came from this play, delete it and record `happened`, or keep it and end the play. If none did, record `did-not-happen`.
 
 ### "This play can't finish"
 
 A function or routine play made its function, or may have, and Clay doesn't show that it is exactly what you approved. The message says why:
 
 - "was edited after the tested snapshot … and before … was made from it": the function holds a step nobody approved.
+- "was changed and published again after it was made": the function runs a later version than the one the conversion made. A routine isn't registered for it.
+- "was there before the conversion was sent": the source workflow calls an older function, which this play didn't make.
 - "was deleted in Clay": the source workflow or the function is gone.
 - "the tested group is gone from …", "calls … new functions": somebody changed the group in Clay.
 

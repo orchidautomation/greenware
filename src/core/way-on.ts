@@ -3,7 +3,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { ClayUnavailableError, clayx, notFound } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
+import { MADE_BEFORE } from "./conversion.ts";
 import { readJson } from "./fsutil.ts";
+import { loadApproval } from "./gates.ts";
+import { goLiveJournal } from "./golive-publish.ts";
 import { liveSnapshot, liveWaysOn, WENT_LIVE } from "./live-version.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { appendEvent, refString } from "./play.ts";
@@ -20,8 +23,9 @@ import { snapshotOf } from "./snapshot.ts";
 
 /** How a stop starts when Clay shows a version live that Gate B didn't approve (next.ts reads it). */
 export const NOT_APPROVED = "Clay shows a version live that Gate B didn't approve";
-export const notApproved = (play: PlayState, workflowId: string, detail: string): string =>
-  `${NOT_APPROVED}: ${workflowId} ${detail}. gw recorded nothing. ${liveWaysOn(play, `gw retry ${refString(play)}`)}`;
+export const notApproved = (play: PlayState, workflowId: string, detail: string, settingsOnly = false): string =>
+  `${NOT_APPROVED}: ${workflowId} ${detail}. gw recorded nothing.${play.deliverable === "workflow" ? ` It runs like that now, so stop it first: ${pauseCommand(play)}.` : ""} ${liveWaysOn(play, `gw retry ${refString(play)}`)}${settingsOnly ? `. Or set those back in Clay and publish it there: gw retry ${refString(play)} then records it` : ""}`;
+export const pauseCommand = (play: PlayState): string => `gw pause ${refString(play)}`;
 
 /** What a stop says when it names the version live itself, and what comes after unpublishing it. */
 export const NO_RECORD = "this play has no record of that: somebody published it in Clay";
@@ -37,17 +41,30 @@ export const endPlay = (play: PlayState): string => `gw stop ${refString(play)} 
 export const cantFinish = (play: PlayState): string =>
   `Nothing was recorded, and nothing is sent again. ${CANT_FINISH}: look at it in Clay, and delete there what shouldn't be used. Then end the play: ${endPlay(play)}. To have it built again, start a new play: gw idea ${play.client} "change ${refString(play)}: <what to change>"`;
 
-/** Whether Clay says this workflow doesn't exist. An answer that couldn't be read says nothing. */
-export function isDeleted(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish"): boolean {
+/** Whether Clay says this workflow doesn't exist. `unread`: it said neither, and that is never taken for an answer. */
+export function isDeleted(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish"): boolean | { unread: string } {
   try {
-    return notFound(clayx(["workflows", "get", workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay }));
+    const r = clayx(["workflows", "get", workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
+    if (notFound(r)) return true;
+    return r.exitCode === 0 && (r.json as { id?: unknown } | undefined)?.id === workflowId ? false : { unread: `workflows get ${workflowId} exited ${r.exitCode}` };
   } catch (e) {
-    if (e instanceof ClayUnavailableError) return false;
+    if (e instanceof ClayUnavailableError) return { unread: e.message };
     throw e;
   }
 }
 
-/** A publish Clay accepted has landed once a version is live, whichever it is: nobody has to say what became of it. */
+/**
+ * Whether the live version is newer than what gw sent (`sent`), or that itself. An older one was live before, so an
+ * accepted publish may still land after it. False too when Clay doesn't show it.
+ */
+export function wentLiveSince(f: Factory, play: PlayState, workflowId: string, live: string, sent: string): boolean {
+  if (live === sent) return true;
+  const list = clayx(["workflows", "snapshots", "list", workflowId], { factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay });
+  const ids = z.object({ data: z.array(z.object({ id: z.string() })) }).safeParse(list.json).data?.data.map((x) => x.id) ?? [];
+  return list.exitCode === 0 && ids.includes(live) && ids.includes(sent) && ids.indexOf(live) < ids.indexOf(sent);
+}
+
+/** A publish Clay accepted has landed once a version is live that wasn't before it (wentLiveSince): nobody has to say what became of it. */
 export function settleAccepted(f: Factory, play: PlayState, snapshotId: string): void {
   for (const c of earlierPublishes(f, play).open) {
     if (c.resolution || !("exitCode" in c) || c.exitCode !== 0) continue;
@@ -56,8 +73,8 @@ export function settleAccepted(f: Factory, play: PlayState, snapshotId: string):
 }
 
 /** Stops that already say what the person does in Clay first. A workflow deleted since makes the first ones moot. */
-const LIVE_SAID = [WENT_LIVE, NOT_APPROVED, NO_RECORD, "the go-live read-back"];
-const SETTLED = [DELETED, CANT_FINISH, MAY_LAND, UNDECIDED, CUT_OFF];
+const liveSaid = () => [WENT_LIVE, NOT_APPROVED, NO_RECORD, "the go-live read-back"];
+const settledSaid = () => [DELETED, CANT_FINISH, MADE_BEFORE, MAY_LAND, UNDECIDED, CUT_OFF];
 
 /** Whether Clay made this play's function, or holds the request for it: what became of the source since is no way on. */
 function functionSent(f: Factory, play: PlayState): boolean {
@@ -76,15 +93,19 @@ type Stopped = { ok: false; error: string; draft?: unknown; backToGateB?: true }
 export function withWayOn<R extends { ok: true } | Stopped>(f: Factory, play: PlayState, r: R, passes: () => boolean): R {
   const snap = snapshotOf(f, play);
   if (functionSent(f, play)) return r;
-  if (r.ok || r.draft || r.backToGateB || !snap || play.deliverable === "one_off_search" || SETTLED.some((x) => r.error.includes(x)) || passes()) return r;
+  if (r.ok || r.draft || r.backToGateB || !snap || play.deliverable === "one_off_search" || settledSaid().some((x) => r.error.includes(x)) || passes()) return r;
   const say = (error: string): R => {
     appendEvent(f, play, "note", { message: `Publish stopped: ${r.error}` }, "publish");
     return { ...r, error };
   };
-  if (isDeleted(f, play, snap.workflowId, "publish")) return say(deletedInClay(play, snap.workflowId));
+  if (isDeleted(f, play, snap.workflowId, "publish") === true) return say(deletedInClay(play, snap.workflowId));
   const now = liveSnapshot(f, play, snap.workflowId, "publish");
   // What already says to unpublish it and to retry is the way on.
-  if (LIVE_SAID.some((x) => r.error.includes(x)) || "unread" in now || !now.snapshotId || (/unpublish/i.test(r.error) && !/gw re(open|ject)|[Rr]eopen(s|ing)? Gate/.test(r.error))) return r;
-  settleAccepted(f, play, now.snapshotId);
+  if (liveSaid().some((x) => r.error.includes(x)) || "unread" in now || !now.snapshotId || (/unpublish/i.test(r.error) && !/gw re(open|ject)|[Rr]eopen(s|ing)? Gate/.test(r.error))) return r;
+  // The approved version itself is live: what stopped this says what is missing.
+  const approval = loadApproval(f, play, "B");
+  const goes = (approval && goLiveJournal(f, play, approval.artifactHash)?.goLiveSnapshotId) ?? snap.snapshotId;
+  if (play.deliverable === "workflow" && now.snapshotId === goes) return r;
+  if (wentLiveSince(f, play, snap.workflowId, now.snapshotId, goes)) settleAccepted(f, play, now.snapshotId);
   return say(notApproved(play, snap.workflowId, `is at snapshot ${now.snapshotId}, and this play has no record of publishing that. Somebody published it in Clay, or edited it while gw published it`));
 }

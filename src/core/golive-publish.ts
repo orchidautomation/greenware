@@ -271,6 +271,22 @@ function targetsNow(draft: DraftView, edits: GoLiveEdit[], snap: SnapshotRecord,
   });
 }
 
+/** The top-level settings of one trigger, as `triggers get` shows it, that aren't the tested ones with golive.md's edits applied. */
+export function changedTriggerKeys(f: Factory, play: PlayState, snap: SnapshotRecord, edits: GoLiveEdit[], id: string, now: Record<string, unknown>): string[] {
+  const was = snap.triggerSettings?.[id];
+  if (!was) return ["all"];
+  const names = signedTriggerNames(snap);
+  const own = edits.filter((e) => e.target.kind === "trigger" && (e.target.name ? names.get(e.target.name) === id : e.target.triggerType === String(was.triggerType ?? "")));
+  const path = journalPath(f, play);
+  const kept = own.length && existsSync(path) ? readJson(path, Journal) : null;
+  const tested = (kept?.testedSnapshotId === snap.snapshotId && kept.triggers?.[id]) || was;
+  const current = stable(own.reduce<unknown>((b, e) => withValueAt(b, e.path, valueAt(tested, e.path)), now)) as Record<string, unknown>;
+  return [...new Set([
+    ...changedSettings(f.root, id, { settings: was, hashes: snap.triggerHashes?.[id] }, current).map((c) => c.key),
+    ...own.filter((e) => !holds(now, e.path, e.to)).map((e) => String(e.path[0])),
+  ])];
+}
+
 /**
  * What differs between the draft now and the tested snapshot, beyond golive.md's edits, each change spelled out.
  * Nodes are compared on content and edges by what they connect (graph-diff.ts), so an edge Clay re-created with

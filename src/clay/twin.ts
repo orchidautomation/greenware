@@ -74,6 +74,8 @@ const Workflow = z.object({
   // Clay may leave publishedSnapshotId out when the server doesn't know it: in the list only, or wherever it is asked.
   publicationUnknown: z.enum(["list", "everywhere"]).optional(),
   versions: z.number().default(0),
+  /** Each version ever published, as `workflows versions list` shows them. */
+  versionLog: z.array(z.object({ id: z.string(), number: z.number(), publishedAt: z.string() })).default([]),
   budgetId: z.string().nullable().default(null),
   onNodeFailure: z.string().nullable().default(null),
   triggers: z.array(Trigger).default([]),
@@ -435,7 +437,9 @@ const publishedTriggers = (wf: Wf) => (wf.publishedSnapshotId ? (wf.publishedGra
 
 /** Keep what a publish made live, as Clay's immutable version does. */
 function keepPublished(wf: Wf): void {
-  if (wf.publishedSnapshotId) wf.publishedGraphs[wf.publishedSnapshotId] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
+  if (!wf.publishedSnapshotId) return;
+  wf.publishedGraphs[wf.publishedSnapshotId] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
+  if (!wf.versionLog.some((v) => v.id === wf.publishedSnapshotId)) wf.versionLog.unshift({ id: wf.publishedSnapshotId, number: wf.versions, publishedAt: new Date().toISOString() });
 }
 
 /** Clay's trigger lists leave out which signal a trigger listens to (clay workflows triggers list --help); `triggers get` has it. */
@@ -708,7 +712,8 @@ export class ClayTwin {
 
   private snapshot(s: State, wf: Wf) {
     const edges = allEdges(wf);
-    for (const old of wf.snapshots) if (old.id !== wf.publishedSnapshotId) delete old.graph;
+    // A workflow with a group keeps them all: what a conversion was made from is looked up later.
+    for (const old of wf.snapshots) if (old.id !== wf.publishedSnapshotId && !wf.groups.length && !wf.nodes.some((n) => n.nodeType === "subworkflow_call")) delete old.graph;
     wf.snapshots.unshift({
       id: this.id(s, "snap"),
       hash: sha256([JSON.stringify(wf.triggers.map(({ testRows, seeded, drawn, ...graph }) => graph)), JSON.stringify(wf.nodes), JSON.stringify(wf.groups)]).slice(0, 16),
@@ -1411,7 +1416,11 @@ export class ClayTwin {
         });
       }
       case "functions list":
-        return ok({ data: cat.functions.map((f) => ({ id: f.id, name: f.name, kind: f.kind, description: f.description })) });
+        // Published workflow functions come first, newest first (functions list --help). The fixture's own have no creation time.
+        return ok({ data: [
+          ...Object.values(this.load().workflows).filter((w) => w.type === "subworkflow" && w.publishedSnapshotId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((w) => ({ id: w.id, name: w.name, kind: "workflow_function", description: null, createdAt: w.createdAt, source: "custom" })),
+          ...cat.functions.map((f) => ({ id: f.id, name: f.name, kind: f.kind, description: f.description })),
+        ] });
       case "functions get": {
         // Like Clay CLI 1.23.0: a table function reads with or without its "function:" prefix; a workflow
         // function reads only as "workflow:wf_…" (its bare id is not_found), and "workflow:" never reads a table function.
@@ -1889,8 +1898,8 @@ export class ClayTwin {
         fn.nodes = members.map((n) => ({ ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? e : { sourceNode: trigger.nodeId }) }));
         this.snapshot(s, fn);
         fn.publishedSnapshotId = fn.snapshots[0]!.id;
-        keepPublished(fn);
         fn.versions = 1;
+        keepPublished(fn);
         s.workflows[fn.id] = fn;
         keepLatest(w);
         const call = { id: this.id(s, "nd"), name: group.name, nodeType: "subworkflow_call", subworkflowId: fn.id, incomingEdges: inputs };
@@ -1924,9 +1933,14 @@ export class ClayTwin {
         const snap = w.snapshots.find((x) => x.id === pos[1]);
         if (!snap) return fail(6, "not_found", `No snapshot ${pos[1]} of workflow ${pos[0]}`);
         // The twin keeps the graph of the versions that were published, and of the draft as it stands.
-        const nodes = w.publishedGraphs[snap.id]?.nodes ?? (w.snapshots[0]?.id === snap.id ? w.nodes : null);
+        const nodes = w.publishedGraphs[snap.id]?.nodes ?? (w.snapshots[0]?.id === snap.id ? w.nodes : ((snap.graph?.nodes as typeof w.nodes | undefined) ?? null));
         if (!nodes) return fail(80, "twin_unsupported", `Simulated Clay kept no graph for snapshot ${snap.id}: only published versions and the current draft`);
         return ok({ id: snap.id, workflow: { id: w.id }, hash: snap.hash, createdAt: snap.createdAt, containsCycles: false, nodes, edges: allEdges({ ...w, nodes }) });
+      }
+      case "workflows versions list": {
+        const w = getWf(pos[0]);
+        if ("exitCode" in w) return w;
+        return ok({ data: w.versionLog.map((v) => ({ id: v.id, number: v.number, name: null, label: `V${v.number}`, notes: null, publishedAt: v.publishedAt })) });
       }
       case "workflows snapshots list": {
         const w = getWf(pos[0]);

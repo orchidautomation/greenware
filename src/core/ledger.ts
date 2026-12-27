@@ -133,6 +133,8 @@ export interface LedgerResolution {
   note?: string;
   /** Greenware read the version live that this publish was sent for, so it isn't a person's word. */
   seenLive?: true;
+  /** It took back an earlier answer, so a person can't change it again. Set on reading, never written. */
+  corrected?: true;
 }
 
 export interface ResolvedCall extends LedgerStart {
@@ -236,11 +238,11 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
       if (!r.success) continue;
       const first = resolutions.get(r.data.callId);
       if (!first) resolutions.set(r.data.callId, r.data);
-      else if (corrects(first, r.data.outcome) && !corrections.has(r.data.callId)) corrections.set(r.data.callId, r.data);
+      else if (corrects(corrections.get(r.data.callId) ?? first, r.data)) corrections.set(r.data.callId, { ...r.data, corrected: true });
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
-    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
+    const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create", "workflows groups publish-as-function"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
     calls.push((began ? { ...e, began } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
@@ -262,8 +264,13 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
   return { calls, interrupted, inFlight, resolved, unread };
 }
 
-/** A person said a publish happened and Clay shows nothing live: the one answer that can be taken back, once, and only for a publish (ORCHID-770). */
-const corrects = (first: LedgerResolution, outcome: ResolutionOutcome): boolean => first.outcome === "happened" && !first.seenLive && outcome === "did-not-happen";
+/**
+ * Whether an answer takes back the one before it. A person's can be, once: that a publish happened, when Clay shows
+ * nothing live (ORCHID-770), and either answer about a conversion into a function (ORCHID-794). What gw saw in Clay
+ * itself takes back a person's "did-not-happen", and nothing takes that back.
+ */
+const corrects = (was: LedgerResolution, now: Pick<LedgerResolution, "outcome" | "seenLive">): boolean =>
+  !was.seenLive && was.outcome !== now.outcome && (!was.corrected || (now.outcome === "happened" && now.seenLive === true));
 
 /** A publish Clay held has an answer, but whether the request went through once somebody approved it can be as open. */
 const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && heldPublish(c));
@@ -287,7 +294,7 @@ export function resolveInterruptedCall(
   const answered = ledger.calls.find((c) => c.callId === callId);
   const settled = ledger.resolved.find((c) => c.callId === callId);
   const r = settled?.resolution ?? answered?.resolution;
-  if (r && !(corrects(r, outcome) && putsLive((settled ?? answered)!))) {
+  if (r && !(putsLive((settled ?? answered)!) && corrects(r, { outcome, seenLive: o.seenLive }) && (outcome === "did-not-happen" || o.seenLive || isConversion((settled ?? answered)!)))) {
     throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
   }
   if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);

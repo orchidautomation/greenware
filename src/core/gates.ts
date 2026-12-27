@@ -116,7 +116,8 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     const p = join(dir, file);
     if (!existsSync(p)) {
       if (optional) return [];
-      if (rejecting && deliverable !== "workflow") {
+      // A reopening removes the snapshot of a workflow that was deleted in Clay, and may be cut off right after.
+      if (rejecting && (deliverable !== "workflow" || file === "snapshot.json")) {
         files[file] = "missing";
         return ["missing: " + file];
       }
@@ -2834,13 +2835,13 @@ function restoreTested(f: Factory, state: PlayState): void {
   const edits = goLiveEdits(f, state);
   if (approval && typeof edits !== "string" && edits.length) {
     const why = revertGoLive(f, state, snap, approval.artifactHash, edits, true);
-    if (why && isDeleted(f, state, snap.workflowId, "human")) return; // no draft is left that could hold them
+    if (why && isDeleted(f, state, snap.workflowId, "human") === true) return; // no draft is left that could hold them
     if (why) throw new FactoryError(`${stays}, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
   }
   // Gate A approved golive.md. When it, or another file a gate covers, was changed or deleted since, it can't say what Publish edited.
   if (approval && currentApproval(f, state, "A")) return;
   const left = untestedValues(f, state, snap);
-  if (typeof left === "string" && isDeleted(f, state, snap.workflowId, "human")) return;
+  if (typeof left === "string" && isDeleted(f, state, snap.workflowId, "human") === true) return;
   if (typeof left === "string") throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values may still be in the draft, and it couldn't be read (${left}). Nothing was changed on the play. Run this again.`);
   if (left.length) {
     throw new FactoryError(
@@ -2872,6 +2873,8 @@ export function listedAfterGateA(f: Factory, play: PlayState, own = false): { er
   return { errors, command, message: `${errors.join("; ")}. To plan it again: ${command}` };
 }
 
+const toChange = (asNew: string): string => asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:");
+
 function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   rejectPlaceholder(d.comment, "--comment");
   rejectPlaceholderAnswers(d.comment);
@@ -2898,10 +2901,14 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const asNew = changeCommand({ ...state, status: "done" }, words, { typed: d.vouched?.typed });
   if (sent === "published") throw new FactoryError(`${ref.client}/${ref.id} is already published. ${asNew}`);
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
-  const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : sent === "unconfirmed" ? leftByConversion(f, state) : state.status === "done" ? null : leftByPublish(f, state);
+  if (state.status !== "done" && state.stage === "publish" && buildsFunction(state.deliverable)) {
+    const converted = leftByConversion(f, state) ?? (sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through", todo: `To have Clay checked: gw retry ${refString(ref)}` } : null);
+    if (converted) throw new FactoryError(`${refString(ref)} may already be published: ${converted.what}. ${converted.todo}.${"again" in converted ? " Then run this again." : ` ${toChange(asNew)}`}`);
+  }
+  const left = state.status === "done" ? null : leftByPublish(f, state);
   if (left) {
     throw new FactoryError(
-      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}gw retry ${refString(ref)} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
+      `${ref.client}/${ref.id} may already be published: ${left.what}. ${left.todo ? `${left.todo}. Then run this again. ` : ""}gw retry ${refString(ref)} checks Clay, and finishes the play when the approved version is live. ${toChange(asNew)}`,
     );
   }
   if (!["blocked", "manual", "stopped"].includes(state.status) && !(legacy && (state.status === "gate" || state.status === "ready"))) {
@@ -2921,7 +2928,15 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const standing = d.approve ? standingApproval(f, state, d.comment, d.asIs, "reopen", d.vouched?.typed) : undefined;
   restoreTested(f, state);
-  const gone = builtIsDeleted(f, state);
+  // A refusal Publish couldn't act on yet goes along: Build gets Clay's reasons beside the person's words.
+  const waits = state.refusalWaits;
+  const refused = waits && snapshotOf(f, state);
+  const builtGone = builtIsDeleted(f, state);
+  if (builtGone) {
+    // On record first: a run that is cut off from here on still ends with Build making a new one.
+    savePlay(f, { ...loadPlay(f, ref), builtGone });
+    rmSync(join(playDir(f, ref), "snapshot.json"), { force: true });
+  }
   const voided = Approval.parse({
     gate: d.gate,
     decision: "rejected",
@@ -2944,19 +2959,20 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
-  // A refusal Publish couldn't act on yet goes along: Build gets Clay's reasons beside the person's words.
-  const waits = state.refusalWaits;
-  const refused = waits && snapshotOf(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
-  if (gone) rmSync(join(playDir(f, ref), "snapshot.json"), { force: true });
+  setStatus(f, { ...state, ...decidedSince(state), builtGone: builtGone ?? state.builtGone, stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
-/** Whether the workflow a play stopped at Publish was built as has been deleted in Clay: its snapshot.json then describes nothing Build could revise. */
-const builtIsDeleted = (f: Factory, state: PlayState): boolean => {
+/**
+ * The workflow a play stopped at Publish was built as, when it has been deleted in Clay: its snapshot.json then describes
+ * nothing Build could revise. Refuses when Clay doesn't say, before anything is written.
+ */
+const builtIsDeleted = (f: Factory, state: PlayState): string | undefined => {
   const snap = state.stage === "publish" ? snapshotOf(f, state) : null;
-  return snap !== null && isDeleted(f, state, snap.workflowId, "human");
+  const gone = snap ? isDeleted(f, state, snap.workflowId, "human") : false;
+  if (typeof gone === "object") throw new FactoryError(`${refString(state)} can't be reopened yet: Clay didn't say whether ${snap!.workflowId} is still there (${gone.unread}). Nothing was changed on the play. Try again.`);
+  return gone ? snap!.workflowId : undefined;
 };
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

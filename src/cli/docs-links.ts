@@ -65,6 +65,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/This play is finished|is already published|may already be published/, "this-play-is-finished-or-is-already-published"],
   [/version live that Gate B didn't approve/, "clay-shows-a-version-live-that-gate-b-didnt-approve"],
   [/was deleted in Clay, so there is nothing to publish/, "was-deleted-in-clay-so-there-is-nothing-to-publish"],
+  [/another conversion would make a second one/, "this-play-made-function--already-and-another-conversion-would-make-a-second-one"],
+  [/couldn't show all the settings it runs with/, "clay-couldnt-show-all-the-settings-it-runs-with"],
   [/This play can't finish/, "this-play-cant-finish"],
   [/conversion into a function sent at .* may still go live/, "the-conversion-into-a-function--never-got-a-clear-answer-from-clay-so-it-may-still-go-live"],
   [/changed after (Gate B|Build)|no longer matches the cut|predates the draft freeze/, "publish-failed-the-draft-changed-after-gate-b"],

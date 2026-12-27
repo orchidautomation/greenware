@@ -249,6 +249,8 @@ export const PlayState = z.object({
     unseen: z.boolean(),
     kept: z.object({ waiveGold: z.string().optional(), gaps: z.array(z.string()), todos: z.array(z.object({ key: z.string(), what: z.string() })), tables: z.array(z.string()) }),
   }).optional(),
+  /** The workflow a reopening found deleted in Clay: until Build has recorded another one, it makes a new one (ORCHID-794). */
+  builtGone: z.string().optional(),
   /**
    * The last draft Clay refused to publish (ORCHID-770), kept until a version is published: Gate B says why it asks
    * again and what changed, a version that lands late is looked for, and the same refusal twice stops for a person.

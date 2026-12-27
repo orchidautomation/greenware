@@ -64,7 +64,7 @@ for (const kind of ["function", "routine"] as const) {
     expect(again.statusMessage).toContain("never got a clear answer from Clay, so it may still go live");
     expect(submissions()).toEqual([5]);
     const next = nextStep(t.f, again);
-    expect(next).toMatchObject({ action: "resolve_call", needsHuman: true, alternatives: [{ command: `gw retry acme/${kind}-01` }] });
+    expect(next).toMatchObject({ action: "resolve_call", needsHuman: true, alternatives: [{ command: `gw retry acme/${kind}-01` }, { action: "stop" }] });
     const callId = /^gw client resolve-call acme (\S+) did-not-happen$/.exec(next.command!)![1]!;
     // Neither gate gives the draft away while the conversion may still land.
     for (const gate of ["A", "B"] as const) expect(() => reopenGate(t.f, ref, { gate, comment: "Checked Clay: the group is still a group" })).toThrow(next.command!);

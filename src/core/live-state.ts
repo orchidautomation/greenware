@@ -62,14 +62,14 @@ export function liveReader(f: Factory, client: string, who = "gw check"): LiveRe
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 /** A value without its empty members: Clay may write an unset setting as null, or leave it out. */
-function set(v: unknown): unknown {
+export function set(v: unknown): unknown {
   if (Array.isArray(v)) return v.map(set);
   if (!isObject(v)) return v ?? null;
   return Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined).map(([k, x]) => [k, set(x)]));
 }
 
 /** What the live list returns of a trigger's published settings (clay workflows triggers list --help). */
-const PUBLISHED_SETTINGS = ["segmentId", "entityType", "scheduleConfig", "skipWhileRunsActive", "batchProcessing"] as const;
+export const PUBLISHED_SETTINGS = ["segmentId", "entityType", "scheduleConfig", "skipWhileRunsActive", "batchProcessing"] as const;
 /**
  * What neither list returns, read from the trigger itself. `dataSource` (where a source trigger finds its records)
  * applies at once, without a publish, so it is always the live one; `signalId` is only when no edit waits to be published.
@@ -160,7 +160,7 @@ const short = (v: unknown) => {
   const text = v === undefined || v === null ? "(unset)" : canonical(v);
   return text.length > 90 ? `${text.slice(0, 87)}...` : text;
 };
-const TRIGGER_WORDS: Record<string, string> = { segmentId: "its audience", entityType: "its record type", scheduleConfig: "its schedule", skipWhileRunsActive: "whether it skips while runs are active", batchProcessing: "its batch size", dataSource: "where it finds records", signalId: "the signal it listens to" };
+export const TRIGGER_WORDS: Record<string, string> = { segmentId: "its audience", entityType: "its record type", scheduleConfig: "its schedule", skipWhileRunsActive: "whether it skips while runs are active", batchProcessing: "its batch size", dataSource: "where it finds records", signalId: "the signal it listens to" };
 const SETTING_WORDS: Record<string, string> = { budget: "its budget", budgetId: "its budget", onNodeFailure: "what it does when a step fails" };
 
 /**

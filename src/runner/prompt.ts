@@ -13,6 +13,7 @@ import { unsavedStandardsLists } from "../core/suppression.ts";
 import { playDir } from "../core/play.ts";
 import { loadRequirements, requirementsDigest } from "../core/requirements.ts";
 import { currentRulings } from "../core/rulings.ts";
+import { snapshotOf } from "../core/snapshot.ts";
 import type { PlayState, StageId } from "../core/schemas.ts";
 import { REQUIRED_HEADINGS } from "../core/validate.ts";
 
@@ -168,6 +169,10 @@ export function renderStagePrompt(
     }
   }
   if (stage === "plan" && f.config.clay === "twin") prompt += inClientsWorkspace(f, play.client, simulatedQueryGuide);
+  const gone = play.builtGone;
+  if (stage === "build" && gone && (snapshotOf(f, play)?.workflowId ?? gone) === gone) {
+    prompt += `\n\n## The workflow was deleted in Clay\n\nWorkflow ${gone}, which this play built before, was deleted in Clay, so there is nothing to edit. Make a new one with \`gw clay workflows create\` and build the whole of \`plan.md\` in it, with every fix the feedback asks for. Don't read or change ${gone}, and write the new workflow's id in \`build.json\`.\n`;
+  }
   if (stage === "verify") {
     const rows = [...signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay)];
     if (rows.length) {
