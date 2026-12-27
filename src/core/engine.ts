@@ -1929,7 +1929,9 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
   const lease = takeLease(f, ref, newRunId());
   try {
-    const stopped = loadPlay(f, ref);
+    let stopped = loadPlay(f, ref);
+    // At Publish a retry only looks again and goes on if nothing is in the way, so putting the block back and leaving it to a second retry gains nothing.
+    if (stopped.status === "stopped" && stopped.stage === "publish" && !from && !opts.looked && !stoppedToLook(stopped) && stoppedFrom(f, stopped)?.from === "blocked") stopped = resumeStopped(f, stopped);
     const reset = resetHeld(f, ref, from, inspected, opts);
     return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
   } finally {
@@ -2276,11 +2278,15 @@ function stuckOnRetest(f: Factory, play: PlayState): boolean {
   return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
 }
 
-/** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
-function resumeStopped(f: Factory, play: PlayState): PlayState {
-  const stop = readEvents(f, play)
+/** Where a person's last `gw stop` found the play, and what it said then. */
+const stoppedFrom = (f: Factory, play: PlayState) =>
+  readEvents(f, play)
     .filter((e) => e.type === "note" && (e.data as { stopped?: unknown }).stopped)
     .at(-1)?.data.stopped as { from?: PlayState["status"]; message?: string | null } | undefined;
+
+/** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */
+function resumeStopped(f: Factory, play: PlayState): PlayState {
+  const stop = stoppedFrom(f, play);
   const from = stop?.from && stop.from !== "running" && stop.from !== "stopped" ? stop.from : "ready";
   // Whether Clarify still waits on the person is in questions.json, which they may have answered while it was stopped.
   if (from === "waiting_human" && clarifyAnswered(f, play)) return setStatus(f, play, "ready", "All questions answered");

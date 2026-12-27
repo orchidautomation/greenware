@@ -13,7 +13,7 @@ import { nowLines } from "../src/tui/now.ts";
 import { questionsJson, statusCell, statusItem } from "../src/cli/views.ts";
 import { FIX_DOES, printDoctor } from "../src/cli/doctor.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { inFlightReplans, planNeverLive } from "../src/core/gate-replan.ts";
 import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep, waysNamed } from "../src/core/next.ts";
@@ -158,8 +158,24 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     await stop();
     recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(nextStep(t.f, now()).command).toBe("gw retry acme/old");
+    expect(nextStep(t.f, now()).reason).not.toMatch(/end here too|unless that is done first/); // it is done
     expect(recheck()).toEqual([]);
     resetForRetry(t.f, ref);
+    await go();
+    expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
+  });
+
+  test("stopped by a person while it waited at Publish, one retry goes on: it looks again, and publishes once the to-do is done", async () => {
+    await approvedWith(channel);
+    await stop();
+    stopPlay(t.f, ref, { comment: "leave it for now" });
+    expect(resetForRetry(t.f, ref).status).toBe("ready");
+    await go();
+    expect(now()).toMatchObject({ stage: "publish", status: "blocked", statusMessage: expect.stringContaining("gw todo done acme/old slack.channel") });
+    expect(published()).toBe(0);
+    stopPlay(t.f, ref, { comment: "leave it for now" });
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
+    expect(resetForRetry(t.f, ref).status).toBe("ready");
     await go();
     expect([now().status, published(), builds()]).toEqual(["done", 1, 1]);
   });

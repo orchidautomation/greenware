@@ -4,7 +4,7 @@ import { readLedger } from "./ledger.ts";
 import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
 import type { Outcome, PlayState } from "./schemas.ts";
-import { loadSetup } from "./setup.ts";
+import { loadSetup, publishStop } from "./setup.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
@@ -54,6 +54,8 @@ export function startedAgain(before: PlayState, by: StartedBy): Pick<PlayState, 
  */
 function onRecord(f: Factory, play: PlayState): boolean {
   const said = play.statusMessage ?? "";
+  // Publish stopped on what the person owed, and nothing is owed any more.
+  if (play.stage === "publish" && /\bgw todo done /.test(said) && !publishStop(f, play)) return true;
   if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
   const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
   if (!call) return false;

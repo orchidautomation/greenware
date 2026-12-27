@@ -35,7 +35,7 @@ import { playDamage } from "./inbox.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
-import { clearUntold, refuseWhileOpen } from "./wait-out.ts";
+import { clearUntold, lookFirst, refuseWhileOpen } from "./wait-out.ts";
 import { ackableTodos, checkOwedTodos, owedTodos, readDraftValues } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -3180,8 +3180,9 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
   const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : state.status === "done" ? null : leftByPublish(f, state);
   if (left) {
+    const code = lookFirst(f, state)?.code; // a bare retry is refused until they say that they looked
     throw new FactoryError(
-      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}gw retry ${refString(ref)} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
+      `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}${code ? `Once you have looked in Clay, gw retry ${refString(ref)} --looked ${code}` : `gw retry ${refString(ref)}`} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
     );
   }
   if (sent === "unconfirmed" && d.gate === "A") {
