@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayxReads } from "../clay/clayx.ts";
-import { draftRoutes, shutBefore } from "./draft-reach.ts";
+import { draftRoutes, routeTests } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -15,7 +15,7 @@ import {
   FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
 import type { PlayState } from "./schemas.ts";
-import { handsOver, planSendErrors, repSteps } from "./send-to.ts";
+import { asksForSomeone, handsOver, planSendErrors, repSteps } from "./send-to.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -433,26 +433,40 @@ const EARLIER = ["earlier", "it stopped before that was decided"] as const;
 const UNKNOWN = ["unknown", "Clay didn't show what the step decided"] as const;
 const WHYS = new Map<string, string>([...REASONS.map(([key, , text]) => [key, text] as const), EARLIER, UNKNOWN]);
 
+/** Whether a row got as far as a step that hands it over, and if not, the step that stopped it, or the one that only a live run shows it passing. */
+type Way = { got: true } | { live: string } | { stopped: string };
+
 /**
- * The later step that kept a row from every step that hands it over, by name: the last step on the way that the row
- * completed, when that is a conditional, or else the one after it.
+ * How far a row got from WHO_NODE to a step that hands it over. A test ends at the live-run gate, wherever that is, so
+ * a row that got to it is as good as handed over, unless something from there on looks at the row too.
  */
-function stoppedBy(graph: unknown, from: string, hands: readonly string[], done: (id: string) => boolean): string {
+function wayTo(graph: unknown, from: string, hand: string, done: (id: string) => boolean): Way {
+  if (done(hand)) return { got: true };
   const routes = draftRoutes(graph) ?? [];
   const nodes = builtNodes(graph);
-  const reach = (starts: readonly string[], next: (at: string) => string[]) => { const met = new Set(starts); for (const at of met) next(at).forEach((x) => met.add(x)); return met; };
-  const later = reach([from], (at) => routes.filter((e) => e.from === at).map((e) => e.to));
-  const before = reach(hands, (at) => routes.filter((e) => e.to === at).map((e) => e.from));
+  const name = (id: string | undefined) => nodes.find((n) => n.id === id)?.name ?? "a step Greenware can't tell";
+  const tests = (id: string) => nodeKind(nodes.find((n) => n.id === id)?.type ?? "") === "conditional";
+  const reach = (start: string, next: (at: string) => string[]) => { const met = new Set([start]); for (const at of met) next(at).forEach((x) => met.add(x)); return met; };
+  const later = reach(from, (at) => routes.filter((e) => e.from === at).map((e) => e.to));
+  const before = reach(hand, (at) => routes.filter((e) => e.to === at).map((e) => e.from));
   const next = (at: string) => routes.filter((e) => e.from === at && later.has(e.to) && before.has(e.to)).map((e) => e.to);
   const last = [...later].filter((id) => before.has(id) && done(id) && !next(id).some(done)).at(-1) ?? from;
-  const node = (id: string | undefined) => nodes.find((n) => n.id === id);
-  return (nodeKind(node(last)?.type ?? "") === "conditional" ? node(last) : node(next(last)[0]))?.name ?? "a step Greenware can't tell";
+  if (!tests(last)) return { stopped: name(next(last)[0]) };
+  /** What a route asks of the row, besides that somebody gets it. */
+  const asks = (at: string, to: string) => routeTests(graph, at, to).map((e) => { const known = asksForSomeone(graph, at, e, from); return { ...e, row: e.row.filter((x) => !known.includes(x)) }; });
+  const held = next(last).flatMap((to) => asks(last, to).filter((e) => e.shut || (!e.read && e.fixed.length > 0)).map((e) => ({ to, asked: e.row.length > 0 })));
+  if (!held.length) return { stopped: name(last) };
+  if (held.every((e) => e.asked)) return { live: name(last) };
+  // Whatever comes after the gate has never run: a condition there that looks at the row may still stop it.
+  const rest = held.filter((e) => !e.asked).flatMap((e) => [...reach(e.to, next)]);
+  const unknown = rest.find((id) => id !== hand && tests(id) && next(id).some((to) => asks(id, to).some((e) => e.row.length > 0 || (!e.read && !e.fixed.length))));
+  return unknown ? { live: name(unknown) } : { got: true };
 }
 
 /**
  * Record who the real rows in Verify's runs go to, and why the others don't. WHO_NODE decides who may get a row, and it
- * counts for them only when it completed a step that hands it over, or the live-run gate right in front of one. Owner
- * IDs only. `runs` has a run for each real row; `byNode` the rows that completed each step.
+ * counts for them only when it got to a step that hands it over (wayTo), and that step surely sends to them. Owner IDs
+ * only. `runs` has a run for each real row; `byNode` the rows that completed each step.
  */
 export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {
   const who = builtNodes(graph).filter((n) => isWho(n.name));
@@ -463,7 +477,9 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
   const to: Record<string, number> = {};
   const held: Record<string, number> = {};
   const stopped: Record<string, number> = {};
-  const hands = handsOver(graph).map((x) => ({ ...x, at: [x.id, ...shutBefore(graph, x.id)] }));
+  const unsure: Record<string, number> = {};
+  const hands = handsOver(graph);
+  const sends = new Map((snapshotOf(f, play)?.sends ?? []).map((x) => [x.id, x]));
   const add = (all: Record<string, number>, key: string) => { all[key] = (all[key] ?? 0) + 1; };
   let at = 0;
   for (const { row, ids } of asked) {
@@ -475,30 +491,37 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
       return typeof x?.send_to === "string" && typeof x.reason === "string" ? { to: x.send_to, reason: x.reason, id } : null;
     });
     const may = said.flatMap((x) => (x?.to ? [x] : []));
-    const got = new Set(may.filter((x) => hands.some((h) => h.from.includes(x.id) && h.at.some(done))).map((x) => x.to));
+    const ways = may.flatMap((x) => hands.filter((h) => h.from.includes(x.id)).map((h) => ({ to: x.to, hand: h, way: wayTo(graph, x.id, h.id, done) })));
+    const there = ways.filter((x) => "got" in x.way);
+    const got = new Set(there.filter((x) => sends.get(x.hand.id) && !sends.get(x.hand.id)!.blind).map((x) => x.to));
+    const live = ways.flatMap((x) => ("live" in x.way ? [x.way.live] : []))[0];
     if (got.size) got.forEach((id) => add(to, id));
-    else if (may.length) add(stopped, stoppedBy(graph, may[0]!.id, hands.filter((h) => h.from.includes(may[0]!.id)).map((h) => h.id), done));
+    else if (there.length) add(unsure, `Greenware can't tell whether "${there[0]!.hand.name}" sends to the rep`);
+    else if (live) add(unsure, `only a live run shows whether they pass "${live}"`);
+    else if (may.length) add(stopped, ways.flatMap((x) => ("stopped" in x.way ? [x.way.stopped] : []))[0] ?? "a step Greenware can't tell");
     else if (!said.length) add(held, EARLIER[0]);
     else add(held, said.includes(null) ? UNKNOWN[0] : REASONS.find(([, re]) => re.test(said[0]!.reason))?.[0] ?? UNKNOWN[0]);
   }
-  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped } }, "verify");
+  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure } }, "verify");
 }
 
-/** What Gate B says of who the tested rows go to: `short` for one line, and `bad` when nobody gets anything. Null when the play hands nothing to a rep. */
-export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; bad: boolean } | null {
+/** What Gate B says of who the tested rows go to: `short` for one line, and a tone when somebody has to look. Null when the play hands nothing to a rep. */
+export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; tone?: "bad" | "warn" } | null {
   const snap = snapshotOf(f, ref);
   if (!snap?.repsHash) return null;
-  const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number> } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
+  const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number> } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
   if (!rows) return null;
   const list = readable(f, ref.client);
   // A name is shown to the person, and never written to the play.
   const name = (id: string) => { const rep = typeof list === "string" ? undefined : repOf(list.reps, id); return rep?.name ? `${rep.name} (owner ${id})` : `owner ${id}`; };
-  const held = [...WHYS].flatMap(([key, text]) => (rows.held[key] ? [`${rows.held[key]}: ${text}`] : [])).concat(Object.entries(rows.stopped).map(([step, n]) => `${n}: stopped by a later step, "${step}"`)).join("; ");
+  const held = [...WHYS].flatMap(([key, text]) => (rows.held[key] ? [`${rows.held[key]}: ${text}`] : [])).concat(Object.entries(rows.stopped).map(([step, n]) => `${n}: stopped by a later step, "${step}"`), Object.entries(rows.unsure).map(([why, n]) => `${n}: ${why}`)).join("; ");
   const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
   const people = Object.entries(rows.to);
-  if (people.length) return { bad: false, short: null, text: `Who gets the ${listed(rows.tested, "real row")} tested: ${people.map(([id, n]) => `${n} to ${name(id)}`).join(", ")}${held ? `. The others: ${held}. The rep list is in gw client reps ${ref.client}` : ""}` };
-  if (rows.held[UNKNOWN[0]]) return { bad: true, short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held}). To test and read them again: ${again("run the rows again: Clay didn't show who gets them")}` };
-  return { bad: true, short: "nothing would be handed off", text: `Nobody gets any of the ${listed(rows.tested, "real row")} tested${held ? ` (${held})` : ""}, so no check shows that a rep gets anything. ${Object.keys(rows.stopped).length ? `To test rows that get as far as the rep: ${again("run rows that pass every step before the rep gets them")}` : `To test rows whose owner is on the rep list: ${again("run rows whose owner is on the rep list")}`}` };
+  if (people.length) return { short: null, ...(Object.keys(rows.unsure).length ? { tone: "warn" as const } : {}), text: `Who gets the ${listed(rows.tested, "real row")} tested: ${people.map(([id, n]) => `${n} to ${name(id)}`).join(", ")}${held ? `. The others: ${held}. The rep list is in gw client reps ${ref.client}` : ""}` };
+  if (rows.held[UNKNOWN[0]]) return { tone: "bad", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held}). To test and read them again: ${again("run the rows again: Clay didn't show who gets them")}` };
+  // Another test of the same draft would end at the same place.
+  if (Object.keys(rows.unsure).length) return { tone: "warn", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held})` };
+  return { tone: "bad", short: "nothing would be handed off", text: `Nobody gets any of the ${listed(rows.tested, "real row")} tested${held ? ` (${held})` : ""}, so no check shows that a rep gets anything. ${Object.keys(rows.stopped).length ? `To test rows that get as far as the rep: ${again("run rows that pass every step before the rep gets them")}` : `To test rows whose owner is on the rep list: ${again("run rows whose owner is on the rep list")}`}` };
 }
 
 /** What Gate B says of a draft that hands off on the list alone, or null. */

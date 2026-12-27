@@ -624,10 +624,19 @@ function checksOf(way: Way, e: Route): Check[] {
   });
 }
 
-/** The conditionals right in front of a step that the draft's fixed values alone keep shut: its live-run gate, by id. A rule that also looks at the row isn't one. */
-export function shutBefore(graph: unknown, id: string): string[] {
+/** One route from a conditional to another step: whether the draft's fixed values keep it shut in a test, and which of the inputs it tests are fixed and which come from the row. */
+export interface RouteTest { rule?: string; isDefault: boolean; shut: boolean; /** Its rules can be read; code and an agent's choice can't. */ read: boolean; fixed: string[]; row: string[] }
+
+export function routeTests(graph: unknown, from: string, to: string): RouteTest[] {
   const way = wayThrough(graph, null, NOTHING_FIXED);
-  return (way?.routes ?? []).filter((e) => e.to === id && way!.blocked(e) && checksOf(way!, e).every((c) => c.held !== undefined)).map((e) => e.from);
+  return (way?.routes ?? []).filter((e) => e.from === from && e.to === to).map((e) => {
+    const gate = way!.draft.byId.get(from);
+    const read = !!gate && rulesOf(gate).length > 0;
+    const props = gate && isRecord(gate.inputSchema) && isRecord(gate.inputSchema.properties) ? Object.keys(gate.inputSchema.properties) : [];
+    const inputs = [...new Set(read ? checksOf(way!, e).map((c) => c.input) : props)];
+    const isFixed = (x: string) => !!gate && fixedInput(gate, x, way!.draft) !== undefined;
+    return { ...(e.rule ? { rule: e.rule } : {}), isDefault: e.isDefault, shut: way!.blocked(e), read, fixed: inputs.filter(isFixed), row: inputs.filter((x) => !isFixed(x)) };
+  });
 }
 
 /** The checks every way to a step goes through, which hold nothing off as the draft stands. */

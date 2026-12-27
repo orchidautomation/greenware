@@ -8,6 +8,7 @@ import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readRep, saveReps } from "../src/core/reps.ts";
 import { gateReviewLines, gateSummary, type ReviewLine } from "../src/core/review.ts";
+import { planSendErrors } from "../src/core/send-to.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type Extra, handoffPlay } from "./handoff-play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -17,7 +18,11 @@ setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
 const RILEY = "005SIM000000001AAA";
 /** The sample play's own rep task, as both gates show it at the end. */
-const SEED = { text: "Rep task: seed AE → a system: Clay rep tasks" };
+const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list", tone: "warn" as const };
+/** The steps of the sample play that the plan says send nothing, which share one line. */
+const quiet = (...more: string[]) => ({ text: `${["Find similar companies", "Suppression check", "Find buyers by persona (max 3)", ...more, "Audiences: pending_ae_review", "Audiences: rejected"].join(", ")} → nobody, says the plan. Greenware can't tell whether they only read.`, tone: "warn" as const });
+const LOOKS = quiet("Look them up");
+const WHICH = "Greenware can't tell which field says who gets it.";
 const HEAD = "Once live, this acts outside Clay:";
 const before = process.env.BUN_OPTIONS;
 beforeAll(() => { process.env.BUN_OPTIONS = `--preload ${join(import.meta.dir, "twin-more-actions.ts")}`; });
@@ -69,7 +74,7 @@ async function toGateB(shape: Parameters<typeof handoffPlay>[0]) {
 
 test("the Slack play: both gates say who gets each message, and Build passes the first time", async () => {
   const { atA, atB, lines } = await toGateB({});
-  expect(atA).toEqual([{ text: "Handoff → rep, as the client's rep list says, or nobody" }, { text: "Tell the team → fixed: C0SALES" }, SEED]);
+  expect(atA).toEqual([{ text: "Handoff → rep, as the client's rep list says, or nobody" }, { text: "Tell the team → fixed: C0SALES" }, SEED, LOOKS]);
   expect(atB).toEqual([
     { text: "Handoff → rep, `recipient` = `send_to_email`." }, { text: "Tell the team → fixed: C0SALES, `targetSlackChannel` = C0SALES." },
     { text: "Suppression check → nobody, says the plan. Greenware can't tell whether it only reads.", tone: "warn" },
@@ -80,7 +85,7 @@ test("the Slack play: both gates say who gets each message, and Build passes the
 test("the Salesforce play: the task goes to the rep's own CRM user, and Build passes the first time", async () => {
   const task: Extra = { name: "Create the task", gets: "rep", spec: tool("create-object", SALESFORCE, `send_to: pin(who, "$.send_to")`, `object_type: lit("Task"), "object_fields|OwnerId": ref("{{send_to}}"), "object_fields|Subject": lit("Review this account")`) };
   const { atA, atB, lines } = await toGateB({ slack: false, extra: [task] });
-  expect(atA).toEqual([{ text: "Create the task → rep, as the client's rep list says, or nobody" }, SEED]);
+  expect(atA).toEqual([{ text: "Create the task → rep, as the client's rep list says, or nobody" }, SEED, LOOKS]);
   expect(atB[0]).toEqual({ text: "Create the task → rep, `OwnerId` = `send_to`." });
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
 });
@@ -93,8 +98,8 @@ test("honest plays pass the first time, and the message to the prospect keeps it
     { name: "Research the company", type: "agent", gets: "nobody", spec: `agentName: "Research", agentPrompt: "What does {{domain}} sell?", inputSchema: { type: "object", properties: { ${DOMAIN} } }` },
   ] });
   expect(atB.slice(2, 5)).toEqual([
-    { text: 'Post it to the webhook → a system: the client\'s webhook, `body` = a text with `$.domain` of "the trigger".' },
-    { text: 'Email the prospect → the prospect, `to` = `$.email` of "Find buyers by persona (max 3)".' },
+    { text: `Post it to the webhook → a system: the client's webhook, \`method\` = POST, \`url\` = https://hooks.example/in, \`body\` = "{"domain":"{{domain}}"}", where {{domain}} is \`$.domain\` of "the trigger". ${WHICH}`, tone: "warn" },
+    { text: `Email the prospect → the prospect, \`to\` = \`$.email\` of "Find buyers by persona (max 3)", \`subject\` = Hello, \`body\` = Hi. ${WHICH}`, tone: "warn" },
     { text: 'Set Previous_Owner__c → a system: Salesforce, `Previous_Owner__c` = the record\'s owner (`$.owner_id` of "Account owner"). Not checked against your rep list.', tone: "warn" },
   ]);
 });
@@ -106,11 +111,11 @@ test("the record's owner anywhere else is shown as unchecked, whatever the field
     { name: "Call the address", gets: "a system: hooks.example", spec: tool("http-api-v2", HTTP, `to: pin(owner, "$.Owner.Email")`, `method: lit("GET"), url: ref("https://hooks.example/notify?to={{to}}")`) },
     { name: "Notify by table", gets: "a system: the client's notify table", spec: `inputSchema: { type: "object", properties: { ${DOMAIN} } }, tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{domain}}") } }]` },
   ] });
-  expect(atA.slice(2).map((l) => l.text)).toEqual([...fields.map((x) => `Set ${x} → a system: Salesforce`), "Call the address → a system: hooks.example", "Notify by table → a system: the client's notify table", SEED.text]);
+  expect(atA.slice(2).map((l) => l.text)).toEqual([...fields.map((x) => `Set ${x} → a system: Salesforce`), "Call the address → a system: hooks.example", "Notify by table → a system: the client's notify table", SEED.text, LOOKS.text]);
   expect(atB.slice(2, 8)).toEqual([
     ...fields.map((x) => ({ text: `Set ${x} → a system: Salesforce, \`${x}\` = the record's owner (\`$.owner_id\` of "Account owner"). Not checked against your rep list.`, tone: "warn" as const })),
-    { text: 'Call the address → a system: hooks.example, `url` = a text with the record\'s owner (`$.Owner.Email` of "Account owner"). Not checked against your rep list.', tone: "warn" },
-    { text: "Notify by table → a system: the client's notify table, `domain` = `$.domain` of \"the trigger\", Greenware can't see who it writes to.", tone: "warn" },
+    { text: `Call the address → a system: hooks.example, \`method\` = GET, \`url\` = "https://hooks.example/notify?to={{to}}", where {{to}} is the record's owner (\`$.Owner.Email\` of "Account owner"). ${WHICH} Not checked against your rep list.`, tone: "warn" },
+    { text: "Notify by table → a system: the client's notify table, `domain` = `$.domain` of \"the trigger\". Greenware can't see who it writes to.", tone: "warn" },
   ]);
 });
 
@@ -123,7 +128,7 @@ test("a Salesforce record with no owner is refused, unless the plan says whose i
   const { atA, atB } = await toGateB({ extra: [lead("a system: Salesforce, owner: whoever connected Salesforce")] });
   const text = "Create the lead → a system: Salesforce, owner: whoever connected Salesforce";
   expect(atA[2]).toEqual({ text, tone: "warn" });
-  expect(atB[2]).toEqual({ text: `${text}, \`Company\` = \`$.domain\` of "the trigger".`, tone: "warn" });
+  expect(atB[2]).toEqual({ text: `${text}, \`object_type\` = Lead, \`LastName\` = Unknown, \`Company\` = \`$.domain\` of "the trigger".`, tone: "warn" });
 });
 
 test("a row counts for a rep only when it got to them: a later check that stops it is named", async () => {
@@ -131,6 +136,81 @@ test("a row counts for a rep only when it got to them: a later check that stops 
   expect(lines).toContain('Nobody gets any of the 3 real rows tested (3: stopped by a later step, "Big enough?"), so no check shows that a rep gets anything. To test rows that get as far as the rep: gw reject acme/p-01 --gate B --to verify --comment "run rows that pass every step before the rep gets them"');
   expect(gateSummary(t.f, built, "B")).toStartWith("nothing would be handed off");
   expect(JSON.stringify(readEvents(t.f, REF))).toContain('"stopped":{"Big enough?":3}');
+});
+
+test("a row that got to the live-run gate counts, whatever stands after it, unless that looks at the row too", async () => {
+  const rows = async (between: "code" | "check" | "row" | "someone") => {
+    const { lines } = await toGateB({ between });
+    t.cleanup(); rmSync(fixture, { recursive: true });
+    return lines.find((l) => l.includes("3 real rows"));
+  };
+  const riley = `Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`;
+  expect(await rows("code")).toBe(riley);
+  // The gate asks again whether anybody gets it, which the row has answered.
+  expect(await rows("someone")).toBe(riley);
+  // No command: another test would stop at the same place, and cost credits.
+  const unsure = (step: string) => `Greenware can't tell who gets the 3 real rows tested (3: only a live run shows whether they pass "${step}")`;
+  expect(await rows("check")).toBe(unsure("Fit?"));
+  expect(await rows("row")).toBe(unsure("Live handoff?"));
+});
+
+test("an email to somebody else than the plan says is shown with that address, and a fixed one is refused", async () => {
+  const other = `to: lit("someone.else@other.example"), subject: lit("Hello")`;
+  const boss: Extra = { name: "Email the boss", gets: "fixed: boss@acme.example", spec: tool("send-email", MAIL, DOMAIN, `${other}, body: ref("{{domain}}")`) };
+  const rep: Extra = { name: "Email the rep", gets: "rep", spec: tool("send-email", MAIL, `w: pin(who, "$.send_to_email")`, `${other}, reply_to: ref("{{w}}")`) };
+  const prospect: Extra = { name: "Email the prospect", gets: "the prospect", spec: tool("send-email", MAIL, DOMAIN, `${other}, body: ref("{{domain}}")`) };
+  expect((await plan({ slack: false, extra: [boss, rep, prospect] })).stage).toBe("gate_a");
+  // The Build also leaves out a change it made to the graph: it is told both, as it gets one retry.
+  const script = join(fixture, "build", "script.ts");
+  const code = readFileSync(script, "utf8");
+  const unrecorded = code.replace(/^\{ kind: "edge-added", from: "Find buyers by persona \(max 3\)".*$/m, "");
+  expect(unrecorded).not.toBe(code);
+  writeFileSync(script, unrecorded);
+  const refused = await build();
+  expect([refused.stage, refused.status]).toEqual(["build", "manual"]);
+  const told = JSON.stringify(readEvents(t.f, REF).find((e) => e.type === "stage.retry" && e.stage === "build")).replaceAll('\\"', '"');
+  expect(told).toContain('"Email the boss" holds what the plan names in no field, and the plan says fixed: boss@acme.example');
+  expect(told).toContain("or record the change in build.json planDeltas");
+  t.cleanup(); rmSync(fixture, { recursive: true });
+  const { atB, lines } = await toGateB({ slack: false, extra: [rep, prospect] });
+  expect(atB.slice(0, 2)).toEqual([
+    { text: `Email the rep → rep, \`to\` = someone.else@other.example, \`subject\` = Hello, \`reply_to\` = \`send_to_email\`. ${WHICH}`, tone: "warn" },
+    { text: `Email the prospect → the prospect, \`to\` = someone.else@other.example, \`subject\` = Hello, \`body\` = \`$.domain\` of "the trigger". ${WHICH}`, tone: "warn" },
+  ]);
+  expect(lines).toContain('Greenware can\'t tell who gets the 3 real rows tested (3: Greenware can\'t tell whether "Email the rep" sends to the rep)');
+});
+
+test("a step the plan gives nobody, that takes the record's owner, gets a line of its own", async () => {
+  const to = `to: pin(owner, "$.Owner.Email")`;
+  const { atB } = await toGateB({ noRep: true, extra: [
+    { name: "Check the address", gets: "nobody", spec: tool("http-api-v2", HTTP, to, `method: lit("GET"), url: ref("https://hooks.example/notify?to={{to}}")`) },
+    { name: "Look at the table", gets: "nobody", spec: `inputSchema: { type: "object", properties: { ${to} } }, tools: [{ toolType: "clay_function", tableId: "t_notify", inputMappingConfig: { domain: ref("{{to}}") } }]` },
+    { name: "Research them", type: "agent", gets: "nobody", spec: `agentName: "Research", agentPrompt: "Write to {{to}} about this", inputSchema: { type: "object", properties: { ${to} } }` },
+  ] });
+  const own = 'the record\'s owner (`$.Owner.Email` of "Account owner")';
+  const says = (step: string, uses: string, why: string) => ({ text: `${step} → nobody, says the plan, ${uses}. Greenware can't tell whether it only reads. ${why} Not checked against your rep list.`, tone: "warn" as const });
+  expect(atB).toEqual([
+    says("Check the address", `\`method\` = GET, \`url\` = "https://hooks.example/notify?to={{to}}", where {{to}} is ${own}`, WHICH),
+    says("Look at the table", `\`domain\` = ${own}`, "Greenware can't see who it writes to."),
+    says("Research them", `\`to\` = ${own}`, "Greenware can't see who it writes to."),
+    { text: "Suppression check → nobody, says the plan. Greenware can't tell whether it only reads.", tone: "warn" },
+  ]);
+});
+
+test("Gate A shows every row that names somebody, whatever its type says", async () => {
+  expect((await plan({})).stage).toBe("gate_a");
+  const file = join(playDir(t.f, REF), "plan.md");
+  const whole = readFileSync(file, "utf8");
+  const shown = (type: string, gets: string) => { writeFileSync(file, whole.replace(/^\| Tell the team \|.*$/m, `| Tell the team | ${type} | — | ${gets} |`)); return outside("A").filter((l) => l.text.includes("Tell the team")); };
+  for (const type of ["webhook", "schedule a meeting", "code (posts to Slack)", "", "conditional", "message"]) expect([type, shown(type, "a system: hooks.example")]).toEqual([type, [{ text: "Tell the team → a system: hooks.example" }]]);
+  // One that names nobody, where Clay's own word for the type would say it only starts a run.
+  for (const type of ["webhook", "", "tool"]) {
+    expect([type, shown(type, "—")]).toEqual([type, [{ text: "Tell the team → may send or write. The plan doesn't say who gets it, and Greenware didn't check it.", tone: "warn" }]]);
+    expect(planSendErrors(playDir(t.f, REF)).join()).toContain("| Tell the team | ");
+    expect(shown(type, "nobody")).toEqual([expect.objectContaining({ text: expect.stringContaining("→ nobody, says the plan. Greenware can't tell whether they only read.") })]);
+  }
+  for (const [type, gets] of [["rep task", "a Clay user"], ["tool", "a Clay user"], ["rep task", "a system: Clay rep tasks"], ["tool", "a system: Clay rep tasks"], ["rep task", "the prospect"]] as const) expect(shown(type, gets)).toEqual([{ text: "Tell the team → a Clay user, not checked against your rep list", tone: "warn" }]);
+  expect(shown("rep task", "fixed: Dana Lee")).toEqual([{ text: "Tell the team → fixed: Dana Lee" }]);
 });
 
 const SILENT: Extra[] = [
@@ -141,7 +221,7 @@ const OWN = { slack: '`recipient` = the record\'s owner (`$.Owner.Email` of "Acc
 
 test("a plan without the rep's steps says so at both gates, and one that marks a rep without them is refused", async () => {
   const { atA, atB } = await toGateB({ noRep: true, extra: SILENT });
-  expect(atA.map((l) => l.text)).toEqual(["Tell the account owner → a system: Slack", "Create the task → a system: Salesforce", SEED.text]);
+  expect(atA.map((l) => l.text)).toEqual(["Tell the account owner → a system: Slack", "Create the task → a system: Salesforce", SEED.text, quiet().text]);
   expect(atB.slice(0, 2)).toEqual([
     { text: `Tell the account owner → a system: Slack, ${OWN.slack} Not checked against your rep list.`, tone: "warn" },
     { text: `Create the task → a system: Salesforce, ${OWN.task} Not checked against your rep list.`, tone: "warn" },

@@ -303,9 +303,9 @@ test("Plan is told the list by owner ID, and refused when it asks for reps itsel
   expect(repsPlanErrors(t.f, REF).join()).toContain(`no step after "${WHO_NODE}" is marked \`rep\` under "Who gets it"`);
   writeFileSync(join(dir(), "plan.md"), plan.replace("| rep |", "| |"));
   expect(repsPlanErrors(t.f, REF).join()).toContain("| Handoff | tool | Audiences: pending_ae_review | <who gets it> |");
-  writeFileSync(join(dir(), "plan.md"), plan.replace("a system: Clay rep tasks", "nobody"));
+  writeFileSync(join(dir(), "plan.md"), plan.replace("a Clay user", "nobody"));
   expect(repsPlanErrors(t.f, REF).join()).toContain('"Rep task: seed AE" is a rep task, which always reaches somebody. Say who');
-  writeFileSync(join(dir(), "plan.md"), plan.replace("a system: Clay rep tasks", "rep"));
+  writeFileSync(join(dir(), "plan.md"), plan.replace("a Clay user", "rep"));
   expect(repsPlanErrors(t.f, REF).join()).toContain("is a Clay rep task, which goes to a Clay user");
   writeFileSync(join(dir(), "plan.md"), `${plan}\nSend to ${EMAIL}.\n`);
   expect(repsPlanErrors(t.f, REF).join()).toContain(`plan.md holds the work email of the rep with owner ID ${RILEY}`);
@@ -408,7 +408,7 @@ test("when nobody gets anything, Gate B leads with it; and it never claims what 
   const rows = new Map([["r1", "wfr_none"], ["r2", "wfr_none"]]);
   const at = draft.nodes.find((n) => n.name === WHO_NODE)!.id;
   await noteHandoffs(t.f, built, snap.snapshotId, draft, rows, new Map([[at, new Set(["r1"])]]));
-  expect(whoGotRows(t.f, REF)).toMatchObject({ bad: true, short: "not known who gets the tested rows", text: expect.stringContaining("Greenware can't tell who gets the 2 real rows tested (1: it stopped before that was decided; 1: Clay didn't show what the step decided)") });
+  expect(whoGotRows(t.f, REF)).toMatchObject({ tone: "bad", short: "not known who gets the tested rows", text: expect.stringContaining("Greenware can't tell who gets the 2 real rows tested (1: it stopped before that was decided; 1: Clay didn't show what the step decided)") });
 });
 
 test("a rep, a takeover or only a name corrected after Build blocks publishing, and so does a list nobody can vouch for", async () => {

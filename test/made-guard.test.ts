@@ -419,7 +419,13 @@ const TABLE = (from: string) => JSON.stringify({ nodeType: "tool", name: "Partne
 const ASK = (from: string) => JSON.stringify({ nodeType: "tool", name: "Ask the wiki", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "use-ai", inputMappingConfig: { useCase: lit("decision"), decisionConfig: lit("{}"), prompt: lit("Is it a partner?"), mcpServers: lit(["wiki"]) } }], incomingEdges: [{ sourceNode: from }] });
 const CRM = (from: string) => JSON.stringify({ nodeType: "tool", name: "Create AE task", repTask: { title: "Call the champion" }, incomingEdges: [{ sourceNode: from }] });
 
-/** The signal play, built; `extra` is a step Build adds to it. A Build the engine refuses runs again, without `extra` when `fixes`. */
+/** Puts a step in the plan, so its approval says who gets what it sends. */
+function planRow(ctx: StageContext, name: string, gets: string) {
+  const file = join(ctx.dir, "plan.md");
+  writeFileSync(file, readFileSync(file, "utf8").replace(/(\| Node \| Type \| Goes to \| Who gets it \|\n\|[-|]+\|\n)/, (head) => `${head}| ${name} | tool | — | ${gets} |\n`));
+}
+
+/** The signal play, built; `extra` is a step the plan has, and Build wires in. A Build the engine refuses runs again, without `extra` when `fixes`. */
 async function built(id: string, extra?: { name: string; body: (from: string) => string; fixes?: boolean }) {
   t = tempFactory();
   const scripted = new ScriptedRunner("signal");
@@ -434,13 +440,21 @@ async function built(id: string, extra?: { name: string; body: (from: string) =>
       return { ok: true };
     }
     const r = await scripted.runStage(ctx);
+    if (ctx.stage === "plan" && extra) {
+      planRow(ctx, extra.name, extra.body === CRM ? "a Clay user" : "nobody");
+    }
     builds += ctx.stage === "build" ? 1 : 0;
     if (ctx.stage === "build" && extra && !(extra.fixes && builds > 1)) {
       const file = join(ctx.dir, "build.json");
       const b = JSON.parse(readFileSync(file, "utf8"));
       const node = twin(["workflows", "nodes", "create", b.workflowId, "--input", extra.body(b.nodes[0].id)]).nodeId;
       b.nodes.push({ id: node, name: extra.name, nodeType: "tool" });
-      b.planDeltas.push({ kind: "node-added", node: extra.name, reason: "the test adds it" });
+      b.planDeltas.push({ kind: "edge-added", from: b.nodes[0].name, to: extra.name, reason: "the test wires it here" });
+      writeFileSync(file, JSON.stringify(b));
+    } else if (ctx.stage === "build" && extra) {
+      const file = join(ctx.dir, "build.json");
+      const b = JSON.parse(readFileSync(file, "utf8"));
+      b.planDeltas.push({ kind: "node-dropped", node: extra.name, reason: "the test takes it out" });
       writeFileSync(file, JSON.stringify(b));
     }
     return r;
@@ -488,14 +502,16 @@ describe("on simulated Clay", () => {
     const ids: string[] = [];
     const runner: Runner = { name: "scripted", runStage: async (ctx: StageContext) => {
       const r = await scripted.runStage(ctx);
+      if (ctx.stage === "plan") planRow(ctx, NAME, "nobody");
       if (ctx.stage === "build") {
         const file = join(ctx.dir, "build.json");
         const b = JSON.parse(readFileSync(file, "utf8"));
         // The first runs for every row; the second hangs off the first, so both do. The third is behind the live-run gate.
-        for (const from of [() => b.nodes[0].id, () => ids[0]!, () => b.nodes.find((n: { name: string }) => n.name === "Write to Audiences: held:pending_ae_review").id]) {
+        const held = "Write to Audiences: held:pending_ae_review";
+        for (const [name, from] of [[b.nodes[0].name, () => b.nodes[0].id], [NAME, () => ids[0]!], [held, () => b.nodes.find((n: { name: string }) => n.name === held).id]] as const) {
           ids.push(twin(["workflows", "nodes", "create", b.workflowId, "--input", dm(from())]).nodeId);
           b.nodes.push({ id: ids.at(-1), name: NAME, nodeType: "tool" });
-          b.planDeltas.push({ kind: "node-added", node: NAME, reason: "the test adds it" });
+          b.planDeltas.push({ kind: "edge-added", from: name, to: NAME, reason: "the test wires it here" });
         }
         writeFileSync(file, JSON.stringify(b));
       }

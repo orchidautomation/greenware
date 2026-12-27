@@ -40,8 +40,9 @@
 | Find buyers by persona (max 3) | tool | Code: review card | nobody |
 | Code: review card | code | Audiences: pending_ae_review | — |
 | Audiences: pending_ae_review | tool | Rep task: seed AE, Run output: held:pending_ae_review | nobody |
-| Rep task: seed AE | rep task | — | a system: Clay rep tasks |
+| Rep task: seed AE | rep task | — | a Clay user |
 | Run output: held:pending_ae_review | code | — | — |
+| Audiences: rejected | tool | — | nobody |
 
 Linear with two rejection branches; see workflow.mmd. Approval re-entry is a second workflow (agreed at Gate A if multi-trigger isn't enabled).
 

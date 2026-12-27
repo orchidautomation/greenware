@@ -208,6 +208,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   let repsHash: string | undefined;
   let repsUnchecked: boolean | undefined;
   let steps: unknown;
+  /** What is wrong with the draft, all of it: a Build gets one retry, and fixes only what it is told. */
+  const wrong: string[] = [];
   let planDiff: { source: "table"; differences: string[] } | undefined;
   /** Assertions whose pathNode is a trigger, checked against the draft's triggers once their types are read. */
   const triggerPaths: Array<{ id: string; pathNode: string; trigger: PathTrigger }> = [];
@@ -220,7 +222,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     steps = graphRead.json;
     const differences = graphDifferences(plan.graph, built);
     const unrecordedGraph = uncoveredDifferences(differences, build.planDeltas);
-    if (unrecordedGraph.length) return unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`);
+    wrong.push(...unrecordedGraph.map((d) => `${describeDifference(d)}; build it as planned, or record the change in build.json planDeltas as ${deltaExample(d)}`));
     const contractFile = join(dir, "contract.json");
     if (existsSync(contractFile)) {
       let contract: Contract | null = null;
@@ -239,7 +241,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
         else if (target.kind === "none") missing.push(`contract.json ${a.id} names pathNode "${a.pathNode}", but the built graph has no node by that name (it has ${pathNodeChoices(scope)}); build the node the contract names, or replan so ${a.id} names a node that exists (a plan delta cannot waive this)`);
         else if (target.kind === "ambiguous") missing.push(`contract.json ${a.id} names pathNode "${a.pathNode}", which fits more than one name in the built graph and its triggers (${target.matches.join(", ")}); keep the contract's name on the one that proves ${a.id} and rename the others`);
       }
-      if (missing.length) return missing;
+      wrong.push(...missing);
     }
     const reasons = deltaReasons(differences, build.planDeltas);
     planDiff = { source: plan.source, differences: differences.map((d) => differenceLine(d, reasons.get(`${d.kind}:${d.key}`))) };
@@ -270,11 +272,11 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
             supErrors.push(`node "${expectedName}" has no outgoing edge: downstream steps must act on its suppressed output`);
           }
         }
-        if (supErrors.length) return supErrors;
+        wrong.push(...supErrors);
       }
     }
     const reps = repsGraphErrors(f, play, graphRead.json, attemptStartedAt);
-    if (reps.errors.length) return reps.errors;
+    wrong.push(...reps.errors);
     repsHash = reps.hash;
     repsUnchecked = reps.trustsList;
   }
@@ -289,14 +291,14 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
   });
-  if (sendErrors.length) return sendErrors;
+  wrong.push(...sendErrors);
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
   const latest = (snaps.json as { data?: Array<{ id: string; hash?: string }> } | undefined)?.data?.[0];
-  if (snaps.exitCode !== 0 || !latest) return [`could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
+  if (snaps.exitCode !== 0 || !latest) return [...wrong, `could not read the workflow's snapshots: ${errorMessage(snaps.stderr)}`];
   const rerecord = needsFreezeRecord(f, play);
   const freeze = readDraftFreeze(f, play, wf, "build");
-  if (typeof freeze === "string") return [freeze];
+  if (typeof freeze === "string") return [...wrong, freeze];
   if (feedback?.buildPending && !rerecord) {
     const before = snapshotOf(f, play);
     // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
@@ -309,32 +311,33 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
     // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
     if (!changed && !(feedback.gate === "B" && build.retestOnly)) {
-      return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
+      return [...wrong, `No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
-  if (unrecorded) return [unrecorded];
+  if (unrecorded) return [...wrong, unrecorded];
   let planTriggers: Record<string, string> | undefined;
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
-    if (typeof edits === "string") return [goLiveReplanMessage(play, edits)];
+    if (typeof edits === "string") return [...wrong, goLiveReplanMessage(play, edits)];
     const checked = checkedPlanTriggers(
       buildTriggerNames(dir),
       loadPrereqs(dir)?.triggers ?? [],
       Object.entries(freeze.triggerSettings).map(([id, settings]) => ({ id, triggerType: String(settings.triggerType ?? "") })),
     );
-    if (checked.errors.length) return checked.errors;
+    if (checked.errors.length) return [...wrong, ...checked.errors];
     planTriggers = checked.planTriggers;
     const draftTriggers = Object.entries(freeze.triggerSettings).map(([id, settings]) => ({ id, type: String(settings.triggerType ?? "") }));
     const recorded = new Map(Object.entries(planTriggers).map(([id, name]) => [name, id]));
     const unbound = triggerPaths.filter((p) => !draftTriggerId(p.trigger, draftTriggers, recorded));
     if (unbound.length) {
-      return unbound.map((p) => `contract.json ${p.id} names pathNode "${p.pathNode}", the plan's trigger "${p.trigger.name}" (${p.trigger.type}), but the draft ${draftTriggers.some((t) => t.type === p.trigger.type) ? "has several triggers of that type and build.json doesn't say which it is" : "has no trigger of that type; create it"}. Record it in build.json as "triggers": [${JSON.stringify({ name: p.trigger.name, id: "<the draft trigger's id>" })}]`);
+      wrong.push(...unbound.map((p) => `contract.json ${p.id} names pathNode "${p.pathNode}", the plan's trigger "${p.trigger.name}" (${p.trigger.type}), but the draft ${draftTriggers.some((t) => t.type === p.trigger.type) ? "has several triggers of that type and build.json doesn't say which it is" : "has no trigger of that type; create it"}. Record it in build.json as "triggers": [${JSON.stringify({ name: p.trigger.name, id: "<the draft trigger's id>" })}]`));
     }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
-    if (goLive.length) return goLive;
+    wrong.push(...goLive);
   }
+  if (wrong.length) return wrong;
   const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);

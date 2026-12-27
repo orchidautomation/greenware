@@ -26,6 +26,9 @@ if (older) {
   plan = change(plan, "`$.reason`, `$.fit_note`. Errors if", "`$.reason`, `$.fit_note`, `$.task_release` (always `live`). Errors if");
   plan = change(plan, "`$.task_release` from Routing settings", "`$.task_release` from Build Task payload");
 }
+// The sample is from before a plan said who gets what: only the Task leaves Clay.
+plan = change(plan, "| Node | Type | Goes to |\n|---|---|---|", "| Node | Type | Goes to | Who gets it |\n|---|---|---|---|");
+plan = plan.replace(/^(\| (.+) \| (trigger|code|conditional|tool) \| .+ \|)$/gm, (_, row: string, name: string, type: string) => `${row} ${type !== "tool" ? "—" : name === "Create Salesforce Task" ? "a system: Salesforce" : "nobody"} |`);
 writeFileSync("plan.md", plan);
 citeAnswersInPlan();
 

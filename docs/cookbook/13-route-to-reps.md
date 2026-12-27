@@ -433,7 +433,7 @@ Clay doesn't publish what the Salesforce steps return. Where simulated Clay had 
 ## Check at Gate A
 
 - **Nothing leads the gate with "Without this, nothing will be handed off".** If something does, do that first: the play would hold or drop every row.
-- **Every step that hands work to a rep says `rep`** under "Once live, this acts outside Clay". A new lead or task says whose it is, not "whoever connected Salesforce".
+- **Every step that hands work to a rep says `rep`**, not `a Clay user` or `a system`, under "Once live, this acts outside Clay". A new lead or task says whose it is, not "whoever connected Salesforce".
 - **The graph has `[GREENWARE] who gets this`** between the owner lookup and the handoff, with a held route behind it.
 - **The search result is compared, not trusted.** The query selects `Website`, a code step compares whole hosts, and two matches go to a person.
 - **Nobody becomes a new lead while the CRM knows people there.** Contacts and leads are searched by email domain first.

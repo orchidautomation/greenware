@@ -243,6 +243,8 @@ Once live, this acts outside Clay:
   Handoff → rep, as the client's rep list says, or nobody
   Tell the team → fixed: C0SALES
   Create the lead → a system: Salesforce, owner: whoever connected Salesforce
+  Call them → a Clay user, not checked against your rep list
+  Suppression check, Find buyers → nobody, says the plan. Greenware can't tell whether they only read.
 ```
 
 The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: each of its steps gets that warning.
@@ -1274,29 +1276,34 @@ A factory with a play someone stopped, one running and one finished opens on the
 │  ✓✓✓✓✓✓✓✓✓✓✓✓ Decompose · 12 of 12         ││                                                              │
 ```
 
-At Gate A, in a 100 × 30 pane, with a second play waiting on questions:
+At Gate A, in a 100 × 30 pane. The details scroll; the last lines, with the next command, stay in view at every size:
 
 ```txt
- greenware  ◐ 0 running  ? 2 questions (oldest 0m)  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done
- 1 Board  2 Inbox (2)  3 Gates (1)
+ greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done
+ 1 Board  2 Inbox (0)  3 Gates (1)
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
 │ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
-│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or │
-│                                        ││reject.                                                 │
-│▸ acme/la-01                            ││                                                        │
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
-│  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
-│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
-│  acme/inbound-01                       ││refused on it                                           │
-│  ✓?·········· Clarify · 2 of 12        ││Approving Gate A creates, in the client's Clay workspace│
-│  0m · waiting on you · 2 questions     ││(prereqs.json):                                         │
-│                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, [│
-│                                        ││GREENWARE] la-01: Status, [GREENWARE] Play At, [        │
-│                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt          │
-│                                        ││  1 saved audience: [GREENWARE] la-01: qualified (      │
-│                                        ││output)                                                 │
-│                                        ││Approving builds on 5 assumed answers.                  │
-│                                        ││                                                        │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
+│                                        ││reject.                                                █│
+│▸ acme/la-01                            ││                                                       █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real          █│
+│  0m · at Gate A · review and decide    ││workspace) · workspace ws_demo (not confirmed by a     █│
+│                                        ││person)                                                █│
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is█│
+│                                        ││refused on it                                          █│
+│                                        ││test limit: 500 metered credits for the whole play, one█│
+│                                        ││row first. Clay may not report a run's cost until it   █│
+│                                        ││ends, so tests can go over by one run (more if rows run█│
+│                                        ││together cost more than any run before them)           █│
+│                                        ││Once live, this acts outside Clay:                     █│
+│                                        ││  Rep task: seed AE → a Clay user, not checked against █│
+│                                        ││your rep list                                          █│
+│                                        ││  Find similar companies, Suppression check, Find      ▀│
+│                                        ││buyers by persona (max 3), Audiences:                   │
+│                                        ││pending_ae_review, Audiences: rejected → nobody, says   │
+│                                        ││the plan. Greenware can't tell whether they only read.  │
+│                                        ││Approving Gate A creates, in the client's Clay          │
+│                                        ││workspace (prereqs.json):                               │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │

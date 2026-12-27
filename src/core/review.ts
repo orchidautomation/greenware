@@ -359,7 +359,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   const report = gateBReport(f, play);
   const trusts = trustsListLine(f, play);
   const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
-  return [...plainLines([...(got ? [{ text: got.text, ...(got.bad ? { tone: "bad" as const } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B")]), ...gateBLines(report)];
+  return [...plainLines([...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B")]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */

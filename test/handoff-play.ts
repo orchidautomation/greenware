@@ -11,9 +11,10 @@ export interface Extra { name: string; gets: string; spec: string; type?: string
 /**
  * The sample play with its review handed to the account's rep, in the steps knowledge 07 prints: the scenario's own Plan
  * and Build, with them in. `extra` adds steps behind the live-run gate, `big` a check in front of it that stops every
- * row, `slack: false` leaves the two Slack steps out, and `noRep` those and the steps that say who the rep is.
+ * row, `between` puts
+ * something between that gate and the message, or into the gate itself. `slack: false` leaves the two Slack steps out, and `noRep` those and the steps that say who the rep is.
  */
-export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean } = {}): string {
+export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep, between }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone" } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "gw-reps-"));
   const from = join(PACKAGE_ROOT, "fixtures", "scripted", "lookalikes");
   const edit = (path: string, ...swaps: [string, string][]) => {
@@ -28,7 +29,9 @@ export function handoffPlay({ extra = [], big = false, noRep = false, slack = !n
   edit("plan/script.ts");
   const after = "Audiences: pending_ae_review";
   const row = (name: string, type: string, to: string, gets = "—") => `| ${name} | ${type} | ${to} | ${gets} |`;
-  const sends = [...(slack ? ["Handoff", "Tell the team"] : []), ...extra.map((x) => x.name)];
+  const step = between === "code" ? "Word it" : between === "check" ? "Fit?" : null;
+  const sends = [...(slack ? [step ?? "Handoff", "Tell the team"] : []), ...extra.map((x) => x.name)];
+  const also = between === "row" ? 'owner, "$.owner_id"' : between === "someone" ? 'who, "$.send_to"' : null;
   const gate = big ? "Big enough?" : "Live handoff?";
   edit("plan/plan.md", [row("Code: review card", "code", after), [
     row("Code: review card", "code", "Account owner"),
@@ -38,6 +41,8 @@ export function handoffPlay({ extra = [], big = false, noRep = false, slack = !n
       row("Anyone to get it?", "conditional", `${gate}, Held: nobody to get it`), row("Held: nobody to get it", "code", "—"),
     ]),
     ...(slack ? [row("Handoff", "tool", after, "rep"), row("Tell the team", "tool", after, "fixed: C0SALES")] : []),
+    ...(step ? [row(step, between === "code" ? "code" : "conditional", between === "code" ? "Handoff" : "Handoff, Doesn't fit")] : []),
+    ...(between === "check" ? [row("Doesn't fit", "code", "—")] : []),
     ...(big ? [row("Big enough?", "conditional", "Live handoff?, Too small"), row("Too small", "code", "—")] : []),
     row("Live handoff?", "conditional", [...sends, after].join(", ")),
     ...extra.map((x) => row(x.name, x.type ?? "tool", after, x.gets)),
@@ -51,7 +56,7 @@ const held = code("held", "Held: nobody to get it", { reason: pin(who, "$.reason
   const bigger = `const big = node("big", { nodeType: "conditional", name: "Big enough?", conditionalMode: "rules", inputSchema: { type: "object", properties: { size: pin(owner, "$.owner_id") } }, rulesConditionalConfig: { rules: [{ id: "big", name: "Big", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["size"], operator: "Equal", value: "enterprise" }] } }] }, incomingEdges: [{ sourceNode: any, transitionId: "someone" }] });
 const small = code("small", "Too small", {}, 'def handler(context):\\n    return {"status": "too small"}\\n', { status: "string" }, [{ sourceNode: big, isDefaultRoute: true }]);
 `;
-  const then = `const handoff = node("handoff", { nodeType: "tool", name: "Handoff", inputSchema: { type: "object", properties: { send_to_email: pin(who, "$.send_to_email"), before: pin(who, "$.took_over_from") } }, tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { recipientType: lit("email"), recipient: ref("{{send_to_email}}"), summary: ref("An account to review {{before}}") } }], incomingEdges: [{ sourceNode: live, ruleId: "live" }] });
+  const then = `${between === "code" ? `const word = code("word", "Word it", {}, 'def handler(context):\\n    return {"status": "ok"}\\n', { status: "string" }, [{ sourceNode: live, ruleId: "live" }]);\n` : between === "check" ? `const fits = node("fits", { nodeType: "conditional", name: "Fit?", conditionalMode: "rules", inputSchema: { type: "object", properties: { o: pin(owner, "$.owner_id") } }, rulesConditionalConfig: { rules: [{ id: "ok", name: "Ok", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["o"], operator: "NotEqual", value: "" }] } }] }, incomingEdges: [{ sourceNode: live, ruleId: "live" }] });\nconst unfit = code("unfit", "Doesn't fit", {}, 'def handler(context):\\n    return {"status": "no"}\\n', { status: "string" }, [{ sourceNode: fits, isDefaultRoute: true }]);\n` : ""}const handoff = node("handoff", { nodeType: "tool", name: "Handoff", inputSchema: { type: "object", properties: { send_to_email: pin(who, "$.send_to_email"), before: pin(who, "$.took_over_from") } }, tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { recipientType: lit("email"), recipient: ref("{{send_to_email}}"), summary: ref("An account to review {{before}}") } }], incomingEdges: [${between === "code" ? "{ sourceNode: word }" : between === "check" ? '{ sourceNode: fits, ruleId: "ok" }' : '{ sourceNode: live, ruleId: "live" }'}] });
 const digest = node("digest", { nodeType: "tool", name: "Tell the team", inputSchema: { type: "object", properties: { rep_name: pin(who, "$.rep_name") } }, tools: [{ toolType: "clay_action", actionKey: "send-message-to-channel-botname", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { targetSlackChannel: lit("C0SALES"), summary: ref("{{rep_name}} gets an account") } }], incomingEdges: [{ sourceNode: live, ruleId: "live" }] });
 `;
   edit("build/script.ts",
@@ -62,7 +67,7 @@ const who_py = readFileSync(".greenware/context/client/reps/who.py", "utf8");
 const outputs = { send_to: "string", send_to_email: "string", rep_name: "string", took_over_from: "string", look_up: "string", reason: "string" };
 const code = (key: string, name: string, properties: object, body: string, outputSchema: object, incomingEdges: object[]): string => node(key, { nodeType: "code", name, code: body, inputSchema: { type: "object", properties }, outputSchema, incomingEdges });
 const owner = code("owner", "Account owner", { domain: pin(trig.workflowNodeId, "$.domain") }, \`def handler(context):\\n    return {"Owner": {"Email": "last.owner@acme.example"}, "owner_id": \${process.env.TEST_OWNERS ?? "{}"}.get(context.get_input("domain"), \${JSON.stringify(process.env.TEST_OWNER ?? "")})}\\n\`, { owner_id: "string", Owner: { type: "object" } }, [{ sourceNode: ppl }]);
-${noRep ? "" : first}${big ? bigger : ""}const live = node("live-handoff", { nodeType: "conditional", name: "Live handoff?", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: pin(settings, "$.run_mode") } }, rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }] } }] }, incomingEdges: [${noRep ? "{ sourceNode: owner }" : big ? '{ sourceNode: big, ruleId: "big" }' : '{ sourceNode: any, transitionId: "someone" }'}] });
+${noRep ? "" : first}${big ? bigger : ""}const live = node("live-handoff", { nodeType: "conditional", name: "Live handoff?", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: pin(settings, "$.run_mode")${also ? `, also: pin(${also})` : ""} } }, rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }${also ? ', { type: "BinOp", dataPath: ["also"], operator: "NotEqual", value: "" }' : ""}] } }] }, incomingEdges: [${noRep ? "{ sourceNode: owner }" : big ? '{ sourceNode: big, ruleId: "big" }' : '{ sourceNode: any, transitionId: "someone" }'}] });
 ${slack ? then : ""}${extra.map((x, i) => `node("extra${i}", { nodeType: "${x.type ?? "tool"}", name: "${x.name}", ${x.spec}, incomingEdges: [{ sourceNode: live, ruleId: "live" }] });`).join("\n")}
 const own = new Set(made.map((x) => x.name).filter((x) => !before.has(x)));
 const terminals:`],

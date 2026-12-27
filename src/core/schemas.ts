@@ -385,12 +385,21 @@ export const BuildBlocked = z.object({
 export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
 export const DraftSend = z.object({
+  id: z.string(),
   step: z.string(),
   /** The plan's "Who gets it", or null when it doesn't say. */
   says: z.string().nullable(),
   uses: z.array(z.string()),
   /** One of the values is the record's own owner. */
   owner: z.literal(true).optional(),
+  /** It makes a Salesforce record without one. */
+  noOwner: z.literal(true).optional(),
+  /** A Clay rep task, which goes to a Clay user. */
+  task: z.literal(true).optional(),
+  /** What Greenware can't tell: who the step writes to at all, which field says it, or whether it is the Clay user the plan names. */
+  blind: z.enum(["who", "field", "user"]).optional(),
+  /** The plan says who gets it, and as built it sends nothing outside Clay. */
+  idle: z.literal(true).optional(),
 });
 export type DraftSend = z.infer<typeof DraftSend>;
 

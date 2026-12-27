@@ -5,30 +5,30 @@ exports[`the board renders within 100×30: the Now panel's state and its next li
  1 Board  2 Inbox (0)  3 Gates (1)                                                                  
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
 │ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
-│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or │
-│                                        ││reject.                                                 │
-│▸ acme/la-01                            ││                                                        │
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
-│  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
-│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
-│                                        ││refused on it                                           │
-│                                        ││test limit: 500 metered credits for the whole play, one │
-│                                        ││row first. Clay may not report a run's cost until it    │
-│                                        ││ends, so tests can go over by one run (more if rows run │
-│                                        ││together cost more than any run before them)            │
-│                                        ││Approving Gate A creates, in the client's Clay workspace│
-│                                        ││(prereqs.json):                                         │
-│                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, [│
-│                                        ││GREENWARE] la-01: Status, [GREENWARE] Play At, [        │
-│                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt          │
-│                                        ││  1 saved audience: [GREENWARE] la-01: qualified (      │
-│                                        ││output)                                                 │
-│                                        ││Approving builds on 5 assumed answers.                  │
-│                                        ││                                                        │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
+│                                        ││reject.                                                █│
+│▸ acme/la-01                            ││                                                       █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real          █│
+│  0m · at Gate A · review and decide    ││workspace) · workspace ws_demo (not confirmed by a     █│
+│                                        ││person)                                                █│
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is█│
+│                                        ││refused on it                                          █│
+│                                        ││test limit: 500 metered credits for the whole play, one█│
+│                                        ││row first. Clay may not report a run's cost until it   █│
+│                                        ││ends, so tests can go over by one run (more if rows run█│
+│                                        ││together cost more than any run before them)           █│
+│                                        ││Once live, this acts outside Clay:                     █│
+│                                        ││  Rep task: seed AE → a Clay user, not checked against █│
+│                                        ││your rep list                                          █│
+│                                        ││  Find similar companies, Suppression check, Find      ▀│
+│                                        ││buyers by persona (max 3), Audiences:                   │
+│                                        ││pending_ae_review, Audiences: rejected → nobody, says   │
+│                                        ││the plan. Greenware can't tell whether they only read.  │
+│                                        ││Approving Gate A creates, in the client's Clay          │
+│                                        ││workspace (prereqs.json):                               │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │
-│                                        ││                                                        │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
 "
