@@ -31,7 +31,7 @@ const ALIAS: Readonly<Record<string, RegExp>> = {
   tools: /tool|action|function/i, waterfallConfig: /waterfall/i, nodeType: /type|kind/i, agentPrompt: /prompt|claygent|instructions/i, providers: /provider|step|action/i,
 };
 /** Fields that are right as they are, so none of them is what stands in for another. */
-const OWN = new Set(["id", "nodeId", "name", "description", "nodeType", "toolType", "actionKey", "actionPackageId", "tableId", "subworkflowId", "inputMappingConfig", "inputSchema", "outputSchema", "appAccountId", "authAccountId", "agentName", "agentModel", "functionName", "actionPackageVersion"]);
+const OWN = new Set(["id", "nodeId", "name", "description", "nodeType", "toolType", "actionKey", "actionPackageId", "tableId", "subworkflowId", "inputMappingConfig", "inputSchema", "outputSchema", "appAccountId", "authAccountId", "agentName", "agentModel", "functionName", "actionPackageVersion", "claygentSnapshot"]);
 
 /** A tool type, which is the one value that is ever repeated. */
 const isToolType = (v: unknown): v is string => typeof v === "string" && Object.hasOwn(TOOL_TYPES, v);
@@ -68,7 +68,9 @@ const MISNAMED: readonly [RegExp, string][] = [
   [/^(?!waterfallConfig$)(?:native_?)?waterfalls?(?:_?config)?$/i, "waterfallConfig"],
   [/^(?!inputMappingConfig$)input_?mappings?(?:_?configs?)?$/i, "inputMappingConfig"],
 ];
-const misnamed = (holder: unknown, where: string): FieldProblem[] => (isRecord(holder) ? Object.keys(holder) : []).flatMap((key) => MISNAMED.filter(([name]) => name.test(key) && !unset((holder as Raw)[key]))
+/** A step that has the right field too says what it does there, so another name beside it hides nothing. `right`: where else the right one may stand. */
+const misnamed = (holder: unknown, where: string, right: unknown = undefined): FieldProblem[] => (isRecord(holder) ? Object.keys(holder) : []).flatMap((key) => MISNAMED
+  .filter(([name, field]) => name.test(key) && !unset((holder as Raw)[key]) && ![holder, right].some((x) => isRecord(x) && !unset(x[field])))
   .map(([, field]): FieldProblem => ({ field, hides: true, says: `has ${quoted(key)}${where} where "${field}" belongs`, must: `write what it holds under "${field}"` })));
 
 /** The inputs a mapping fixes or takes from another step: each says which by its `type`. */
@@ -87,7 +89,7 @@ const actionProblems = (x: unknown, where: string): FieldProblem[] =>
 
 /** Every field of one step that Clay's documentation names and this step doesn't have, or gives a value Clay doesn't list. */
 export function fieldProblems(body: Raw): FieldProblem[] {
-  const wrong = [...misnamed(body, ""), ...misnamed(body.nodeConfig, " in its nodeConfig")];
+  const wrong = [...misnamed(body, "", body.nodeConfig), ...misnamed(body.nodeConfig, " in its nodeConfig", body)];
   // One wrong name is one problem, though the right one is then missing too.
   return [...wrong, ...kindProblems(body).filter((x) => !wrong.some((w) => w.field === x.field))];
 }
@@ -105,7 +107,8 @@ function kindProblems(body: Raw): FieldProblem[] {
     return [...misnamed(waterfall, " in its waterfallConfig"), ...misnamed(waterfall.sharedInputs, " in its waterfallConfig's sharedInputs"), ...waterfall.providers.flatMap((p, i) => actionProblems(p, ` in provider ${i + 1} of its waterfallConfig`)), ...(isRecord(waterfall.validation) ? actionProblems(waterfall.validation, " in its waterfallConfig's validation") : [])];
   }
   if (type === "subworkflow_call") return text(at("subworkflowId")) ? [] : [missing(body, "subworkflowId", "", 'name the workflow function it calls in "subworkflowId", which is set when the step is created')];
-  if (type === "agent") return text(at("agentPrompt")) || text(at("agentClaygentId")) ? [] : [missing(body, "agentPrompt", ' and no "agentClaygentId"', 'give it a "agentPrompt" with a unique "agentName", or a saved Claygent in "agentClaygentId"')];
+  // On a published step Clay itself keeps the prompt and its settings in "claygentSnapshot".
+  if (type === "agent") return text(at("agentPrompt")) || text(at("agentClaygentId")) || (isRecord(at("claygentSnapshot")) && Object.keys(at("claygentSnapshot") as Raw).length > 0) ? [] : [missing(body, "agentPrompt", ' and no "agentClaygentId"', 'give it a "agentPrompt" with a unique "agentName", or a saved Claygent in "agentClaygentId"')];
   if (type !== "tool" || at("message") || at("repTask")) return [];
   const tools = at("tools");
   if (!Array.isArray(tools) || !tools.length) return [missing(body, "tools", "", `give it one "tools" entry with a "toolType": ${TYPES}`, tools)];

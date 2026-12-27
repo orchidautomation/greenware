@@ -1,56 +1,47 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { playDir, type PlayRef } from "./play.ts";
+import { asWords, type Lines, linesOf, namesStep, quotedOf, sectionOf, sentencesWith } from "./plan-steps.ts";
+import { playDir, type PlayRef, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import type { Contract, Verification } from "./schemas.ts";
 import type { Factory } from "./factory.ts";
-import { errorShown, hideSecrets } from "./secrets.ts";
+import { HIDDEN, masked, maskedLines } from "./secrets.ts";
 
 /**
  * A test Verify says was meant to stop (ORCHID-796): a step fed a failed lookup, say, that must end the run. Verify
- * declares the run, words of the error the step stopped with, and the line of the approved plan or contract that asks for
- * it. The engine checks that the run stopped there with those words, and that the line stands there. Whether that error
- * is the stop the line means, only a person can tell: the engine keeps the real error, and Gate B shows both side by side
- * as Verify's claim, for the person to check. Such a stop never stands in for a test in which the step works.
+ * declares the run, words of the error the step stopped with, and words of the approved plan or contract that ask for
+ * it. The engine checks that the run stopped there with those words, and that the quoted ones stand in the step's own
+ * text. Whether the plan asks for that stop it can't judge: a label, an exception or a later paragraph can turn any line
+ * round. So Gate B asks the person, and shows the plan's whole section, never a passage the engine or Verify picked.
+ * Such a stop never stands in for a test in which the step works.
  */
 type Declared = NonNullable<Verification["expectedStops"]>[number];
 interface Node { nodeId?: string; status?: string; errors?: unknown }
 
-const plain = (s: string) => oneLine(s).replace(/[*`_"“”]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
-/** The words a line that asks for a stop has in it. */
-const ASKS = /\b(?:stops?|stopped|stopping|halts?|halted|fails?|failed|failing|errors?|raises?|throws?|refuses?|refused|aborts?|aborted|ends? (?:the|that|this|its) run)\b/;
-
 /**
- * What plainly asks for the opposite: "must never stop the run", "leave it blank and go on". It only spares a person the
- * plain cases. A line it misses is still shown whole at Gate B, beside the real error.
+ * What plainly asks for the opposite, in the very sentence quoted: "must never stop the run", "leave it blank and go
+ * on". It only spares a person the plain cases, in English; what it misses is in the section the person reads.
  */
 const FORBIDS = /(?:\b(?:never|not|cannot|without|no longer)|n['’]t)\s+(?:(?:be|ever|to|let|a|an|the|this|its)\s+)*(?:stop|halt|fail|end(?:s|ed|ing)?\s+(?:the|that|this|its)\s+run|abort|raise|throw|refus|error)/;
 const GOES_ON = /(?<!\b(?:nothing|nobody|none|never|not|no one)\s)(?<!n['’]t\s)\b(?:go(?:es)?\s+on|carr(?:y|ies)\s+on|continues?|keeps?\s+going)\b/;
 
-/** The plan's text in the pieces that are about one thing each: a numbered step or a bullet with what is under it, a table row, a paragraph. */
-function piecesOf(plan: string): string[] {
-  const pieces: string[] = [];
-  let open = false;
-  let gap = false;
-  for (const line of plan.split("\n")) {
-    if (!line.trim()) { gap = true; continue; }
-    const starts = /^(?:\d+[.)]\s|[-*+]\s|#|\|)/.test(line);
-    // After an empty line only what is indented still belongs to the step above it.
-    if (open && !starts && (!gap || /^\s/.test(line))) pieces[pieces.length - 1] += `\n${line}`;
-    else pieces.push(line);
-    open = !/^[#|]/.test(line);
-    gap = false;
-  }
-  return pieces;
-}
+/** Where the quoted words stand: lines of plan.md, and the contract's checks of exactly this step. */
+export interface Quote { plan: Lines[]; checks: string[] }
 
-/** Where the quoted line stands: `plan.md`, or the contract's check. Null when neither has it, about this step, asking for a stop. */
-export function lineThatAsks(line: string, step: string, plan: string, contract: Pick<Contract, "assertions">): string | null {
-  const said = plain(line);
-  if (!ASKS.test(said) || FORBIDS.test(said) || GOES_ON.test(said)) return null;
-  const check = contract.assertions.find((a) => a.pathNode && plain(a.pathNode) === plain(step) && plain(a.statement).includes(said));
-  if (check) return `contract.json ${check.id}`;
-  return piecesOf(plan).some((p) => plain(p).includes(said) && plain(p).includes(plain(step))) ? "plan.md" : null;
+const sameName = (a: string, b: string) => oneLine(a).toLowerCase() === oneLine(b).toLowerCase();
+const checksOf = (contract: Pick<Contract, "assertions">, step: string) => contract.assertions.filter((a) => a.pathNode && sameName(a.pathNode, step));
+
+/** Null when the words stand in neither file's own text about this step, or in a sentence that plainly asks for the opposite. */
+export function quoteOf(line: string, step: string, plan: string, contract: Pick<Contract, "assertions">, names: Iterable<string> = []): Quote | null {
+  const said = asWords(line);
+  const checks = checksOf(contract, step).flatMap((a) => {
+    const sentence = sentencesWith(a.statement, said);
+    return sentence === null ? [] : [{ id: a.id, sentence }];
+  });
+  const places = quotedOf(plan, line, step, names);
+  const sentences = [...checks, ...places].map((x) => x.sentence);
+  if (!sentences.length || sentences.some((x) => FORBIDS.test(x) || GOES_ON.test(x))) return null;
+  return { plan: places.map(({ from, to }) => ({ from, to })), checks: checks.map((x) => x.id) };
 }
 
 const saidBy = (errors: unknown): string => (Array.isArray(errors) ? errors : [errors]).flatMap((e: unknown) => {
@@ -61,7 +52,12 @@ const saidBy = (errors: unknown): string => (Array.isArray(errors) ? errors : [e
 
 /** The most of an error that is kept and shown. A long one keeps its start and its end, where a stack names the cause. */
 const MAX_ERROR = 600;
-const shortened = (s: string) => (s.length > MAX_ERROR ? `${s.slice(0, MAX_ERROR / 2)} … ${s.slice(-MAX_ERROR / 2)}` : s);
+const shortened = (s: string) => (s.length > MAX_ERROR ? `${s.slice(0, MAX_ERROR / 2)} ${HIDDEN} ${s.slice(-MAX_ERROR / 2)}` : s);
+
+const planOf = (f: Factory, ref: PlayRef): string => {
+  const file = join(playDir(f, ref), "plan.md");
+  return existsSync(file) ? readFileSync(file, "utf8") : "";
+};
 
 export interface CheckedStops {
   /** The runs that stopped as declared, by step id. */
@@ -84,25 +80,26 @@ export function checkExpectedStops(f: Factory, ref: PlayRef, declared: Verificat
   const byStep = new Map<string, Set<string>>();
   const errors: string[] = [];
   const kept: Declared[] = [];
-  const file = join(playDir(f, ref), "plan.md");
-  const plan = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const plan = planOf(f, ref);
   const why = (x: Declared): string | null => {
     const step = o.names.get(x.nodeId);
     if (step === undefined) return `the draft has no step ${x.nodeId}`;
     if (o.rowRuns.has(x.runId)) return "that run took a test row through the draft, and only a test of the step alone, on inputs you made up, can be meant to stop. A record that stops is reported as it is";
     if (!o.onDraft.has(x.runId)) return "that run isn't one of this draft's";
-    if (!lineThatAsks(x.line, step, plan, o.contract)) return `"line" must quote, word for word, the part of plan.md about "${step}", or the contract's check of it, that says it stops or fails. It isn't there, or it says the opposite`;
+    if (!quoteOf(x.line, step, plan, o.contract, o.names.values())) return `"line" must quote, word for word, what plan.md says of "${step}" in its own list item, section or table row, or the contract's check of exactly that step, where it asks for the stop. It isn't there, or the whole sentence says the opposite`;
     const node = o.read(x.runId).find((n) => n.nodeId === x.nodeId);
     if (node?.status !== "failed") return `"${step}" didn't stop in that run${node?.status === "completed" ? ": it finished, so what the line asks for didn't happen" : ""}`;
     // This goes to an agent and into the play's log, so the error is named by its run and not repeated.
-    return plain(x.says).length >= 8 && plain(saidBy(node.errors)).includes(plain(x.says)) ? null : `"${step}" stopped with another error than "says" gives (gw clay workflows runs get ${x.runId} --nodes has it), so it counts against the step`;
+    return asWords(x.says).length >= 8 && asWords(saidBy(node.errors)).includes(asWords(x.says)) ? null : `"${step}" stopped with another error than "says" gives (gw clay workflows runs get ${x.runId} --nodes has it), so it counts against the step`;
   };
   for (const x of declared ?? []) {
     const wrong = why(x);
     if (wrong) errors.push(`verification.json: expectedStops for run ${x.runId} doesn't hold: ${wrong}. Correct it or leave it out`);
     else {
       byStep.set(x.nodeId, (byStep.get(x.nodeId) ?? new Set()).add(x.runId));
-      kept.push({ ...x, error: shortened(errorShown(saidBy(o.read(x.runId).find((n) => n.nodeId === x.nodeId)?.errors))) });
+      const error = masked(saidBy(o.read(x.runId).find((n) => n.nodeId === x.nodeId)?.errors));
+      const { error: _, hidden: __, ...rest } = x;
+      kept.push({ ...rest, ...(error === null ? { hidden: true as const } : { error: shortened(error) }) });
     }
   }
   return { byStep, errors, kept };
@@ -111,24 +108,85 @@ export function checkExpectedStops(f: Factory, ref: PlayRef, declared: Verificat
 /** Text from the plan or from Clay, for between two quotes in a line whose parts are joined by " · ". */
 const inQuotes = (s: string) => `"${oneLine(s).replaceAll(" · ", ", ").replaceAll('"', "'")}"`;
 
+const lineWords = ({ from, to }: Lines) => (from === to ? `line ${from + 1}` : `lines ${from + 1}-${to + 1}`);
+const and = (xs: readonly string[]) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+
+/** What the stops of a report are shown with, read from the approved files as they are. */
+export interface Approved { play: PlayRef; plan: string; contract: Pick<Contract, "assertions">; names: ReadonlyMap<string, string> }
+export const approvedOf = (f: Factory, play: PlayRef, contract: Pick<Contract, "assertions">, names: ReadonlyMap<string, string>): Approved => ({ play, plan: planOf(f, play), contract, names });
+
+/** The quoted words' places, whatever their sentences ask: a report an earlier check accepted is still shown. */
+function placesOf(x: Declared, { plan, contract, names }: Approved): Quote {
+  const step = names.get(x.nodeId) ?? "";
+  return { plan: quotedOf(plan, x.line, step, names.values()).map(({ from, to }) => ({ from, to })), checks: checksOf(contract, step).filter((a) => sentencesWith(a.statement, asWords(x.line)) !== null).map((a) => a.id) };
+}
+
 /**
- * For the person at Gate B: each stop Verify says was meant, with the line it quotes, whole, and the error the step
- * really stopped with. Never as something proven: that the two belong together is the agent's word.
+ * For the person at Gate B: each stop Verify says the plan asks for, with the error the step really stopped with, and the
+ * question only they can answer. `stopReview` has the text to answer it from. `published`: they have answered it.
  */
-export function expectedStopLines(report: Pick<Verification, "expectedStops">, names: ReadonlyMap<string, string>): string[] {
+export function expectedStopLines(report: Pick<Verification, "expectedStops">, from: Approved, opts: { published?: boolean } = {}): string[] {
   const same = new Map<string, Declared[]>();
   for (const x of report.expectedStops ?? []) {
-    const key = JSON.stringify([x.nodeId, x.line, x.error]);
+    const key = JSON.stringify([x.nodeId, x.line, x.error, x.hidden]);
     same.set(key, [...(same.get(key) ?? []), x]);
   }
   return [...same.values()].map((stops) => {
-    const { nodeId, runId, line, error } = stops[0]!;
-    const quoted = hideSecrets([oneLine(line)])[0];
+    const { nodeId, runId, error, hidden } = stops[0]!;
+    const step = inQuotes(from.names.get(nodeId) ?? nodeId);
+    const run = `gw clay workflows runs get ${runId} --nodes`;
+    const at = placesOf(stops[0]!, from);
+    const where = [...(at.plan.length ? [`plan.md ${and(at.plan.map(lineWords))}`] : []), ...(at.checks.length ? [`the contract's check ${and(at.checks)}`] : [])];
     return [
-      `To check: ${inQuotes(names.get(nodeId) ?? nodeId)} stopped in ${stops.length} test${stops.length === 1 ? "" : "s"} on made-up inputs, and Verify says it was meant to.`,
-      quoted ? `The line it quotes from the approved plan or contract: ${inQuotes(quoted)}.` : "The line it quotes holds what looks like a secret, so it isn't shown here.",
-      error ? `The error it stopped with: ${inQuotes(error)}.` : `Greenware kept no error of it: gw clay workflows runs get ${runId} --nodes shows it.`,
-      "That the two belong together is the agent's claim: Greenware can't tell whether this error is the stop the plan means.",
+      `${opts.published ? "" : "To check: "}${step} stopped in ${stops.length} test${stops.length === 1 ? "" : "s"} on made-up inputs. ${opts.published ? "Verify said the plan asks for this stop, and Greenware can't judge that itself." : "Does the plan ask for this stop? Verify says so, and Greenware can't judge that itself."}`,
+      hidden ? `The error it stopped with holds what looks like a secret, so it isn't shown here: ${run} shows the run.`
+        : error ? `The error it stopped with: ${inQuotes(error)}.${error.includes(HIDDEN) ? ` Part of it is left out ("${HIDDEN}"): ${run} shows the run.` : ""}` : `Greenware kept no error of it: ${run} shows it.`,
+      where.length ? `Verify quotes ${and(where)}${opts.published ? "" : `: gw show ${refString(from.play)} has the whole section`}.` : `The words Verify quotes no longer stand in the approved plan or contract${opts.published ? "" : ": ask for a new test"}.`,
     ].join(" ");
   });
+}
+
+/** The most lines of the plan the popup and the board show; `gw show` shows any number. */
+export const MOST_PLAN_LINES = 40;
+
+/**
+ * The text those questions are answered from: each whole section Verify quotes from, word for word with its line numbers
+ * and ">" at the quoted lines, then every other line of the plan that names the step. Over `most` lines, only how many
+ * there are and what shows them: never a part of them.
+ */
+export function stopReview(report: Pick<Verification, "expectedStops">, from: Approved, most: number): string[] {
+  const { plan, contract, names, play } = from;
+  const steps = new Map<string, { name: string; marks: Set<number>; checks: Set<string> }>();
+  const shown = new Map<number, boolean>();
+  for (const x of report.expectedStops ?? []) {
+    const name = names.get(x.nodeId) ?? x.nodeId;
+    const at = placesOf(x, from);
+    const step = steps.get(x.nodeId) ?? { name, marks: new Set<number>(), checks: new Set<string>() };
+    steps.set(x.nodeId, step);
+    for (const id of at.checks) step.checks.add(id);
+    for (const { from: a, to: b } of at.plan) {
+      for (const part of sectionOf(plan, a, name, names.values())) for (let n = part.from; n <= part.to; n++) shown.set(n, shown.get(n) ?? false);
+      for (let n = a; n <= b; n++) shown.set(n, true);
+    }
+  }
+  const out: string[] = [];
+  const lines = maskedLines(linesOf(plan));
+  const numbers = [...shown.keys()].filter((n) => lines[n]!.trim()).sort((a, b) => a - b);
+  if (numbers.length > most) {
+    out.push(`Before you approve, read the plan about ${steps.size === 1 ? "this stop" : "these stops"} in gw show ${refString(play)}: ${numbers.length} lines, too many to show here`);
+  } else if (numbers.length) {
+    out.push(`The approved plan there, whole (plan.md, ">" is what Verify quotes):`);
+    for (const n of numbers) out.push(`${shown.get(n) ? ">" : " "} ${n + 1} | ${lines[n]!.trimEnd()}`);
+  }
+  for (const { name, checks } of steps.values()) {
+    if (checks.size) {
+      out.push(`The approved contract's checks of ${inQuotes(name)} (">" is what Verify quotes):`);
+      const own = checksOf(contract, name);
+      const said = maskedLines(own.map((a) => oneLine(a.statement)));
+      out.push(...own.map((a, i) => `${checks.has(a.id) ? ">" : " "} ${a.id} | ${said[i]}`));
+    }
+    const rest = namesStep(plan, name, names.values()).filter((x) => !shown.has(x.line));
+    if (rest.length) out.push(`The plan also names ${inQuotes(name)} on ${and(rest.map(({ line, under }) => `line ${line + 1}${under ? ` (${maskedLines([under])[0]})` : ""}`))}.`);
+  }
+  return out;
 }

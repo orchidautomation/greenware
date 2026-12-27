@@ -84,6 +84,8 @@ function credits(f: Factory, play: PlayState) {
     action: e?.action ?? null,
     /** True when the graph fans out: the three estimates above are per-item floors. */
     atLeast: e?.atLeast ?? false,
+    /** The draft's snapshot.json can't be used, and why: the estimates above are unknown. */
+    ...(e?.problem ? { problem: e.problem } : {}),
     planned: planEstimate(f, play)?.perRun ?? null,
     perMonth: planEstimate(f, play)?.perMonth ?? null,
     /** Against the cap. `assumed` is the part of it Clay has not shown: a paused run, or one with no usable cost. */
@@ -197,7 +199,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       review: gateReviewFiles(f, play, gate),
       decidedSincePlan: decidedSincePlan(f, play, gate),
       ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
-      summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
+      summary: gateReviewLines(f, play, gate, now, { planLines: Infinity }).map((l) => l.text),
       warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       writes: writesSaid(f, play, gate, now?.steps),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
-import { expectedStopLines } from "./expected-stops.ts";
+import { type Approved, approvedOf, expectedStopLines, stopReview } from "./expected-stops.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
@@ -11,7 +11,7 @@ import { playDir, type PlayRef } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
 import { errorShown } from "./secrets.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot } from "./snapshot.ts";
 import { sampleLines } from "./test-sample.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
 
@@ -214,14 +214,14 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
 export function confirmedOpening(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c), ...stopsToCheck(f, play), ...sampleLines(f, play, { real: c.realRecords, fromSource: c.fromSource }, c.by.unverified, opts)];
+  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c), ...stopsToCheck(f, play, opts), ...sampleLines(f, play, { real: c.realRecords, fromSource: c.fromSource }, c.by.unverified, opts)];
   return [confirmedLine(c), ...warnings.filter((x): x is string => x !== null)];
 }
 
 /** Why no test took a real record through this draft, or that Greenware couldn't tell; null when one did, or when a test was allowed. */
 function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const u = play.untested;
-  if (!u || c.realRecords || u.snapshotId !== snapshotOf(f, play)?.snapshotId) return null;
+  if (!u || c.realRecords || u.snapshotId !== shownSnapshot(f, play)?.snapshotId) return null;
   if (u.unread) return "Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records.";
   const sent = u.fixes.length && existsSync(join(playDir(f, play), "plan.md")) && play.untestedSent === planHash(f, play);
   return `Greenware runs no test through the whole draft, because ${u.steps.map((x) => cut(errorShown(x), 300)).join("; ")}.${sent ? " Build was sent this once, and it is still so." : ""}`;
@@ -240,7 +240,7 @@ export function confirmedInShort(c: Confirmed): string[] {
     ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
     ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
     ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
-    ...(c.stopsToCheck ? [`${c.stopsToCheck} failed step test${c.stopsToCheck === 1 ? "" : "s"} to check: Verify says ${c.stopsToCheck === 1 ? "it was" : "they were"} meant to stop`] : []),
+    ...(c.stopsToCheck ? [`${c.stopsToCheck} failed step test${c.stopsToCheck === 1 ? "" : "s"} to check: does the plan ask for ${c.stopsToCheck === 1 ? "it" : "them"}?`] : []),
     ...weak("step_test", c.by.step_test.length === 1 ? "confirmed only by a step test" : "confirmed only by step tests"),
     ...weak("file", "passed only on a file nobody vouched for"),
     ...weak("copied", "passed only on rows copied from earlier runs"),
@@ -252,7 +252,7 @@ export function confirmedInShort(c: Confirmed): string[] {
 function turnsOn(f: Factory, play: PlayState): string | null {
   if (buildsFunction(play.deliverable)) return "Publishing makes this function available to every workflow in the workspace.";
   if (play.deliverable !== "workflow") return null;
-  const v = goLiveView(f, play, snapshotOf(f, play));
+  const v = goLiveView(f, play, shownSnapshot(f, play));
   const triggers = v.triggers.map((t) => `${t.type}${t.audience ? ` on ${t.audience}` : ""}${t.schedule ? `, ${t.schedule}` : ""}`);
   const edits = v.edits.slice(0, 3).map((e) => cut(e, 160));
   if (!triggers.length && !edits.length) return null;
@@ -260,11 +260,26 @@ function turnsOn(f: Factory, play: PlayState): string | null {
   return `${starts}${edits.length ? `${triggers.length ? " and" : ""} changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}` : ""}.`;
 }
 
+/** Verify's report and the approved files, when it says that a step was meant to stop. */
+function declaredStops(f: Factory, play: PlayState): { report: Verification; from: Approved } | null {
+  const [report, contract] = [join(playDir(f, play), "verification.json"), join(playDir(f, play), "contract.json")];
+  if (!existsSync(report)) return null;
+  const read = readJson(report, Verification);
+  if (!read.expectedStops?.length) return null;
+  const names = new Map(Object.entries(shownSnapshot(f, play)?.draftNodes ?? {}).map(([id, n]) => [id, n.name]));
+  return { report: read, from: approvedOf(f, play, existsSync(contract) ? readJson(contract, Contract) : { assertions: [] }, names) };
+}
+
 /** Each stop Verify says was meant, for the person to check. */
-function stopsToCheck(f: Factory, play: PlayState): string[] {
-  const report = readJson(join(playDir(f, play), "verification.json"), Verification);
-  if (!report.expectedStops?.length) return [];
-  return expectedStopLines(report, new Map(Object.entries(snapshotOf(f, play)?.draftNodes ?? {}).map(([id, n]) => [id, n.name])));
+function stopsToCheck(f: Factory, play: PlayState, opts: { published?: boolean }): string[] {
+  const stops = declaredStops(f, play);
+  return stops ? expectedStopLines(stops.report, stops.from, opts) : [];
+}
+
+/** The plan's text those stops are checked against, if it is at most `most` lines (stopReview). */
+export function stopTexts(f: Factory, play: PlayState, most: number): string[] {
+  const stops = confirmedChecks(f, play) ? declaredStops(f, play) : null;
+  return stops ? stopReview(stops.report, stops.from, most) : [];
 }
 
 /** Gate B's opening in full: `confirmedOpening`, then, when nothing was confirmed on real records, what else was, why nothing was, and what publishing turns on. */

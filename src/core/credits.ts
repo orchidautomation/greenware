@@ -6,7 +6,7 @@ import { costOf, creditLimit, creditsSpent, type MeasuredCredits, measuredRuns, 
 import { pipelineFor } from "./pipeline.ts";
 import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { type AuditRecord, Contract } from "./schemas.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot } from "./snapshot.ts";
 
 /**
  * What a play costs per run, in the one shape every view prints: data credits, action credits and their sum. Once a
@@ -91,13 +91,18 @@ export interface CreditEstimate {
   perMonth: number | null;
   /** How many completed runs a measured figure is the mean of. */
   runs?: number;
+  /** The draft's snapshot.json can't be used, so nothing here is known. */
+  problem?: string;
 }
 
 const round = (n: number) => Math.round(n * 10) / 10;
 
 /** Clay's own estimate of the built draft, for display only. */
 export function draftEstimate(f: Factory, ref: PlayRef): CreditEstimate | null {
-  const snap = snapshotOf(f, ref)?.estimatedCredits;
+  const own = readSnapshot(f, ref);
+  // Said as unknown, never swapped for the plan's figure: gw show and gw next say what is wrong with the file.
+  if (own.problem) return { source: "draft", data: null, action: null, total: null, atLeast: false, perMonth: null, problem: own.problem };
+  const snap = own.snap?.estimatedCredits;
   if (!snap) return null;
   return { source: "draft", data: snap.data, action: snap.action, total: snap.data !== null ? round(snap.data + (snap.action ?? 0)) : null, atLeast: snap.hasFanOut, perMonth: planEstimate(f, ref)?.perMonth ?? null };
 }
@@ -117,6 +122,7 @@ const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 /** `18.2/run measured (7.2 data + 11 action, 5 runs)`, `~18/run (7 data + 11 action)` or `~40/run planned`; "?" for an unknown part. */
 export function creditsShort(e: CreditEstimate | null): string {
   if (!e) return "~?/run";
+  if (e.problem) return `~?/run (${e.problem})`;
   const parts = `${e.data ?? "?"} data + ${e.action === null ? "no" : e.action} action`;
   if (e.source === "measured") return `${e.total}/run measured (${parts}, ${plural(e.runs ?? 0, "run")})`;
   const lead = `${e.atLeast ? "at least " : ""}~${e.total ?? "?"}/run`;

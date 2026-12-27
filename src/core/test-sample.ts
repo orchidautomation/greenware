@@ -14,7 +14,7 @@ import { type PlayRef, playDir, refString } from "./play.ts";
 import { oneLine } from "./reasons.ts";
 import { Contract, type PlayState, type SnapshotRecord, Verification } from "./schemas.ts";
 import { canonical } from "./integrity.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { shownSnapshot, snapshotOf } from "./snapshot.ts";
 import { sourceRowIds, verifyRows } from "./verify-evidence.ts";
 
 /**
@@ -381,7 +381,7 @@ function testedLine(s: Sample, tested: number, fromSource: number | undefined): 
 /** For Gate B: how many of how many were tested, and, when a limit ended the tests, the one command that goes on. */
 export function sampleLines(f: Factory, play: PlayState, tested: { real: number; fromSource?: number }, unproven: readonly string[], opts: { published?: boolean } = {}): string[] {
   const s = play.testSample;
-  if (!s || s.snapshotId !== snapshotOf(f, play)?.snapshotId) return [];
+  if (!s || s.snapshotId !== shownSnapshot(f, play)?.snapshotId) return [];
   const part = testedLine(s, tested.real, tested.fromSource);
   if (!s.stopped || !unproven.length || opts.published) return part;
   const end = s.stopped.why === "credits" ? `the credits this round of tests could use (${s.stopped.used} of ${s.stopped.share}${assumedPart(s.stopped.assumed)})` : "the most records one round may test";
