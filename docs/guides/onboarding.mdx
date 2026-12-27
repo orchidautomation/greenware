@@ -199,7 +199,8 @@ next: gw client approve acme --expect 2825dc05a296
 - **Questions** are at the top, when there are any: places where the evidence disagrees. Each has a recommended answer, which approving takes. Pick another by its number.
 - A **guess** has its evidence under it. Read these.
 - A **known** line is one a person approved, or one every record agrees on (here, "Is Won" is on for every deal in that stage and for no other). One deal that disagrees, or that the flag is blank on, makes it a guess with its counts. So does a won flag that is on for no deal at all: nobody keeps it, so the stages' names are what is left to go by.
-- A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`.
+- A stage is an open one only when the CRM's closed flag is off for every deal in it. Any other that neither its name nor the won flag explains is a question that names it with its deals: `"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?`, or `Nothing says for every deal at "Signed" (40 deals, 39 closed) whether it is open, won or lost.` The recommended answer counts it as none of these, and from then on every play that keeps won deals out names that stage at Gate A. Answer `2` for won, `3` for lost or, where some deals aren't closed, `4` for open. When several stages differ, put each in the line it belongs to: `--correct "fields.closed_won=Closed Won, Signed"`. The ones you don't name stay unclear, also when you answer `none`, and the output says which. You can still count all of those as open later: `--correct "fields.closed_unclear=As open"` (or `As closed-won`, `As closed-lost`).
+- When every deal at a stage you approved as lost or open has since been won, or every one at an open stage has been closed, the next refresh asks how that stage counts now.
 - A deal stage means one thing: closed-won, closed-lost, open, or none of these. When you count one as won, gw takes it out of the others and prints that under `Changed with it:`.
 - Every line is shown whole, however long, and no rule is ever left off the page. When a field holds more values than fit in a sentence, the line says how many more, and `--all` lists each one with its count.
 - A **gap** is something nobody could read or tell. It counts as nothing, and doesn't hold up the rest. If Clay couldn't be read, the page is read again the next time you open it. Approving while a rule is not set says so, because plays then leave nobody out by it.
@@ -255,12 +256,22 @@ prereqs.json "[GREENWARE] won" (also plan.md) cuts by `is_won = true`: "Is Won" 
 
 When deals moved since you approved the sheet, the line names each stage and both counts: `on for 6 of 20 "Demo" deals (0 of 20 on 2026-12-01)`.
 
+A cut that keeps customers, won deals or do-not-contact people out has a line for whoever still gets in:
+
+```txt
+prereqs.json "[GREENWARE] prospects" cuts by "Email Preference": lets in "Do Not Email" (7 people): nobody has said what that value means.
+prereqs.json "[GREENWARE] prospects" cuts by "Stage": keeps out "Closed Won" only in part: `close_date >= today() - interval 45 day` decides who, and the rest get in.
+```
+
+The first is a value that came into Clay after you approved the sheet, or a stage you left unclear. The second is a condition beside the values: every customer won more than 45 days ago gets in. An audience the plan marks as `suppression` is read the other way round: who isn't in it gets in.
+
 A cut passes without a line only in a few exact shapes:
 
-- one `opportunities.exists(…)` or `not opportunities.exists(…)`, the query's only condition on deals, with `stage in (…)` or `stage = …` holding exactly the values of one meaning
-- for a customer, do-not-contact or new-business field, one `in`, `=`, `not in` or `!=` on the counted records, or one `in` or `=` inside an `exists`, with exactly the approved values
+- one `opportunities.exists(…)`, the query's only condition on deals, with `stage in (…)` or `stage = …` holding exactly the values of one meaning
+- one `not opportunities.exists(stage in (…))` with those values and nothing beside them
+- for a customer, do-not-contact or new-business field, one `in`, `=`, `not in` or `!=` on the counted records, or one `in` or `=` inside an `exists`, with exactly the approved values, and nothing beside them inside a `not`
 
-Its other conditions must be joined with `and`. In the first shape they may use no deal field whose name says won, lost, closed, open, status or stage, and nothing gw can't read. Every other cut that touches such a field has one line that says what it takes. A play about deals at one open stage gets `cuts by "Stage": takes "Proposal" only.`
+Even those have a line when somebody a person never decided about gets past them, or when the audience is made of do-not-contact people. Other conditions must be joined with `and`. Of the deal fields they may use only the close date, the created date, the amount and the owner. Every other deal field is named in the line (`It also uses "Win/Loss" (…)`), and so is a company or person field compared with an approved value (`last_deal_stage = "Closed Won"`). Every other cut that touches a settled field has one line that says what it takes. A play about deals at one open stage gets `cuts by "Stage": takes "Proposal" only.`
 
 ### The rules plays follow
 

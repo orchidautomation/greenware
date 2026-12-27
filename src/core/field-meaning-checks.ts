@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { BLANK, type Condition, conjuncts, type Cut, entityOf, existsIn, type Field, type Held, isField, type Outcome, outcome, readCut, type Scope, scopes, type Test, tests, testsThrough } from "./cut-query.ts";
-import { type FieldRef, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot, type SeenValue, STAGE_KINDS } from "./field-meanings.ts";
+import { type DealField, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot, type SeenValue, STAGE_KINDS } from "./field-meanings.ts";
 import type { QuestionsFile } from "./schemas.ts";
 import { clayText, ruleShown } from "./client-text.ts";
 import { clientOfPlay, parseClientJson } from "./standards.ts";
@@ -14,9 +14,9 @@ import { readWorkspaceFacts, summarizeAudienceFilter } from "./workspace.ts";
  * disagree; and Clarify doesn't ask what a person already settled. A client without approved meanings is unaffected.
  *
  * Only what is certain is refused: a plan stuck on a valid cut costs as much as one waved through. A cut passes without a
- * line only in one of a few exact shapes (`isExact`). Every other one that touches a settled field, a field whose name
- * says how a deal stands, or something gw can't read is a line at Gate A that says what gw knows about it. Nothing here
- * tries to prove that a cut in another shape picks the same records.
+ * line only in one of a few exact shapes (`isExact`) that nothing slips through (`slips`). Every other one that touches a
+ * settled field, any deal field but the few in `isPlainDeal`, or something gw can't read is a line at Gate A that says
+ * what gw knows about it. Nothing here tries to prove that a cut in another shape picks the same records.
  */
 
 /** The meanings in a play's context snapshot, or null when the client had none approved when the play started. */
@@ -35,6 +35,8 @@ interface Written {
   text: string;
   /** The play runs it. False where plan.md only talks about it: then nothing is refused, and Gate A shows it. */
   runs: boolean;
+  /** Who is in it is left out of the play: the audience is one it suppresses. */
+  suppresses?: boolean;
 }
 
 function readJson(path: string): Record<string, unknown> | null {
@@ -76,20 +78,23 @@ function planSections(dir: string): string[] {
   return existsSync(plan) ? readFileSync(plan, "utf8").split(/^(?=## )/m) : [];
 }
 
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
+
 /** Every cut the play's artifacts write as a query, and the ones plan.md quotes, in a line or a block. */
 function cutsOf(dir: string): Written[] {
   const cuts: Written[] = [];
   const audiences = readJson(join(dir, "prereqs.json"))?.audiences;
   if (Array.isArray(audiences)) {
-    for (const a of audiences as Array<{ name?: unknown; query?: unknown } | null>) if (typeof a?.query === "string") cuts.push({ where: `prereqs.json "${String(a.name ?? "an audience")}"`, text: a.query, runs: true });
+    for (const a of audiences as Array<{ name?: unknown; query?: unknown; role?: unknown } | null>) if (typeof a?.query === "string") cuts.push({ where: `prereqs.json "${String(a.name ?? "an audience")}"`, text: a.query, runs: true, suppresses: a.role === "suppression" });
   }
   for (const file of ["segment.json", "search.json"]) {
     const query = readJson(join(dir, file))?.query;
     if (typeof query === "string") cuts.push({ where: file, text: query, runs: true });
   }
+  const suppressed = new Set(cuts.filter((x) => x.suppresses).map((x) => oneLine(x.text)));
   for (const section of planSections(dir)) {
     const code = [...[...section.matchAll(FENCED)].map((m) => m[2]!), ...[...withoutFences(section).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)];
-    for (const text of code.flatMap(queriesIn)) cuts.push({ where: "plan.md", text, runs: RUNS.test(section) });
+    for (const text of code.flatMap(queriesIn)) cuts.push({ where: "plan.md", text, runs: RUNS.test(section), suppresses: suppressed.has(oneLine(text)) });
   }
   return cuts;
 }
@@ -248,7 +253,7 @@ function flagSays(g: Group, mark: Mark, also: readonly string[] = []): string {
   for (const v of now.seen.filter((x: SeenValue) => x.count > 0)) {
     const is = readsAt(now, mark, v.value);
     const was = again ? readsAt(m, mark, v.value) : null;
-    const before = !again ? "" : was ? ` (${was.yes} of ${was.of} on ${dated(m.asOf)})` : seenIn(m, v.value) ? ` (not counted on ${dated(m.asOf)})` : ` (no such stage on ${dated(m.asOf)})`;
+    const before = !again ? "" : was ? ` (${was.yes} of ${was.of} on ${dated(m.asOf, now.asOf)})` : seenIn(m, v.value) ? ` (not counted on ${dated(m.asOf, now.asOf)})` : ` (no such stage on ${dated(m.asOf, now.asOf)})`;
     if (!is) {
       all = false;
       if (also.includes(v.value) || was) differs.push(`not counted for the ${v.count} "${v.value}" deals${before}`);
@@ -264,18 +269,25 @@ function flagSays(g: Group, mark: Mark, also: readonly string[] = []): string {
   const approved = mark === "won" ? "the client's closed-won deals" : "the deals a person approved as won or lost";
   const partly = all ? "" : ". Not every deal could be compared";
   return differs.length
-    ? `${name} doesn't fit ${approved} (counted ${dated(now.asOf)}): ${[...differs, ...moved].join("; ")}${partly}`
-    : `${name} was on for ${all ? "exactly " : ""}${approved} when gw last counted (${dated(now.asOf)})${moved.length ? `, but it changed: ${moved.join("; ")}` : ""}${partly}`;
+    ? `${name} doesn't fit ${approved} (counted ${dated(now.asOf, m.asOf)}): ${[...differs, ...moved].join("; ")}${partly}`
+    : `${name} was on for ${all ? "exactly " : ""}${approved} when gw last counted (${dated(now.asOf, m.asOf)})${moved.length ? `, but it changed: ${moved.join("; ")}` : ""}${partly}`;
 }
 
 const says = (key: string, m: Meaning) => `the client's ${labelOf(key)} is "${m.field.name}" = ${quoted(m.values)} (\`${m.field.id}\`)`;
 const labelOf = (key: string) => MEANING_KINDS.find((k) => k.key === key)!.label.toLowerCase();
-const dated = (iso: string) => iso.slice(0, 10);
+/** The day, with its time where the other count is from the same day. */
+const dated = (iso: string, beside?: string) => (beside && beside !== iso && beside.slice(0, 10) === iso.slice(0, 10) ? `${iso.slice(0, 16).replace("T", " ")} UTC` : iso.slice(0, 10));
+
+/** What the lines about one client's cuts are made from. */
+interface Client {
+  groups: readonly Group[];
+  dealFields: readonly DealField[] | undefined;
+}
 
 type Add = (key: string | null, certain: boolean, text: string) => void;
 
 /** What one cut makes of the client's meanings for one field: what is certainly wrong, then what a person should know. */
-function judge(g: Group, cut: Written, fields: readonly FieldRef[] | undefined): Finding[] {
+function judge(g: Group, cut: Written, client: Client): Finding[] {
   const out: Finding[] = [];
   const add: Add = (key, certain, text) => { out.push({ key, certain: certain && cut.runs, places: [cut.where], text }); };
   const query = readCut(cut.text);
@@ -287,15 +299,11 @@ function judge(g: Group, cut: Written, fields: readonly FieldRef[] | undefined):
   const wrong = new Set<Condition>();
   for (const s of scopes(query)) {
     const own = viewOf(g, s.of, s.entity, false, s.negated);
-    if (!own.tests.length) continue;
-    if (!own.tests.some((x) => x.unread)) {
-      const views = [own, ...s.within.map((x) => viewOf(g, x.of, query.entity, true, x.negated)).filter((v) => !v.tests.some((x) => x.unread))];
-      for (const [key, m] of held) if (judgeMeaning(g, views, key, m, add)) wrong.add(s.of);
-    }
-    const through = unclearThrough(g, own);
-    if (through) add(null, false, through);
+    if (!own.tests.length || own.tests.some((x) => x.unread)) continue;
+    const views = [own, ...s.within.map((x) => viewOf(g, x.of, query.entity, true, x.negated)).filter((v) => !v.tests.some((x) => x.unread))];
+    for (const [key, m] of held) if (judgeMeaning(g, views, key, m, add)) wrong.add(s.of);
   }
-  const line = lineFor(g, cut.text, query, fields, wrong);
+  const line = lineFor(g, cut, query, client, wrong);
   if (line) add(null, false, line);
   return out;
 }
@@ -349,17 +357,105 @@ function judgeMeaning(g: Group, views: readonly View[], key: string, m: Meaning,
   return added.length > 0 && refuse(`counts ${quoted(added)} as ${labelOf(key)} too, but ${settled}`);
 }
 
-/** Closed or not known to be open, and said by nobody to be won or lost: a cut that keeps won deals out lets these in, and if they were won, customers are reached. */
-function unclearThrough(g: Group, view: View): string | null {
-  const won = g.meanings.find(([key]) => key === "closed_won")?.[1].values[0];
-  if (won === undefined || view.tests.some((x) => x.unread)) return null;
-  const now = latest(g.meanings[0]![1]);
-  const settled = (v: string) => g.meanings.some(([key, m]) => key !== "closed_unclear" && m.values.includes(v));
-  const asked = (v: string) => g.meanings.some(([key, m]) => key === "closed_unclear" && m.values.includes(v));
-  const can = (v: Held) => ask(g, view, v, approvedState(g, v, now));
-  const keepsOut = view.negated ? can(won).t && !can(null).t : !can(won).t && can(null).t;
-  const through = keepsOut ? now.seen.filter((v) => v.count > 0 && !settled(v.value) && (asked(v.value) || (v.closed !== undefined && v.closed !== "none")) && can(v.value).t !== can(won).t) : [];
-  return through.length ? `treats deals at ${through.map((v) => `"${v.value}" (${v.count})`).join(", ")} as not won, and nothing on the client's sheet says whether they were won or lost` : null;
+type Other = Test | Extract<Condition, { kind: "exists" }>;
+/** The most other conditions that are tried in every combination. Past it, those that stand together count as one. */
+const MOST = 10;
+
+/** Who a condition lets in, for every way its other conditions can come out: what decides whether they matter. */
+interface Reader {
+  /** Its other conditions, each once. */
+  others: string[];
+  /** One entry for every way they can come out. */
+  ways: ReadonlyArray<ReadonlySet<string>>;
+  /** Whether a record with this value gets into the play. `state`: the CRM's flags on it, which otherwise count as other conditions. */
+  lets: (value: Held, way: ReadonlySet<string>, state?: State) => boolean;
+  /** How the condition itself can come out for this value. Two conditions that exclude each other are never both true. */
+  can: (value: Held) => Outcome;
+}
+
+/** The same condition with each run of `and`s or `or`s that says nothing about the field or a flag made into one. */
+function shorter(view: View): Condition {
+  const about = (c: Condition): boolean => (c.kind === "and" || c.kind === "or" ? c.of.some(about) : c.kind === "not" ? about(c.of) : view.tests.some((x) => x.test === c));
+  let n = 0;
+  const walk = (c: Condition): Condition => {
+    if (!about(c)) return { kind: "unsure", paths: [], text: `its other conditions${n++ ? ` (${n})` : ""}` };
+    if (c.kind === "not") return { kind: "not", of: walk(c.of) };
+    if (c.kind !== "and" && c.kind !== "or") return c;
+    const rest = c.of.filter((x) => !about(x));
+    return { kind: c.kind, of: [...c.of.filter(about).map(walk), ...(rest.length ? [walk(rest[0]!)] : [])] };
+  };
+  return walk(view.of);
+}
+
+function reader(g: Group, view: View, suppresses: boolean, whole: Condition = view.of): Reader | null {
+  const nameOf = (c: Other) => (c.kind === "exists" ? `a condition on its ${c.entity === "other" || c.entity === null ? "related records" : c.entity}` : (c.kind === "unsure" && !c.paths.length ? c.text : `\`${written(c)}\``));
+  const all = (c: Condition): Other[] => (c.kind === "and" || c.kind === "or" ? c.of.flatMap(all) : c.kind === "not" ? all(c.of) : c.kind !== "exists" && isField(c.kind === "unsure" ? "" : c.path, view.entity, g.field) ? [] : [c]);
+  // Two that read alike are one condition, except for what is inside an `exists`, which the name doesn't say.
+  const ids = new Map<Other, string>();
+  for (const c of all(whole)) ids.set(c, c.kind === "exists" ? `${nameOf(c)}#${ids.size}` : nameOf(c));
+  const others = [...new Set(ids.values())];
+  if (others.length > MOST) return whole === view.of ? reader(g, view, suppresses, shorter(view)) : null;
+  const ways = Array.from({ length: 2 ** others.length }, (_, i) => new Set(others.filter((_, k) => i & (1 << k))));
+  const holds = (c: Condition, value: Held, way: ReadonlySet<string>, state: State): boolean => {
+    if (c.kind === "and") return c.of.every((x) => holds(x, value, way, state));
+    if (c.kind === "or") return c.of.some((x) => holds(x, value, way, state));
+    if (c.kind === "not") return !holds(c.of, value, way, state);
+    const id = ids.get(c);
+    if (id === undefined) return c.kind === "in" ? typeof value === "string" && c.values.includes(value) : c.kind === "null" && value === BLANK;
+    const mark = c.kind === "flag" || c.kind === "null" ? markOf(g, c.path, view.entity) : null;
+    const is = mark ? state[mark] : undefined;
+    return is === undefined ? way.has(id) : c.kind === "flag" ? is === c.on : is === null;
+  };
+  const out = view.negated !== suppresses;
+  return { others: others.map((x) => x.replace(/#\d+$/, "")), ways, lets: (value, way, state = {}) => holds(whole, value, way, state) !== out, can: (value) => { const all = ways.map((way) => holds(whole, value, way, {})); return { t: all.includes(true), f: all.includes(false) }; } };
+}
+
+const saidIn = (view: View): string[] => view.tests.flatMap(({ test, mark }) => (test.kind === "in" && !mark ? test.values : []));
+const NOUN = { people: ["person", "people"], companies: ["company", "companies"], deals: ["deal", "deals"] } as const;
+
+/** The values a condition keeps out only where its other conditions say so too, so that some records with them get in. */
+function inPart(g: Group, view: View, read: Reader, suppresses: boolean): string[] {
+  const approved = g.meanings.flatMap(([, m]) => m.values);
+  const keepsOut = view.negated !== suppresses;
+  const beside: Held[] = [null, ...(keepsOut ? approved : [])];
+  return [...new Set([...saidIn(view), ...(keepsOut ? approved : [])])].filter((v) => read.ways.some((way) => read.lets(v, way)) && read.ways.some((way) => !read.lets(v, way) && beside.some((x) => read.lets(x, way))));
+}
+
+/**
+ * Who gets past a condition that keeps an approved meaning out, or in though a person approved not to contact them: values
+ * nobody gave a meaning, values gw can't list, blanks Clay may or may not match. True of the exact shapes too, so each is a line.
+ */
+function slips(g: Group, view: View, read: Reader, part: readonly string[], suppresses: boolean): string[] {
+  const m = g.meanings[0]![1];
+  const now = latest(m);
+  const [one, many] = NOUN[g.field.entityType];
+  const byValue = view.tests.some((x) => !x.mark);
+  const state = (v: string): State => { const key = g.meanings.find(([, x]) => x.values.includes(v))?.[0]; return { ...approvedState(g, v, now), ...(isStage(g) && (key === "closed_won" || key === "closed_lost" || key === "open_deal") ? { closed: key !== "open_deal" } : {}) }; };
+  // Where only the won flag decides, only won deals are kept out. What the closed flag is on for is in its own words.
+  const approved = g.meanings.flatMap(([key, x]) => (key === "closed_unclear" || (!byValue && key !== "closed_won") ? [] : x.values));
+  const gets = (v: Held, states: State[]) => read.ways.some((way) => states.some((x) => read.lets(v, way, x)) && approved.some((a) => !read.lets(a, way, state(a))));
+  const settled = (v: string) => (isStage(g) ? g.meanings.some(([key, x]) => key !== "closed_unclear" && x.values.includes(v)) : m.values.includes(v) || !!seenIn(m, v));
+  const said = new Set(saidIn(view));
+  const states = (v: SeenValue): State[] => {
+    const won = wonStates(now, v.value) ?? [true, false];
+    const c = readsAt(now, "closed", v.value);
+    const closed = c ? [...(c.yes ? [true] : []), ...(c.no ? [false] : []), ...(c.yes + c.no < c.of ? [null] : [])] : [true, false];
+    return won.flatMap((w) => closed.map((x): State => ({ won: w, closed: x })));
+  };
+  const unsaid = now.seen.filter((v) => v.count > 0 && !settled(v.value) && !said.has(v.value) && (byValue || v.closed !== "none") && gets(v.value, states(v)));
+  const how = (v: SeenValue) => `"${v.value}" (${v.count.toLocaleString("en-US")} ${v.count === 1 ? one : many}${v.wonYes ? `, ${v.wonYes === v.count ? "all" : v.wonYes} marked won` : ""})`;
+  const other = gets(null, [{ won: false, closed: false }]);
+  const total = now.seen.reduce((sum, v) => sum + v.count, 0) + now.blank + (now.leftOut ?? 0);
+  const notIn = view.negated ? [] : view.tests.filter((x) => x.negated && x.test.kind === "in" && !x.mark);
+  // An audience a play reaches, not one it leaves out: whom a person approved not to contact shouldn't be in it.
+  const blocked = g.meanings.find(([key]) => key === "do_not_contact_value")?.[1].values.filter((v) => !part.includes(v) && read.ways.some((way) => read.lets(v, way)) && read.ways.every((way) => read.lets(v, way) || !read.lets(null, way))) ?? [];
+  return [
+    unsaid.length ? `lets in ${unsaid.map(how).join(", ")}: nobody has said ${isStage(g) ? `whether ${unsaid.length === 1 ? "that is" : "those are"} won, lost or open` : `what ${unsaid.length === 1 ? "that value means" : "those values mean"}`}` : "",
+    byValue && other && now.truncated ? `lets in every value of "${g.name}" that gw didn't read, whatever it means` : "",
+    byValue && other && now.leftOut ? `lets in ${now.leftOut.toLocaleString("en-US")} ${now.leftOut === 1 ? one : many} whose "${g.name}" gw can't show` : "",
+    notIn.length && now.blank * 2 > total ? `${now.blank.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} ${many} have no "${g.name}", and Greenware doesn't know whether Clay lets a blank through here` : "",
+    blocked.length ? `lets in ${many} a person approved as do not contact (${quoted(blocked)})` : "",
+  ].filter(Boolean);
 }
 
 const isStage = (g: Group) => g.meanings.some(([key]) => STAGE_KINDS.includes(key));
@@ -369,8 +465,17 @@ const escaped = (x: string) => x.replace(/[.*+?^$(){}|[\]\\]/g, "\\$&");
 const names = (g: Group, text: string) => new RegExp(`(?<![\\w-])(?:${[g.field.id, g.name, ...Object.values(g.marks).flatMap((x) => [x.id, x.name])].map(escaped).join("|")})(?![\\w-])`, "i").test(text);
 const ABOUT_DEALS = /\b(?:opportunit(?:y|ies)|deals?)\b/i;
 
-/** Words that say how a deal stands. "Close Date" isn't one, however it is written. */
-const tells = (text: string) => /won|lost|closed|status|stage|(?<![a-z])open(?![a-z])/i.test(text.replace(/([a-z])([A-Z])/g, "$1_$2").replace(/close[ _-]?date/gi, ""));
+/** The deal fields that say nothing about how a deal stands, by the id Clay or a CRM gives them and what they hold. Any other one is named. */
+const PLAIN_DEAL: ReadonlyArray<readonly [id: RegExp, type: RegExp]> = [
+  [/^(?:close_?date|created?_?(?:date|at))$/i, /date|time/i],
+  [/^amount$/i, /number|numeric|currency|decimal|integer|float/i],
+  [/^(?:hubspot_)?owner(?:_?(?:id|email|name))?$/i, /./],
+];
+function isPlainDeal(id: string, fields: readonly DealField[] | undefined): boolean {
+  const known = fields?.find((f) => f.id.toLowerCase() === id.toLowerCase());
+  const type = known?.dataType && known.dataType !== "unknown" ? known.dataType : null;
+  return PLAIN_DEAL.some(([is, holds]) => is.test(id) && (type === null || holds.test(type)));
+}
 /** A comparison with nothing in it but one field and plain values. Anything else (a function, a formula, a subquery, a name in quotes) isn't read. */
 const DAY = String.raw`(?:today|now)\(\)(?:\s*[-+]\s*interval\s+'?\d+'?\s+(?:day|week|month|quarter|year)s?)?`;
 const VALUE = String.raw`(?:-?\d+(?:\.\d+)?|"[^"\\]*"|'[^'\\]*'|true|false|${DAY})`;
@@ -386,12 +491,22 @@ type Touch =
   /** The field itself, compared with values or with nothing. */
   | { kind: "field" }
   | { kind: "flag"; mark: Mark }
-  /** Another field that says how a deal stands, or one gw doesn't know: `what` names it. */
-  | { kind: "other"; what: string }
+  /** Another field that may say the same or more, named by `what`. `meant`: it has an approved meaning of its own. */
+  | { kind: "other"; what: string; meant?: boolean }
   | { kind: "unread" };
 
-/** What one condition has to do with the field, or null for nothing. For a stage, any deal field that says how the deal stands counts too. */
-function touch(g: Group, x: Test, entity: Scope, fields: readonly FieldRef[] | undefined): Touch | null {
+/** What a condition compares with, as text. */
+const comparedWith = (x: Test): string[] => (x.kind === "in" ? x.values : [...x.kind === "unsure" ? x.text.matchAll(/"([^"]*)"|'([^']*)'/g) : []].map((q) => (q[1] ?? q[2]!).replace(/^%+|%+$/g, "")));
+/** A value that says something by itself: "Closed Won", not "Yes" or 1. */
+const TELLING = /^(?!(?:yes|no|y|n|true|false|on|off)$)(?=.*\p{L})/iu;
+const isValueOf = (g: Group, v: string) => TELLING.test(v.trim()) && g.meanings.some(([, m]) => m.values.some((y) => y.trim().toLowerCase() === v.trim().toLowerCase()));
+
+/**
+ * What one condition has to do with the field, or null for nothing. For a stage, every deal field but the plainest counts
+ * too: no list of names could hold every way a CRM says how a deal stands. So does another record's field that is
+ * compared with one of the approved values (`last_deal_stage = "Closed Won"`).
+ */
+function touch(g: Group, x: Test, entity: Scope, { groups, dealFields: fields }: Client): Touch | null {
   const plain = x.kind === "unsure" ? PLAIN.exec(x.text.trim()) : null;
   const all = plain ? [plain[1]!] : paths(x);
   const own = all.map((p) => isField(p, entity, g.field));
@@ -407,45 +522,51 @@ function touch(g: Group, x: Test, entity: Scope, fields: readonly FieldRef[] | u
   }
   // A signal's own field, or one of a record gw doesn't know, that is called what the field is called.
   if (of === "other" || of === null) return names(g, path.slice(dot + 1)) || (entity === "deals" && isStage(g)) ? { kind: "unread" } : null;
-  if (!isStage(g) || of !== "deals") return null;
   const id = path.slice(dot + 1);
-  const known = fields?.find((f) => f.id.toLowerCase() === id.toLowerCase());
   const text = `\`${written(x)}\``;
-  if (tells(id) || (known && tells(known.name))) return { kind: "other", what: `"${known?.name ?? id}" (${text})` };
-  if (fields ? !known : /\d|^audf_/i.test(id)) return { kind: "other", what: `a deal field gw doesn't know the name of (${text})` };
-  // `outcome = "Closed Won"`: what it is compared with says how the deal stands.
-  const values = x.kind === "in" ? x.values : [...x.kind === "unsure" ? x.text.matchAll(/"([^"]*)"|'([^']*)'/g) : []].map((q) => q[1] ?? q[2]!);
-  return values.some((v) => /\b(?:won|lost|closed)\b/i.test(v) || g.meanings.some(([, m]) => m.values.some((y) => y.toLowerCase() === v.toLowerCase()))) ? { kind: "other", what: `"${known?.name ?? id}" (${text})` } : null;
+  const meant = groups.some((y) => y !== g && isField(path, entity, y.field));
+  const values = comparedWith(x);
+  if (of !== "deals") return !meant && values.some((v) => isValueOf(g, v)) ? { kind: "other", what: `"${id}" (${text})` } : null;
+  if (!isStage(g) || (isPlainDeal(id, fields) && !values.some((v) => isValueOf(g, v) || /\b(?:won|lost|closed)\b/i.test(v)))) return null;
+  const known = fields?.find((f) => f.id.toLowerCase() === id.toLowerCase());
+  if (meant) return { kind: "other", what: `"${known?.name ?? id}" (${text})`, meant };
+  return { kind: "other", what: (fields ? !known : /\d|^audf_/i.test(id)) ? `a deal field gw doesn't know the name of (${text})` : `"${known?.name ?? id}" (${text})` };
 }
 
 /** Everything before the first condition is `count from …` or a list of plain names. */
 const PLAIN_START = /^\s*(?:count|select\s+[\w.*]+(?:\s*,\s*[\w.*]+)*)\s+from\s+\w+\s+where\b/i;
 
 /**
- * The only cuts that pass without a line: exactly one meaning's values, all of them and nothing else, in the one condition
- * that touches the field, joined with plain `and`s.
- * - `exists(stage in (…) and …)` or `not exists(…)`. For a stage it is the query's only condition on deals.
+ * The only cuts that pass without a line, as long as nothing `slips` through: exactly one meaning's values, all of them and
+ * nothing else, in the one condition that touches the field, joined with plain `and`s.
+ * - `exists(stage in (…) and …)`. For a stage it is the query's only condition on deals.
  * - For a field of the counted records themselves: `status in (…)` or `status not in (…)`.
+ * - What leaves records out has the values alone: `not exists(stage in (…))`, or the whole cut of an audience the play
+ *   suppresses. Any condition beside them there lets some of those records in.
  */
-function isExact(g: Group, text: string, cut: Cut, hits: ReadonlyArray<{ test: Test }>): boolean {
+function isExact(g: Group, { text, suppresses }: Written, cut: Cut, hits: ReadonlyArray<{ test: Test }>): boolean {
   const [hit] = hits;
   if (hits.length !== 1 || hit!.test.kind !== "in" || !cut.where || !PLAIN_START.test(text)) return false;
   const { test } = hit as { test: Extract<Test, { kind: "in" }> };
-  if (!g.meanings.some(([, m]) => m.values.length === new Set(test.values).size && m.values.every((v) => test.values.includes(v)))) return false;
-  const top = conjuncts(cut.where).map((x) => (x.kind === "not" ? x.of : x));
-  if (top.includes(test)) return !isStage(g);
+  if (!g.meanings.some(([key, m]) => key !== "closed_unclear" && m.values.length === new Set(test.values).size && m.values.every((v) => test.values.includes(v)))) return false;
+  const top = conjuncts(cut.where);
+  if (suppresses && top.length > 1) return false;
+  const bare = (x: Condition) => (x.kind === "not" ? x.of : x);
+  if (top.some((x) => bare(x) === test)) return !isStage(g) && !(suppresses && top[0] !== test);
   const all = existsIn(cut.where);
   const at = all.find((x) => x.of && conjuncts(x.of).includes(test));
-  if (!at || !top.includes(at) || existsIn(at.of).length) return false;
+  const as = at && top.find((x) => bare(x) === at);
+  if (!as || existsIn(at.of).length) return false;
+  if (suppresses && as !== at) return false;
+  if ((suppresses || as !== at) && at.of !== test) return false;
   return !isStage(g) || all.filter((x) => x.entity === "deals").length === 1;
 }
 
 /** What one condition lets through, by value: only what the values themselves say, with everything else left open. */
-function takes(g: Group, view: View): string {
+function takes(g: Group, view: View, read: Reader | null): string {
   const now = latest(g.meanings[0]![1]);
-  const said = view.tests.flatMap(({ test, mark }) => (test.kind === "in" && !mark ? test.values : []));
-  const known = [...new Set([...said, ...g.meanings.flatMap(([, m]) => m.values), ...now.seen.filter((v) => v.count > 0).map((v) => v.value)])];
-  const can = (v: Held) => outcome(view.of, view.entity, g.field, v);
+  const known = [...new Set([...saidIn(view), ...g.meanings.flatMap(([, m]) => m.values), ...now.seen.filter((v) => v.count > 0).map((v) => v.value)])];
+  const can = (v: Held) => (read ? read.can(v) : outcome(view.of, view.entity, g.field, v));
   const list = (x: readonly string[]) => (x.length > 6 ? `${quoted(x.slice(0, 6))} and ${x.length - 6} more` : quoted(x));
   const [any, blank] = [can(null), can(BLANK)];
   const some = known.filter((v) => can(v).t);
@@ -460,33 +581,55 @@ function takes(g: Group, view: View): string {
 }
 
 /**
- * What a person is told about a cut that isn't in one of the exact shapes, in one line: what its values take, what gw
- * counted for each flag it uses, and what gw can't read. `wrong`: conditions something was said to be wrong with already.
+ * What a person is told about a cut, in one line: what its values take, whom it keeps out only in part, what gets past it,
+ * what gw counted for each flag it uses, and what gw can't read. One in an exact shape has only what gets past it, if anything. `wrong`: conditions something was said to be wrong with already.
  */
-function lineFor(g: Group, text: string, cut: Cut, fields: readonly FieldRef[] | undefined, wrong: ReadonlySet<Condition>): string | null {
-  const all = scopes(cut).map((s) => ({ s, hits: tests(s.of).flatMap(({ test }) => { const t = touch(g, test, s.entity, fields); return t ? [{ test, t }] : []; }) })).filter((x) => x.hits.length);
+function lineFor(g: Group, from: Written, cut: Cut, client: Client, wrong: ReadonlySet<Condition>): string | null {
+  const all = scopes(cut).map((s) => ({ s, hits: tests(s.of).flatMap(({ test }) => { const t = touch(g, test, s.entity, client); return t ? [{ test, t }] : []; }) })).filter((x) => x.hits.length);
   const hits = all.flatMap((x) => x.hits);
-  if (!hits.length || isExact(g, text, cut, hits)) return null;
+  if (!hits.length) return null;
+  const suppresses = from.suppresses ?? false;
+  const past: string[] = [];
+  const views = all.map((x) => {
+    const view = viewOf(g, x.s.of, x.s.entity, false, x.s.negated);
+    return { ...x, view, read: view.tests.length && !view.tests.some((y) => y.unread) ? reader(g, view, suppresses) : null };
+  });
+  const inPartOnly = new Set<Condition>();
+  for (const { s, view, read } of views) {
+    if (!read) continue;
+    const part = inPart(g, view, read, suppresses);
+    // What it keeps out only in part is said as that, not as what it keeps out.
+    const rest = saidIn(view).filter((v) => !part.includes(v));
+    if (part.length && !(view.negated === suppresses ? rest.length : rest.some((v) => read.ways.every((way) => !read.lets(v, way))))) inPartOnly.add(s.of);
+    if (part.length) past.push(`keeps out ${quoted(part)} only in part: ${read.others.slice(0, 3).join(", ")}${read.others.length > 3 ? ` and ${read.others.length - 3} more` : ""} ${read.others.length === 1 && read.others[0]!.startsWith("`") ? "decides" : "decide"} who, and the rest get in`);
+    past.push(...slips(g, view, read, part, suppresses));
+  }
+  const exact = isExact(g, from, cut, hits);
+  if (exact && !past.length) return null;
   const marks = MARKS.filter((k) => hits.some((x) => x.t.kind === "flag" && x.t.mark === k));
-  const others = [...new Set(hits.flatMap((x) => (x.t.kind === "other" ? [x.t.what] : [])))];
+  const others = (meant: boolean) => [...new Set(hits.flatMap((x) => (x.t.kind === "other" && !!x.t.meant === meant ? [x.t.what] : [])))];
+  const [alien, own] = [others(false), others(true)];
   const unread = [...new Set(hits.flatMap((x) => (x.t.kind === "unread" ? [`\`${written(x.test)}\``] : [])))];
-  const by = all.filter((x) => x.hits.some((y) => y.t.kind === "field"));
-  const values = [...new Set(by.filter((x) => !wrong.has(x.s.of)).map(({ s }) => takes(g, viewOf(g, s.of, s.entity, false, s.negated))))];
+  const by = views.filter((x) => x.hits.some((y) => y.t.kind === "field"));
+  const values = exact ? [] : [...new Set(by.filter((x) => !wrong.has(x.s.of) && !inPartOnly.has(x.s.of)).map((x) => takes(g, x.view, x.read)))];
   const apart = existsIn(cut.where).filter((x) => x.entity === g.field.entityType).length;
   // Joined by an `or`, or inside a `not (…)`: what its other conditions say decides too.
   const at = (c: Condition | null) => (c ? conjuncts(c).map((x) => (x.kind === "not" ? x.of : x)) : []);
   const loose = all.some(({ s, hits }) => (s.of !== cut.where && !at(cut.where).some((x) => x.kind === "exists" && x.of === s.of)) || hits.some((x) => x.t.kind === "flag" && !at(s.of).includes(x.test)));
   const parts = [
     values.length ? `${values.join("; and ")}${by.length && apart > 1 ? `, in one of ${apart} separate conditions on ${g.field.entityType}` : ""}` : "",
+    ...new Set(past),
     ...marks.map((k) => flagSays(g, k)),
-    others.length ? `it also uses ${others.join(" and ")}, which nobody compared with the approved values` : "",
+    own.length ? `it also uses ${own.join(" and ")}` : "",
+    alien.length ? `it also uses ${alien.join(" and ")}, which nobody compared with the approved values` : "",
     unread.length ? `it compares ${unread.join(" and ")} in a way gw doesn't read${cantTell(g)}` : "",
   ].filter(Boolean);
   if (!parts.length) return null;
   if (loose) parts.push("Its other conditions can change that, so read the whole cut");
   const flags = all.flatMap(({ s }) => tests(s.of).filter((x) => hits.some((y) => y.test === x.test && y.t.kind === "flag")).map((x) => `\`${x.negated ? "not " : ""}${written(x.test)}\``));
   const used = [...(by.length ? [`"${g.name}"`] : []), ...new Set(flags)];
-  return used.length ? `cuts by ${used.join(" and ")}: ${parts.join(". ")}` : parts.join(". ").replace(/^it (?:also )?/, "");
+  const text = parts.map((x, i) => (i ? x[0]!.toUpperCase() + x.slice(1) : x)).join(". ");
+  return used.length ? `cuts by ${used.join(" and ")}: ${text}` : text.replace(/^it (?:also )?/, "");
 }
 
 /** What the play's cuts make of the client's meanings: each thing said once, with every place it is true of. */
@@ -496,7 +639,8 @@ function read(dir: string): { why: Map<string, string>; found: Finding[] } {
   const why = new Map<string, string>();
   if (!client) return { why, found };
   const cuts = cutsOf(dir);
-  for (const x of groupsOf(client.meanings).flatMap((g) => cuts.flatMap((cut) => judge(g, cut, client.dealFields)))) {
+  const groups = groupsOf(client.meanings);
+  for (const x of groups.flatMap((g) => cuts.flatMap((cut) => judge(g, cut, { groups, dealFields: client.dealFields })))) {
     const same = found.find((y) => y.text === x.text && y.key === x.key);
     if (!same) found.push(x);
     else {
@@ -534,12 +678,22 @@ function reusedLines(dir: string): string[] {
     const audience = Object.values(facts?.audiences ?? {}).flat().find((a) => a.id === id);
     const what = `plan.md reuses ${audience ? `"${clayText(audience.name)}" (${id})` : id}`;
     if (audience?.filter === undefined || audience.filter === null) return [`${what}, and gw hasn't read its filter, so gw can't tell whether it uses the values a person approved: compare it with client-facts.md.`];
+    const known = [...held.flatMap((m) => [m.field, ...(m.flag ? [m.flag] : []), ...Object.values(m.marks ?? {})]), ...dealFields];
+    const onDeals = held.some((m) => m.entityType === "deals") ? dealKeys(audience.filter).filter((id) => !isPlainDeal(id, dealFields)) : [];
     const names = new Set(strings(audience.filter).flatMap((x) => [x, x.split(".").at(-1)!]));
-    const fields = [...new Map(held.flatMap((m) => [m.field, ...(m.flag ? [m.flag] : []), ...Object.values(m.marks ?? {})]).concat(held.some((m) => m.marks || m.flag) ? dealFields.filter((x) => tells(x.name)) : []).filter((x) => names.has(x.id)).map((x) => [x.id, x.name])).values()];
+    const fields = [...new Map([...held.flatMap((m) => [m.field, ...(m.flag ? [m.flag] : []), ...Object.values(m.marks ?? {})]).filter((x) => names.has(x.id)), ...onDeals.map((id) => known.find((x) => x.id === id) ?? { id, name: id })].map((x) => [x.id, x.name])).values()];
     if (!fields.length) return [];
     const filter = ruleShown(summarizeAudienceFilter(audience.filter)).replaceAll("`", "");
     return [`${what}, whose filter compares ${fields.map((x) => `"${x}"`).join(" and ")} in a way gw doesn't read (${filter}), so gw can't tell whether it uses the values a person approved: compare it with client-facts.md.`];
   });
+}
+
+/** The deal fields Clay's own filter compares: a condition whose `dataPath` starts at the deals. */
+function dealKeys(x: unknown): string[] {
+  if (!x || typeof x !== "object") return [];
+  const { dataPath, key } = x as { dataPath?: unknown; key?: unknown };
+  const own = Array.isArray(dataPath) && /^(?:opportunit(?:y|ies)|deals?)$/i.test(String(dataPath[0])) ? [String(key ?? dataPath.at(-1))] : [];
+  return [...own, ...Object.values(x).flatMap(dealKeys)];
 }
 
 const strings = (x: unknown): string[] => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).flatMap(strings) : []);
