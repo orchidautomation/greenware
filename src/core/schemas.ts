@@ -214,6 +214,10 @@ export const PlayState = z.object({
     aside: z.string().min(1).optional(),
   }).optional(),
   verifiedReportHash: z.string().optional(),
+  /** The draft the last Build recorded in snapshot.json, so a snapshot of another workflow or version is told apart (src/core/snapshot.ts). */
+  builtDraft: z.object({ workflowId: z.string(), snapshotId: z.string(), takenAt: z.string() }).optional(),
+  /** The version Publish put live, and the draft it was made of: what Build recorded of that draft says nothing about any other version (ORCHID-762). */
+  wentLive: z.object({ workflowId: z.string(), snapshotId: z.string(), builtSnapshotId: z.string() }).optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters
    * it now: Publish applies golive.md after Gate B (src/core/golive.ts), and a play found "applying" is sent back to
@@ -310,6 +314,8 @@ export const PlayState = z.object({
       workspaceId: z.string().optional(),
       tabId: z.string().optional(),
       viewerPaneId: z.string().optional(),
+      /** When gw last typed the viewer's command there (ms). */
+      viewerTypedAt: z.number().optional(),
       stagePaneId: z.string().optional(),
       stageAgent: z.string().optional(),
     })
@@ -463,6 +469,29 @@ export const BuildBlocked = z.object({
 });
 export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
+export const DraftSend = z.object({
+  id: z.string(),
+  step: z.string(),
+  /** The plan's "Who gets it", or null when it doesn't say. */
+  says: z.string().nullable(),
+  uses: z.array(z.string()),
+  /** One of the values is the record's own owner. */
+  owner: z.literal(true).optional(),
+  /** It makes a Salesforce record without one. */
+  noOwner: z.literal(true).optional(),
+  /** Where the plan names the field: the step's other fields that hold an address or the record's owner, or whose name says who gets it. */
+  also: z.array(z.string()).optional(),
+  /** Where the plan names the field: every other field whose value changes by row. */
+  varies: z.array(z.string()).optional(),
+  /** A Clay rep task, which goes to a Clay user. */
+  task: z.literal(true).optional(),
+  /** What Greenware can't tell: who the step writes to at all, which field says it, or whether it is the Clay user the plan names. */
+  blind: z.enum(["who", "field", "user"]).optional(),
+  /** The plan says who gets it, and as built it sends nothing outside Clay. */
+  idle: z.literal(true).optional(),
+});
+export type DraftSend = z.infer<typeof DraftSend>;
+
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
   play: z.string().optional(),
@@ -500,6 +529,38 @@ export const SnapshotRecord = z.object({
   repsHash: z.string().optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
+  /** Each step that may act outside Clay, who the plan says gets it, and what it really uses (send-to.ts). Absent for a draft an earlier gw built. */
+  sends: z.array(DraftSend).optional(),
+  /** Set when `suppressionHashes` are the lists the draft's steps hold, all of them. An earlier gw recorded a workflow's planned ones only. */
+  suppressionFrom: z.literal("steps").optional(),
+  /** Why Build couldn't tell which opt-out lists some steps hold (Clay didn't show their code): a person answers for it at Gate B. */
+  uncheckedLists: z.array(z.string()).optional(),
+  /** All of `uncheckedLists` is hidden steps nobody named for a list: while no list is saved, there is nothing to ask about them. */
+  uncheckedUnnamed: z.literal(true).optional(),
+  /**
+   * Lists whose answer a later step reads, while Greenware can't see that anything stops whoever is on them (list-use.ts):
+   * or anything that somebody it cleared is contacted at the address it looked up (recipients.ts). Gate B says "checks",
+   * never "applies", with why, and the step to look at. `caller`: spec.md leaves it to whoever calls the function. The rest
+   * is as in `appliedLists`.
+   */
+  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional(), checked: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  /**
+   * Lists nobody gets past whom they don't clear, on every path and with the go-live edits applied (list-use.ts): Gate B
+   * says "applies". `from`: the list step. `by`: what it looks people up by (email, domain), and
+   * `checked`: the fields that come from (`$.email of the trigger`). `reaches`: steps outside Clay
+   * that people it stops still get to, which only tell the client's own team. `aside`: the ids of the steps only they get to.
+   */
+  appliedLists: z.record(z.string(), z.object({ from: z.string(), by: z.array(z.string()).optional(), checked: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  /** The ids of the steps that hold each list. */
+  listSteps: z.record(z.string(), z.array(z.string())).optional(),
+  /**
+   * What Verify's runs say of each list (list-tests.ts): test rows it cleared, found, or couldn't check and why, and the
+   * ones whose answer Clay didn't show. `untested`: the ids of steps only people it stops get to, which no run got to.
+   */
+  listTests: z.object({
+    lists: z.record(z.string(), z.object({ cleared: z.number(), listed: z.number(), unread: z.number(), unchecked: z.record(z.string(), z.number()) })),
+    untested: z.array(z.string()).optional(),
+  }).optional(),
   /**
    * A keyed fingerprint (plain before ORCHID-765) of every node and edge in the draft, so the go-live pass can be diffed against the tested draft.
    * `nodeType` and `tools` are what the node is, as Build left it: Gate B labels each go-live edit one-way or
@@ -527,6 +588,25 @@ export const SnapshotRecord = z.object({
   mac: z.string().optional(),
 });
 export type SnapshotRecord = z.infer<typeof SnapshotRecord>;
+
+/**
+ * A person's yes about opt-out lists Greenware can't check (ORCHID-762), so it is asked once and not at every start. It
+ * is about one live version of one workflow and the saved lists as they were: another version, or a list saved again,
+ * asks again. Signed, and kept in the factory's private folder, where no stage may read or write.
+ */
+export const ListCheck = z.object({
+  client: z.string(),
+  workflowId: z.string(),
+  /** The versions that ran, joined when a trigger was pinned to an older one. */
+  version: z.string().min(1),
+  /** The saved lists it is about, with their hashes: all of them while nobody could tell which one a step holds, and otherwise the ones whose step is gone. */
+  lists: z.record(z.string(), z.string()),
+  /** What the person was told. */
+  why: z.string(),
+  by: z.string(),
+  at: z.string(),
+});
+export type ListCheck = z.infer<typeof ListCheck>;
 
 /**
  * What a play needs to exist in the client's workspace before Build (prereqs.json, written by Plan and
@@ -986,8 +1066,14 @@ export const Approval = z.object({
   acceptFailed: z.string().min(1).optional(),
   /** Gate A: the person-owned to-dos Build needs that were still pending when the person approved, each named in --ack-todo. Gate B: the ones they published without. Not a claim they're done. */
   acknowledgedTodos: z.array(z.string()).optional(),
+  /** Gate B: what a person said yes to at a terminal: opt-out lists Greenware can't check, of the draft or of what it calls, and paused plays it calls. */
+  uncheckedCalls: z.array(z.object({
+    id: z.string(), why: z.string(),
+    /** The version (of a paused play: the pause) and the saved lists (name to hash) the yes was about: with another of either, it is asked again. */
+    version: z.string().optional(), lists: z.record(z.string(), z.string()).optional(),
+  })).optional(),
   /** Other published workflows of the client that stayed live when this was approved at Gate B. */
-  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "audience", "unreadable"])) })).optional(),
+  acknowledgedLive: z.array(z.object({ id: z.string(), name: z.string(), reasons: z.array(z.enum(["name", "trigger", "audience", "named", "unreadable"])) })).optional(),
   /** Gate B: the person explicitly acknowledged publishing a workflow with zero applied client standards (--ack-no-standards, ORCHID-439). */
   acknowledgedNoStandards: z.boolean().optional(),
   tableConsent: z.object({ play: z.string(), mode: z.enum(["twin", "live"]), workspaceId: z.string(), uses: TableUses }).optional(),

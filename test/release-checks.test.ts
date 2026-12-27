@@ -14,6 +14,7 @@ import { CHECKS_A, CRON_MARK, cronLines, notThisBuild, sleepMeter, withoutOurs }
 import { CHECKS_B, leaf, price, yesNoPattern } from "../scripts/release-checks/part-b.ts";
 import { CHECKS_C, handedOn, MOST_CREDITS, type Waits, whereIs } from "../scripts/release-checks/part-c.ts";
 import { type BalanceRun, exitCode, type Io, NotRun, Recorder, type Report, scrub, shape, StopPart, when } from "../scripts/release-checks/record.ts";
+import { endShell } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 const WS = "ws_kestrel1";
@@ -78,7 +79,9 @@ function person(answers: [RegExp, string | null][] = []): Io & { screen: string 
     async ask(question: string) {
       io.screen += question;
       const since = io.screen.slice(-3_000);
-      const a = answers.find(([re]) => re.test(since.split("Run this?").slice(-2).join("Run this?")));
+      // Only the check it belongs to: the one before may have put a client's whole page on the screen.
+      const asked = since.split("Run this?").slice(-2).join("Run this?").split("\n── ").at(-1)!;
+      const a = answers.find(([re]) => re.test(asked));
       return a ? a[1] : /type the client's name/.test(question) ? "Kestrel" : "yes";
     },
   };
@@ -1157,6 +1160,8 @@ test("in a real terminal, Ctrl-D is a no", async () => {
       if (/B\? Type yes or no: $/.test(screen)) t.write("\x04");
     } },
   });
-  expect(await p.exited).toBe(0);
+  const code = await p.exited;
+  endShell(p);
+  expect(code).toBe(0);
   expect(screen).toContain("ANSWERS true false");
 });

@@ -16,7 +16,7 @@ import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease } from "./lease.ts";
+import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease, unrun } from "./lease.ts";
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
@@ -70,7 +70,8 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
     // list asks this of every play.
     requireReadable(join(playDir(f, play), "plan.md"));
     requireReadable(ledgerPath(f, play.client));
-    nextStep(f, play);
+    // Every refresh of the board asks this of every play, so it starts no `ps`.
+    nextStep(f, play, play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined);
     return null;
   } catch (e) {
     return damageFrom(f, play, e);
@@ -136,7 +137,7 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       const run = inspectRun(f, play);
       const silent = silentItem(run);
       if (silent.length || run.state === "live") return silent;
-      return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+      return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : unrun(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} hasn't started, and nothing is running it`, next }] : [];
     }
     default:
       return [];

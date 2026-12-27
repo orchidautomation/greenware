@@ -1,32 +1,38 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { clayxReads } from "../clay/clayx.ts";
-import { checksBefore, type DraftFacts, draftFacts, type ReadJson, routesWhen, stepWrites } from "./draft-reach.ts";
+import { ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
+import { codeReads, draftRoutes, fixedInputOf, routeTests, rulesInOrder } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { isLiveRun } from "./made-guard.ts";
-import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, readersOf } from "./open-settings.ts";
+import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
+import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
-import { isSetAside, linesOf, setAsideWithout } from "./reasons.ts";
+import { goLiveEdits } from "./golive.ts";
+import { neededFiles } from "./needed-files.ts";
+import { withGoLive } from "./made-guard.ts";
+import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
-  checkReps, codeHash, currentRepsHash, dealsOf, handsTo, heldReps, loadReps, ownerKey, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_CODE, REPS_DIR,
-  REPS_NODE, REPS_OUTPUTS, repsPart, ensureReps, saveReps, saysInFull, unknownOwners,
+  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, dealsOf, doubtOf, handsTo, heldReps, loadReps, ownerKey, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
+  FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, untilChosen, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
-import type { PlayState } from "./schemas.ts";
+import { type PlayState, STAGES } from "./schemas.ts";
+import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, shownSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 
 /**
- * A client's rep list inside one play (ORCHID-772): Plan puts one step in the graph (REPS_NODE), Gate A asks about the
- * owners nobody has identified, Build copies the generated step, Verify runs real rows through it, and a list that
- * changes later is said on every play built with the earlier one.
+ * A client's rep list inside one play (ORCHID-772): Plan puts the step that decides who gets a row in the graph
+ * (WHO_NODE), Gate A asks about the owners nobody has identified, Build copies the generated step and addresses every
+ * send to its `send_to` (send-to.ts), Verify runs real rows through it, and a list that changes later is said on every
+ * play built with the earlier one.
  */
 
 /** Whether the plan routes to the client's reps: its graph has the step. */
-export const routesToReps = (dir: string): boolean => !!planGraph(dir)?.graph.nodes.some((n) => n.name === REPS_NODE);
+export const routesToReps = (dir: string): boolean => !!planGraph(dir)?.graph.nodes.some((n) => isWho(n.name));
 const usesReps = (f: Factory, play: PlayState): boolean => play.deliverable === "workflow" && routesToReps(playDir(f, play));
 const listed = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -42,19 +48,22 @@ function expected(r: RepsRecord): string {
   }).join("\n") || "- nobody is confirmed yet";
 }
 
+const outputs = () => Object.keys(WHO_OUTPUTS).map((x) => `\`${x}\``).join(", ");
+
 export function repsPrompt(f: Factory, play: PlayState): string {
   if (play.deliverable !== "workflow") return "";
   if (play.stage === "plan") {
     // A play that hands nothing to a rep plans on; repsUnread stops one that does.
     const r = readable(f, play.client);
-    return `\n\n## The client's sales reps\n\nGreenware keeps one list of this client's reps (owner ID, name, work email, whether they left and who takes over). When this play hands anything to a rep, put exactly one code node named \`${REPS_NODE}\` in \`## Graph\`, after the step that finds the record's owner and before every step that needs the rep. Greenware writes its code. It takes \`owner_id\` and gives ${Object.keys(REPS_OUTPUTS).map((x) => `\`${x}\``).join(", ")}, all text. \`rep_missing\` is empty when there is a rep, else the reason: a blank owner, one who isn't on the list, or one who left with nobody to take over. Put a conditional on it, and end those rows held with that reason. Send only to the step's outputs, never to the owner on the record: that person may have left. Let an inactive owner through to the step, which knows who takes over. The list is what a person said once, so when the workflow uses the CRM, look \`rep_id\` up there after the step and hold the row unless that rep is active.\n\nNever ask for reps' names, emails or ids in a to-do, a setting or a decision, and write none in the plan: Greenware asks at Gate A for owners it doesn't know, and saves the answer for the next play. Give at least one assertion a \`pathNode\` after \`${REPS_NODE}\`, so a handoff is proven on a row that reached it. A play that hands nothing to a rep leaves the node out.\n\nOn the list now:\n${typeof r === "string" ? "- the list can't be read, which a person has to settle" : expected(r)}\n`;
+    return `\n\n## The client's sales reps\n\nGreenware keeps one list of this client's reps (owner ID, name, work email, whether they left and who takes over). When this play hands anything to a rep, one step of Greenware's decides who gets a row, and every step marked \`rep\` under "Who gets it" sends to what it says. A plan with such a step needs these in \`## Graph\`, after the step that finds the record's owner (07b, "The steps every handoff goes through"):\n\n1. \`${FIND_NODE}\` (code): says whom to ask the CRM about, the owner or who takes over.\n2. A lookup of that person in the CRM (Salesforce: \`SELECT Id, IsActive FROM User WHERE Id = …\`; HubSpot: \`hubspot-find-owner\`).\n3. \`${WHO_NODE}\` (code): takes the owner and the CRM's answer, and gives ${outputs()}. \`send_to\` is empty unless that person may get the row, and \`reason\` says why.\n4. A conditional on \`send_to\` not empty. Its default route ends the row held with \`reason\`. The steps that send to the rep come after it, with the live-run gate right in front of them: put every other check before that gate, because Gate B counts a row for a rep only when it got that far.\n\nA play that uses no CRM leaves out 1 and 2. A \`rep\` step takes its recipient or owner straight from step 3: \`send_to\` for a CRM owner, \`send_to_email\` for Slack or email. So does a function it calls. A step for somebody else is not \`rep\`: an email to the prospect is \`the prospect\`, a webhook or a CRM field is \`a system: <name>\`, a digest is \`fixed: <channel>\`. A message's text may name the rep. Outreach tasks need Outreach's own user number, which the list doesn't hold: hand over in Slack or the CRM instead. Never hold a row because its owner left: step 3 knows who takes over. With several kinds of record, bring their owners together before step 1, or give each its own step 3, named \`${WHO_NODE}: <what for>\`.\n\nNever ask for reps' names, emails or ids in a to-do, a setting or a decision, and write none in the plan: Greenware asks at Gate A for owners it doesn't know, and saves the answer for the next play. Give at least one assertion a \`pathNode\` after \`${WHO_NODE}\`. A play that hands nothing to a rep leaves all of this out.\n\nOn the list now:\n${typeof r === "string" ? "- the list can't be read, which a person has to settle" : expected(r)}\n`;
   }
   if (!routesToReps(playDir(f, play))) return "";
   if (play.stage === "build") {
-    return `\n\n## The client's sales reps\n\nCreate one code step named exactly \`${REPS_NODE}\` with the code in \`.greenware/context/client/${REPS_DIR}/${REPS_CODE}\` (in the play folder) unchanged and this outputSchema: \`${JSON.stringify(REPS_OUTPUTS)}\`. Pin its input \`owner_id\` to the record's owner ID. Every step that uses \`rep_id\`, \`rep_name\` or \`rep_email\` sits behind a conditional that reads \`rep_missing\`; a row with a reason there ends held with it. When the workflow uses the CRM, look \`rep_id\` up after the step (Salesforce \`User.IsActive\`; HubSpot \`hubspot-find-owner\`, \`archived\`) and hold the row, naming the owner ID, unless the rep is active: Build is refused without it. The engine compares the step with the draft. Write no rep's name or address into another step or into this play's files.\n`;
+    const dir = `.greenware/context/client/${REPS_DIR}`;
+    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. Pin \`owner_id\` of both to the record's owner ID, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
   }
   if (play.stage === "verify") {
-    return `\n\n## Handoffs to reps\n\nThe draft's \`${REPS_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, and a record with none: held, with the reason\n\nRun real rows whose owner is listed, so a handoff step really runs, and one row for each other case the test data has. A handoff assertion passes only on rows that reached the handoff step: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email.\n`;
+    return `\n\n## Handoffs to reps\n\nThe draft's \`${WHO_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, a record with none, and anyone the CRM doesn't call active: held, with the reason\n\nRun real rows whose owner is listed, and one row for each other case the test data has. A handoff assertion passes only on rows whose \`send_to\` isn't empty: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email: gw keeps a file that names one out of git, and the report is worth keeping there.\n`;
   }
   return "";
 }
@@ -69,6 +78,98 @@ const DETAILS = "(?:e-?mails?(?! (?:accounts?|mailbox(?:es)?|inbox(?:es)?|domain
 const ASKS_FOR_REPS = new RegExp(`\\b${REPS}\\b['’]?s?[^.;]{0,60}\\b${DETAILS}\\b|\\b${DETAILS}\\b[^.;]{0,40}\\b(?:of|for) (?:the |each |every |all )?(?:sales )?${REPS}\\b`, "i");
 /** Whether a text holds this address itself, not one that only ends or starts with it. */
 const holdsAddress = (text: string, email: string): boolean => new RegExp(`(?<![\\w.+%-])${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`, "i").test(text);
+
+/** How near a name stands to its owner ID to be about them. A name alone may be anybody's, or a word of the client's. */
+const NEAR = 200;
+
+/** Whether a text holds this rep's name close to their own owner ID, in either of its lengths. */
+function namesOwner(text: string, rep: { name: string | null; ownerId: string }): boolean {
+  if (!rep.name || !namesPerson(text, rep.name)) return false;
+  const at = (word: string) => { const out: number[] = []; for (let i = text.indexOf(word); i >= 0; i = text.indexOf(word, i + 1)) out.push(i); return out; };
+  const ids = at(ownerKey(rep.ownerId));
+  return ids.length > 0 && [...text.matchAll(new RegExp(namePattern(rep.name), "giu"))].some((m) => ids.some((i) => Math.abs(i - m.index) <= NEAR));
+}
+
+/** What a person or the engine wrote, or a stage only repeats: their own words, in their own repository. */
+const NOT_THE_AGENTS = [...ENGINE_OWNED_PLAY_FILES, "idea.md", "questions.json", "questions.md", "test-rows/**", "settings.py", "ops.md"];
+const isTheirs = (file: string) => NOT_THE_AGENTS.some((x) => (x.endsWith("/**") ? file.startsWith(x.slice(0, -2)) : file === x));
+
+/** The words in a file that name somebody on the client's list: a work email the idea doesn't give, or a name beside their owner ID. */
+function wordsIn(dir: string, file: string, list: RepsRecord): string[] {
+  const path = join(dir, file);
+  if (statSync(path).size > 50_000_000) return [];
+  const text = readFileSync(path, "utf8");
+  const idea = existsSync(join(dir, "idea.md")) ? readFileSync(join(dir, "idea.md"), "utf8") : "";
+  return list.reps.flatMap((r) => (r.email && holdsAddress(text, r.email) && !holdsAddress(idea, r.email) ? [r.email] : namesOwner(text, r) ? [`"${r.name}" beside owner ${r.ownerId}`] : []));
+}
+
+/**
+ * Keep each file that an agent just wrote and that names a rep out of git (kept-out.ts). It guards privacy in the
+ * person's own repository, and no words show for sure whom a name means, so it never fails a stage, stops a play or
+ * touches the file: the gates and `gw show` say which files, and why (keptRepsLine). A file that a gate or a later stage
+ * needs stays in git, or the play would be stuck on the next computer. `from`: as in writtenSince.
+ */
+export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: number): void {
+  try {
+    if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
+    const list = readable(f, play.client);
+    if (typeof list === "string") return;
+    const dir = playDir(f, play);
+    takeOffNeeded(f, play);
+    const needed = neededFiles(play.deliverable);
+    const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x));
+    const naming = written.filter((x) => wordsIn(dir, x, list).length);
+    const { anyway } = gitSays(dir, naming);
+    const out = naming.filter((x) => !anyway.has(x));
+    keepOutOfGit(dir, before, [...written, ...needed], out);
+    // The log is committed: it says which files, never whom they name.
+    if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
+  } catch (e) {
+    appendEvent(f, play, "note", { message: `Greenware couldn't look for reps' names in what this stage wrote: ${(e as Error).message}` }, play.stage);
+  }
+}
+
+/**
+ * Take the files that a gate or a later stage needs off the list, which an earlier version of gw put there. It runs
+ * wherever a play goes on or its gate is shown, so that the person's next commit has them.
+ */
+export function takeOffNeeded(f: Factory, play: PlayRef & Pick<PlayState, "deliverable">): void {
+  try {
+    takeOff(playDir(f, play), [...neededFiles(play.deliverable)]);
+  } catch { /* a .gitignore that can't be written stops no play */ }
+}
+
+/**
+ * Which files stay out of git because they name a rep, with the words gw means, and which name one and go in all the
+ * same, or would if the person's own line let them; or null. Screens draw it every second, so git gets little time.
+ */
+export function keptRepsLine(f: Factory, play: PlayState): string | null {
+  const dir = playDir(f, play);
+  const needed = [...neededFiles(play.deliverable)];
+  const list = readable(f, play.client);
+  const words = (x: string) => (typeof list === "string" ? [] : wordsIn(dir, x, list));
+  const meant = (x: string) => { const w = words(x); return `${oneLine(x)}${w.length ? ` (${w.slice(0, 3).join(", ")}${w.length > 3 ? ` and ${w.length - 3} more` : ""})` : ""}`; };
+  const and = (x: readonly string[]) => [x.slice(0, -1).join(", "), x.at(-1)].filter(Boolean).join(" and ");
+  const onList = keptOutOfGit(dir, SCREEN_WAIT).filter((x) => !needed.includes(x)).sort();
+  const naming = usesReps(f, play) ? needed.filter((x) => !isTheirs(x) && !neverInGit(x) && existsSync(join(dir, x)) && words(x).length) : [];
+  const git = gitSays(dir, [...onList, ...naming], SCREEN_WAIT);
+  const files = onList.filter((x) => !git.anyway.has(x));
+  const ignore = relative(f.root, join(dir, ".gitignore"));
+  const saved = naming.filter((x) => !git.anyway.has(x) && !git.byHand.has(x));
+  const out = naming.filter((x) => git.byHand.has(x));
+  const own = [...new Set(out.map((x) => oneLine(git.byHand.get(x)!)))];
+  const one = saved.length === 1;
+  const it = (x: readonly string[]) => (x.length === 1 ? "it" : "them");
+  const goesIn = [
+    ...(saved.length ? [`${and(saved.map(meant))} ${one ? "names" : "name"} the client's reps and ${one ? "is" : "are"} ${git.known ? "saved to git" : "left for git to take"} all the same, because this play can't go on from another computer without ${it(saved)}`] : []),
+    ...(out.length ? [`Your own ${own.length === 1 ? "line" : "lines"} ${and(own)} in ${ignore} ${own.length === 1 ? "keeps" : "keep"} ${and(out.map(meant))} out of git, and this play can't go on from another computer without ${it(out)}`] : []),
+  ].join(". ");
+  if (!files.length) return goesIn || null;
+  const each = files.slice(0, 10).map(meant);
+  const had = files.filter((x) => git.had.has(x));
+  return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. ${goesIn ? `${goesIn}. ` : ""}Nothing else changes. To commit one anyway, delete its line in ${ignore}` +
+    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, so ${had.length === 1 ? "it is" : "they are"} still in the repository, on GitHub too if it was pushed. Taking ${it(had)} out deletes ${had.length === 1 ? "the copy" : "the copies"} on disk at the next pull, on this computer too once the commit is merged. Copy ${had.length === 1 ? "the file" : "the files"} first, then run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
+}
 
 /** Files of the play a person may commit, which Plan writes. */
 const PLAN_FILES = ["plan.md", "prereqs.json", "contract.json", "golive.md"];
@@ -87,29 +188,31 @@ const after = (edges: readonly GraphEdge[], from: string): Set<string> => {
 export function repsPlanErrors(f: Factory, play: PlayRef): string[] {
   const dir = playDir(f, play);
   const graph = planGraph(dir)?.graph;
-  const errors: string[] = [];
-  const close = graph?.nodes.filter((n) => oneLineOf(n.name).toLowerCase() === REPS_NODE.toLowerCase()) ?? [];
-  if (close.length > 1 || close.some((n) => n.name !== REPS_NODE || nodeKind(n.type) !== "code")) errors.push(`plan.md "## Graph": the step that finds the rep is exactly one code node named "${REPS_NODE}"`);
+  const errors = planSendErrors(dir);
+  const close = graph?.nodes.filter((n) => oneLineOf(n.name).toLowerCase().startsWith(WHO_NODE.toLowerCase())) ?? [];
+  if (close.some((n) => !isWho(n.name) || nodeKind(n.type) !== "code")) errors.push(`plan.md "## Graph": the step that decides who gets a row is a code node named "${WHO_NODE}", or "${WHO_NODE}: <what for>" when there are several`);
   else if (close.length) {
-    const next = after(graph!.edges, REPS_NODE);
+    const next = new Set(close.flatMap((n) => [...after(graph!.edges, n.name)]));
     let assertions: { pathNode?: string }[] = [];
     try {
       assertions = (JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as { assertions?: { pathNode?: string }[] }).assertions ?? [];
     } catch { /* its own validation says so */ }
     const scope = { nodes: graph!.nodes, ...pathTriggers(dir, loadPrereqs(dir)?.triggers ?? []) };
     const proves = (pathNode: string) => { const t = resolvePathNode(pathNode, scope); return t.kind === "nodes" && t.names.some((n) => next.has(n)); };
-    if (!next.size) errors.push(`plan.md "## Graph": nothing follows "${REPS_NODE}", so nobody gets anything. Send its rows on`);
-    else if (!assertions.some((a) => a.pathNode && proves(a.pathNode))) errors.push(`contract.json: no assertion has a pathNode after "${REPS_NODE}", so nothing would show that a rep gets the handoff. Give the one about the handoff the step that does it (${[...next].slice(0, 5).join(", ")})`);
+    if (!repSteps(dir).some((name) => next.has(name))) errors.push(`plan.md "## Graph": no step after "${WHO_NODE}" is marked \`rep\` under "Who gets it", so no rep gets anything. Mark the ones that hand work to a rep`);
+    else if (!assertions.some((a) => a.pathNode && proves(a.pathNode))) errors.push(`contract.json: no assertion has a pathNode after "${WHO_NODE}", so nothing would show that a rep gets the handoff. Give the one about the handoff the step that does it (${[...next].slice(0, 5).join(", ")})`);
   }
+  const early = repSteps(dir).filter((name) => !close.some((n) => after(graph!.edges, n.name).has(name)));
+  if (early.length) errors.push(`plan.md "## Graph": ${early.map((x) => `"${x}"`).join(", ")} ${early.length === 1 ? "goes" : "go"} to a rep with no "${WHO_NODE}" step before ${early.length === 1 ? "it" : "them"}. Put in the steps of 07b, "The steps every handoff goes through"`);
   for (const x of openTodos(rawPrereqs(dir))) {
-    if (ASKS_FOR_REPS.test(oneLineOf(x.what))) errors.push(`prereqs.json: to-do ${x.key} asks the person for reps' details ("${oneLineOf(x.what).slice(0, 100)}"). Greenware keeps the client's rep list and asks for who is missing at Gate A. Take the to-do out, and ${close.length ? `read the rep from "${REPS_NODE}"` : `put a code node "${REPS_NODE}" in "## Graph" before the steps that need the rep`}`);
+    if (ASKS_FOR_REPS.test(oneLineOf(x.what))) errors.push(`prereqs.json: to-do ${x.key} asks the person for reps' details ("${oneLineOf(x.what).slice(0, 100)}"). Greenware keeps the client's rep list and asks for who is missing at Gate A. Take the to-do out, and ${close.length ? `send to what "${WHO_NODE}" says` : `put a code node "${WHO_NODE}" in "## Graph" before the steps that need the rep`}`);
   }
   // One that can't be read is a person's to put right: repsUnread says so, and no other plan can.
   const list = readable(f, play.client);
   const emails = typeof list === "string" ? [] : list.reps.flatMap((r) => (r.email ? [{ ...r, email: r.email }] : []));
   for (const file of PLAN_FILES) {
     const text = existsSync(join(dir, file)) ? readFileSync(join(dir, file), "utf8") : "";
-    for (const r of emails) if (holdsAddress(text, r.email)) errors.push(`${file} holds the work email of the rep with owner ID ${r.ownerId}. Play files can be committed and shared: name reps by owner ID, and let "${REPS_NODE}" give the address`);
+    for (const r of emails) if (holdsAddress(text, r.email)) errors.push(`${file} holds the work email of the rep with owner ID ${r.ownerId}. Play files can be committed and shared: name reps by owner ID, and let "${WHO_NODE}" give the address`);
   }
   return errors;
 }
@@ -242,7 +345,8 @@ export interface RepsRuling {
 }
 
 /** Whether a text names this person. */
-const namesPerson = (text: string, name: string) => new RegExp(`(?<![\\p{L}\\p{M}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{M}])`, "iu").test(text);
+const namePattern = (name: string) => `(?<![\\p{L}\\p{M}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{M}])`;
+const namesPerson = (text: string, name: string) => new RegExp(namePattern(name), "iu").test(text);
 
 /**
  * What the person answered about the client's reps, read from an approval whose words were already read (`answers` and
@@ -262,7 +366,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
 
   // Names and addresses go to the client's list alone: the approval, its events and what Build reads say only that the list is used.
   // What was set aside decides nothing, so an answer about reps in it is left out.
-  const lines = linesOf(comment).map((line) => (isSetAside(line) ? setAsideWithout(line, (w) => (!!asked && isAnswer(w, asked.name)) || personal(w), "an answer about the client's reps, left out here") : line));
+  const lines = linesOf(comment).map((line) => (isSetAside(line) ? setAsideWithout(line, (w) => (!!asked && isAnswer(w, asked.name)) || personal(w), (w) => /^\W*(?:question |q)?[\w-]+\W*[:=.)]\s/i.test(w), "an answer about the client's reps, left out here") : line));
   const words = own.length ? lines.map((l) => (isSetAside(l) ? l : l.replaceAll(answer!, USE_LIST))) : lines;
   const elsewhere = [...read.answers].filter(([name]) => name !== asked?.name).map(([, a]) => a);
   if ((own.length && (elsewhere.includes(answer!) || !words.some((l, i) => l !== lines[i]))) || personal(words.join("\n"))) {
@@ -270,7 +374,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
   }
   const keep = (said: RepSaid[]): RepsRuling => {
     if (said.length) checkReps(f, ref.client, said);
-    return { comment: words.join("\n"), named: said.length > 0, save: () => (said.length ? told(ref.client, saveReps(f, ref.client, said, by), said) : []) };
+    return { comment: words.join("\n"), named: said.length > 0, save: () => (said.length ? told(ref.client, saveReps(f, ref.client, said, by, refString(ref)), said) : []) };
   };
   if (pick?.id === MATCHES) {
     const r = loadReps(f, ref.client);
@@ -278,7 +382,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
     return keep(proposedReps(r));
   }
   if (own.length && !shown.some((w) => w.includes(answer!)) && !saidInFull(asked!.owners, own, answer!)) {
-    throw new FactoryError(`Nothing was approved yet. ${readsAs(own)}. If that is right, answer with it in full: "${asked!.name}: ${inFull(asked!.owners, own)}"`);
+    throw new FactoryError(`${readsAs(own)}. Nothing was approved yet. If that is right, answer with it in full: "${asked!.name}: ${inFull(asked!.owners, own)}"`);
   }
   return keep(own);
 }
@@ -288,8 +392,18 @@ const told = (clientId: string, saved: RepsSaved, said: readonly RepSaid[]): str
   return [
     `Saved to ${clientId}'s rep list, for this play and the next ones:`,
     ...said.map((x) => `  ${x.ownerId}: ${repLine(reps, repOf(reps, x.ownerId)!)}`),
+    ...saved.after,
   ];
 };
+
+/** Keep on record which list was in force when Gate A was approved, so Gate B can say what changed since. The hash alone: the event names nobody. */
+export function noteApprovedList(f: Factory, play: PlayState): void {
+  if (!usesReps(f, play)) return;
+  const list = readable(f, play.client);
+  const hash = typeof list === "string" ? null : currentRepsHash(list);
+  if (hash) appendEvent(f, play, "note", { repsApproved: hash }, play.stage);
+}
+const approvedList = (f: Factory, ref: PlayRef): string | null => readEvents(f, ref).flatMap((e) => { const h = (e.data as { repsApproved?: unknown }).repsApproved; return typeof h === "string" ? [h] : []; }).at(-1) ?? null;
 
 /** One line under the rule every surface shows first at Gate A. */
 export const NOTHING_HANDED_OFF = "Without this, nothing will be handed off";
@@ -307,6 +421,12 @@ const readable = (f: Factory, clientId: string): RepsRecord | string => {
 /** The key of the line that says no rep is confirmed: an approval that names them answers it. */
 export const NO_REPS = "client reps";
 
+/** Whether a fixed value in a draft is somebody on the client's list. */
+export function onRepList(f: Factory, clientId: string): (value: string) => boolean {
+  const r = readable(f, clientId);
+  return (value) => typeof r !== "string" && r.reps.some((rep) => ownerKey(rep.ownerId) === ownerKey(value) || rep.email === value.trim().toLowerCase());
+}
+
 /** What leaves every row with nobody, first the client's reps, then each open to-do the plan says holds or drops every row. */
 export function nothingHandedOff(f: Factory, play: PlayState): { key: string; text: string }[] {
   if (play.deliverable !== "workflow") return [];
@@ -322,7 +442,14 @@ export function nothingHandedOff(f: Factory, play: PlayState): { key: string; te
       out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: no deal owner of ${play.client} has a confirmed rep. ${asked ? `Answer question ${asked.name}, or fill` : "Fill"} in the list: gw client reps ${play.client}` });
     }
   }
-  const open = new Set(personTodos(f, play).filter((x) => !x.done && !x.engine).map((x) => x.key));
+  let todos: ReturnType<typeof personTodos>;
+  try {
+    todos = personTodos(f, play);
+  } catch (e) {
+    if (!(e instanceof FactoryError)) throw e;
+    return out; // the review says itself that prereqs.json can't be read, and nothing is approved with it
+  }
+  const open = new Set(todos.filter((x) => !x.done && !x.engine).map((x) => x.key));
   for (const x of openTodos(rawPrereqs(dir))) {
     const holds = open.has(x.key) ? holdsEveryRow(x)?.replace(/[.\s]+$/, "") : undefined;
     if (!holds) continue;
@@ -337,11 +464,14 @@ export function repsGateLines(f: Factory, play: PlayState): string[] {
   if (!usesReps(f, play)) return [];
   const r = readable(f, play.client);
   if (typeof r === "string") return []; // nothingHandedOff says it
-  const matched = unknownOwners(r).filter((o) => o.name && o.email);
+  const unknown = unknownOwners(r);
+  const doubts = unknown.flatMap((o) => { const all = doubtOf(o); return all.length ? [{ o, all }] : []; });
   const unread = ownersUnread(f, play);
   return [
     ...(unread === null ? [] : [`Greenware couldn't read who owns ${play.client}'s deals while planning (${unread || "Clay gave no answer"}), so an owner who isn't on the rep list wasn't asked about, and what they own would be held. Read them again: gw client reps ${play.client} --refresh`]),
-    ...matched.map((o) => `Clay says owner ${o.ownerId} is ${o.name}, ${o.email} (${dealsOf(o)}); nobody has confirmed it. A yes saves them as active`),
+    ...unknown.filter((o) => o.name && o.email).map((o) => `Clay says owner ${proposalLine(o)} (${dealsOf(o)}); nobody has confirmed it. A yes saves them as active`),
+    ...doubts.map(({ o, all }) => `Clay ${all.length > 1 ? `names ${all.length} people for owner ${o.ownerId}` : `has who owns ${o.ownerId} as not active`}: ${candidatesLine(all)}. What they own is held until you say who it is`),
+    ...changedReps(r).map(({ rep, now }) => `The rep list says ${rep.ownerId} is ${repLine(r.reps, rep)}, and Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}: gw client reps ${play.client}`),
     ...heldReps(r.reps).map((x) => `Held: ${x.why}. Say who takes over: gw client reps ${play.client}`),
   ];
 }
@@ -365,314 +495,323 @@ export function leadPlan(f: Factory, play: PlayState): void {
 // ---------------------------------------------------------------------------------------------------------------------
 // Build, and a list that changes afterwards
 
+const upper = (s: string) => s[0]!.toUpperCase() + s.slice(1);
 /** Why a play that routes to reps can't start Build on this machine, or null. The list stays out of git, so a clone may not have it. */
 export function repsMissing(f: Factory, play: PlayState): string | null {
   if (!usesReps(f, play)) return null;
   const list = readable(f, play.client);
-  if (typeof list === "string" || currentRepsHash(list)) return typeof list === "string" ? list : null;
-  return `This factory has no rep list for ${play.client}, and the plan hands work to its reps. Read and confirm it with gw client reps ${play.client} (or copy clients/${play.client}/${REPS_DIR}/ from the machine that has it), then gw retry ${refString(play)}`;
+  if (typeof list === "string") return list;
+  if (!currentRepsHash(list)) return `${upper(noList(play))}. Then: gw retry ${refString(play)}`;
+  // A list that was only read again names nobody yet: building on it would hold every row, though the person approved a list with people on it.
+  const approved = approvedList(f, play);
+  if (!approved || list.versions.some((v) => v.hash === approved) || list.reps.some((rep) => "to" in handsTo(list.reps, rep))) return null;
+  return `Nobody on ${play.client}'s rep list on this computer is confirmed, and the list you approved at Gate A isn't here, so every row would be held. Confirm who the deal owners are with gw client reps ${play.client}, or copy clients/${play.client}/${REPS_DIR}/ from the computer that has it. Then: gw retry ${refString(play)}`;
 }
-
-/**
- * Why the draft (`workflows graph get --mode full`) doesn't route by the client's list: one step with the generated code,
- * read by the steps that hand off, none of them reached by a row that has no rep, and no rep's address typed elsewhere.
- * A list that changed while Build ran doesn't fail it: the code it was given at `startedAt` still counts.
- */
-export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, startedAt: string, read: ReadJson = () => undefined): { errors: string[]; hash?: string; trustsList?: boolean } {
-  if (!routesToReps(playDir(f, play))) return { errors: [] };
-  const r = loadReps(f, play.client);
-  const nodes = builtNodes(graph);
-  const steps = nodes.filter((n) => n.name === REPS_NODE);
-  const where = `.greenware/context/client/${REPS_DIR}/${REPS_CODE}`;
-  if (steps.length !== 1 || nodeKind(steps[0]!.type) !== "code") return { errors: [`the workflow needs exactly one code step named "${REPS_NODE}", with the code in ${where} unchanged; it has ${steps.length === 1 ? `one of type ${steps[0]!.type}` : steps.length || "none"}`] };
-  const step = steps[0]!;
-  const errors: string[] = [];
-  const hash = codeHash(typeof step.raw.code === "string" ? step.raw.code : "");
-  const at = r.versions.map((v) => v.hash).lastIndexOf(hash);
-  if (at < 0) errors.push(`"${REPS_NODE}" doesn't hold ${REPS_CODE} as Greenware wrote it. Copy ${where} into the step unchanged: only a person changes who gets what`);
-  else if (r.versions[at + 1] && Date.parse(r.versions[at + 1]!.at) < Date.parse(startedAt)) errors.push(`"${REPS_NODE}" holds an earlier version of the client's rep list. Copy ${where} into the step again`);
-
-  const { has, open } = readersOf(graph, step.id);
-  const readers = nodes.filter((n) => n.id !== step.id && USES_REP.some((x) => has(n.id, x)));
-  if (!readers.length) errors.push(`no step reads the rep from "${REPS_NODE}": pin $.rep_email, $.rep_id or $.rep_name in the step that hands off, never the owner on the record, who may have left`);
-  for (const n of readers) if (open(n, "rep")) errors.push(`"${n.name}" uses the rep with nothing to hold a row that has none: put a conditional on $.rep_missing before "${n.name}", and end the row as held with that text as the reason`);
-  const { usesCrm, unchecked } = activeCheck(graph, step.id, draftFacts(f, play, read));
-  if (usesCrm) for (const name of unchecked) errors.push(`"${name}" hands off without asking the CRM whether the rep still works there. The list is what a person said once, and this draft can look: after "${REPS_NODE}", look rep_id up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{rep_id}}'; HubSpot: hubspot-find-owner, archived), and hold the row, saying which owner isn't active, unless it is`);
-  for (const n of nodes) {
-    if (n.id === step.id) continue;
-    const text = JSON.stringify(n.raw);
-    for (const rep of r.reps) if (rep.email && holdsAddress(text, rep.email)) errors.push(`"${n.name}" types the address of the rep with owner ID ${rep.ownerId}. Read it from "${REPS_NODE}" ($.rep_email), so a rep who leaves stops getting handoffs`);
-  }
-  return { errors, ...(at < 0 ? {} : { hash }), ...(unchecked.length ? { trustsList: true } : {}) };
-}
-
-const USES_REP = ["rep_id", "rep_name", "rep_email"];
 
 const actionsOf = (n: BuiltNode): string[] => (Array.isArray(n.raw.tools) ? n.raw.tools : []).flatMap((x) => { const key = (x as { actionKey?: unknown } | null)?.actionKey; return typeof key === "string" ? [key] : []; });
 /** Actions that need the client's CRM connection: a draft with one can also ask the CRM who still works there. */
 const IN_CRM = /^(?:salesforce|hubspot)-|^(?:create|update|upsert)-object$/;
 /** The recorded actions that can read a CRM user (knowledge 07). */
 const USER_LOOKUPS = new Set(["salesforce-lookup-via-soql", "salesforce-lookup-record-v2", "salesforce-lookup-by-id", "hubspot-find-owner"]);
-const looksUpUser = (n: BuiltNode) => actionsOf(n).length > 0 && actionsOf(n).every((a) => USER_LOOKUPS.has(a));
-/** A step that names an output of the reps step with no pin to say where it is from. */
-const NAMES_REP = /(?<!\w)rep_(?:id|name|email)(?!\w)/;
-
-type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Array.isArray(v);
-/** Every pin in a step: the input it fills, and the step and path it reads. */
-const pinsOf = (v: unknown, input = ""): { from: string; path: string; input: string }[] => {
-  if (Array.isArray(v)) return v.flatMap((x) => pinsOf(x, input));
-  if (!isRecord(v)) return [];
-  const path = v.sourcePath ?? v.path;
-  // An edge names a sourceNode too, with no path: it wires the step, and brings nothing.
-  const from = typeof v.sourceNodeId === "string" ? v.sourceNodeId : typeof v.sourceNode === "string" && path !== undefined ? v.sourceNode : null;
-  return [...(from ? [{ from, path: String(path ?? "$"), input }] : []), ...Object.entries(v).flatMap(([k, x]) => pinsOf(x, k))];
-};
-
-/** What a rule comes to for a row the reps step gave a rep, by the inputs a conditional pins to `rep_missing`: true, false, or null when something else decides. */
-function whenRep(condition: unknown, missing: ReadonlySet<string>): boolean | null {
-  if (!isRecord(condition)) return null;
-  if (Array.isArray(condition.items)) {
-    const items = condition.items.map((i) => whenRep(i, missing));
-    const [all, one] = condition.combinationMode === "And" ? [true, false] : condition.combinationMode === "Or" ? [false, true] : [null, null];
-    return !items.length || all === null ? null : items.includes(one) ? one : items.every((x) => x === all) ? all : null;
-  }
-  if (!Array.isArray(condition.dataPath) || condition.dataPath.length !== 1 || !missing.has(String(condition.dataPath[0]))) return null;
-  if (typeof condition.value !== "string" || !["Equal", "NotEqual"].includes(String(condition.operator))) return null;
-  return (condition.value === "") === (condition.operator === "Equal");
-}
-
-interface RepFlow {
-  step: BuiltNode;
-  /** The lookups of the rep in the CRM. */
-  lookups: BuiltNode[];
-  /** Every step that may write or send, after one that reads the rep, on a way a row with a rep can take. What Greenware can't tell counts. */
-  writers: BuiltNode[];
-  /** Those of them that are given the rep, however many steps carry it there, or that might be. */
-  handoffs: BuiltNode[];
-  /** Whether a row with a rep can get to a step without passing one of `past`. */
-  around: (id: string, past: ReadonlySet<string>) => boolean;
-}
-
-/** Where the rep goes in a draft from the reps step on. */
-function repFlow(graph: unknown, stepId: string, facts: DraftFacts): RepFlow {
-  const nodes = builtNodes(graph);
-  const pins = new Map(nodes.map((n) => [n.id, pinsOf(n.raw)]));
-  const gates = new Map(nodes.map((n) => {
-    const own = pins.get(n.id)!;
-    // With no pin of its own, an input of that name is filled in from the step.
-    return [n.id, new Set([...own.filter((p) => p.from === stepId && /(?:^|\.)rep_missing$/.test(p.path)).map((p) => p.input), ...(own.some((p) => p.input === "rep_missing") ? [] : ["rep_missing"])])];
-  }));
-  // With a connection that can't be read, any step may follow any other.
-  const routes = routesWhen(graph, (gate, condition) => whenRep(condition, gates.get(String(gate.id ?? gate.nodeId)) ?? new Set())) ?? nodes.flatMap((a) => nodes.map((b) => ({ from: a.id, to: b.id, taken: null })));
-  const from = (starts: readonly string[], past: ReadonlySet<string> = new Set()): Set<string> => {
-    const met = new Set(starts);
-    for (const id of met) if (!past.has(id)) for (const e of routes) if (e.from === id && e.taken !== false) met.add(e.to);
-    return met;
-  };
-  const withRep = from([stepId]);
-  const reads = (n: BuiltNode) => n.id !== stepId && (pins.get(n.id)!.some((p) => p.from === stepId && !/(?:^|\.)(?:rep_missing|took_over_from)$/.test(p.path)) || NAMES_REP.test(JSON.stringify(n.raw)));
-  const readers = nodes.filter((n) => withRep.has(n.id) && reads(n));
-  const after = from(readers.map((n) => n.id));
-  const writes = (n: BuiltNode) => { const w = stepWrites(graph, n.id, false, facts); return !w || w.length > 0; };
-  const writers = nodes.filter((n) => n.id !== stepId && after.has(n.id) && nodeKind(n.type) !== "trigger" && !looksUpUser(n) && writes(n));
-  const carries = new Set(readers.map((n) => n.id));
-  const takes = (n: BuiltNode): boolean => {
-    const own = pins.get(n.id)!;
-    if (own.some((p) => carries.has(p.from))) return true;
-    // {{x}} with no pin is filled in from the steps before it.
-    return [...JSON.stringify(n.raw).matchAll(/\{\{\s*([A-Za-z_]\w*)/g)].some((m) => !own.some((p) => p.input === m[1]));
-  };
-  for (let grew = true; grew;) {
-    const more = nodes.filter((n) => after.has(n.id) && !carries.has(n.id) && takes(n));
-    more.forEach((n) => carries.add(n.id));
-    grew = more.length > 0;
-  }
-  return {
-    step: nodes.find((n) => n.id === stepId)!, lookups: nodes.filter((n) => looksUpUser(n) && reads(n)),
-    writers, handoffs: writers.filter((n) => carries.has(n.id)), around: (id, past) => from([stepId], past).has(id),
-  };
-}
 
 /**
- * Whether the CRM is asked, when the workflow runs, if the rep still works there: the list is what a person said once, and
- * no free read of Clay shows that someone has left since. `unchecked` are the steps that may hand off without it: every
- * one that may write or send after a step that reads the rep, on a way around the code or route that judges the lookup's
- * answer about being active (Salesforce) or archived (HubSpot).
+ * Why the draft (`workflows graph get --mode full`) could send to somebody who may not get it: the generated step holds
+ * other code, or the CRM's answer doesn't reach it straight from a lookup. Where the sends go is draftSends' to check.
+ * A list that changed while Build ran doesn't fail it: the code it was given at `startedAt` still counts.
  */
-function activeCheck(graph: unknown, stepId: string, facts: DraftFacts): { usesCrm: boolean; unchecked: string[] } {
+export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, startedAt: string): { errors: string[]; hash?: string; trustsList?: boolean } {
+  const dir = playDir(f, play);
+  if (!routesToReps(dir)) return { errors: [] };
+  const r = loadReps(f, play.client);
   const nodes = builtNodes(graph);
-  const { lookups, writers, around } = repFlow(graph, stepId, facts);
-  const judges = new Set(lookups.flatMap((l) => {
-    const from = readersOf(graph, l.id);
-    return nodes.filter((n) => ["code", "conditional"].includes(nodeKind(n.type) ?? "") && from.any(n.id) && /is_?active|archived/i.test(JSON.stringify(n.raw))).map((n) => n.id);
-  }));
-  return { usesCrm: nodes.some((n) => actionsOf(n).some((a) => IN_CRM.test(a))), unchecked: writers.filter((n) => around(n.id, judges)).map((n) => n.name) };
+  const who = nodes.filter((n) => isWho(n.name));
+  const usesCrm = nodes.some((n) => actionsOf(n).some((a) => IN_CRM.test(a)));
+  const where = `.greenware/context/client/${REPS_DIR}/${usesCrm ? WHO_CODE : WHO_CODE_NO_CRM}`;
+  if (!who.length) return { errors: [`the workflow has no code step named "${WHO_NODE}", with the code in ${where} unchanged`] };
+  const errors: string[] = [];
+  const hashes = new Set<string>();
+  for (const n of [...who, ...nodes.filter((x) => x.name === FIND_NODE)]) {
+    const code = nodeKind(n.type) === "code" && typeof n.raw.code === "string" ? n.raw.code : "";
+    const hash = codeHash(code);
+    const at = r.versions.map((v) => v.hash).lastIndexOf(hash);
+    if (at < 0 || (usesCrm && trustsList(code))) errors.push(`"${n.name}" doesn't hold the code Greenware wrote. Copy ${where} into the step unchanged: only a person changes who gets what`);
+    else if (r.versions[at + 1] && Date.parse(r.versions[at + 1]!.at) < Date.parse(startedAt)) errors.push(`"${n.name}" holds an earlier version of the client's rep list. Copy ${where} into the step again`);
+    else hashes.add(hash);
+    if (!isWho(n.name) || trustsList(code)) continue;
+    const pin = ((n.raw.inputSchema as { properties?: { crm?: { sourceNodeId?: unknown; sourcePath?: unknown } } } | undefined)?.properties)?.crm;
+    const lookup = nodes.find((x) => x.id === pin?.sourceNodeId);
+    if (!lookup || pin?.sourcePath !== "$" || actionsOf(lookup).length !== 1 || !USER_LOOKUPS.has(actionsOf(lookup)[0]!)) errors.push(`"${n.name}" doesn't get the CRM's own answer: pin its input crm to the whole output ($) of the step that looks look_up of "${FIND_NODE}" up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'; HubSpot: hubspot-find-owner), with nothing in between`);
+  }
+  if (hashes.size > 1) errors.push(`the steps named "${WHO_NODE}" and "${FIND_NODE}" hold different versions of the client's rep list. Copy ${where} into each`);
+  for (const n of nodes) {
+    // The settings step holds what a person answered to a to-do, as Greenware wrote it.
+    if (isWho(n.name) || n.name === FIND_NODE || n.name === SETTINGS_NODE) continue;
+    const text = JSON.stringify(n.raw);
+    for (const rep of r.reps) if (rep.email && holdsAddress(text, rep.email)) errors.push(`"${n.name}" types the address of the rep with owner ID ${rep.ownerId}. Pin $.send_to_email of "${WHO_NODE}" instead, so a rep who leaves stops getting handoffs`);
+  }
+  return { errors, ...(hashes.size === 1 ? { hash: [...hashes][0]! } : {}), ...(usesCrm ? {} : { trustsList: true }) };
 }
 
-/** Why a real row reached no handoff. Kinds, never the step's own text: that can name a rep, and the event log is committed. */
-const STOPPED = {
-  no_owner: "the record has no owner",
-  not_listed: "the owner isn't on the rep list",
-  left: "the owner left, and nobody active takes over",
-  inactive: "the CRM says the rep isn't active",
-  not_found: "the CRM lookup didn't show whether the rep is active",
-  later: "a later step stopped it after a rep was found",
-  earlier: "it stopped before the rep was looked up",
-  unknown: "Clay didn't show what the rep step gave",
-} as const;
-type Stopped = keyof typeof STOPPED;
+/** Why a real row was held, by how its `reason` reads. */
+const REASONS: readonly [string, RegExp, string][] = [
+  ["no_owner", /has no owner$/, "the record has no owner"],
+  ["not_listed", /isn't on the client's rep list$/, "the owner isn't on the rep list"],
+  ["left", /^held: .* left(?: and nobody|, and so did)/, "the owner left, and nobody active takes over"],
+  ["inactive", /^held: the CRM says .* isn't active$/, "the CRM says the rep isn't active"],
+  ["unclear", /^(?:held: the CRM didn't say|not decided yet)/, "the CRM didn't say whether the rep is active"],
+];
+const EARLIER = ["earlier", "it stopped before that was decided"] as const;
+const UNKNOWN = ["unknown", "Clay didn't show what the step decided"] as const;
+const WHYS = new Map<string, string>([...REASONS.map(([key, , text]) => [key, text] as const), EARLIER, UNKNOWN]);
 
-/** Every value under these names, however deep: Clay declares no shape for what a CRM lookup returns. */
-function valuesOf(value: unknown, name: RegExp): unknown[] {
-  if (Array.isArray(value)) return value.flatMap((x) => valuesOf(x, name));
-  if (!value || typeof value !== "object") return [];
-  return Object.entries(value).flatMap(([k, v]) => [...(name.test(k) ? [v] : []), ...valuesOf(v, name)]);
-}
-
-/** Why nobody gets one row, from what the reps step and the lookups of the rep returned in its run, or null when it has an active rep. `asks` says whether the draft looks the rep up. */
-function whyStopped(missing: unknown, lookups: readonly unknown[], asks: boolean): Stopped | null {
-  if (typeof missing !== "string") return "unknown";
-  if (missing) return /has no owner$/.test(missing) ? "no_owner" : /isn't on the client's rep list$/.test(missing) ? "not_listed" : /^held: .* left/.test(missing) ? "left" : "unknown";
-  if (!asks) return null;
-  if (!lookups.length) return "later";
-  const active = lookups.flatMap((x) => [...valuesOf(x, /^is_?active$/i), ...valuesOf(x, /^archived$/i).map((v) => (typeof v === "boolean" ? !v : v))]);
-  return active.includes(false) ? "inactive" : active.includes(true) ? null : "not_found";
-}
+/** Whether a row got as far as a step that hands it over, and if not, the step that stopped it, or the one that only a live run shows it passing. */
+type Way = { got: true } | { live: string } | { stopped: string };
 
 /**
- * Record how many real rows were handed off in Verify's runs, and why the others weren't, read from Clay by the engine:
- * every assertion can pass while every row was held. A row counts only when the reps step gave it a rep, the CRM lookup
- * says they are active, and it completed a step that hands the rep something, or stopped at the live-run gate in front of
- * one, which is as far as a test goes. `runs` has a run for each real row; `byNode` the rows that completed each step.
+ * How far a row got from WHO_NODE to a step that hands it over. A test ends at the live-run gate, wherever that is, so
+ * a row that got to it is as good as handed over, unless something from there on looks at the row too. `live` is the
+ * draft with golive.md's edits, or null when those can't be read.
  */
-export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>, read: ReadJson): Promise<void> {
-  const step = builtNodes(graph).find((n) => n.name === REPS_NODE);
-  const flow = step ? repFlow(graph, step.id, draftFacts(f, play, read)) : null;
-  const ran = (id: string, row: string) => !!byNode.get(id)?.has(row);
-  const routes = routesWhen(graph, () => null) ?? [];
-  // Another rule's route out of the same gate is a decision about the row, not the test's end.
-  const ways = (flow?.handoffs ?? []).map((n) => ({ id: n.id, gates: [...new Set(checksBefore(graph, n.id).filter(isLiveRun).map((c) => c.gateId))].map((id) => ({ id, others: routes.filter((e) => e.from === id && !e.isDefault && !leadsTo(routes, e.to, n.id)).map((e) => e.to) })) }));
-  const handedOff = (row: string) => ways.some((w) => ran(w.id, row) || w.gates.some((g) => ran(g.id, row) && !g.others.some((id) => ran(id, row))));
-  const held = new Map<Stopped, number>();
-  const count = (why: Stopped) => void held.set(why, (held.get(why) ?? 0) + 1);
-  const asked = [...runs].flatMap(([row, run]) => {
-    if (step && ran(step.id, row)) return [{ row, run, ids: [step.id, ...flow!.lookups.filter((n) => ran(n.id, row)).map((n) => n.id)] }];
-    count("earlier");
-    return [];
+function wayTo(graph: unknown, live: unknown, from: string, hand: string, done: (id: string) => boolean): Way {
+  if (done(hand)) return { got: true };
+  const routes = draftRoutes(graph) ?? [];
+  const nodes = builtNodes(graph);
+  const name = (id: string | undefined) => nodes.find((n) => n.id === id)?.name ?? "a step Greenware can't tell";
+  const tests = (id: string) => nodeKind(nodes.find((n) => n.id === id)?.type ?? "") === "conditional";
+  const reach = (start: string, next: (at: string) => string[]) => { const met = new Set([start]); for (const at of met) next(at).forEach((x) => met.add(x)); return met; };
+  const later = reach(from, (at) => routes.filter((e) => e.from === at).map((e) => e.to));
+  const before = reach(hand, (at) => routes.filter((e) => e.to === at).map((e) => e.from));
+  const next = (at: string) => routes.filter((e) => e.from === at && later.has(e.to) && before.has(e.to)).map((e) => e.to);
+  const last = [...later].filter((id) => before.has(id) && done(id) && !next(id).some(done)).at(-1) ?? from;
+  if (!tests(last)) return { stopped: name(next(last)[0]) };
+  /** What a route asks of the row, besides that somebody gets it. Nobody can tell what code asks, except the check knowledge 07 prints. */
+  const asks = (at: string, to: string) => routeTests(graph, at, to).map((e) => {
+    const known = asksForSomeone(graph, at, e, from);
+    const reads = e.read ? null : codeReads(graph, at);
+    return { ...e, row: e.row.filter((x) => !known.includes(x) && (!reads || reads.includes(x))), open: !e.read && !known.length };
   });
+  /**
+   * Another rule of the same gate that may take the row elsewhere once live. Nobody has seen which rule live Clay
+   * follows when two are true, so the order only settles that a row which took an earlier one is stopped there.
+   */
+  const rivals = (at: string, to: string, rule: string | undefined) => {
+    const rules = rulesInOrder(graph, at);
+    const mine = rule === undefined ? rules.length : rules.findIndex((x) => x.id === rule);
+    const once = live ? rulesInOrder(live, at) : [];
+    return rules.flatMap((x, i) => {
+      const same = x.to.length > 0 && x.to.every((y) => y === to);
+      return x.id === rule || same || once.some((y) => y.id === x.id && y.shut) || shutForSomeone(graph, at, x.id, from) ? [] : [{ earlier: i < mine, to: x.to }];
+    });
+  };
+  // Code that reads a value golive.md changes is a live-run gate too. One it leaves alone decides the same in a test.
+  const switched = codeReads(graph, last).filter((x) => { const [was, will] = [graph, live].map((g) => fixedInputOf(g, last, x)); return was !== undefined && (!live || was !== will); });
+  const held = next(last).flatMap((to) => asks(last, to).filter((e) => e.shut || (!e.read && switched.length > 0)).map((e) => ({ to, rivals: rivals(last, to, e.rule), asked: e.row.length > 0 })));
+  if (!held.length) return { stopped: name(last) };
+  const took = held.flatMap((e) => e.rivals).find((x) => x.earlier && x.to.some((y) => done(y) && !before.has(y)));
+  if (took) return { stopped: name(took.to.find(done)) };
+  const sure = held.filter((e) => !e.asked && !e.rivals.length);
+  if (!sure.length) return { live: name(last) };
+  // Whatever comes after the gate has never run: a condition there that looks at the row may still stop it.
+  const rest = sure.flatMap((e) => [...reach(e.to, next)]);
+  const unknown = rest.find((id) => id !== hand && tests(id) && next(id).some((to) => asks(id, to).some((e) => e.row.length > 0 || e.open || rivals(id, to, e.rule).length > 0)));
+  return unknown ? { live: name(unknown) } : { got: true };
+}
+
+/**
+ * Record who the real rows in Verify's runs go to, and why the others don't. WHO_NODE decides who may get a row, and it
+ * counts for them only when it got to a step that hands it over (wayTo), and that step surely sends to them. Owner IDs
+ * only. `runs` has a run for each real row; `byNode` the rows that completed each step.
+ */
+export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: string, graph: unknown, runs: ReadonlyMap<string, string>, byNode: ReadonlyMap<string, ReadonlySet<string>>): Promise<void> {
+  const who = builtNodes(graph).filter((n) => isWho(n.name));
+  const asked = [...runs].map(([row, run]) => ({ row, run, ids: who.filter((n) => byNode.get(n.id)?.has(row)).map((n) => n.id) }));
   const answers = await clayxReads(asked.flatMap(({ run, ids }) => ids.map((id) => ["workflows", "runs", "get", run, "--node-id", id, "--verbose"])), {
     factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify",
   });
+  const to: Record<string, number> = {};
+  const held: Record<string, number> = {};
+  const stopped: Record<string, number> = {};
+  const unsure: Record<string, number> = {};
+  const hands = handsOver(graph);
+  const edits = goLiveEdits(f, play);
+  const live = typeof edits === "string" ? null : withGoLive(graph, edits);
+  const sends = new Map((snapshotOf(f, play)?.sends ?? []).map((x) => [x.id, x]));
+  const add = (all: Record<string, number>, key: string) => { all[key] = (all[key] ?? 0) + 1; };
   let at = 0;
-  let reached = 0;
   for (const { row, ids } of asked) {
-    const [first, ...lookups] = ids.map((id) => {
-      const r = answers[at++]!;
-      return r.exitCode === 0 ? ((r.json as { nodes?: { nodeId?: string; outputs?: unknown }[] } | undefined)?.nodes ?? []).find((n) => n.nodeId === id)?.outputs : undefined;
+    const done = (id: string) => !!byNode.get(id)?.has(row);
+    const said = ids.map((id) => {
+      const answer = answers[at++]!;
+      const out = answer.exitCode === 0 ? ((answer.json as { nodes?: { nodeId?: string; outputs?: unknown }[] } | undefined)?.nodes ?? []).find((n) => n.nodeId === id)?.outputs : undefined;
+      const x = out as { send_to?: unknown; reason?: unknown } | undefined;
+      return typeof x?.send_to === "string" && typeof x.reason === "string" ? { to: x.send_to, reason: x.reason, id } : null;
     });
-    const why = whyStopped(valuesOf(first, /^rep_missing$/)[0], lookups, flow!.lookups.length > 0) ?? (handedOff(row) ? null : "later");
-    if (why) count(why);
-    else reached++;
+    const may = said.flatMap((x) => (x?.to ? [x] : []));
+    const ways = may.flatMap((x) => hands.filter((h) => h.from.includes(x.id)).map((h) => ({ to: x.to, hand: h, way: wayTo(graph, live, x.id, h.id, done) })));
+    const there = ways.filter((x) => "got" in x.way);
+    const got = new Set(there.filter((x) => sends.get(x.hand.id) && !sends.get(x.hand.id)!.blind).map((x) => x.to));
+    const onlyLive = ways.flatMap((x) => ("live" in x.way ? [x.way.live] : []))[0];
+    if (got.size) got.forEach((id) => add(to, id));
+    else if (there.length) add(unsure, (sends.get(there[0]!.hand.id)?.blind === "who" ? NO_VIEW : NO_FIELD).says(there[0]!.hand.name));
+    else if (onlyLive) add(unsure, ONLY_LIVE.says(onlyLive));
+    else if (may.length) add(stopped, ways.flatMap((x) => ("stopped" in x.way ? [x.way.stopped] : []))[0] ?? "a step Greenware can't tell");
+    else if (!said.length) add(held, EARLIER[0]);
+    else add(held, said.includes(null) ? UNKNOWN[0] : REASONS.find(([, re]) => re.test(said[0]!.reason))?.[0] ?? UNKNOWN[0]);
   }
-  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, reached, held: Object.fromEntries(held) } }, "verify");
+  appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure } }, "verify");
 }
 
-const leadsTo = (routes: readonly { from: string; to: string }[], from: string, to: string): boolean => {
-  const met = new Set([from]);
-  for (const id of met) for (const e of routes) if (e.from === id) met.add(e.to);
-  return met.has(to);
-};
+/** Why Greenware can't tell who gets a tested row, and what the plan has to change for Gate B to say it. */
+interface Unsure { says: (step: string) => string; is: RegExp; ask: (step: string) => string }
+const ONLY_LIVE: Unsure = { says: (x) => `only a live run shows whether they pass "${x}"`, is: /^only a live run shows whether they pass "(.*)"$/, ask: (x) => `ask what "${x}" asks of the row in a step before the live-run check, and let that check ask only for the live run` };
+const NO_FIELD: Unsure = { says: (x) => `Greenware can't tell whether "${x}" sends to the rep`, is: /^Greenware can't tell whether "(.*)" sends to the rep$/, ask: (x) => `name the field of "${x}" that holds who gets it, under Who gets it` };
+const NO_VIEW: Unsure = { says: (x) => `Greenware can't see who "${x}" sends to`, is: /^Greenware can't see who "(.*)" sends to$/, ask: (x) => `hand the work to the rep in a step of its own that sends it, not inside "${x}"` };
+/** The words for Plan that settle every one of these. */
+const settling = (whys: readonly string[]): string => whys.flatMap((why) => [ONLY_LIVE, NO_FIELD, NO_VIEW].flatMap((x) => { const step = x.is.exec(why)?.[1]; return step === undefined ? [] : [x.ask(step)]; })).join("; ");
 
-/** The engine's last count for this draft, or null. */
-function repRows(f: Factory, ref: PlayRef): { tested: number; reached: number; why: string; held: number } | null {
-  const snap = snapshotOf(f, ref);
+/** What Gate B says of who the tested rows go to: `short` for one line, and a tone when somebody has to look. Null when the play hands nothing to a rep. */
+export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; tone?: "bad" | "warn" } | null {
+  const snap = shownSnapshot(f, ref);
   if (!snap?.repsHash) return null;
-  const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested?: unknown; reached?: unknown; held?: unknown } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
+  const rows = readEvents(f, ref).flatMap((e) => { const r = (e.data as { repRows?: { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number> } }).repRows; return r?.snapshotId === snap.snapshotId ? [r] : []; }).at(-1);
   if (!rows) return null;
-  const counts = (Object.keys(STOPPED) as Stopped[]).flatMap((k): [Stopped, number][] => { const n = Number((rows.held as Record<string, unknown> | undefined)?.[k]); return n > 0 ? [[k, n]] : []; });
-  return {
-    tested: Number(rows.tested), reached: Number(rows.reached), why: counts.map(([k, n]) => `${n}: ${STOPPED[k]}`).join("; "),
-    held: counts.reduce((sum, [k, n]) => sum + (k === "earlier" ? 0 : n), 0),
-  };
-}
-
-/** What Gate B says when only some real rows were handed off and others were held, or null. A row that never got as far as the rep, such as a company that doesn't fit, wasn't held. */
-export function someHeld(f: Factory, ref: PlayRef): string | null {
-  const rows = repRows(f, ref);
-  if (!rows || !rows.reached || !rows.held) return null;
-  return `Handed off in testing: ${rows.reached} of ${listed(rows.tested, "real row")}. The others: ${rows.why}. The rep list is in gw client reps ${ref.client}`;
-}
-
-/** What Gate B says when testing handed nothing to anybody, or null. */
-export function nothingReachedARep(f: Factory, ref: PlayRef): string | null {
-  const rows = repRows(f, ref);
-  if (!rows || rows.reached !== 0) return null;
-  return `Nothing was handed off in testing: ${rows.tested ? `none of the ${listed(rows.tested, "real row")} reached a step that hands a rep something${rows.why ? ` (${rows.why})` : ""}` : "no real row ran"}, so no check shows that a rep gets anything. To test rows whose owner is on the rep list: gw reject ${refString(ref)} --gate B --to verify --comment "run rows whose owner is on the rep list"`;
+  const list = readable(f, ref.client);
+  // A name is shown to the person, and never written to the play.
+  const name = (id: string) => { const rep = typeof list === "string" ? undefined : repOf(list.reps, id); return rep?.name ? `${rep.name} (owner ${id})` : `owner ${id}`; };
+  const held = [...WHYS].flatMap(([key, text]) => (rows.held[key] ? [`${rows.held[key]}: ${text}`] : [])).concat(Object.entries(rows.stopped).map(([step, n]) => `${n}: stopped by a later step, "${step}"`), Object.entries(rows.unsure).map(([why, n]) => `${n}: ${why}`)).join("; ");
+  const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
+  // Another test of the same draft would end at the same place, so only the plan can settle it.
+  const ask = settling(Object.keys(rows.unsure));
+  const settle = ask ? `. To settle it, change the plan: gw reject ${refString(ref)} --gate B --to plan --comment ${quoteArg(oneLine(ask))}` : "";
+  const people = Object.entries(rows.to);
+  if (people.length) return { short: null, ...(Object.keys(rows.unsure).length ? { tone: "warn" as const } : {}), text: `Who gets the ${listed(rows.tested, "real row")} tested: ${people.map(([id, n]) => `${n} to ${name(id)}`).join(", ")}${held ? `. The others: ${held}. The rep list is in gw client reps ${ref.client}${settle}` : ""}` };
+  if (rows.held[UNKNOWN[0]]) return { tone: "bad", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held}). To test and read them again: ${again("run the rows again: Clay didn't show who gets them")}` };
+  if (Object.keys(rows.unsure).length) return { tone: "warn", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held})${settle}` };
+  return { tone: "bad", short: "nothing would be handed off", text: `Nobody gets any of the ${listed(rows.tested, "real row")} tested${held ? ` (${held})` : ""}, so no check shows that a rep gets anything. ${Object.keys(rows.stopped).length ? `To test rows that get as far as the rep: ${again("run rows that pass every step before the rep gets them")}` : `To test rows whose owner is on the rep list: ${again("run rows whose owner is on the rep list")}`}` };
 }
 
 /** What Gate B says of a draft that hands off on the list alone, or null. */
 export function trustsListLine(f: Factory, play: PlayState): string | null {
-  return play.deliverable === "workflow" && snapshotOf(f, play)?.repsUnchecked ? `This draft uses no CRM, so it trusts ${play.client}'s rep list for who still works there. When a rep leaves, record it: gw client reps ${play.client} --rep '<owner ID> = left, <who> takes over'` : null;
+  return play.deliverable === "workflow" && shownSnapshot(f, play)?.repsUnchecked ? `This draft uses no CRM, so it trusts ${play.client}'s rep list for who still works there. When a rep leaves, record it: gw client reps ${play.client} --rep '<owner ID> = left, <who> takes over'` : null;
 }
 
-/** How the list has changed since a play was built, or null when it hasn't or the play doesn't use it. `unknown` when the list it was built with isn't on record. */
-export function repsDrift(f: Factory, ref: PlayRef, hash = snapshotOf(f, ref)?.repsHash): { gone: string[]; moved: string[]; unknown: boolean } | null {
-  if (!hash) return null;
-  const r = loadReps(f, ref.client);
+/** Who an earlier list still sends work to that it shouldn't, in one phrase, or null. */
+function stillSends(clientId: string, r: RepsRecord, hash: string): string | null {
   if (currentRepsHash(r) === hash) return null;
   const built = r.versions.filter((v) => v.hash === hash).at(-1);
-  const now = (built?.receives ?? []).map((x) => ({ ...x, rep: repOf(r.reps, x.ownerId) }));
-  return {
-    gone: now.filter((x) => x.rep?.status !== "active").map((x) => x.ownerId),
-    moved: now.filter((x) => x.rep?.status === "active" && x.rep.email !== x.email).map((x) => x.ownerId),
-    unknown: !built,
-  };
-}
-
-/** Who an older list still sends work to that it shouldn't, in one phrase, or null. */
-function stillSends(clientId: string, drift: { gone: string[]; moved: string[]; unknown: boolean } | null): string | null {
-  if (!drift) return null;
-  if (drift.unknown) return `was built with a rep list that ${clientId} has no record of (the list was deleted, or the draft is from another machine), so Greenware can't tell whether it still hands work to someone who left`;
-  const said = [
-    ...(drift.gone.length ? [`still hands work to ${drift.gone.length === 1 ? "a rep" : `${drift.gone.length} reps`} who left after it was built (owner ${drift.gone.join(", ")})`] : []),
-    ...(drift.moved.length ? [`still sends work to the earlier address of ${drift.moved.length === 1 ? "a rep" : `${drift.moved.length} reps`} corrected after it was built (owner ${drift.moved.join(", ")})`] : []),
-  ];
-  return said.join(", and ") || null;
+  if (!built) return `was built with a rep list that ${clientId} has no record of (the list was deleted, or the draft is from another machine), so Greenware can't tell whether it still hands work to someone who left`;
+  const gone = new Set<string>();
+  const wrong = built.receives.flatMap((x) => {
+    if (repOf(r.reps, x.to)?.status !== "active") return gone.add(x.to), [];
+    const rep = repOf(r.reps, x.ownerId);
+    const now = rep ? handsTo(r.reps, rep) : null;
+    if (!now || !("to" in now) || ownerKey(now.to.ownerId) !== ownerKey(x.to)) return [`owner ${x.ownerId}'s work to owner ${x.to}`];
+    return now.to.name === x.name && now.to.email === x.email ? [] : [`owner ${x.ownerId}'s work under an earlier name or address`];
+  });
+  return [
+    ...(gone.size ? [`still hands work to ${gone.size === 1 ? "a rep" : `${gone.size} reps`} who left after it was built (owner ${[...gone].join(", ")})`] : []),
+    ...(wrong.length ? [`still sends ${wrong.join(", and ")}, which was corrected after it was built`] : []),
+  ].join(", and ") || null;
 }
 
 /** Why a draft can't be published on the list it holds: someone in it has left or was corrected since, or nothing shows who is in it. */
-export function leftSinceBuild(f: Factory, ref: PlayRef, hash: string | undefined): string | null {
+export function leftSinceBuild(f: Factory, ref: PlayRef, hash: string | undefined, at: "publish" | "human" = "human"): string | null {
   if (!hash) return null;
   const list = readable(f, ref.client);
   if (typeof list === "string") return list;
-  const why = stillSends(ref.client, repsDrift(f, ref, hash));
-  return why ? `the draft ${why}; reject to Build so it uses the current rep list: ${rebuild(ref)}` : null;
+  if (!currentRepsHash(list)) return noList(ref);
+  const why = stillSends(ref.client, list, hash);
+  return why ? `the draft ${why}; send it back to Build so it uses the current rep list: ${at === "publish" ? `gw reopen ${refString(ref)} --gate B --comment "use the current rep list"` : rebuild(ref)}` : null;
 }
+/** Why nothing goes on without the list, and how to get it: git ignores it, so a clone doesn't have it. */
+const noList = (ref: PlayRef): string => `this computer has no rep list for ${ref.client} (git ignores clients/${ref.client}/${REPS_DIR}/), so Greenware can't tell who gets what this play hands over. Copy that folder from the computer that has it, or read the deal owners again with gw client reps ${ref.client} --refresh and confirm them`;
 const rebuild = (ref: PlayRef) => `gw reject ${refString(ref)} --gate B --to build --comment "use the current rep list"`;
 
-/** What a person is told about a play built on an earlier list, wherever the play is shown. Null when there is nothing to say. */
-export function repsChangedLine(f: Factory, play: PlayState): string | null {
-  if (play.deliverable !== "workflow" || !snapshotOf(f, play)?.repsHash) return null;
-  const list = readable(f, play.client);
-  if (typeof list === "string") return list;
-  const drift = repsDrift(f, play);
-  if (!drift) return null;
-  const why = stillSends(play.client, drift);
-  const gone = why ? ` It ${why}.` : "";
-  const live = play.status === "done";
-  const change = live ? `gw idea ${play.client} "change ${refString(play)}: use the current rep list"` : rebuild(play);
-  return `${play.client}'s rep list changed after this ${live ? "workflow was published. It keeps running" : "play was built. It keeps working"} on the earlier list.${gone} To use the new one: ${live || (play.stage === "gate_b" && play.status === "gate") ? change : `at Gate B, ${change}`}`;
+/** What each owner's work does on one version of the list that it didn't on another: who gets it instead of whom. Null when either isn't on record. */
+export function listChanges(r: RepsRecord, from: string, to: string): string[] | null {
+  const at = (hash: string) => r.versions.filter((v) => v.hash === hash).at(-1)?.receives;
+  const [was, is] = [at(from), at(to)];
+  if (!was || !is) return null;
+  const of = (list: typeof was, id: string) => list.find((x) => ownerKey(x.ownerId) === ownerKey(id));
+  return [...new Map([...was, ...is].map((x) => [ownerKey(x.ownerId), x.ownerId])).values()].flatMap((id) => {
+    const [a, b] = [of(was, id), of(is, id)];
+    if (a && b && ownerKey(a.to) === ownerKey(b.to) && a.name === b.name && a.email === b.email) return [];
+    const who = (x: typeof a) => (x ? `${x.name}${a?.name === b?.name ? ` (${x.email})` : ""}` : "");
+    return [`what owner ${id} has ${b ? `goes to ${who(b)}` : "is held"} instead of ${a ? (b ? who(a) : `going to ${who(a)}`) : "being held"}`];
+  });
 }
 
-/** Tell every play that holds, or is being built with, an earlier list. The event says that it changed, never who. */
-export function announceReps(f: Factory, clientId: string): string[] {
-  const current = currentRepsHash(loadReps(f, clientId));
-  return listPlays(f, clientId).filter((play) => {
-    if (play.status === "retired" || !usesReps(f, play)) return false;
-    const built = snapshotOf(f, play)?.repsHash;
-    if (built === current || (!built && play.stage !== "build")) return false;
-    appendEvent(f, play, "note", { message: "The client's rep list changed after this play was built with it. The play keeps working on the earlier list" });
-    return true;
-  }).map(refString);
+/** Whether its workflow runs in Clay: published, though Publish or the documents after it may not have finished. */
+const isLive = (f: Factory, play: PlayState): boolean => play.status === "done" || ((play.stage === "publish" || play.stage === "document") && existsSync(join(playDir(f, play), "published.json")));
+const updateCommand = (play: PlayRef) => `gw idea ${play.client} "change ${refString(play)}: use the current rep list"`;
+/** What that command does, said wherever it is printed: no command of Greenware's changes or stops a published workflow. */
+const secondWorkflow = (ref: string) => `${ref} keeps sending until you unpublish it in Clay. To use the new list, this starts a new play, which builds a second workflow, uses credits and needs both approvals`;
+/** Approved, and Publish or what follows hasn't recorded that it is live. */
+const maybeLive = (f: Factory, play: PlayState): boolean => STAGES.indexOf(play.stage) > STAGES.indexOf("gate_b") && !isLive(f, play);
+const FIND_OUT = "To finish Publish, which looks in Clay first and never publishes twice";
+
+/** What a person is told about a play when the rep list isn't the one they approved, or the one it was built with. Null when there is nothing to say. */
+export function repsChangedLine(f: Factory, play: PlayState): string | null {
+  const hash = play.deliverable === "workflow" ? shownSnapshot(f, play)?.repsHash : undefined;
+  if (!hash) return null;
+  const list = readable(f, play.client);
+  if (typeof list === "string") return list;
+  const now = currentRepsHash(list);
+  if (!now) return upper(noList(play));
+  const live = isLive(f, play);
+  const approved = live ? null : approvedList(f, play);
+  const since = approved && now && approved !== now ? listChanges(list, approved, now) : [];
+  const lead = !since ? "The rep list was replaced since you approved the plan, and the one you approved isn't on record, so Greenware can't say who changed." : since.length ? `The rep list changed since you approved the plan: ${since.join("; ")}.` : "";
+  if (now === hash) return lead ? `${lead} This play was built with the new list` : null;
+  const why = stillSends(play.client, list, hash);
+  const gone = why ? ` It ${why}.` : "";
+  const ref = refString(play);
+  const change = live ? `${secondWorkflow(ref)}: ${updateCommand(play)}`
+    : maybeLive(f, play) ? `It isn't known whether it's published. ${play.status === "running" ? "Publish is running" : `${FIND_OUT}: gw retry ${ref}`}`
+    : `To use the new one: ${play.stage === "gate_b" && play.status === "gate" ? "" : "at Gate B, "}${rebuild(play)}`;
+  const own = `${play.client}'s rep list changed after this ${live ? "workflow was published. It keeps running on" : "play was built. It still holds"} the earlier list.${gone} ${change}`;
+  return lead ? `${lead} ${own}` : own;
+}
+
+/**
+ * What the list as it is now means for each play that hands work to reps, and a note of it in each play's log. The note
+ * says that the list changed, never who. A play not built yet takes the new list; one that is built keeps the earlier
+ * one until it is built again. `from` is the play the change was said at.
+ */
+export function announceReps(f: Factory, clientId: string, from?: string): AffectedPlay[] {
+  const list = loadReps(f, clientId);
+  const current = currentRepsHash(list);
+  return listPlays(f, clientId).flatMap((play): AffectedPlay[] => {
+    const ref = refString(play);
+    if (ref === from || play.status === "retired" || !usesReps(f, play)) return [];
+    const live = isLive(f, play);
+    const note = (message: string) => appendEvent(f, play, "note", { message: `The client's rep list changed${message}` });
+    // What an earlier Build left behind says nothing once the play is back at Build or before it.
+    if (!live && STAGES.indexOf(play.stage) <= STAGES.indexOf("build")) {
+      if (play.stage === "build" && play.status === "running") {
+        note(" while this play was being built. Gate B says which list it holds");
+        return [{ play: ref, state: "building", sendsToEarlier: false, says: `${ref} is being built now, and may already hold the earlier list. Gate B says which one it has`, command: null }];
+      }
+      note(". This play will be built with the new one");
+      return [{ play: ref, state: "waiting", sendsToEarlier: false, says: `${ref} ${play.status === "stopped" ? "is stopped. If it goes on, it will" : "will"} be built with the new one`, command: null }];
+    }
+    const { snap, problem } = readSnapshot(f, play);
+    if (problem) {
+      note(`. Nobody can tell which one this play holds: ${problem}`);
+      return [{ play: ref, state: "unknown", sendsToEarlier: true, says: `Nobody can tell which rep list ${ref} holds, so it may still send to the earlier rep: ${snapshotMismatch(f, play, problem)}`, command: null }];
+    }
+    const built = snap?.repsHash;
+    if (!built || built === current) return [];
+    const maybe = maybeLive(f, play);
+    note(` after this ${live ? "workflow was published. It keeps running on the earlier list" : maybe ? "play was approved at Gate B. It isn't known yet whether it's published. It holds the earlier list" : "play was built. It holds the earlier list until it is built again"}`);
+    const sendsToEarlier = stillSends(clientId, list, built) !== null;
+    const now = listChanges(list, built, current!);
+    const what = now?.length ? ` On the new list, ${now.join("; ")}` : "";
+    const atGate = play.stage === "gate_b" && play.status === "gate";
+    const holds = sendsToEarlier ? "still sends to the earlier rep" : "holds the earlier list";
+    if (live) return [{ play: ref, state: "published", sendsToEarlier, says: `${ref} is published, and ${holds}.${what ? `${what}.` : ""} ${secondWorkflow(ref)}`, command: updateCommand(play) }];
+    const stopped = play.status === "stopped" ? "It is stopped. " : "";
+    if (maybe) return [{ play: ref, state: "unknown", sendsToEarlier, says: `It isn't known whether ${ref} is published: ${play.status === "running" ? "Publish is running" : "Publish didn't finish"}. ${stopped}It ${holds}.${what}${play.status === "running" ? "" : `${what ? ". " : " "}${FIND_OUT}`}`, command: play.status === "running" ? null : `gw retry ${ref}` }];
+    return [{ play: ref, state: "built", sendsToEarlier, says: `${ref} is built and not published. ${stopped}It ${holds} until it's built again${atGate ? "" : ", which Gate B offers"}.${what}`, command: atGate ? rebuild(play) : null }];
+  });
 }
