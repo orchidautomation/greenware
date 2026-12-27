@@ -1740,14 +1740,12 @@ The client has no standards in `standards.json` (or none apply to this plan). Ei
 
 A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment "rebuild with updated <name> suppression list"`) so the workflow is rebuilt and re-verified with the updated list.
 
-### Gate A or Gate B says nothing will be, or was, handed off
+### Gate A or Gate B says that nobody gets anything
 
 ```txt
 Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
-Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
-Handed off in testing: 1 of 3 real rows. The others: 2: the record has no owner. The rep list is in gw client reps acme
-2 rows the CRM says are inactive still reach "Handoff". Published, the workflow would send for them.
-Greenware can't tell whether anything was handed off in testing: of 3 real rows, 3: Clay didn't show what the rep step or the CRM lookup gave.
+Nobody gets any of the 3 real rows tested (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
+Greenware can't tell who gets the 3 real rows tested (3: Clay didn't show what the step decided).
 Greenware couldn't read who owns acme's deals while planning (…), so an owner who isn't on the rep list wasn't asked about, and what they own would be held.
 ```
 
@@ -1755,9 +1753,13 @@ At Gate A, every row would be held or dropped until the thing named is done. For
 
 When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
 
-At Gate B, every check can pass while every row was held. The line counts the rows and says why. A row counts as handed off when it had an active rep and reached the step that sends, or the live-run gate in front of it. Fix the reason, then use the `gw reject … --to verify` command shown.
+At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and why the others are held:
 
-A row counts as held only when it got to no step that sends to a rep or an owner. When one that should be held "still reaches" a send, Verify sends the play back to Build by itself, up to its usual limit of build loops. If you see the line at Gate B or on a play that needs you, reject to Build with the command shown: the send has to sit behind a conditional that holds such rows.
+```txt
+Who gets the 3 real rows tested: 1 to Riley Novak (owner 005SIM000000001AAA). Held: 1: the record has no owner; 1: the CRM says the rep isn't active. The rep list is in gw client reps acme
+```
+
+It is what the step `[GREENWARE] who gets this` decided for each row. The sends themselves only run live. When nobody gets anything, fix the reason, then use the `gw reject … --to verify` command shown.
 
 When Greenware "can't tell", Clay didn't answer when it read the test runs. Use the command shown to test and read them again.
 
@@ -1773,15 +1775,38 @@ Deleting `reps.json` is the last resort, because it costs more than the file. Ev
 
 Only plays that hand work to reps stop for this. Once it is right, use `gw retry <client>/<play>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
 
-### Build is `flawed`: "hands off without asking the CRM whether the rep still works there"
+### Build is `flawed`: "takes … from …. Pin … to $.send_to"
 
-The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Every step that may send or save counts when it comes after a step that reads the rep, also when a code step in between passes the rep on. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, then a conditional that reads its answer, with the send only on the active route. A code step that works out whether the rep is active holds nothing back by itself.
+```txt
+"Create the task" takes object_fields|OwnerId from $.owner_id of "Find the account". Pin object_fields|OwnerId to $.send_to of "[GREENWARE] who gets this", with nothing in between, or use a fixed value the plan names
+```
 
-"sends to the owner on the record, who may have left" is the same problem: the step takes the owner from the record instead of the rep that `[GREENWARE] reps` gives. It is refused with or without a CRM, unless that check stands before it.
+In a play that hands work to reps, only Greenware's own step may say who gets it. It knows who left and who takes over, and it has asked the CRM. Every step that sends or writes outside Clay takes its recipient, owner or assignee straight from that step's `send_to` or `send_to_email`, or from a fixed value the plan names. Build retries once with this message. The other forms:
+
+| Message | What to change |
+|---|---|
+| `can run with an empty …, and then the work goes to a default` | A CRM gives a record with no owner to whoever connected it. Put a conditional on `send_to` not empty on the step's only way in |
+| `makes a task with no owner` | The same, with no owner field at all. Bind it to `send_to` |
+| `gives … the wrong one of the two` | Slack and email take `send_to_email`, a CRM owner field takes `send_to` |
+| `calls the function …, which gets this wrong` | The function finds or picks the person itself. Let it take `send_to` as an input |
+| `may send by itself` | An agent with a tool that sends can pick anyone. Give the send to a tool step |
+| `gives its rep task to a value that changes` | A Clay rep task goes to a Clay user, whom the list doesn't hold. Name a fixed user, or hand it over in Slack or the CRM |
+| `doesn't hold the code Greenware wrote` | The step was changed. Only a person changes who gets what, with `gw client reps` |
+| `doesn't get the CRM's own answer` | Pin its input `crm` to the whole output (`$`) of the CRM lookup |
+
+If a function only reads and still gets the owner, say so with the `gw client read-only …` command in the message.
+
+A function play follows the same rule: it takes `send_to` or `send_to_email` as an input and sends to that alone.
 
 ### "the draft still hands work to a rep who left after it was built"
 
-The rep list changed after Build, and the draft would still send to that person. The same goes for "still sends work to the earlier address of a rep corrected after it was built", for "still gives owner …'s work to owner …, which was corrected after it was built" (someone else takes over now, or the owner never left), and for "was built with a rep list that … has no record of", which is what deleting the list leads to. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
+The rep list changed after Build, and the draft would still send to that person. The same goes for:
+
+- "still sends owner …'s work to owner …, which was corrected after it was built": someone else takes over now, or the owner never left.
+- "still sends owner …'s work under an earlier name or address": you corrected only the name or the email.
+- "was built with a rep list that … has no record of": the list was deleted.
+
+Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
 
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 

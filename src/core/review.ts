@@ -5,7 +5,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
+import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
@@ -30,7 +30,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { leftSinceBuild, nothingHandedOff, nothingReachedARep, sentAnyway, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
+import { leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -357,11 +357,8 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   }
   const report = gateBReport(f, play);
   const trusts = trustsListLine(f, play);
-  const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
-  const reached = play.deliverable === "workflow" ? sentAnyway(f, play) : [];
-  const sent = reached.length ? `${reached.join("; ")}. Published, the workflow would send for them. To fix it: gw reject ${refString(play)} --gate B --to build --comment "hold rows with no active rep before the send"` : null;
-  const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
-  return [...plainLines([...(sent ? [{ text: sent, tone: "bad" as const }] : []), ...(nobody ? [{ text: nobody.text, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
+  const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
+  return [...plainLines([...(got ? [{ text: got.text, ...(got.bad ? { tone: "bad" as const } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -386,10 +383,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     }
     return plainLine(parts.join(" · "));
   }
-  if (play.deliverable === "workflow") {
-    const short = sentAnyway(f, play)[0] ?? nothingReachedARep(f, play)?.short;
-    if (short) parts.unshift(short);
-  }
+  const got = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;
+  if (got) parts.unshift(got);
   const r = gateBReport(f, play);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);

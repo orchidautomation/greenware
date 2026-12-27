@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { runHandlers } from "../src/clay/twin-code.ts";
 import { clientReps, renderReps, repsJson } from "../src/cli/client-reps.ts";
 import { addClient, clientDir, FACTORY_GITIGNORE, loadClient, loadFactory } from "../src/core/factory.ts";
-import { handsTo, loadReps, proposedReps, readRep, type Rep, repOf, repsCode, repsPart, saveReps, unknownOwners } from "../src/core/reps.ts";
+import { handsTo, loadReps, proposedReps, readRep, type Rep, repOf, repsPart, saveReps, unknownOwners, whoCode } from "../src/core/reps.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -22,11 +22,18 @@ afterEach(() => { t.cleanup(); for (const k of ["GW_CLAY_BIN", "GW_STAGE"]) if (
 
 const say = (...entries: [string, string][]) => saveReps(t.f, "acme", entries.map(([id, words]) => readRep(id, words)), "dana");
 const reps = () => loadReps(t.f, "acme").reps;
-/** What the step gives for these owners, run as Clay runs it. */
-const step = (list: readonly Rep[], ...owners: unknown[]) => runHandlers({ root: t.f.root, budget: { spent: 0 }, code: repsCode(list), calls: owners.map((owner_id) => ({ inputs: { owner_id } })) }).map((r) => {
+/** What the step gives for these inputs, run as Clay runs it. */
+const run = (code: string, ...inputs: object[]) => runHandlers({ root: t.f.root, budget: { spent: 0 }, code, calls: inputs.map((x) => ({ inputs: x as Record<string, unknown> })) }).map((r) => {
   if (!r.ok) throw new Error(r.error);
   return r.output as Record<string, string>;
 });
+/** Salesforce's answer about a user, as the simulated and the real lookup give it. */
+const user = (Id: string, IsActive: unknown = true) => ({ success: true, result: { records: [{ Id, IsActive }] } });
+/** What it gives for these owners when the CRM has whoever it is asked about as active. */
+const step = (list: readonly Rep[], ...owners: unknown[]) => {
+  const first = run(whoCode(list), ...owners.map((owner_id) => ({ owner_id })));
+  return run(whoCode(list), ...owners.map((owner_id, i) => ({ owner_id, crm: user(first[i]!.look_up!) })));
+};
 
 test("one person confirms a rep, and the list keeps who and when", () => {
   say([RILEY, "Riley Novak, Riley@Acme.example"]);
@@ -121,13 +128,35 @@ test("the step hands a row to its rep, and never to one who left", () => {
   say([RILEY, "Riley Novak, riley@acme.example"], [SAM, "Sam Idris, sam@acme.example"], [LEE, "Lee Park, lee@acme.example"]);
   say([SAM, "left, Riley Novak takes over"], [LEE, "left"]);
   const [riley, short, sam, lee, stranger, blank, none] = step(reps(), RILEY, RILEY.slice(0, 15), SAM, LEE, PAT, "", null);
-  expect(riley).toEqual({ rep_id: RILEY, rep_name: "Riley Novak", rep_email: "riley@acme.example", took_over_from: "", rep_missing: "" });
+  expect(riley).toEqual({ send_to: RILEY, send_to_email: "riley@acme.example", rep_name: "Riley Novak", took_over_from: "", look_up: RILEY, reason: "" });
   expect(short).toEqual(riley!);
   expect(sam).toEqual({ ...riley!, took_over_from: "Sam Idris" });
-  expect(lee).toEqual({ rep_id: "", rep_name: "", rep_email: "", took_over_from: "", rep_missing: "held: Lee Park left and nobody is named to take over" });
-  expect(stranger!.rep_missing).toBe(`held: owner ${PAT.slice(0, 15)} isn't on the client's rep list`);
-  expect([blank!.rep_missing, none!.rep_missing]).toEqual(Array(2).fill("held: this record has no owner"));
-  expect(repsCode(reps())).not.toContain("sam@acme.example");
+  expect(lee).toEqual({ send_to: "", send_to_email: "", rep_name: "", took_over_from: "", look_up: "000000000000000AAA", reason: "held: Lee Park left and nobody is named to take over" });
+  expect(stranger!.reason).toBe(`held: owner ${PAT.slice(0, 15)} isn't on the client's rep list`);
+  expect([blank!.reason, none!.reason]).toEqual(Array(2).fill("held: this record has no owner"));
+  expect(whoCode(reps())).not.toContain("sam@acme.example");
+});
+
+test("nobody gets a row unless the CRM's own answer says that this very person is active", () => {
+  say([RILEY, "Riley Novak, riley@acme.example"], ["9001", "Pat Osei, pat@acme.example"]);
+  const gets = (owner_id: unknown, crm?: unknown) => { const [x] = run(whoCode(reps()), { owner_id, ...(crm === undefined ? {} : { crm }) }); return [x!.send_to, x!.send_to_email, x!.reason]; };
+  const riley = [RILEY, "riley@acme.example", ""];
+  for (const yes of [user(RILEY), user(RILEY.slice(0, 15), "true"), { Id: RILEY, IsActive: true }]) expect(gets(RILEY, yes)).toEqual(riley);
+  expect(gets(RILEY, user(RILEY, false))).toEqual(["", "", `held: the CRM says owner ${RILEY} isn't active`]);
+  // No answer, somebody else, a failed lookup, no word on it, another word, and two answers that disagree.
+  for (const unclear of [undefined, null, "", {}, { success: true, result: null }, user(SAM), { ...user(RILEY), success: false }, { Id: RILEY }, user(RILEY, null), user(RILEY, "yes")]) expect([unclear, gets(RILEY, unclear)]).toEqual([unclear, ["", "", `held: the CRM didn't say whether owner ${RILEY} is active`]]);
+  expect(gets(RILEY, [user(RILEY), user(RILEY, false)])[0]).toBe("");
+  // HubSpot counts in numbers, and says archived.
+  for (const owner of ["9001", 9001, 9001.0]) expect(gets(owner, { success: true, result: { id: 9001, archived: false } })).toEqual(["9001", "pat@acme.example", ""]);
+  expect(gets("9001", { result: { id: "9001", archived: true } })[2]).toBe("held: the CRM says owner 9001 isn't active");
+  // Whoever took over is the one who has to work there.
+  say([SAM, "left, Riley Novak takes over"]);
+  expect(gets(SAM, user(SAM))[0]).toBe("");
+  expect(gets(SAM, user(RILEY))).toEqual(riley);
+  // A lookup of nothing would stop the run, so with nobody to ask about it asks for an ID nobody has.
+  expect(run(whoCode(reps()), { owner_id: "" }, { owner_id: "42" }).map((x) => x.look_up)).toEqual(["000000000000000AAA", "0"]);
+  // Without a CRM in the workflow, the list decides.
+  expect(run(whoCode(reps(), false), { owner_id: RILEY })[0]).toMatchObject({ send_to: RILEY, reason: "" });
 });
 
 test("when who took over leaves too, the accounts are held, not passed on again, and the list asks", async () => {
@@ -135,7 +164,7 @@ test("when who took over leaves too, the accounts are held, not passed on again,
   say([SAM, "left, Riley Novak takes over"]);
   say([RILEY, "left, Pat Osei takes over"]);
   expect(step(reps(), RILEY)[0]!.rep_name).toBe("Pat Osei");
-  expect(step(reps(), SAM)[0]).toMatchObject({ rep_email: "", rep_missing: "held: Sam Idris left, and so did Riley Novak, who was to take over" });
+  expect(step(reps(), SAM)[0]).toMatchObject({ send_to: "", reason: "held: Sam Idris left, and so did Riley Novak, who was to take over" });
   expect(renderReps("acme", { record: loadReps(t.f, "acme"), problems: [], saved: [], told: [] })).toContain("Sam Idris left, and so did Riley Novak, who was to take over, so what they own is held. Who takes over?");
   expect(repsPart.section(t.f, "acme")!.facts.find((x) => x.key === SAM)!.ask!.question).toBe("Who takes over from Sam Idris?");
 });

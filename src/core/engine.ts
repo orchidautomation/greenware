@@ -66,7 +66,7 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
-import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread, sentAnywayFixes } from "./play-reps.ts";
+import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
 import { oldRowsPrompt, settleOldRows } from "./old-rows.ts";
@@ -773,8 +773,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     const confirm = (p: PlayState) => confirmFixes(f, p, "verify", (id) => verdicts.find((x) => x.id === id)?.status === "passed");
     const open = openFindings(f, play, ruled.open);
     if (open.length) return stopForRuling(f, play, open, confirm);
-    // Every assertion can pass while a row that should be held goes on to a send. No verdict says it, so the engine does.
-    const fixable = [...openFixable(f, play), ...(play.deliverable === "workflow" ? sentAnywayFixes(f, play) : [])];
+    const fixable = openFixable(f, play);
     if (fixable.length) return loopToBuild(f, play, "verify", fixable);
     play = confirm(play);
   }

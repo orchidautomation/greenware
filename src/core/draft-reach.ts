@@ -281,7 +281,7 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
     }
     // Clay's reference says only that the summary's label is a text: it may be the rule's id or its name.
     const label = str(e.routingCriteria);
-    const rule = e.ruleId ?? e.routeId ?? (label ? rules.get(from)?.find((r) => r.id === label || r.name === label)?.id : undefined);
+    const rule = e.ruleId ?? e.routeId ?? e.transitionId ?? (label ? rules.get(from)?.find((r) => r.id === label || r.name === label)?.id : undefined);
     return [{ from, to, ...(typeof rule === "string" ? { rule } : {}), isDefault: e.isDefaultRoute === true || (rule === undefined && /^(?:default|else)$/i.test(label)) }];
   };
   const edges = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -304,21 +304,15 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
   return complete ? [...own, ...added(outgoing), ...added(summarised)] : null;
 }
 
-/**
- * Whether a run takes each connection of a draft, when `is` says what a conditional's rule comes to: true, false, or
- * null when it can't be told. Null when a connection can't be read.
- */
-export function routesWhen(graph: unknown, is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null; isDefault: boolean; named: boolean }[] | null {
-  if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
-  const nodes = graph.nodes as Raw[];
-  return routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : [])?.map((e) => {
-    const gate = nodes.find((n) => idOf(n) === e.from);
-    const answers = gate && e.isDefault ? rulesOf(gate).map((r) => is(gate, r.condition)) : [];
-    const rule = gate && ruleOf(gate, e);
-    // The default route runs only when no rule is true.
-    const taken = answers.length ? (answers.includes(true) ? false : answers.every((x) => x === false) ? true : null) : rule ? is(gate!, rule.condition) : null;
-    return { from: e.from, to: e.to, taken, isDefault: e.isDefault, named: e.isDefault || e.rule !== undefined };
-  }) ?? null;
+/** Every connection of a draft and the route it is, or null when one can't be read. */
+export const draftRoutes = (graph: unknown): Route[] | null =>
+  isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? routesOf(graph.nodes as Raw[], isRecord(graph.summary) ? graph.summary.edges ?? [] : []) : null;
+
+/** The fixed value a step's field holds, through a merge that holds it too, or undefined when nothing settles it. */
+export function fixedField(graph: unknown, node: Raw, field: string): unknown {
+  const nodes = isRecord(graph) && Array.isArray(graph.nodes) ? (graph.nodes as unknown[]).filter(isRecord) : [];
+  const value = fixedInput(node, field, { byId: new Map(nodes.map((n) => [idOf(n), n])), triggers: new Set(nodes.filter((n) => n.nodeType === "trigger").map(idOf)), given: NOTHING_FIXED });
+  return value instanceof AtMost ? value.held : value;
 }
 
 const idOf = (n: Raw) => str(n.id) || str(n.nodeId);

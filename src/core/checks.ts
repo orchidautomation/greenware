@@ -16,6 +16,8 @@ import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { repsGraphErrors } from "./play-reps.ts";
+import { sendToErrors } from "./send-to.ts";
+import { draftFacts } from "./draft-reach.ts";
 import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
@@ -273,6 +275,11 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     if (reps.errors.length) return reps.errors;
     repsHash = reps.hash;
     repsUnchecked = reps.trustsList;
+  } else if (members) {
+    const graph = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    if (graph.exitCode !== 0) return [`could not read the function's steps to check who its sends go to: ${errorMessage(graph.stderr)}`];
+    const sends = sendToErrors({ graph: graph.json, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), who: new Set(), isFunction: "play", body: new Set(members) });
+    if (sends.length) return sends;
   }
 
   const snaps = checkRead(f, play, "build", ["workflows", "snapshots", "list", wf]);
