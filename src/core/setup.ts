@@ -1042,8 +1042,9 @@ export function applySetup(
     return r.exitCode === 0 ? (r.json as { filter?: unknown } | undefined)?.filter : undefined;
   };
   /** A filter in a message or the play's history: itself, or the file on this machine that has it when it lists opt-outs. */
-  const filterSaid = (filter: unknown): string => {
-    const kept = keepFilter(f.root, filter);
+  const leavesOut = (id: string) => prereqs.audiences.some((a) => a.id === id && a.role === "suppression");
+  const filterSaid = (filter: unknown, out = false): string => {
+    const kept = keepFilter(f.root, filter, out);
     return kept.hash ? `the filter in ${keptAt(f.root, kept.hash)}` : JSON.stringify(filter);
   };
   const undoAudienceUpdates = (): string | null => {
@@ -1059,7 +1060,7 @@ export function applySetup(
       return !restored;
     });
     if (!stuck.length) return null;
-    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${filterSaid(c.saved)}, or approve Gate A again to finish the change.`).join(" ");
+    return stuck.map((c) => `Audience ${c.id} (${JSON.stringify(c.name)}) may still hold the reviewed filter although Gate A is not approved: restore it in Clay to ${filterSaid(c.saved, leavesOut(c.id))}, or approve Gate A again to finish the change.`).join(" ");
   };
   const created: string[] = [];
   const fields: Record<string, string> = {};
@@ -1112,13 +1113,13 @@ export function applySetup(
       if (sameFilter(fresh, c.reviewed)) continue; // someone already made the same change
       if (canonical(fresh) !== canonical(c.saved)) throw ask(movedSince(c), changes.map((x) => (x.id === c.id ? withLines({ ...x, saved: fresh }) : x)));
       // Written ahead, so the replaced filter is on record even if gw is stopped mid-approval.
-      const [from, to] = [keepFilter(f.root, c.saved), keepFilter(f.root, c.reviewed)];
+      const [from, to] = [keepFilter(f.root, c.saved, leavesOut(c.id)), keepFilter(f.root, c.reviewed, leavesOut(c.id))];
       appendEvent(f, ref, "note", { audienceUpdate: { id: c.id, name: c.name, from: from.shown, to: to.shown, ...(from.hash ? { fromHash: from.hash } : {}), ...(to.hash ? { toHash: to.hash } : {}), savedCount: c.savedCount, reviewedCount: c.reviewedCount } }, "gate_a");
       updated.push(c);
       const { args, result } = updateFilter(c.id, c.reviewed);
       if (result.exitCode !== 0) failed(args, result);
       const live = readFilter(c.id);
-      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${filterSaid(live ?? null)}. Gate A is not approved.`);
+      if (live === undefined || !sameFilter(live, c.reviewed)) throw new FactoryError(`Clay did not confirm the reviewed filter on audience ${c.id} (${c.name}): it reads ${filterSaid(live ?? null, leavesOut(c.id))}. Gate A is not approved.`);
     }
 
     // The real size of each audience, next to what Plan expected (counts are free reads).
@@ -1127,7 +1128,7 @@ export function applySetup(
       if (!id) continue;
       const savedAudience = call(["audiences", "get", id]) as { filter?: unknown } | undefined;
       if (!savedAudience?.filter || typeof savedAudience.filter !== "object") throw new FactoryError(`Clay returned no filter for audience ${id} (${a.name}); Gate A is not approved.`);
-      const kept = keepFilter(f.root, savedAudience.filter);
+      const kept = keepFilter(f.root, savedAudience.filter, a.role === "suppression");
       audienceFilters[audienceKey(a)] = kept.shown;
       if (kept.hash) audienceFilterHashes[audienceKey(a)] = kept.hash;
       const r = clayx(["audiences", "records", "search-count", "--entity-type", a.entityType, "--audience-id", id], o);
