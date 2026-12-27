@@ -148,30 +148,41 @@ test("a stage that quotes a call recorded long ago doesn't hide that it stops th
   expect(await retry()).toBe("3");
 });
 
-test("so does a stop before the stage's agent starts: a step's name quotes the call, and Clay refuses the draft before Verify", async () => {
-  t = await factoryAtGateA();
-  const ref = { client: "acme", id: "p-01" };
-  const runner = new ScriptedRunner("lookalikes");
-  lostCall("old");
-  resolveInterruptedCall(t.f, "acme", "old", "did-not-happen", { by: "pat" });
-  decideConfirmed(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
-  expect(await advance(t.f, ref, { runner, maxSteps: 1 })).toMatchObject({ stage: "verify", status: "ready" });
-  savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops });
-  ClayTwin.prototype.exec = function (args, cwd, scenario) {
-    if (args.slice(0, 3).join(" ") !== "workflows graph validate") return realExec.call(this, args, cwd, scenario);
-    return { exitCode: 0, stdout: JSON.stringify({ valid: false, errors: [{ message: 'Node "Send (gw client resolve-call acme old did-not-happen)" lost its input' }] }), stderr: "" };
-  };
-  const seen: unknown[] = [];
-  for (let i = 0; i < 4; i++) {
-    if (i) resetForRetry(t.f, ref);
-    const stopped = await advance(t.f, ref, { runner, maxSteps: 1 });
-    expect(stopped).toMatchObject({ stage: "verify", status: "manual", statusMessage: expect.stringContaining("resolve-call acme old did-not-happen") });
-    expect(stopped.attempts.at(-1)!.stage).toBe("build"); // no attempt of Verify is on record
-    const n = next(ref);
-    seen.push([SAME.exec(n.reason)?.[1], others(n)?.includes('gw stop acme/p-01 --comment "<why>"') ?? false]);
-  }
-  expect(seen).toEqual([[undefined, false], ["2", true], ["3", true], ["4", true]]);
-});
+for (const recorded of ["before Build", "during the last Build", "after the stop"] as const) {
+  test(`so does a stop before the stage's agent starts: a step's name quotes a call recorded ${recorded}, and Clay refuses the draft before Verify`, async () => {
+    t = await factoryAtGateA();
+    const ref = { client: "acme", id: "p-01" };
+    const record = () => resolveInterruptedCall(t.f, "acme", "old", "did-not-happen", { by: "pat" });
+    const sample = new ScriptedRunner("lookalikes");
+    const runner: Runner = {
+      name: "records a call",
+      runStage: async (ctx) => {
+        if (ctx.stage === "build" && recorded === "during the last Build") record();
+        return sample.runStage(ctx);
+      },
+    };
+    lostCall("old");
+    if (recorded === "before Build") record();
+    decideConfirmed(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The sample has no holdout data" });
+    expect(await advance(t.f, ref, { runner, maxSteps: 1 })).toMatchObject({ stage: "verify", status: "ready" });
+    savePlay(t.f, { ...loadPlay(t.f, ref), buildLoops: t.f.config.maxBuildLoops });
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      if (args.slice(0, 3).join(" ") !== "workflows graph validate") return realExec.call(this, args, cwd, scenario);
+      return { exitCode: 0, stdout: JSON.stringify({ valid: false, errors: [{ message: 'Node "Send (gw client resolve-call acme old did-not-happen)" lost its input' }] }), stderr: "" };
+    };
+    const seen: unknown[] = [];
+    for (let i = 0; i < 4; i++) {
+      if (i) resetForRetry(t.f, ref);
+      const stopped = await advance(t.f, ref, { runner, maxSteps: 1 });
+      expect(stopped).toMatchObject({ stage: "verify", status: "manual", statusMessage: expect.stringContaining("resolve-call acme old did-not-happen") });
+      expect(stopped.attempts.at(-1)!.stage).toBe("build"); // no attempt of Verify is on record
+      if (!i && recorded === "after the stop") record();
+      const n = next(ref);
+      seen.push([SAME.exec(n.reason)?.[1], i ? n.needsHuman : undefined, others(n)?.includes('gw stop acme/p-01 --comment "<why>"') ?? false]);
+    }
+    expect(seen).toEqual([[undefined, undefined, false], ["2", true, true], ["3", true, true], ["4", true, true]]);
+  });
+}
 
 test("a reopening that leads back to the same Build stop asks for other words than the ones gw wrote", async () => {
   // A plan that never says how the workflow is switched on, whatever it is told.
