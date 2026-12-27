@@ -422,15 +422,16 @@ export function refuseInStage(what: string): void {
 /**
  * `fn` under the play's lease; when another process runs the play, the refusal says to stop it first, and what to run
  * then. `check` refuses words that aren't for the questions as they now read, before anybody is told to stop anything.
+ * `busy`: what to do instead of stopping it, where that isn't the way on.
  */
-export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[]; from?: ReadFrom; check?: () => ReadFrom | undefined | void }, fn: () => T): T {
+export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[]; busy?: string; from?: ReadFrom; check?: () => ReadFrom | undefined | void }, fn: () => T): T {
   try {
     return withPlayLease(f, ref, fn);
   } catch (e) {
     if (!(e instanceof PlayBusyError)) throw e;
-    const again = opts.answers ? rereading(f, ref) : null;
+    const again = opts.answers && !opts.busy ? rereading(f, ref) : null;
     const from = (again ? undefined : opts.check?.()) ?? opts.from;
-    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${again || changeCommand(f, loadPlay(f, ref), words, { ...opts, from, running: true })}`);
+    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${opts.busy ?? (again || changeCommand(f, loadPlay(f, ref), words, { ...opts, from, running: true }))}`);
   }
 }
 

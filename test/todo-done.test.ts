@@ -217,7 +217,7 @@ test("a hand-edited approval record is named as one, at Gate A and at Gate B", a
   // And a play nobody touched still gets the old words for a changed plan.
   writeJson(a, approval);
   writeFileSync(join(playDir(t.f, ref), "plan.md"), `${readFileSync(join(playDir(t.f, ref), "plan.md"), "utf8")}\nedited\n`);
-  expect(gateApprovalProblem(t.f, ref, "A")).toBe("Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again");
+  expect(gateApprovalProblem(t.f, ref, "A")).toBe('Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again: gw reopen acme/todo-approval --gate A --comment "<what to re-check>"');
 });
 
 test("gw todo done on the command line: prints what it recorded and next: gw retry; refused inside a stage", async () => {

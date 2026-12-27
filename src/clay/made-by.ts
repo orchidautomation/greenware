@@ -30,7 +30,7 @@ const isObject = (x: unknown): x is Record<string, unknown> => typeof x === "obj
 const time = (x: unknown): number => (typeof x === "string" ? Date.parse(x) : NaN);
 
 /** What a list of Clay's says of whether something runs or shows: a signal's `runStatus`, a schedule's `status`, an alert's `enabled`, a field's `hidden`. */
-function stateOf(row: Record<string, unknown>): string | undefined {
+export function stateOf(row: Record<string, unknown>): string | undefined {
   const status = row.runStatus ?? row.status;
   if (typeof status === "string" && /^[A-Za-z][\w -]{0,30}$/.test(status)) return status.toLowerCase();
   if (typeof row.enabled === "boolean") return row.enabled ? "enabled" : "disabled";

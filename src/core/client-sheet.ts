@@ -554,6 +554,20 @@ function refuseTyped(f: Factory, clientId: string, a: Pick<Yes, "corrections" | 
   loadClient(f, clientId);
   for (const text of a.corrections ?? []) refuseSecrets(text, "This correction", a.vouched);
 }
+/**
+ * Whether the page has to be read again before anybody's yes to it: what was read of a part is another workspace's, or
+ * from before gw noted which (ORCHID-798), so it counts as nothing and no line stands behind the page they were shown.
+ */
+export function readAgainFirst(f: Factory, clientId: string, a: Pick<Yes, "corrections" | "vouched" | "parts">): boolean {
+  refuseTyped(f, clientId, a);
+  const [client, { read }] = [loadClient(f, clientId), loadNotes(f, clientId)];
+  return (a.parts ?? clientParts()).some((p) => p.id !== "rules" && !!read[p.id] && !readHere(client, read[p.id]!.workspace));
+}
+/** The parts whose last reading failed, or left something unread. */
+export function notReadWhole(f: Factory, clientId: string, parts: readonly ClientPart[] = clientParts()): string[] {
+  const read = lastRead(f, clientId);
+  return parts.filter((p) => read[p.id]?.stopped || read[p.id]?.problems.length).map((p) => PART_NAMES[p.id]);
+}
 /** The files a yes writes are committed, all but a private part's: a client's rep has a work email. */
 function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed: readonly string[], parts: readonly ClientPart[]): void {
   const { domain } = loadClient(f, clientId);
@@ -562,7 +576,7 @@ function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed:
     if (mine.has((/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase())) continue;
     const [contact] = contactDetails(text, domain ? [domain] : []);
     if (contact && /^\s*reps\./i.test(text)) throw new CorrectionError(`The page has no line "${/^\s*([^\s=:]+)/.exec(text)![1]}" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps ${clientId}`);
-    if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files are committed to git. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
+    if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files go into git when you commit the factory. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
 }
 

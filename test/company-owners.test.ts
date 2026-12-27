@@ -19,7 +19,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentRepsHash, loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsInForce, repsPart, saveReps } from "../src/core/reps.ts";
 import { gateDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, gateReview } from "../src/core/gates.ts";
-import { gateReviewLines } from "../src/core/review.ts";
+import { gateBlock, gateReviewLines } from "../src/core/gate-block.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { handoffPlay } from "./handoff-play.ts";
 import { approveShown, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
@@ -561,8 +561,11 @@ test("Gate B says first that owners come from another field now, with one comman
   expect((await advance(t.f, REF, { runner: runner() })).stage).toBe("gate_b");
   expect(gate("B")).not.toContain("your yes at Gate A was to");
   movedTo("audf_owner", "Account Owner");
-  const first = gate("B").split("\n")[0]!;
+  const lines = gate("B").split("\n").map((l) => l.trim());
+  const first = lines[lines.indexOf("READ THIS FIRST") + 1]!;
   expect(first).toContain(`acme's owners come from the company field audf_owner ("Account Owner") now, and your yes at Gate A was to the company field sfdc_owner_id ("Salesforce Owner ID"), so this draft may give records to the wrong owner`);
+  // Beside a prompt too, where the review is no longer on screen.
+  expect(gateBlock(t.f, loadPlay(t.f, REF), "B").beside).toContain("who owns a record is read from another field now");
   type(`${printed(first, "To plan and build")} --no-run`);
   expect(loadPlay(t.f, REF).stage).toBe("plan");
 });

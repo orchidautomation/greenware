@@ -2,6 +2,7 @@ import { readingPart } from "./reading-progress.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
+import { readHere } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { filtersMissing, keepFacts, rawFacts } from "./kept-filter.ts";
@@ -260,7 +261,9 @@ async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFac
   const lists = ["companies", "people"];
   const fieldTypes = ["companies", "people", "deals"];
   const path = join(clientDir(f, clientId), "workspace.json");
-  const prior = readWorkspaceFacts(path);
+  const saved = readWorkspaceFacts(path);
+  // Nothing of another workspace is carried over.
+  const prior = saved && readHere(client, saved.workspaceId ?? undefined) ? saved : null;
   const priorByEntity = new Map<string, Map<string, WorkspaceAudience>>();
   if (prior) {
     for (const [entityType, list] of Object.entries(prior.audiences)) {
@@ -487,14 +490,21 @@ export function readWorkspaceFacts(path: string): WorkspaceFacts | null {
   return parsed.success ? rawFacts(path, parsed.data) : null;
 }
 
+/** Why a valid workspace.json isn't this client's any more: it is of another workspace than the client is pinned to now, or doesn't say of which. */
+export function readElsewhere(f: Factory, clientId: string, path: string): string | null {
+  const facts = readWorkspaceFacts(path);
+  if (!facts || readHere(loadClient(f, clientId), facts.workspaceId ?? undefined)) return null;
+  return facts.workspaceId ? "it was read from another Clay workspace than the client is pinned to now" : "it doesn't say which Clay workspace it was read from";
+}
+
 /**
  * Before a stage reads the client's facts: a workspace.json that is missing, or fails the schema (hand-written,
- * stale format), is collected from Clay. A bad file with Clay unreachable stops the stage with one plain
- * sentence; a missing one lets the stage run with the facts unknown (the rules say so and name the command).
+ * stale format) or holds another workspace's facts, is collected from Clay. A bad file with Clay unreachable stops the
+ * stage with one plain sentence; a missing one lets the stage run with the facts unknown (the rules say so and name the command).
  */
 export async function ensureWorkspaceFacts(f: Factory, clientId: string): Promise<void> {
   const path = join(clientDir(f, clientId), "workspace.json");
-  const problem = workspaceFileProblem(path);
+  const problem = workspaceFileProblem(path) ?? readElsewhere(f, clientId, path);
   // On another machine the committed file counts who a filter names: read the filters again.
   if (!problem && existsSync(path) && !filtersMissing(path)) return;
   try {

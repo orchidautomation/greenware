@@ -6,7 +6,7 @@ import { addResource } from "../src/clay/resources.ts";
 import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
-import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
+import { costShape, creditsSpent, measuredRuns, type PlayMeter, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
 import { spentRecordPath } from "../src/core/spent-record.ts";
 import { manageTestData } from "../src/core/test-data.ts";
@@ -85,6 +85,10 @@ describe("sizing", () => {
     const run = (runId: string, status: string, data: number) => [runId, { runId, workflowId: "wf", status, cost: { data, action: 0 }, kind: "full" as const, shape: "s", seenAt: 0, changedAt: 0, line: 0, final: true as const }] as const;
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30)]), unlisted: [] }, "s", 500)).toEqual({ fit: 1, highest: null, completed: 0 });
     expect(runsThatFit({ runs: new Map([run("a", "failed", 30), run("b", "completed", 10)]), unlisted: [] }, "s", 90)).toEqual({ fit: 3, highest: 30, completed: 1 });
+    // What a run costs on average goes by the completed ones; the costliest is any of them, and says when it didn't finish.
+    const of = (...runs: ReturnType<typeof run>[]) => { const m = measuredRuns({ runs: new Map(runs) } as unknown as PlayMeter)!; return [m.runs, m.total, m.highest, m.top]; };
+    for (const status of ["failed", "waiting", "paused"]) expect(of(run("a", status, 30), run("b", "completed", 10))).toEqual([1, 10, 10, { credits: 30, part: true }]);
+    expect(of(run("a", "failed", 5), run("b", "completed", 10), run("c", "completed", 14))).toEqual([2, 12, 14, { credits: 14, part: false }]);
     // A free run is sized as one credit, never as "any number fits".
     expect(runsThatFit({ runs: new Map([run("a", "completed", 0)]), unlisted: [] }, "s", 90)).toEqual({ fit: 10, highest: 0, completed: 1 });
   });

@@ -14,7 +14,7 @@ import { damagedPlays } from "../src/core/inbox.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { ledgerSince, markLedger } from "../src/core/ledger-mark.ts";
 import { loadPlay, type PlayRef } from "../src/core/play.ts";
-import { gateReviewLines } from "../src/core/review.ts";
+import { gateBlock, gateReviewLines, gateWarnings } from "../src/core/gate-block.ts";
 import * as setup from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideConfirmed as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
@@ -193,7 +193,12 @@ describe("lines of the ledger that hold no record", () => {
     const at = lines.length - 1; // the line before the last
     fs.writeFileSync(ledger(), [...lines.slice(0, at), '{"ts":"2026-01-01T0', "<<<<<<< HEAD", "42", ...lines.slice(at)].join("\n") + "\n");
     const said = `3 lines of clients/acme/ledger.jsonl can't be read (lines ${at + 1}, ${at + 2}, ${at + 3})`;
-    expect(gateReviewLines(t.f, loadPlay(t.f, P), "A")[0]).toEqual({ text: expect.stringContaining(said), tone: "bad" });
+    const first = gateBlock(t.f, loadPlay(t.f, P), "A").sections[0]!;
+    expect([first.id, first.lines[0]]).toEqual(["first", { text: expect.stringContaining(said), severity: "bad" }]);
+    // Gate B says it above the verdict, and an agent hears it at both.
+    const block = gateBlock(t.f, loadPlay(t.f, P), "B");
+    expect(block.sections.map((s) => s.id).slice(0, 1)).toEqual(["first"]);
+    expect(gateWarnings(block)[0]).toContain(said);
     expect(words(gw("show", "acme/p-01").all)).toContain(said);
     const doctor = gw("doctor");
     expect(words(doctor.all)).toContain(`client acme ledger ${said}`);
@@ -203,7 +208,7 @@ describe("lines of the ledger that hold no record", () => {
   test("a file filled with NUL bytes is one, and a whole ledger none", () => {
     spend(12);
     expect(readLedger(t.f, "acme").unread).toEqual([]);
-    expect(gateReviewLines(t.f, loadPlay(t.f, P), "A")[0]!.text).not.toContain("ledger.jsonl");
+    expect(gateReviewLines(t.f, loadPlay(t.f, P), "A").map((l) => l.text).join("\n")).not.toContain("ledger.jsonl");
     fs.writeFileSync(ledger(), Buffer.alloc(400));
     expect(readLedger(t.f, "acme").unread).toEqual([1]);
   });

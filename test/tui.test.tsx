@@ -74,6 +74,11 @@ test("the board renders plays × stages, and approving a gate with `a` advances 
   // One key never approves: the confirm step shows what is being approved and waits for the word.
   await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
   expect(loadPlay(t.f, p).stage).toBe("gate_a");
+  // The review is longer than this screen: it is read to its end before the word counts.
+  for (let i = 0; i < 5; i++) {
+    s.mockInput.pressKey("\x1b[6~");
+    await s.renderOnce();
+  }
   await s.mockInput.typeText("approve");
   await s.renderOnce();
   s.mockInput.pressEnter();
@@ -128,6 +133,7 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   const s = await render(kicked);
   s.mockInput.pressKey("a");
   const frame = await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
+  expect(frame).toContain("VERDICT");
   expect(frame).toContain("confirmed on real records");
   await s.mockInput.typeText("yes");
   s.mockInput.pressEnter();
@@ -140,8 +146,8 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   expect(loadPlay(t.f, p).stage).toBe("gate_b");
   expect(kicked).toEqual([]);
   const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");
-  expect(lines).toContain("Verification (verification.json)");
-  expect(lines).toContain("Audit (audit.json)");
+  expect(lines).toContain("confirmed on real records");
+  expect(lines).toMatch(/^ *Audit: /m);
 }, 30_000);
 
 test("the board keeps what was typed for a rejection gw refused: the next x opens with it", async () => {

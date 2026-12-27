@@ -20,7 +20,9 @@
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not_in` doesn't count a record whose field is blank
 //   ownerOn: "companies" when the owner's ID is a field of companies and not of deals, "nowhere" when it is on neither
-//   agents: the Claygents, and which of them have a tool: [false, true], or "gone" or "busy" for one Clay lists but doesn't find, or gives no answer about     dates: how many companies hold each date field: { audf_old: 0 }
+//   agents: the Claygents, and which of them have a tool: [false, true], "strange" with a tool gw doesn't know, or "gone" or "busy" for one Clay lists but doesn't find, or gives no answer about     dates: how many companies hold each date field: { audf_old: 0 }
+//   users: whom Clay links each of its users to: [[], [{ source, externalId }]], or "gone" for one it lists but doesn't find
+//   functions: the list of functions, where it isn't one of a workflow and one of a table
 //   whoami: { exit, times, after }: whoami fails so often with this exit, once there were so many calls
 //   noSalesforce: none is connected
 //   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
@@ -317,8 +319,14 @@ if (three === "audiences records search-ids") ok({ data: [8801, 8802] });
 if (three === "audiences records get" && flag("--entity-type") === "companies") ok({ data: [0, 1].map((i) => ({ recordId: 8803 + i, fields: { kestrel_stage: s.is.select ? selectValue(i) : null, org_name: "Ptarmigan Ltd", ...(s.is.ownerOn === "companies" ? { sfdc_owner_id: `005SIM00000000${i + 1}AAA` } : {}) } })) });
 if (three === "audiences records get") ok({ data: [{ recordId: 8801, fields: { sfdc_owner_id: "005SIM000000001AAA", deal_name: "Ptarmigan renewal" } }, { recordId: 8802, fields: { sfdc_owner_id: "005SIM000000002AAA" } }] });
 
-if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "robin@client.example", role: "workspace-admin" }] });
-if (two === "users external-ids") ok({ identities: [{ source: "salesforce", externalId: "005SIM000000001AAA" }] });
+// Whom Clay links each user to: a list, or "gone" for one it lists but doesn't find.
+const users: unknown[] = s.is.users ?? [[{ source: "salesforce", externalId: "005SIM000000001AAA" }]];
+if (two === "users list") ok({ data: users.map((_, i) => ({ id: String(7 + i), name: "Robin Quill", email: "robin@client.example", role: "workspace-admin", status: "active" })) });
+if (two === "users external-ids") {
+  const identities = users[Number(args[2]) - 7];
+  if (identities === "gone") fail(6, "not_found", "No such user in this workspace");
+  ok({ identities });
+}
 if (two === "app-accounts list" && s.is.noSalesforce) ok({ data: [] });
 if (two === "app-accounts list") ok({ data: [{ id: "aa_9z8y7", name: "Kestrel CRM", type: "salesforce", isClayManaged: false }] });
 const agents: (boolean | string)[] = s.is.agents ?? [true];
@@ -326,8 +334,8 @@ const agent = two === "claygents get" ? agents[Number(args[2]!.slice("c_1a2b".le
 if (agent === "gone") fail(6, "not_found", "No such Claygent");
 if (agent === "busy") fail(5, "server_error", "try later");
 if (two === "claygents list") ok({ data: agents.map((_, i) => ({ id: `c_1a2b${3 + i}`, name: "Ptarmigan researcher" })) });
-if (two === "claygents get") ok({ id: args[2], name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: !agent ? [] : [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
-if (two === "functions list") ok({ data: [{ id: "workflow:wf_theirs1", kind: "workflow_function", name: "Ptarmigan check" }] });
+if (two === "claygents get") ok({ id: args[2], name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: !agent ? [] : [{ type: "integration", key: agent === "strange" ? "ptarmigan-made-this-up" : "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
+if (two === "functions list") ok({ data: s.is.functions ?? [{ id: "wf_theirs1", kind: "workflow_function", name: "Ptarmigan check", description: null, source: "custom" }, { id: "t_theirs1", kind: "table_function", name: "Ptarmigan table", description: null, source: "custom" }] });
 if (three === "workflows actions list") ok({ data: [{ packageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", actionKey: "salesforce-lookup-via-soql", creditCost: s.is.queryCost ?? 0 }] });
 if (three === "workflows actions test") {
   const q = JSON.parse(flag("--inputs")!).soql_query as string;

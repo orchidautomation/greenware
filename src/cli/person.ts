@@ -1,7 +1,7 @@
 import { FactoryError } from "../core/factory.ts";
 import { type ApprovalFlags, ReasonShown } from "../core/gates.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
-import { AddressError, KEEP_ADDRESS } from "../core/kept-addresses.ts";
+import { AddressError } from "../core/kept-addresses.ts";
 import { inStage } from "../core/questions.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { refusalPrinted } from "../core/printed.ts";
@@ -62,7 +62,7 @@ export async function askingOfAddresses<T>(run: (address: readonly string[]) => 
       for (const x of wrap(visible(e.why), termWidth())) at.print(yellow(x));
       const asker = at.ask();
       try {
-        if (!yesOr(await asker.question(KEEP_ADDRESS), false)) {
+        if (!yesOr(await asker.question(e.question), false)) {
           for (const x of wrap(`Nothing was saved. ${visible(e.onList)}`, termWidth())) at.print(x);
           return null;
         }

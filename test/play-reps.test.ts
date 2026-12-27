@@ -30,8 +30,8 @@ import { nextStep } from "../src/core/next.ts";
 import { testableCommand } from "../src/core/made-events.ts";
 import { readOnlyCommand } from "../src/core/read-only-functions.ts";
 import { quotedName } from "../src/core/fields.ts";
-import { confirmedLines, confirmedOpening } from "../src/core/confirmed.ts";
-import { gateReviewLines, gateSummary } from "../src/core/review.ts";
+import { confirmedOpening } from "../src/core/confirmed.ts";
+import { gateBlock, gateReviewLines, inShort } from "../src/core/gate-block.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -80,7 +80,11 @@ const edit = (file: string, fn: (text: string) => string) => writeFileSync(join(
 const approve = (comment: string, report?: (l: string) => void) => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment, asIs: true, report });
 /** As someone who read the gate's list, that nobody has a rep included. */
 const approveRead = (comment: string) => approveShown(t.f, REF, { by: "dana", comment, asIs: true });
-const lines = () => gateReviewLines(t.f, loadPlay(t.f, REF), "A").map((l) => l.text);
+/** Gate A's lines, from the first a person reads: under the play, the workspace and "read this first". */
+const lines = () => {
+  const [, , top, ...rest] = gateReviewLines(t.f, loadPlay(t.f, REF), "A").map((l) => l.text.trim());
+  return top === "READ THIS FIRST" ? rest : [top!, ...rest];
+};
 const confirm = (...entries: [string, string][]) => saveReps(t.f, "acme", entries.map(([id, words]) => readRep(id, words)), "dana");
 /** Everything the play folder and the event log hold, but the stage's own private copy of the client folder. */
 const everything = (at = dir()): string => readdirSync(at, { withFileTypes: true }).filter((x) => x.name !== ".greenware").map((x) => (x.isDirectory() ? everything(join(at, x.name)) : readFileSync(join(at, x.name), "utf8"))).join("\n");
@@ -89,7 +93,6 @@ const everything = (at = dir()): string => readdirSync(at, { withFileTypes: true
 
 test("Gate A leads with it, and asks once about the owner nobody has identified", () => {
   expect(lines()[0]).toBe("Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme. To approve a play that hands nothing to anyone, answer \"1: hold-their-accounts\"");
-  expect(gateSummary(t.f, loadPlay(t.f, REF), "A")).toStartWith("nothing is handed off without: client reps");
   expect(readFileSync(join(dir(), "plan.md"), "utf8").split("## ")[0]).toContain("**Without this, nothing will be handed off:");
   expect(prereqs().decisions.map((d: { id: string }) => d.id)).toEqual([REPS_DECISION]);
   expect(prereqs().decisions[0].question).toBe(`Who is this deal owner? Write a name, a work email and "active", or "left" and who takes over. ${RILEY} (2 won)`);
@@ -410,14 +413,14 @@ async function toGateB() {
   expect(built.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
   return built;
 }
-const gateB = (play: ReturnType<typeof loadPlay>) => gateReviewLines(t.f, play, "B").map((l) => l.text);
+const gateB = (play: ReturnType<typeof loadPlay>) => gateReviewLines(t.f, play, "B").map((l) => l.text.trim());
 
 test("Build passes the first time, every row with an active rep goes to them, and a list that changes later is told", async () => {
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
   const built = await toGateB();
   expect(gateB(built)).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
-  expect(gateSummary(t.f, built, "B")).not.toContain("handed off");
+  expect(JSON.stringify([inShort(gateBlock(t.f, built, "B")), gateBlock(t.f, built, "B").beside])).not.toContain("handed off");
   // The event log has owner IDs only.
   expect(JSON.stringify(readEvents(t.f, REF))).not.toContain("Riley");
   const hash = snapshotOf(t.f, REF)!.repsHash;
@@ -803,7 +806,7 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   await go(t.f);
   expect(stands(t.f)).toEqual(["gate_b", "gate"]);
   // The factory's own rules leave build/notes.md out, so only the reports are named.
-  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("to git"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are saved to git all the same, because this play can't go on from another computer without them`]);
+  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("for git to take"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are left for git to take all the same, because this play can't go on from another computer without them`]);
   const atB = clone();
   yes(t.f);
   const approved = clone();
@@ -888,7 +891,7 @@ test("every file a play needs that names a rep is said, and whether git takes it
   mkdirSync(join(dir(), "deliverables"), { recursive: true });
   for (const x of ["contract.json", "plan.md", "golive.md", "deliverables/workflow.mmd", "deliverables/results.csv", "verification.md", "audit.md"]) appendFileSync(join(dir(), x), `\n${NAMES}\n`);
   const all = ["contract.json", "plan.md", "golive.md", "verification.md", "audit.md", "deliverables/workflow.mmd"];
-  const saved = said().split(". ").find((x) => x.includes("saved to git all the same"))!;
+  const saved = said().split(". ").find((x) => x.includes("left for git to take all the same"))!;
   for (const x of all) expect([x, saved.includes(`${x} (${EMAIL})`)]).toEqual([x, true]);
   // Rows a play found aren't among them, also where an older factory .gitignore lets them in: no play stops without those.
   expect(said()).not.toContain("results.csv");
@@ -901,7 +904,7 @@ test("every file a play needs that names a rep is said, and whether git takes it
   expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/verification.md", "plays/acme/p-01/audit.md")).toBe("");
   git("add", "-f", "plays/acme/p-01/audit.md");
   expect(said()).toContain(`Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (${EMAIL}) out of git, and this play can't go on from another computer without it.`);
-  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are saved to git all the same`);
+  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are left for git to take all the same`);
 });
 
 test("a git that hangs costs a screen one second once, not each time it is drawn", async () => {
@@ -1074,7 +1077,7 @@ test("a play whose idea names a published one says at both gates that the first 
   await go();
   acceptAllDefaults(t.f, second);
   expect(await go()).toMatchObject({ stage: "gate_a" });
-  const said = (at: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, second), at).map((l) => l.text);
+  const said = (at: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, second), at).map((l) => l.text.trim());
   const rest = `(workflow ${old}), and this play doesn't change or replace it: it builds a second workflow. acme/p-01 keeps running until you unpublish it in Clay. If this one is to replace it, do that before this one goes live, or both run`;
   expect(said("A")).toContain(`acme/p-01 was published ${rest}`);
   decideGate(t.f, second, { gate: "A", decision: "approved", by: "dana" });
@@ -1166,8 +1169,11 @@ test("when nobody gets anything, Gate B leads with it; and it never claims what 
   const built = await toGateB();
   const none = `Nobody gets any of the 3 real rows tested (3: the CRM says the rep isn't active), so no check shows that a rep gets anything. To test rows whose owner is on the rep list: gw reject acme/p-01 --gate B --to verify --comment "run rows whose owner is on the rep list"`;
   // Right after what was confirmed on real records.
-  expect(gateReviewLines(t.f, built, "B")[confirmedLines(t.f, built).length]).toEqual({ text: none, tone: "bad" });
-  expect(gateSummary(t.f, built, "B")).toStartWith(`${confirmedOpening(t.f, built).join(" ").replace(/\.$/, "")} · nothing would be handed off`);
+  const read = gateBlock(t.f, built, "B").sections.find((s) => s.id === "verdict")!.lines;
+  const confirmed = confirmedOpening(t.f, built);
+  expect(read.slice(0, confirmed.length).map((l) => l.text)).toEqual(confirmed);
+  expect(read[confirmed.length]).toEqual({ text: none, severity: "bad" });
+  expect(gateBlock(t.f, built, "B").beside).toContain("nothing would be handed off");
 
   const snap = snapshotOf(t.f, REF)!;
   const draft = clayx(["workflows", "graph", "get", snap.workflowId, "--mode", "full"], { factory: t.f, client: loadClient(t.f, "acme"), play: built, mode: "twin", stage: "verify" }).json as { nodes: { id: string; name: string }[] };
