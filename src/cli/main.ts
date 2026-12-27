@@ -1160,14 +1160,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
-      const ready = listPlays(f).filter((x) => sound(x) && (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
+      const plays = listPlays(f).filter(sound);
+      const ready = plays.filter((x) => (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
       /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
       const alreadyRunning: { ref: string; lease: PlayBusyError["lease"] }[] = [];
       const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
         if (!io.json) io.print(`${refString(x)}: another gw already has it (pid ${lease.pid} on ${lease.host}), so this one leaves it alone.`);
         alreadyRunning.push({ ref: refString(x), lease });
       };
-      for (const x of listPlays(f).filter((p) => p.status === "running" && sound(p) && !isHeld(p) && !ready.some((r) => refString(r) === refString(p)))) {
+      for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
         const run = inspectRun(f, x);
         if (run.state === "live" && run.lease) leave(x, run.lease);
       }
