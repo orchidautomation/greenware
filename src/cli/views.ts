@@ -19,7 +19,8 @@ import { type Next, nextStep } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
-import { loadReading, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
@@ -186,7 +187,7 @@ export function showJson(f: Factory, play: PlayState) {
     idea: play.idea,
     blueprint: play.blueprint,
     dir,
-    reading: loadReading(f, play),
+    reading: currentReading(f, play),
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(play, x.id) })),
@@ -222,7 +223,7 @@ export function questionsJson(f: Factory, play: PlayState) {
   const q = loadQuestions(f, play);
   return {
     ref: refString(play),
-    reading: loadReading(f, play),
+    reading: currentReading(f, play),
     open: openQuestions(q).map((x) => x.id),
     questions: (q?.questions ?? []).map((x) => ({
       id: x.id,

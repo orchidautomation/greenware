@@ -4,7 +4,8 @@ import { advance } from "../core/engine.ts";
 import { addClient, initFactory, stateDir } from "../core/factory.ts";
 import { decideGate } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { createPlay, loadReading, playDir, readingLines } from "../core/play.ts";
+import { createPlay, playDir, readingLines } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, loadQuestions, openQuestions } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, red, termWidth, truncate } from "./format.ts";
@@ -44,7 +45,7 @@ export async function runDemo(log: Log = console.log): Promise<{ dir: string; pl
   log(`${green("✓")} ${"Idea".padEnd(9)}${truncate(IDEA, width - 11)}`);
   const ref = createPlay(f, "acme", IDEA, { id: "lookalikes" });
   let play = await advance(f, ref);
-  const reading = loadReading(f, ref);
+  const reading = currentReading(f, ref);
   if (reading) for (const l of readingLines(reading)) detail(l);
   const open = openQuestions(loadQuestions(f, play));
   step(play, `${open.length} question${open.length === 1 ? "" : "s"} only you can answer`);

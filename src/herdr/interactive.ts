@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
+import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, openGateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
@@ -330,7 +331,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   try {
     for (const play of plays) {
       // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
-      const reading = loadReading(f, play);
+      const reading = currentReading(f, play);
       const readingNow = () => JSON.stringify([loadReading(f, play), (loadQuestions(f, play)?.questions ?? []).filter((x) => x.question === READING_QUESTION).map((x) => x.answer)]);
       const readingShown = readingNow();
       if (reading) {

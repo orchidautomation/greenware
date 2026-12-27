@@ -67,6 +67,7 @@ import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
 import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtifactErrors } from "./artifacts.ts";
+import { rawIdErrors, sentBackForIds } from "./raw-ids.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
@@ -1667,7 +1668,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = [...openPlanErrors(ctx.dir), ...decisionErrors(ctx.dir, play.deliverable), ...riskErrors(ctx.dir), ...testCaseErrors(ctx.dir), ...repsPlanErrors(f, play)];
     if (!errors.length && play.stage === "spec" && buildsFunction(play.deliverable)) errors = decisionErrors(ctx.dir, play.deliverable);
     if (!errors.length && play.stage === "plan" && play.deliverable === "workflow") errors = untrueReasons(f, play);
-    // Beside whatever else is wrong, so one more attempt can settle all of it.
+    // Beside whatever else is wrong, so one more attempt can settle all of it. Sent back once, while an attempt is left: a
+    // question asked badly is still one the person can answer, so it never stops the play.
+    if (play.stage === "clarify" && existsSync(join(ctx.dir, "questions.json"))) {
+      const before = { ...play, attempts: play.attempts.slice(0, -1) };
+      const flawed = trailingFlawed(before);
+      const told = flawed > 0 && before.attempts.filter((a) => a.stage === "clarify" && a.outcome === "flawed").slice(-flawed).some((a) => sentBackForIds(a.errors));
+      if (!told && flawed + 1 < f.config.maxStageAttempts) errors = [...errors, ...rawIdErrors(safeQuestions(f, play)?.questions ?? [])];
+    }
     if (wroteItself) errors = [...errors, plannerWrote(play.deliverable)];
     if (!errors.length && play.deliverable === "segment" && play.stage === "spec") errors = checkSegmentCount(f, play);
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
