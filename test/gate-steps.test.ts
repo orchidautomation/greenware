@@ -1,9 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { spentRecordPath } from "../src/core/spent-record.ts";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, openGateReview } from "../src/core/gates.ts";
+import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -11,7 +12,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** The steps a person has to look at, at Gate B and in ops.md (ORCHID-752), on the sample play from idea to Document. */
 // A whole play, from idea to Document: about 40 seconds on a free machine.
@@ -73,10 +74,12 @@ const stepLines = (ref: Play) => {
 };
 /** The same lines once a person opens the review, which reads the draft in Clay again. */
 const opened = (ref: Play) => {
-  expect(openGateReview(t.f, ref, "B").hash).toMatch(/^[0-9a-f]{64}$/);
+  expect(reviewGate(t.f, ref, "B").hash).toMatch(/^[0-9a-f]{64}$/);
   return stepLines(ref);
 };
 const approve = (ref: Play) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+/** Opens the review, then approves it. */
+const approveSeen = (ref: Play) => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
 /** Publishes and documents an approved play, and gives ops.md. */
 const documented = async (ref: Play) => {
   await advance(t.f, ref, { runner: scripted });
@@ -96,7 +99,7 @@ const tested = (ref: Play) => new Set((JSON.parse(readFileSync(join(playDir(t.f,
 test("the sample play: its suppression function was read and stays inside Clay, so Gate B and ops.md list only the gated saves to Audiences, which run once live", async () => {
   const ref = await gateB();
   expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
-  approve(ref);
+  approveSeen(ref);
   const ops = await documented(ref);
   expect(ops).toContain("## First live check\n\nGreenware's tests don't prove these 2 steps");
   expect(ops).toContain('- "Write to Audiences: held:pending_ae_review": writes to Audiences\n');
@@ -110,7 +113,7 @@ test("a function that posts to Slack from right after Verify: Gate B and ops.md 
   const step = `${SLACK}. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the function behind it (t_suppress) has changed since`;
   expect(stepLines(ref)).toEqual([CHANGED, heading(3), `  "Suppression check": ${step}. Once live, it acts on real people`, ...SAVES]);
   // Nobody has opened the review, and it holds news: approving stops once to show it.
-  expect(() => approve(ref)).toThrow("nobody has been shown these steps yet");
+  expect(() => approve(ref)).toThrow("because you haven't been shown this review yet.");
   approve(ref);
   const ops = await documented(ref);
   expect(ops).toContain('## First live check\n\n**Changed since it was tested:** "Suppression check" now sends or writes outside Clay. Look at it in Clay before anything else.\n\nGreenware\'s tests don\'t prove these 3 steps');
@@ -122,7 +125,7 @@ test("a function that starts to post while the play waits at Gate B: approving s
   const ref = await gateB();
   expect(stepLines(ref)).toEqual([heading(2), ...SAVES]);
   addColumn("Post it", "slack-send-message");
-  expect(() => approve(ref)).toThrow(`Gate B: nothing was approved, because Clay shows something other than the review last shown:\n- "Suppression check" wasn't there: ${SLACK}. ${BEGAN}`);
+  expect(() => approve(ref)).toThrow(`Gate B: nothing was approved, because you haven't been shown this review yet. Since the play reached Gate B:\n- "Suppression check" wasn't there: ${SLACK}. ${BEGAN}`);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(stepLines(ref)[0]).toBe(CHANGED);
   // It is taken out again, which is one more review to read, and it comes back once the gate is behind us.
@@ -215,7 +218,8 @@ test("a play an older gw brought to Gate B: a harmless function it couldn't judg
       delete at.judged;
     }
   });
-  // It kept no reading of the draft either.
+  // It kept no copy of the play's records, and no reading of the draft either.
+  rmSync(spentRecordPath(t.f, ref));
   rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"));
   expect(opened(ref)).toEqual([heading(2), ...SAVES]);
   addColumn("Post it", "slack-send-message");

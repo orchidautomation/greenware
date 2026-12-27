@@ -7,12 +7,13 @@ import type { Factory } from "./factory.ts";
 import { canonical } from "./integrity.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
+import { hideClay, holdsMarker } from "./private-data.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 
 /**
  * Go-live edits: what must change between the tested draft and the published workflow (a run mode set to
- * production, a schedule's end date). Plan writes them in golive.md, Gate A approves them, the tested draft
+ * live, a schedule's end date). Plan writes them in golive.md, Gate A approves them, the tested draft
  * never holds them, Gate B shows exactly what will go live, and Publish (the engine, after Gate B) applies them,
  * reads each one back and checks that nothing else changed before it publishes.
  *
@@ -94,6 +95,7 @@ export function parseGoLive(text: string): GoLivePlan {
   lines.forEach((raw, i) => {
     if (!ARROW.test(raw)) return;
     const at = `golive.md line ${i + 1}`;
+    if (holdsMarker(raw)) return void errors.push(`${at} holds a placeholder Greenware put where Clay has a credential, and going live would write it over the working value; edit a setting that holds no credential, or leave this one for a person to change in Clay`);
     const node = NODE_LINE.exec(raw);
     const trigger = node ? null : TRIGGER_LINE.exec(raw);
     const m = node ?? trigger;
@@ -110,7 +112,7 @@ export function parseGoLive(text: string): GoLivePlan {
     if (!parts) return void errors.push(`${at}: ${shape}`);
     const from = json(parts[0]);
     const to = json(parts[1]);
-    if (!from.ok || !to.ok) return void errors.push(`${at}: from and to must be JSON values (strings in double quotes, e.g. "test" → "production"); got ${JSON.stringify(parts[0])} → ${JSON.stringify(parts[1])}`);
+    if (!from.ok || !to.ok) return void errors.push(`${at}: from and to must be JSON values (strings in double quotes, e.g. "test" → "live"); got ${JSON.stringify(parts[0])} → ${JSON.stringify(parts[1])}`);
     if (isDeepStrictEqual(from.value, to.value)) return void errors.push(`${at}: from and to are the same value, so nothing changes`);
     edits.push({ line: i + 1, target, path, from: from.value, to: to.value });
   });
@@ -125,6 +127,53 @@ export function parseGoLive(text: string): GoLivePlan {
   }
   if (!edits.length && !errors.length) errors.push(`golive.md names no edit; ${shape}, or write only the word none when nothing changes at go-live`);
   return { edits, errors };
+}
+
+/** The one run mode that goes live. Build's live-run check asks for exactly this, and so does the client's field map (fields.ts). */
+export const LIVE_RUN = "live";
+
+/** Every fixed value something set at go-live holds: `{type, value}`, a merge step's candidates, or the value itself. */
+function literals(v: unknown): unknown[] {
+  if (Array.isArray(v)) return v.flatMap(literals);
+  if (!isRecord(v)) return [v];
+  return "value" in v ? literals(v.value) : "candidates" in v ? literals(v.candidates) : [];
+}
+
+export const isRunMode = (key: string) => inputKey(key) === "runmode";
+/** What an edit sets a run mode to, whether its path names the run mode or it replaces a value around it. */
+function runModesSet(path: readonly string[], to: unknown): unknown[] {
+  if (path.some(isRunMode)) return path.at(-1) === "type" ? [] : literals(to);
+  if (Array.isArray(to)) return to.flatMap((v) => runModesSet([], v));
+  return isRecord(to) ? Object.entries(to).flatMap(([k, v]) => runModesSet([k], v)) : [];
+}
+
+/** Every value an edit sets a run mode to; none when it sets no run mode. */
+export const runModeSetBy = (e: GoLiveEdit): unknown[] => runModesSet(e.path, e.to);
+
+/** A conditional on the run mode in plan.md's node list or table (never its prose). */
+const RUN_MODE_GATE = /^\s*(?:\d+[.)]|[-*|])(?=.*\brun[\s_-]?mode\b).*\bconditional\b/i;
+const runModeIs = (value: string) => new RegExp(`\\brun[\\s_-]?mode\\b[\`"\\s]*(?:equals?|==?|is)[\`"\\s]*${value}(?![\\w-])`, "i");
+const [IS_LIVE, IS_PRODUCTION] = [runModeIs("live"), runModeIs("prod(?:uction)?")];
+/** The run mode check in this line opens for "production" and not for "live". Another field may have a value of that name: a tier `production` that leads to somebody. */
+const testsProduction = (line: string): boolean =>
+  !IS_LIVE.test(line) && (IS_PRODUCTION.test(line) || (/`"?prod(?:uction)?"?`\s*(?:→|->)/i.test(line) && !/`"?live"?`|"live"/.test(line)));
+
+/**
+ * A run mode that would never go live: golive.md sets it to one value and the live-run check asks for another, so every
+ * step behind the check stays off for good, and nothing fails. There is one value, "live", in the edit and in the check.
+ * The value belongs in a merge step. A step that calls something may take a `run_mode` of its own with other values, so an
+ * edit anywhere else counts only when the plan has a live-run check that no edit opens.
+ */
+export function runModeErrors(edits: readonly GoLiveEdit[], planText: string): string[] {
+  const lines = planText.split("\n");
+  const set = edits.filter((e) => e.target.kind === "node").map((edit) => ({ edit, to: runModesSet(edit.path, edit.to) })).filter((x) => x.to.length);
+  const opened = set.some((x) => x.to.every((v) => v === LIVE_RUN));
+  const checked = lines.some((l) => RUN_MODE_GATE.test(l));
+  return [
+    ...set.filter(({ edit, to }) => to.some((v) => v !== LIVE_RUN) && (edit.path[0] === "mergeInputMappingConfig" || (checked && !opened))).map(({ edit, to }) =>
+      `golive.md line ${edit.line} sets the run mode to ${show(to.find((v) => v !== LIVE_RUN))} at go-live, but the live-run check asks for "${LIVE_RUN}", so the steps behind it would never run. Set it to "${LIVE_RUN}", and have the check test run_mode Equal "${LIVE_RUN}"`),
+    ...lines.flatMap((l, i) => (RUN_MODE_GATE.test(l) && testsProduction(l) ? [`plan.md line ${i + 1} has the live-run check test the run mode for "production". Test for "${LIVE_RUN}", the value golive.md sets`] : [])),
+  ];
 }
 
 /** golive.md in a play folder, or null when the plan declared none. */
@@ -168,7 +217,7 @@ export function holds(obj: unknown, path: string[], value: unknown): boolean {
 }
 
 export const shown = (obj: unknown, path: string[]) => {
-  const v = valueAt(obj, path);
+  const v = valueAt(hideClay(obj), path);
   return v === MISSING ? "(unset)" : show(v);
 };
 

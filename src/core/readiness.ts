@@ -4,6 +4,7 @@ import { currentDecisions, HOLDOUTS_KEY, holdoutsDecision } from "./decisions.ts
 import { CLIENT_CLAUDE_MD, clientDir, type Factory, listClients, loadClient } from "./factory.ts";
 import { COMMON_CONCEPTS, fieldMapStatus, quotedName, suggestedField } from "./fields.ts";
 import { writeAtomic } from "./fsutil.ts";
+import { buildSheet } from "./client-sheet.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { workspaceFileProblem } from "./workspace.ts";
 import { listPlays } from "./play.ts";
@@ -197,7 +198,17 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
       : missingCore.length
         ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
         : `${standards.length} set`,
-    next: has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
+    next: has("standards.proposed.json") ? `gw client sheet ${clientId}` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
+  });
+  const sheet = buildSheet(f, clientId);
+  add({
+    key: "sheet",
+    label: "Client sheet",
+    title: "Client sheet (one page of what is known, approved by a person)",
+    required: false,
+    state: sheet.approved ? (sheet.approved.current ? "done" : "pending") : "missing",
+    detail: sheet.approved ? `approved by ${sheet.approved.by}, ${sheet.approved.at.slice(0, 10)}${sheet.approved.current ? "" : "; it reads differently now"}` : "never approved",
+    next: sheet.approved?.current ? undefined : template ? first : `gw client sheet ${clientId}`,
   });
   const goldenFor = ["customer.definition", "reach.company.exclude"].filter((k) => !standards.find((s) => s.key === k)?.golden.length);
   add({

@@ -27,6 +27,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first) the reading s
 |---|---|
 | `routing.owner` decision with the rule order | `gw client decide acme routing.owner "existing owner, then territory (country + headcount), then weighted round-robin"` |
 | The rep roster | `gw client decide acme routing.roster "dana.ortiz:2, sam.lee:1, priya.nair:1 (weights)" --note "RevOps sheet, 2026-11"` |
+| Who each rep is: CRM owner ID and work email | `gw client reps acme` ([Route to reps](/cookbook/route-to-reps)); the roster above only sets the weights |
 | `reach.person.exclude` standard | `gw client standard acme reach.person.exclude --rule "Students, job seekers, competitors and people in restricted countries never get a sequence"` (they still get a path) |
 | A routing holdout | 50–100 historical leads with who they went to and what happened, plus about 10 personal-email cases |
 
@@ -119,17 +120,19 @@ gw answer acme/inbound-01 Q7 "Object body: email, first_name, last_name, company
 gw answer acme/inbound-01 --defaults
 gw show acme/inbound-01
 gw approve acme/inbound-01 --gate A
+gw show acme/inbound-01                   # the Gate B review; the approval covers what you read here
 gw approve acme/inbound-01 --gate B
 ```
 
 The holdout here is the sample file. For a real client, use your own export with the same columns.
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7` line (the recorded play asks only `Q1` and `Q2`). The recorded play also wants a `closed_won` holdout, so approve its gates with these two lines instead:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7` line (the recorded play asks only `Q1` and `Q2`). The recorded play also wants a `closed_won` holdout, so approve its gates with these lines instead:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
 gw approve acme/inbound-01 --gate A --waive-gold "practice run"
+gw show acme/inbound-01
 gw approve acme/inbound-01 --gate B --accept-unverified "practice run"
 ```
 

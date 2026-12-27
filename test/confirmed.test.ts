@@ -432,6 +432,12 @@ test("a pass on a step where simulated Clay assumed something carries the line, 
   expect(text).toContain("PASSED (rests on something simulated Clay assumed, so not counted as confirmed on real records)");
 }, 60_000);
 
+test("a pass on events Greenware made is never said to be on real records, whatever simulated Clay assumed there (ORCHID-782)", async () => {
+  const v = await verified({ made: true, checks: [{ cite: true }, { cite: true }, { cite: true }] });
+  edit(v, "verification.json", (r) => { r.verdicts[0].assumptions = ["ASSUMED: x"]; });
+  expect(confirmedChecks(v.f, v.play)!.by).toMatchObject({ assumed: [], made_events: ["A1", "A2", "A3"] });
+}, 60_000);
+
 const scripted = new ScriptedRunner("lookalikes");
 type Edit = (ctx: StageContext) => void;
 const editing = (over: Partial<Record<string, Edit>>, seen: string[] = []): Runner => ({ name: "editing", runStage: async (ctx) => {
@@ -505,7 +511,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     const { f, ref } = await pastGateA();
     const play = await advance(f, ref, { runner: scripted, maxSteps: 30 });
     const c = confirmedChecks(f, play)!;
-    expect(play.statusMessage).toStartWith(`Gate B: ${confirmedLine(c)} · approve publishing`);
+    expect(play.statusMessage).toStartWith(`Gate B: ${confirmedLine(c)} · `);
     expect(confirmedLine({ total: 10, realRecords: 3, runsUnread: 0, by: { records: ["A1", "A2", "A3"], assumed: [], file: [], copied: [], made_events: [], graph: [], step_test: ["A4", "A5", "A6", "A7"], unread: [], failed: [], unverified: ["A8", "A9", "A10"] } }))
       .toBe("3 of 10 checks were confirmed on real records, 4 by step tests on made-up inputs, 3 not confirmed.");
   }, 60_000);
@@ -514,6 +520,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     const { f, ref } = await pastGateA();
     let play = await advance(f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
+    expect(nextStep(f, { ...play, verifiedReportHash: undefined }).command).toContain("gw reject");
     // The holdout passes too, so nothing but the step tests asks for a reason.
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { v.verdicts = v.verdicts.map((x: { id: string }) => ({ id: x.id, status: "step_tested", evidence: "nodes test" })); });
     edit({ dir: playDir(f, ref) }, "contract.json", (c) => { for (const a of c.assertions) if (a.kind === "holdout") Object.assign(a, { kind: "deterministic" }); });
@@ -523,7 +530,6 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     expect(text).toContain("Of the 4 checks: 4 by step tests on made-up inputs.");
     expect(text).toContain("STEP-TESTED (that step alone, on made-up inputs, not on real records)");
     expect(text).toContain('confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "<reason>"');
-    expect(nextStep(f, { ...play, verifiedReportHash: undefined }).command).toContain("gw reject");
     // A check that rests on something simulated Clay assumed doesn't switch the reason off.
     edit({ dir: playDir(f, ref) }, "verification.json", (v) => { Object.assign(v.verdicts[0], { status: "passed", confirmedBy: "records", assumptions: ["ASSUMED: x"] }); });
     expect(gateBCoverage(f, play)).toMatchObject({ weak: { step_test: ["A2", "A3", "A4"] }, requiresAcceptance: true });

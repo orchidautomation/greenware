@@ -7,7 +7,7 @@ import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { exportResults } from "../src/core/results.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
-import { postBuildChecks } from "../src/core/checks.ts";
+import { postBuildChecks, runPublish } from "../src/core/checks.ts";
 import { toldRows } from "../src/core/verify-evidence.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { loadClient } from "../src/core/factory.ts";
@@ -16,7 +16,7 @@ import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -137,13 +137,18 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");
   const dir = playDir(t.f, ref);
   const built = JSON.parse(readFileSync(join(dir, "build.json"), "utf8")) as { nodes: Array<{ name: string }> };
   expect(built.nodes.map((n) => n.name)).toEqual(expect.arrayContaining(["[GREENWARE] suppress: customers", "[GREENWARE] result"]));
   expect(readFileSync(join(dir, "deliverables", "README.md"), "utf8")).toContain("gw export");
+  // The committed record of the build has the suppression node, and none of the companies on the list.
+  const graph = readFileSync(join(dir, "build", "graph.json"), "utf8");
+  expect(graph).toContain("[GREENWARE] suppress: customers");
+  expect(graph).toContain("[hidden-by-greenware: 2 suppression entries]");
+  expect(graph).not.toContain("northbeam.io");
   // No Audiences call was made by any stage after the refresh (the plan can't run them).
   const ledger = readFileSync(join(t.f.root, "clients", "acme", "ledger.jsonl"), "utf8").trim().split("\n").filter(callRecord).map((l) => JSON.parse(l) as { args?: string[]; play?: string | null });
   expect(ledger.filter((e) => e.play).length).toBeGreaterThan(10); // the stages did talk to Clay
@@ -416,13 +421,15 @@ test("ORCHID-248: changing a suppression list after Build flags Gate B, blocks a
   const reviewB = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(reviewB).toContain('suppression list "customers" changed after Build');
   expect(reviewB).toContain("gw reject acme/sup-drift --gate B --to build");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
   // Restore the original list -> Gate B can be approved, and changing the list afterward voids isGateApproved(..., "B").
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(isGateApproved(t.f, ref, "B")).toBe(true);
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nlatecustomer.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
   expect(isGateApproved(t.f, ref, "B")).toBe(false);
+  // And Publish itself puts nothing live on the old list.
+  expect(runPublish(t.f, loadPlay(t.f, ref))).toMatchObject({ ok: false, error: expect.stringContaining("Suppression list changed after Build (customers)") });
 }, 60_000);

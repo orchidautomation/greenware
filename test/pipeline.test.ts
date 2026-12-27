@@ -11,7 +11,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Contract } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, metered } from "./helpers.ts";
+import { decideShown, metered, type TempFactory, tempFactory } from "./helpers.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 
 let t: TempFactory;
@@ -59,7 +59,7 @@ describe("the full factory on the Clay twin", () => {
     expect(play.spend.estimatedCredits).toBe(snap.estimatedCredits.data); // from estimate-credits on the built draft
     expect(play.spend.estimatedActionCredits).toBe(snap.estimatedCredits.action);
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     play = await advance(t.f, ref, { runner: scripted });
     expect(play.status).toBe("done");
     const published = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));
@@ -166,7 +166,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
     try {
       const play = await advance(t.f, ref, { runner: scripted });
@@ -195,7 +195,7 @@ describe("the full factory on the Clay twin", () => {
     expect(clayx(["approvals", "approve", req], { ...o, stage: "verify" }).stderr).toContain("Verify may not approve credit spend");
     expect(clayx(["approvals", "approve", req, "--always-allow"], { ...o, stage: "publish" }).stderr).toContain("standing rules");
     // The approval is what puts the workflow live, so it waits for a test elsewhere that counts on nothing being live.
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const approve = () => clayx(["approvals", "approve", req], { ...o, stage: "publish", draftWaitMs: 0 });
     const published = () => (clayx(["workflows", "get", snap.workflowId], { ...o, stage: "publish" }).json as { publishedSnapshotId: string | null }).publishedSnapshotId;
     // Gate B isn't enough: the request has to be one that this play's own publish got.
@@ -420,7 +420,7 @@ describe("the full factory on the Clay twin", () => {
     t = tempFactory();
     const ref = await toGateA();
     await advance(t.f, ref, { runner: scripted });
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     const snap = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8"));
     // Someone edits the draft after approval (in the Clay UI, say).
     const b = JSON.parse(readFileSync(join(playDir(t.f, ref), "build.json"), "utf8"));

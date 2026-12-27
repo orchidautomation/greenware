@@ -9,7 +9,8 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { approvalPath, decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
-import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
+import { type DoorSwitch, type DraftView, checkedPlanTriggers, editDoor, goLiveClaims, nodeFacts, parseGoLive, resolve, runModeErrors, signedTriggerNames, stepsBefore } from "../src/core/golive.ts";
+import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
 import { declaredWriteSwitches } from "../src/core/standard-constraints.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -19,7 +20,7 @@ import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -72,7 +73,7 @@ async function toGateB(golive = GOLIVE) {
   return { ref, play, snap: snapshotOf(t.f, ref)! };
 }
 
-const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+const approveB = (ref: PlayRef) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const buildEdit = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ref, mode: "twin" });
@@ -181,6 +182,175 @@ describe("golive.md is a list of edits Publish can apply (ORCHID-298)", () => {
   }, 60_000);
 });
 
+// v0.20.1 told Plan to set the run mode "to production", while Build's live-run check asks for "live". Such a workflow
+// publishes, every write behind the check stays off for good, and nothing fails.
+describe("the run mode goes live as the value its check asks for (ORCHID-744)", () => {
+  const PRODUCTION = LIVE_EDIT.replace('"live"', '"production"');
+  const GATE = "25. Conditional (rules): `Mode gate`; inputs: `$.run_mode`. `live` → `Write status`; default → `End run`.";
+  const set = (path: string, to: string, from = '"test"') => `- node "S" ${path}: ${from} → ${to}\n`;
+  const errors = (golive: string, plan = GATE) => {
+    const parsed = parseGoLive(golive);
+    expect(parsed.errors).toEqual([]);
+    return runModeErrors(parsed.edits, plan);
+  };
+  const MERGE = "mergeInputMappingConfig.run_mode.candidates.0.value";
+  const lit = (v: string) => `{"type":"static","value":"${v}"}`;
+
+  test.each([
+    ["production", set(MERGE, '"production"')],
+    ["another case, which Clay doesn't take for the same word", set(MERGE, '"Live"')],
+    ["a value that isn't text", set(MERGE, "true")],
+    ["the whole candidate", set("mergeInputMappingConfig.run_mode.candidates.0", lit("prod"), lit("test"))],
+    ["the whole list of candidates", set("mergeInputMappingConfig.run_mode.candidates", `[${lit("production")}]`, `[${lit("test")}]`)],
+    ["the settings around it", set("mergeInputMappingConfig", `{"runMode":{"type":"coalesce","candidates":[${lit("production")}]}}`, "{}")],
+    ["the path v0.20.1's instructions gave", set("tools.0.inputMappingConfig.run_mode.value", '"production"')],
+  ])("refused: %s", (_, golive) => {
+    expect(errors(golive)).toEqual([expect.stringMatching(/^golive\.md line 1 sets the run mode to .+ at go-live, but the live-run check asks for "live", so the steps behind it would never run/)]);
+  });
+
+  test.each([
+    ["live", LIVE_EDIT],
+    ["the whole candidate", set("mergeInputMappingConfig.run_mode.candidates.0", lit("live"), lit("test"))],
+    ["an edit of something else", set("tools.0.inputMappingConfig.environment.value", '"production"')],
+    ["a gate's own rule", set("rulesConditionalConfig.rules.0.condition.items.0.value", '"live"', '"off"')],
+    // A function may have a run_mode of its own: the plan's check is opened by the other edit.
+    ["a called function's own input, beside the edit that opens the check", LIVE_EDIT + set("tools.0.inputMappingConfig.run_mode.value", '"production"')],
+  ])("accepted: %s", (_, golive) => expect(errors(golive)).toEqual([]));
+
+  test("a called function's own input, in a plan with no live-run check", () => {
+    expect(errors(set("tools.0.inputMappingConfig.run_mode.value", '"production"'), "4. Tool (clay_function): `Push`; inputs: `$.run_mode`")).toEqual([]);
+  });
+
+  test("a check that tests for production is refused in plan.md, and prose about production isn't", () => {
+    for (const gate of [GATE.replace("`live`", "`production`"), "| Mode gate | conditional | run_mode Equal `production` |"]) {
+      expect(errors(LIVE_EDIT, gate)).toEqual([expect.stringContaining('plan.md line 1 has the live-run check test the run mode for "production"')]);
+    }
+    expect(errors(LIVE_EDIT, `${GATE}\nThe rule for the run mode is production after go-live.\n- The conditional split sends production accounts to AEs.`)).toEqual([]);
+  });
+
+  test.each([
+    ["a tier called production", "| Mode gate | conditional | run_mode Equal `live`; tier `production` → AEs |"],
+    ["the same without marks around live", "25. Conditional (rules): `Mode gate`; run_mode Equal live; tier `production` → AEs"],
+    ["the tier first", '- conditional: tier `production` → AEs; run_mode Equal "live" → `Write status`'],
+    ["live by its arrow", `${GATE} Tier \`production\` → AEs.`],
+  ])("a correct check stays accepted beside %s", (_, line) => expect(errors(LIVE_EDIT, line)).toEqual([]));
+
+  test("a check for production is refused beside another field called live", () => {
+    expect(errors(LIVE_EDIT, "| Mode gate | conditional | run_mode Equal `production`; tier `live` → AEs |")).toHaveLength(1);
+  });
+
+  test("Plan is refused, retries with the error, and passes once it says live", async () => {
+    t = tempFactory();
+    let tries = 0;
+    const ref = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "lookalikes-01" });
+    await advance(t.f, ref, { runner: scripted });
+    acceptAllDefaults(t.f, ref);
+    const play = await advance(t.f, ref, { runner: runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), tries++ ? LIVE_EDIT : PRODUCTION) }) });
+    expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+    expect(play.attempts.filter((a) => a.stage === "plan").map((a) => [a.outcome, a.errors.join()])).toEqual([["flawed", expect.stringContaining('sets the run mode to "production"')], ["success", ""]]);
+  }, 60_000);
+
+  describe("a play v0.20.1 planned with production", () => {
+    test("at Gate A: approving is refused, and gw recheck lists it with the replan command", async () => {
+      t = tempFactory();
+      const { ref } = await toGateA();
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" })).toThrow(/Cannot approve the plan: golive\.md line 1 sets the run mode to "production"/);
+      expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", to: "plan", command: expect.stringContaining("gw reject acme/lookalikes-01 --gate A --to plan") });
+      expect(JSON.stringify(inFlightReplans(t.f, [loadPlay(t.f, ref)]))).toContain("lookalikes-01");
+    }, 60_000);
+
+    test("past Gate A: Build finds it, and the play goes back to Plan by itself", async () => {
+      t = tempFactory();
+      const { ref } = await toGateA(LIVE_EDIT);
+      decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+      // Signed over that plan, as v0.20.1 did.
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      const { mac: _, ...approval } = JSON.parse(readFileSync(approvalPath(t.f, ref, "A"), "utf8"));
+      writeFileSync(approvalPath(t.f, ref, "A"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
+      const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "plan", status: "ready" });
+      expect(play.replanned?.errors.join(" ")).toMatch(/would never run live: golive\.md sets run_mode to "production", and "[^"]+" asks for "live"\. .*gw reopen acme\/lookalikes-01 --gate A --comment "have golive\.md set run_mode to live"/);
+    }, 60_000);
+
+    test("at Gate B: approving is refused, naming the steps that would never run, and so is the next step", async () => {
+      t = tempFactory();
+      const { ref } = await toGateB(LIVE_EDIT);
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      // The file changed under the gate, so the first yes only shows the review again.
+      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved/);
+      expect(() => approveB(ref)).toThrow(/Gate B: nothing was approved\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+".*gw reject acme\/lookalikes-01 --gate B --to plan --comment "set the run mode to live at go-live"/);
+      expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "B", to: "plan" });
+      expect(isGateApproved(t.f, ref, "B")).toBe(false);
+    }, 60_000);
+
+    /** Approved at both gates over that plan by a gw that checked nothing and kept no reading of the draft. */
+    const approvedByOldGw = async () => {
+      t = tempFactory();
+      const { ref, snap } = await toGateB(LIVE_EDIT);
+      approveB(ref);
+      writeFileSync(join(playDir(t.f, ref), "golive.md"), PRODUCTION);
+      for (const gate of ["A", "B"] as const) {
+        const { mac: _, ...approval } = JSON.parse(readFileSync(approvalPath(t.f, ref, gate), "utf8"));
+        writeFileSync(approvalPath(t.f, ref, gate), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, gate) })));
+      }
+      rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"), { force: true });
+      expect(isGateApproved(t.f, ref, "B")).toBe(true);
+      return { ref, snap };
+    };
+    const REOPEN = 'gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live"';
+
+    test("past Gate B: Publish changes and sends nothing, and its command has the play planned again", async () => {
+      const { ref, snap } = await approvedByOldGw();
+      const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toMatch(/^Publish: nothing was published\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+"/);
+      expect(play.statusMessage).toEndWith(`Have it planned again: ${REOPEN}`);
+      expect(publishedId(ref, snap.workflowId)).toBeNull();
+      expect(goLiveCalls()).toEqual([]);
+      expect(nextStep(t.f, play).command).toBe(REOPEN);
+      reopenGate(t.f, ref, { gate: "A", comment: "set the run mode to live at go-live" });
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
+    }, 60_000);
+
+    test("past Gate B, while Clay doesn't show the draft: nothing is published either", async () => {
+      const { ref, snap } = await approvedByOldGw();
+      ClayTwin.prototype.exec = function (args, cwd, scenario) {
+        return args.slice(0, 3).join(" ") === "workflows graph get" ? { exitCode: 6, stdout: "", stderr: '{"error":{"code":"not_found","message":"No workflow"}}' } : realExec.call(this, args, cwd, scenario);
+      };
+      const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+      expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(play.statusMessage).toContain("Clay didn't show the draft, so gw can't tell which steps those are. gw retry acme/lookalikes-01 reads it again");
+      expect(play.statusMessage).toEndWith(REOPEN);
+      expect(nextStep(t.f, play).command).toBe("gw retry acme/lookalikes-01");
+      expect(goLiveCalls()).toEqual([]);
+      ClayTwin.prototype.exec = realExec;
+      expect(publishedId(ref, snap.workflowId)).toBeNull();
+    }, 60_000);
+  });
+
+  test("golive.md says live and Build's check says production: Build is told, and the play never goes back to Plan", async () => {
+    t = tempFactory();
+    const { ref } = await toGateA(LIVE_EDIT);
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+    let tries = 0;
+    const wrongGate = async (ctx: StageContext) => {
+      if (tries++) return;
+      const wf = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId as string;
+      const gate = (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).nodes as Array<Record<string, any>>).find((n) => n.nodeType === "conditional" && JSON.stringify(n.rulesConditionalConfig ?? {}).includes('"live"'))!;
+      const config = JSON.parse(JSON.stringify(gate.rulesConditionalConfig).replaceAll('"value":"live"', '"value":"production"'));
+      expect(buildEdit(ref, ["workflows", "nodes", "update", wf, gate.id, "--input", JSON.stringify({ rulesConditionalConfig: config })]).exitCode).toBe(0);
+      buildEdit(ref, ["workflows", "graph", "get", wf, "--mode", "full"]);
+    };
+    const play = await advance(t.f, ref, { runner: runner({ build: wrongGate }), maxSteps: 2 });
+    const builds = play.attempts.filter((a) => a.stage === "build");
+    expect(builds.map((a) => a.outcome)).toEqual(["flawed", "success"]);
+    expect(builds[0]!.errors.join(" ")).toContain('Equal "live", the value golive.md sets');
+    expect(play).toMatchObject({ stage: "verify", status: "ready" });
+    expect(play.replanned).toBeUndefined();
+  }, 60_000);
+});
+
 describe("the tested draft never holds go-live values (ORCHID-298)", () => {
   test("Gate B shows what will go live, while the draft still holds every tested value", async () => {
     t = tempFactory();
@@ -230,9 +400,9 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
   test("a run-mode edit is named as the run mode that goes live", async () => {
     t = tempFactory();
     const { ref } = await toGateB();
-    writeFileSync(join(playDir(t.f, ref), "golive.md"), '- node "Run mode" tools.0.inputMappingConfig.run_mode.value: "test" → "production"\n');
+    writeFileSync(join(playDir(t.f, ref), "golive.md"), LIVE_EDIT);
     const text = gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).join("\n");
-    expect(text).toContain('Run mode: "production" (tested as "test"; node "Run mode" tools.0.inputMappingConfig.run_mode.value)');
+    expect(text).toContain('Run mode: "live" (tested as "test"; node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value)');
   }, 60_000);
 
   test("without golive.md Gate B says the tested draft goes live unchanged, with its trigger facts", async () => {
@@ -262,7 +432,7 @@ describe("the tested draft never holds go-live values (ORCHID-298)", () => {
     // The same plan again gets no further: the play stops at Build, and never reaches Verify or Gate B.
     const same = runner({ plan: async (ctx) => writeFileSync(join(ctx.dir, "golive.md"), GOLIVE.replace(LIVE_EDIT, "")) });
     expect(await advance(t.f, ref, { runner: same })).toMatchObject({ stage: "gate_a", status: "gate" });
-    decideGate(t.f, ref, { gate: "A", decision: "approved" });
+    approveShown(t.f, ref);
     const { stage, status } = await advance(t.f, ref, { runner: same });
     expect([stage, status]).toEqual(["build", "manual"]);
     expect(readEvents(t.f, ref).filter((e) => e.stage === "verify")).toEqual([]);
@@ -357,12 +527,11 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     const target = nodeNamed(ref, snap.workflowId, "Suppression check");
     const extra = nodeNamed(ref, snap.workflowId, "Find buyers by persona (max 3)");
     const wired = [...target.incomingEdges.map(({ sourceNode }: { sourceNode: string }) => ({ sourceNode })), { sourceNode: extra.id }];
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, target.id, "--input", JSON.stringify({ incomingEdges: wired })]);
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain("go-live changed more than golive.md names: edge Find buyers by persona (max 3) → Suppression check was added after Gate B");
@@ -376,7 +545,7 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
     const other = nodeNamed(ref, snap.workflowId, "Suppression check");
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
     // The journal is a plain file: rewrite its tested copy so the change looks approved.
@@ -384,7 +553,6 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     const journal = JSON.parse(readFileSync(journalFile, "utf8"));
     journal.draft[other.id].body.description = "edited after Gate B";
     writeFileSync(journalFile, JSON.stringify(journal));
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain(`node ${other.id} (Suppression check) changed after Gate B, and golive.md doesn't name it (compare the node in Clay with snapshot ${snap.snapshotId}`);
@@ -427,15 +595,14 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     approveB(ref);
     injectFault(t.f.root, { command: "workflows triggers update", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
     let play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
-    expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-    expect(play.statusMessage).toContain("Clay refused trigger audience_scheduled batchProcessing");
+    expect(play).toMatchObject({ stage: "publish", status: "ready", wait: { kind: "network", source: "clay" } });
+    expect(JSON.stringify(readEvents(t.f, ref))).toContain("Clay refused trigger audience_scheduled batchProcessing"); // gw logs has the error
     expect(limitOf(ref, snap.workflowId)).toBe(50); // the node edit went through before the trigger failed
     expect(existsSync(join(t.f.root, ".greenware", "golive", "acme", "lookalikes-01.json"))).toBe(true);
 
     // Someone edits another node meanwhile: the resumed go-live refuses to publish it.
     const other = nodeNamed(ref, snap.workflowId, "Suppression check");
     buildEdit(ref, ["workflows", "nodes", "update", snap.workflowId, other.id, "--input", JSON.stringify({ description: "edited after Gate B" })]);
-    resetForRetry(t.f, ref);
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 5 });
     expect(play.statusMessage).toMatch(/go-live changed more than golive\.md names: node \S+ \(Suppression check\) changed after Gate B, and golive\.md doesn't name it: description \(unset\) → "edited after Gate B"\./);
     expect(play.statusMessage).not.toContain("Find similar companies"); // the go-live edit re-created its edge: not a change
@@ -763,3 +930,89 @@ test("a boolean go-live edit is claimed only by a line that assigns it, not one 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("go-live edits publish when a trigger holds private values: they are compared by hash, and written back nowhere (ORCHID-765)", async () => {
+  t = tempFactory();
+  const inputs = { owner: "jane.doe@northwind.example", headers: { "X-Acme-Env": "sandbox", "X-Api-Key": "q7Zp2Lx9Vb4Nc8Rt" } };
+  const { ref } = await toGateA(GOLIVE);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const play = await advance(t.f, ref, {
+    runner: runner({
+      build: async (ctx) => {
+        const wf = (JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string }).workflowId;
+        const id = (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+        expect(buildEdit(ref, ["workflows", "triggers", "update", id, "--input", JSON.stringify({ inputs })]).exitCode).toBe(0);
+      },
+    }),
+    maxSteps: 20,
+  });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  const snap = snapshotOf(t.f, ref)!;
+  expect(JSON.stringify(snap)).not.toContain("sandbox");
+  approveB(ref);
+  const done = await advance(t.f, ref, { runner: scripted });
+  expect([done.stage, done.status, done.statusMessage]).toEqual(["document", "done", done.statusMessage]);
+  // Clay still has the real values, beside the go-live edit of the same trigger.
+  expect(triggerOf(ref, snap)).toMatchObject({ inputs, batchProcessing: { batchSize: 50 } });
+}, 60_000);
+
+test("a refused publish puts back a trigger's private value as Clay had it, never the mark the snapshot shows (ORCHID-765, ORCHID-770)", async () => {
+  t = tempFactory();
+  const tested = { owner: "jane.doe@northwind.example", headers: { "X-Api-Key": "q7Zp2Lx9Vb4Nc8Rt" } };
+  const { ref } = await toGateA(`${GOLIVE}- trigger audience_scheduled inputs.owner: "jane.doe@northwind.example" → "sam.roe@northwind.example"\n`);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const triggerId = (wf: string) => (read(ref, ["workflows", "graph", "get", wf, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+  const withInputs = (inputs: object) => runner({
+    build: async (ctx) => {
+      const { workflowId } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string };
+      expect(buildEdit(ref, ["workflows", "triggers", "update", triggerId(workflowId), "--input", JSON.stringify({ inputs })]).exitCode).toBe(0);
+    },
+  });
+  expect(await advance(t.f, ref, { runner: withInputs(tested), maxSteps: 20 })).toMatchObject({ stage: "gate_b", status: "gate" });
+  const snap = snapshotOf(t.f, ref)!;
+  expect(JSON.stringify(snap.triggerSettings)).not.toContain("jane.doe");
+  approveB(ref);
+  injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 2, code: "validation_error", message: 'Cannot publish: Node "Find similar companies": input "limit" no longer accepts a static value' });
+  const back = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
+  expect([back.stage, back.status, back.statusMessage]).toEqual(["build", "ready", back.statusMessage]);
+  expect(publishedId(ref, snap.workflowId)).toBeNull();
+  const now = triggerOf(ref, snap);
+  expect(now.inputs).toEqual(tested);
+  expect(now.batchProcessing ?? null).toBeNull();
+
+  // A new key reads the same in the snapshot, so only its hash tells the person that Build changed the trigger.
+  const again = await advance(t.f, ref, { runner: withInputs({ ...tested, headers: { "X-Api-Key": "w3Rk8Tn5Hd1Mf6Ys" } }), maxSteps: 20 });
+  expect([again.stage, again.status]).toEqual(["gate_b", "gate"]);
+  expect(snapshotOf(t.f, ref)!.triggerSettings![triggerId(snap.workflowId)]!.inputs).toEqual(snap.triggerSettings![triggerId(snap.workflowId)]!.inputs);
+  expect(again.statusMessage).toContain("changed the trigger settings");
+}, 60_000);
+
+test("golive.md gone after a failed publish: the values to set back are the trigger's own, never the marks the snapshot shows (ORCHID-765, ORCHID-770)", async () => {
+  t = tempFactory();
+  const { ref } = await toGateA(`${GOLIVE}- trigger audience_scheduled inputs.owner: "jane.doe@northwind.example" → "sam.roe@northwind.example"\n`);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const play = await advance(t.f, ref, {
+    runner: runner({
+      build: async (ctx) => {
+        const { workflowId } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string };
+        const id = (read(ref, ["workflows", "graph", "get", workflowId, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+        expect(buildEdit(ref, ["workflows", "triggers", "update", id, "--input", JSON.stringify({ inputs: { owner: "jane.doe@northwind.example", phone: "+1 415 555 0132" } })]).exitCode).toBe(0);
+      },
+    }),
+    maxSteps: 20,
+  });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  approveB(ref);
+  injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 1, code: "quota_exceeded", message: "The plan has no published workflow left" });
+  expect(await advance(t.f, ref, { runner: scripted, maxSteps: 1 })).toMatchObject({ stage: "publish", status: "blocked" });
+  rmSync(join(playDir(t.f, ref), "golive.md"));
+  let said = "";
+  try {
+    reopenGate(t.f, ref, { gate: "B", comment: "Lower the limit of Find similar companies to 10" });
+  } catch (e) {
+    said = (e as Error).message;
+  }
+  expect(said).toContain('inputs.owner is "sam.roe@northwind.example", set it back to "jane.doe@northwind.example"');
+  expect(said).not.toContain("hidden-by-greenware");
+  expect(said).not.toContain("inputs.phone"); // the same as it was tested
+}, 60_000);

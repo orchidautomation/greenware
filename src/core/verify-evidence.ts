@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { answerOf, clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
@@ -14,6 +14,7 @@ import { countableTriggers, holdoutGoldGaps, isRealOrigin, passingRowErrors, row
 import { SETTINGS_NODE } from "./open-settings.ts";
 import { loadPrereqs } from "./setup.ts";
 import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "./plan-graph.ts";
+import { noteHandoffs } from "./play-reps.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { errorShown } from "./secrets.ts";
@@ -80,6 +81,51 @@ export function confirmGuide(f: Factory, play: PlayState): string {
   return lines.length ? `\n\n## How each check can be confirmed\n\n${lines.join("\n")}\n` : "";
 }
 
+/** A node of `runs get --nodes`. `clayWouldFail` is simulated Clay's own: why real Clay would fail this step, which it completed. */
+export interface RunNode { nodeId?: string; nodeName?: string; status?: string; clayWouldFail?: string; errors?: unknown }
+
+/**
+ * The nodes of a run that prove something, and those that only simulated Clay got to: the first step real Clay would fail,
+ * and every one listed after it, since a run lists its steps in the order it takes them and a failed step ends it.
+ */
+export function provenNodes<N extends RunNode>(nodes: readonly N[]): { proven: N[]; unproven: Map<string, string> } {
+  const completed = nodes.filter((n) => n.status === "completed");
+  const at = nodes.findIndex((n) => n.clayWouldFail !== undefined);
+  if (at < 0) return { proven: completed, unproven: new Map() };
+  const stop = nodes[at]!;
+  const beyond = nodes.slice(at).filter((n) => n.status === "completed" && n.nodeId);
+  return {
+    proven: completed.filter((n) => nodes.indexOf(n) < at),
+    unproven: new Map(beyond.map((n) => [n.nodeId!, `only simulated Clay completed "${stop.nodeName ?? stop.nodeId}"${n === stop ? "" : ", an earlier step"}. ${stop.clayWouldFail}`])),
+  };
+}
+
+const FIX_STEP = "Report the step for Build to fix, or test a record that holds the value, or mark it unverified";
+/** The rows a passed verdict cites that reached its node only past a step real Clay would fail. `reached`: the rows that did reach it. */
+export function unprovenRowErrors(id: string, rowIds: readonly string[], nodeIds: readonly string[], reached: ReadonlySet<string>, unproven: ReadonlyMap<string, ReadonlyMap<string, string>>): string[] {
+  return [...new Set(rowIds)].flatMap((row) => {
+    const why = reached.has(row) ? undefined : nodeIds.map((n) => unproven.get(row)?.get(n)).find((x) => x !== undefined);
+    return why ? [`verification.json: ${id} can't pass on row ${row}: ${why}. ${FIX_STEP}`] : [];
+  });
+}
+
+/**
+ * Why a node's latest test on this draft proves nothing: it failed, or real Clay would fail it. `runIds` are newest
+ * first, finished or failed, and `read` gives a run's nodes. Only simulated Clay completes a step real Clay would fail,
+ * so on live Clay nothing is read.
+ */
+export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<string>, read: (runId: string) => readonly RunNode[]): string | undefined {
+  if (f.config.clay !== "twin") return undefined;
+  for (const runId of runIds) {
+    const n = read(runId).find((x) => x.nodeId === nodeId && ["completed", "failed"].includes(x.status ?? ""));
+    // Its error can hold a row's own values, so it is named by its run and never repeated.
+    if (n?.status === "failed") return `its latest node test on this draft failed (gw clay workflows runs get ${runId} --nodes says why), so an earlier one that passed no longer counts`;
+    if (n) return n.clayWouldFail === undefined ? undefined : `only simulated Clay completed its node test. ${n.clayWouldFail}`;
+  }
+  return undefined;
+}
+export const nodeTestError = (id: string, why: string) => `verification.json: ${id} can't pass: ${why}. ${FIX_STEP}`;
+
 export function reportHash(f: Factory, ref: PlayRef): string {
   return sha256(["verification.json", "snapshot.json"].map((file) => readFileSync(join(playDir(f, ref), file), "utf8")));
 }
@@ -103,6 +149,11 @@ export function readTriggerType(f: Factory, play: PlayState, trigger: string): s
   return typeof type === "string" ? type : undefined;
 }
 
+/** The draft's test rows with their inputs. Throws when Clay can't list them: a failed read must never pass for a draft without rows. */
+export function datasetRows(f: Factory, play: PlayState): { id: string; origin: string; inputs?: unknown }[] {
+  return Array.from(readDataset(f, play).rows, ([id, { origin, inputs }]) => ({ id, origin, inputs }));
+}
+
 export function verifyRows(f: Factory, play: PlayState): Map<string, string> {
   return new Map([...readDataset(f, play).rows].map(([id, row]) => [id, row.origin]));
 }
@@ -114,8 +165,8 @@ export function verifySources(f: Factory, play: PlayState): Map<string, RowSourc
 }
 
 interface Dataset {
-  /** Each test row's origin, and the trigger whose dataset holds it. */
-  rows: Map<string, { origin: string; trigger: string; source: RowSource }>;
+  /** Each test row's origin and inputs, and the trigger whose dataset holds it. */
+  rows: Map<string, { origin: string; trigger: string; source: RowSource; inputs?: unknown }>;
   triggers: Array<{ id: string; nodeId?: string; type: string }>;
 }
 
@@ -136,13 +187,13 @@ function readDataset(f: Factory, play: PlayState): Dataset {
     // (ORCHID-410). A type the engine doesn't know is still read, never silently dropped.
     if (triggerType && lacksTestDataset(triggerType)) continue;
     const what = `the test dataset of trigger ${trigger} (${triggerType ?? "type unknown"})`;
-    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger], what) as { data?: { id: string; origin: string }[] } | undefined;
+    const result = readClay(f, play, ["workflows", "test-data", "list", snap.workflowId, "--trigger", trigger], what) as { data?: { id: string; origin: string; inputs?: unknown }[] } | undefined;
     if (!Array.isArray(result?.data)) throw new FactoryError(`Cannot read ${what}`);
     for (const r of result.data) {
       if (typeof r?.id !== "string" || typeof r.origin !== "string") throw new FactoryError(`Missing test row id or origin for ${trigger}`);
       // A row an agent typed counts as typed, whatever it said of itself.
       const source = sourceOf(r);
-      rows.set(r.id, { origin: isRealOrigin(r.origin) && source === "typed" ? "manual" : r.origin, trigger, source });
+      rows.set(r.id, { origin: isRealOrigin(r.origin) && source === "typed" ? "manual" : r.origin, trigger, source, inputs: r.inputs });
     }
   }
   return { rows, triggers };
@@ -160,21 +211,41 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
   return readJson(join(playDir(f, play), "contract.json"), Contract).assertions.some((a) => !costCap(a.statement) && !NODE_TEST_TOOL.test(a.tool));
 }
 
-/** Every run of the workflow on one snapshot, from `runs list --snapshot-id`: live `runs get` names no snapshot, so this is the only proof a cited run tested that draft. */
-export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
-  const ids = new Set<string>();
+/** The nodes of one run. Throws when Clay doesn't show them: a run that can't be read must never pass for one that reached nothing. */
+export function runNodes(f: Factory, play: PlayState, runId: string): RunNode[] {
+  const nodes = (readClay(f, play, ["workflows", "runs", "get", runId, "--nodes"], `run ${runId}`) as { nodes?: RunNode[] } | undefined)?.nodes;
+  if (!Array.isArray(nodes)) throw new FactoryError(`Cannot read the steps of run ${runId}`);
+  return nodes;
+}
+
+/** Every page of a Clay list. A cursor seen before ends it, also one that comes back after others (a, b, a, b). */
+export function* everyPage<P extends { cursor?: string }>(read: (cursor: string[]) => P): Generator<P> {
+  const seen = new Set<string>();
   let cursor: string | undefined;
   do {
-    const page = readClay(f, play, ["workflows", "runs", "list", workflowId, "--snapshot-id", snapshotId, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])]) as
+    const page = read(cursor ? ["--cursor", cursor] : []);
+    yield page;
+    cursor = page.cursor && !seen.has(page.cursor) ? page.cursor : undefined;
+    if (cursor) seen.add(cursor);
+  } while (cursor);
+}
+
+/**
+ * Every run of the workflow on one snapshot, however it ended, newest first, from `runs list --snapshot-id`: live
+ * `runs get` names no snapshot, so this is the only proof a cited run tested that draft.
+ */
+export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
+  const ids = new Set<string>();
+  const pages = everyPage((cursor) => {
+    const page = readClay(f, play, ["workflows", "runs", "list", workflowId, "--snapshot-id", snapshotId, "--limit", "100", ...cursor]) as
       { data?: { runId?: string; workflowSnapshot?: { id?: string } }[]; cursor?: string } | undefined;
     if (!Array.isArray(page?.data)) throw new FactoryError(`Cannot read the runs on snapshot ${snapshotId}`);
-    for (const r of page.data) if (r.runId && r.workflowSnapshot?.id === snapshotId) ids.add(r.runId);
-    cursor = page.cursor && page.cursor !== cursor ? page.cursor : undefined;
-  } while (cursor);
+    return { data: page.data, cursor: page.cursor };
+  });
+  for (const { data } of pages) for (const r of data) if (r.runId && r.workflowSnapshot?.id === snapshotId) ids.add(r.runId);
   return ids;
 }
 
-interface RunNode { status?: string; nodeId?: string; nodeName?: string; errors?: unknown }
 export interface RunRead { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; error?: unknown; nodes?: RunNode[] }
 
 /** The step a run failed at. `first`: it failed before any step after the trigger finished, so its row tested nothing. */
@@ -304,7 +375,7 @@ export function testRunsOf(f: Factory, play: PlayState, since: number): { runs: 
   const runs = new Map<string, TestRun>();
   let unnamed = 0;
   const { calls, interrupted } = readLedger(f, play.client);
-  const ours = (e: { play: string | null; mode: string }) => e.play === refString(play) && e.mode === f.config.clay;
+  const ours = (e: { play: string | null }) => e.play === refString(play);
   const rowsOf = (args: string[]) => (args.find((a) => a.startsWith("--rows="))?.slice(7) ?? (args.includes("--rows") ? args[args.indexOf("--rows") + 1] : undefined))?.split(",").map((x) => x.trim()).filter(Boolean) ?? [];
   const tests = (args: string[]) => ["test-data run", "runs test"].includes(args.slice(1, 3).join(" ")) && args[0] === "workflows";
   for (const e of calls.filter(ours)) {
@@ -338,6 +409,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   /** Rows of a file, or copied from a run, that got a step done: they can carry a pass, but nobody can show they are the client's own. */
   const unshown = new Set<string>();
   const byNode = new Map<string, Set<string>>();
+  /** For each row, the nodes it reached only past a step real Clay would fail, and why. */
+  const unproven = new Map<string, Map<string, string>>();
   /** Rows by the trigger they entered through, the events Greenware made included: a finished run on a trigger's row started at that trigger. */
   const byTrigger = new Map<string, Set<string>>();
   const nodeNames = new Map(Object.entries(snap.draftNodes ?? {}).filter(([id]) => !id.startsWith("(")).map(([id, n]) => [id, n.name]));
@@ -407,9 +480,11 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     else if (supply !== "other") unshown.add(rowId);
     const entered = held.rows.get(rowId)?.trigger;
     if (entered) byTrigger.set(entered, (byTrigger.get(entered) ?? new Set<string>()).add(rowId));
-    for (const n of result.nodes ?? []) {
-      if (!n.nodeId || !n.nodeName || n.status !== "completed") continue;
-      nodeNames.set(n.nodeId, n.nodeName);
+    for (const n of result.nodes ?? []) if (n.nodeId && n.nodeName && n.status === "completed") nodeNames.set(n.nodeId, n.nodeName);
+    const { proven, unproven: beyond } = provenNodes(result.nodes ?? []);
+    if (beyond.size) unproven.set(rowId, beyond);
+    for (const n of proven) {
+      if (!n.nodeId || !n.nodeName) continue;
       const set = byNode.get(n.nodeId) ?? new Set<string>();
       set.add(rowId);
       byNode.set(n.nodeId, set);
@@ -445,6 +520,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const reached = triggerId ? (byTrigger.get(triggerId) ?? new Set<string>()) : rowsThroughAll(rowsNode, pathIds, byNode);
     const byRows = (): string[] => [
       ...(onPath ? [] : [`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
+      ...(triggerId ? [] : unprovenRowErrors(assertion.id, verdict.rowIds, [rowsNode, ...pathIds.flat()], reached, unproven)),
       ...passingRowErrors([{ ...verdict, status: "passed", nodeId: rowsNode }], new Map([[rowsNode, reached]]), minRows),
     ];
     const check = rowlessCheck(assertion);
@@ -476,7 +552,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     const tested = rowless ? [verdict.nodeId ?? ""] : pathIds.map((ids) => ids.find((id) => !rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls).length) ?? ids[0] ?? "");
-    const testErrors = [...offPath, ...new Set(tested.flatMap((id) => rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls)))];
+    // Only simulated Clay completes a step real Clay would fail, so such a test proves nothing.
+    const badTests = check === "node-test" ? new Set(tested.flatMap((id) => { const why = unprovenNodeTest(f, id, onTested, (runId) => runNodes(f, play, runId)); return why ? [nodeTestError(assertion.id, why)] : []; })) : [];
+    const testErrors = [...badTests, ...offPath, ...new Set(tested.flatMap((id) => rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls)))];
     if (testErrors.length) errors.push(...testErrors, ...(rowless ? [] : rowErrors ?? []));
     else earned.set(assertion.id, { status: "step_tested" });
   }
@@ -486,12 +564,17 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const uncited = started.runs.filter((r) => !cited.has(r.runId) && (onTested.has(r.runId) || r.at >= Date.parse(tested.takenAt)));
     let runsUnread = started.unnamed;
     for (const [i, r] of (await readRuns(uncited.map((x) => x.runId))).entries()) {
+      throwIfClayUnavailable(r); // An outage passes, and the check runs again; a run that is gone stays unread.
       const run = r.exitCode === 0 ? (r.json as RunRead | undefined) : undefined;
       if (run?.runId !== uncited[i]!.runId || !["completed", "failed"].includes(run.status ?? "")) runsUnread++;
       else ends.push({ rowId: uncited[i]!.rowId, supply: supplyOf(uncited[i]!.rowId), stop: stopOf(run, setupSteps) });
     }
     const told = toldRows(f, play, [...real, ...unshown].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; }));
     recordRealRows(playDir(f, play), real.size, told, { earned, stopped: whereStopped(ends, real.size + unshown.size), runsUnread });
+  }
+  if (!errors.length && snap.repsHash) {
+    const graph = readClay(f, play, ["workflows", "graph", "get", snap.workflowId, "--mode", "full"], "the draft's handoff steps");
+    await noteHandoffs(f, play, snap.snapshotId, graph, new Map(pairs.flatMap(([run, row]) => (real.has(row) ? [[row, run] as const] : []))), byNode, (args) => answerOf(clayx(args, { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" })));
   }
   return errors;
 }

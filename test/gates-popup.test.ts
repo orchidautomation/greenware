@@ -24,11 +24,12 @@ async function atGateA() {
 }
 
 /** The person reads the review, walks away; meanwhile `meanwhile` happens; they come back and press keys. */
-function popupWithWalkAway(keys: string[], meanwhile: () => void) {
+function popupWithWalkAway(keys: string[], meanwhile: () => void, asked: string[] = []) {
   let first = true;
   return gatesPopup(t.f, {
     asker: {
-      question: async () => {
+      question: async (q: string) => {
+        asked.push(q);
         if (first) {
           first = false;
           meanwhile();
@@ -135,13 +136,28 @@ test("at Gate B the popup names each check that needs the one reason, and says w
   const asked: string[] = [];
   const keys = ["approve"];
   const log = console.log;
-  console.log = () => {};
+  const shown: string[] = [];
+  console.log = (...a: unknown[]) => void shown.push(a.join(" "));
   try {
     await gatesPopup(t.f, { asker: { question: async (q: string) => (asked.push(q), keys.shift() ?? null), close() {} } });
   } finally {
     console.log = log;
   }
   const reason = asked.find((q) => q.startsWith("Reason to publish"))!;
-  expect(reason).toContain("A1, A2, A3, A4 are confirmed only by step tests on made-up inputs");
-  expect(reason).not.toContain("nothing not confirmed");
+  expect(reason).toContain("A2, A1, A3, A4");
+  // Shown whole beside the question, not only in the review above it.
+  const step = shown.join("\n").replace(/\x1b\[\d+m/g, "").replace(/\s+/g, " ").split("Not confirmed on real records: A2, A1, A3, A4.")[1]!;
+  expect(step).toContain("A1, A2, A3, A4 are confirmed only by step tests on made-up inputs");
 }, 60_000);
+
+test("the popup shows an answer about the planner's text back before it counts, and never sets it aside", async () => {
+  const ref = await atGateA();
+  savePlay(t.f, { ...loadPlay(t.f, ref), planAsks: { wrote: [], aside: "People who opted out are in the list." } });
+  // approve alone, or a yes, isn't a choice here: nothing else answers the planner's text.
+  const asked: string[] = [];
+  await popupWithWalkAway(["1: none of it", "approve", "yes", "c"], () => {}, asked);
+  expect(asked.slice(1)).toEqual(Array(3).fill("type as is to approve with exactly these words · [r]eject with your words · [c]ancel › "));
+  expect(loadPlay(t.f, ref).status).toBe("gate");
+  await popupWithWalkAway(["1: leave them out", "as is"], () => {});
+  expect(loadApproval(t.f, ref, "A")).toMatchObject({ decision: "approved", comment: "1: leave them out" });
+}, 30_000);

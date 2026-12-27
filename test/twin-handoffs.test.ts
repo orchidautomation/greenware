@@ -123,23 +123,24 @@ function routing(settings: { onNodeFailure?: string; accounts?: string; contacts
 
   const clean = code("Clean the domain", { domain: row("domain") }, from(mode ?? d.start));
   const domain = pin(clean, "$.domain");
+  const domain_soql = pin(clean, "$.domain_soql");
   const safe = rules("Safe to search?", { ok: pin(clean, "$.ok", "boolean") }, [rule("safe", { dataPath: ["ok"], operator: "True" })], from(clean));
-  const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain }, from(safe, { ruleId: "safe" }));
+  const accounts = find("Find accounts", settings.accounts ?? ACCOUNTS, { domain_soql }, from(safe, { ruleId: "safe" }));
   const account = code("Pick the account", { found: whole(accounts), domain }, from(accounts));
   const who = rules("Who gets it?", { route: pin(account, "$.route") }, [rule("owner", is("route", "owner")), rule("none", is("route", "none"))], from(account));
-  const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain };
+  const accountPins = { account: pin(account, "$.account"), owner: pin(account, "$.owner"), domain, domain_soql };
   const open = find("Find open account task", ACCOUNT_TASK, accountPins, from(who, { ruleId: "owner" }));
   const fresh = choose("New account task?", { tasks: whole(open) }, from(open));
   create("Create account task", task("WhatId", "account"), accountPins, live("Create account task", from(fresh, { transitionId: "new" })));
-  const leads = find("Find open leads", LEADS, { domain }, from(who, { ruleId: "none" }));
+  const leads = find("Find open leads", LEADS, { domain_soql }, from(who, { ruleId: "none" }));
   const lead = code("Pick the lead", { found: whole(leads), domain }, from(leads));
   const known = rules("Lead already?", { route: pin(lead, "$.route") }, [rule("lead", is("route", "lead")), rule("none", is("route", "none"))], from(lead));
-  const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain };
+  const leadPins = { lead: pin(lead, "$.lead"), owner: pin(lead, "$.owner"), domain, domain_soql };
   const openLead = find("Find open lead task", LEAD_TASK, leadPins, from(known, { ruleId: "lead" }));
   const freshLead = choose("New lead task?", { tasks: whole(openLead) }, from(openLead));
   create("Create lead task", task("WhoId", "lead"), leadPins, live("Create lead task", from(freshLead, { transitionId: "new" })));
-  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain }, from(known, { ruleId: "none" }));
-  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain }, from(contacts));
+  const contacts = find("Find contacts there", settings.contacts ?? CONTACTS, { domain_soql }, from(known, { ruleId: "none" }));
+  const emailLeads = find("Find leads by email", settings.emailLeads ?? EMAIL_LEADS, { domain_soql }, from(contacts));
   const people = code("Who is known there", { contacts: whole(contacts), leads: whole(emailLeads), new_owner: row("new_owner") }, from(emailLeads));
   const unknown = rules("New to the CRM?", { route: pin(people, "$.route") }, [rule("new", is("route", "new"))], from(people));
   const rep = find("Find the rep", FIND_REP, { new_owner: row("new_owner") }, from(unknown, { ruleId: "new" }));
@@ -291,7 +292,7 @@ test("stage agents get the same graph: the page's section is in the knowledge fo
 
 test("a failed lookup stops the run, whatever onNodeFailure says: it never reads as a company the CRM doesn't know", () => {
   // Without its quotes the query is one Salesforce can't read: a step set up wrong, which Clay's help says still fails the run.
-  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain\}\}%?)'/, "{{domain}}");
+  const broken = (soql: string) => soql.replace(/'(%@?\{\{domain_soql\}\}%?)'/, "{{domain_soql}}");
   for (const onNodeFailure of [undefined, "continue_empty"]) for (const [setting, soql, name, next] of [["accounts", ACCOUNTS, "Find accounts", "Pick the account"], ["contacts", CONTACTS, "Find contacts there", "Find leads by email"], ["emailLeads", EMAIL_LEADS, "Find leads by email", "Who is known there"]] as const) {
     const [run] = routing({ ...(onNodeFailure ? { onNodeFailure } : {}), [setting]: broken(soql) }).run("initech.example");
     expect([name, run!.status, run!.done, run!.at(name).status, run!.at(next).status]).toEqual([name, "failed", [], "failed", "skipped"]);
@@ -329,6 +330,9 @@ test("the page's code stops on an empty answer or another shape, and says no acc
   expect(known(list({ Id: "003000000000001AAA", Email: "a@acme.com" }), list()).output).toMatchObject({ route: "hold", check: "contact a@acme.com (003000000000001AAA), on no account" });
 
   const clean = (domain: string) => step("Clean the domain", { domain }).output.domain;
+  // What a query gets is escaped, by the one function every text value goes through.
+  const escaped = Bun.spawnSync(["python3", "-I", "-c", `${SHARED}\nimport sys\nprint(soql(sys.argv[1]))`, "O'Neil \\ Sons"]).stdout.toString().trim();
+  expect(escaped).toBe("O\\'Neil \\\\ Sons");
   expect(["HTTPS://WWW.Acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"].map(clean)).toEqual(["acme.co.uk", "othercompany.co.il", "acme.com.br", "acme.io", "firm.in"]);
   const held = ["about.gitlab.com", "co.uk", "acme", "10.0.0.1", "a@acme.com", "-acme.com", "yahoo.co.uk", "acme.myshopify.com", "acme.asso.fr", "acme.firm.in", "acme.pages.dev", "web.app", "squarespace.com", "netlify.app", "uk.com", "acme.com?x=1", "50%.com", "a_c.com"];
   expect(held.map((domain) => [domain, clean(domain)])).toEqual(held.map((domain) => [domain, ""]));
@@ -512,15 +516,18 @@ test("an answer in a shape Clay doesn't declare says so in the step's output; a 
     const got = one(key, values);
     expect([key, got.status, got.error]).toEqual([key, "completed", ""]);
     const declared = recording.actions.find((a) => a.actionKey === key)!.outputParameters.map((o: Json) => o.outputPath.replace(/\[\d*\]/g, "")) as string[];
-    expect([key, typeof got.output.simulatorAssumption]).toEqual([key, declared.length ? "undefined" : "string"]);
+    // A search or enrichment says it is simulated either way; only a shape Clay doesn't declare is called the simulator's own.
+    const assumption = got.output.simulatorAssumption as string | undefined;
+    expect([key, assumption?.startsWith("Simulated: ") ?? false]).toEqual([key, /^(?:cpj-|find-company)/.test(key)]);
+    expect([key, assumption?.includes("Clay declares no output") ?? false]).toEqual([key, !declared.length]);
     const paths = (v: unknown, at: string): string[] => (Array.isArray(v) ? v.flatMap((x) => paths(x, at)) : typeof v === "object" && v !== null ? Object.entries(v).flatMap(([k, x]) => [at ? `${at}.${k}` : k, ...paths(x, at ? `${at}.${k}` : k)]) : []);
     if (declared.length) expect(paths(got.result, "").filter((p) => !declared.some((d) => d === p || d.startsWith(`${p}.`)))).toEqual([]);
   }
-  expect(one("cpj-find-lists-of-people-v2", { company_identifier: "northwind.example", limit: 2 }).result).toMatchObject({ people: { length: 2 }, peopleCount: 2 });
-  expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result.domain).toBe("northwind.example");
+  expect(one("cpj-find-lists-of-people-v2", { company_identifier: "northwind.example", limit: 2 }).result).toMatchObject({ people: [{ name: "Ada Park" }], peopleCount: 1 });
+  expect(one("cpj-enrich-company-v2", { company_identifier: "northwind.example" }).result).toMatchObject({ name: "Northwind", domain: "northwind.example", employee_count: 180 });
 });
 
-test("SOQL answers the subset a routing play needs, reads names in any case, and refuses the rest", () => {
+test("SOQL answers what a routing play needs, reads names in any case, and refuses the rest", () => {
   const good: [string, number][] = [
     ["select id, name from account where website like '%NORTHWIND.example' limit 1", 1],
     ["SELECT Id FROM Account WHERE OwnerId IN ('005SIM000000001', '005SIM000000002AAA') AND Name IN ('Northwind', 'Globex', 'Harbor Goods')", 2],
@@ -530,6 +537,24 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
     [`SELECT Id, Owner.Name FROM Opportunity WHERE IsWon = true AND Amount = 48000`, 1],
     ["SELECT Id FROM Lead WHERE Company LIKE 'Fernwood%' AND IsConverted = false AND Email = null", 1],
   ];
+  // One level of IN (SELECT …), by the reference's own rules: every won deal here is on Northwind or Globex.
+  const won = "(SELECT AccountId FROM Opportunity WHERE IsWon = true)";
+  const held = (where: string) => query(`SELECT Id, Name FROM Account WHERE Name IN ('Northwind', 'Globex', 'Harbor Goods') AND ${where}`).result?.records.map((r: Json) => r.Name) ?? [];
+  const customers = query("SELECT Account.Name FROM Opportunity WHERE IsWon = true").result.records.map((r: Json) => r.Account.Name) as string[];
+  const three = ["Northwind", "Globex", "Harbor Goods"];
+  expect([held(`Id IN ${won}`), held(`Id NOT IN ${won}`)]).toEqual([three.filter((x) => customers.includes(x)), three.filter((x) => !customers.includes(x))]);
+  expect(held(`Id NOT IN ${won}`)).toContain("Harbor Goods");
+  expect([held(`Id IN (SELECT AccountId FROM Opportunity WHERE Amount < 0)`), held(`Id NOT IN (SELECT AccountId FROM Opportunity WHERE Amount < 0)`)]).toEqual([[], three]);
+  expect(query("SELECT Id FROM Task WHERE WhoId IN (SELECT Id FROM Lead WHERE Company = 'Tidewater')").result.totalSize).toBe(1);
+  // A blank on either side: what the reference doesn't settle is said, and only where a record turns on it.
+  const noa = "SELECT Id FROM Contact WHERE Email = 'noa@solo.example' AND AccountId";
+  expect(query(`${noa} IN ${won}`)).toMatchObject({ status: "completed", result: null });
+  const kept = query(`${noa} NOT IN ${won}`);
+  expect([kept.result.totalSize, kept.output.simulatorAssumption]).toEqual([1, expect.stringContaining("ASSUMED: AccountId NOT IN (SELECT …) keeps a record with no AccountId")]);
+  expect(query(`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Contact)`).output.simulatorAssumption).toContain("ASSUMED: a blank AccountId on Contact leaves nothing out of Id NOT IN (SELECT …)");
+  expect(query(`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Contact WHERE AccountId != null)`).output.simulatorAssumption).not.toContain("ASSUMED: ");
+  // A date literal inside says what it assumed too.
+  expect(query("SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE CloseDate = LAST_N_DAYS:3)").output.simulatorAssumption).toContain("LAST_N_DAYS is worked out in UTC");
   for (const [soql, count] of good) {
     const got = query(soql);
     expect([soql, got.error, got.result?.totalSize]).toEqual([soql, "", count]);
@@ -538,14 +563,34 @@ test("SOQL answers the subset a routing play needs, reads names in any case, and
   for (const slow of [`${"%".repeat(40)}!`, `${"%a".repeat(40)}!`, `${"%_".repeat(40)}!`]) expect(query(`SELECT Id FROM Account WHERE Website LIKE '${slow}'`)).toMatchObject({ status: "completed", result: null });
   expect(performance.now() - began).toBeLessThan(10_000);
   for (const [soql, why] of [
-    ["SELECT Id FROM Account WHERE Name = 'a' OR Name = 'b'", "does not model \"OR\""], ["SELECT Id FROM Account ORDER BY Name", "does not model \"ORDER\""], ["SELECT COUNT() FROM Account", "does not model COUNT"],
-    ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "does not model the value"],
-    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "can't be read"], ["SELECT Id FROM Account WHERE OwnerId = ''", "not a Salesforce record Id"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
-    ["SELECT Id FROM User WHERE IsActive = 'true'", "holds a boolean"],
+    ["SELECT COUNT() FROM Account", "does not model COUNT()"], ["SELECT Id FROM Opportunity ORDER BY StageName", "does not model the order of StageName"], ["SELECT Id FROM Opportunity WHERE CloseDate = THIS_FISCAL_QUARTER", "does not model THIS_FISCAL_QUARTER"],
+    ["SELECT Id FROM Case", "does not model the Salesforce object"], ["SELECT Id, Tier__c FROM Account", "does not model the field Tier__c"], ["SELECT Id FROM Task WHERE Status = TODAY", "INVALID_FIELD: Status holds text"],
+    ["SELECT Id FROM Account WHERE Name = 'O'Brien'", "MALFORMED_QUERY: a quoted value is not closed"], ["SELECT Id FROM Account WHERE OwnerId = ''", "does not model OwnerId = '', an ID that is empty"], ["SELECT Id FROM Account WHERE Website LIKE '%%'", "matches every record"],
+    ["SELECT Id FROM User WHERE IsActive = 'true'", "IsActive holds true or false, and the query compares it with the text 'true'"],
+    // What a subquery asks for that isn't held here is named, and what Salesforce refuses in one is refused.
+    ["SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Case)", 'does not model the Salesforce object "Case"'], ["SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity WHERE Tier__c = 'A')", "does not model the field Tier__c on Opportunity"],
+    ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Opportunity GROUP BY AccountId)", "does not model GROUP BY"], ["SELECT Id, (SELECT Id FROM Contacts) FROM Account", "does not model a subquery in SELECT"], ["SELECT Id FROM Account WHERE NOT Id IN (SELECT AccountId FROM Contact)", "to write as NOT IN (SELECT …)"],
+    ["SELECT Id FROM Lead WHERE Id NOT IN (SELECT WhoId FROM Task)", "MALFORMED_QUERY: a subquery in WHERE can't read Task"], ["SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact WHERE Email LIKE '%%')", "matches every record"],
+    // A query that isn't one, or has something around it.
+    [" ", "MALFORMED_QUERY: the query is empty"], ['"SELECT Id FROM Account"', 'MALFORMED_QUERY: the query starts with "\\"SELECT Id FROM Account\\"", where SELECT belongs'], ["FIND {Acme} IN ALL FIELDS RETURNING Account(Id)", 'MALFORMED_QUERY: the query starts with "FIND {Acme}'],
+    ...["'SELECT Id FROM Account'", "```sql\nSELECT Id FROM Account\n```", "(SELECT Id FROM Account)", "-- all\nSELECT Id FROM Account", "FROM Account", ";", "UPDATE Account SET Name = 'x'"].map((q) => [q, "where SELECT belongs"] as const),
     // Names every JavaScript object has are no Salesforce name.
     ["SELECT constructor.name FROM Account", "does not model constructor.name"], ["SELECT __proto__.Id FROM Account", "does not model __proto__.Id"], ["SELECT Id, __proto__ FROM Account", "does not model the field __proto__"],
-    ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "does not model the value"],
+    ["SELECT Id FROM constructor", "does not model the Salesforce object"], ["SELECT Id FROM Account WHERE Name = constructor", "\"constructor\" is not in quotes"],
   ] as const) expect([soql, query(soql)]).toEqual([soql, expect.objectContaining({ status: "failed", error: expect.stringContaining(why) })]);
+});
+
+test("an object bound where an action takes one value fails the step, and says which input", () => {
+  const record = { Email: "ada@northwind.example" };
+  const odd = { toString: 1 };
+  for (const [key, values, input] of [
+    ["salesforce-lookup-via-soql", { soql_query: record }, "soql_query"], ["salesforce-lookup-via-soql", { soql_query: odd }, "soql_query"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": odd }, "dynamicFields|Email"], ["salesforce-lookup-record-v2", { object_type: "Contact", "dynamicFields|Email": [record] }, "dynamicFields|Email"],
+    ["create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": odd }, "object_fields|OwnerId"], ["update-object", { object_type: "Task", recordId: odd, "object_fields|Subject": "Call" }, "recordId"],
+    ["hubspot-find-owner", { email: odd }, "email"], ["hubspot-lookup-object", { objectTypeId: "0-2", "fields|domain": odd }, "fields|domain"], ["hubspot-create-object", { objectTypeId: "0-27", "fields|hs_task_subject": "Call", "fields|hubspot_owner_id": odd }, "fields|hubspot_owner_id"],
+    ["slack-lookup-user-by-email", { email: odd }, "email"], ["slack-send-message-to-dm", { recipientType: "email", recipient: odd, summary: "hi" }, "recipient"], ["slack-send-message-to-dm", { recipientType: "email", recipient: "riley.novak@demo.example", summary: odd }, "summary"],
+  ] as const) expect([key, input, one(key, values)]).toEqual([key, input, expect.objectContaining({ status: "failed", error: expect.stringContaining(`${input} is given `) })]);
+  // A written field that isn't an ID may hold anything.
+  expect(one("create-object", { object_type: "Task", "object_fields|Subject": "Call", "object_fields|OwnerId": OWNER_ID, "object_fields|Description": record }).status).toBe("completed");
 });
 
 test("a write that would go wrong in the real tool fails here, by name", () => {

@@ -89,6 +89,14 @@ test("gw --help: every command with the arguments to type, grouped by task, fits
   expect(r.out).not.toMatch(/\[[^\]\n]*$/m); // no optional part left open
   expect(lines.filter((l) => /^ {2}gw answer /.test(l))).toHaveLength(1);
   expect(r.out).not.toContain("…"); // summaries wrap, never cut
+  // Each summary stands alone: an entry's first line, never a sentence that goes on below it.
+  const rows = helpOverview(HELP, 200).split("\n").filter((l) => l.startsWith("  gw ")).map((l) => l.trim().split(/ {2,}/));
+  const wide = helpOverview(HELP, 200).split("\n");
+  for (const [name, what = wide[wide.findIndex((l) => l.trim() === name) + 1]!.trim()] of rows) {
+    expect(what, name).toMatch(/^[a-z].*[a-z)?]$/i);
+    expect([what.split("(").length, what], name).toEqual([what.split(")").length, what]);
+    expect(what, name).not.toMatch(/ (?:and|or|the|a|of|to|only|whether|they|have|adding)$/);
+  }
   expect(gw().out).toBe(r.out);
 });
 

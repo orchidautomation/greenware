@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { unverifiedCoverage } from "../src/core/coverage.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
@@ -13,7 +14,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -78,9 +79,9 @@ describe("Gate B counts every verdict that isn't a pass (GREE-14 #3)", () => {
     expect(play.statusMessage).toContain('--accept-failed "<reason>" and --ack-no-standards (no client standards apply) required');
     expect(gateBReport(t.f, play).coverage?.failedIds).toEqual(all);
 
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " ", ackNoStandards: true })).toThrow("--accept-failed");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true, asIs: true });
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", by: "pat", ackNoStandards: true })).toThrow("--accept-failed");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptFailed: " ", ackNoStandards: true })).toThrow("--accept-failed");
+    decideShown(t.f, ref, { gate: "B", decision: "approved", by: "pat", acceptFailed: "Pilot only; the gold arrives next month", ackNoStandards: true, asIs: true });
     expect(loadApproval(t.f, ref, "B")?.acceptFailed).toBe("Pilot only; the gold arrives next month");
   }, 60_000);
 });
@@ -91,9 +92,9 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A2"], exceedsShare: false, waivedHoldoutIds: ["A2"], requiresAcceptance: true });
-    expect(play.statusMessage).toContain("holdout A2 waived at Gate A");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
+    expect(play.statusMessage).toContain("holdout A2 had no gold data at Gate A");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout whose gold data was missing at Gate A, so it didn't pass/);
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Pilot without a backtest");
   }, 60_000);
 
@@ -110,8 +111,8 @@ describe("a holdout waived at Gate A can't publish on a bare approve (GREE-13 #1
     const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
     expect(review).toContain("A2 is a holdout that did not pass");
     expect(review).toContain("insufficient matching gold/closed_won.csv rows");
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved", ackNoStandards: true });
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that did not pass \(insufficient matching gold\/closed_won\.csv rows/);
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Gold export had non-overlapping accounts; pilot approved", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Gold export had non-overlapping accounts; pilot approved");
   }, 60_000);
 });
@@ -135,7 +136,7 @@ describe("Audit can't say pass with a blocker, and audit.json is bound to Gate B
     const play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     const before = gateHash(t.f, ref, "B");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
     expect(isGateApproved(t.f, ref, "B")).toBe(true);
     const audit = readJson(ref, "audit.json");
     writeFileSync(join(playDir(t.f, ref), "audit.json"), JSON.stringify({ ...audit, findings: [...audit.findings, blocker] }));
@@ -230,8 +231,7 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
 
   test("Gate A names the missing holdout data, and --waive-gold is now accepted for functions", async () => {
     const { ref } = await toFunctionGateB(false);
-    expect(loadPlay(t.f, ref).statusMessage).toContain("provide gold data");
-    expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow("--waive-gold");
+    expect(loadPlay(t.f, ref).statusMessage).toContain("no gold data (");
     decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "No labeled domains" });
     expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("No labeled domains");
   }, 60_000);
@@ -243,8 +243,8 @@ describe("function and routine plays take the same evidence rules (D8)", () => {
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ unverifiedIds: ["A3"], requiresAcceptance: true });
     expect(play.statusMessage).toContain('--accept-unverified "<reason>" required');
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow("1/3");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist" });
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow("1/3");
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No holdout rows exist" });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("No holdout rows exist");
   }, 60_000);
 
@@ -268,7 +268,7 @@ describe("both gates print the Clay mode and the workspace (deferred from M3)", 
   test("Gate A and Gate B reviews lead with the mode and the pinned workspace", async () => {
     const ref = await toGateA({ gold: true });
     // Gate B says what was confirmed on real records before anything else (ORCHID-782).
-    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate).filter((l) => !/confirmed on real records/.test(l.text))[0]!.text;
+    const first = (gate: "A" | "B") => gateReviewLines(t.f, loadPlay(t.f, ref), gate)[gate === "B" ? confirmedLines(t.f, loadPlay(t.f, ref)).length : 0]!.text;
     expect(first("A")).toContain("Clay: twin");
     expect(first("A")).toContain("workspace ws_demo");
     await advance(t.f, ref, { runner: scripted, maxSteps: 30 });

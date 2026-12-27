@@ -48,6 +48,38 @@ The CLI is Clay's published code running as you: the empty `HOME` keeps a login 
 
 Finish with `bun run check:changed`. `test/clay-maintenance.test.ts` fails when the pin, the catalog, the twin recording and the skills' minimum CLI disagree. The pull request is a one-way door (`src/clay/**`): it gets a security review and Brandon merges it.
 
+## The realistic twin workspace and its answer key
+
+`GW_TWIN_WORKSPACE=realistic` loads the invented client in `src/clay/twin-world/` (what it holds: `docs/concepts.mdx`). `fixtures/twin/realistic/answer-key.json` says which records are right for five play ideas: `lookalikes`, `champion-job-change`, `inbound-routing`, `closed-lost` and `signal-outreach`. For each it lists the targets, pairs of which only one is a target, the excluded records with the reason, and the ones a sound play could treat either way. It also names every planted trap, and says which saved audiences can be trusted.
+
+Score a play that a real model ran on it, from the play's saved audiences (sources without suppressions) or from a list of what it reached:
+
+```bash
+GW_HOME=<factory> bun scripts/twin-world.ts score closed-lost --play acme/<play>
+bun scripts/twin-world.ts score inbound-routing --records reached.json   # [{"record": "<email, domain or id>", "owner": "<Salesforce user id or HubSpot owner id>"}, …]
+bun scripts/twin-world.ts score lookalikes --records found.json          # [{"record": "<domain or id>", "owner": "<rep's id, or null>", "seed": <the won customer it came from>}, …]
+```
+
+It prints `pass`, `precision`, `recall`, each missed, wrong or misrouted record with the reason, and `notes` on what it could not check. It exits 0 when the play is right, 1 when it isn't, and 2 when it can't be scored. `recordsRight` leaves routing out: `pass: false` with `recordsRight: true` means the right records went to the wrong people, or nobody said who got them.
+
+- **Give every row the play sent, repeats included.** Reaching a person or company twice is wrong, on any of their records. So is an id the workspace doesn't hold. An email or domain it doesn't hold is `unknown` and stops a pass.
+- **A subdomain is the company whose domain it is under:** `app.acme.example` is `acme.example`, and two hosts of one new company are a repeat. Names on a shared site (`a.weebly.com`) or a country ending (`a.co.uk`) stay apart; `src/clay/twin-world/hosts.ts` lists the endings it knows.
+- **`inbound-routing` and `lookalikes` need an `owner` on every row,** and don't pass without. It is a Salesforce user id (18 characters, or the first 15) or a HubSpot owner id; a lead goes to the account's owner; a customer's lead may also go to customer success. A lookalike goes to any active Account Executive, or, where its row names a `seed`, to that won customer's owner.
+- **Where the owner left or is missing, the row goes to the fallback.** Write its owner as `null`, or as the person the play names, and pass their id: `--fallback <id>`. A fallback who left, or whom the CRM doesn't hold, fails.
+- **Give each lookalike the won customer whose owner it went to:** `"seed": 10470`, or that customer's domain. Three of the nine won customers that lookalikes start from belong to someone who left. With a seed, the row is checked exactly: lookalikes start from that customer, the company is in the same industry, and the row went to its owner, or, where they left, to the fallback (any Account Executive will do when the play names none).
+- **Without seeds the scorer can't always tell.** It accepts up to half of the rows, and half of the targets, with the fallback. A right play can send more, because the match it keeps may be one whose owner left. Over half, it does not pass the play, calls no row a mistake, and asks in `notes` for the seeds.
+- **In the other ideas an `owner` is optional.** In every idea, one who left or whom the CRM doesn't hold is a mistake.
+- **`--play` can't see who got each record,** so it never passes `inbound-routing`. It can't score `lookalikes`, whose saved audience is the won customers it starts from. Companies a lookalike play found that the workspace doesn't hold are listed as `netNew`; only their routing is judged.
+- **`--play` can't see what the workflow drops after its trigger,** and its `notes` say so. A play that removes duplicates in a later step can be right and still fail: score it with `--records`.
+
+Known limits:
+
+- Two new companies on a shared site or country ending that `hosts.ts` lacks count as one, so the second is a repeat. It holds the common ones only: add an ending when a play finds companies on it.
+- Without a `seed`, a lookalike that should go to one Account Executive and goes to another passes.
+- A `seed` is the play's own word. The scorer checks only that the two share an industry, since a sound play may match on size and country or on neither. So a play that names, for every company, a customer of its industry whose owner left would pass with every row at the fallback. `notes` counts the rows by such customer: look there when one has most of them. For a company the workspace doesn't hold, not even the industry can be checked, and `notes` says how many.
+
+Everything is generated from a fixed seed, so a change to `generate.ts` moves record ids. After one, run `bun scripts/twin-world.ts key` and read the diff; `test/twin-world.test.ts` fails while the key is out of date. The key is for scoring: never put it, or what it says, where a stage agent reads.
+
 ## The real-plan corpus
 
 `fixtures/real-plans/` keeps Gate A plans, with client specifics scrubbed, as a regression suite for plan validation and Gate A's checks. `test/real-plans.test.ts` runs `validateStage("plan", …)` and Gate A's own re-check (`gateAArtifactErrors` in `src/core/gates.ts`) over every entry and compares the exact errors with the entry's `expected.json`. A change that moves an entry's verdict fails that test, naming the entry and the errors that appeared or went, until `expected.json` records the change and why. Hand-made fixtures fit the rules they were written against; real plans are what catch a check that is wrong for them.
@@ -76,7 +108,7 @@ bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict shou
 
 ## Before a release: the upgrade check
 
-`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
+`bun scripts/upgrade-check.ts` answers whether a play started on the last release finishes on this checkout. It starts five plays on the newest release tag, stops each at a different point (Clarify, Gate A, mid-Build with the process killed, Gate B, finished), and finishes them with this checkout's source on simulated Clay. Where today's checks refuse an old plan or draft, it runs the `gw reject … --to plan` or `gw reopen` command gw prints, as a person would; a play gw offers only a retry for counts as stuck. It needs no Clay login and takes well under a minute. Run it on the commit you are about to release, before the tag exists; `--from <tag>` checks an older release.
 
 Exit 0 means every stop point passed or failed as `EXPECTED_FAILURES` in the script says. Each entry there names the release, the stop point, the message and the issue. When the check says an entry no longer fails, remove it. An unexpected failure keeps its temp folder and prints the command that removes it.
 

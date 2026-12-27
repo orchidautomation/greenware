@@ -79,7 +79,9 @@ test("a method said in another shape is found, and a shape Greenware doesn't ful
 
 test("Gate B shows the method and the address of each call, so a webhook doesn't look like a lookup", () => {
   const why = (node: object) => liveSteps(draft(node), facts, [])!.map((x) => [x.why, x.writes ?? false]);
-  expect(why(http())).toEqual([["calls a web address (GET https://api.example.com/v1/…), and Greenware can't prove that it only reads", false]]);
+  // A plain GET to a fixed address is one a person can vouch for, so the whole address is in the command.
+  expect(why(http())).toEqual([[`asks for https://api.example.com/v1/companies, and Greenware can't prove that this only looks something up, so it counts as a write. If it only reads, say so with gw client read-only acme "https://api.example.com/v1/companies"`, false]]);
+  expect(why(http({ method: lit("GET"), url: lit("https://api.example.com/v1/companies"), headers: { type: "reference", expression: "{{headers}}" } }))).toEqual([["calls a web address (a method Greenware can't tell for sure: https://api.example.com/v1/…), and Greenware can't tell what its settings make of the call", false]]);
   // GET all the same: a webhook a GET sets off isn't Build's error, and the address says what it is.
   expect(why(http({ method: lit("GET"), url: lit("https://hooks.zapier.com/hooks/catch/123456/abcdef/?x=1") }))[0]![0]).toContain("(GET https://hooks.zapier.com/…)");
   expect(why(http({ method: lit("POST"), url: lit("https://hooks.slack.com/services/T0/B0/xyz") }))).toEqual([["can send to a web address (POST https://hooks.slack.com/…): its method isn't fixed at GET everywhere the step holds one", true]]);

@@ -57,7 +57,8 @@ export function proofOf(verdict: Verdict, assertion: Pick<Assertion, "tool" | "k
   if (verdict.unread) return "unread";
   // What needs a person's reason comes before what doesn't.
   if (verdict.confirmedBy === "file" || verdict.confirmedBy === "copied") return verdict.confirmedBy;
-  if (verdict.assumptions?.length) return "assumed";
+  // "assumed" is said of real records. A pass on events Greenware made stays that, with the assumption under the check.
+  if (verdict.assumptions?.length && verdict.confirmedBy !== "made_events") return "assumed";
   if (verdict.confirmedBy) return verdict.confirmedBy;
   // A report from before the engine wrote it down. Its contract says how the check could have passed, and where that
   // leaves two ways, it is read as the lesser one: a step test may cite rows that never confirmed it.

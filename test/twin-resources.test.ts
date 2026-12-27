@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_TWIN_UNSUPPORTED } from "../src/clay/clayx.ts";
 import { loadResources } from "../src/clay/resources.ts";
@@ -97,7 +97,7 @@ test("no-audiences leaves its recording in charge even with populated twin state
   }
 });
 
-test("only an unpublished workflow has a modeled empty live trigger list, and the read changes no state", () => {
+test("the live trigger list is what was published, never invented, and the read changes no state", () => {
   const wf = result("workflows", "create", "--name", "Test workflow").id;
   const trigger = result("workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}');
   const list = ["workflows", "triggers", "list", "--workflow-id", wf, "--scope", "live"];
@@ -109,6 +109,16 @@ test("only an unpublished workflow has a modeled empty live trigger list, and th
   expect(run("workflows", "triggers", "list", "--workflow-id", "constructor", "--scope", "live")?.exitCode).toBe(6);
   result("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Result", nodeType: "code", incomingEdges: [{ sourceNode: trigger.workflowNodeId }] }));
   result("workflows", "publish", wf);
+  // The publish kept what it made live, so the answer is that: not the draft, whose newer trigger isn't live.
+  result("workflows", "triggers", "create", wf, "--input", '{"triggerType":"webhook"}');
   const published = clayx(list, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" });
-  expect(published.exitCode).toBe(EXIT_TWIN_UNSUPPORTED);
+  expect(published.json).toMatchObject({ scope: "live", data: [{ id: trigger.resourceId, triggerType: "manual", status: "live" }] });
+  expect((published.json as { data: unknown[] }).data).toHaveLength(1);
+  // A published version the twin kept nothing of has no answer, for it alone and for the whole workspace.
+  const s = JSON.parse(readFileSync(state, "utf8")) as { workflows: Record<string, { publishedGraphs: object }> };
+  s.workflows[wf]!.publishedGraphs = {};
+  writeFileSync(state, JSON.stringify(s));
+  for (const args of [list, ["workflows", "triggers", "list", "--scope", "live"]]) {
+    expect(clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", mode: "twin" }).exitCode).toBe(EXIT_TWIN_UNSUPPORTED);
+  }
 });

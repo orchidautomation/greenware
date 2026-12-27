@@ -140,6 +140,14 @@ export function columnCall(settings: Raw): string {
 const looksSecret = (s: string) => !/^(?:v\d+(?:\.\d+)*|[A-Za-z][a-z]{0,15}(?:[-_.][a-z]{1,16})*)$/.test(s) || s.length > 24 || /key|tok|secret|pass|auth|hook|sig|cred|^(?:sk|pk|rk|pat|ghp|xox[a-z]?)[-_]|^(?:catch|trigger|services)$/i.test(s);
 
 /**
+ * Whether an address may be a webhook or carry a long unnamed value: whoever holds such an address can use it, and what
+ * it holds is never shown whole, so nobody is asked to vouch for it. A key's own shape anywhere else in it is
+ * lookup-address.ts's to find.
+ */
+export const mayHoldKey = (host: string, path: string, fields: readonly (readonly [string, string | null])[]): boolean =>
+  /hook/i.test(host) || path.split("/").some((x) => /^(?:web)?hooks?$/i.test(decoded(x))) || fields.some(([, value]) => value !== null && value.length > 15 && looksSecret(value));
+
+/**
  * An address as a person may see it: the host and the first part of the path, and `…` for whatever else there is. Never
  * a login, a query or anything that looks like a key. Null when there is none. One that isn't written in the usual way
  * isn't shown at all: where its login ends is a guess.

@@ -1,0 +1,142 @@
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { ignoreLinesCheck, ignoreLinesFixed } from "../src/cli/ignore-lines.ts";
+import { FACTORY_GITIGNORE } from "../src/core/factory.ts";
+import { createPlay, playDir } from "../src/core/play.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+/** What `gw doctor` says about private data in a factory's git repository, and what `--fix` does (ORCHID-765). */
+setDefaultTimeout(60_000);
+
+const TOKEN = ["sk", "ant", "api03", "q7Zp2Lx9Vb4Nc8Rt5Wm1Ks6Hd3".repeat(2)].join("-"); // planted and fake
+let t: TempFactory;
+afterEach(() => t?.cleanup());
+
+const git = (...args: string[]) => Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: t.f.root }).stdout.toString();
+const write = (path: string, text: string) => (mkdirSync(dirname(join(t.f.root, path)), { recursive: true }), writeFileSync(join(t.f.root, path), text));
+const staged = () => git("diff", "--cached", "--name-only").trim().split("\n");
+const sh = (command: string) => Bun.spawnSync(["bash", "-c", command.replaceAll("commit -m", "-c user.name=t -c user.email=t@example.com commit -m")]).exitCode;
+const LIST = `domain\n${Array.from({ length: 6 }, (_, i) => `co${i}.example`).join("\n")}\n`;
+
+describe("lists of people and companies outside plays/", () => {
+  const LISTS = ["customers.csv", "LEADS.CSV", "leads.csv.bak", "leads.numbers", "clients/acme/closed-won.csv", "clients/acme/research/people.json", "out/accounts.json", "out/results-2026-12.json"];
+
+  test("a new factory never stages one; a file with an ordinary name stays", () => {
+    t = tempFactory();
+    for (const path of LISTS) write(path, LIST);
+    const ordinary = ["plays/acme/p-01/deliverables/named-accounts-tiering.json", "clients/acme/research/deal-stages.json", "plays/acme/p-01/people-scoring.md"];
+    for (const path of ordinary) write(path, "{}");
+    git("init", "-q");
+    git("add", "-A");
+    expect(LISTS.filter((path) => staged().includes(path))).toEqual([]);
+    expect(ordinary.filter((path) => !staged().includes(path))).toEqual([]);
+    expect(ignoreLinesCheck(t.f)).toBeNull();
+  });
+
+  test("one that git tracks already is named, and the command untracks it", () => {
+    t = tempFactory();
+    git("init", "-q");
+    for (const path of LISTS) write(path, LIST);
+    git("add", "-A");
+    git("add", "-f", "--", ...LISTS);
+    git("commit", "-qm", "x");
+    const check = ignoreLinesCheck(t.f)!;
+    expect(check.detail).toContain(`git already has ${LISTS.length} files with private data in`);
+    for (let i = 0; i < 2; i++) expect(sh(ignoreLinesCheck(t.f)!.fix!)).toBe(0); // five at a time
+    expect(ignoreLinesCheck(t.f)).toBeNull();
+    for (const path of LISTS) expect(existsSync(join(t.f.root, path))).toBe(true);
+  });
+
+  test("one with a name no line covers is named before it is committed, and the command gives it a line", () => {
+    t = tempFactory();
+    git("init", "-q");
+    write("notes/who to call.txt", Array.from({ length: 6 }, (_, i) => `lead${i}@northwind.example`).join("\n"));
+    write("clients/acme/crm.json", JSON.stringify(Array.from({ length: 6 }, (_, i) => ({ domain: `co${i}.example` }))));
+    const check = ignoreLinesCheck(t.f)!;
+    expect(check.ok).toBeNull();
+    expect(check.detail).toContain("notes/who to call.txt (people's contacts)");
+    expect(check.detail).toContain("clients/acme/crm.json (a list of companies)");
+    expect(sh(check.fix!)).toBe(0);
+    git("add", "-A");
+    expect(staged().filter((path) => /who|crm/.test(path))).toEqual([]);
+    expect(ignoreLinesCheck(t.f)).toBeNull();
+  });
+});
+
+test("a key in a file gw signed: doctor says to revoke it, never to edit the file", () => {
+  t = tempFactory();
+  git("init", "-q");
+  const { id } = createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" });
+  for (const path of [`plays/acme/${id}/snapshot.json`]) write(path, JSON.stringify({ triggerSettings: { trg_1: { inputs: { note: TOKEN } } }, mac: "x" }));
+  git("add", "-A");
+  const check = ignoreLinesCheck(t.f)!;
+  expect(check.ok).toBe(false);
+  expect(check.detail).toContain(`plays/acme/${id}/snapshot.json (a key)`);
+  expect(check.fix).toStartWith("revoke the key where it was made and put a new one in Clay; leave plays/acme/p-01/snapshot.json as it is");
+  expect(JSON.stringify(check)).not.toContain(TOKEN);
+});
+
+test("a person's own build/ line that keeps the record of what was built out of git is named", () => {
+  t = tempFactory();
+  writeFileSync(join(t.f.root, ".gitignore"), `${FACTORY_GITIGNORE}build/\n`);
+  git("init", "-q");
+  const check = ignoreLinesCheck(t.f)!;
+  const line = FACTORY_GITIGNORE.split("\n").length;
+  expect(check.ok).toBeNull();
+  expect(check.detail).toContain(`line ${line} of .gitignore (build/) keeps each play's build/graph.json`);
+  expect(check.fix).toContain("such as /build/");
+  writeFileSync(join(t.f.root, ".gitignore"), `${FACTORY_GITIGNORE}/build/\n`);
+  expect(ignoreLinesCheck(t.f)).toBeNull();
+});
+
+describe("gw doctor --fix", () => {
+  test("names every line it adds, and what it took out of a log", () => {
+    t = tempFactory();
+    const drop = ["*.numbers", "*people.json", "plays/*/*/evidence/"];
+    writeFileSync(join(t.f.root, ".gitignore"), FACTORY_GITIGNORE.split("\n").filter((line) => !drop.includes(line)).join("\n"));
+    const log = join(playDir(t.f, createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" })), "events.jsonl");
+    appendFileSync(log, `${JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/p-01", stage: "build", type: "agent.text", data: { text: `mail jo@northwind.example with ${TOKEN}` } })}\n`);
+    git("init", "-q");
+    git("add", "-A");
+    const before = readFileSync(join(t.f.root, ".gitignore"), "utf8").split("\n");
+    const said = ignoreLinesFixed(t.f.root)!;
+    const added = readFileSync(join(t.f.root, ".gitignore"), "utf8").split("\n").filter((line) => line && !line.startsWith("#") && !before.includes(line));
+    expect(added.sort()).toEqual([...drop].sort());
+    for (const line of added) expect(said).toContain(line);
+    expect(said).toMatch(/Took private data out of 1 line of plays\/acme\/p-01\/events\.jsonl: .*email/);
+  });
+
+  test("keeps every line another process appends while it runs, by the log's path or a file it had open", async () => {
+    t = tempFactory();
+    const log = join(playDir(t.f, createPlay(t.f, "acme", "lookalikes off closed won", { id: "p-01" })), "events.jsonl");
+    const line = (n: number, text: string) => JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/p-01", stage: "build", type: "agent.text", data: { text, n } });
+    const OLD = 5000;
+    appendFileSync(log, `${Array.from({ length: OLD }, (_, n) => line(n, "mail jo@northwind.example")).join("\n")}\n`);
+    git("init", "-q");
+    git("add", "-A");
+    const go = join(t.f.root, ".greenware", "go");
+    const writers = [
+      // A gw command: opens the log for each line it adds.
+      `const line = (n) => JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/p-01", type: "note", data: { by: "path", n } }) + "\\n"; for (let n = 0; !fs.existsSync(${JSON.stringify(go)}); n++) { fs.appendFileSync(${JSON.stringify(log)}, line(n)); console.log(n); Bun.sleepSync(1); }`,
+      // One that had it open: a few lines, soon after it was replaced.
+      `const fd = fs.openSync(${JSON.stringify(log)}, "a"); const ino = fs.fstatSync(fd).ino; const line = (n) => JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/p-01", type: "note", data: { by: "open", n } }) + "\\n"; console.log("open"); while (fs.statSync(${JSON.stringify(log)}).ino === ino) Bun.sleepSync(1); for (let n = 0; n < 5; n++) { fs.writeSync(fd, line(n)); console.log(n); Bun.sleepSync(5); }`,
+    ].map((code) => Bun.spawn([process.execPath, "-e", `const fs = require("node:fs"); ${code}`], { stdout: "pipe" }));
+    // Both have started once they have said so.
+    const outs = writers.map((w) => w.stdout.tee());
+    for (const [first] of outs) await first.getReader().read();
+    // In a process of its own, as `gw doctor --fix` is.
+    const fix = Bun.spawn([process.execPath, "-e", `const { ignoreLinesFixed } = await import(${JSON.stringify(join(import.meta.dir, "../src/cli/ignore-lines.ts"))}); console.log(ignoreLinesFixed(${JSON.stringify(t.f.root)}))`], { stdout: "pipe" });
+    expect(await new Response(fix.stdout).text()).toContain(`Took private data out of ${OLD} lines`);
+    writeFileSync(go, "");
+    const [byPath, byOpen] = await Promise.all(outs.map(([, rest]) => new Response(rest).text()));
+    const text = readFileSync(log, "utf8");
+    expect(text).not.toContain("northwind");
+    const events = text.trim().split("\n").map((l) => JSON.parse(l) as { type: string; data: { by?: string; n?: number } });
+    const of = (by: string) => events.filter((e) => e.data.by === by).map((e) => e.data.n!).sort((a, b) => a - b);
+    expect(events.filter((e) => e.type === "agent.text").length).toBe(OLD);
+    expect(of("path")).toEqual(byPath!.trim().split("\n").map(Number));
+    expect(of("open")).toEqual(byOpen!.trim().split("\n").slice(1).map(Number));
+    expect(of("path").length).toBeGreaterThan(5);
+  });
+});

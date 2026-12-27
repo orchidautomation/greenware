@@ -5,6 +5,7 @@ import type { Factory } from "./factory.ts";
 import { type DoorSwitch, inputKey, isCallTo, isDryRun, literal, nodeFacts, nodeReach } from "./golive.ts";
 import { nodeFingerprint } from "./graph-diff.ts";
 import { columnCall, httpCall } from "./http-step.ts";
+import { lookupAddress } from "./lookup-address.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { canonical } from "./integrity.ts";
 import { playDir, type PlayRef } from "./play.ts";
@@ -39,8 +40,8 @@ export type ReadJson = (args: string[]) => unknown;
 
 /**
  * What a step may do. Known: `sends` sends or writes outside Clay; `saves` can add a record to Audiences; `changes`
- * only updates one that exists. Not known: `unproven` is a function or an agent Clay doesn't show in full, which a
- * person may declare read-only; `spreads` is a write to Audiences that something live may start from; `unsure` is any
+ * only updates one that exists. Not known: `unproven` is a function or an agent Clay doesn't show in full, or a GET to
+ * one address, which a person may declare read-only; `spreads` is a write to Audiences that something live may start from; `unsure` is any
  * other step Greenware can't judge; `unread` is the draft itself.
  */
 export type WriteKind = "sends" | "saves" | "changes" | "spreads" | "unproven" | "unsure" | "unread";
@@ -60,7 +61,7 @@ export interface WriteStep {
   /** In plain words, after the step's name: `writes to Audiences`. */
   why: string;
   kind: WriteKind;
-  /** The function or agent a person may declare read-only, when that would settle it. */
+  /** The function, agent or web address a person may declare read-only, when that would settle it. */
   declare?: string;
   /** It counts only because a read in Clay failed just now, so the same question may have another answer in a moment. */
   failed?: true;
@@ -103,7 +104,7 @@ export function allOf(writes: readonly WriteStep[]): string {
 /** What a draft is read with. */
 export interface DraftFacts {
   switches: readonly DoorSwitch[];
-  /** Table functions and Claygents a person says only read, each as it was then. Used only where Clay doesn't show what they do. */
+  /** Table functions, Claygents and web addresses a person says only read, each as it was then. Used only where Clay doesn't show what they do. */
   readOnly: readonly ReadOnlyFunction[];
   client: string;
   /** The play's own id: a declaration of something Clay doesn't show in full holds for one play. */
@@ -111,6 +112,8 @@ export interface DraftFacts {
   /** The answers come from simulated Clay, whose made-up actions count as what they are there. Real Clay has none of them. */
   twin?: boolean;
   read: ReadJson;
+  /** Only one step is tested: its inputs may replace what the draft fixes on it, the address it calls included. */
+  oneStep?: true;
 }
 /** The facts for one judgment. Each answer from Clay is read once and kept, so make new facts to judge again. */
 export function draftFacts(f: Factory, play: PlayRef, read: ReadJson): DraftFacts {
@@ -149,6 +152,57 @@ const MAX_DEPTH = 5;
 /** The actions Clay's own list gives a label. One that isn't proven to stay inside Clay is known to reach outside it. */
 const LABELLED: ReadonlySet<string> = new Set((catalog.actions as { package: string; key: string; labels: string[] }[]).filter((a) => a.labels.length).map((a) => `${a.package}/${a.key}`));
 
+/** An input of an HTTP action that decides what the request is, whatever Clay calls the group it is in. */
+const REQUEST = /^(?:method|url|endpoint|headers?|body|params?|query.*)$/i;
+/** How it is sent, never what: only on, off and numbers. */
+const SENDING = /^(?:followRedirects|removeNull|shouldRetry|includeRawBody|retr(?:y|ies)\w*|timeout\w*|rateLimit\w*)$/i;
+const nothing = (v: unknown) => v === null || v === undefined || (isRecord(v) && (v.type === "skip" || (v.type === "static" && (v.value === null || v.value === "" || (typeof v.value === "object" && !Object.keys(v.value!).length)))));
+
+/**
+ * The one address a step only GETs, when the draft fixes all of it: method, address and headers, with only values of
+ * query fields coming from a record. Undefined for anything else, a body or a setting it doesn't know included. The
+ * address holds every query field and every header, so it is all there is to vouch for. With each of those values fixed, http-step.ts has
+ * to find a plain GET: whatever else it can't tell for sure, nobody is asked to vouch for.
+ */
+function getsOnly(body: Raw): string | undefined {
+  const { nodeType, tools = [] } = nodeFacts(body);
+  const tool = list(body.tools)[0];
+  if (nodeType !== "tool" || tools.length !== 1 || !tool || !/(?:^|-)http(?:-|$)/.test(str(tool.actionKey))) return undefined;
+  const group = (key: string) => key.split("|")[0]!;
+  const { mapped, merged, pins, elsewhere } = placesOf(body, (k) => REQUEST.test(group(k)));
+  const config = isRecord(tool.inputMappingConfig) ? tool.inputMappingConfig : {};
+  // Another copy of an input, or one read from an earlier step by its name, could be the one Clay sends.
+  if (elsewhere || merged.length || pins.length || mapped.length !== Object.keys(config).filter((k) => REQUEST.test(group(k))).length) return undefined;
+  const fixed = (v: unknown): string | undefined => (typeof v === "string" ? (isTemplate(v) ? undefined : v) : typeof v === "number" || typeof v === "boolean" ? String(v) : undefined);
+  let address: string | undefined;
+  const query: [string, string | null][] = [];
+  const settled: Raw = {};
+  const headers: [string, string][] = [];
+  for (const [key, set] of Object.entries(config)) {
+    if (nothing(set)) continue;
+    const name = key.split("|").slice(1).join("|");
+    const value = literal(set);
+    const fields = name ? [[name, value] as const] : isRecord(value) ? Object.entries(value) : null;
+    if (key === "method") continue; // httpCall reads it
+    if (/^(?:url|endpoint)$/i.test(key)) {
+      if (address !== undefined || fixed(value) === undefined) return undefined;
+      address = fixed(value);
+    } else if (/^headers?$/i.test(group(key))) {
+      if (!fields?.every(([, v]) => fixed(v) !== undefined)) return undefined;
+      headers.push(...fields.map(([k, v]): [string, string] => [k, fixed(v)!]));
+    } else if (/^(?:params?|query.*)$/i.test(group(key))) {
+      if (name && isRecord(set) && set.type === "reference") {
+        query.push([name, null]);
+        settled[key] = { type: "static", value: "row" };
+      }
+      else if (!fields?.every(([, v]) => fixed(v) !== undefined)) return undefined;
+      else query.push(...fields.map(([k, v]): [string, string] => [k, fixed(v)!]));
+    } else if (!SENDING.test(key) || (typeof value !== "boolean" && typeof value !== "number")) return undefined;
+  }
+  const plain = { ...body, tools: [{ ...tool, inputMappingConfig: { ...config, ...settled } }] };
+  return address === undefined || httpCall(plain, str(tool.actionKey)).does !== "reads" ? undefined : (lookupAddress(address, query, headers) ?? undefined);
+}
+
 type Finding = Omit<WriteStep, "name" | "id">;
 
 /** What one Clay action does, as nodeFacts records it (`clay_action:<package>/<key>`), or null when it is proven to write nothing. `body` holds its settings. */
@@ -183,6 +237,8 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     // An agent reads documents; any other tool it holds is a write unless it is proven to stay inside Clay. One that is no Clay action is named below.
     if (nodeType === "agent" && !tool.startsWith("clay_action:")) return [];
     const does = actionWrites(tool, nodeType, body);
+    const address = does?.kind === "unsure" && !facts.oneStep ? getsOnly(body) : undefined;
+    if (address) return unproven(`asks for ${address}`, ", and Greenware can't prove that this only looks something up", address, facts);
     return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
   });
   const others = nodeType === "agent" ? list(body.tools).filter((x) => !/^(?:clay_action|clay_function|document_source)$/.test(str(x.toolType) || str(x.type))) : [];
@@ -702,6 +758,23 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
   return complete ? [...own, ...added(outgoing), ...added(summarised)] : null;
 }
 
+/**
+ * Whether a run takes each connection of a draft, when `is` says what a conditional's rule comes to: true, false, or
+ * null when it can't be told. Null when a connection can't be read.
+ */
+export function routesWhen(graph: unknown, is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null; isDefault: boolean }[] | null {
+  if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
+  const nodes = graph.nodes as Raw[];
+  return routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : [])?.map((e) => {
+    const gate = nodes.find((n) => idOf(n) === e.from);
+    const answers = gate && e.isDefault ? rulesOf(gate).map((r) => is(gate, r.condition)) : [];
+    const rule = gate && ruleOf(gate, e);
+    // The default route runs only when no rule is true.
+    const taken = answers.length ? (answers.includes(true) ? false : answers.every((x) => x === false) ? true : null) : rule ? is(gate!, rule.condition) : null;
+    return { from: e.from, to: e.to, taken, isDefault: e.isDefault };
+  }) ?? null;
+}
+
 const idOf = (n: Raw) => str(n.id) || str(n.nodeId);
 
 /** A draft's steps by id, its triggers, and what the caller fixes on their inputs when the draft is a function's. */
@@ -911,8 +984,8 @@ export function stepWrites(graph: unknown, nodeId: string, fromHere: boolean, fa
     for (const id of ids) for (const e of routes) if (e.from === id) ids.add(e.to);
   }
   const steps = nodes.filter((n) => ids.has(idOf(n)));
-  // No declared switch either: the test's own inputs decide what it holds.
-  return steps.length === ids.size ? steps.flatMap((n) => writesOf(n, { ...facts, switches: [] }, NOTHING_FIXED, [])) : null;
+  // No declared switch or address either: the test's own inputs decide what it holds.
+  return steps.length === ids.size ? steps.flatMap((n) => writesOf(n, { ...facts, switches: [], oneStep: true }, NOTHING_FIXED, [])) : null;
 }
 
 /** A step as it is now, and what is behind it: what a test's record and Gate B are compared by. */

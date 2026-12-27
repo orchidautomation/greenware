@@ -6,9 +6,10 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { audiencesStart, draftFacts, type ReadJson } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
-import { goLiveEdits, nodeReach } from "./golive.ts";
+import { goLiveEdits, nodeReach, runModeErrors } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type JudgedStep, type LeavingStep, readLedger } from "./ledger.ts";
+import { lostLines } from "./spent-record.ts";
 import { type LiveStep, liveSteps } from "./made-guard.ts";
 import { oneLineOf } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -96,7 +97,7 @@ interface TestRun { rowId: string | null; leaves?: LeavingStep[]; judged?: Judge
 
 /** Every test run this play started, whoever asked for it; `unnamed` holds the calls that never said which runs they started, and `last` what each step was when a test was last asked for. */
 function testsOf(f: Factory, play: PlayState): { runs: Map<string, TestRun>; unnamed: { leaves?: LeavingStep[] }[]; last: Map<string, JudgedStep> } {
-  const ledger = readLedger(f, play.client);
+  const ledger = readLedger(f, play.client, undefined, lostLines(f, play));
   const mine = (c: { play: string | null; mode: string }) => c.play === refString(play) && c.mode === f.config.clay;
   const runs = new Map<string, TestRun>();
   const unnamed: { leaves?: LeavingStep[] }[] = [];
@@ -336,8 +337,6 @@ const Review = z.object({
   /** The hash that review showed. None for the reading made when the play reached the gate. */
   hash: z.string().optional(),
   fingerprint: z.string(), parts: z.array(Part), unread: z.array(z.string()),
-  /** Nothing in it is news a person has to be shown first: every part was read, and nothing began to send since it was tested. */
-  plain: z.boolean().optional(),
 });
 type Review = z.infer<typeof Review>;
 /** The play's last reading and the reviews made of it, newest first. Signed: no stage can say that a person saw something. */
@@ -374,7 +373,7 @@ function readNow(f: Factory, play: PlayState): Reading | null {
   const r = readSteps(f, play, snap.workflowId, before?.list ?? null, before?.arrival?.parts ?? null, before?.runs ?? {});
   return { ...r, list: { ...r.list, ...(buildsFunction(play.deliverable) ? { function: true } : {}) }, fingerprint: fingerprintOf(r.parts, r.unread) };
 }
-const reviewOf = (r: Reading, hash?: string): Review => ({ at: nowIso(), ...(hash ? { hash } : {}), fingerprint: r.fingerprint, parts: r.parts, unread: r.unread, ...(r.unread.length || r.list.unread || r.list.steps.some((s) => s.began) ? {} : { plain: true }) });
+const reviewOf = (r: Reading, hash?: string): Review => ({ at: nowIso(), ...(hash ? { hash } : {}), fingerprint: r.fingerprint, parts: r.parts, unread: r.unread });
 
 /** Reads the finished draft when the play reaches Gate B, for every pane that shows it until a person opens a review. */
 export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
@@ -387,7 +386,46 @@ export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
 /** The list as it was last read, for a pane that only shows it. It never reads Clay. */
 export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, play)?.list ?? (play.stage === "gate_b" && play.status === "gate" && draftOf(f, play)?.workflowId ? { ...NO_STEPS, notRead: true } : NO_STEPS);
 
-/** The review an approval covers: its hash, and when it was shown. Without a hash it is the reading the play reached Gate B with. */
+/**
+ * Why publishing this draft would leave its writes off for good: golive.md sets a run mode that isn't "live", and a step
+ * that writes stays shut with golive.md's edits in. Plan refuses such a plan now (runModeErrors); this is a draft an older
+ * gw built. A draft whose check asks for the same word opens, so it passes. Read from the last reading, never from Clay.
+ */
+export function runModeNeverOpens(f: Factory, play: PlayState): string | null {
+  const wrong = wrongRunMode(f, play);
+  return wrong && neverRuns(wrong, draftSteps(f, play).steps);
+}
+/** golive.md's lines that set a run mode to something other than "live", or null. */
+function wrongRunMode(f: Factory, play: PlayState): string | null {
+  const edits = goLiveEdits(f, play);
+  const plan = join(playDir(f, play), "plan.md");
+  if (typeof edits === "string" || !edits.length) return null;
+  return runModeErrors(edits, existsSync(plan) ? readFileSync(plan, "utf8") : "").filter((e) => e.startsWith("golive.md")).join("; ") || null;
+}
+function neverRuns(wrong: string, steps: readonly Pick<GateStep, "name" | "writes" | "live" | "off">[]): string | null {
+  const shut = steps.filter((s) => s.writes && s.live === false && !s.off);
+  return shut.length ? `${wrong}. That is ${shut.map((s) => `"${oneLineOf(s.name)}"`).join(", ")}` : null;
+}
+/**
+ * The same before Publish changes or sends anything, for a play an older gw took through Gate B. That gw kept no reading
+ * of the draft, so Clay is read now. `unread`: Clay didn't show enough to tell, and nobody may take that for a yes.
+ */
+export function runModeAtPublish(f: Factory, play: PlayState): { shut: string } | { unread: string } | null {
+  const wrong = wrongRunMode(f, play);
+  const workflow = wrong && draftOf(f, play)?.workflowId;
+  if (!wrong || !workflow) return null;
+  const read = readAsPerson(f, play);
+  const edits = goLiveEdits(f, play);
+  const steps = liveSteps(read(["workflows", "graph", "get", workflow, "--mode", "full"]), draftFacts(f, play, read), typeof edits === "string" ? null : edits);
+  const shut = steps && neverRuns(wrong, steps);
+  if (shut) return { shut };
+  return !steps || steps.some((s) => s.writes && s.live === null) ? { unread: wrong } : null;
+}
+export const RUN_MODE_REPLAN = "set the run mode to live at go-live";
+/** How a play past Gate B gets there, and how Publish's refusal ends when nothing else helps. */
+export const runModeReopen = (ref: PlayRef): string => `Have it planned again: gw reopen ${refString(ref)} --gate A --comment "${RUN_MODE_REPLAN}"`;
+
+/** The review an approval covers: its hash, and when it was shown. */
 export interface Covered { hash?: string; at?: string }
 
 /** The hash of a review: what Gate B binds in files, and what Clay showed of the steps. */
@@ -401,6 +439,8 @@ export function openSteps(f: Factory, play: PlayState, files: string): { hash: s
   shown(f, play, r, hash);
   return { hash, list: r.list };
 }
+/** The hash of the review of Gate B a person opened last, or undefined when nobody opened one of this draft. */
+export const lastReviewHash = (f: Factory, play: PlayState): string | undefined => kept(f, play)?.reviews[0]?.hash;
 function shown(f: Factory, play: PlayState, r: Reading, hash: string): void {
   keep(f, play, r, { reviews: [reviewOf(r, hash), ...(kept(f, play)?.reviews ?? []).filter((x) => x.hash !== hash)].slice(0, KEEP) });
 }
@@ -438,26 +478,26 @@ function differences(then: Review, now: Reading): string[] {
 
 /**
  * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
- * that review counts. Without one it is the last review a person opened, or, when nobody opened one, the reading the
- * play reached the gate with, unless that one held something a person has to be shown first. A refusal is itself a new
- * review: what changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review
- * that counted, empty when an older gw kept none and there is no step to show.
+ * that review counts. Without one it is the last review a person opened. A refusal is itself a new review: what
+ * changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review that counted.
+ * `first`: nobody was ever shown one, so nothing can be approved yet, and `changed` is what is different since the play
+ * reached the gate.
  */
-export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { changed: string[]; list: DraftSteps; hash: string } | null {
+export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { first: boolean; changed: string[]; list: DraftSteps; hash: string } | null {
   const now = readNow(f, play);
   if (!now) return null;
   const before = kept(f, play);
   const hash = reviewHash(files, now);
-  const met = before?.arrival?.plain ? before.arrival : undefined;
-  const saw = expected === undefined ? before?.reviews[0] ?? met : before?.reviews.find((x) => x.hash === expected);
-  if (expected === undefined ? saw?.fingerprint === now.fingerprint || (!saw && !before?.arrival && !now.parts.length && !now.unread.length) : hash === expected) {
+  const saw = expected === undefined ? before?.reviews[0] : before?.reviews.find((x) => x.hash === expected);
+  if (expected === undefined ? saw?.fingerprint === now.fingerprint : hash === expected) {
     keep(f, play, now, {});
     return { covers: { ...(saw ? { at: saw.at } : {}), ...(expected !== undefined ? { hash: expected } : saw?.hash ? { hash: saw.hash } : {}) } };
   }
   shown(f, play, now, hash);
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
   const changed = basis ? differences(basis, now) : [];
-  return { changed: changed.length ? changed : [expected === undefined ? "nobody has been shown these steps yet" : "Greenware has no record of a review with that hash"], list: now.list, hash };
+  const first = expected === undefined && !saw;
+  return { first, changed: changed.length || first ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash };
 }
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

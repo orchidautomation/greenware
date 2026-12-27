@@ -135,6 +135,7 @@ test("gw runs a routine play to done: the tested group is published as a functio
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(loadPlay(t.f, ref).statusMessage).toContain("registering it as a routine");
   expect(runPersonAction(t.f, ref, ["routines", "create", "workflow", "wf_demo", "--name", "Normalize domains"], true).stderr).toContain("routine_register_denied");
+  gw("routine", "show", name);
   gw("routine", "approve", name, "--gate", "B", "--accept-unverified", "Fixture holdout is unverified");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done", deliverable: "routine" });
   const out = JSON.parse(readFileSync(join(dir, "published.json"), "utf8"));

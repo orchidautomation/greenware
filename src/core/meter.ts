@@ -1,10 +1,11 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Factory } from "./factory.ts";
-import { appendJsonl, sha256 } from "./fsutil.ts";
+import { appendJsonl, requireReadable, sha256 } from "./fsutil.ts";
 import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { canonical } from "./integrity.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath } from "./ledger.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
+import { keepSpent, wholeLines } from "./spent-record.ts";
 import type { PlayState } from "./schemas.ts";
 
 /**
@@ -178,7 +179,7 @@ export function costShape(graph: unknown, workflowId: string, triggers: readonly
 /** Milliseconds since a ledger time. One over a minute ahead means the clock was set back since: any wait from it is over. */
 export const since = (ts: number): number => (ts - Date.now() > 60_000 ? Infinity : Date.now() - ts);
 
-interface MeterLine {
+export interface MeterLine {
   phase?: string;
   callId?: unknown;
   play?: unknown;
@@ -212,16 +213,27 @@ const QUIET_MS = 2_000;
  * a git checkout or a restored backup can keep a file's size and modification time, so the lines are kept only for a file
  * that has been quiet for a moment, and while it has the same change time, which no tool can set.
  */
-function meterLines(path: string): MeterLine[] {
-  if (!existsSync(path)) return [];
+export function meterLines(path: string): MeterLine[] {
+  if (!existsSync(path)) {
+    requireReadable(path); // a link whose file is gone is no empty ledger
+    return [];
+  }
   const { ino, size, mtimeMs, ctimeMs } = statSync(path);
   const file = [ino, size, mtimeMs, ctimeMs].join(" ");
   const quiet = Date.now() - Math.max(mtimeMs, ctimeMs) > QUIET_MS;
   const hit = cache.get(path);
   if (hit?.file === file) return hit.lines;
+  const lines = meterLinesOf(readFileSync(path, "utf8"));
+  if (quiet) cache.set(path, { file, lines });
+  else cache.delete(path);
+  return lines;
+}
+
+/** The same for the text of a ledger, or of its first part. */
+export function meterLinesOf(ledger: string): MeterLine[] {
   const lines: MeterLine[] = [];
-  for (const text of readFileSync(path, "utf8").split("\n")) {
-    if (!text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
+  for (const text of ledger.split("\n")) {
+    if (!text.includes('"callId":') && !text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
     try {
       const line: unknown = JSON.parse(text);
       if (line && typeof line === "object") lines.push(line as MeterLine);
@@ -229,9 +241,17 @@ function meterLines(path: string): MeterLine[] {
       /* a line cut short by a killed process */
     }
   }
-  if (quiet) cache.set(path, { file, lines });
-  else cache.delete(path);
   return lines;
+}
+
+/**
+ * Where a play's own lines begin: what an earlier play of the same name spent isn't this one's. By position, so a clock
+ * set back later hides nothing.
+ */
+export function firstLine(lines: readonly MeterLine[], createdAt: string): number {
+  const born = Date.parse(createdAt);
+  const at = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  return at < 0 ? lines.length : at;
 }
 
 /** The calls that start runs. Up to v0.20.1 the ledger has them without `starts`. */
@@ -285,23 +305,25 @@ function merged(prior: MeteredRun | undefined, next: Omit<RunReading, "runId" | 
   return { ...taken, cost: higher, read: { from: Math.min(from, prior.read.from), to: Math.max(to, prior.read.to) } };
 }
 
-export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
+/**
+ * What is known of the play's runs: from the ledger, and from the play's own signed copy (src/core/spent-record.ts) where
+ * the ledger has lost some of it. `ledgerOnly` leaves the copy out, to say what the ledger alone holds.
+ */
+export function readMeter(f: Factory, ref: PlayRef, mode: string, { ledgerOnly = false } = {}): PlayMeter {
   const play = refString(ref);
   const state = loadPlay(f, ref);
   const runs = new Map<string, MeteredRun>();
   const calls = new Map<string, Call>();
   const listed = new Map<string, RunsListed>();
-  const lines = meterLines(ledgerPath(f, ref.client));
-  // What an earlier play of the same name spent isn't this one's. By position, so a clock set back later hides nothing.
-  const born = Date.parse(state.createdAt);
-  const first = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
+  const lines = ledgerOnly ? meterLines(ledgerPath(f, ref.client)) : wholeLines(f, state);
+  const first = firstLine(lines, state.createdAt);
   let charged = 0;
   const buildTests = new Map<string, NonNullable<PlayMeter["buildTests"]>[number]>();
   for (const [at, line] of lines.entries()) {
-    if (at < first || first < 0) continue;
+    if (at < first) continue;
     const call = typeof line.callId === "string" ? calls.get(line.callId) : undefined;
-    // It names the call, not the play.
-    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && call.answeredAt === undefined) call.cleared = at;
+    // It names the call, not the play. Only one that named no runs has it (ledger.ts, resolveInterruptedCall).
+    if (line.phase === "resolved" && line.outcome === "did-not-happen" && call && !call.answered) call.cleared = at;
     if (line.play !== play) continue;
     const ts = Date.parse(String(line.ts));
     // Build's allowance is one for the play: a test in the other mode uses one credit of it.
@@ -397,7 +419,9 @@ export function recordRuns(f: Factory, ref: PlayRef, mode: string, asked: number
     return news ? [{ id, workflowId, ...run }] : [];
   });
   const further = listed && canonical(listed) !== canonical(known.listed.get(listed.workflowId) ?? { workflowId: listed.workflowId });
-  if (runs.length || further) appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: new Date(now).toISOString(), took: Math.max(0, now - asked), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  if (!runs.length && !further) return;
+  appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: new Date(now).toISOString(), took: Math.max(0, now - asked), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  keepSpent(f, ref);
 }
 
 /** Still going, or just started: it can spend more by itself. */

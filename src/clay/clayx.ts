@@ -5,22 +5,25 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdt
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PLAY_CONFIG_CODE, PLAY_CONFIG_HINT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
-import { canonical } from "../core/integrity.ts";
+import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
+import { hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
+import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
-import { acquireLease, bootId, hostName, newRunId, procStartTime } from "../core/lease.ts";
+import { acquireLease, clearingHint, holderName, hostName, identityFields, newRunId, refreshHeld } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
-import { type HeldCall as HeldReceipt, heldCall, isHeldTest } from "./held.ts";
+import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import { answered } from "../core/read-only-functions.ts";
 import { agentTestRows, typedByAgent } from "../core/row-source.ts";
+import { clayPassing, errorOf, type Passing } from "../core/passing.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
@@ -32,6 +35,7 @@ import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
 import { ClayTwin } from "./twin.ts";
 import { sleepSync } from "./twin-store.ts";
 import { actionTarget, isPersonAction, personActionDenial, workflowOwner } from "./actions.ts";
+import { type LivePause, livePauseDenial } from "./live-pause.ts";
 import { loadSetup } from "../core/setup.ts";
 import { AGENT_CONFIG_FILES, BUN_PLANT_FILES, ENGINE_OWNED_PLAY_FILES, FACTORY_FILE } from "../runner/stage-policy.ts";
 import { approvedSignalCreate, argsHash as signalArgsHash, readSignalClaim, signalClaimPath } from "../core/engine-signals.ts";
@@ -54,16 +58,16 @@ export const EXIT_TIMEOUT = 81;
 /** The pre-call `whoami` could not be answered (rate limit, network, timeout), so the workspace is unchecked. Nothing was sent; the same call can be retried. */
 export const EXIT_WORKSPACE_UNAVAILABLE = 82;
 
-/** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. Exit 3 (auth) is left out on purpose: it needs a person to sign in again, and a segment count that fails on it is still scored as a failed count. */
+/** Exits that say Clay was unreachable or the workspace could not be confirmed, not that the caller's input was wrong. A 5xx (exit 1) and a lost login (exit 3 with a sign-in code) say so too: clayPassing reads those. */
 const UNAVAILABLE_EXITS = new Set([4, 5, EXIT_WORKSPACE, EXIT_TIMEOUT, EXIT_WORKSPACE_UNAVAILABLE]);
 
 export function isClayUnavailableExit(exitCode: number): boolean {
   return UNAVAILABLE_EXITS.has(exitCode);
 }
 
-/** A Clay call the engine made for its own checks failed for a reason outside the agent's output (rate limit, network, timeout, workspace check). The stage is blocked, not flawed. */
+/** A Clay call the engine made for its own checks failed for a reason outside the agent's output (rate limit, network, timeout, login, workspace check). The stage is never flawed: it waits when `passing` says what passes with time, else it blocks. */
 export class ClayUnavailableError extends FactoryError {
-  constructor(message: string) {
+  constructor(message: string, readonly passing: Passing | null = null) {
     super(message);
     this.name = "ClayUnavailableError";
   }
@@ -76,8 +80,9 @@ export class WorkspaceSharedError extends FactoryError {
 
 /** Throws ClayUnavailableError when a failed call was a transport failure; returns normally for anything the caller should score as a validation problem. */
 export function throwIfClayUnavailable(r: Pick<ClayCallResult, "exitCode" | "stderr" | "classified">): void {
-  if (!UNAVAILABLE_EXITS.has(r.exitCode)) return;
-  throw new ClayUnavailableError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`);
+  const passing = clayPassing(r);
+  if (!passing && !UNAVAILABLE_EXITS.has(r.exitCode)) return;
+  throw new ClayUnavailableError(`clay ${r.classified.path.join(" ")} failed (exit ${r.exitCode}): ${r.stderr.trim()}`, passing);
 }
 
 /** The CLI's own exits that mean the request was refused or never found its target: validation 2, auth 3, rate limit 4, not found 6. */
@@ -123,6 +128,8 @@ export interface ClayCallOptions {
    * current Gate B approval. In-process only: `gw clay` never sets it.
    */
   engineGoLive?: true;
+  /** With engineGoLive: `gw reopen` puts the tested values back while Publish is stopped, before Gate B's approval ends (ORCHID-770). */
+  restoresTested?: true;
   /**
    * The engine creating one approved signal, paused, before Build (src/core/engine-signals.ts): only
    * `signals create` with exactly the arguments the Gate A-approved prereqs.json gives for this to-do key, for a
@@ -130,6 +137,8 @@ export interface ClayCallOptions {
    * Never --activate, and no other signal verb. In-process only: `gw clay` never sets it.
    */
   engineSignalCreate?: { key: string; nonce: string };
+  /** `gw pause` / `gw resume`: one status change of one start in the play's signed pause record (live-pause.ts). In-process only: `gw clay` never sets it. */
+  livePause?: LivePause;
   /**
    * A person's consented Gate A audience update (`gw approve --gate A --update-audience <id>`), and putting the saved
    * filter back when the approval can't be recorded: only `audiences update <id> --filter <filter>` with exactly
@@ -476,6 +485,7 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
 }
 
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
+  refreshHeld();
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {
@@ -535,7 +545,7 @@ function parseJson(text: string): unknown {
 }
 
 /** The `error.code` from a Clay CLI error envelope on stderr, when there is one. */
-function clayErrorCode(stderr: string): string | undefined {
+export function clayErrorCode(stderr: string): string | undefined {
   const err = parseJson(stderr) as { error?: { code?: unknown } } | undefined;
   return typeof err?.error?.code === "string" ? err.error.code : undefined;
 }
@@ -622,13 +632,26 @@ function checkedTestRows(args: string[], stdin: string | undefined, mode: ClayCa
   return { args: [...args.slice(0, i), "--rows", large ? "-" : checked.rows, ...args.slice(i + (apart ? 2 : 1))], stdin: large ? checked.rows : undefined, recordIds: checked.ids };
 }
 
-/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and test rows are redacted. */
+/** The arguments the ledger keeps: a person-confirmed action logs only its command path, and inputs, filters and rows are named, not kept. */
 function auditedArgs(o: ClayCallOptions, args: string[], classified: Classified): string[] {
   if (o.personConfirmed) return classified.path;
-  if (classified.path.join(" ") !== "workflows test-data add") return args;
-  return args.map((arg, i) =>
+  if (classified.path.join(" ") !== "workflows test-data add") return hideArgs(args);
+  return hideArgs(args.map((arg, i) =>
     args[i - 1] === "--rows" || args[i - 1] === "--input" ? "[test rows]" :
-      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg);
+      arg.startsWith("--rows=") || arg.startsWith("--input=") ? `${arg.split("=")[0]}=[test rows]` : arg));
+}
+
+/**
+ * For each input the ledger leaves out, its hash under the factory's secret, so a person can still see that the filter
+ * Clay saved is the one that was counted. Not for test rows and person-confirmed actions, which never kept their input.
+ */
+function inputMacs(o: ClayCallOptions, args: string[], classified: Classified): { inputMacs?: Record<string, string> } {
+  if (o.personConfirmed || classified.path.join(" ") === "workflows test-data add") return {};
+  const macs = hiddenArgs(args).flatMap(([name, value]) => {
+    const mac = keyedHash(o.factory.root, value);
+    return mac ? [[name, mac]] : [];
+  });
+  return macs.length ? { inputMacs: Object.fromEntries(macs) } : {};
 }
 
 /** Help and reads change nothing in Clay and spend nothing, so they need no write-ahead line. */
@@ -648,6 +671,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
   const callId = randomUUID();
   const ts = Date.now();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
+  if (o.play) requireSpentFolder(o.factory, o.play);
   appendJsonl(ledgerPath(o.factory, o.client.id), {
     phase: "started",
     callId,
@@ -656,6 +680,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     stage: o.stage,
     mode: o.mode,
     args: auditedArgs(o, args, classified),
+    ...inputMacs(o, args, classified),
     ...(human ? { actor: human.actor, operation: human.operation } : {}),
     class: classified.cls,
     ...(starts ? { starts } : {}),
@@ -663,10 +688,10 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(recordIds ? { rowsChecked: true } : {}),
     pid: process.pid,
     host: hostName(),
-    bootId: bootId(),
-    start: procStartTime(process.pid),
+    ...identityFields(),
     deadline: new Date(ts + timeoutMs + START_GRACE_MS).toISOString(),
   });
+  if (o.play) keepSpent(o.factory, o.play);
   return callId;
 }
 
@@ -683,11 +708,12 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     runs.filter((r): r is { rowId: string; runId: string } => r.rowId !== null);
   const approvalRuns = rowRuns(extractTestRuns(receiptJson));
   const receiptRuns = approvalRuns.length ? approvalRuns : rowRuns(extractTestRuns(r.json));
-  const confirmation = o.consentedAudienceUpdate ? { confirmedBy: userInfo().username, targetId: o.consentedAudienceUpdate.id } : o.personConfirmed ? {
+  const confirmation = o.consentedAudienceUpdate ? { confirmedBy: userInfo().username, targetId: o.consentedAudienceUpdate.id } : o.livePause ? { confirmedBy: userInfo().username } : o.personConfirmed ? {
     confirmedBy: userInfo().username,
     ...(target ? { targetId: target } : {}),
     ...(typeof created === "string" ? { createdId: created } : {}),
-    argumentHash: createHash("sha256").update(JSON.stringify(args)).digest("hex"),
+    // Under the factory's secret: events.jsonl is committed, and a short input can be guessed from a plain hash.
+    argumentHash: keyedHash(o.factory.root, JSON.stringify(args)),
   } : {};
   const testRuns = (o.stage === "verify" || human?.operation === "run") && !r.classified.help && r.exitCode === 0
     ? receiptRuns
@@ -700,7 +726,10 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
   // Only a line that keeps the call's arguments can say later what the request holds.
   const heldRequest = r.exitCode !== 0 && !o.personConfirmed && !r.classified.help ? heldApproval(r.stderr) : undefined;
+  const heldInputs = heldRequest ? typedInputNames(args) : undefined;
   const signal = human ? signalRowEvidence(o, args, r, human) : {};
+  const code = r.exitCode === 0 ? undefined : errorOf(r.stderr).code;
+  const passing = clayPassing(r);
   const entry = {
     ts: nowIso(),
     ...(callId ? { callId } : {}),
@@ -708,17 +737,22 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     stage: o.stage,
     mode: o.mode,
     args: auditArgs,
+    ...inputMacs(o, args, r.classified),
     ...actor,
     ...confirmation,
     class: r.classified.cls,
     exitCode: r.exitCode,
-    denied: r.denied ?? null,
+    denied: r.denied === undefined ? null : hidePrivate(r.denied),
+    ...(code ? { code } : {}),
+    ...(passing ? { passing } : {}),
     ...(r.judged ? { judged: r.judged } : {}),
     ...started,
     ...(functionTest ? (datasetRun?.success ? { testRuns: datasetRun.data.data.map(({ row, run }) => ({ triggerId: datasetRun.data.trigger.id, rowId: row.id, runId: run.id })) } : {}) : testRuns.length ? { testRuns } : {}),
     ...(o.stage === "build" && testDataAdd && !r.classified.help && r.exitCode === 0 && Array.isArray(response?.data) && response.data.some((row) => row && typeof row === "object" && typeof (row as { id?: unknown }).id === "string") ? { changedRows: true } : {}),
     ...(heldTest ? { heldTestId: heldTest } : {}),
-    ...(heldRequest ? { heldRequest } : {}),
+    ...(callId && r.exitCode !== 0 && !definitelyNotAccepted(r) ? { unanswered: mayStillLand(r) } : {}),
+    ...(o.stage === "publish" && r.exitCode === 0 && r.classified.path.join(" ") === "approvals approve" && refusedOnApproval((r.json as { result?: unknown } | undefined)?.result) ? { refused: true } : {}),
+    ...(heldRequest ? { heldRequest, ...(heldInputs ? { heldInputs } : {}) } : {}),
     ...signal,
   };
   // A signal add that Clay accepted but whose rows can't be identified would otherwise fail silently at Verify.
@@ -727,6 +761,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   }
   appendJsonl(ledgerPath(o.factory, o.client.id), entry);
   if (o.play) {
+    if (callId) keepSpent(o.factory, o.play);
     appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
   }
 }
@@ -798,6 +833,17 @@ function heldApproval(stderr: string): string | undefined {
     error: z.object({ code: z.literal("approval_required"), details: z.object({ actionApprovalRequestId: z.string().regex(/^aar_[A-Za-z0-9]+$/) }) }),
   }).safeParse(parseJson(stderr));
   return held.success ? held.data.error.details.actionApprovalRequestId : undefined;
+}
+
+/** What Clay answered to an approved request it then refused to run (a 4xx in the request's `result`), as a failed call says it; null when it ran, or doesn't say. */
+export function refusedOnApproval(result: unknown): { exitCode: number; stderr: string } | null {
+  const r = z.object({ status: z.number().min(400).max(499).refine((s) => s !== 408), body: z.unknown() }).safeParse(result);
+  if (!r.success) return null;
+  const error = z.object({ error: z.object({ code: z.string().optional(), message: z.string() }).loose() }).safeParse(r.data.body);
+  // 400 and 422 are what the CLI answers as exit 2; any other refusal isn't about the request itself.
+  const invalid = r.data.status === 400 || r.data.status === 422;
+  const said = error.success ? error.data.error : { message: typeof r.data.body === "string" && r.data.body.trim() ? r.data.body.trim().slice(0, 400) : `Clay answered ${r.data.status} and gave no reason` };
+  return { exitCode: invalid ? 2 : 3, stderr: JSON.stringify({ error: { ...said, code: said.code ?? (invalid ? "validation_error" : `http_${r.data.status}`) } }) };
 }
 
 const AddedRows = z.object({ data: z.array(z.object({ id: z.string(), inputs: z.unknown() })) });
@@ -1124,6 +1170,13 @@ const PERSON_CONFIRMATION = new Set([
 const BULK_PAUSE_FLAGS = new Set(["--run-id", "--dry-run", "--submission-id", "--intent"]);
 
 /** Spend-class commands that only stop runs. */
+/** Whether this call starts runs or otherwise spends (an approval performs what Clay held). Stopping a run doesn't. */
+export function startsRuns(args: string[]): boolean {
+  const c = classify(args);
+  const command = c.path.join(" ");
+  return !c.help && (c.cls === "spend" ? !STOPS_RUNS.has(command) : command === "approvals approve");
+}
+
 const STOPS_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs bulk stop"]);
 
 /** Ends what a call holds. `unclear`: it may still reach Clay (`mayStillLand`). */
@@ -1289,7 +1342,8 @@ function heldTestOf(action: string, shown: Record<string, unknown>, mine: HeldRe
   if (!mine) return { action, input: shown, unrecorded: true };
   const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
   // Typed inputs are judged by their names. Any that can't be read here may change what an AI step does.
-  const own = mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
+  // The ledger keeps only their names, which is all that is judged.
+  const own = mine.inputNames ? Object.fromEntries(mine.inputNames.map((name) => [name, true])) : mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
   // One Clay shows as null is one it doesn't show, here too.
   const told = shown.inputs ?? undefined;
   const inputs = mine.typed ? (own && (told === undefined || object(told)) ? { ...own, ...object(told) } : "not known") : told;
@@ -1641,7 +1695,7 @@ const draftWait = (o: ClayCallOptions): number => o.draftWaitMs ?? (o.stage !== 
 const whose = (o: ClayCallOptions, use: string, what = "*"): string => `${o.play ? refString(o.play) : "-"} ${o.stage} ${use} ${what}`;
 
 /** Whether a call that failed may still change something in Clay: no answer that says it was refused, held for approval, not paid for, or made on a draft that has changed (`conflict`). */
-const mayStillLand = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean =>
+export const mayStillLand = (r: Pick<ClayCallResult, "exitCode" | "stderr">): boolean =>
   r.exitCode !== 0 && !definitelyNotAccepted(r) && !heldApproval(r.stderr) && ![...UNPAID, "conflict"].includes(clayErrorCode(r.stderr) ?? "");
 
 /** An edit's error without a clear answer, with what to do about it. Clay's own "retry" would send the edit twice. */
@@ -1786,6 +1840,16 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     if (shared) return { denied: shared };
   }
 
+  // What a read showed in a credential's place would replace the credential that works.
+  const hidden = classified.help || classified.cls === "read" ? null : hiddenInWrite(args, callDir(o));
+  if (hidden !== null) {
+    return deny(EXIT_DENIED, "hidden_value_in_write", `${hidden} holds a placeholder Greenware put where Clay has a credential; writing it would replace the working value`, {
+      retryable: true,
+      permittedStages: [],
+      hint: "leave that setting out: an update changes only the settings you send. If the setting itself must change, stop and record it as a blocker: a person edits it in Clay",
+    });
+  }
+
   if (o.stage === "verify" && !o.engineFreshRows && command === "workflows test-data add" && args.some((a) => a === "--count" || a.startsWith("--count="))) {
     return deny(EXIT_DENIED, "synthetic_test_rows_denied", "Verify cannot add synthetic rows with --count; use --rows with real record ids", {
       retryable: false,
@@ -1905,7 +1969,10 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     const why = audienceUpdateDenial(o, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "audience_update_denied", why, { retryable: false, hint: "A person approves it at Gate A: gw approve <client>/<play> --gate A --update-audience <id>." });
   }
-  if (o.engineSignalCreate) {
+  if (o.livePause) {
+    const why = livePauseDenial(o, command, args, classified.help === true);
+    if (why) return deny(EXIT_DENIED, "live_pause_denied", why, { retryable: false, hint: "A person runs gw pause or gw resume <client>/<play> at the terminal." });
+  } else if (o.engineSignalCreate) {
     const why = engineSignalDenial(o, command, args, classified.help === true);
     if (why) return deny(EXIT_DENIED, "signal_create_denied", why, { retryable: false, hint: "Only the engine creates a signal Gate A approved, paused, before Build; a person resumes, updates or deletes it (gw action)." });
   } else if (o.personConfirmed) {
@@ -1927,7 +1994,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       {
         retryable: false,
         hint: triggerStatus
-          ? "a person pauses or resumes a trigger in the Clay UI; there is no gw action for it, and a stage never changes a client's automation"
+          ? "a person pauses a live play with gw pause <client>/<play> and starts it again with gw resume, or changes one trigger in the Clay UI; a stage never changes a client's automation"
           : o.stage === "human" && command === "workflows nodes delete" && o.play
           ? `use \`gw action ${refString(o.play)} --confirm -- clay workflows nodes delete <workflowId> <nodeId>\`, then \`gw retry --from audit\``
           : o.stage === "human" && classified.cls !== "never"
@@ -2081,10 +2148,12 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     if (!fresh) {
       const who = exec(["whoami"], o);
       const actual = workspaceIdOf(parseJson(who.stdout));
-      if (who.exitCode === 4 || who.exitCode === 5 || who.exitCode === EXIT_TIMEOUT) {
+      const busy = clayPassing(who);
+      if (who.exitCode === 5 || (busy && busy.kind !== "login")) {
         forgetWorkspaceCheck(o.factory, key);
         return deny(EXIT_WORKSPACE_UNAVAILABLE, "workspace_check_unavailable", `workspace check unavailable: Clay's whoami failed with exit ${who.exitCode}, so the login for client ${o.client.id} could not be checked`, {
           retryable: true,
+          ...(busy ? { cause: busy.kind, ...(busy.retryAfterMs ? { retryAfter: Math.ceil(busy.retryAfterMs / 1000) } : {}) } : {}),
           hint: "Clay was busy or unreachable and nothing was sent; wait a moment and run the same command again. If it keeps failing, record it as a blocker rather than a wrong workspace",
         });
       }
@@ -2144,7 +2213,8 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
   }
   if (command === "workflows nodes test") nodeId = args[classified.path.length + 1];
 
-  if (functionPlay) {
+  // A person's pause or resume was checked against its signed record above (live-pause.ts), and builds nothing.
+  if (functionPlay && !o.livePause) {
     const key = classified.path.join(" ");
     // A trigger command names the trigger: its workflow is the one the scope check above resolved.
     const wf = triggerTarget ? workflowId : args[classified.path.length];
@@ -2488,6 +2558,21 @@ export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): 
   return { state: "adopted", resource };
 }
 
+/** Spend calls whose runs src/core/meter.ts lists before the play may start another. */
+const LISTED_BEFORE_NEXT = new Set(["workflows test-data run", "workflows runs test", "workflows nodes test"]);
+
+/**
+ * Whether gw itself reads what became of an earlier call with no clear answer before the same command may be sent
+ * again: a named create Clay answered unclearly has a pending entry to adopt by, and a test run holds the next one until
+ * Clay has listed it. A create cut off mid-call has no entry, and an engine signal create is never sent twice.
+ */
+export function readsBackFirst(args: string[], answered: boolean): boolean {
+  const c = classify(args);
+  if (LISTED_BEFORE_NEXT.has(c.path.join(" "))) return true;
+  const kind = createdKind(c.path);
+  return answered && !!kind && kind !== "function" && kind !== "signal" && requestedName(kind, args, c.path.length) !== "";
+}
+
 /** A create whose earlier attempt left a pending entry reads Clay back first, so a retry never duplicates. */
 function adoptPendingCreate(o: ClayCallOptions, args: string[], classified: Classified): ClayCallResult | null {
   const kind = createdKind(classified.path);
@@ -2632,7 +2717,7 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
 function goLiveEditDenial(o: ClayCallOptions, command: string, args: string[], help: boolean): string | null {
   if (o.stage !== "publish" || !o.play || help) return "go-live edits run only in Publish";
   const play = loadPlay(o.factory, o.play);
-  if (play.deliverable !== "workflow" || play.stage !== "publish" || play.status !== "running" || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
+  if (play.deliverable !== "workflow" || play.stage !== "publish" || !(play.status === "running" || (o.restoresTested && ["blocked", "manual", "stopped"].includes(play.status))) || play.client !== o.client.id) return "go-live edits run only while a workflow play runs Publish";
   if (!isGateApproved(o.factory, o.play, "B")) return "Gate B is not approved for the current artifacts";
   const snap = snapshotOf(o.factory, o.play);
   if (!snap) return "snapshot.json is missing or was not written by the engine";
@@ -2695,9 +2780,11 @@ function withSpendLease(args: string[], o: ClayCallOptions, human?: HumanTestDat
   if (!o.play || c.help || !spends) return dispatch(args, o, human);
   const lease = acquireLease(o.factory, { ...o.play, id: `${o.play.id}.build-test` }, newRunId());
   if ("busy" in lease) {
+    const stuck = clearingHint(lease.busy);
+    const hint = (wait: string) => (stuck ? `${holderName(lease.busy)} began to clear an earlier call's lock and hasn't finished. ${stuck}` : wait);
     const r = o.stage === "build"
-      ? denial(o, c, EXIT_BUDGET, "build_test_allowance", "another Build test call is in flight for this play", { retryable: true, hint: "wait for its result before starting a second test" })
-      : denial(o, c, EXIT_BUDGET, "budget_unverifiable", "another test call of this play is in flight, so what it will cost isn't known yet", { retryable: true, hint: "send one test call at a time: wait for its result, then retry" });
+      ? denial(o, c, EXIT_BUDGET, "build_test_allowance", "another Build test call is in flight for this play", { retryable: true, lockHeld: true, hint: hint("wait for its result before starting a second test") })
+      : denial(o, c, EXIT_BUDGET, "budget_unverifiable", "another test call of this play is in flight, so what it will cost isn't known yet", { retryable: true, lockHeld: true, hint: hint("send one test call at a time: wait for its result, then retry") });
     record(o, args, r, human);
     return r;
   }

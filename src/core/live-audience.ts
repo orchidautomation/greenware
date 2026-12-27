@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
+import { hideFilter, sameAsKept } from "./kept-filter.ts";
 import { goLiveEdits, goLiveTriggers, type Read, readDraft, signedTriggerNames, triggerAudience } from "./golive.ts";
 import { playDir, type PlayRef } from "./play.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
@@ -51,8 +52,9 @@ export type LiveAudienceRecord = z.infer<typeof LiveAudienceRecord>;
 interface PlanAudience {
   origin: "new" | "existing";
   name: string | null;
-  /** The filter Clay saved at Gate A (setup.json), for new cuts. */
+  /** The filter Clay saved at Gate A (setup.json), for new cuts, and its keyed hash when it hides opt-outs. */
   filter?: unknown;
+  filterHash?: string;
 }
 
 /** Every audience the plan names, by id: the cuts Gate A created (named as prereqs.json wrote them) and the existing audiences it reuses. */
@@ -68,7 +70,7 @@ function planAudiences(f: Factory, ref: PlayRef): Map<string, PlanAudience> {
   }
   for (const [key, id] of Object.entries(setup.audiences)) {
     const planned = prereqs?.audiences.find((a) => a.name === key || `${a.entityType}:${a.name}` === key);
-    out.set(id, { origin: planned?.id ? "existing" : "new", name: planned?.name ?? key, filter: setup.audienceFilters[key] });
+    out.set(id, { origin: planned?.id ? "existing" : "new", name: planned?.name ?? key, filter: setup.audienceFilters[key], filterHash: setup.audienceFilterHashes?.[key] });
   }
   for (const id of setup.existingAudiences) if (!out.has(id)) out.set(id, { origin: "existing", name: null });
   return out;
@@ -76,12 +78,12 @@ function planAudiences(f: Factory, ref: PlayRef): Map<string, PlanAudience> {
 
 const quote = (s: string) => JSON.stringify(s);
 
-function compare(live: { audienceId: string; name: string | null; filter: unknown }, plan: PlanAudience | undefined): string[] {
+function compare(root: string, live: { audienceId: string; name: string | null; filter: unknown }, plan: PlanAudience | undefined): string[] {
   if (live.name === null) return [`audience ${live.audienceId} no longer exists in Clay${plan?.name ? ` (the plan named it ${quote(plan.name)})` : ""}`];
   if (!plan) return [`runs on audience ${quote(live.name)} (${live.audienceId}), which the plan doesn't name`];
   const out: string[] = [];
   if (plan.name !== null && plan.name !== live.name) out.push(`audience changed since Plan: ${quote(plan.name)} → ${quote(live.name)} (${live.audienceId})`);
-  if (plan.filter !== undefined && canonical(plan.filter ?? null) !== canonical(live.filter ?? null)) out.push(`audience ${quote(live.name)} (${live.audienceId}) changed since Plan: its filter is not the cut Gate A saved`);
+  if (plan.filter !== undefined && !sameAsKept(root, { shown: plan.filter, hash: plan.filterHash }, live.filter)) out.push(`audience ${quote(live.name)} (${live.audienceId}) changed since Plan: its filter is not the cut Gate A saved`);
   return out;
 }
 
@@ -114,17 +116,19 @@ function readAudiences(f: Factory, ref: PlayRef, read: Read, triggers: Array<{ i
     }
     const planned = plan.get(audienceId);
     const live = { audienceId, name, filter: body?.filter ?? null };
+    const shownFilter = hideFilter(live.filter, f.root);
     out.push({
       triggerId: t.id,
       triggerType: t.type,
       audienceId,
       name,
       entityType,
-      filter: live.filter,
-      filterText: live.filter === null ? null : canonical(live.filter),
+      // Committed, and copied into the operator docs: opt-outs and contacts in it are counted, not listed.
+      filter: shownFilter,
+      filterText: live.filter === null ? null : canonical(shownFilter),
       count,
       plan: planned ? { origin: planned.origin, name: planned.name } : null,
-      mismatches: compare(live, planned),
+      mismatches: compare(f.root, live, planned),
     });
   }
   return out;

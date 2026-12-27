@@ -50,7 +50,7 @@ function play(over: Partial<PlayState> = {}): PlayState {
 describe("what the chrome says about a play", () => {
   test("at Gate A: the sidebar says Gate A in the needs-you color, the board title says it needs you", () => {
     const p = play({ stage: "gate_a", status: "gate" });
-    const c = playChrome(p, { open: 0, total: 8 });
+    const c = playChrome(p, { open: 0 });
     expect(c.displayName).toBe(`acme · ${p.id}`);
     expect(c.state).toBe("Gate A");
     expect(c.tone).toBe("needs");
@@ -64,25 +64,26 @@ describe("what the chrome says about a play", () => {
 
   test("questions waiting: the count, and the maestro says which one it's asking", () => {
     const p = play({ stage: "clarify", status: "waiting_human" });
-    expect(playChrome(p, { open: 3, total: 8 }).state).toBe("3 questions");
-    expect(playChrome(p, { open: 1, total: 8 }).state).toBe("1 question");
-    expect(playChrome(p, { open: 3, total: 8, asking: "Q3" }).maestroTitle).toBe("maestro · asking Q3 of 8");
-    expect(playChrome(p, { open: 3, total: 8 }).maestroTitle).toBe("maestro · 3 questions");
-    expect(playChrome(p, { open: 3, total: 8 }).boardTitle).toEndWith(" · 3 questions · needs you");
+    expect(playChrome(p, { open: 3 }).state).toBe("3 questions");
+    expect(playChrome(p, { open: 1 }).state).toBe("1 question");
+    // Only what's left: the answered and assumed ones aren't asked (ORCHID-781).
+    expect(playChrome(p, { open: 2, asking: "Q3" }).maestroTitle).toBe("maestro · asking Q3 · 2 open");
+    expect(playChrome(p, { open: 3 }).maestroTitle).toBe("maestro · 3 questions");
+    expect(playChrome(p, { open: 3 }).boardTitle).toEndWith(" · 3 questions · needs you");
   });
 
   test("stopped is red, done is green, a running stage is blue and named", () => {
-    expect(playChrome(play({ status: "manual", stage: "plan" }), { open: 0, total: 0 })).toMatchObject({ state: "stopped", tone: "stopped", maestroTitle: "maestro · stopped" });
-    expect(playChrome(play({ status: "blocked" }), { open: 0, total: 0 }).tone).toBe("stopped");
-    expect(playChrome(play({ status: "done", stage: "document" }), { open: 0, total: 0 })).toMatchObject({ state: "done", tone: "done" });
-    const running = playChrome(play({ status: "running", stage: "plan" }), { open: 0, total: 0 });
+    expect(playChrome(play({ status: "manual", stage: "plan" }), { open: 0 })).toMatchObject({ state: "stopped", tone: "stopped", maestroTitle: "maestro · stopped" });
+    expect(playChrome(play({ status: "blocked" }), { open: 0 }).tone).toBe("stopped");
+    expect(playChrome(play({ status: "done", stage: "document" }), { open: 0 })).toMatchObject({ state: "done", tone: "done" });
+    const running = playChrome(play({ status: "running", stage: "plan" }), { open: 0 });
     expect(running).toMatchObject({ state: "Plan", tone: "working" });
     expect(running.boardTitle).toEndWith("· Plan · working");
     expect(running.stateLabels.working).toBe("Plan");
   });
 
   test("a stage agent that needs the person (trust prompt) reads 'needs you', whatever the status", () => {
-    expect(playChrome(play({ status: "running", attention: "trust the factory folder" }), { open: 0, total: 0 })).toMatchObject({ state: "needs you", tone: "needs" });
+    expect(playChrome(play({ status: "running", attention: "trust the factory folder" }), { open: 0 })).toMatchObject({ state: "needs you", tone: "needs", boardTitle: expect.stringMatching(/[^u] · needs you$/) });
   });
 
   test("a client's workspace token counts plays waiting on the person, leaving out retired ones", () => {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -18,7 +19,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -57,12 +58,15 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   return ref;
 }
-const approveB = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
-/** What Gate B shows under its first line, which counts what was confirmed on real records (ORCHID-782). */
+const approveB = (ref: PlayRef, ackTodos?: string[]) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
+/** What Gate B shows under its opening, which says what was confirmed on real records (ORCHID-782). */
 const shown = (ref: PlayRef) => {
-  const [first, ...rest] = gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text);
-  expect(first).toContain("confirmed on real records");
-  return rest;
+  const play = loadPlay(t.f, ref);
+  const lines = gateReviewLines(t.f, play, "B").map((l) => l.text);
+  const opening = confirmedLines(t.f, play);
+  expect(opening[0]).toContain("confirmed on real records");
+  expect(lines.slice(0, opening.length)).toEqual(opening);
+  return lines.slice(opening.length);
 };
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 
@@ -230,6 +234,11 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
     { key: "crm.optional", what: "Connect HubSpot in Clay", neededBy: "launch", required: false },
   ] }));
   expect(owedTodos(t.f, ref).map((x) => [x.key, x.holds])).toEqual([["legal.eu", true], ["crm.webhook", true], ["table.leads", true], ["kill.switch", true], ["gold.moves", true], ["note.owner", true], ["signal.job_change.resume", false], ["form.webhook", false], ["table.accounts", false], ["crm.optional", false]]);
+  // Gate B says which ones the plan leaves for after go-live, the one it can't leave included.
+  const shown = owedLines(t.f, loadPlay(t.f, ref)).map((l) => l.text);
+  expect(shown).toContain("  signal.job_change.resume (after go-live): Decide whether to resume the signal");
+  expect(shown).toContain("  table.leads (after go-live, says the plan, but the workflow needs it to run): The table id");
+  expect(shown.filter((l) => l.includes("(after go-live"))).toHaveLength(4);
   const of = (key: string) => owedTodos(t.f, ref).find((x) => x.key === key)!;
   expect(["crm.webhook", "table.leads"].map((key) => of(key).needsValue)).toEqual([true, true]);
   expect(of("note.owner").without).toBe("Every handoff holds as owner_left");
@@ -237,7 +246,7 @@ test("every open to-do holds the publish, whatever its words or its key, unless 
 });
 
 test("the section in ops.md and the README is replaced, never repeated, and leaves the rest as it was", () => {
-  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, needsValue: false, acknowledged: false, command: "gw todo done acme/p a" }];
+  const owed = [{ key: "a", what: "Do a", without: "a fails", holds: true, afterGoLive: false, needsValue: false, acknowledged: false, command: "gw todo done acme/p a" }];
   const once = withOwedSection("# Operations\n\ntext\n", owed);
   expect(withOwedSection(once, owed)).toBe(once);
   expect(withOwedSection(once, [])).toBe("# Operations\n\ntext\n");
