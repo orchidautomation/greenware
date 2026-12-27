@@ -69,6 +69,8 @@ const Meaning = z.object({
   /** For a yes/no customer field: the companies with a closed-won deal, on how many of them it is yes and no, and the stages (`by`) that were counted as won. */
   won: z.object({ of: z.number().int().nonnegative(), yes: z.number().int().nonnegative(), no: z.number().int().nonnegative(), by: z.object({ field: z.string(), values: z.array(z.string()) }).optional() }).optional(),
   asOf: z.string(),
+  /** The Clay workspace its counts are of. Absent on one approved before gw noted it. */
+  workspace: z.string().optional(),
 });
 export type Meaning = z.infer<typeof Meaning>;
 const Meanings = z.record(z.string(), Meaning);
@@ -136,6 +138,9 @@ export const MEANING_KINDS: readonly MeaningKind[] = [
   { key: "customer_value", label: "A current customer", asked: /\bcurrent customers?\b/i, held: true },
   { key: "do_not_contact_value", label: "Do not contact", asked: /\bdo[\s-]*not[\s-]*contact\b/i, held: true },
 ];
+/** A meaning with none of its counts: they are another workspace's. A field whose values weren't read is `truncated`. */
+const uncountedHere = ({ won: _, leftOut: __, workspace: ___, ...m }: Meaning): Meaning => ({ ...m, seen: [], blank: 0, truncated: !m.yesNo });
+const NOT_COUNTED_HERE = "approved before, and not counted in this Clay workspace yet";
 const kindOf = (key: string): MeaningKind => MEANING_KINDS.find((k) => k.key === key) ?? { key, label: key, asked: /(?!)/, held: false };
 
 const path = (f: Factory, clientId: string, file: string) => join(clientDir(f, clientId), file);
@@ -151,7 +156,9 @@ const readingPath = (f: Factory, clientId: string) => join(f.root, ".greenware",
 function loadReading(f: Factory, clientId: string): Reading | null {
   try {
     const reading = Reading.parse(JSON.parse(readFileSync(readingPath(f, clientId), "utf8")));
-    return readHere(loadClient(f, clientId), reading.workspace) ? reading : null;
+    if (!readHere(loadClient(f, clientId), reading.workspace)) return null;
+    for (const m of Object.values(reading.meanings)) Object.assign(m, reading.workspace ? { workspace: reading.workspace } : {});
+    return reading;
   } catch {
     return null;
   }
@@ -166,6 +173,7 @@ export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.in
   const version = loadFile(f, clientId)?.versions.filter((v) => v.at <= at).at(-1);
   const map = loadFieldMap(f, clientId);
   const reading = loadReading(f, clientId);
+  const client = loadClient(f, clientId);
   const mapped = Object.fromEntries(Object.entries(MEANT_BY).flatMap(([key, concept]): Array<[string, Mapped]> => {
     const e = map[concept];
     if (!isMapped(e) || stillMapped(key, version?.meanings[key], map)?.values.length) return [];
@@ -178,6 +186,8 @@ export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.in
     ...(reading?.dealFields ? { dealFields: reading.dealFields } : {}),
     meanings: Object.fromEntries(Object.entries(version?.meanings ?? {}).filter(([key, m]) => stillMapped(key, m, map)).map(([key, m]) => {
       const now = reading && Object.values(reading.meanings).find((x) => oneField(x, m) && !!x.yesNo === !!m.yesNo);
+      // What a person approved holds in any workspace. What was counted for it holds only where it was counted.
+      if (!readHere(client, m.workspace)) return [key, now && (!m.yesNo || now.seen.length) ? { ...uncountedHere(m), ...Counted.parse(now), ...(now.won ? { won: now.won } : {}), ...readFrom(client) } : uncountedHere(m)];
       return [key, now && now.asOf > m.asOf && (!m.yesNo || now.seen.length) ? { ...m, counted: Counted.parse(now) } : m];
     })),
   };
@@ -223,12 +233,16 @@ interface Source {
   map: FieldMap;
   proposed: FieldMap;
   own: string[];
+  /** Whether a meaning's counts are of the workspace the client is pinned to now. */
+  here: (m: Meaning) => boolean;
 }
 
 function readSource(f: Factory, clientId: string): Source {
   const proposed = path(f, clientId, "fields.proposed.yaml");
-  const { domain } = loadClient(f, clientId);
+  const client = loadClient(f, clientId);
+  const { domain } = client;
   return {
+    here: (m) => readHere(client, m.workspace),
     reading: loadReading(f, clientId),
     approved: loadMeanings(f, clientId) ?? {},
     map: loadFieldMap(f, clientId),
@@ -618,8 +632,16 @@ function proposed(key: string, now: Meaning, others = true): Omit<Line, "key"> {
   return { says: meaningSays(key, now), evidence: `${meaningEvidence(now, others)}${now.yesNo ? `; if ${yesOrNo(now.values[0]!) === "yes" ? "no" : "yes"} means it, correct this line to "${yesOrNo(now.values[0]!) === "yes" ? "no" : "yes"}"` : ""}`, state: "proposed", asOf: now.asOf, base: asRead(now), ...restOf(now) };
 }
 
+/** The approved meaning where nothing newer was read of it: with what was counted then, unless that was in another workspace. */
+const standing = (key: string, was: Meaning, others: boolean, here: boolean): Omit<Line, "key"> =>
+  ({ says: meaningSays(key, was), evidence: here ? meaningEvidence(was, others) : NOT_COUNTED_HERE, state: "confirmed", asOf: was.asOf, base: was, ...(here ? restOf(was) : {}) });
+
+/** A stage as it was approved, so the next page still asks about it. Of another workspace's count only what its flags said is kept, never a number. */
+const keptAs = (was: SeenValue | undefined, now: SeenValue, here: boolean): SeenValue =>
+  !was || here ? was ?? now : { value: now.value, count: now.count, ...(was.won ? { won: was.won } : {}), ...(was.closed ? { closed: was.closed } : {}) };
+
 /** The approved meaning beside a newer reading: the same, or the one thing that changed and needs a person. */
-function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Omit<Line, "key"> {
+function refreshed(key: string, was: Meaning, now: Reading, others: boolean, here: boolean): Omit<Line, "key"> {
   const says = meaningSays(key, was);
   const guess = now.meanings[key];
   if (fieldGone(was, now)) {
@@ -629,15 +651,16 @@ function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Om
   const read = Object.values(now.meanings).find((m) => m.entityType === was.entityType && m.field.id === was.field.id);
   if (read && !!read.yesNo !== !!was.yesNo) return { ...proposed(key, read), evidence: `"${was.field.name}" ${read.yesNo ? "holds yes or no now" : "no longer holds yes or no"}, so say again what it means; ${meaningEvidence(read)}` };
   if (read && was.yesNo) {
-    const current = read.seen.length ? { ...was, seen: read.seen, blank: read.blank, won: read.won, asOf: read.asOf } : was;
+    if (!read.seen.length && !here) return standing(key, was, others, here);
+    const current = read.seen.length ? { ...was, seen: read.seen, blank: read.blank, won: read.won, asOf: read.asOf, workspace: read.workspace } : was;
     return { says, evidence: meaningEvidence(current), state: "confirmed", asOf: current.asOf, base: current };
   }
-  if (!read) return { says, evidence: meaningEvidence(was, others), state: "confirmed", asOf: was.asOf, base: was, ...restOf(was) };
-  const current: Meaning = { ...was, seen: read.seen, truncated: read.truncated, blank: read.blank, leftOut: read.leftOut, asOf: read.asOf, ...(read.flag && read.flag.id === was.flag?.id ? { flag: read.flag } : {}) };
+  if (!read) return standing(key, was, others, here);
+  const current: Meaning = { ...was, seen: read.seen, truncated: read.truncated, blank: read.blank, leftOut: read.leftOut, asOf: read.asOf, workspace: read.workspace, ...(read.flag && read.flag.id === was.flag?.id ? { flag: read.flag } : {}) };
   // A stage that moved and isn't asked about here keeps what it was approved on, so the next page still asks.
   const since = movedSince(key, was, read);
   const waits = new Set([...movedTo("won", key, was, read), ...movedTo("closed", key, was, read)].filter((v) => !since?.values.includes(v)));
-  if (waits.size) current.seen = read.seen.map((v) => (waits.has(v.value) ? was.seen.find((x) => x.value === v.value) ?? v : v));
+  if (waits.size) current.seen = read.seen.map((v) => (waits.has(v.value) ? keptAs(was.seen.find((x) => x.value === v.value), v, here) : v));
   const known = new Set(was.seen.map((v) => v.value));
   const holds = (m: Meaning) => m.seen.filter((v) => was.values.includes(v.value)).reduce((sum, v) => sum + v.count, 0);
   if (was.values.length && holds(was) > 0 && holds(read) === 0 && !read.truncated) {
@@ -772,7 +795,7 @@ function fieldLines(source: Source): Line[] {
   const lines = MEANING_KINDS.flatMap(({ key, label }): Line[] => {
     const was = stillMapped(key, approved[key], map);
     const now = stillMapped(key, reading?.meanings[key], map);
-    if (was) return [{ key, ...(reading ? refreshed(key, was, reading, first(was)) : { says: meaningSays(key, was), evidence: meaningEvidence(was, first(was)), state: "confirmed" as const, asOf: was.asOf, base: was, ...restOf(was) }) }];
+    if (was) return [{ key, ...(reading ? refreshed(key, was, reading, first(was), source.here(was)) : standing(key, was, first(was), source.here(was))) }];
     if (!now) return [];
     const base = asRead(now);
     if (now.problem) {
@@ -783,7 +806,7 @@ function fieldLines(source: Source): Line[] {
     }
     return [{ key, ...proposed(key, now, first(now)), ...(now.ask ? { ask: now.ask } : isPlain(key, now) ? { settled: true } : {}) }];
   });
-  return [...apart(lines).map((x) => withAgainst(x, approved[x.key])), ...conceptFacts(source)];
+  return [...apart(lines).map((x) => (x.base && !source.here(x.base) ? x : withAgainst(x, approved[x.key]))), ...conceptFacts(source)];
 }
 
 /** The line with every count that speaks against it, in its evidence and where a known line shows it. */
@@ -954,8 +977,8 @@ function fieldNamed(typed: string): { entity?: FieldEntity; value: string } {
   return m ? { entity: m[1]!.toLowerCase() as FieldEntity, value: plainValue(m[2]!) } : { value: plainValue(typed) };
 }
 
-/** What two versions must share for the second not to be a new one. When it was read, and how many records, is no change; a stage kept as it was though every deal there was won or closed since is an answer, so nobody is asked again. */
-const meant = (m: Meanings) => Object.entries(m).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, v.entityType, v.field.id, [...v.values].sort(), v.seen.map((x) => x.value).sort(), v.values.map((x) => [x, against(k, v, x)]).filter(([, x]) => x).sort()]);
+/** What two versions must share for the second not to be a new one: also the workspace they were counted in. When it was read, and how many records, is no change; a stage kept as it was though every deal there was won or closed since is an answer, so nobody is asked again. */
+const meant = (m: Meanings) => Object.entries(m).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, v.entityType, v.field.id, [...v.values].sort(), v.seen.map((x) => x.value).sort(), v.values.map((x) => [x, against(k, v, x)]).filter(([, x]) => x).sort(), v.workspace ?? null]);
 
 /** Another field for one of these changes which values were read at all, so the page is read again before it is approved. */
 const REFIELDS = Object.values(MEANT_BY);

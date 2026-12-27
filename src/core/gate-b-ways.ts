@@ -1,15 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
-import { nowIso } from "./fsutil.ts";
 import { gateBCoverage, gateBStandards, needsReason } from "./gates.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
-import { type OwedTodo, owedTodos } from "./owed.ts";
+import { gateBNeeds, type OwedTodo, owedTodos } from "./owed.ts";
 import { playDir, refString } from "./play.ts";
 import { readyFlag } from "./ready-reason.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
-import { type PersonTodo, suppliedLate } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
 import { RESULT_NODE } from "./validate.ts";
 
 /**
@@ -35,16 +32,16 @@ export interface Way {
 export interface GateBWays {
   /** Approves the gate, where nothing is left to choose. */
   approve: string;
-  /** Values the workflow needs. Nothing publishes without them. */
-  values: OwedTodo[];
-  /** Supplied after the draft was built, so it has to be built again to hold them. */
-  late: PersonTodo[];
-  /** What is the person's to choose before this publishes: to do the open to-dos first or go without them, to keep another workflow live or unpublish it. gw recommends neither. */
+  /**
+   * What is the person's to choose before this publishes: to do the open to-dos first or go without them, to keep
+   * another workflow live or unpublish it. gw recommends neither. Empty while a value is owed or missing from the draft
+   * (gateBNeeds): nothing can be approved until Build has put it in.
+   */
   ways: Way[];
 }
 
-/** The way on that has Build put supplied values in the draft. */
-export const rebuildWithValues = (play: PlayState): string => `gw reject ${refString(play)} --gate B --to build --comment "use the values I supplied"`;
+/** Records a to-do as done, whole. One whose plan doesn't say whether it brings a value back is asked about, so the command holds the answer that lets this draft publish. */
+const recordsDone = (x: OwedTodo): string => `${x.command}${x.brings === "unsaid" ? " --no-value" : ""}`;
 
 export function gateBWays(f: Factory, play: PlayState): GateBWays {
   const ref = refString(play);
@@ -54,14 +51,11 @@ export function gateBWays(f: Factory, play: PlayState): GateBWays {
   const approve = `gw approve ${ref} --gate B${reasonFlags(coverage)}${workflow && gateBStandards(f, play).requiresAck ? " --ack-no-standards" : ""}`;
   const keep = live.map((s) => ` --ack-live ${s.id}`).join("");
   const beside = live.map((s) => `${s.id} "${s.name}"`).join(", ");
-  if (!workflow) return { approve, values: [], late: [], ways: [] };
+  if (!workflow || gateBNeeds(f, play)?.value) return { approve, ways: [] };
   const holding = owedTodos(f, play).filter((x) => x.holds);
-  const values = holding.filter((x) => x.needsValue);
-  const late = suppliedLate(f, play, snapshotOf(f, play)?.takenAt ?? nowIso());
-  if (values.length || late.length) return { approve, values, late, ways: [] };
   if (!holding.length) {
     return {
-      approve, values, late,
+      approve,
       ways: live.length
         ? [
             { command: approve, leads: `unpublish ${beside} in Clay first (Greenware can't); then this publishes the new workflow alone` },
@@ -73,11 +67,13 @@ export function gateBWays(f: Factory, play: PlayState): GateBWays {
   // A workflow named here needn't be live any more, so one command serves whether they keep it or not.
   const stays = live.length ? `. ${beside} stays published next to it, unless it is unpublished in Clay first` : "";
   const names = and(holding.map((x) => x.key));
+  const unsaid = holding.filter((x) => x.brings === "unsaid").map((x) => x.key);
+  const value = unsaid.length ? `. It says that ${and(unsaid)} ${unsaid.length === 1 ? "brings" : "bring"} no value back; if there is one, record it with --value '<your answer>' instead of --no-value, and Build puts it in` : "";
   const [them, they] = holding.length === 1 ? ["it", "it is"] : ["them", "they are"];
   return {
-    approve, values, late,
+    approve,
     ways: [
-      { command: `${holding.map((x) => x.command).join(" && ")} && ${approve}${keep}`, leads: `do ${names} first; once ${they} done, this records ${them} done and publishes${stays}` },
+      { command: `${holding.map(recordsDone).join(" && ")} && ${approve}${keep}`, leads: `do ${names} first; once ${they} done, this records ${them} done and publishes${value}${stays}` },
       { command: `${approve}${keep}${holding.map((x) => ` --ack-todo ${x.key}`).join("")}`, leads: `publish now, without ${names}; until ${they} done: ${holding.map((x) => (holding.length === 1 ? x.without : `${x.key}: ${x.without}`)).join("; ")}${stays}` },
     ],
   };
