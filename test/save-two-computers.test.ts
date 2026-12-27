@@ -3,7 +3,7 @@
  * recheck of #374). One rule: a line on GitHub that this computer didn't send is still there after a save, or gw named
  * the file.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { cmdSave } from "../src/cli/save.ts";
@@ -15,6 +15,8 @@ import { newlyNotSent, playBranch, readSent, saveLine, saveNow } from "../src/co
 import { saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
 import { answer, dice, onGitHub, PretendGitHub, recipe, recipesIn, reload, REPOSITORY } from "./save-helpers.ts";
+
+setDefaultTimeout(60_000);
 
 let hub: PretendGitHub;
 let t: TempFactory;

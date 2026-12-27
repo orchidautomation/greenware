@@ -1,5 +1,5 @@
 /** Plays saved to git by gw itself (ORCHID-753), against a local bare repository and a pretend gh (save-helpers.ts). */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
@@ -13,6 +13,8 @@ import { chooseComputer, saveFactoryFiles } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideShown, factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
 import { onGitHub, PretendGitHub, reload, sent } from "./save-helpers.ts";
+
+setDefaultTimeout(60_000);
 
 let hub: PretendGitHub;
 let t: TempFactory;

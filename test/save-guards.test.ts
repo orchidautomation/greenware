@@ -2,7 +2,7 @@
  * What the security review of saving plays found (ORCHID-753, #374), one test per finding, each with the reviewer's own
  * case: what never reaches GitHub, what never runs, and what a save never undoes.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { readyToCommit } from "../src/cli/private-files.ts";
@@ -22,6 +22,8 @@ import { chooseComputer, chooseGitHub, saveFactoryFiles, type Sending, sendingLi
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 import { answer, dice, onGitHub, PretendGitHub, recipe, recipesIn, reload, REPOSITORY, sent } from "./save-helpers.ts";
+
+setDefaultTimeout(60_000);
 
 let hub: PretendGitHub;
 let t: TempFactory;

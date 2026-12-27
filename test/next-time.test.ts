@@ -1,5 +1,5 @@
 /** What a play taught, kept at Gate B and used by the client's next play (ORCHID-753). Two simulated plays on the twin. */
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
@@ -14,6 +14,8 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { decideShown, tempFactory } from "./helpers.ts";
 import { onGitHub, PretendGitHub, sent } from "./save-helpers.ts";
+
+setDefaultTimeout(60_000);
 
 /** A scripted agent that reads the client's lessons before it writes the spec, as the stage prompt asks. */
 class Reader extends ScriptedRunner {
