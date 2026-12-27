@@ -283,7 +283,7 @@ test("Publish going back to Gate B for a step the person didn't see: the old app
       // Whichever write it was, the first run after it says why, and what the client decided since the approval.
       if (moved) expect(took.filter((x) => x === "run").length).toBeLessThan(2);
       const { statusMessage, askAgain } = loadPlay(f, ref);
-      expect(statusMessage).toMatch(/^Publish came back and published nothing, because your approval doesn't cover this: .* was to stay off when you approved, and would now run after publishing\. · Changed since you approved: the client decision contacts\.do_not_contact · Gate B: /);
+      expect(statusMessage).toMatch(/^Publish came back and published nothing, because your approval doesn't cover this: .* was to stay off when you approved, and would now run after publishing\. · what you said with it: "Twin demo has no holdouts" · Changed since you approved: the client decision contacts\.do_not_contact · Gate B: /);
       expect(askAgain).toBeUndefined();
       expect(loadApproval(f, ref, "B")?.voided?.why).toContain("was to stay off when you approved");
     },
