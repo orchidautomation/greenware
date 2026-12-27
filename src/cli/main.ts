@@ -173,8 +173,8 @@ Decide
       password, and it isn't one; a known key is always refused. An answer to a
       question that changed since gw last showed it is refused, with the new
       question and the --expect that answers it. Once the play's idea was read
-      again, --defaults needs --expect too: gw questions prints it. A dash-leading
-      answer goes after --:
+      again, --defaults needs --expect too: gw questions prints it. A
+      dash-leading answer goes after --:
       gw answer <ref> Q2 -- '-5 only'
   gw answer <client>/<play> reading '<what it should be>'
         [--not-a-secret] [--no-run | --detach] [--json]
@@ -222,12 +222,13 @@ Decide
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
       B plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
       replace the assumed answers they name; once the play's idea was read again
-      they need --expect <print>, which the refusal and gw show give. --rows <ids> (B, to build or
-      verify): test rows Verify must re-run, checked against the draft's test
-      dataset; ids typed in the comment are only words. --approve (workflow A)
-      takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
-      only, never a prose ruling or a validation retry. Any other line is
-      refused with it, unless --as-is leaves it on record, changing nothing
+      they need --expect <print>, which the refusal and gw show give. --rows
+      <ids> (B, to build or verify): test rows Verify must re-run, checked
+      against the draft's test dataset; ids typed in the comment are only words.
+      --approve (workflow A) takes a "Plan limit: cap 25 -> 10" comment line and
+      covers that replan only, never a prose ruling or a validation retry. Any
+      other line is refused with it, unless --as-is leaves it on record,
+      changing nothing
   gw accept <client>/<play> --comment '...' [--fix all|<ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
