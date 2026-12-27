@@ -4,6 +4,7 @@ import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem, gateBStandardsProblem } from "./gates.ts";
+import { RUN_MODE_REPLAN, runModeNeverOpens } from "./gate-steps.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -33,7 +34,7 @@ export interface GateReplan {
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
  * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B: the
  * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, golive.md reads
- * as edits Publish can apply; Gate B's approval refuses both. Read-only.
+ * as edits Publish can apply and its run mode opens the live-run check; Gate B's approval refuses all three. Read-only.
  */
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
@@ -51,6 +52,8 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (standards) return { gate: "B", checks: [standards.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: standards.command };
   if (play.stage === "gate_b" && play.deliverable === "workflow") {
     const edits = goLiveEdits(f, play);
+    const shut = runModeNeverOpens(f, play);
+    if (shut) return { gate: "B", checks: [shut], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${RUN_MODE_REPLAN}"` };
     if (typeof edits !== "string") return null;
     return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }

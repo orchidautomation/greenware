@@ -123,12 +123,12 @@ The pattern is the same each time: find a question the play's own output can't a
 
 ### When Verify can't score it
 
-Gate A lists a holdout file that is missing (`no gold data: A2: provide gold/closed_won.csv …`), and approving goes ahead without it. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
+Gate A lists a holdout file that is missing (`no gold data: A2: provide gold/closed_won.csv …`), and approving with the command it prints accepts that. The assertion that needed it (A2 in the lookalikes contract, the backtest) then comes back `unverified`, and Gate B says so:
 
 ```text
-acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin25
+acme/lookalikes-01 is at Gate B: approve publishing wf_twin1 at snapshot snap_twin27
   · 1 assertion unverified
-  · holdout A2 waived at Gate A
+  · holdout A2 had no gold data at Gate A
   · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
 ```
 
