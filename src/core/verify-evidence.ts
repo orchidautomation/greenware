@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { failedSince } from "./failed-checks.ts";
 import { join } from "node:path";
 import { clayx, clayxReads, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { costCap } from "./credits.ts";
@@ -486,6 +487,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   /** Rows of a file, or copied from a run, that got a step done: they can carry a pass, but nobody can show they are the client's own. */
   const unshown = new Set<string>();
   const byNode = new Map<string, Set<string>>();
+  /** The nodes each cited run got through, for what a run shows by itself. */
+  const byRun = new Map<string, ReadonlySet<string>>();
   /** For each row, the nodes it reached only past a step real Clay would fail, and why. */
   const unproven = new Map<string, Map<string, string>>();
   /** Rows by the trigger they entered through, the events Greenware made included: a finished run on a trigger's row started at that trigger. */
@@ -562,6 +565,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     if (entered) byTrigger.set(entered, (byTrigger.get(entered) ?? new Set<string>()).add(rowId));
     for (const n of result.nodes ?? []) if (n.nodeId && n.nodeName && n.status === "completed") nodeNames.set(n.nodeId, n.nodeName);
     const { proven, unproven: beyond } = provenNodes(result.nodes ?? []);
+    byRun.set(runId, new Set(proven.flatMap((n) => n.nodeId ?? [])));
     if (beyond.size) unproven.set(rowId, beyond);
     for (const n of proven) {
       if (!n.nodeId || !n.nodeName) continue;
@@ -593,10 +597,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const recordedTriggers = new Map(Object.entries(snap.planTriggers ?? {}).map(([id, name]) => [name, id]));
   const earned = new Map<string, Earned>();
   const assumed = assumptionReader(f, play, snap.workflowId, snap.draftNodes ?? {});
-  // The runs of the attempt that wrote this report. The ones before it are what an earlier failure may rest on.
-  const attempt = play.attempts.filter((a) => a.stage === "verify").at(-1);
-  const begun = Date.parse(attempt?.wroteFrom ?? attempt?.startedAt ?? "");
-  const newRuns = new Set(started.runs.filter((r) => r.at >= begun).map((r) => r.runId));
+  const startedAt = new Map(started.runs.map((r) => [r.runId, r.at]));
   for (const assertion of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === assertion.id);
     if (verdict?.status !== "passed" && verdict?.status !== "step_tested") continue;
@@ -614,14 +615,22 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       ...(triggerId ? [] : unprovenRowErrors(assertion.id, verdict.rowIds, [rowsNode, ...pathIds.flat()], reached, unproven)),
       ...passingRowErrors([{ ...verdict, status: "passed", nodeId: rowsNode }], new Map([[rowsNode, reached]]), minRows),
     ];
+    /** For every pass, whatever it rests on: see `onRecords` in schemas.ts. An old run never vouches for a new one of the same row. */
+    const onRecords = (): Pick<Earned, "onRecords"> => {
+      const since = failedSince(play, contract.assertions, assertion) ?? 0;
+      const through = pairs.filter(([run, row]) => {
+        const nodes = byRun.get(run);
+        return nodes && startedAt.get(run)! >= since && verdict.rowIds.includes(row) && (triggerId ? reached.has(row) : [[rowsNode], ...pathIds].every((ids) => ids.some((id) => nodes.has(id))));
+      });
+      const enough = onPath && restsOn([...new Set(through.map(([, row]) => row))].map(supplyOf), minRows) === "records";
+      return enough && !Object.keys(assumed(through.map(([run]) => run), pathIds.flat())).length ? { onRecords: true } : {};
+    };
     const check = rowlessCheck(assertion);
     const offPath = onPath ? [] : [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`];
     // A deterministic graph read is proven by the graph in any play (ORCHID-733).
     const graphErrors = check === "graph" ? [...offPath, ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls)] : null;
     if (graphErrors && !graphErrors.length) {
-      const again = pairs.filter(([run, row]) => newRuns.has(run) && verdict.rowIds.includes(row) && reached.has(row));
-      const onRecords = restsOn([...new Set(again.map(([, row]) => row))].map(supplyOf), minRows) === "records" && !byRows().length && !Object.keys(assumed(again.map(([run]) => run), pathIds.flat())).length;
-      earned.set(assertion.id, { status: "passed", confirmedBy: "graph", ...(onRecords ? { onRecords } : {}) });
+      earned.set(assertion.id, { status: "passed", confirmedBy: "graph", ...onRecords() });
       continue;
     }
     // Rows prove any check they reached, a graph or step test's included. Verify's own "step_tested" claims none.
@@ -630,7 +639,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       const rows = new Set(verdict.rowIds);
       // A record confirms the check only if it got there: one that failed earlier is cited, and shows nothing of it.
       const confirmedBy = restsOn([...rows].filter((row) => reached.has(row)).map(supplyOf), minRows);
-      earned.set(assertion.id, { status: "passed", confirmedBy, ...assumed(pairs.filter(([, row]) => rows.has(row)).map(([run]) => run), pathIds.flat()) });
+      earned.set(assertion.id, { status: "passed", confirmedBy, ...onRecords(), ...assumed(pairs.filter(([, row]) => rows.has(row)).map(([run]) => run), pathIds.flat()) });
       continue;
     }
     if (graphErrors) {

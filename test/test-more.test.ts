@@ -1,11 +1,12 @@
 import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayxTestData } from "../src/clay/clayx.ts";
-import { confirmedChecks, confirmedInShort, confirmedOpening } from "../src/core/confirmed.ts";
+import { clayx, clayxTestData } from "../src/clay/clayx.ts";
+import { ClayTwin } from "../src/clay/twin.ts";
+import { confirmedChecks, confirmedOpening, earlierInShort } from "../src/core/confirmed.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { failedOnDisk, failedSoFar } from "../src/core/failed-checks.ts";
+import { failedBefore, failedOnDisk, failedSoFar } from "../src/core/failed-checks.ts";
 import * as fsutil from "../src/core/fsutil.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
@@ -142,7 +143,9 @@ test("the command says how much more it may spend, and in which workspace, befor
   expect(out).toContain(clayWorkspaceId!);
 });
 
-const FAILED = "A4 failed in an earlier test, and no test on real records has shown it working since.";
+const NOT_SINCE = "A4 failed in an earlier test, and no test on real records has shown it working since.";
+/** With its command, which carries credits when a limit ended the tests. */
+const FAILED = expect.stringMatching(new RegExp(`^${NOT_SINCE.replaceAll(".", "\\.")} To test again: gw test-more acme/sample-01(?: --credits \\d+)?$`));
 /** Verify stopped, because A4 failed and no build loop is left. */
 const stoppedOnA4 = async () => {
   t?.cleanup();
@@ -161,8 +164,8 @@ test("a check that failed is still said to have failed at Gate B when a later re
     expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status]).toEqual(["gate_b gate", "unverified"]);
     expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nA4 failed");
     expect(confirmedOpening(t.f, play)).toContain(FAILED);
-    expect(play.statusMessage).toContain(FAILED);
-    expect(confirmedInShort(confirmedChecks(t.f, play)!)).toContain("1 check failed in an earlier test and isn't proven on real records since");
+    expect(play.statusMessage).toContain(NOT_SINCE);
+    expect(earlierInShort(confirmedChecks(t.f, play)!)).toEqual(["A4 failed in an earlier test and isn't proven on real records since"]);
     expect(file("state.json")).not.toContain("pat.doe");
     // Once more without a proof: it stays. With one: it is gone.
     testMore(t.f, ref, { credits: 100 });
@@ -237,9 +240,9 @@ test("an older gw's report that was edited, or is gone, never reads as nothing f
     expect(where(play)).toBe("gate_b gate");
     expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nWhat an earlier test found of A1");
     const said = confirmedOpening(t.f, play).find((l) => l.startsWith(UNREAD))!;
-    expect(said).toMatch(/A4, so any of them may have failed in it\. No test on real records has shown them working since\.$/);
+    expect(said).toMatch(/A4, so any of them may have failed in it\. No test on real records has shown them working since\. To test again: gw test-more acme\/sample-01( --credits \d+)?$/);
     expect(play.statusMessage).toContain(said);
-    expect(confirmedInShort(confirmedChecks(t.f, play)!).join()).toContain("what an earlier test found of ");
+    expect(earlierInShort(confirmedChecks(t.f, play)!).join()).toMatch(/^what an earlier test found of A1.*A4 can't be read$/);
   }
 }, 120_000);
 
@@ -280,7 +283,7 @@ test("a check of the draft that failed on three real rows is still said to have 
   expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status, JSON.parse(file("snapshot.json")).draftNodes]).toEqual(["gate_b gate", "passed", draft]);
   expect(confirmedChecks(t.f, play)!.by.graph).toContain("A4");
   expect(confirmedOpening(t.f, play)).toContain(FAILED);
-  expect(play.statusMessage).toContain(FAILED);
+  expect(play.statusMessage).toContain(NOT_SINCE);
   // Citing the rows it failed on, with no new run, shows nothing new either, whatever its report says of itself.
   verdict4({ status: "passed", nodeId: report().verdicts.find((v) => v.id === "A4")!.nodeId, rowIds: failedOn.map((r) => r.rowId), confirmedBy: "graph", onRecords: true });
   writeFileSync(join(playDir(t.f, ref), "verification.json"), JSON.stringify({ ...report(), runs: failedOn }));
@@ -294,6 +297,100 @@ test("a check of the draft that failed on three real rows is still said to have 
   expect(confirmedChecks(t.f, proven)!.by.graph).toContain("A4");
   expect(proven.failedChecks).toEqual([]);
 }, 180_000);
+
+test("a failure on real records is cleared only by new runs that got through the check's step themselves", async () => {
+  type Run = { runId: string; rowId: string };
+  const again = (rows: Run[]): NonNullable<Verifier["cite"]> => (o, workflowId) => rows.flatMap(({ rowId }) => {
+    const call = clayx(["workflows", "test-data", "run", workflowId, "--rows", rowId], o);
+    expect({ exit: call.exitCode, error: call.stderr }).toMatchObject({ exit: 0 });
+    return (call.json as { runs: { rowId: string; workflowRunId: string }[] }).runs.map((r) => ({ runId: r.workflowRunId, rowId: r.rowId }));
+  });
+  // A3 is proven by records only, A4 by the draft too.
+  for (const id of ["A3", "A4"]) {
+    t?.cleanup();
+    ({ t, ref } = await approved(13, [], "A4"));
+    t.f.config.maxBuildLoops = 0;
+    expect(where(await verify(["A1"], { fails: [id], failedOn: 3 }))).toBe("verify manual");
+    const old = report().runs.slice(0, 3);
+    const left = async (cite: NonNullable<Verifier["cite"]>) => {
+      const play = await assumingNothing(() => verify([id], { cite, seed: false, keep: false }));
+      expect([where(play), report().verdicts.find((v) => v.id === id)!.status]).toEqual(["gate_b gate", "passed"]);
+      return [play.failedChecks!.map((x) => x.id), report().verdicts.find((v) => v.id === id)!.onRecords];
+    };
+    // It runs nothing, and passes the check on the rows and runs it failed on: after a retry, and after gw test-more.
+    resetForRetry(t.f, ref);
+    expect([id, ...await left(() => old)]).toEqual([id, [id], undefined]);
+    testMore(t.f, ref, { credits: 200 });
+    expect([id, ...await left(() => old)]).toEqual([id, [id], undefined]);
+    // New runs of the same rows that all stop after the first step, cited with the old ones that got through.
+    testMore(t.f, ref, { credits: 200 });
+    let stopped: Run[] = [];
+    const exec = ClayTwin.prototype.exec;
+    ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<typeof exec>) {
+      const r = exec.call(this, ...a);
+      if (!r || r.exitCode || a[0].slice(0, 3).join(" ") !== "workflows runs get" || !stopped.some((x) => a[0].includes(x.runId))) return r;
+      const run = JSON.parse(r.stdout);
+      if (!run.nodes) return r;
+      const [first, second] = run.nodes;
+      return { ...r, stdout: JSON.stringify({ ...run, status: "failed", error: "no answer", nodes: [first, { ...second, status: "failed", errors: ["no answer"] }] }) };
+    } as typeof exec;
+    try {
+      expect([id, ...await left((o, wf) => [...old, ...(stopped = again(old)(o, wf))])]).toEqual([id, [id], undefined]);
+      expect(stopped).toHaveLength(3);
+    } finally {
+      ClayTwin.prototype.exec = exec;
+    }
+    // Two rows are too few, however often each is cited.
+    testMore(t.f, ref, { credits: 200 });
+    expect([id, ...await left((o, wf) => [...old, ...again(old.slice(0, 2))(o, wf), ...again(old.slice(0, 1))(o, wf)])]).toEqual([id, [id], undefined]);
+    testMore(t.f, ref, { credits: 200 });
+    expect([id, ...await left(again(old))]).toEqual([id, [], true]);
+  }
+}, 240_000);
+
+test("a check keeps its earlier failure under a new number, and is tested again, never told as proven", async () => {
+  ({ t, ref } = await approved(13, [], "A4"));
+  t.f.config.maxBuildLoops = 0;
+  await verify(["A1", "A3"], { fails: ["A4"], failedOn: 3 });
+  resetForRetry(t.f, ref);
+  const play = await verify([], { reads: ["A4"] });
+  // Told to test it again, so never also that it is proven and stays as it is.
+  testMore(t.f, ref, { credits: 100 });
+  expect(loadPlay(t.f, ref).gateFeedback!.goesOn!.proven.map((x) => x.id)).not.toContain("A4");
+  const contract = JSON.parse(file("contract.json"));
+  const plan = (assertions: { id: string; statement: string }[]) => {
+    writeFileSync(join(playDir(t.f, ref), "contract.json"), JSON.stringify({ ...contract, assertions }));
+    return failedBefore(t.f, play);
+  };
+  const [a4] = contract.assertions.filter((a: { id: string }) => a.id === "A4");
+  const rest = contract.assertions.filter((a: { id: string }) => a.id !== "A4");
+  expect(plan([...rest, { ...a4, id: "A5" }])).toEqual(["A5"]);
+  expect(plan([...rest, { ...a4, statement: "Something else" }, { ...a4, id: "A5" }])).toEqual(["A5"]);
+  expect(failedSoFar(t.f, play).map((x) => x.id)).toEqual(["A5"]);
+  // Its number alone says nothing, and a second check with the same words didn't fail.
+  expect(plan([...rest, { ...a4, statement: "Something else" }])).toEqual([]);
+  expect(plan([...rest, a4, { ...a4, id: "A5" }])).toEqual(["A4"]);
+}, 120_000);
+
+test("an older gw's report that is still there is read: after its rejection, and after Build recorded a new draft", async () => {
+  await stoppedOnA4();
+  const { failedChecks: _, ...play } = loadPlay(t.f, ref);
+  const at = play.attempts[0]!.startedAt;
+  const found = (p: PlayState) => failedOnDisk(t.f, p, at)!.map((x) => [x.id, x.unread]);
+  expect(found({ ...play, verifiedReportHash: undefined })).toEqual([["A4", undefined]]);
+  const { mac: _mac, ...snap } = JSON.parse(file("snapshot.json"));
+  const saved = (takenAt: string) => {
+    const next = { ...snap, snapshotId: "snap_new", takenAt };
+    writeFileSync(join(playDir(t.f, ref), "snapshot.json"), JSON.stringify(signRecord(t.f.root, next)));
+    savePlay(t.f, { ...play, builtDraft: { workflowId: next.workflowId, snapshotId: next.snapshotId, takenAt } });
+  };
+  saved(new Date(Date.now() + 60_000).toISOString());
+  expect(found(play)).toEqual([["A4", undefined]]);
+  // The same draft as Verify read, so it is the report that was changed.
+  saved(snap.takenAt);
+  expect(found(play)).toContainEqual(["A1", true]);
+  expect(found(play)).toContainEqual(["A4", undefined]);
+}, 120_000);
 
 test("a rejection or a reopened plan reads an older gw's report before it lets go of it", async () => {
   ({ t, ref } = await approved(13));
@@ -337,8 +434,10 @@ test("a failure seen on real records isn't cleared by reading the same draft, no
   const again = { ...onRows, failedChecks: failedSoFar(t.f, onRows) };
   rebuilt();
   expect(read(again)).toEqual(["A4"]);
-  // Real records clear any of them.
+  // Resting on real records says nothing of when they ran. Only what the engine found of their new runs clears any of them.
   verdict4({ status: "passed", confirmedBy: "records" });
+  expect([onRows, inRun, onDraft, older].map((p) => failedSoFar(t.f, p).length)).toEqual([1, 1, 1, 1]);
+  verdict4({ status: "passed", confirmedBy: "records", onRecords: true });
   expect([onRows, inRun, onDraft, older].map((p) => failedSoFar(t.f, p))).toEqual([[], [], [], []]);
 }, 120_000);
 
@@ -352,9 +451,9 @@ test("only real records clear a failure that was seen on them", async () => {
   for (const verdict of [{ status: "step_tested" }, { status: "unverified" }, { status: "failed" }, { status: "passed", unread: "its runs are gone" }, ...["file", "copied", "made_events"].map((confirmedBy) => ({ status: "passed", confirmedBy })), { status: "passed", confirmedBy: "records", assumptions: ["the step's answer"] }]) {
     expect(`${JSON.stringify(verdict)} ${with4(verdict)}`).toEqual(`${JSON.stringify(verdict)} A4`);
     // Whatever the check rests on now, the person hears that it failed; once it fails again, that is what they hear.
-    expect([verdict, confirmedOpening(t.f, play).includes(FAILED)]).toEqual([verdict, verdict.status !== "failed"]);
+    expect([verdict, confirmedOpening(t.f, play).some((l) => l.startsWith(NOT_SINCE))]).toEqual([verdict, verdict.status !== "failed"]);
   }
-  for (const [confirmedBy, left] of [["graph", ["A4"]], ["records", []]] as const) expect([confirmedBy, with4({ status: "passed", confirmedBy })]).toEqual([confirmedBy, [...left]]);
+  for (const confirmedBy of ["graph", "records"]) expect([confirmedBy, with4({ status: "passed", confirmedBy }), with4({ status: "passed", confirmedBy, onRecords: true })]).toEqual([confirmedBy, ["A4"], []]);
 });
 
 test("from Gate B, the play is saved once: at no moment does it say it waits at a gate it has left", async () => {

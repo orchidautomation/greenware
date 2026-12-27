@@ -211,8 +211,8 @@ export const PlayState = z.object({
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
   /** For each stage, the stop a person last started the play again from, and how often in a row it was that one (same-stop.ts). */
   startedAgain: z.array(z.object({ stage: StageId, key: z.string(), times: z.number().int().positive(), /** The stage's output had passed its checks, and the play stopped after that. */ passed: z.boolean().optional(), /** A reopening was tried at this stop, whatever came later. */ reopened: z.boolean().optional() })).optional().catch(undefined),
-  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no report was accepted since gw keeps this. `draft`: only a read of this draft showed the failure. `unread`: the earlier report can't be read, so nobody knows. */
-  failedChecks: z.array(z.object({ id: z.string(), asks: z.string(), draft: z.string().optional(), unread: z.literal(true).optional() })).optional().catch(undefined),
+  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no report was accepted since gw keeps this. `at`: when it was recorded; only runs since then can clear it. `draft`: only a read of this draft showed the failure. `unread`: the earlier report can't be read, so nobody knows. */
+  failedChecks: z.array(z.object({ id: z.string(), asks: z.string(), at: z.string().optional(), draft: z.string().optional(), unread: z.literal(true).optional() })).optional().catch(undefined),
   /** Credits a person let this play's tests use beyond `maxCreditsPerPlay` (`gw test-more --credits`). */
   testCredits: z.array(z.object({ credits: z.number().int().positive(), by: z.string(), at: z.string() })).optional(),
   /**
@@ -1016,7 +1016,10 @@ export const Verification = z.object({
         rowIds: z.array(z.string().min(1)).default([]),
         /** Written by the engine: what a pass rests on; `file` and `copied` are rows nobody can show are the client's own (row-source.ts). A report from before this was kept has none (confirmed.ts works it out). */
         confirmedBy: z.enum(["records", "made_events", "graph", "file", "copied"]).optional().catch(undefined),
-        /** Written by the engine, for a check that a read of the draft confirms: enough real records passed it too, in runs of that same attempt (failed-checks.ts). */
+        /**
+         * Written by the engine, and only what it finds itself counts: enough different real records got through the check's
+         * step, each in a run of its own started since the check last failed (failed-checks.ts).
+         */
         onRecords: z.literal(true).optional().catch(undefined),
         /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
         assumptions: z.array(z.string()).optional().catch(undefined),

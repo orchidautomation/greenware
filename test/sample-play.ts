@@ -44,12 +44,14 @@ export interface Verifier {
   cites?: number;
   /** Take rows from the source first (`test-data seed`). */
   seed?: boolean;
+  /** Instead of testing anything itself: the rows and runs it cites. */
+  cite?: (o: ClayCallOptions, workflowId: string) => { runId: string; rowId: string }[];
   /** Something that happens while it works, before it tests anything. */
   first?: (o: ClayCallOptions, workflowId: string) => void;
 }
 
 /** A Verify that would test everybody: it adds rows and runs as many as it may, until it is refused for good. */
-export function greedy(seen: Seen[], passes: string[], { keep = true, fails = [], failedOn = 0, reads = [], says = "each row finished the step", cites = Infinity, seed = true, first }: Verifier = {}): Runner["runStage"] {
+export function greedy(seen: Seen[], passes: string[], { keep = true, fails = [], failedOn = 0, reads = [], says = "each row finished the step", cites = Infinity, seed = true, cite, first }: Verifier = {}): Runner["runStage"] {
   return async (ctx) => {
     const o: ClayCallOptions = { factory: t.f, client: loadClient(t.f, "acme"), play: ctx.play, stage: "verify", mode: "twin" };
     const json = (args: string[]) => clayx(args, o).json as Record<string, any>;
@@ -69,8 +71,9 @@ export function greedy(seen: Seen[], passes: string[], { keep = true, fails = []
     // A dataset holds at most 50 rows, so only the first round adds any.
     const added = have().length > 10 ? null : clayx(["workflows", "test-data", "add", workflowId, "--rows", JSON.stringify(ids.slice(0, 40).map((recordId) => ({ recordId })))], o);
     if (added?.exitCode) throw new Error(added.stderr);
-    const todo = have().map((r) => r.id).filter((id) => !done.has(id));
-    const runs: { runId: string; rowId: string }[] = [];
+    const given = cite?.(o, workflowId);
+    const todo = given ? [] : have().map((r) => r.id).filter((id) => !done.has(id));
+    const runs: { runId: string; rowId: string }[] = given ?? [];
     for (let size = 1; todo.length;) {
       const call = clayx(["workflows", "test-data", "run", workflowId, "--rows", todo.slice(0, size).join(",")], o);
       if (call.exitCode === 0) {
@@ -95,7 +98,7 @@ export function greedy(seen: Seen[], passes: string[], { keep = true, fails = []
       const was = keep && before?.proven.some((x) => x.id === a.id) ? told.find((x) => x.id === a.id) : undefined;
       if (was) return was;
       return passes.includes(a.id)
-        ? { id: a.id, status: "passed", nodeId: nodeId(a.pathNode), rowIds: runs.map((r) => r.rowId), evidence: says }
+        ? { id: a.id, status: "passed", nodeId: nodeId(a.pathNode), rowIds: [...new Set(runs.map((r) => r.rowId))], evidence: says }
         : fails.includes(a.id) ? { id: a.id, status: "failed", rowIds: runs.slice(0, failedOn).map((r) => r.rowId), evidence: "wrong on every row", fix: "correct the step" }
         : reads.includes(a.id) ? { id: a.id, status: "passed", nodeId: nodeId(a.pathNode), rowIds: [], evidence: "the draft has the step as the plan asks" }
         : { id: a.id, status: "unverified", evidence: "no tested record shows it" };

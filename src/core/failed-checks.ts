@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { confirmedChecks } from "./confirmed.ts";
 import { costCap, withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
-import { readJson, sha256 } from "./fsutil.ts";
+import { nowIso, readJson, sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { playDir } from "./play.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
@@ -14,7 +14,7 @@ import { reportHash } from "./verify-evidence.ts";
 /**
  * A check that failed in a report the engine accepted stays on the play's record until a later report proves it on real
  * records, so more tests or a retry can't turn "failed" into "not proven" without a word at Gate B (ORCHID-799). Each has
- * a hash of what the contract asks, so a check that a new plan words otherwise starts over; no evidence is kept, because
+ * a hash of what the contract asks, so a check keeps it under another number and starts over when a new plan words it otherwise; no evidence is kept, because
  * it may name people. An empty list says that nothing is left; none at all, that no report was accepted since gw keeps this.
  */
 type Kept = NonNullable<PlayState["failedChecks"]>;
@@ -44,35 +44,71 @@ function failedIn(f: Factory, play: PlayState): Map<string, { draftOnly: boolean
   }));
 }
 
-const keptBy = (play: PlayState) => new Map((play.failedChecks ?? []).map((x) => [x.id, x]));
+/** Found by what the check asks, never by its number alone: a new plan may call A4 A5. */
+function keptBy(play: PlayState, assertions: readonly Assertion[]): (a: Assertion) => Kept[number] | undefined {
+  const kept = play.failedChecks ?? [];
+  const print = new Map(assertions.map((a) => [a.id, asks(a)]));
+  return (a) => {
+    const same = kept.filter((x) => x.asks === print.get(a.id));
+    // Two checks with the same words are told apart by their number, as long as both are still there.
+    return same.find((x) => x.id === a.id) ?? same.find((x) => print.get(x.id) !== x.asks);
+  };
+}
+
+/** Since when a run counts against an earlier failure of this check: from the write that recorded it. Null: no failure is on record. */
+export function failedSince(play: PlayState, assertions: readonly Assertion[], a: Assertion): number | null {
+  const was = keptBy(play, assertions)(a);
+  if (!was) return null;
+  // One kept without its time: the runs of the attempt that is on are after it for certain.
+  const on = play.attempts.filter((x) => x.stage === "verify").at(-1);
+  return Date.parse(was.at ?? on?.wroteFrom ?? on?.startedAt ?? "");
+}
 
 /**
  * As Verify's report is accepted, for the same write that says so: the checks that failed in it, and the earlier ones it
- * doesn't prove. Real records prove one, also a check that a read of the draft confirms anyway: then in new runs. A read of the draft does only for a failure that nothing but the draft showed,
- * and only on a draft that has changed since: the same draft read again shows nothing new. A step test on made-up inputs
- * never does, nor do rows nobody can vouch for.
+ * doesn't prove. What was seen on real records is cleared by `onRecords` alone, which the engine works out: enough
+ * different real records whose own runs, started since the failure was recorded, got through the step. A read of the draft
+ * clears a failure that nothing but the draft showed, and only on a draft that has changed since: the same draft read
+ * again shows nothing new.
  */
 export function failedSoFar(f: Factory, play: PlayState): Kept {
   const failed = failedIn(f, play);
-  const kept = keptBy(play);
+  const assertions = assertionsOf(f, play);
+  const kept = keptBy(play, assertions);
   const by = confirmedChecks(f, play)?.by;
-  const onRecords = new Set(readJson(join(playDir(f, play), "verification.json"), Verification).verdicts.filter((v) => v.onRecords).map((v) => v.id));
+  const onRecords = new Set(readJson(join(playDir(f, play), "verification.json"), Verification).verdicts.filter((v) => v.status === "passed" && v.onRecords).map((v) => v.id));
   const draft = draftOf(f, play);
-  return assertionsOf(f, play).flatMap((a): Kept => {
+  const at = nowIso();
+  return assertions.flatMap((a): Kept => {
     const now = failed.get(a.id);
-    const was = kept.get(a.id)?.asks === asks(a) ? kept.get(a.id) : undefined;
+    const was = kept(a);
     const seenBefore = was && !was.draft;
-    if (now) return [{ id: a.id, asks: asks(a), ...(now.draftOnly && !seenBefore && draft ? { draft } : {}) }];
-    const proven = by?.records.includes(a.id) || onRecords.has(a.id) || (by?.graph.includes(a.id) && was?.draft && draft && was.draft !== draft);
-    return was && !proven ? [was] : [];
+    if (now) return [{ id: a.id, asks: asks(a), at, ...(now.draftOnly && !seenBefore && draft ? { draft } : {}) }];
+    const proven = onRecords.has(a.id) || (by?.graph.includes(a.id) && was?.draft && draft && was.draft !== draft);
+    return was && !proven ? [{ ...was, id: a.id }] : [];
   });
+}
+
+/**
+ * What the last accepted report found, for a play whose report an older gw accepted: `accepted` when it is still that one,
+ * `readable` when nothing says that it isn't, and null when nobody can say what it found.
+ */
+function reportStands(f: Factory, play: PlayState, last: PlayState["attempts"][number]): "accepted" | "readable" | null {
+  try {
+    if (play.verifiedReportHash && play.verifiedReportHash === reportHash(f, play)) return "accepted";
+  } catch { return null; }
+  // A Verify that started since may have written over it.
+  if (play.attempts.slice(play.attempts.indexOf(last) + 1).some((a) => a.stage === "verify")) return null;
+  // A decision took the hash away, or Build recorded another draft: neither touches the report.
+  const built = shownSnapshot(f, play)?.takenAt;
+  return !play.verifiedReportHash || (built && Date.parse(built) > Date.parse(last.startedAt)) ? "readable" : null;
 }
 
 /**
  * Before anything takes the last accepted report away: what failed in it, for a play whose report an older gw accepted
  * without this record. `planApproved`: when the plan approved now was; a report on an earlier plan was about other checks.
- * A report that isn't the accepted one any more, or that can't be checked against it, clears nobody: what it calls failed
- * counts, and of every other check the earlier result can't be read.
+ * Of a report that is gone, was edited or was written over, what it calls failed counts, and of every other check the
+ * earlier result can't be read.
  */
 export function failedOnDisk(f: Factory, play: PlayState, planApproved: string | undefined): PlayState["failedChecks"] {
   if (play.failedChecks) return play.failedChecks;
@@ -80,23 +116,25 @@ export function failedOnDisk(f: Factory, play: PlayState, planApproved: string |
   const last = play.attempts.filter((a) => a.stage === "verify" && a.outcome === "success").at(-1);
   if (!last || !planApproved || Date.parse(planApproved) > Date.parse(last.startedAt)) return undefined;
   let failed: ReturnType<typeof failedIn> | null = null;
-  let accepted = false;
   try {
     failed = failedIn(f, play);
-    accepted = !!play.verifiedReportHash && play.verifiedReportHash === reportHash(f, play);
   } catch { /* It can't be read, which is what is said below. */ }
-  const draft = accepted ? draftOf(f, play) : undefined;
+  const stands = failed && reportStands(f, play, last);
+  const draft = stands === "accepted" ? draftOf(f, play) : undefined;
+  const at = nowIso();
   return assertionsOf(f, play).filter((a) => !costCap(a.statement)).flatMap((a): Kept => {
     const now = failed?.get(a.id);
-    if (now) return [{ id: a.id, asks: asks(a), ...(now.draftOnly && draft ? { draft } : {}) }];
-    return accepted ? [] : [{ id: a.id, asks: asks(a), unread: true }];
+    if (now) return [{ id: a.id, asks: asks(a), at, ...(now.draftOnly && draft ? { draft } : {}) }];
+    return stands ? [] : [{ id: a.id, asks: asks(a), at, unread: true }];
   });
 }
 
-const stillAsked = (f: Factory, play: PlayState, unread: boolean): string[] => {
-  const kept = keptBy(play);
-  return kept.size ? assertionsOf(f, play).filter((a) => kept.get(a.id)?.asks === asks(a) && !!kept.get(a.id)!.unread === unread).map((a) => a.id) : [];
-};
+function stillAsked(f: Factory, play: PlayState, unread: boolean): string[] {
+  if (!play.failedChecks?.length) return [];
+  const assertions = assertionsOf(f, play);
+  const kept = keptBy(play, assertions);
+  return assertions.filter((a) => { const was = kept(a); return !!was && !!was.unread === unread; }).map((a) => a.id);
+}
 
 /** The checks of this contract that failed in an earlier test and that no accepted report has proven since. */
 export const failedBefore = (f: Factory, play: PlayState): string[] => stillAsked(f, play, false);

@@ -35,14 +35,14 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
     const last = found.gateFeedback?.goesOn;
     // A report Verify was refused proves nothing, so what an earlier one proved is what stands.
     const accepted = !!found.verifiedReportHash && found.verifiedReportHash === reportHash(f, found);
-    const kept = accepted ? provenSoFar(f, found) : { runs: last?.runs ?? [], proven: last?.proven ?? [] };
+    const failedChecks = failedOnDisk(f, found, loadApproval(f, ref, "A")?.at);
+    const kept = accepted ? provenSoFar(f, { ...found, failedChecks }) : { runs: last?.runs ?? [], proven: last?.proven ?? [] };
     // Rows a person required count until a report with them was accepted, as after any other ruling.
     const rowIds = found.verifiedReportHash ? [] : found.gateFeedback?.rowIds ?? [];
     const since = last ? last.since : found.gateFeedback?.at;
     const by = d.by ?? process.env.USER ?? "human";
     const at = nowIso();
     const proven = kept.proven.length;
-    const failedChecks = failedOnDisk(f, found, loadApproval(f, ref, "A")?.at);
     // Saved once, with its message: a play cut off between two saves would say it is at a gate it has left, or have no credits.
     const save = (play: PlayState): PlayState => setStatus(f, {
       ...play,

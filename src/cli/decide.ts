@@ -141,7 +141,7 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
     else parts.push(piece);
   }
   // What failed, was refused or isn't so is never one of "3 more". gw writes these lines itself, in English.
-  const wrong = (x: string) => /\b(?:fail|refus)|\b(?:stopped|unverified|unreadable|not)\b|n['’]t\b/i.test(x);
+  const wrong = (x: string) => /\b(?:fail|refus)|\b(?:stopped|unverified|unreadable|not|no)\b|n['’]t\b/i.test(x);
   // Wrapped, not cut: these can carry the exact flag or file the decision needs.
   const flag = (x: string) => /(^|\s)--[a-z]/.test(x);
   const sample = parts.findIndex(isSampleLine);

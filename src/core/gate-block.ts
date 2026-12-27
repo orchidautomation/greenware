@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { confirmedInShort, confirmedOpening, NOTHING, otherwiseConfirmed, type Proof, stopTexts, WEAK } from "./confirmed.ts";
+import { confirmedInShort, confirmedOpening, earlierInShort, NOTHING, otherwiseConfirmed, type Proof, stopTexts, WEAK } from "./confirmed.ts";
 import { costCaps, creditEstimate, creditLines, draftEstimate, measuredCredits, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
 import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
 import { decidedSinceLines, decidedSincePlan, otherSinceLines, sincePlanLines } from "./decided.ts";
@@ -115,6 +115,8 @@ export interface GateBlock {
   yes?: string;
   /** What must still be on screen beside a prompt, each a few words: what is newer than the plan, then the test runs that failed. The sections have it whole. */
   beside?: string[];
+  /** The same, but never cut to the row: checks that failed earlier and that nothing has proven since. */
+  besideWhole?: string[];
 }
 
 const HEAVY: Severity[] = ["bad", "warn", "good", "info", "dim"];
@@ -1283,6 +1285,7 @@ function blockB(x: GateBFacts): GateBlock {
     ...(yes ? { yes: plainLine(yes) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
     ...besides([...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
+    ...(r.confirmed && earlierInShort(r.confirmed).length ? { besideWhole: earlierInShort(r.confirmed).map(plainLine) } : {}),
   };
 }
 

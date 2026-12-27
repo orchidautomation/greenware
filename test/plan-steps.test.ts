@@ -216,8 +216,8 @@ test("an error is shown without the values that sign in", () => {
     [`{\\"X-Api-Key\\": \\"${v}\\", \\"a\\": 1}`, `{\\"X-Api-Key\\": \\"…\\", \\"a\\": 1}`],
     [`[('x-session', '${v} ${v}')]`, "[('x-session', '…')]"],
     [`X-Auth-Token: ${v}\nStatus: 403`, "X-Auth-Token: … Status: 403"],
-    [`Authorization: Bearer ${v}\nStatus: 403`, "Authorization: Bearer … Status: 403"],
-    [`Cookie: a=${v}; b=${v}\nStatus: 403`, "Cookie: a=…; b=… Status: 403"],
+    [`Authorization: Bearer ${v}\nStatus: 403`, "Authorization: … Status: 403"],
+    [`Cookie: a=${v}; b=${v}\nStatus: 403`, "Cookie: … Status: 403"],
     [`auth_token=${v} was refused`, "auth_token=… was refused"],
     [`KeyError: '${KEY}'`, "KeyError: '…'"],
     ["4f9a2c7be1d04f9a2c7be1d0 is not a valid key", "… is not a valid key"],
@@ -225,27 +225,51 @@ test("an error is shown without the values that sign in", () => {
     [`X-Auth:\n  ${v}\nStatus: 403`, "X-Auth: … Status: 403"],
     [`password "${v} ${v}" was refused`, 'password "…" was refused'],
     ["password: hunter2 hunter3", "password: …"],
-    ["password: hunter2 hunter3, then 401", "password: …, then 401"],
+    ["password: hunter2 hunter3, then 401", "password: …"],
     [`secret_key => ${v}, retry`, "secret_key => …, retry"],
+    // Values that look like nothing but words: only the name before them says what they are.
+    ["X-Api-Key: abcdefghijklmnop", "X-Api-Key: …"],
+    ['{"password":"my dog Rex 1987"}', '{"password":"…"}'],
+    ["Cookie: sid=opensesame", "Cookie: …"],
+    ["api_key=opensesame", "api_key=…"],
+    ["secret: QwErTyUiOpAsDf", "secret: …"],
+    ["password: my Acme2026", "password: …"],
+    ["password: Acme 2026!", "password: …"],
+    ["password: correcthorse", "password: …"],
+    ["password: never gonna give you up", "password: …"],
+    ["password: is opensesame", "password: …"],
+    ["password: invalid: opensesame", "password: …"],
+    ["password: hunter2 hunter3 never works", "password: …"],
+    ["password: lookup", "password: …"],
+    ["password = my dog Rex 1987", "password = …"],
+    ["token = opensesame ('password', 'my dog')", "token = …"],
+    ["accessToken: opensesame", "accessToken: …"],
+    ["api key: opensesame", "api key: …"],
+    ['{"password": "my \\"dog\\" Rex", "a": 1}', '{"password": "…", "a": 1}'],
+    ['{"token": 12345, "status": 403}', '{"token": …, "status": 403}'],
+    ['{"token": ["opensesame", "b c"]}', '{"token": …'],
+    ['password: "correct horse', 'password: "…'],
+    ['password: "correct" horse', 'password: "…'],
+    ["password:\nopensesame\nnext", "password: … next"],
+    ["password:\n\nmy dog Rex\nnext", "password: … next"],
+    ["password: |\n  my dog\n  Rex\nnext", "password: … next"],
+    ["GET /v1?mode=never&key=plain failed", "GET /v1?mode=…&key=… failed"],
   ]) {
     expect(errorShown(error!)).toBe(says!);
     expect(errorShown(errorShown(error!))).toBe(says!);
   }
   // What signs nobody in stays as it is.
   for (const error of ["KeyError: 'owner'", "ValueError: the account lookup failed, so nothing goes on", "Could not mail pat@example.com", "division by zero", "expected str at line 3: got int", "the author: Pat Doe", "x-ray: not found", "Authorization: none", "X-Auth: never set", "token: not allowed", "cookie: never stored", "run wfr_0abcdefghij1234567 failed"]) expect(errorShown(error)).toBe(error);
+  expect(masked("a".repeat(30_000))).toBeNull();
   for (const nothing of [`pat:${v}@`, ""]) expect(masked(nothing)).toBe(nothing);
   expect(masked(`sk_live_${"51H8xYzAbCdEfGhIjKlMnOpQr"}`)).toBeNull();
   const start = performance.now();
-  errorShown("x-a: ?a=b&c:d@e '".repeat(20_000));
+  for (const long of ["x-a: ?a=b&c:d@e '", "password='", "\"token\":\"\\", "token ", "token:\n", "a", "é", "…a"]) errorShown(long.repeat(20_000));
   expect(performance.now() - start).toBeLessThan(2_000);
 });
 
-test("an error keeps every plain word after a name that signs in, as the plan's text does", () => {
-  for (const error of ["Expired token: **never** stops", "auth: *shouldn’t* go on", "session: _nunca_ stops the run", "token: `avoid` this step", "X-Auth: rarely set, so the lookup failed"]) expect(errorShown(error)).toBe(error);
-  // A password someone typed goes whole all the same, and so does all of a link's query.
-  for (const [error, says] of [["password: hunter2 hunter3 never works", "password: … never works"], ["token: Acme-2026! never works", "token: … never works"], ["GET /v1?mode=never&key=plain failed", "GET /v1?mode=…&key=… failed"]]) expect(errorShown(error!)).toBe(says!);
-  // One plain word alone may be a password: then the whole error stays out, and is never turned round.
-  expect(errorShown("password: correcthorse")).toStartWith("its error holds what looks like a secret");
+test("an error keeps a sentence that is plainly about the field, and nothing that may be its value", () => {
+  for (const error of ["Expired token: **never** stops", "auth: *shouldn’t* go on", "X-Auth: rarely set, so the lookup failed", "password: is required", "token: expired", "session: is missing. Log in again", "{'error': 'token: is required', 'path': '/v1/x'}", "Invalid token. Try again"]) expect(errorShown(error)).toBe(error);
 });
 
 test("a section too long to show is counted in the last line too", () => {

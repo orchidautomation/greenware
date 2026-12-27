@@ -7,7 +7,7 @@ import { goLiveChange } from "../src/core/golive-changes.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { stepKey } from "../src/core/plan-graph.ts";
 import type { BuiltStep, PlannedStep } from "../src/core/plan-match.ts";
-import { gateLines, gateRows, problemRow } from "../src/cli/gate-view.ts";
+import { gateLines, gateRows, problemRow, problemRows } from "../src/cli/gate-view.ts";
 import { KEPT_FREE, pageOf } from "../src/cli/read-to-end.ts";
 
 /**
@@ -611,6 +611,20 @@ test("beside a prompt: the verdict or the job, then the first problem and how ma
   expect(inShort(b).does!.slice(0, 80)).toContain("Can't be taken back once live: what ");
   const calm = block("small.A", (f) => { const a = f as GateAFacts; a.counts = []; a.groups.risks = []; a.sends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: true }; (a.list as { risks: string[] }).risks = []; });
   expect([inShort(calm).problem, problemRow(calm, 80)]).toEqual([null, null]);
+});
+
+test("beside a prompt, a check that failed earlier is never the part that is cut", () => {
+  const b = block("sends.B", (f) => {
+    const g = f as GateBFacts;
+    Object.assign(g, { movedShort: ["the audience was changed after the plan was approved", "the client's rules were changed after it too"] });
+    Object.assign(g.report.confirmed!, { failedBefore: ["A3", "A4"], unreadBefore: ["A2"] });
+  });
+  for (const width of [40, 80]) {
+    const rows = problemRows(b, width);
+    expect(rows.every((r) => Bun.stringWidth(r) <= width)).toBe(true);
+    const all = rows.join(" ").replace(/\s+/g, " ");
+    expect(all).toStartWith("! A3, A4 failed in an earlier test and aren't proven on real records since ! what an earlier test found of A2 can't be read ! ");
+  }
 });
 
 test("an agent hears the marked lines in the screen's own order, and what a yes covers unasked", () => {
