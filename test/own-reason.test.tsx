@@ -353,7 +353,7 @@ async function popup(f: Factory, replies: string[]): Promise<{ out: string; aske
   return { out: clean(lines.join("\n")), asked };
 }
 
-async function board(f: Factory, replies: string[]): Promise<{ out: string; kicked: number }> {
+async function board(f: Factory, replies: string[], reads = true): Promise<{ out: string; kicked: number }> {
   let kicked = 0;
   const s = await testRender(() => <App factory={f} refreshMs={60_000} links={false} actions={{ kick: () => void kicked++, retry: () => {}, quit: () => {} }} />, { width: 200, height: 70 });
   let out = "";
@@ -366,7 +366,7 @@ async function board(f: Factory, replies: string[]): Promise<{ out: string; kick
     s.mockInput.pressKey("a");
     await draw();
     // The review is longer than this window, and approve counts once it was read to its end.
-    for (let was = ""; was !== s.captureCharFrame(); await draw()) {
+    for (let was = ""; reads && was !== s.captureCharFrame(); await draw()) {
       was = s.captureCharFrame();
       s.mockInput.pressKey("\x1b[6~");
       await s.renderOnce();
@@ -411,6 +411,9 @@ test("popup: the prompt says what a reason doesn't do before it is typed, and on
 
 test("board: the same, and nothing starts before the yes", async () => {
   const f = at("B");
+  // Whoever hasn't read the review to its end starts nothing, whatever they type.
+  for (const words of [...REASONS, ...NOT_YES, "yes"]) expect([words, (await board(f, ["approve", words, "yes", "yes", "yes"], false)).kicked]).toEqual([words, 0]);
+  untouched(f, "B", "typed before the review was read");
   for (const words of REASONS) {
     const r = await board(f, ["approve", words, ""]);
     expect([words, r.out]).toEqual([words, expect.stringContaining(BEFORE)]);

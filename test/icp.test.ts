@@ -7,7 +7,7 @@ import { fieldsPart, loadMeanings } from "../src/core/field-meanings.ts";
 import { approvalEnded, approvedProfile, evidenceTables, ICP_LIMITS, ICP_STANDARD, icpDecision, icpPart, playsOnOldProfile, previewCorrections, profileLine } from "../src/core/icp.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
+import { acceptProposedStandards, loadStandards, setStandard, standardsIn } from "../src/core/standards.ts";
 import { factoryAtGateA, tempFactory, type TempFactory } from "./helpers.ts";
 import { fakeCrm, type Scenario } from "./icp-clay.ts";
 
@@ -432,8 +432,29 @@ test("a stage gets the approved profile through the standards it already reads, 
   expect(existsSync(join(dirs.client, "icp.proposed.json"))).toBe(false);
   const standards = readFileSync(join(dirs.client, "standards.md"), "utf8");
   expect(standards).toContain("- Rule: Companies with 51–2,000 employees.");
-  expect(standards).toContain("270 companies on 20");
+  expect(standards).toContain("- Implementation: Filter on companies: `");
   for (const name of ["icp.json", "icp.proposed.json", "standards.json"]) expect(file(f, name)).not.toMatch(/Company \d|\.example|555/);
+});
+
+test("no stage sees how many companies a profile had when it was approved, and one an older gw wrote stays in force", async () => {
+  const { f } = client("smaller", "200-2,000 employees");
+  await collect(f);
+  yes(f);
+  // As an older gw wrote it, with the number and the day.
+  for (const name of ["standards.json", "standards.md", "standards-history.jsonl"]) writeFileSync(join(f.root, "clients", "acme", name), file(f, name).replace(/(the same as a query: `[^`]*`\.)/g, "$1 270 companies on 2026-11-02."));
+  expect(file(f, "standards.json")).toContain("270 companies on");
+  expect(approvedProfile(f, "acme")?.cut.count).toBe(270);
+  const play = loadPlay(f, createPlay(f, "acme", "lookalikes", { id: "p-01" }));
+  const dirs = prepareStageContext(f, play);
+  for (const name of ["standards.json", "standards.md", "standards-history.jsonl", "icp.json"]) {
+    const copy = readFileSync(join(dirs.client, name), "utf8");
+    expect([name, copy.includes("51"), /270|companies on|countedAt/.test(copy)]).toEqual([name, true, false]);
+  }
+  expect(playsOnOldProfile(f, "acme")).toEqual([]);
+  expect(loadStandards(f, "acme")).toEqual(standardsIn(playDir(f, play)));
+  // A play that an older gw started has the number in its copy, and is on the same profile.
+  writeFileSync(join(dirs.client, "standards.json"), file(f, "standards.json"));
+  expect(playsOnOldProfile(f, "acme")).toEqual([]);
 });
 
 test("Gate A always has one line about the approved profile: starts inside, departs, may depart, or what wasn't checked", async () => {
@@ -627,7 +648,7 @@ test("what a standard says about applying the profile is shown, covered by the y
   how(HOW);
   await collect(f);
   yes(f);
-  expect(standard(f)!.implementation).toMatch(new RegExp(`^Filter on companies: \`.*\`; the same as a query: \`.*\`\\. 136 companies on 20..-..-..\\. Also apply, as set before: ${HOW}$`));
+  expect(standard(f)!.implementation).toMatch(new RegExp(`^Filter on companies: \`.*\`; the same as a query: \`.*\`\\. Also apply, as set before: ${HOW}$`));
   expect(approvedProfile(f, "acme")!.how).toBe(HOW);
   // Kept once, however often it is approved, and when the rule is typed by hand.
   yes(f, { size: "100-900" });
@@ -636,7 +657,7 @@ test("what a standard says about applying the profile is shown, covered by the y
   expect(standard(f)!.implementation).toBe(HOW);
   await collect(f);
   yes(f, { size: "100-900", how: "none" });
-  expect(standard(f)!.implementation).toMatch(/companies on 20..-..-..\.$/);
+  expect(standard(f)!.implementation).toMatch(/the same as a query: `[^`]*`\.$/);
   // Research's own proposal has one too.
   rmSync(join(f.root, "clients", "acme", "standards.json"));
   writeFileSync(join(f.root, "clients", "acme", "standards.proposed.json"), JSON.stringify({ standards: [{ key: ICP_STANDARD, rule: "200-2,000 employees", implementation: "never include subsidiaries" }] }));
