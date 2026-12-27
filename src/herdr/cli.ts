@@ -22,7 +22,7 @@ export interface HerdrOptions {
   /** Named Herdr session (HERDR_SESSION). */
   session?: string;
   timeoutMs?: number;
-  /** How long `agent start` retries a pane whose shell isn't ready yet (default 15 s). */
+  /** How long `agent start` retries a pane whose shell isn't ready yet (default 60 s). */
   startRetryMs?: number;
 }
 
@@ -34,6 +34,8 @@ interface PaneInfo {
   agent?: string | null;
   /** The title it was given (`pane rename`). */
   label?: string;
+  /** The person is in it now. */
+  focused?: boolean;
 }
 
 /** What runs in a pane: its shell and the processes in its foreground. */
@@ -74,6 +76,16 @@ function parseHerdrOutput(args: string[], stdout: string, stderr: string, status
   return json.result ?? ("id" in json ? {} : (json as Record<string, unknown>));
 }
 
+/** What `pane process-info` answered, or null when it doesn't say. */
+function processesIn(r: Record<string, unknown>): PaneProcesses | null {
+  const info = (r as { process_info?: { shell_pid?: number | null; foreground_processes?: Array<{ pid?: number; name?: string; argv0?: string; argv?: string[]; cmdline?: string }> } }).process_info;
+  if (!Array.isArray(info?.foreground_processes)) return null;
+  return {
+    shellPid: info.shell_pid ?? null,
+    foreground: info.foreground_processes.map((x) => ({ pid: x.pid ?? null, name: x.name ?? x.argv0 ?? "", argv: x.argv ?? (x.cmdline ? x.cmdline.split(/\s+/) : x.argv0 ? [x.argv0] : []) })),
+  };
+}
+
 export class Herdr {
   private lastSeq = 0;
   readonly bin: string;
@@ -85,7 +97,7 @@ export class Herdr {
     this.bin = opts.bin ?? herdrBin();
     this.session = opts.session ?? process.env.HERDR_SESSION;
     this.timeoutMs = opts.timeoutMs ?? 60_000;
-    this.startRetryMs = opts.startRetryMs ?? 15_000;
+    this.startRetryMs = opts.startRetryMs ?? 60_000;
   }
 
   /** Run a herdr CLI command and return its `result` (or {} for commands that print nothing). */
@@ -234,15 +246,6 @@ export class Herdr {
     }
   }
 
-  /** Close a tab and every pane in it (a tab already gone is fine). */
-  tabClose(id: string): void {
-    try {
-      this.call(["tab", "close", id]);
-    } catch (e) {
-      if (!(e instanceof HerdrError)) throw e;
-    }
-  }
-
   paneExists(id: string): boolean {
     try {
       this.call(["pane", "get", id]);
@@ -259,18 +262,26 @@ export class Herdr {
    */
   paneProcesses(id: string): PaneProcesses | null {
     try {
-      const info = (this.call(["pane", "process-info", "--pane", id]) as {
-        process_info?: { shell_pid?: number | null; foreground_processes?: Array<{ pid?: number; name?: string; argv0?: string; argv?: string[]; cmdline?: string }> };
-      }).process_info;
-      if (!Array.isArray(info?.foreground_processes)) return null;
-      return {
-        shellPid: info.shell_pid ?? null,
-        foreground: info.foreground_processes.map((x) => ({ pid: x.pid ?? null, name: x.name ?? x.argv0 ?? "", argv: x.argv ?? (x.cmdline ? x.cmdline.split(/\s+/) : x.argv0 ? [x.argv0] : []) })),
-      };
+      return processesIn(this.call(["pane", "process-info", "--pane", id]));
     } catch (e) {
       if (e instanceof HerdrError) return null;
       throw e;
     }
+  }
+
+  /** `paneProcesses` over the socket, for asking again and again. */
+  async paneProcessesNow(id: string): Promise<PaneProcesses | null> {
+    try {
+      return processesIn(await this.ask("pane.process_info", { pane_id: id }, ["pane", "process-info", "--pane", id]));
+    } catch (e) {
+      if (e instanceof HerdrError) return null;
+      throw e;
+    }
+  }
+
+  /** The last lines of a pane, wrapped ones joined, over the socket. "" when they can't be read. */
+  async paneTail(id: string, lines: number): Promise<string> {
+    return this.readPane(id, { source: "recent-unwrapped", lines });
   }
 
   /** A workspace's panes (empty when Herdr can't list them). */
@@ -305,6 +316,22 @@ export class Herdr {
       if (!(e instanceof HerdrError)) throw e;
       back(); // never leave the pane out on its own for one failed call
     }
+  }
+
+  /** Move a pane to a new tab named `label`, unless the person is in it. False when it stayed where it is. */
+  paneToOwnTab(id: string, label: string): boolean {
+    return this.moveUnlessFocused(id, ["--new-tab", "--label", label]);
+  }
+
+  /** Move a pane from another tab into `tabId`, beside `target`, which keeps `ratio` of the width; unless the person is in it. False when it stayed where it is. */
+  paneIntoTab(id: string, target: string, tabId: string, ratio: number): boolean {
+    return this.moveUnlessFocused(id, ["--tab", tabId, "--split", "right", "--target-pane", target, "--ratio", String(ratio)]);
+  }
+
+  private moveUnlessFocused(id: string, to: string[]): boolean {
+    if ((this.call(["pane", "get", id]) as { pane?: PaneInfo }).pane?.focused !== false) return false;
+    const r = this.call(["pane", "move", id, ...to, "--no-focus"]) as { move_result?: { changed?: boolean } };
+    return r.move_result?.changed === true;
   }
 
   /** The tab a pane is in, or null when Herdr doesn't know the pane. */
@@ -348,16 +375,35 @@ export class Herdr {
     }
   }
 
-  /** The pane's visible screen, asked again and again: over the socket, or through the CLI when that gives no answer. "" when it can't be read. */
-  async paneScreen(id: string, ansi = false): Promise<string> {
+  /** The pane's screen as its program drew it last, wherever the person has scrolled to. Asked again and again: over the socket, or through the CLI when that gives no answer. "" when it can't be read. */
+  async paneScreen(id: string): Promise<string> {
+    return this.readPane(id, { source: "detection" });
+  }
+
+  /**
+   * `paneScreen` with its styles. Herdr's `detection` source has none, whatever format is asked for, and `visible` shows
+   * where the person has scrolled to: only the last lines of `recent`, as many as the pane is high, are the screen itself.
+   */
+  async paneStyled(id: string): Promise<string> {
+    try {
+      const r = (await this.ask("pane.get", { pane_id: id }, ["pane", "get", id])) as { pane?: { scroll?: { viewport_rows?: number } } };
+      const lines = r.pane?.scroll?.viewport_rows;
+      return lines ? await this.readPane(id, { source: "recent", lines, ansi: true }) : "";
+    } catch (e) {
+      if (e instanceof HerdrError) return "";
+      throw e;
+    }
+  }
+
+  private async readPane(id: string, o: { source: "recent" | "recent-unwrapped" | "detection"; lines?: number; ansi?: boolean }): Promise<string> {
     try {
       this.socket ??= this.socketPath();
-      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: "visible", format: ansi ? "ansi" : "text" })) as { read?: { text?: unknown } } | undefined;
+      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: o.source.replaceAll("-", "_"), format: o.ansi ? "ansi" : "text", ...(o.lines ? { lines: o.lines } : {}) })) as { read?: { text?: unknown } } | undefined;
       if (typeof r?.read?.text === "string") return r.read.text;
     } catch (e) {
       if (e instanceof SocketAnswerError) return "";
     }
-    return this.paneText(id, { ansi });
+    return this.paneText(id, o);
   }
 
   /** A pane's recent output, wrapped lines joined, or null when it can't be read. */
@@ -440,7 +486,7 @@ export class Herdr {
   /**
    * Start a coding agent in an existing shell pane. A freshly split pane needs a moment before its shell
    * owns the foreground and reaches its prompt, so `agent_pane_busy` and `agent_start_input_failed` (Herdr
-   * ≥0.9.4 refuses to type into a shell that isn't ready) are retried for a few seconds.
+   * ≥0.9.4 refuses to type into a shell that isn't ready) are retried for up to a minute: start-up files can take that long.
    */
   async agentStart(name: string, kind: string, paneId: string, agentArgs: string[], timeoutMs = 120_000, signal?: AbortSignal): Promise<AgentInfo> {
     const deadline = Date.now() + this.startRetryMs;
