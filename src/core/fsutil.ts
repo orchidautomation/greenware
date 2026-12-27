@@ -139,7 +139,12 @@ export function writeAtomic(path: string, content: string, mode?: number): void 
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
-  renameSync(tmp, path);
+  try {
+    renameSync(tmp, path);
+  } catch (e) {
+    rmSync(tmp, { force: true });
+    throw e;
+  }
 }
 
 export function writeJson(path: string, value: unknown): void {

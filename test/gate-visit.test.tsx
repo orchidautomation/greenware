@@ -326,10 +326,12 @@ test("the to-dos Gate B records as seen are all on screen before the popup asks 
   approveShown(t.f, REF);
   await advance(t.f, REF, { runner: new ScriptedRunner("lookalikes") });
   expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
-  const { screens, asked } = await popup(24, (q) => (q.includes("enter for more") ? "" : q.startsWith("type approve") ? "approve" : q.startsWith("Publish without") || q.includes("Type without") ? "without" : q.includes("no standards") ? "no standards" : q.startsWith("Reason") ? "The client will check these rows by hand" : "y"));
+  // The review and what the approval asks each have their own words for a page that isn't the last.
+  const isPage = (q: string) => /enter for (more|the rest)/.test(q);
+  const { screens, asked } = await popup(24, (q) => (isPage(q) ? "" : q.startsWith("type approve") ? "approve" : q.startsWith("Publish without") || q.includes("Type without") ? "without" : q.includes("no standards") ? "no standards" : /type accept/i.test(q) ? "accept" : "y"));
   for (const s of screens) expect(s.length).toBeLessThan(24);
   const first = asked.findIndex((q) => q.startsWith("type approve"));
-  expect(asked.slice(first).filter((q) => q.includes("enter for more")).length).toBeGreaterThan(0);
+  expect(asked.slice(first).filter(isPage).length).toBeGreaterThan(0);
   const shown = flat(screens.slice(first + 1).flat().join(" "));
   for (const x of todos) expect(shown).toContain(`${x.key}: ${x.what}`);
   expect(loadApproval(t.f, REF, "B")?.decision).toBe("approved");
