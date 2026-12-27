@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { isUseAi } from "../clay/action-reach.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { allOf, type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepsNow, stepWrites, triggersOf, type WriteStep } from "./draft-reach.ts";
+import { allOf, type DraftFacts, draftWrites, everyStep, inATest, isKnown, leavesClay, type ReadJson, snapshotGraph, stepsNow, stepWrites, triggersOf, type WriteStep, wrongFields } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { inputKey, inRunOrder, nodeFacts, type OutsideStep, stepsBefore } from "./golive.ts";
 import { edgesContent, nodeFingerprint } from "./graph-diff.ts";
@@ -304,7 +304,8 @@ function writesOutside(graph: Graph, wf: string, scope: RunScope, outside: Outsi
   // The same rule as prompts/stages/verify.md: which live-run check is off, and why one step alone never proves it.
   const sure = found.some((w) => isKnown(w) || w.kind === "spreads");
   const lookup = found.some((w) => !isKnown(w) && w.kind !== "spreads" && !w.field) ? `. ${sure ? "A refused step" : "One"} that only looks something up needs no live-run check, so never add one to get it tested: it stays not tested, and Gate B lists it` : "";
-  const field = found.some((w) => w.field) ? ". A wrongly named field is Build's to correct, and when it keeps every test off the real records Greenware sends it there once by itself: mark what only this step could show unverified, with the field's name in the evidence" : "";
+  const wrong = wrongFields(found.map((w) => w.why).join("\n"));
+  const field = `${wrong.own ? ". A wrongly named field is Build's to correct, and when it keeps every test off the real records Greenware sends it there once by itself: mark what only this step could show unverified, with the field's name in the evidence" : ""}${wrong.functions.length ? `. Build can't correct a field inside a function (${wrong.functions.join(", ")}): mark what only this step could show unverified, with the function and the field's name in the evidence, and Gate B tells the person how to go on` : ""}`;
   const route = scope.kind === "step"
     ? ". A test of one step skips the live-run check before a write, so never test the writing step itself: only a run of the whole draft ends at a check that is off"
     : scope.replay ? ". This request reuses another run, whose values may open any live-run check, so a check that is off proves nothing here: deny it in Clay and start the test again without a source run"

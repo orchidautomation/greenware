@@ -11,8 +11,8 @@ import type { RowSource } from "./row-source.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
-import { sendBackCommand } from "./untested.ts";
-import { CANT_READ, draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { correctFunctions, sendBackCommand, testAgain } from "./untested.ts";
+import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers, wrongFields } from "./draft-reach.ts";
 import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, refString } from "./play.ts";
@@ -581,11 +581,13 @@ const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"h
 /** How to have Greenware test what it couldn't, for the person at Gate B. None when nothing they can type would get it tested. */
 export function testableCommand(ref: string, why = ""): string | undefined {
   const said = unquoted(why);
-  const again = (words: string) => `gw reject ${ref} --gate B --to verify --comment "${words}"`;
+  const again = (words: string) => testAgain(ref, words);
+  const field = wrongFields(why);
   if (declareCommand(why)) return `only if it changes nothing: ${declareCommand(why)} && ${again("test it now")}`;
   if (said.includes(NO_ANSWER)) return again("test it now");
   if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${again("test on new events")}`;
-  if (said.includes(CANT_READ)) return sendBackCommand(ref, ["field"]);
+  if (field.functions.length) return `${correctFunctions(field.functions)}, then: ${field.own ? sendBackCommand(ref, ["field"]) : again("test it now")}`;
+  if (field.own) return sendBackCommand(ref, ["field"]);
   // A step nobody can judge needs no live-run check, and Build leaves it without one, so asking for one gets nothing tested.
   return /Greenware can't (?:tell|prove)/.test(said) ? undefined : sendBackCommand(ref, ["gate"]);
 }

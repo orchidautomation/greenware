@@ -924,9 +924,11 @@ Verify declared a test in which a step was [meant to stop](/guides/running-plays
 |---|---|
 | `stopped with another error` | The step failed, but not in the way declared. That is a failure of the step |
 | `didn't stop in that run` | The step finished, so what the plan asks for didn't happen |
-| `"line" must quote, word for word, …` | The plan's text about that step, or the contract's check of it, has no such words, or they don't ask for a stop |
+| `"line" must quote, word for word, …` | The plan's text about that step, or the contract's check of it, has no such words, they don't ask for a stop, or they ask for the opposite ("must never stop the run", "leave it blank and go on") |
 | `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
 | `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
+
+A declaration that holds is still only the agent's claim. Gate B shows it under "To check:", with the whole line and the real error, because Greenware can't tell whether that error is the stop the plan means.
 
 Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
@@ -1015,7 +1017,7 @@ The message can also name a gate that is there and proves nothing, because its v
 the step "Find account" (wfn_…) has no "toolType" in its tools entry (it has "type": "clay_action" instead). "toolType" must be "clay_action" (a Clay action) or "clay_function" (a table function). Correct it with `nodes update` and read the step back
 ```
 
-A step in the draft has a field under a name that Clay's documentation doesn't use, or doesn't have the field at all. Greenware then can't tell what the step runs, so no test could run through it. The message names the step, the field, what is there instead and what to write. Build gets it with its normal retry, so there is usually nothing to do. If the retry leaves it as it was, the play stops in `manual`: `gw retry <client>/<play>` starts Build again.
+A step in the draft has a field under a name that Clay's documentation doesn't use, or doesn't have the field at all. Greenware then can't tell what the step runs, so no test could run through it. The message names the step, the field, what is there instead and what to write. It never repeats what the field holds, because that could be a key or a password; only a tool type (`clay_action`, `clay_function`) is shown. Build gets it with its normal retry, so there is usually nothing to do. If the retry leaves it as it was, the play stops in `manual`: `gw retry <client>/<play>` starts Build again.
 
 Build checks these fields:
 
@@ -1026,7 +1028,8 @@ Build checks these fields:
 | A `clay_action` entry | `actionKey` and `actionPackageId` |
 | A `clay_function` entry | `tableId` |
 | Each input of a tool | a `type`, such as `static` or `reference` |
-| A `waterfall` with a `waterfallConfig` | `providers`, each with `actionKey` and `actionPackageId` |
+| A `waterfall` step | `waterfallConfig` with `providers`, each with `actionKey` and `actionPackageId` |
+| Any step or tool | its inputs under `inputMappingConfig`, never `inputMapping`, and a waterfall's settings under `waterfallConfig`, never `waterfall` |
 | A `subworkflow_call` step | `subworkflowId` |
 | An `agent` step | `agentPrompt` or `agentClaygentId` |
 
@@ -1051,6 +1054,14 @@ When Build can fix the cause (a wrongly named field, or a write with no live-run
 ```txt
 To have Build correct this and the steps tested before you publish: gw reject acme/lookalikes-01 --gate B --to build --comment "Correct the wrongly named field of each step Greenware can't read"
 ```
+
+When the wrongly named field is in a step inside a function the play calls, Build of this play can't correct it. The review says which function, and how to go on:
+
+```txt
+Build can't change a function this play calls. Correct the wrongly named field in wf_123 in Clay, publish that function, then have its steps tested: gw reject acme/lookalikes-01 --gate B --to verify --comment "test it now"
+```
+
+When Clay didn't show the draft, Gate B says "Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records." To test again: `gw reject <client>/<play> --gate B --to verify --comment "test it now"`.
 
 When no command is printed, Build can't change what stands in the way. A table function, a Claygent or a `GET` to a fixed address may be one you can [vouch for](/reference/cli#gw-client-read-only), and the review prints that command beside the step. For anything else, approve with your reason, then try it on [a few records first](/guides/running-plays#steps-no-test-proves).
 
@@ -1368,7 +1379,7 @@ this test would run the step "Find account" (wfn_…), which is a step Greenware
 it has no "toolType" in its tools entry (it has "type": "clay_action" instead). …
 ```
 
-That is a wrongly named field, which [Build is told to correct](#build-fails-the-step--has-no-tooltype). "Runs the action "…", and Greenware can't tell whether it only reads" is about an action that Greenware's list of Clay actions doesn't have, or that Clay gives no type.
+That is a wrongly named field, which [Build is told to correct](#build-fails-the-step--has-no-tooltype). When the step is inside a function (`calls the function wf_…, whose step "…"`), [you correct it there](#gate-b-greenware-runs-no-test-through-the-whole-draft). "Runs the action "…", and Greenware can't tell whether it only reads" is about an action that Greenware's list of Clay actions doesn't have, or that Clay gives no type.
 
 Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
 

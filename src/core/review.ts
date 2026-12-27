@@ -26,8 +26,8 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { profileDeparture } from "./icp.ts";
 import { underRuling } from "./blocked-build.ts";
-import { CANT_READ } from "./draft-reach.ts";
-import { sendBackCommand } from "./untested.ts";
+import { wrongFields } from "./draft-reach.ts";
+import { correctFunctions, sendBackCommand, testAgain } from "./untested.ts";
 import { type DraftSteps, draftStepLines, draftSteps, staysOffLines } from "./gate-steps.ts";
 import { madeEventRows, madeEventsNote, madeEventsText, testableCommand } from "./made-events.ts";
 import { loadMadeEvents } from "./made-guard.ts";
@@ -652,6 +652,8 @@ export interface GateBReport {
   madeEventsNote?: { text: string; fix?: string };
   /** The command that has Build correct what keeps a test off a step, when Build can. */
   sendBack?: string;
+  /** What to do about a step with a wrongly named field inside a function the play calls, which Build of this play can't change. */
+  inFunction?: string;
   /** Workflows and functions: every step that may send or write, or that Greenware can't judge, with what its tests say of it (ORCHID-752). */
   draftSteps?: DraftSteps;
   /** audit.json, numbered as `gw accept --fix` names them (F1 first). */
@@ -776,7 +778,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   if (auditValue?.verdict === "pass" && auditValue.findings.some((x) => x.severity === "blocker")) problems.push("audit.json says pass but lists a blocker: do not treat the audit as clean");
   const shownSteps = play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? steps ?? draftSteps(f, play) : undefined;
   // Read from the steps as they are now, so a play that reached Gate B under an older Greenware is told too.
-  const fixes = play?.deliverable === "workflow" ? (["field", "gate"] as const).filter((x) => (x === "field" && shownSteps?.steps.some((s) => s.why?.includes(CANT_READ))) || (play.untested?.snapshotId === verification.value?.snapshotId && play.untested?.fixes.includes(x))) : [];
+  const field = wrongFields((shownSteps?.steps ?? []).map((s) => s.why ?? "").join("\n"));
+  const fixes = play?.deliverable === "workflow" ? (["field", "gate"] as const).filter((x) => (x === "field" && field.own) || (play.untested?.snapshotId === verification.value?.snapshotId && play.untested?.fixes.includes(x))) : [];
   return {
     verifiedSnapshotId: verification.value?.snapshotId ?? null,
     publishesSnapshotId: publishes,
@@ -798,6 +801,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(madeFix ? { fix: madeFix } : {}) } } : {}),
     ...(shownSteps ? { draftSteps: shownSteps } : {}),
     ...(play && fixes.length ? { sendBack: sendBackCommand(`${play.client}/${play.id}`, fixes) } : {}),
+    // Build goes on to Verify by itself, so one that is sent there needs no second command.
+    ...(play && field.functions.length ? { inFunction: `${correctFunctions(field.functions)}, then ${fixes.length ? "send the play to Build with the command above" : `have its steps tested: ${testAgain(`${play.client}/${play.id}`)}`}` } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),
     underRuling: play ? [...underRuling(f, play)].filter(([, x]) => !x.changed).map(([finding, x]) => ({ finding, text: x.text, ruling: `${x.ruling.id}: ${x.ruling.what} (${x.ruling.by})` })) : [],
@@ -845,6 +850,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
   if (r.goLive) goLiveLines(r.goLive).forEach((text, i) => lines.push({ text, tone: i === 0 ? "heading" : text.includes("Go-live edit [one-way]") ? "warn" : undefined }));
   for (const x of r.draftSteps ? draftStepLines(r.draftSteps) : []) lines.push({ text: x.text, ...(x.heading ? { tone: "heading" as const } : { tone: "warn" as const }) });
   if (r.sendBack && r.sendBack !== r.madeEventsNote?.fix) lines.push({ text: `To have Build correct this and the steps tested before you publish: ${r.sendBack}`, tone: "dim" });
+  if (r.inFunction) lines.push({ text: r.inFunction, tone: "dim" });
   for (const m of r.mismatches) lines.push({ text: `! ${m}`, tone: "bad" });
   for (const p of r.problems) lines.push({ text: `! ${p}`, tone: "bad" });
   if (r.assertions.length) {

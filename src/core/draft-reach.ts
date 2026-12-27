@@ -68,7 +68,7 @@ export interface WriteStep {
   failed?: true;
   /** What does it, in a few words, for a line with more on it than anyone would read in full: its own name, then where it is. */
   what?: string;
-  /** A field of the step is wrongly named or missing (step-fields.ts), which Build can put right. */
+  /** A field of the step, or of one in a function it calls, is wrongly named or missing (step-fields.ts). `wrongFields` says which, and so who can put it right. */
   field?: true;
   /** `why` without what to do about it, for a sentence about something that calls this. */
   bare?: string;
@@ -210,8 +210,17 @@ function getsOnly(body: Raw): string | undefined {
 
 type Finding = Omit<WriteStep, "name" | "id">;
 
-/** How the reason starts for a step with a wrongly named field, which Build can correct. */
+/** How the reason starts for a step with a wrongly named field. */
 export const CANT_READ = "is a step Greenware can't read";
+/**
+ * The workflow functions that hold such a step, from what is said of a draft's steps, and whether one of the draft's own
+ * steps is so. Only the draft's own is Build's to correct: a function is corrected in Clay, and its callers run what is published.
+ */
+export function wrongFields(why: string): { own: boolean; functions: string[] } {
+  const inside = new RegExp(`calls the function (wf_[\\w-]+), whose step "[^"]*" ${CANT_READ}`, "g");
+  // A step's own name proves nothing, whatever it says.
+  return { own: why.replace(inside, "").replace(/"[^"]*"/g, "").includes(CANT_READ), functions: [...new Set([...why.matchAll(inside)].map((m) => m[1]!))] };
+}
 
 /** Why nobody can say whether an action writes. Only an AI step is known to be able to: its tools are its own. */
 function cantTellAction(pkg: string, action: string, tool: string): string {
@@ -330,6 +339,7 @@ function functionWrites(id: string, facts: DraftFacts, inputs: Given, seen: read
   // What the caller fixes on the function's inputs is what its own routes see.
   return reached(graph, null, facts, inputs, [...seen, any ? forAnyCaller(id) : id]).map(({ id: _, name, bare, ...w }): Finding => w.kind === "unread"
     ? { ...w, why: `calls the function ${id}, whose steps can't be read in full, so it counts as a write`, bare: `calls the function ${id}, whose steps can't be read in full`, what: id }
+    : w.field && w.why.startsWith(CANT_READ) ? { ...w, why: `calls the function ${id}, whose step ${quoted(name, 100)} ${w.why}`, what: `${w.what} in ${quoted(name)} in ${id}` }
     : { ...w, why: `calls a function that runs ${quoted(name, 100)}, which ${w.why}`, ...(bare ? { bare: `calls a function that runs ${quoted(name, 100)}, which ${bare}` } : {}), what: `${w.what ? `${w.what} in ` : ""}${quoted(name)} in ${id}` });
 }
 

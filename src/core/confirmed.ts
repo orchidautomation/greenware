@@ -39,6 +39,8 @@ export interface Confirmed {
   stopped?: NonNullable<Verification["stopped"]>;
   /** Test runs on this draft that Greenware couldn't read. */
   runsUnread: number;
+  /** Failed step tests that Verify says were meant to fail, for the person to check. */
+  stopsToCheck?: number;
   /** What Verify wrote of the first check it couldn't confirm, for a report that names no step. */
   why?: { id: string; evidence: string };
 }
@@ -96,6 +98,7 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
       runsUnread: report.runsUnread ?? 0,
       ...(report.realRecordsTested && !report.suppliersRead ? { unchecked: true as const } : {}),
       ...(report.stopped ? { stopped: report.stopped } : {}),
+      ...(report.expectedStops?.length ? { stopsToCheck: report.expectedStops.length } : {}),
       ...(open ? { why: { id: open.id, evidence: open.evidence } } : {}),
     };
   } catch {
@@ -202,19 +205,20 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
 
 /**
  * What every screen that opens with Gate B's first line prints (ORCHID-782): the line, then, straight after it, the warning
- * that test rows failed or runs couldn't be read, when there is one. Empty without a readable report.
+ * that test rows failed or runs couldn't be read, when there is one, and what a person has to check. Empty without a readable report.
  */
 export function confirmedOpening(f: Factory, play: PlayState): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
-  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c)];
+  const warnings = [stoppedLine(f, play, c), untestedLine(f, play, c), ...stopsToCheck(f, play)];
   return [confirmedLine(c), ...warnings.filter((x): x is string => x !== null)];
 }
 
-/** Why no test took a real record through this draft; null when one did, or when a test was allowed. */
+/** Why no test took a real record through this draft, or that Greenware couldn't tell; null when one did, or when a test was allowed. */
 function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const u = play.untested;
   if (!u || c.realRecords || u.snapshotId !== snapshotOf(f, play)?.snapshotId) return null;
+  if (u.unread) return "Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records.";
   const sent = u.fixes.length && existsSync(join(playDir(f, play), "plan.md")) && play.untestedSent === planHash(f, play);
   return `Greenware runs no test through the whole draft, because ${u.steps.map((x) => cut(errorShown(x), 300)).join("; ")}.${sent ? " Build was sent this once, and it is still so." : ""}`;
 }
@@ -232,6 +236,7 @@ export function confirmedInShort(c: Confirmed): string[] {
     ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
     ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
     ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
+    ...(c.stopsToCheck ? [`${c.stopsToCheck} failed step test${c.stopsToCheck === 1 ? "" : "s"} to check: Verify says ${c.stopsToCheck === 1 ? "it was" : "they were"} meant to stop`] : []),
     ...weak("step_test", c.by.step_test.length === 1 ? "confirmed only by a step test" : "confirmed only by step tests"),
     ...weak("file", "passed only on a file nobody vouched for"),
     ...weak("copied", "passed only on rows copied from earlier runs"),
@@ -251,8 +256,8 @@ function turnsOn(f: Factory, play: PlayState): string | null {
   return `${starts}${edits.length ? `${triggers.length ? " and" : ""} changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}` : ""}.`;
 }
 
-/** The tests a step was meant to stop in, and did. */
-function meantToStop(f: Factory, play: PlayState): string[] {
+/** Each stop Verify says was meant, for the person to check. */
+function stopsToCheck(f: Factory, play: PlayState): string[] {
   const report = readJson(join(playDir(f, play), "verification.json"), Verification);
   if (!report.expectedStops?.length) return [];
   return expectedStopLines(report, new Map(Object.entries(snapshotOf(f, play)?.draftNodes ?? {}).map(([id, n]) => [id, n.name])));
@@ -263,13 +268,12 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
   const c = confirmedChecks(f, play);
   if (!c) return [];
   const opening = confirmedOpening(f, play);
-  const stops = meantToStop(f, play);
-  if (c.by.records.length) return [...opening, ...stops];
+  if (c.by.records.length) return opening;
   const others = otherCounts(c, false);
   // "0 of 10" already says that every check is unconfirmed.
   const rest = !others.length || c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
   const why = (!c.stopped || allPassedLater(c.stopped)) && !untestedLine(f, play, c) && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
-  return [...opening, rest, why, ...stops, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
+  return [...opening, rest, why, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
 }
 
 /**

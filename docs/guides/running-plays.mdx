@@ -1161,11 +1161,16 @@ test runs on this draft, so it can't say how they ended.
 
 When no real record was tested at all, because every test was refused, the play first [goes back to Build once](/reference/troubleshooting#gate-b-greenware-runs-no-test-through-the-whole-draft) if Build can fix the cause. If it still can't be tested, Gate B says so in its opening, with the step and the reason.
 
-A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. The declaration holds only when the step stopped with the error Verify named, and the approved plan or contract asks for it in the words Verify quotes. Gate B then says so:
+A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. It checks that the step stopped with the error Verify named, and that the line Verify quotes is in the approved plan or contract, about that step. It can't tell whether that error is the stop the line means, so Gate B shows you both and leaves that to you:
 
 ```txt
-"Find account" was meant to stop in 1 test on made-up inputs, and did, as the approved plan asks: "A failed lookup stops the run here".
+To check: "Find account" stopped in 1 test on made-up inputs, and Verify says it was meant to. The line it quotes
+from the approved plan or contract: "A failed lookup stops the run here". The error it stopped with: "ValueError:
+the account lookup failed". That the two belong together is the agent's claim: Greenware can't tell whether this
+error is the stop the plan means.
 ```
+
+Read the line and the error side by side. If the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment "<what is wrong>"`. What looks like a secret in the error is never shown.
 
 Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
 

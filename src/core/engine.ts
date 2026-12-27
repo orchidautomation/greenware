@@ -920,7 +920,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     // So it does, once for each plan, of what it can fix when that kept every test off the real records (ORCHID-796).
     const untested = readJson(join(dir, "verification.json"), Verification).realRecordsTested ? null : untestedBecause(f, play);
     const send = !!untested?.causes.length && !noBuildLoopLeft(f, play) && play.untestedSent !== planHash(f, play);
-    play = savePlay(f, { ...play, untested: untested ? { snapshotId: untested.snapshotId, steps: untested.steps, fixes: untested.fixes } : undefined, ...(send ? { untestedSent: planHash(f, play) } : {}) });
+    play = savePlay(f, { ...play, untested: untested ? { snapshotId: untested.snapshotId, steps: untested.steps, fixes: untested.fixes, ...(untested.unread ? { unread: true } : {}) } : undefined, ...(send ? { untestedSent: planHash(f, play) } : {}) });
     const causes = send ? untested!.causes.map((x) => `No test could run on a real record, because of this: ${x}`) : [];
     const note = [firstStep?.note, ...(send ? ["What kept the tests off the real records is sent once: if a test is still refused after this, Gate B says that nothing was tested on real records, and why."] : [])].filter(Boolean).join("\n\n");
     if (fixable.length || firstStep || send) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...causes, ...fixable], note || undefined, Boolean(firstStep) && !fixable.length && !send);

@@ -551,6 +551,10 @@ test("a function member that stopped as the plan asks, in a test Verify declared
   expect(refused.stage).toBe("verify");
   rmSync(file(ref, "plan.md"));
   expect((await runCurrentStage(t.f, ref, { runner: declares() })).attempts.at(-1)).toMatchObject({ stage: "verify", outcome: "success" });
+  // The engine keeps the real error, for the person at Gate B to hold beside the line.
+  const [stop] = json(ref, "verification.json").expectedStops;
+  expect(stop.error).toContain(stop.says);
+  expect(confirmedOpening(t.f, loadPlay(t.f, ref)).join("\n")).toContain(`"A domain that isn't text stops the step". The error it stopped with: "`);
 }, 60_000);
 
 test("a function member whose latest node test failed isn't tested, though an earlier one passed (ORCHID-782)", async () => {

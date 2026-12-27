@@ -431,6 +431,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
   /** The members whose latest node test proves nothing, and why. */
   const badTests = new Map<string, string>();
+  let meant: Verification["expectedStops"];
   if (report.expectedStops?.length || (nodeTests.length && f.config.clay === "twin")) {
     try {
       const ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
@@ -439,6 +440,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
         rowRuns: new Set([...testRunsOf(f, play, Date.parse(snap.takenAt)).runs, ...receipts].map((r) => r.runId)), read: (runId) => runNodes(f, play, runId),
       });
       if (stops.errors.length) return stops.errors;
+      meant = stops.kept;
       for (const id of target.nodeIds.filter((x) => nodeTests.some((e) => e.args.includes(x)))) {
         const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId), stops.byStep.get(id));
         if (why !== undefined) badTests.set(id, why);
@@ -541,7 +543,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const run = read.exitCode === 0 ? (read.json as RunRead | undefined) : undefined;
     if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", ...endOf(run, setup, sent.get(runId)) });
   }
-  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length });
+  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length, meant });
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));

@@ -204,7 +204,7 @@ export const PlayState = z.object({
    */
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
   /** Why no test could take a real record through this draft, when none did (untested.ts): Gate B says it. `fixes`: what of it Build can put right. */
-  untested: z.object({ snapshotId: z.string(), steps: z.array(z.string()), fixes: z.array(z.enum(["field", "gate"])) }).optional().catch(undefined),
+  untested: z.object({ snapshotId: z.string(), steps: z.array(z.string()), fixes: z.array(z.enum(["field", "gate"])), /** Clay didn't show the draft, so nobody knows. */ unread: z.boolean().optional() }).optional().catch(undefined),
   /** The plan (a hash of plan.md) whose Build was sent those causes, which happens once. */
   untestedSent: z.string().optional().catch(undefined),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
@@ -911,12 +911,14 @@ export const Verification = z.object({
       }),
     )
     .min(1),
-  /** Tests Verify meant to stop, each tied to the line of the approved plan or contract that asks for the stop (expected-stops.ts checks them). */
+  /** Tests Verify says were meant to stop, each with the line of the approved plan or contract it says asks for the stop (expected-stops.ts). */
   expectedStops: z.array(z.object({
     nodeId: z.string().min(1), runId: z.string().min(1),
     /** Words of the error the step had to stop with. */
     says: z.string().trim().min(8),
     line: z.string().trim().min(12),
+    /** Written by the engine: the error the step really stopped with, secrets hidden. */
+    error: z.string().optional().catch(undefined),
   })).optional(),
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
