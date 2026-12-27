@@ -10,7 +10,7 @@ import { readFile, removeFile, sha256, writeJson } from "./fsutil.ts";
 import { ICP_STANDARD, readInClay } from "./icp.ts";
 import { findSecrets, shownBack } from "./secrets.ts";
 import { approvedFacts } from "./sheet-approvals.ts";
-import { answeredSize, sizeQuestion, sizeTakes, WHICH } from "./size-question.ts";
+import { answeredSize, inQuotes, sizeQuestion, sizeTakes, WHICH } from "./size-question.ts";
 import { impliedUses, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, switchLine, withClientLock } from "./standards.ts";
 
 /**
@@ -216,13 +216,15 @@ function refuseStandIn(key: string, text: string): void {
   if (found) throw new FactoryError(`rules.${key}: "${found}" stands for an address this page doesn't show, so it can't be part of a rule. Leave the line as it is, or write the rule without it`);
 }
 
-/** The rule a person's words stand for: null when they keep the one in force. */
+/** The rule a person's words stand for: null when they keep the one in force. Double quotes around all of them mean these exact words, and aren't part of the rule. */
 function taken(key: string, typed: string, now: Standard | undefined, next: Proposed | undefined, fact: SheetFact, shown: (s: string) => string): string | null {
   const text = typed.trim();
   if (fact.ask && text === fact.ask.options[0]) return null;
   if (fact.ask && next && text === fact.ask.options[1]) return withoutGuessMark(next.rule);
   if (now && (same(text, now.rule) || text === shown(now.rule))) return null;
   if (next && text === shown(next.rule)) return withoutGuessMark(next.rule);
+  const exact = inQuotes(text);
+  if (exact !== null) return now && same(exact, now.rule) ? null : (refuseStandIn(key, exact), exact);
   refuseStandIn(key, text);
   return text;
 }
@@ -243,8 +245,9 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
       if (key.startsWith(DECISION)) {
         const was = decisions.find((d) => `${DECISION}${d.key}` === key);
         if (typed === undefined || !was || typed.trim() === was.value || typed.trim() === shown(was.value)) continue;
-        refuseStandIn(key, typed);
-        decide(f, clientId, { key: was.key, value: typed, by, vouched: { notASecret: true } });
+        const value = inQuotes(typed) ?? typed;
+        refuseStandIn(key, value);
+        decide(f, clientId, { key: was.key, value, by, vouched: { notASecret: true } });
         continue;
       }
       const now = inForce.find((s) => s.key === key);

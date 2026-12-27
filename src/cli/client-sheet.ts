@@ -105,22 +105,28 @@ const gapLines = (gaps: readonly SheetGap[], width: number) => gaps.flatMap((g) 
  * written. `prompt`: the page is read at setup's own prompt, which takes the line itself, or for the `only` question left
  * the answer alone. A command takes the line behind its flag.
  */
-function answerHint(full: string, ask: NonNullable<SheetFact["ask"]>, prompt: "only" | "one of several" | null): string {
-  const typed = (answer: string) => (prompt === "only" ? answer : prompt ? `${full}=${answer}` : `--correct "${full}=${answer}"`);
+function answerHint(full: string, ask: NonNullable<SheetFact["ask"]>, prompt: "only" | "one of several" | null): { text: string; line?: string } {
+  const typed = (answer: string) => (prompt === "only" ? answer : prompt ? `${full}=${answer}` : `--correct ${quoted(`${full}=${answer}`)}`);
   const number = `${ask.recommended === undefined ? "To answer" : "To pick another"}${prompt ? ", type" : ":"} ${prompt === "only" ? "its number" : typed("<number>")}`;
-  if (!ask.form) return number;
+  if (!ask.form) return { text: number };
   const words = typed(ask.form);
-  return ask.options.some((o) => o !== ask.recommended) ? `${number}. In your own words, for example: ${words}` : `To answer, ${prompt ? "type " : ""}for example: ${words}`;
+  // A rule in its quotes is one line to copy: a break inside it would be saved.
+  if (ask.form.startsWith('"')) return { text: `${number}. In your own words, for example:`, line: words };
+  return { text: ask.options.some((o) => o !== ask.recommended) ? `${number}. In your own words, for example: ${words}` : `To answer, ${prompt ? "type " : ""}for example: ${words}` };
 }
 
 type Asked = { key: string; ask: NonNullable<SheetFact["ask"]>; evidence?: string };
 /** Questions with their answers and how to give one. `only`: typed at a prompt, where no other question is open. Null: in a command. */
 function askedLines(asks: readonly Asked[], width: number, only: boolean | null): string[] {
-  return asks.flatMap(({ key, ask, evidence }) => [
-    ...wrap(oneLine(ask.question), width, "    ").map((l, i) => (i ? l : yellow(`  ? ${l.trimStart()}`))),
-    ...ask.options.flatMap((o, n) => wrap(`${n + 1}. ${oneLine(o)}${o === ask.recommended ? " (recommended)" : ""}`, width, "       ").map((l, i) => (i ? l : `    ${l.trimStart()}`))),
-    ...wrap(oneLine(`${evidence ? `${evidence.replace(/\.$/, "")}. ` : ""}${answerHint(key, ask, only === null ? null : only ? "only" : "one of several")}`), width, "    ").map(dim),
-  ]);
+  return asks.flatMap(({ key, ask, evidence }) => {
+    const { text, line } = answerHint(key, ask, only === null ? null : only ? "only" : "one of several");
+    return [
+      ...wrap(oneLine(ask.question), width, "    ").map((l, i) => (i ? l : yellow(`  ? ${l.trimStart()}`))),
+      ...ask.options.flatMap((o, n) => wrap(`${n + 1}. ${oneLine(o)}${o === ask.recommended ? " (recommended)" : ""}`, width, "       ").map((l, i) => (i ? l : `    ${l.trimStart()}`))),
+      ...wrap(oneLine(`${evidence ? `${evidence.replace(/\.$/, "")}. ` : ""}${text}`), width, "    ").map(dim),
+      ...(line ? [dim(`    ${line}`)] : []),
+    ];
+  });
 }
 
 function questionLines(sheet: ClientSheet, width: number, all: boolean, prompt: boolean): string[] {
@@ -482,12 +488,14 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
   const left = () => questionsLeft(sheet, [...corrections, ...waiting, ...early]);
   /** The questions on the page with an answer of this number, answered already or not. */
   const numbered = (n: string) => questionsLeft(sheet).filter((x) => x.ask.options[Number(n) - 1] !== undefined);
+  /** An "=" may be a line's name gone wrong. The one of "<=500" isn't. */
+  const holdsEquals = (words: string) => words.replace(/^[<>]=/, "").includes("=");
   /** What was typed as a correction: a line's name with what is right, or the answer alone where it can be for one question only. Null when it is neither. */
   const asLine = (words: string): string | null => {
-    if (/^[^\s=:]+\s*[=:]/.test(words)) return words;
+    if (/^[\p{L}\p{N}][^\s=:]*\s*[=:]/u.test(words)) return words;
     const n = numberIn(words);
     const open = n ? numbered(n) : left();
-    if (open.length !== 1 || /=/.test(words) || /^(?:y|yes|ok|drop)$/i.test(words)) return null;
+    if (open.length !== 1 || holdsEquals(words) || /^(?:y|yes|ok|drop)$/i.test(words)) return null;
     const [{ key, ask }] = open as [(typeof open)[number]];
     const said = n ?? plainAnswer(key, ask, words);
     return said === null ? null : `${key}=${said}`;
@@ -500,7 +508,7 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     const lines: string[] = [];
     let exact: string | null = null;
     for (const { key, ask } of n ? numbered(n) : open) {
-      const said = n ?? (!words.includes("=") && shownBack(words, 200) === words ? plainAnswer(key, ask, words) : null);
+      const said = n ?? (!holdsEquals(words) && shownBack(words, 200) === words ? plainAnswer(key, ask, words) : null);
       const line = `${key}=${said}`;
       const beside = { parts, others: corrections.filter((c) => lineOf(c) !== lineOf(line)) };
       if (said === null) continue;
