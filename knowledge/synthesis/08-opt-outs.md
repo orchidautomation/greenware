@@ -8,18 +8,21 @@ One person is often on two records: a second list import, a newsletter form, an 
 
 Simulated Clay runs this graph in a test. Put it after the step that settles which email is used, and before any Claygent, Use AI step, function, message, rep task or write outside Clay.
 
-1. **Look up the records** (tool): look people up by email, with the email and nothing else. Any other input, such as a company domain, can leave a record out, because a second record often names another company or none.
-   - **Simulated Clay:** `pkg_clay` / `lookup-audiences-record`, with `entity_type` static `people` and `email` a reference to the email. Leave `domain` out.
-   - **A real workspace:** Clay's action is `lookup-in-audiences`. Greenware has no recording of its inputs or of how many records it returns, so guess neither. Read the inputs with `gw clay workflows actions schema <packageId> lookup-in-audiences`, and test it on an email that two records share. If it returns only one of them, say so in the plan's risks: this check then can't be made with it.
-2. **Judge them** (code): the step below, unchanged except for its two settings. Pin `email` to the same step and path as the lookup's, and `lookup` to the lookup's whole output, `$`. Its outputs are `clear` (boolean), `reason`, `email` (the address it checked) and `records` (how many it found).
+1. **Look up the records** (tool): Clay's own Look up in Audiences, `b1ab3d5d-b0db-4b30-9251-3f32d8b103c1` / `lookup-in-audiences`. Map exactly these three inputs:
+   - `entityType`: static `CONTACT`.
+   - `fields|email`: a reference to the email. No other field: every one given has to match, so a company domain can leave a record out, because a second record often names another company or none.
+   - `limit`: static `50`, the most it takes. Without it Clay returns 5 records, and an opt-out on the sixth is never seen. It must be a fixed number.
+   Leave out `segmentFilters`, `signalDaysLookback` and `dataToInclude`: each can take something away, and without the last everything comes back. On a real workspace read the field's name once with `gw clay workflows actions dynamic-fields b1ab3d5d-b0db-4b30-9251-3f32d8b103c1 lookup-in-audiences fields --type input --inputs '{"entityType":"CONTACT"}'`.
+2. **Judge them** (code): the step below, unchanged except for its three settings. Pin `email` to the same step and path as the lookup's, and `lookup` to the lookup's whole output, `$`. Its outputs are `clear` (boolean), `reason`, `email` (the address it checked) and `records` (how many it found).
 3. **Go on only when clear** (conditional, rules): one rule, `clear` `True`, with `clear` pinned to `$.clear`. Wire the rest of the play to that rule's route. The default route ends the run or records `reason`, and writes, drafts and sends nothing.
 
 Steps after it take the address from the judging step's `$.email`, never from the record again.
 
 ```python
 # [GREENWARE] opt-outs on every record with this email
-# Copy it unchanged. Set only the next two lines.
-OPT_OUT_FIELDS = ["audf_opt_out"]  # every opt-out field on people, by id
+# Copy it unchanged. Set only the next three lines. A field is written as its id, then its display name.
+EMAIL_FIELD = ["email", "Email"]
+OPT_OUT_FIELDS = [["audf_opt_out", "Email Opt-Out"]]  # every opt-out field on people
 EMAIL_FOUND = False  # True only when an earlier step found this email, so no record may hold it yet
 
 
@@ -29,6 +32,9 @@ def handler(context):
 
     def say(reason, records=0):
         return {"clear": reason == "", "reason": reason, "email": email, "records": records}
+
+    def held(fields, field):
+        return [fields[name] for name in field if name in fields] if isinstance(fields, dict) else []
 
     if email.count("@") != 1:
         return say("no_email")
@@ -41,22 +47,28 @@ def handler(context):
     if not records and not EMAIL_FOUND:
         return say("no_records")
     unclear = not OPT_OUT_FIELDS
+    if len(records) >= 50:
+        unclear = True  # the lookup returns no more than this, so there may be others
     for record in records:
         fields = record.get("fields") if isinstance(record, dict) else None
-        if not isinstance(fields, dict) or str(fields.get("email") or "").strip().lower() != email:
+        emails = held(fields, EMAIL_FIELD)
+        if not emails or any(str(x or "").strip().lower() != email for x in emails):
             unclear = True
             continue
-        for name in OPT_OUT_FIELDS:
-            if fields.get(name) is True:
+        for field in OPT_OUT_FIELDS:
+            values = held(fields, field)
+            if any(x is True for x in values):
                 return say("opted_out", len(records))
-            if name not in fields or fields[name] not in (None, False):
+            if not values or any(x is not None and x is not False for x in values):
                 unclear = True
     return say("cannot_tell" if unclear else "", len(records))
 ```
 
-**Its settings.** `OPT_OUT_FIELDS` holds the ids of every opt-out field on people, from `gw clay audiences fields list --entity-type people`. They must be yes-or-no fields: a blank one counts as not opted out, and any other value makes the step skip the person. Leave `EMAIL_FOUND` at `False` when the email comes from the record. An empty answer then means that the lookup didn't work, since that record should be in it.
+**Its settings.** Write a field as its id and its display name, both from `gw clay audiences fields list --entity-type people`: Clay's own skills say that this lookup names fields by display name, and the step takes either. `OPT_OUT_FIELDS` holds every opt-out field on people. They must be yes-or-no fields: a blank one counts as not opted out, and any other value makes the step skip the person. Leave `EMAIL_FOUND` at `False` when the email comes from the record. An empty answer then means that the lookup didn't work, since that record should be in it.
 
-**Its reasons.** `opted_out`: a record says so. `lookup_failed`, `no_records`, `cannot_tell` or `no_email`: nobody can say, so the person is skipped.
+**What it reads.** `$.success`, `$.result.records[]`, and in each record `fields` with the email and the opt-out fields. Clay declares no output for this lookup, so test it on an email that two records share. An answer in any other shape skips the person.
+
+**Its reasons.** `opted_out`: a record says so. `lookup_failed`, `no_records`, `cannot_tell` or `no_email`: nobody can say, so the person is skipped. 50 records or more is `cannot_tell` too, because there may be others.
 
 ## When a step finds a new email
 
@@ -64,7 +76,7 @@ Check the address you will write to. So an enrichment or a waterfall that finds 
 
 ## What the gates say
 
-Both gates have one line for a play that may draft, send or enroll. It says that every record with the same email is checked only when Greenware can prove it from the built steps: the lookup, this exact code, and no way past the rule. Otherwise it warns that at most the person's own record is checked, and why. It stops nothing. In a plan nothing is built yet, so Gate A always warns. With Clay's own lookup Gate B warns too, until a recording shows that it returns every record.
+Both gates have one line for a play that may draft, send or enroll. It says that every record with the same email is checked only when Greenware can prove it from the built steps: the lookup, this exact code, and no way past the rule. Otherwise it warns that at most the person's own record is checked, and why. It stops nothing. Gate A reads the plan: when one of its steps is this lookup, it says so and leaves the rest to Gate B; otherwise it warns. Write that step in the plan with `lookup-in-audiences`, `fields|email` and `limit: 50`. On a real workspace Gate B says that the steps are there but not confirmed, for as long as Greenware has no real run on record that shows what Clay's lookup returns.
 
 ## Proving it
 

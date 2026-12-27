@@ -53,7 +53,7 @@ flowchart LR
 ## Cost levers
 - Mostly code and lookups.
 - Enrichment only for personal-email recovery and missing fit fields.
-- An opt-out belongs to the person: look up every record with the same email address before the PQL enroll and any nudge by email. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before the PQL enroll and any nudge by email. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** the abuse check sits upstream of every seller handoff, enroll and nudge.

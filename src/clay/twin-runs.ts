@@ -1,3 +1,4 @@
+import { AUDIENCE_LOOKUP } from "./audience-lookup.ts";
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
 import { nodeFacts } from "../core/golive.ts";
@@ -65,7 +66,7 @@ export interface Claygent {
 export interface CatalogTool {
   actionKey: string;
   displayName: string;
-  inputParameters: { name: string; required?: boolean }[];
+  inputParameters: { name: string; required?: boolean; typeSettings?: { min?: number; max?: number; defaultValue?: unknown } }[];
   outputParameters: unknown[];
   /** For an action whose definition is recorded from Clay: the inputs it doesn't have, and the container its fields go in. */
   dropped?: (inputs: Record<string, unknown>) => string[];
@@ -85,6 +86,8 @@ export interface World {
   python?: HandlerOptions["python"];
   creditsOf: (n: Node) => number;
   action: (packageId: string, actionKey: string) => CatalogTool | undefined;
+  /** The display name of each field on people or companies, by id. */
+  fieldNames: (entity: EntityType) => ReadonlyMap<string, string>;
   /** A table function of the catalog, by id. */
   tableFunction: (id: string) => { name: string; outputSchema?: unknown; columns?: unknown } | undefined;
   /** A workflow function: another draft of this twin, or one the catalog only describes. */
@@ -584,19 +587,14 @@ function tool(world: World, n: Node, c: Call): Outcome {
   if (/^(?:upsert|update)-audiences-record$/.test(action.actionKey)) return audienceWrite(c.inputs, done);
   if (action.actionKey === "lookup-audiences-record") {
     const entity: EntityType = /contact|people|person/i.test(String(c.inputs.entity_type ?? "")) ? "people" : "companies";
-    // An input that is set up but came out blank finds nobody. Only one that isn't set up is left out of the lookup.
-    const [domain, email] = ["domain", "email"].map((x) => (Object.hasOwn(c.inputs, x) ? String(c.inputs[x] ?? "").trim().toLowerCase() : undefined));
-    if (domain === undefined && email === undefined) return { error: "lookup-audiences-record needs a domain or an email to look records up by" };
-    if (email !== undefined && entity !== "people") return { error: "lookup-audiences-record takes an email only for people: a company has none" };
-    const is = (held: unknown, wanted: string | undefined) => wanted === undefined || (wanted !== "" && String(held ?? "").trim().toLowerCase() === wanted);
-    // ASSUMED: with an email it answers every record that holds it, in one list that is never cut short.
-    const hits = RECORDS[entity].filter((r) => is(entity === "people" ? r.fields.company_domain : r.fields.domain, domain) && is(r.fields.email, email));
+    const domain = String(c.inputs.domain ?? "").trim().toLowerCase();
+    const hits = domain ? RECORDS[entity].filter((r) => (entity === "people" ? r.fields.company_domain : r.fields.domain) === domain) : [];
     const records = hits.map((r) => ({ fields: { id: r.id, ...r.fields } }));
     // `found` and `record` are the catalog's outputs; `records[]` is where the mechanics reference (4.4) reads them.
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);
   }
   if (action.actionKey === "use-ai" && c.inputs.useCase === "decision") return { ...classify(c, done), simulated: true };
-  if (action.dropped) return recordedAction(action, action.dropped, c);
+  if (action.dropped) return recordedAction(world, action, action.dropped, c);
   return fromDirectory(action, c.inputs) ?? { ...done(simulate(resultSchema(action.outputParameters), [action.actionKey, c.inputs, c.item?.value ?? null]), didNotRun(action)), simulated: true };
 }
 const didNotRun = (action: CatalogTool) => `simulated result: ${action.displayName} did not run`;
@@ -609,13 +607,17 @@ function fromDirectory(action: CatalogTool, inputs: Fields, notes: string[] = []
 const UNDECLARED = "Clay declares no output for this action, so this shape is the simulator's own. Read the real paths from `runs steps` of a test in the client's workspace";
 
 /** An action whose definition is recorded from Clay (twin-crm.ts says what else is recorded of it). */
-function recordedAction(action: CatalogTool, droppedOf: (inputs: Fields) => string[], c: Call): Outcome {
+function recordedAction(world: World, action: CatalogTool, droppedOf: (inputs: Fields) => string[], c: Call): Outcome {
   const dropped = droppedOf(c.inputs);
   const inputs = Object.fromEntries(Object.entries(c.inputs).filter(([k]) => !dropped.includes(k)));
   const notes = dropped.length ? [`${quote(dropped)} ${dropped.length > 1 ? "are" : "is"} not an input of ${action.actionKey}, so Clay drops ${dropped.length > 1 ? "them" : "it"}${action.container ? `: bind a field as ${action.container}|<field>` : ""}`] : [];
   const empty = action.inputParameters.filter((p) => p.required && (inputs[p.name] === undefined || inputs[p.name] === null || inputs[p.name] === "")).map((p) => p.name);
   // ASSUMED: Clay stops a step whose required input is empty. Passing it on could search for, or write, a blank.
   if (empty.length) return { error: `the required input${empty.length > 1 ? "s" : ""} ${quote(empty)} of ${action.actionKey} ${empty.length > 1 ? "are" : "is"} empty`, notes };
+  if (action.actionKey === AUDIENCE_LOOKUP.key) {
+    const found = audienceLookup(world, action, inputs);
+    return { ...found, notes: [...(found.notes ?? []), ...notes] };
+  }
   const answer = handoffAnswer(action.actionKey, inputs);
   if (answer?.error !== undefined) return { error: answer.error, ...(answer.declined ? { declined: true } : {}), notes: [answer.note, ...notes] };
   if (answer) return { output: { success: true, result: answer.result, ...(answer.assumed ? { simulatorAssumption: answer.assumed } : {}) }, notes: [answer.note, ...notes] };
@@ -627,6 +629,28 @@ function recordedAction(action: CatalogTool, droppedOf: (inputs: Fields) => stri
   }
   const result = simulate(resultSchema(action.outputParameters), [action.actionKey, inputs, c.item?.value ?? null]);
   return { output: { success: true, result }, notes: [action.actionKey === "outreach-create-task" ? NOTHING_SENT : didNotRun(action), ...notes], simulated: true };
+}
+
+/** What a lookup in Audiences answers rests on Clay's published skills, not on a run anybody has seen. */
+const LOOKUP_ASSUMED = "Clay declares no output for this lookup, and no real run of it is recorded. Its published skills say that it returns `records`, each with `fields` by display name and an `id`, that every field given has to match, and that no match is an empty list. The rest is the simulator's own: a blank value finds nobody, capitals and spaces around a value don't count, every record that matches comes back up to the limit, and a blank field is there as null";
+
+/** Clay's own Look up in Audiences. Its inputs and the range of its limit are recorded (recorded-handoff-actions.json, `readings`). */
+function audienceLookup(world: World, action: CatalogTool, inputs: Fields): Outcome {
+  const entity: EntityType | null = inputs.entityType === "CONTACT" ? "people" : inputs.entityType === "ACCOUNT" ? "companies" : null;
+  if (!entity) return { error: `${action.actionKey} takes entityType "CONTACT" or "ACCOUNT"` };
+  const { min = 1, max = Infinity, defaultValue } = action.inputParameters.find((p) => p.name === "limit")!.typeSettings!;
+  const limit = Number(inputs.limit ?? defaultValue);
+  if (!Number.isInteger(limit) || limit < min || limit > max) return { error: `the limit of ${action.actionKey} must be a whole number from ${min} to ${max}` };
+  if (Object.keys(inputs).some((k) => k.startsWith("segmentFilters|"))) return { error: "simulated Clay doesn't model segmentFilters: what they hold is not recorded. Look records up by fields|<field>" };
+  const names = world.fieldNames(entity);
+  const wanted = Object.entries(inputs).filter(([k]) => k.startsWith("fields|")).map(([k, v]) => [k.slice("fields|".length), String(v ?? "").trim().toLowerCase()] as const);
+  if (!wanted.length) return { error: `${action.actionKey} has no field to look records up by: bind one as fields|<field>` };
+  const unknown = wanted.map(([id]) => id).filter((id) => id !== "id" && !names.has(id));
+  if (unknown.length) return { error: `${quote(unknown)} ${unknown.length > 1 ? "are" : "is"} not a field of ${entity} in this workspace` };
+  const held = (r: { id: number; fields: Fields }, id: string) => String((id === "id" ? r.id : r.fields[id]) ?? "").trim().toLowerCase();
+  const hits = RECORDS[entity].filter((r) => wanted.every(([id, v]) => v !== "" && held(r, id) === v));
+  const records = hits.slice(0, limit).map((r) => ({ fields: { id: r.id, ...Object.fromEntries([...names].map(([id, name]) => [name, r.fields[id] ?? null])) } }));
+  return { output: { success: true, result: { records }, simulatorAssumption: LOOKUP_ASSUMED }, notes: [`read from this workspace's stored ${entity}${hits.length > limit ? `; ${hits.length - limit} more matched than the limit of ${limit} lets through` : ""}`] };
 }
 
 /** Writes change no stored record: the answer says which record Clay would have matched, by the lookup fields. */

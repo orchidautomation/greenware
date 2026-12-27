@@ -62,7 +62,7 @@ flowchart LR
 - Classify on every reply (cheap).
 - Contact finding and email waterfalls only on the wrong-person and left-company branches.
 - A code date parser before any Claygent date extraction.
-- An opt-out belongs to the person: look up every record with the same email address before any re-sequence or re-find is drafted or enrolled. An unsubscribe counts for every record with that email. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before any re-sequence or re-find is drafted or enrolled. An unsubscribe counts for every record with that email. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** every Classify route is guarded by `usedUncertain`, and the unsubscribe branch reaches no enrichment, draft or enroll node.

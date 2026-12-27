@@ -18,6 +18,7 @@
     "google-sheets-add-row-v2": { "provider": "Google Sheets", "category": "spreadsheet", "app": "google-sheets", "creditsPerRun": 0 },
     "smartlead-lookup-lead-status": { "provider": "Smartlead", "category": "sequencer", "app": "smartlead", "creditsPerRun": 0 },
     "add-lead-to-campaign": { "provider": "Smartlead", "category": "sequencer", "app": "smartlead", "creditsPerRun": 0 },
+    "lookup-in-audiences": { "provider": "Clay", "category": "audiences", "creditsPerRun": 0 },
     "find-company-lookalikes-v2": { "provider": "Clay", "category": "search", "creditsPerRun": 2 },
     "cpj-enrich-company-v2": { "provider": "Clay", "category": "enrichment", "creditsPerRun": 1 },
     "cpj-find-lists-of-people-v2": { "provider": "Clay", "category": "search", "creditsPerRun": 2 }
@@ -41,12 +42,10 @@
         { "schemaVersion": 2, "name": "limit", "displayName": "Max people", "type": "number", "required": false, "typeSettings": { "type": "number", "min": 1, "max": 25, "defaultValue": 10 } } ],
       "outputParameters": [ { "outputPath": "people", "type": "array" }, { "outputPath": "people[].full_name", "type": "string" }, { "outputPath": "people[].title", "type": "string" }, { "outputPath": "people[].linkedin_url", "type": "string" } ],
       "creditsPerRun": 2 },
-    { "packageId": "pkg_clay", "actionKey": "lookup-audiences-record", "displayName": "Look up record in Audiences", "category": "audiences",
+    { "packageId": "pkg_clay", "actionKey": "lookup-audiences-record", "madeUpFor": "lookup-in-audiences", "displayName": "Look up record in Audiences", "category": "audiences",
       "inputParameters": [
         { "schemaVersion": 2, "name": "entity_type", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "companies", "displayName": "Companies" }, { "value": "people", "displayName": "People" } ] } },
-        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": false, "typeSettings": { "type": "text" } },
-        { "schemaVersion": 2, "name": "email", "displayName": "Email", "description": "ASSUMED: Clay's own lookup (lookup-in-audiences) isn't recorded, so this input and its answer are the simulator's. People only: every record with this email, whatever its company. Give domain, email or both.", "type": "text", "required": false, "typeSettings": { "type": "text" } } ],
-      "requiredInputCombinations": [ [ "domain" ], [ "email" ] ],
+        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": true, "typeSettings": { "type": "text" } } ],
       "outputParameters": [ { "outputPath": "found", "type": "boolean" }, { "outputPath": "record.fields", "type": "object" } ],
       "creditsPerRun": 0 },
     { "packageId": "pkg_clay", "actionKey": "upsert-audiences-record", "displayName": "Write to Audiences", "category": "audiences",

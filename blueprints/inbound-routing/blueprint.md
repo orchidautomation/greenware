@@ -65,7 +65,7 @@ flowchart LR
 - Reuse one company enrichment for several fills from the same domain (look it up first).
 - Phone lookups only for T1.
 - Classify, not Claygent, for persona.
-- An opt-out belongs to the person: look up every record with the same email address before any sequence or draft. Someone who asked for a demo still goes to the owner. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before any sequence or draft. Someone who asked for a demo still goes to the owner. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the customer/open-opp check run before any paid enrichment beyond key resolution.

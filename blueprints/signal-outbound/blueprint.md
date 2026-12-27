@@ -58,7 +58,7 @@ flowchart LR
 - Signal billing: `JobPost`, `NewHire` and intent types charge per record checked × cadence. Narrow the watched segment before slowing the cadence. `News` charges per result.
 - Avoid duplicate signals on the same records.
 - Contact finding and the Claygent only for accounts past the threshold.
-- An opt-out belongs to the person: look up every record with the same email address before drafting, after the email waterfall. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before drafting, after the email waterfall. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the cooldown run before contact finding, email lookup or the why-now Claygent.

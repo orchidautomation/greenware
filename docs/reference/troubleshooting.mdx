@@ -2523,8 +2523,12 @@ The play may draft, send or enroll, and Greenware can't prove from its built ste
 - `"…" can run for someone "…" didn't clear`: a step that could reach people isn't behind the check.
 - `"…" may use an email from "…" that no step checked`: a step after the check takes its address from somewhere else.
 - `the check reads …, which isn't a yes-or-no field on people`: the field id in the check is wrong, so it would clear everybody.
-- `… is Clay's own lookup, and nothing Greenware has recorded shows that it returns every record`: the steps are there, on a real workspace. Test it on an email that two records share.
+- `… sets no limit, so Clay returns 5 records at most` or `… has a limit of 10`: an opt-out on a later record is never seen. Reject to Build and ask for a limit of 50.
+- `the check doesn't skip a person when 50 records come back`: 50 is the most Clay's lookup returns, so there may be more. Reject to Build and ask for the check as Greenware ships it.
+- `the check calls … "…", and on people that isn't the name of that field alone`: the check names an opt-out field by its id and its display name, and the two don't belong together, or two fields share the name.
 - `Greenware has no record of the built steps`: the play was built by an older `gw`, or `snapshot.json` can't be read. Rebuilding records it.
+
+`Greenware hasn't confirmed on a real run that Clay's lookup returns them all` is another line: the steps are right, on a real workspace, and Greenware has no real run on record that shows what the lookup returns. Test it on an email that two records share, and look at both in the step's output.
 
 See [Opt-outs on a person's other records](/guides/running-plays#opt-outs-on-a-persons-other-records).
 

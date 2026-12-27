@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { packagesWith } from "../clay/action-reach.ts";
+import { AUDIENCE_LOOKUP } from "../clay/audience-lookup.ts";
 import { rowAudienceIds } from "./audience-recipes.ts";
 import { draftRoutes } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
@@ -29,10 +30,16 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const idOf = (n: Raw) => str(n.id) || str(n.nodeId);
 
-/** The step that judges what the lookup found. The two settings on top are all that changes; Greenware recognises the rest word for word. */
+/**
+ * The step that judges what the lookup found. The three settings on top are all that changes; Greenware recognises the
+ * rest word for word. It reads `success`, `result.records[]` and each record's `fields`, which Clay's published skills
+ * describe and no run on real Clay has shown yet (audience-lookup.ts). They say that a field is held by its display
+ * name, so the code takes a field by its id or that name. Any other answer is `lookup_failed` or `cannot_tell`: nobody is contacted.
+ */
 export const RECORDS_CHECK = `# [GREENWARE] opt-outs on every record with this email
-# Copy it unchanged. Set only the next two lines.
-OPT_OUT_FIELDS = ["audf_opt_out"]  # every opt-out field on people, by id
+# Copy it unchanged. Set only the next three lines. A field is written as its id, then its display name.
+EMAIL_FIELD = ["email", "Email"]
+OPT_OUT_FIELDS = [["audf_opt_out", "Email Opt-Out"]]  # every opt-out field on people
 EMAIL_FOUND = False  # True only when an earlier step found this email, so no record may hold it yet
 
 
@@ -42,6 +49,9 @@ def handler(context):
 
     def say(reason, records=0):
         return {"clear": reason == "", "reason": reason, "email": email, "records": records}
+
+    def held(fields, field):
+        return [fields[name] for name in field if name in fields] if isinstance(fields, dict) else []
 
     if email.count("@") != 1:
         return say("no_email")
@@ -54,32 +64,50 @@ def handler(context):
     if not records and not EMAIL_FOUND:
         return say("no_records")
     unclear = not OPT_OUT_FIELDS
+    if len(records) >= ${AUDIENCE_LOOKUP.max}:
+        unclear = True  # the lookup returns no more than this, so there may be others
     for record in records:
         fields = record.get("fields") if isinstance(record, dict) else None
-        if not isinstance(fields, dict) or str(fields.get("email") or "").strip().lower() != email:
+        emails = held(fields, EMAIL_FIELD)
+        if not emails or any(str(x or "").strip().lower() != email for x in emails):
             unclear = True
             continue
-        for name in OPT_OUT_FIELDS:
-            if fields.get(name) is True:
+        for field in OPT_OUT_FIELDS:
+            values = held(fields, field)
+            if any(x is True for x in values):
                 return say("opted_out", len(records))
-            if name not in fields or fields[name] not in (None, False):
+            if not values or any(x is not None and x is not False for x in values):
                 unclear = True
     return say("cannot_tell" if unclear else "", len(records))
 `;
 
-const SETTINGS = /^OPT_OUT_FIELDS = (\[[^\n#]*\])[^\n]*\nEMAIL_FOUND = (True|False)[^\n]*$/m;
+const LIST = String.raw`(\[(?:"[^"\\\n]*"|'[^'"\\\n]*'|[ ,\[\]])*\]) *(?:#[^\n]*)?`;
+const SETTINGS = new RegExp(`^EMAIL_FIELD = ${LIST}\nOPT_OUT_FIELDS = ${LIST}\nEMAIL_FOUND = (True|False) *(?:#[^\n]*)?$`, "m");
+/** The rule for an answer as long as the lookup can give. */
+const FULL = /^    if len\(records\) >= (\d+):\n        unclear = True[^\n]*\n/m;
 const FIELD_ID = /^[A-Za-z][A-Za-z0-9_]*$/;
-const rest = (code: string) => code.replace(/\r\n/g, "\n").replace(SETTINGS, "").split("\n").map((l) => l.trimEnd()).filter((l) => l && !/^\s*#/.test(l)).join("\n");
+const rest = (code: string) => code.replace(SETTINGS, "").split("\n").map((l) => l.trimEnd()).filter((l) => l && !/^\s*#/.test(l)).join("\n");
 const CHECK = rest(RECORDS_CHECK);
+const WITHOUT_FULL = CHECK.replace(FULL, "");
 
-/** The settings of a step that holds the check, or null when its code is anything else. */
-export function checkSettings(code: unknown): { fields: string[]; found: boolean } | null {
+/** A field on people as the check names it. */
+export interface Field { id: string; name: string }
+const fieldOf = (v: unknown): Field | null => (Array.isArray(v) && v.length === 2 && FIELD_ID.test(str(v[0])) && str(v[1]).trim() ? { id: v[0], name: v[1] } : null);
+const listed = (text: string): unknown[] => list(JSON.parse(text.replace(/"[^"]*"|'([^']*)'/g, (whole, inner?: string) => (inner === undefined ? whole : `"${inner}"`))));
+
+/** The settings of a step that holds the check, or null when its code is anything else. `full`: it stops when as many records come back as the lookup can return. */
+export function checkSettings(code: unknown): { fields: Field[]; found: boolean; full: boolean } | null {
   if (typeof code !== "string") return null;
-  const set = SETTINGS.exec(code.replace(/\r\n/g, "\n"));
-  if (!set || rest(code) !== CHECK) return null;
+  const text = code.replace(/\r\n/g, "\n");
+  const set = SETTINGS.exec(text);
+  const body = rest(text);
+  // The rule counts only where the check has it: anywhere else it may do nothing.
+  const most = Number(FULL.exec(body)?.[1] ?? Infinity);
+  const full = most <= AUDIENCE_LOOKUP.max && body.replace(`>= ${most}:`, `>= ${AUDIENCE_LOOKUP.max}:`) === CHECK;
+  if (!set || (!full && body.replace(FULL, "") !== WITHOUT_FULL)) return null;
   try {
-    const fields: unknown = JSON.parse(set[1]!.replace(/'/g, '"'));
-    return Array.isArray(fields) && fields.length && fields.every((x) => typeof x === "string" && FIELD_ID.test(x)) ? { fields, found: set[2] === "True" } : null;
+    const fields = listed(set[2]!).map(fieldOf);
+    return fieldOf(listed(set[1]!)) && fields.length && fields.every((x) => x !== null) ? { fields, found: set[3] === "True", full } : null;
   } catch {
     return null;
   }
@@ -130,11 +158,10 @@ const MAY_BE_ADDRESS = /mail|address|recipient|(?:^|[^a-z])(?:to|cc|bcc)(?:$|[^a
 /** Steps that only pass on what they are given, so what they take is looked at instead. */
 const PASSES_ON: ReadonlySet<unknown> = new Set(["code", "merge", "conditional"]);
 
-interface Check { id: string; name: string; email: From; fields: string[]; found: boolean }
+interface Check { id: string; name: string; email: From; fields: Field[]; found: boolean }
 
 const named = (n: Raw | undefined) => JSON.stringify(str(n?.name) || "a step with no name");
-const LOOKUP = "clay_action:pkg_clay/lookup-audiences-record";
-const LIVE_LOOKUPS = new Set(packagesWith("lookup-in-audiences").map((p) => `clay_action:${p}/lookup-in-audiences`));
+const LOOKUP = `clay_action:${AUDIENCE_LOOKUP.packageId}/${AUDIENCE_LOOKUP.key}`;
 
 /** The one input of a tool step as the step and path it comes from, or null when it is anything but one plain reference. */
 function mappedFrom(n: Raw, set: unknown): From | null {
@@ -143,26 +170,35 @@ function mappedFrom(n: Raw, set: unknown): From | null {
   return name ? pinned(properties(n)[name]) : null;
 }
 
-/** Why a step is not a lookup of every people record with `email`, or null when it is. */
+/** Why a step is not a lookup of people records by `email` alone, or null when it is. */
 function lookupDoubt(n: Raw | undefined, email: From): string | null {
   const { nodeType, tools = [] } = n ? nodeFacts(n) : {};
-  if (!n || nodeType !== "tool" || tools.length !== 1) return "what it judges isn't one lookup in Audiences";
-  if (LIVE_LOOKUPS.has(tools[0]!)) return `${named(n)} is Clay's own lookup, and nothing Greenware has recorded shows that it returns every record`;
-  if (tools[0] !== LOOKUP) return "what it judges isn't one lookup in Audiences";
+  if (!n || nodeType !== "tool" || tools.length !== 1 || tools[0] !== LOOKUP) return "what it judges isn't one lookup in Audiences";
   if (n.listMode === true) return `${named(n)} runs once for each item`;
-  const config = (list(n.tools)[0] as Raw).inputMappingConfig;
-  const { entity_type: entity, email: by, ...others } = isRecord(config) ? config : {};
-  if (!isRecord(entity) || entity.type !== "static" || entity.value !== "people") return `${named(n)} doesn't look people up`;
+  const { entityType: entity, "fields|email": by, limit: _limit, ...others } = lookupInputs(n);
+  if (!isRecord(entity) || entity.type !== "static" || entity.value !== "CONTACT") return `${named(n)} doesn't look people up`;
   const from = mappedFrom(n, by);
   if (!from || !same(from, email)) return `${named(n)} doesn't look up the email that is checked`;
   return Object.keys(others).length ? `${named(n)} is given more than the email, so it can leave records out` : null;
+}
+const lookupInputs = (n: Raw): Raw => { const config = (list(n.tools)[0] as Raw).inputMappingConfig; return isRecord(config) ? config : {}; };
+
+/** What is missing for the lookup to show every record, or to notice that it didn't. */
+function limitDoubts(n: Raw, full: boolean): string[] {
+  const { max, byDefault } = AUDIENCE_LOOKUP;
+  const { limit } = lookupInputs(n);
+  const value = isRecord(limit) && limit.type === "static" ? limit.value : undefined;
+  const asks = limit === undefined ? `sets no limit, so Clay returns ${byDefault} records at most: set it to ${max}`
+    : value === undefined ? `takes its limit from a run, and Clay needs a fixed number: set it to ${max}`
+    : value !== max ? `has a limit of ${JSON.stringify(value)}: set it to ${max}, the most Clay returns` : null;
+  return [...(asks ? [`${named(n)} ${asks}`] : []), ...(full ? [] : [`the check doesn't skip a person when ${max} records come back, and there may be more`])];
 }
 
 export interface RecordsCheck {
   /** Nobody gets to a step that can reach them unless every record with their email was looked up and none has opted out. */
   checked: boolean;
-  /** The opt-out fields it reads, by id. */
-  fields: string[];
+  /** The opt-out fields it reads. */
+  fields: Field[];
   /** Why not, as part of a sentence. */
   why?: string;
 }
@@ -211,8 +247,9 @@ export function recordsCheck(graph: unknown): RecordsCheck {
     const email = pinned(properties(n).email);
     const lookup = pinned(properties(n).lookup);
     const doubt = n.listMode === true ? "it runs once for each item" : !email || !email.path || !lookup || lookup.path ? "its email or its lookup isn't pinned to a step" : lookupDoubt(byId.get(lookup.id), email);
-    if (doubt) doubts.push(`${named(n)}: ${doubt}`);
-    return doubt ? [] : [{ id: idOf(n), name: named(n), email: email!, ...settings }];
+    const missing = doubt ? [doubt] : limitDoubts(byId.get(lookup!.id)!, settings.full);
+    if (missing.length) doubts.push(`${named(n)}: ${missing.join(", and ")}`);
+    return missing.length ? [] : [{ id: idOf(n), name: named(n), email: email!, fields: settings.fields, found: settings.found }];
   });
   if (!checks.length) return no(doubts[0] ?? "no step looks up every record with the same email");
 
@@ -262,7 +299,7 @@ export function recordsCheck(graph: unknown): RecordsCheck {
     const doubt = unchecked(n, new Set());
     if (doubt) return no(doubt);
   }
-  return { checked: true, fields: [...new Set(holding.flatMap((c) => c.fields))] };
+  return { checked: true, fields: [...new Map(holding.flatMap((c) => c.fields).map((x) => [`${x.id} ${x.name}`, x])).values()] };
 }
 
 /** What Build signs into snapshot.json about opt-outs, from the draft it just read. `read` asks Clay. */
@@ -270,18 +307,20 @@ export function builtOptOuts(f: Factory, play: PlayRef, draft: { graph: unknown;
   const dir = playDir(f, play);
   let check = builtRecordsCheck(draft.graph, edits);
   if (check.checked) {
-    // A wrong id is blank on every record, and would clear everybody.
+    // A wrong field is blank on every record, and would clear everybody.
     const r = read(["audiences", "fields", "list", "--entity-type", "people"]);
-    const known = new Map(list((r.json as { data?: unknown } | undefined)?.data).filter(isRecord).map((x) => [x.id, x.dataType]));
-    const wrong = check.fields.filter((x) => known.get(x) !== "boolean");
+    const known = list((r.json as { data?: unknown } | undefined)?.data).filter(isRecord);
+    const wrong = check.fields.filter((x) => known.find((k) => k.id === x.id)?.dataType !== "boolean");
+    const other = check.fields.find((x) => known.some((k) => (k.id === x.id) !== (k.name === x.name)) || known.some((k) => k.id === x.name && k.id !== x.id));
     if (r.exitCode !== 0) check = no("Clay didn't show the fields on people, so nobody can say that the check reads an opt-out");
-    else if (wrong.length) check = no(`the check reads ${wrong.join(", ")}, which ${wrong.length === 1 ? "isn't a yes-or-no field" : "aren't yes-or-no fields"} on people`);
+    else if (wrong.length) check = no(`the check reads ${wrong.map((x) => x.id).join(", ")}, which ${wrong.length === 1 ? "isn't a yes-or-no field" : "aren't yes-or-no fields"} on people`);
+    else if (other) check = no(`the check calls ${other.id} ${JSON.stringify(other.name)}, and on people that isn't the name of that field alone`);
   }
   const planText = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const setup = loadSetup(f, play);
   const others = (loadPrereqs(dir)?.audiences ?? []).filter((a) => a.role !== "suppression");
   const unused = unusedSuppressions(planText, setup?.audiences ?? {}, JSON.stringify([draft.graph, draft.rawTriggers, others]), "id");
-  return { optOutRecords: check, ...(unused.length ? { unusedSuppressions: unused } : {}) };
+  return { optOutRecords: { ...check, fields: [...new Set(check.fields.map((x) => x.id))] }, ...(unused.length ? { unusedSuppressions: unused } : {}) };
 }
 
 /** The same for what goes live: the draft as tested, and with its go-live edits. */
@@ -314,19 +353,26 @@ export function planReaches(planText: string): boolean {
   });
 }
 
+/** Whether a step of the plan is the recipe's lookup: Clay's action, by email, with the most records it returns. */
+export const planLooksUp = (planText: string): boolean =>
+  primitiveNodes(planText).some(({ text }) => text.includes(AUDIENCE_LOOKUP.key) && text.includes("fields|email") && new RegExp(`\\blimit\\W{1,6}${AUDIENCE_LOOKUP.max}\\b`).test(text));
+
 const HALF = "Opt-outs: at most the person's own record is checked, so someone who opted out on another record with the same email can still be contacted";
 
-/** The one line both gates show for a play that may draft, send or enroll; null for one that surely doesn't. */
-export function recordsLine(f: Factory, play: PlayState, gate: "A" | "B"): { text: string; warn: boolean } | null {
+/** The one line both gates show for a play that may draft, send or enroll; null for one that surely doesn't. `seen`: when a real run showed what Clay's lookup returns. */
+export function recordsLine(f: Factory, play: PlayState, gate: "A" | "B", seen: string | null = AUDIENCE_LOOKUP.answerSeen): { text: string; warn: boolean } | null {
   const plan = join(playDir(f, play), "plan.md");
   if (gate === "A") {
-    if (!existsSync(plan) || !planReaches(readFileSync(plan, "utf8"))) return null;
-    return { warn: true, text: `${HALF}. A plan can't show more than that: Gate B reads the built steps.` };
+    const text = existsSync(plan) ? readFileSync(plan, "utf8") : null;
+    if (text === null || !planReaches(text)) return null;
+    if (planLooksUp(text)) return { warn: false, text: "Opt-outs: the plan looks up every record with the same email. Gate B says whether the built steps do it." };
+    return { warn: true, text: `${HALF}. No step of the plan is the lookup that finds the others.` };
   }
   const snap = snapshotOf(f, play);
   if (!draftReaches(snap)) return null;
   const check = snap?.optOutRecords;
-  if (check?.checked) return { warn: false, text: `Opt-outs: every record with the same email is checked (${check.fields.join(", ")}). Someone who opted out on any of them is skipped, and so is anyone the lookup fails for.` };
+  if (check?.checked && (f.config.clay === "twin" || seen)) return { warn: false, text: `Opt-outs: every record with the same email is checked (${check.fields.join(", ")}). Someone who opted out on any of them is skipped, and so is anyone the lookup fails for.` };
+  if (check?.checked) return { warn: true, text: "Opt-outs: the built steps look up every record with the same email, but Greenware hasn't confirmed on a real run that Clay's lookup returns them all. Until then, someone who opted out on another record could still be contacted." };
   if (play.deliverable !== "workflow") return { warn: true, text: `${HALF}. This play builds a function, so the workflow that calls it has to check them.` };
   return { warn: true, text: `${HALF}. ${check?.why ? `Why Greenware can't say more: ${check.why}.` : "Greenware has no record of the built steps that shows more."}` };
 }

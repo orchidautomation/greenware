@@ -53,7 +53,7 @@ flowchart LR
 - The Account Agent runs once per lost deal, not every week.
 - The weekly pass is code plus a lookup.
 - The Claygent drafts only on a timing match.
-- An opt-out belongs to the person: look up every record with the same email address before drafting. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
+- An opt-out belongs to the person: look up every record with the same email address, with the lookup's `limit` at 50, before drafting. Skip the person if any has opted out, if the lookup fails or can't tell, or if 50 records come back, since there may be more (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** no draft or rep task without a timing match and a clear cooldown; nothing auto-sends.

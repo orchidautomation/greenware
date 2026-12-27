@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { AUDIENCE_LOOKUP } from "../src/clay/audience-lookup.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { loadKey, score } from "../src/clay/twin-world/score.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import type { GoLiveEdit } from "../src/core/golive.ts";
-import { builtOptOuts, builtRecordsCheck, checkSettings, planReaches, RECORDS_CHECK, recordsCheck, unusedSuppressions } from "../src/core/opt-out-records.ts";
+import { builtOptOuts, builtRecordsCheck, checkSettings, planReaches, RECORDS_CHECK, recordsCheck, recordsLine, unusedSuppressions } from "../src/core/opt-out-records.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -37,7 +38,8 @@ const ref = (expression: string) => ({ type: "reference", expression });
 const lit = (value: unknown) => ({ type: "static", value });
 const pin = (sourceNodeId: string, sourcePath: string, type = "string") => ({ type, sourceNodeId, sourcePath });
 const inputs = (properties: object) => ({ type: "object", properties });
-const lookupTool = (more: object = {}) => [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "lookup-audiences-record", inputMappingConfig: { entity_type: lit("people"), email: ref("{{email}}"), ...more } }];
+const lookupTool = (more: object = {}) => [{ toolType: "clay_action", actionPackageId: AUDIENCE_LOOKUP.packageId, actionKey: AUDIENCE_LOOKUP.key, inputMappingConfig: { entityType: lit("CONTACT"), "fields|email": ref("{{email}}"), limit: lit(50), ...more } }];
+const OPT_OUT = { id: "audf_opt_out", name: "Email Opt-Out" };
 const clearRule = { id: "clear", name: "clear", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["clear"], operator: "True" }] } };
 
 /** The recipe of knowledge/synthesis/08-opt-outs.md, built on simulated Clay: look up, judge, go on only when clear. */
@@ -77,20 +79,36 @@ test("on simulated Clay the recipe drafts to who is clear, and skips a person wh
     return clay("audiences", "records", "search-count", "--query", `count from people where company_domain = "${p.company_domain}" and email = "${p.email}"`).count;
   });
   expect(byCompany).toEqual([2, 1, 1]);
-  expect(recordsCheck(graphOf(g.wf))).toEqual({ checked: true, fields: ["audf_opt_out"] });
+  expect(recordsCheck(graphOf(g.wf))).toEqual({ checked: true, fields: [OPT_OUT] });
 });
 
-test("a lookup set up with a domain or an email that is blank finds nobody; one set up with neither fails its step", () => {
+test("simulated Clay's lookup takes the inputs Clay's schema has: 5 records without a limit, 50 at most, and a fixed number only", () => {
+  const schema = clay("workflows", "actions", "schema", AUDIENCE_LOOKUP.packageId, AUDIENCE_LOOKUP.key);
+  expect(schema.inputParameters.map((p: Json) => [p.name, p.type, p.required === true])).toEqual([["entityType", "select", true], ["fields", "dynamic-fields", false], ["segmentFilters", "dynamic-fields", false], ["signalDaysLookback", "number", false], ["dataToInclude", "select", false], ["limit", "number", false]]);
+  expect([schema.inputParameters.at(-1).typeSettings, schema.outputParameters]).toEqual([{ type: "number", constant: true, min: 1, max: 50, defaultValue: 5 }, []]);
+
   const wf = clay("workflows", "create", "--name", "Lookups").id as string;
-  const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "audience_segment", entityType: "CONTACT", inputSchema: inputs({ nowhere: { type: "string" } }) }));
-  const look = (name: string, more: object) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name, inputSchema: inputs({ nowhere: pin(trigger.workflowNodeId, "$.nowhere") }), tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "lookup-audiences-record", inputMappingConfig: { entity_type: lit("people"), ...more } }], incomingEdges: [{ sourceNode: trigger.workflowNodeId }] })).nodeId as string;
-  const ids = [look("By domain", { domain: ref("{{nowhere}}") }), look("By email", { email: ref("{{nowhere}}") }), look("By nothing", {})];
-  const row = clay("workflows", "test-data", "add", wf, "--rows", JSON.stringify([{ recordId: loadKey().traps.opted_out!.ids[0]! }])).data[0].id as string;
-  const run = clay("workflows", "test-data", "run", wf, "--rows", row).runs[0].workflowRunId as string;
-  const steps = clay("workflows", "runs", "steps", wf, run).data as Json[];
-  const [domain, email, nothing] = ids.map((id) => steps.find((x) => x.nodeId === id)!);
-  for (const step of [domain, email]) expect(JSON.stringify(step!.stepOutputs)).toContain('"found":false');
-  expect(JSON.stringify(nothing)).toContain("needs a domain or an email");
+  const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: inputs({ country: { type: "string" }, nowhere: { type: "string" }, many: { type: "number" } }) }));
+  const from = trigger.workflowNodeId as string;
+  const base = { entityType: lit("CONTACT"), "fields|country": ref("{{country}}") };
+  const look = (mapping: object) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "tool", name: "Look", inputSchema: inputs({ country: pin(from, "$.country"), nowhere: pin(from, "$.nowhere"), many: pin(from, "$.many", "number") }), tools: [{ ...lookupTool()[0], inputMappingConfig: mapping }], incomingEdges: [{ sourceNode: from }] })).nodeId as string;
+  const problem = (mapping: object) => { const id = look(mapping); const said = clay("workflows", "graph", "validate", wf).errors.filter((e: Json) => e.nodeId === id).map((e: Json) => e.message); clay("workflows", "nodes", "delete", wf, id); return said.join(); };
+  expect([problem(base), problem({ ...base, limit: lit(1) }), problem({ ...base, limit: lit(50) })]).toEqual(["", "", ""]);
+  for (const bad of [0, 51, 2.5, "50", null]) expect(problem({ ...base, limit: lit(bad) })).toContain("takes a whole number from 1 to 50");
+  expect(problem({ ...base, limit: ref("{{many}}") })).toContain("takes only a fixed number there");
+
+  const ask = (mapping: object) => {
+    const id = look(mapping);
+    const run = clay("workflows", "nodes", "test", wf, id, "--inputs", JSON.stringify({ country: "Germany", nowhere: null, many: 50 })).runId as string;
+    const step = clay("workflows", "runs", "steps", wf, run).data[0] as Json;
+    return { records: step.stepOutputs?.result?.records as Json[] | undefined, says: step.stepOutputs?.simulatorAssumption as string | undefined, error: step.errors?.[0] as string | undefined };
+  };
+  expect([ask(base), ask({ ...base, limit: lit(50) })].map((x) => x.records!.length)).toEqual([5, 50]);
+  expect(ask(base).records![0]!.fields).toMatchObject({ id: expect.any(Number), Country: "Germany", "Email Opt-Out": null });
+  expect(ask(base).says).toContain("no real run of it is recorded");
+  expect(ask({ ...base, "fields|country": ref("{{nowhere}}") }).records).toEqual([]);
+  expect(ask({ ...base, limit: lit(51) }).error).toContain("must be a whole number from 1 to 50");
+  expect(ask({ entityType: lit("CONTACT") }).error).toContain("no field to look records up by");
 });
 
 test("the check skips whenever it can't tell", () => {
@@ -102,15 +120,19 @@ test("the check skips whenever it can't tell", () => {
     return clear ? "clear" : reason;
   };
   const found = (...records: Json[]) => ({ success: true, result: { records: records.map((fields) => ({ fields })) } });
-  const no = { email: "a@x.example ", audf_opt_out: false };
+  // By display name, as Clay's published skills say, or by id: no real run has shown which.
+  const no = { Email: "a@x.example ", "Email Opt-Out": false };
   const forFound = RECORDS_CHECK.replace("EMAIL_FOUND = False", "EMAIL_FOUND = True");
   expect([
-    judge(found(no)), judge(found(no, { ...no, audf_opt_out: null })),
-    judge(found(no, { ...no, audf_opt_out: true })),
+    judge(found(no)), judge(found(no, { email: "A@x.example", audf_opt_out: null })),
+    judge(found(no, { ...no, "Email Opt-Out": true })), judge(found({ email: "a@x.example", audf_opt_out: true })), judge(found({ ...no, audf_opt_out: true })),
     judge(null), judge({ success: false, result: { records: [{ fields: no }] } }), judge({ success: true, result: {} }),
     judge(found()), judge(found(), "a@x.example", forFound), judge(null, "a@x.example", forFound),
-    judge(found(no), ""), judge(found({ email: "a@x.example" })), judge(found({ ...no, audf_opt_out: "yes" })), judge(found(no, { ...no, email: "b@x.example" })),
-  ]).toEqual(["clear", "clear", "opted_out", "lookup_failed", "lookup_failed", "lookup_failed", "no_records", "clear", "lookup_failed", "no_email", "cannot_tell", "cannot_tell", "cannot_tell"]);
+    judge(found(no), ""), judge(found({ Email: "a@x.example" })), judge(found({ ...no, "Email Opt-Out": "yes" })), judge(found(no, { ...no, Email: "b@x.example" })),
+  ]).toEqual(["clear", "clear", "opted_out", "opted_out", "opted_out", "lookup_failed", "lookup_failed", "lookup_failed", "no_records", "clear", "lookup_failed", "no_email", "cannot_tell", "cannot_tell", "cannot_tell"]);
+  // As many as the lookup can return: there may be one more.
+  const many = (n: number, last: Json = no) => judge(found(...Array.from({ length: n - 1 }, () => no), last));
+  expect([many(49), many(50), many(50, { ...no, "Email Opt-Out": true })]).toEqual(["clear", "cannot_tell", "opted_out"]);
 });
 
 test("the gate says every record is checked only when the built steps prove it", () => {
@@ -131,13 +153,28 @@ test("the gate says every record is checked only when the built steps prove it",
   const why = (r: { checked: boolean; why?: string }) => (r.checked ? "checked" : r.why);
   // Named as the recipe says, without doing it.
   expect(why(but(g.check, (n) => { n.code = 'def handler(context):\n    return {"clear": True}\n'; }))).toBe("no step looks up every record with the same email");
-  expect(why(but(g.check, (n) => { n.code = n.code.replace("is True:\n                return say(\"opted_out\", len(records))", "is True:\n                pass"); }))).toBe("no step looks up every record with the same email");
-  expect(why(but(g.check, (n) => { n.code = n.code.replace('["audf_opt_out"]', "[]"); }))).toBe("no step looks up every record with the same email");
+  expect(why(but(g.check, (n) => { n.code = n.code.replace('return say("opted_out", len(records))', "pass"); }))).toBe("no step looks up every record with the same email");
+  expect(why(but(g.check, (n) => { n.code = n.code.replace('[["audf_opt_out", "Email Opt-Out"]]', "[]"); }))).toBe("no step looks up every record with the same email");
   // A lookup that can miss a record.
-  expect(why(but(g.lookup, (n) => { n.tools[0].inputMappingConfig.domain = ref("{{email}}"); }))).toContain("is given more than the email");
-  expect(why(but(g.lookup, (n) => { n.tools[0].inputMappingConfig.entity_type = lit("companies"); }))).toContain("doesn't look people up");
+  expect(why(but(g.lookup, (n) => { n.tools[0].inputMappingConfig["fields|company_domain"] = ref("{{email}}"); }))).toContain("is given more than the email");
+  expect(why(but(g.lookup, (n) => { n.tools[0].inputMappingConfig.entityType = lit("ACCOUNT"); }))).toContain("doesn't look people up");
   expect(why(but(g.lookup, (n) => { n.inputSchema.properties.email.sourcePath = "$.old_email"; }))).toContain("doesn't look up the email that is checked");
-  expect(why(but(g.lookup, (n) => { n.tools[0].actionPackageId = "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1"; n.tools[0].actionKey = "lookup-in-audiences"; }))).toContain("nothing Greenware has recorded shows that it returns every record");
+  expect(why(but(g.lookup, (n) => { n.tools[0].actionPackageId = "pkg_clay"; n.tools[0].actionKey = "lookup-audiences-record"; }))).toContain("isn't one lookup in Audiences");
+  // A lookup that stops short, or a check that doesn't notice: the line says which of the two is missing.
+  const step1 = '"Opted out on any record?": "Records with this email"';
+  const limit = (x?: object) => why(but(g.lookup, (n) => { n.tools[0].inputMappingConfig.limit = x; }));
+  expect(limit()).toBe(`${step1} sets no limit, so Clay returns 5 records at most: set it to 50`);
+  expect([limit(lit(49)), limit(lit(5)), limit(lit(500)), limit(lit("50"))]).toEqual([49, 5, 500, '"50"'].map((x) => `${step1} has a limit of ${x}: set it to 50, the most Clay returns`));
+  expect(limit(ref("{{email}}"))).toBe(`${step1} takes its limit from a run, and Clay needs a fixed number: set it to 50`);
+  const RULE = /    if len\(records\) >= 50:\n        unclear = True[^\n]*\n/;
+  const noRule = "the check doesn't skip a person when 50 records come back, and there may be more";
+  const judged = (change: (code: string) => string, more: (n: Json) => void = nothing) => { const copy = structuredClone(graph); const at = (id: string) => copy.nodes.find((n: Json) => (n.id ?? n.nodeId) === id); at(g.check).code = change(at(g.check).code); more(at(g.lookup)); return why(recordsCheck(copy)); };
+  expect(judged((c) => c.replace(RULE, ""))).toBe(`"Opted out on any record?": ${noRule}`);
+  expect(judged((c) => c.replace(">= 50", ">= 51"))).toBe(`"Opted out on any record?": ${noRule}`);
+  expect(judged((c) => c.replace(">= 50", ">= 20"))).toBe("checked"); // stricter
+  // Before the line that starts over, the rule does nothing.
+  expect(judged((c) => { const rule = RULE.exec(c)![0]; return c.replace(rule, "").replace("    unclear = not", `${rule}    unclear = not`); })).toBe(`"Opted out on any record?": ${noRule}`);
+  expect(judged((c) => c.replace(RULE, ""), (n) => { delete n.tools[0].inputMappingConfig.limit; })).toBe(`${step1} sets no limit, so Clay returns 5 records at most: set it to 50, and ${noRule}`);
   // Ways past it.
   const past = '"Write the email" can run for someone "Opted out on any record?" didn\'t clear';
   expect(why(but(g.draft, (n) => { n.incomingEdges = [{ sourceNode: g.gate, isDefaultRoute: true }]; }))).toBe(past);
@@ -170,8 +207,10 @@ test("the gate says every record is checked only when the built steps prove it",
 });
 
 test("only the settings of the check may change", () => {
-  expect(checkSettings(RECORDS_CHECK)).toEqual({ fields: ["audf_opt_out"], found: false });
-  expect(checkSettings(RECORDS_CHECK.replace('["audf_opt_out"]', "['audf_opt_out', 'audf_unsubscribed']").replaceAll("\n", "\r\n"))).toEqual({ fields: ["audf_opt_out", "audf_unsubscribed"], found: false });
+  expect(checkSettings(RECORDS_CHECK)).toEqual({ fields: [OPT_OUT], found: false, full: true });
+  expect(checkSettings(RECORDS_CHECK.replace('[["audf_opt_out", "Email Opt-Out"]]', `[['audf_opt_out', 'Email Opt-Out'], ["audf_unsubscribed", "Don't mail [all] #1"]]`).replaceAll("\n", "\r\n"))).toEqual({ fields: [OPT_OUT, { id: "audf_unsubscribed", name: "Don't mail [all] #1" }], found: false, full: true });
+  const set = (fields: string) => checkSettings(RECORDS_CHECK.replace('[["audf_opt_out", "Email Opt-Out"]]', fields));
+  expect([set('["audf_opt_out"]'), set('[["audf_opt_out"]]'), set('[["audf_opt_out", ""]]'), set('[["audf_opt_out", "Email" + "Opt-Out"]]'), set('[["audf_opt_out", "\\x45"]]')]).toEqual([null, null, null, null, null]);
   expect([checkSettings(`${RECORDS_CHECK}\nOPT_OUT_FIELDS = []\n`), checkSettings(RECORDS_CHECK.replace("lookup.get", "email.get")), checkSettings(undefined)]).toEqual([null, null, null]);
   // What a stage agent copies is what the gate recognises.
   expect(readFileSync(join(PACKAGE_ROOT, "knowledge", "synthesis", "08-opt-outs.md"), "utf8")).toContain(`\`\`\`python\n${RECORDS_CHECK}\`\`\``);
@@ -201,11 +240,16 @@ test("both gates carry the line, a warning until the built steps prove more, and
   writeFileSync(join(dir, "plan.md"), PLAN);
   const lines = (gate: "A" | "B") => gateReviewLines(t.f, play, gate).filter((l) => /^Opt-outs:|as a suppression/.test(l.text));
   expect(lines("A")).toEqual([
-    { text: `${STARTS} A plan can't show more than that: Gate B reads the built steps.`, tone: "warn" },
+    { text: `${STARTS} No step of the plan is the lookup that finds the others.`, tone: "warn" },
     { text: "The plan lists Email opt-outs (audseg_84cojy) as a suppression, and no step of the plan names it. Unless something else leaves the same people out, they can still be contacted.", tone: "warn" },
   ]);
   writeFileSync(join(dir, "plan.md"), PLAN.replace("runs first", "runs first, against audseg_84cojy"));
   expect(lines("A")).toHaveLength(1);
+  // With the recipe's lookup in the plan it is a plain fact, and Gate B answers it.
+  const looked = (step: string) => { writeFileSync(join(dir, "plan.md"), PLAN.replace("2. Agent", `2. Tool (clay_action): Records with this email, ${step}\n3. Agent`)); return lines("A")[0]; };
+  expect(looked("`lookup-in-audiences`; `entityType: CONTACT`, `fields|email`, `limit: 50`")).toEqual({ text: "Opt-outs: the plan looks up every record with the same email. Gate B says whether the built steps do it." });
+  for (const short of ["`lookup-in-audiences`; `fields|email`", "`lookup-in-audiences`; `fields|email`, `limit: 5`", "`lookup-in-audiences`; `fields|email`, `limit: 500`", "`lookup-in-audiences`; `fields|domain`, `limit: 50`", "look up every record with the same email, `limit: 50`"]) expect([short, looked(short)?.tone]).toEqual([short, "warn"]);
+  writeFileSync(join(dir, "plan.md"), PLAN);
 
   const record = (graph: Json, more: object = {}) => writeSignedRecord(t.f, join(dir, "snapshot.json"), "snapshot.json", {
     play: "acme/p", workflowId: "wf_1", snapshotId: "s1", takenAt: "2026-12-27T00:00:00Z", estimatedCredits: null,
@@ -217,10 +261,18 @@ test("both gates carry the line, a warning until the built steps prove more, and
     { text: "Opt-outs: every record with the same email is checked (audf_opt_out). Someone who opted out on any of them is skipped, and so is anyone the lookup fails for." },
     { text: "The plan lists Email opt-outs (audseg_84cojy) as a suppression, and no built step or trigger uses it. Unless something else leaves the same people out, they can still be contacted.", tone: "warn" },
   ]);
-  // A field that isn't there is blank on everybody.
+  // On real Clay the same steps are not confirmed until a real run has shown what its lookup returns.
+  const live = { ...t.f, config: { ...t.f.config, clay: "live" as const } };
+  expect(recordsLine(live, play, "B", null)).toEqual({ warn: true, text: "Opt-outs: the built steps look up every record with the same email, but Greenware hasn't confirmed on a real run that Clay's lookup returns them all. Until then, someone who opted out on another record could still be contacted." });
+  expect(recordsLine(live, play, "B", "2027-01-05")).toMatchObject({ warn: false, text: expect.stringContaining("every record with the same email is checked") });
+  expect(recordsLine(live, play, "B")!.warn).toBe(AUDIENCE_LOOKUP.answerSeen === null);
+  // A field that isn't there is blank on everybody, and so is one under another field's name.
   clay("workflows", "nodes", "update", g.wf, g.check, "--input", JSON.stringify({ code: RECORDS_CHECK.replace("audf_opt_out", "audf_optout") }));
   record(graphOf(g.wf));
   expect(lines("B")[0]).toEqual({ text: `${STARTS} Why Greenware can't say more: the check reads audf_optout, which isn't a yes-or-no field on people.`, tone: "warn" });
+  clay("workflows", "nodes", "update", g.wf, g.check, "--input", JSON.stringify({ code: RECORDS_CHECK.replace("Email Opt-Out", "Buying Role") }));
+  record(graphOf(g.wf));
+  expect(lines("B")[0]!.text).toBe(`${STARTS} Why Greenware can't say more: the check calls audf_opt_out "Buying Role", and on people that isn't the name of that field alone.`);
   // A record from before this was kept, and steps that surely reach nobody.
   record(graphOf(g.wf), { optOutRecords: undefined, unusedSuppressions: undefined });
   expect(lines("B")).toEqual([{ text: `${STARTS} Greenware has no record of the built steps that shows more.`, tone: "warn" }]);
