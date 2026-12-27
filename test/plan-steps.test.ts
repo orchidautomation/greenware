@@ -4,8 +4,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Approved, expectedStopLines, MOST_PLAN_LINES, quoteOf, stopReview } from "../src/core/expected-stops.ts";
 import { asWords, linesOf, namesStep, sectionOf, sentencesWith } from "../src/core/plan-steps.ts";
-import { planTexts } from "../src/core/plan-text.ts";
-import { errorShown, masked } from "../src/core/secrets.ts";
+import { errorShown, masked, planTexts } from "../src/core/plan-text.ts";
 
 const none = { assertions: [] };
 const STEPS = ["Enrich", "Score", "Find", "Find buyers", "Code: fit score", "Fit >= 70", "Look up v1"];
@@ -85,7 +84,7 @@ test("only what the plan says in the step's own item, section or row counts", ()
 
 test("a long section is never shown in part: the popup and the board say how many lines it has and what shows them", () => {
   const plan = `## Build steps\n\n- \`Enrich\`: ${QUOTE}.\n${Array.from({ length: 60 }, (_, i) => `- Note ${i}`).join("\n")}\n- None of this is built.\n`;
-  expect(review(plan, QUOTE)).toEqual(["Before you approve, read the plan about this stop in gw show acme/la-01: 63 lines, too many to show here", "No other line of plan.md is left. The whole plan: plays/acme/la-01/plan.md"]);
+  expect(review(plan, QUOTE)).toEqual(["Before you approve, read the plan about this stop in gw show acme/la-01: 63 lines, too many to show here", "No other line of plan.md is left besides those 63. The whole plan: plays/acme/la-01/plan.md"]);
   const whole = review(plan, QUOTE, "Enrich", Infinity);
   expect(whole).toHaveLength(65);
   expect(whole.at(-2)).toBe("  64 | - None of this is built.");
@@ -144,6 +143,9 @@ test("the plan's own text is shown without what looks like a secret, says so bes
   const v = "Zq7mPl2";
   for (const [line, shown] of [
     [`- **Token**: ${v}, never shared`, "- **Token**: …, never shared"],
+    ["password: Acme-2026!", "password: …"],
+    ["token: acme_2026, never shared", "token: …, never shared"],
+    ["the password is Acme-26! and never changes", "the password is … and never changes"],
     [`password: ${v}x hunter2024 and never again`, "password: … … and never again"],
     [`headers: {'X-Auth': '${v}', "Accept": "json"}`, `headers: {'X-Auth': '…', "Accept": "json"}`],
     [`Authorization: Bearer ${v} is never sent`, "Authorization: Bearer … is never sent"],
@@ -154,7 +156,7 @@ test("the plan's own text is shown without what looks like a secret, says so bes
     [`the call to ${KEY} never stops it`, "the call to … never stops it"],
   ]) expect(planTexts([line!])).toEqual([{ text: shown!, hidden: true }]);
   // Names, ids and long words are no secrets, whatever stands before them.
-  for (const line of ["token: never[^1]", "auth: OAuth2 or SOC2", "session: step12", "- Token: Rechtsschutzversicherungsgesellschaften", "token: neverStopTheRunWhenTheLookupFails", "key: wf_0abcdefghij1234567", "https://x.example/a?mode=never&n=25", "sk-ant-your-key-goes-here", "li_at: never-store-this-one-anywhere"]) expect(planTexts([line])).toEqual([{ text: line, hidden: false }]);
+  for (const line of ["token: never[^1]", "auth: OAuth2 or SOC2", "session: step12", "token: never-after-30-days!", "auth: RFC-6749", "session: FY-2026", "x-check: nd_4 must never", "token: `$.owner_id2`", "- Token: Rechtsschutzversicherungsgesellschaften", "token: neverStopTheRunWhenTheLookupFails", "key: wf_0abcdefghij1234567", "https://x.example/a?mode=never&n=25", "sk-ant-your-key-goes-here", "li_at: never-store-this-one-anywhere"]) expect(planTexts([line])).toEqual([{ text: line, hidden: false }]);
   const start = performance.now();
   planTexts(["token: x-a: ?a=b&c:d@e '".repeat(5_000)]);
   expect(performance.now() - start).toBeLessThan(4_000);
@@ -214,8 +216,8 @@ test("an error is shown without the values that sign in", () => {
     [`{\\"X-Api-Key\\": \\"${v}\\", \\"a\\": 1}`, `{\\"X-Api-Key\\": \\"…\\", \\"a\\": 1}`],
     [`[('x-session', '${v} ${v}')]`, "[('x-session', '…')]"],
     [`X-Auth-Token: ${v}\nStatus: 403`, "X-Auth-Token: … Status: 403"],
-    [`Authorization: Bearer ${v}\nStatus: 403`, "Authorization: … Status: 403"],
-    [`Cookie: a=${v}; b=${v}\nStatus: 403`, "Cookie: … Status: 403"],
+    [`Authorization: Bearer ${v}\nStatus: 403`, "Authorization: Bearer … Status: 403"],
+    [`Cookie: a=${v}; b=${v}\nStatus: 403`, "Cookie: a=…; b=… Status: 403"],
     [`auth_token=${v} was refused`, "auth_token=… was refused"],
     [`KeyError: '${KEY}'`, "KeyError: '…'"],
     ["4f9a2c7be1d04f9a2c7be1d0 is not a valid key", "… is not a valid key"],
@@ -236,4 +238,26 @@ test("an error is shown without the values that sign in", () => {
   const start = performance.now();
   errorShown("x-a: ?a=b&c:d@e '".repeat(20_000));
   expect(performance.now() - start).toBeLessThan(2_000);
+});
+
+test("an error keeps every plain word after a name that signs in, as the plan's text does", () => {
+  for (const error of ["Expired token: **never** stops", "auth: *shouldn’t* go on", "session: _nunca_ stops the run", "token: `avoid` this step", "X-Auth: rarely set, so the lookup failed"]) expect(errorShown(error)).toBe(error);
+  // A password someone typed goes whole all the same, and so does all of a link's query.
+  for (const [error, says] of [["password: hunter2 hunter3 never works", "password: … never works"], ["token: Acme-2026! never works", "token: … never works"], ["GET /v1?mode=never&key=plain failed", "GET /v1?mode=…&key=… failed"]]) expect(errorShown(error!)).toBe(says!);
+  // One plain word alone may be a password: then the whole error stays out, and is never turned round.
+  expect(errorShown("password: correcthorse")).toStartWith("its error holds what looks like a secret");
+});
+
+test("a section too long to show is counted in the last line too", () => {
+  const long = `# Plan\n\n## Build steps\n\n- \`Enrich\`: ${QUOTE}.\n${Array.from({ length: 45 }, (_, i) => `- Note ${i}`).join("\n")}\n`;
+  const last = (plan: string) => review(plan, QUOTE).at(-1);
+  expect(last(long)).toStartWith("No other line of plan.md is left besides those 48. The whole plan: ");
+  expect(last(`${long}\n## Risks\n\n- Slow.\n`)).toStartWith("2 other lines of plan.md besides those 48 aren't shown here and don't name this step;");
+});
+
+test("a table cell with marks inside the step's name is that step's own row", () => {
+  const plan = `| Node | On errors |\n|---|---|\n| **Enrich** company | ${QUOTE} |\n| **Enrich** | Goes on |\n`;
+  const names = ["Enrich", "Enrich company"];
+  expect(quoteOf(QUOTE, "Enrich company", plan, none, names)?.plan).toEqual([{ from: 2, to: 2 }]);
+  expect(quoteOf(QUOTE, "Enrich", plan, none, names)).toBeNull();
 });

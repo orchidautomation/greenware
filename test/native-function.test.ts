@@ -19,6 +19,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { callRecord, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { assumingNothing } from "./sample-play.ts";
 
 let t: TempFactory;
 const runner = new ScriptedRunner("function");
@@ -383,6 +384,42 @@ test("a dataset-backed function passes a graph check on the graph, and any other
   expect(errors).not.toContain("A2");
   writeFileSync(file(ref, "contract.json"), contract);
   expect((await runCurrentStage(t.f, ref, { runner: verify })).stage).toBe("gate_b");
+}, 60_000);
+
+for (const [cites, origin] of [[0, "record"], [3, "csv"], [3, "record"]] as const) test(`a function's check of the draft that also passed on real rows is recorded so, which clears an earlier failure of it: ${cites} ${origin} rows cited (ORCHID-796)`, async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");
+  const call = (...args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).json as any;
+  const onRows: Runner = { name: "graph and rows", async runStage() {
+    const snap = json(ref, "snapshot.json");
+    const wf = snap.workflowId;
+    call("workflows", "graph", "get", wf, "--mode", "full");
+    const held = call("workflows", "test-data", "list", wf).data as { id: string }[];
+    const rows = (held.length ? held : call("workflows", "test-data", "seed", wf).data as { id: string }[]).slice(0, 3).map((r) => r.id);
+    for (const row of rows) call("workflows", "test-data", "run", wf, "--rows", row);
+    const nodeId = snap.functionTarget.nodeIds[0];
+    writeFileSync(file(ref, "verification.json"), JSON.stringify({ snapshotId: snap.snapshotId, realRecordsTested: 3, verdicts: [
+      { id: "A1", status: "unverified", evidence: "not judged" },
+      // What it says of itself counts for nothing.
+      { id: "A2", status: "passed", nodeId, rowIds: rows.slice(0, cites), evidence: "graph read-back", onRecords: true },
+      { id: "A3", status: "unverified", evidence: "No holdout" },
+    ] }));
+    writeFileSync(file(ref, "verification.md"), "## Summary\nx\n## Assertions\nx\n## Real records tested\nx\n## Cost observed\nx\n## Fix list\nnone\n");
+    return { ok: true };
+  } };
+  const exec = ClayTwin.prototype.exec;
+  ClayTwin.prototype.exec = function (this: ClayTwin, ...a: Parameters<ClayTwin["exec"]>) {
+    const r = exec.call(this, ...a);
+    if (!r || r.exitCode || a[0].slice(0, 3).join(" ") !== "workflows test-data list") return r;
+    const json = JSON.parse(r.stdout);
+    for (const row of json.data) row.origin = origin;
+    return { ...r, stdout: JSON.stringify(json) };
+  } as typeof exec;
+  const play = await assumingNothing(() => runCurrentStage(t.f, ref, { runner: onRows })).finally(() => { ClayTwin.prototype.exec = exec; });
+  expect([play.stage, play.attempts.at(-1)!.errors]).toEqual(["gate_b", []]);
+  const { confirmedBy, onRecords } = json(ref, "verification.json").verdicts[1];
+  expect([cites, confirmedBy, onRecords]).toEqual([cites, "graph", cites && origin === "record" ? true : undefined]);
 }, 60_000);
 
 for (const skips of [false, true]) test(`a function's rows from a file nobody can vouch for aren't real records, and a failed run its report leaves out is said${skips ? ", also when the row's later run skipped that step" : ""} (ORCHID-782)`, async () => {

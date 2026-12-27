@@ -578,10 +578,15 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   // Before the evidence is hashed: the count a person sees is the engine's own.
   const assumed = assumptionReader(f, play, wf, snap.draftNodes ?? {});
-  for (const a of passed.filter((x) => !earned.has(x.id))) {
+  for (const a of passed) {
+    const was = earned.get(a.id);
+    if (was && was.confirmedBy !== "graph") continue;
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
     const rested = verdict.rowIds.filter((id) => byNode.get(verdict.nodeId ?? "")?.has(id)).map((id) => supplies.get(id) ?? "other");
-    earned.set(a.id, { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
+    const byRows: Earned = { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) };
+    // Those runs are all of this attempt.
+    if (!was) earned.set(a.id, byRows);
+    else if (byRows.confirmedBy === "records" && !byRows.assumptions && !byRows.unread) earned.set(a.id, { ...was, onRecords: true });
   }
   // Every test run on this draft that Greenware has a receipt for, the failed ones the report leaves out included.
   const onDraft = runsOnSnapshot(f, play, wf, snap.snapshotId);

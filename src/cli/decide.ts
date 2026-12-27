@@ -128,7 +128,8 @@ export function nextFor(play: PlayState, step: Next, width = termWidth()): strin
  * The rest of the engine's status message after its first clause (requirements, gold data still missing, a
  * credit warning), dimmed and wrapped so nothing a person decides on is hidden; warnings are red.
  * Past `max` parts the rest is counted, except a part that names a flag: the decision needs it, so it is
- * always here, and before how much was tested (ORCHID-799). Those lines are always here too, and take no other's place.
+ * always here, and before how much was tested (ORCHID-799). A part that says something failed or was refused is always here
+ * too, and so are the sample's lines, which take no other's place.
  * The full text stays in `gw show`.
  */
 export function detailLines(play: PlayState, width = termWidth(), max = 5): string[] {
@@ -138,13 +139,15 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
     if (/^\d+ \w+$/.test(piece) && parts.length) parts[parts.length - 1] += ` · ${piece}`;
     else parts.push(piece);
   }
+  // What failed, was refused or isn't so is never one of "3 more". gw writes these lines itself, in English.
+  const wrong = (x: string) => /\b(?:fail|refus)|\b(?:stopped|unverified|unreadable|not)\b|n['’]t\b/i.test(x);
   // Wrapped, not cut: these can carry the exact flag or file the decision needs.
   const flag = (x: string) => /(^|\s)--[a-z]/.test(x);
   const sample = parts.findIndex(isSampleLine);
   const needed = sample < 0 ? [] : parts.slice(sample).filter((x) => flag(x) && !isSampleLine(x));
   const ordered = sample < 0 ? parts : [...parts.slice(0, sample), ...needed, ...parts.slice(sample).filter((x) => !needed.includes(x))];
   const first = new Set(ordered.filter((x) => !isSampleLine(x)).slice(0, max));
-  const kept = ordered.filter((x) => first.has(x) || flag(x) || isSampleLine(x));
+  const kept = ordered.filter((x) => first.has(x) || flag(x) || isSampleLine(x) || wrong(x));
   const lines = kept.flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
   if (parts.length > kept.length) lines.push(dim(`  · ${parts.length - kept.length} more: gw show ${refString(play)}`));
   return lines;

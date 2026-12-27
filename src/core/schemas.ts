@@ -209,8 +209,8 @@ export const PlayState = z.object({
    * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
    */
   firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
-  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no Verify that records them has started yet. */
-  failedChecks: z.array(z.object({ id: z.string(), asks: z.string() })).optional().catch(undefined),
+  /** Checks that failed in an accepted report and that none has proven on real records since (failed-checks.ts), each with a hash of what the contract asks. Missing: no report was accepted since gw keeps this. `draft`: only a read of this draft showed the failure. `unread`: the earlier report can't be read, so nobody knows. */
+  failedChecks: z.array(z.object({ id: z.string(), asks: z.string(), draft: z.string().optional(), unread: z.literal(true).optional() })).optional().catch(undefined),
   /** Credits a person let this play's tests use beyond `maxCreditsPerPlay` (`gw test-more --credits`). */
   testCredits: z.array(z.object({ credits: z.number().int().positive(), by: z.string(), at: z.string() })).optional(),
   /**
@@ -1003,6 +1003,8 @@ export const Verification = z.object({
         rowIds: z.array(z.string().min(1)).default([]),
         /** Written by the engine: what a pass rests on; `file` and `copied` are rows nobody can show are the client's own (row-source.ts). A report from before this was kept has none (confirmed.ts works it out). */
         confirmedBy: z.enum(["records", "made_events", "graph", "file", "copied"]).optional().catch(undefined),
+        /** Written by the engine, for a check that a read of the draft confirms: enough real records passed it too, in runs of that same attempt (failed-checks.ts). */
+        onRecords: z.literal(true).optional().catch(undefined),
         /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
         assumptions: z.array(z.string()).optional().catch(undefined),
         /** Written by the engine: why it couldn't tell what the runs behind this verdict rest on, so it isn't counted as confirmed. */

@@ -21,7 +21,7 @@ import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf, snapshotRecord } from "./snapshot.ts";
 import { inSource } from "./test-sample.ts";
 import { oneLine } from "./reasons.ts";
-import { errorShown } from "./secrets.ts";
+import { errorShown } from "./plan-text.ts";
 import { checkExpectedStops } from "./expected-stops.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
 
@@ -404,6 +404,7 @@ function upstreamOf(ids: readonly string[], nodes: NonNullable<SnapshotRecord["d
 export interface Earned {
   status: "passed" | "step_tested";
   confirmedBy?: Verification["verdicts"][number]["confirmedBy"];
+  onRecords?: true;
   assumptions?: string[];
   unread?: string;
 }
@@ -589,6 +590,10 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const recordedTriggers = new Map(Object.entries(snap.planTriggers ?? {}).map(([id, name]) => [name, id]));
   const earned = new Map<string, Earned>();
   const assumed = assumptionReader(f, play, snap.workflowId, snap.draftNodes ?? {});
+  // The runs of the attempt that wrote this report. The ones before it are what an earlier failure may rest on.
+  const attempt = play.attempts.filter((a) => a.stage === "verify").at(-1);
+  const begun = Date.parse(attempt?.wroteFrom ?? attempt?.startedAt ?? "");
+  const newRuns = new Set(started.runs.filter((r) => r.at >= begun).map((r) => r.runId));
   for (const assertion of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === assertion.id);
     if (verdict?.status !== "passed" && verdict?.status !== "step_tested") continue;
@@ -611,7 +616,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     // A deterministic graph read is proven by the graph in any play (ORCHID-733).
     const graphErrors = check === "graph" ? [...offPath, ...rowlessPassErrors(assertion.id, check, verdict.nodeId ?? "", snap.workflowId, calls)] : null;
     if (graphErrors && !graphErrors.length) {
-      earned.set(assertion.id, { status: "passed", confirmedBy: "graph" });
+      const again = pairs.filter(([run, row]) => newRuns.has(run) && verdict.rowIds.includes(row) && reached.has(row));
+      const onRecords = restsOn([...new Set(again.map(([, row]) => row))].map(supplyOf), minRows) === "records" && !byRows().length && !Object.keys(assumed(again.map(([run]) => run), pathIds.flat())).length;
+      earned.set(assertion.id, { status: "passed", confirmedBy: "graph", ...(onRecords ? { onRecords } : {}) });
       continue;
     }
     // Rows prove any check they reached, a graph or step test's included. Verify's own "step_tested" claims none.
@@ -702,7 +709,7 @@ export function recordRealRows(dir: string, counted: number, told: ToldRows = {}
   const { csvRows, ownRows, runRows, stopped, runsUnread, suppliersRead, fromSource, expectedStops, ...rest } = report;
   const right = report.realRecordsTested === counted;
   // So is what each verdict rests on: a step test Verify called a pass is recorded as one here.
-  const verdicts = ((report.verdicts ?? []) as Record<string, unknown>[]).map(({ confirmedBy, assumptions, unread, ...verdict }) => ({ ...verdict, ...found.earned.get(String(verdict.id)) }));
+  const verdicts = ((report.verdicts ?? []) as Record<string, unknown>[]).map(({ confirmedBy, onRecords, assumptions, unread, ...verdict }) => ({ ...verdict, ...found.earned.get(String(verdict.id)) }));
   const next = { ...rest, verdicts, realRecordsTested: counted, ...told, ...(found.stopped ? { stopped: found.stopped } : {}), ...(found.runsUnread ? { runsUnread: found.runsUnread } : {}), ...(found.meant?.length ? { expectedStops: found.meant } : {}) };
   if (canonical(report) !== canonical(next)) writeJson(file, next);
   if (right) return;

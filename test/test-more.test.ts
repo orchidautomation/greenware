@@ -7,14 +7,16 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { failedOnDisk, failedSoFar } from "../src/core/failed-checks.ts";
 import * as fsutil from "../src/core/fsutil.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { creditLimit } from "../src/core/meter.ts";
 import { loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
-import { Verification } from "../src/core/schemas.ts";
+import { type PlayState, Verification } from "../src/core/schemas.ts";
 import { testMore } from "../src/core/test-more.ts";
+import { verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import type { TempFactory } from "./helpers.ts";
-import { approved, greedy, runner, type Seen, type Verifier, where } from "./sample-play.ts";
+import { approved, assumingNothing, greedy, runner, type Seen, type Verifier, where } from "./sample-play.ts";
 
 /** ORCHID-799: what `gw test-more` keeps, and what a person sees before it spends. */
 
@@ -167,7 +169,7 @@ test("a check that failed is still said to have failed at Gate B when a later re
     play = await verify(["A1", "A3"]);
     expect(confirmedOpening(t.f, play)).toContain(FAILED);
     testMore(t.f, ref, { credits: 100 });
-    play = await verify(["A1", "A3", "A4"]);
+    play = await assumingNothing(() => verify(["A1", "A3", "A4"]));
     expect([where(play), play.failedChecks]).toEqual(["gate_b gate", []]);
     expect(confirmedOpening(t.f, play).join(" ")).not.toContain("A4 failed");
   }
@@ -207,18 +209,140 @@ test("a check that failed under an older gw, which kept no record of it, is on r
     expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nA4 failed");
     expect(confirmedOpening(t.f, play)).toContain(FAILED);
   }
-  // A report of a plan that was replaced since says nothing of this one, and neither does one no attempt was accepted with.
+  // A report on a plan that was replaced since was about other checks, and none was accepted where no Verify succeeded.
   const { failedChecks: _, ...play } = loadPlay(t.f, ref);
-  writeFileSync(join(playDir(t.f, ref), "verification.json"), JSON.stringify({ ...report(), verdicts: report().verdicts.map((v) => (v.id === "A4" ? { ...v, status: "failed" } : v)) }));
   const last = play.attempts.filter((a) => a.stage === "verify").at(-1)!;
   const at = (ms: number) => new Date(Date.parse(last.startedAt) + ms).toISOString();
-  expect(failedOnDisk(t.f, play, last, at(-1000)).map((x) => x.id)).toEqual(["A4"]);
-  expect(failedOnDisk(t.f, play, last, at(1000))).toEqual([]);
-  expect(failedOnDisk(t.f, play, { ...last, outcome: "flawed" }, at(-1000))).toEqual([]);
-  expect(failedOnDisk(t.f, { ...play, failedChecks: [] }, last, at(-1000))).toEqual([]);
+  expect(failedOnDisk(t.f, play, at(1000))).toBeUndefined();
+  expect(failedOnDisk(t.f, { ...play, attempts: play.attempts.filter((a) => a.stage !== "verify") }, at(-1000))).toBeUndefined();
+  expect(failedOnDisk(t.f, { ...play, failedChecks: [] }, at(-1000))).toEqual([]);
 }, 120_000);
 
-test("only real records, or the read of the draft a check asks for, clear a failure", async () => {
+/** The play as an older gw left it: no record of what failed. */
+const olderGw = (change: (play: PlayState) => PlayState = (p) => p) => {
+  const { failedChecks: _, ...older } = loadPlay(t.f, ref);
+  savePlay(t.f, change(older));
+};
+const UNREAD = "Greenware can't read what an earlier test found of ";
+const verdict4 = (change: object) => writeFileSync(join(playDir(t.f, ref), "verification.json"), JSON.stringify({ ...report(), verdicts: report().verdicts.map((v) => (v.id === "A4" ? { id: "A4", rowIds: [], evidence: "x", ...change } : v)) }));
+
+test("an older gw's report that was edited, or is gone, never reads as nothing failed", async () => {
+  for (const spoil of [() => verdict4({ status: "unverified" }), () => rmSync(join(playDir(t.f, ref), "verification.json"))]) {
+    await stoppedOnA4();
+    olderGw();
+    spoil();
+    resetForRetry(t.f, ref);
+    const seen: Seen[] = [];
+    const play = await verify([], {}, seen);
+    expect(where(play)).toBe("gate_b gate");
+    expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nWhat an earlier test found of A1");
+    const said = confirmedOpening(t.f, play).find((l) => l.startsWith(UNREAD))!;
+    expect(said).toMatch(/A4, so any of them may have failed in it\. No test on real records has shown them working since\.$/);
+    expect(play.statusMessage).toContain(said);
+    expect(confirmedInShort(confirmedChecks(t.f, play)!).join()).toContain("what an earlier test found of ");
+  }
+}, 120_000);
+
+test("an older gw's failure is kept in the write that opens Verify's attempt, and past an attempt that was blocked or killed", async () => {
+  await stoppedOnA4();
+  olderGw();
+  resetForRetry(t.f, ref);
+  const write = spyOn(fsutil, "writeAtomic");
+  let opened: PlayState | undefined;
+  try {
+    await verify([]);
+    opened = write.mock.calls.filter(([path]) => path === join(playDir(t.f, ref), "state.json")).map(([, text]) => JSON.parse(String(text)) as PlayState).find((p) => p.stage === "verify" && p.attempts.at(-1)!.outcome === undefined);
+  } finally {
+    write.mockRestore();
+  }
+  expect(opened!.failedChecks!.map((x) => x.id)).toEqual(["A4"]);
+  for (const outcome of ["blocked", "interrupted"] as const) {
+    await stoppedOnA4();
+    olderGw((p) => ({ ...p, attempts: [...p.attempts, { ...p.attempts.at(-1)!, attempt: 9, outcome }] }));
+    const play = loadPlay(t.f, ref);
+    expect([outcome, failedOnDisk(t.f, play, play.attempts[0]!.startedAt)!.map((x) => x.id)]).toEqual([outcome, ["A4"]]);
+    // Killed while its agent worked, that attempt had taken the report's hash away: what it calls failed still counts.
+    const cut = failedOnDisk(t.f, { ...play, verifiedReportHash: undefined }, play.attempts[0]!.startedAt)!;
+    expect(cut.find((x) => x.id === "A4")!.unread).toBeUndefined();
+    expect(cut.filter((x) => x.unread).map((x) => x.id)).toContain("A1");
+  }
+}, 120_000);
+
+test("a check of the draft that failed on three real rows is still said to have failed when a retry reads the same draft and passes it", async () => {
+  ({ t, ref } = await approved(13, [], "A4"));
+  t.f.config.maxBuildLoops = 0;
+  expect(where(await verify(["A1", "A3"], { fails: ["A4"], failedOn: 3 }))).toBe("verify manual");
+  const failedOn = report().runs.slice(0, 3);
+  expect(report().verdicts.find((v) => v.id === "A4")!.rowIds).toEqual(failedOn.map((r) => r.rowId));
+  const draft = JSON.parse(file("snapshot.json")).draftNodes;
+  resetForRetry(t.f, ref);
+  const play = await verify([], { reads: ["A4"] });
+  expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status, JSON.parse(file("snapshot.json")).draftNodes]).toEqual(["gate_b gate", "passed", draft]);
+  expect(confirmedChecks(t.f, play)!.by.graph).toContain("A4");
+  expect(confirmedOpening(t.f, play)).toContain(FAILED);
+  expect(play.statusMessage).toContain(FAILED);
+  // Citing the rows it failed on, with no new run, shows nothing new either, whatever its report says of itself.
+  verdict4({ status: "passed", nodeId: report().verdicts.find((v) => v.id === "A4")!.nodeId, rowIds: failedOn.map((r) => r.rowId), confirmedBy: "graph", onRecords: true });
+  writeFileSync(join(playDir(t.f, ref), "verification.json"), JSON.stringify({ ...report(), runs: failedOn }));
+  expect(await assumingNothing(() => verifyRunEvidence(t.f, play))).toEqual([]);
+  expect(failedSoFar(t.f, play).map((x) => x.id)).toEqual(["A4"]);
+  // New runs on real records do, but not when a simulated search on the way made up its answer.
+  testMore(t.f, ref, { credits: 100 });
+  expect((await verify(["A1", "A3", "A4"])).failedChecks!.map((x) => x.id)).toEqual(["A4"]);
+  testMore(t.f, ref, { credits: 100 });
+  const proven = await assumingNothing(() => verify(["A1", "A3", "A4"], { keep: false }));
+  expect(confirmedChecks(t.f, proven)!.by.graph).toContain("A4");
+  expect(proven.failedChecks).toEqual([]);
+}, 180_000);
+
+test("a rejection or a reopened plan reads an older gw's report before it lets go of it", async () => {
+  ({ t, ref } = await approved(13));
+  expect(where(await verify(["A1", "A3"]))).toBe("gate_b gate");
+  olderGw();
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "test the scoring step once more" });
+  // Nothing failed in it, and it was still the accepted one: nothing is left to say, and nothing is called unreadable.
+  expect(loadPlay(t.f, ref).failedChecks).toEqual([]);
+  await stoppedOnA4();
+  olderGw();
+  reopenGate(t.f, ref, { gate: "A", comment: "send the matches to the owners instead" });
+  expect(loadPlay(t.f, ref).failedChecks!.map((x) => [x.id, x.unread])).toEqual([["A4", undefined]]);
+}, 120_000);
+
+test("a failure seen on real records isn't cleared by reading the same draft, nor by reading another one", async () => {
+  await stoppedOnA4();
+  // A check of the draft itself, as its contract tool says, that failed on three real rows.
+  const contract = JSON.parse(file("contract.json"));
+  writeFileSync(join(playDir(t.f, ref), "contract.json"), JSON.stringify({ ...contract, assertions: contract.assertions.map((a: { id: string }) => (a.id === "A4" ? { ...a, kind: "deterministic", tool: "workflows graph get" } : a)) }));
+  const [before, rows] = [{ ...loadPlay(t.f, ref), failedChecks: [] }, report().runs.slice(0, 3)];
+  const failed = (verdict: object) => { verdict4({ status: "failed", ...verdict }); return { ...before, failedChecks: failedSoFar(t.f, before) }; };
+  const read = (play: PlayState) => { verdict4({ status: "passed", confirmedBy: "graph" }); return failedSoFar(t.f, play).map((x) => x.id); };
+  const rebuilt = () => {
+    const snap = JSON.parse(file("snapshot.json"));
+    const [id, node] = Object.entries<{ hash: string }>(snap.draftNodes)[0]!;
+    const { mac: _, ...body } = { ...snap, draftNodes: { ...snap.draftNodes, [id]: { ...node, hash: `${node.hash}0` } } };
+    writeFileSync(join(playDir(t.f, ref), "snapshot.json"), JSON.stringify(signRecord(t.f.root, body)));
+  };
+  const saved = file("snapshot.json");
+  const onRows = failed({ rowIds: rows.map((r) => r.rowId) });
+  const inRun = failed({ evidence: `the step stopped in ${rows[0]!.runId}` });
+  const onDraft = failed({ evidence: "the graph has no such step" });
+  // One kept before gw said what showed it counts as seen on records.
+  const older = { ...before, failedChecks: onDraft.failedChecks.map(({ id, asks }) => ({ id, asks })) };
+  expect([onRows, inRun, onDraft, older].map(read)).toEqual([["A4"], ["A4"], ["A4"], ["A4"]]);
+  rebuilt();
+  expect([onRows, inRun, onDraft, older].map(read)).toEqual([["A4"], ["A4"], [], ["A4"]]);
+  // Once seen on records, a later failure that only reads the draft doesn't make it less.
+  writeFileSync(join(playDir(t.f, ref), "snapshot.json"), saved);
+  verdict4({ status: "failed", evidence: "the graph has no such step" });
+  const again = { ...onRows, failedChecks: failedSoFar(t.f, onRows) };
+  rebuilt();
+  expect(read(again)).toEqual(["A4"]);
+  // Real records clear any of them.
+  verdict4({ status: "passed", confirmedBy: "records" });
+  expect([onRows, inRun, onDraft, older].map((p) => failedSoFar(t.f, p))).toEqual([[], [], [], []]);
+}, 120_000);
+
+test("only real records clear a failure that was seen on them", async () => {
   await stoppedOnA4();
   const play = loadPlay(t.f, ref);
   const with4 = (verdict: object) => {
@@ -230,7 +354,7 @@ test("only real records, or the read of the draft a check asks for, clear a fail
     // Whatever the check rests on now, the person hears that it failed; once it fails again, that is what they hear.
     expect([verdict, confirmedOpening(t.f, play).includes(FAILED)]).toEqual([verdict, verdict.status !== "failed"]);
   }
-  for (const confirmedBy of ["records", "graph"]) expect([confirmedBy, with4({ status: "passed", confirmedBy })]).toEqual([confirmedBy, []]);
+  for (const [confirmedBy, left] of [["graph", ["A4"]], ["records", []]] as const) expect([confirmedBy, with4({ status: "passed", confirmedBy })]).toEqual([confirmedBy, [...left]]);
 });
 
 test("from Gate B, the play is saved once: at no moment does it say it waits at a gate it has left", async () => {
