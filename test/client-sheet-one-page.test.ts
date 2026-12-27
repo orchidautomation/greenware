@@ -131,7 +131,7 @@ describe("the reps", () => {
     expect(fact(`reps.${RILEY}`)!.says).toContain("Riley Novak");
     const loose = [`reps.${RILEY}=Pat Osei, pat@acme.example`];
     const o = yes(loose);
-    expect(o).toMatchObject({ kind: "read", reads: [{ keys: [`reps.${RILEY}`], lines: [expect.stringContaining("Pat Osei, pat@acme.example, active")] }], corrections: [`reps.${RILEY}=Pat Osei, pat@acme.example, active`] });
+    expect(o).toMatchObject({ kind: "read", reads: [{ keys: [`reps.${RILEY}`], lines: [expect.stringContaining("Pat Osei still works there and gets the work, at pat@acme.example")] }], corrections: [`reps.${RILEY}=Pat Osei, pat@acme.example, active`] });
     expect(reps()).toEqual([["Riley Novak", "riley@acme.example", "active"]]);
     if (o.kind !== "read") throw new Error("not read back");
     expect(yes(o.corrections, o.hash)).toMatchObject({ kind: "approved" });

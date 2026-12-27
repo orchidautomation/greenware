@@ -39,7 +39,8 @@ import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { leftSinceBuild, nothingHandedOff, nothingReachedARep, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
+import { leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { sendLines } from "./send-to.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -385,13 +386,12 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
-  const nobody = play.deliverable === "workflow" ? nothingReachedARep(f, play) : null;
-  const some = play.deliverable === "workflow" ? someHeld(f, play) : null;
-  return [...plainLines([...ledger, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report)];
+  const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
+  return [...plainLines([...ledger, ...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B"), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report)];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -443,7 +443,8 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     const listed = r.draftSteps;
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
-    if (play.deliverable === "workflow" && nothingReachedARep(f, play)) warnings.push("nothing was handed off in testing");
+    const handed = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;
+    if (handed) warnings.push(handed);
     if (r.sentToBuild.length) warnings.push(`${r.sentToBuild.length} fix${r.sentToBuild.length === 1 ? "" : "es"} not confirmed`);
     if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
   }
@@ -497,7 +498,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B", steps?
     }
     return plainLine(parts.join(" · "));
   }
-  if (play.deliverable === "workflow" && nothingReachedARep(f, play)) parts.unshift("nothing was handed off in testing");
+  const got = play.deliverable === "workflow" ? whoGotRows(f, play)?.short : null;
+  if (got) parts.unshift(got);
   const r = gateBReport(f, play, steps);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);

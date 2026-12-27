@@ -735,7 +735,7 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
     }
     // Clay's reference says only that the summary's label is a text: it may be the rule's id or its name.
     const label = str(e.routingCriteria);
-    const rule = e.ruleId ?? e.routeId ?? (label ? rules.get(from)?.find((r) => r.id === label || r.name === label)?.id : undefined);
+    const rule = e.ruleId ?? e.routeId ?? e.transitionId ?? (label ? rules.get(from)?.find((r) => r.id === label || r.name === label)?.id : undefined);
     return [{ from, to, ...(typeof rule === "string" ? { rule } : {}), isDefault: e.isDefaultRoute === true || (rule === undefined && /^(?:default|else)$/i.test(label)) }];
   };
   const edges = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
@@ -758,21 +758,15 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
   return complete ? [...own, ...added(outgoing), ...added(summarised)] : null;
 }
 
-/**
- * Whether a run takes each connection of a draft, when `is` says what a conditional's rule comes to: true, false, or
- * null when it can't be told. Null when a connection can't be read.
- */
-export function routesWhen(graph: unknown, is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null; isDefault: boolean }[] | null {
-  if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
-  const nodes = graph.nodes as Raw[];
-  return routesOf(nodes, isRecord(graph.summary) ? graph.summary.edges : [])?.map((e) => {
-    const gate = nodes.find((n) => idOf(n) === e.from);
-    const answers = gate && e.isDefault ? rulesOf(gate).map((r) => is(gate, r.condition)) : [];
-    const rule = gate && ruleOf(gate, e);
-    // The default route runs only when no rule is true.
-    const taken = answers.length ? (answers.includes(true) ? false : answers.every((x) => x === false) ? true : null) : rule ? is(gate!, rule.condition) : null;
-    return { from: e.from, to: e.to, taken, isDefault: e.isDefault };
-  }) ?? null;
+/** Every connection of a draft and the route it is, or null when one can't be read. */
+export const draftRoutes = (graph: unknown): Route[] | null =>
+  isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? routesOf(graph.nodes as Raw[], isRecord(graph.summary) ? graph.summary.edges ?? [] : []) : null;
+
+/** The fixed value a step's field holds, through a merge that holds it too, or undefined when nothing settles it. */
+export function fixedField(graph: unknown, node: Raw, field: string): unknown {
+  const nodes = isRecord(graph) && Array.isArray(graph.nodes) ? (graph.nodes as unknown[]).filter(isRecord) : [];
+  const value = fixedInput(node, field, { byId: new Map(nodes.map((n) => [idOf(n), n])), triggers: new Set(nodes.filter((n) => n.nodeType === "trigger").map(idOf)), given: NOTHING_FIXED });
+  return value instanceof AtMost ? value.held : value;
 }
 
 const idOf = (n: Raw) => str(n.id) || str(n.nodeId);
@@ -1132,6 +1126,48 @@ function checksOf(way: Way, e: Route): Check[] {
       ...(source ? { from: { name: nameOf(source), nodeType: str(source.nodeType) } } : {}),
     };
   });
+}
+
+/** One route from a conditional to another step: whether the draft's fixed values keep it shut in a test, and which of the inputs it tests are fixed and which come from the row. */
+export interface RouteTest { rule?: string; isDefault: boolean; shut: boolean; /** Its rules can be read; code and an agent's choice can't. */ read: boolean; fixed: string[]; row: string[] }
+
+export function routeTests(graph: unknown, from: string, to: string): RouteTest[] {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  return (way?.routes ?? []).filter((e) => e.from === from && e.to === to).map((e) => {
+    const gate = way!.draft.byId.get(from);
+    const read = !!gate && rulesOf(gate).length > 0;
+    const props = gate && isRecord(gate.inputSchema) && isRecord(gate.inputSchema.properties) ? Object.keys(gate.inputSchema.properties) : [];
+    const inputs = [...new Set(read ? checksOf(way!, e).map((c) => c.input) : props)];
+    const isFixed = (x: string) => !!gate && fixedInput(gate, x, way!.draft) !== undefined;
+    return { ...(e.rule ? { rule: e.rule } : {}), isDefault: e.isDefault, shut: way!.blocked(e), read, fixed: inputs.filter(isFixed), row: inputs.filter((x) => !isFixed(x)) };
+  });
+}
+
+/** The value a draft fixes on a step's input, by the step's id; undefined when a row gives it. */
+export function fixedInputOf(graph: unknown, nodeId: string, input: string): unknown {
+  const draft = wayThrough(graph, null, NOTHING_FIXED)?.draft;
+  const node = draft?.byId.get(nodeId);
+  const value = node && fixedInput(node, input, draft!);
+  return value instanceof AtMost ? value.held : value;
+}
+
+/** The rules of a conditional in their order, with the steps each leads to and whether the draft's fixed values keep it false. None for one written in code. */
+export function rulesInOrder(graph: unknown, gateId: string): { id: string; to: string[]; shut: boolean }[] {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  const gate = way?.draft.byId.get(gateId);
+  return gate ? rulesOf(gate).map((x) => ({ id: str(x.id), to: (way!.routes ?? []).filter((e) => e.from === gateId && !e.isDefault && e.rule === x.id).map((e) => e.to), shut: settled(x.condition, (input) => fixedInput(gate, input, way!.draft)) === false })) : [];
+}
+
+/** What the code of a conditional reads: its inputs, without those it never asks for when that can be told. */
+export function codeReads(graph: unknown, gateId: string): string[] {
+  const gate = wayThrough(graph, null, NOTHING_FIXED)?.draft.byId.get(gateId);
+  const inputs = gate && isRecord(gate.inputSchema) && isRecord(gate.inputSchema.properties) ? Object.keys(gate.inputSchema.properties) : [];
+  const code = gate ? str(gate.code) : "";
+  const ASKS = /\bcontext\.get_input\(\s*(["'])(\w+)\1/g;
+  // Any other use of `context` than asking for one input by name, or taking a route, could read them all.
+  const plain = /^\s*(?:#[^\n]*\n\s*)*def handler\(context\):/.test(code) && !/\bcontext\b/.test(code.replace("handler(context)", "").replace(ASKS, "").replace(/\bcontext\.transition_to\(/g, ""));
+  const asked = new Set([...code.matchAll(ASKS)].map((m) => m[2]!));
+  return plain ? inputs.filter((x) => asked.has(x)) : inputs;
 }
 
 /** The checks every way to a step goes through, which hold nothing off as the draft stands. */

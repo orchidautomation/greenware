@@ -965,7 +965,7 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
   if (!existsSync(planFile) || !section(readFileSync(planFile, "utf8"), "## Graph")) return; // the heading check reports it
   const plan = planGraph(dir);
   if (!plan) {
-    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to |, then |---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | (— for a node that ends the run)');
+    errors.push('plan.md: "## Graph" has no node table, so nobody can check that Build makes the graph you planned. Start the section with | Node | Type | Goes to | Who gets it |, then |---|---|---|---|, then one row per node, e.g. | Suppression check | tool | Fit score, Rejected | nobody | (— for a node that ends the run)');
     return;
   }
   const scope = { nodes: plan.graph.nodes, ...pathTriggers(dir, triggers) };

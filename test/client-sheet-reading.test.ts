@@ -39,7 +39,7 @@ test("a refresh says a new owner is a guess, with why, and never as if somebody 
   found([owner(1), owner(2, { name: "Sam Idris", email: "sam@acme.example", from: "Clay's users" }), owner(3)]);
   const { sheet: now, changes } = await refreshSheet(t.f, "acme", reps());
   const said = flat(sinceLines(now, changes!, 80));
-  expect(said).toContain("reps.own2 was: nothing now: own2 is Sam Idris, sam@acme.example, active guess: Clay's users; 2 won and 1 open deal");
+  expect(said).toContain("reps.own2 was: nothing now: own2 is Sam Idris, sam@acme.example, not known whether they still work there guess: Clay's users; 2 won and 1 open deal");
   expect(said).toMatch(/reps\.own3 was: nothing now: own3 isn't on the list, so what they own is held asked: .*3 won and 1 open deal Who is owner own3\?/);
   // The same where a yes finds that the page has changed.
   const old = await approve(t.f, "acme", { expect: "000000000000", corrections: [], parts: reps(), width: 80 });

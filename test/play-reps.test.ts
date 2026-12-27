@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
+import { clientReps, renderReps } from "../src/cli/client-reps.ts";
 import { addClient, clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { draftDrift } from "../src/core/freeze.ts";
 import { prepareStageContext } from "../src/core/context.ts";
@@ -12,14 +13,15 @@ import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
-import { askForReps, noteHandoffs, nothingHandedOff, nothingReachedARep, readRepAnswer, repsUnread, someHeld, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION } from "../src/core/play-reps.ts";
+import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repOf, saveReps } from "../src/core/reps.ts";
+import { FIND_NODE, loadReps, readRep, repsPart, type RepsRecord, repOf, saveReps, WHO_NODE, whoCode } from "../src/core/reps.ts";
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { handoffPlay } from "./handoff-play.ts";
 import { approveShown, cutShort, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(110_000);
@@ -28,41 +30,6 @@ const RILEY = "005SIM000000001AAA";
 const SAM = "005SIM000000002AAA";
 const PAT = "005SIM000000003AAA";
 const EMAIL = "riley.novak@acme.example";
-
-/** The sample play with its review handed to the account's rep: the scenario's own Plan and Build, with the reps step in. */
-function overlay(): string {
-  const dir = mkdtempSync(join(tmpdir(), "gw-reps-"));
-  const from = join(PACKAGE_ROOT, "fixtures", "scripted", "lookalikes");
-  const edit = (path: string, ...swaps: [string, string][]) => {
-    let text = readFileSync(join(dir, path), "utf8").replaceAll('"../../../../src/', `"${PACKAGE_ROOT}/src/`).replaceAll('"../../', `"${PACKAGE_ROOT}/fixtures/scripted/`);
-    for (const [a, b] of swaps) {
-      if (!text.includes(a)) throw new Error(`${path} has no ${a}`);
-      text = text.replace(a, () => b);
-    }
-    writeFileSync(join(dir, path), text);
-  };
-  for (const stage of ["plan", "build"]) cpSync(join(from, stage), join(dir, stage), { recursive: true });
-  edit("plan/script.ts");
-  edit("plan/plan.md", ["| Code: review card | code | Audiences: pending_ae_review |", `| Code: review card | code | Account owner |\n| Account owner | code | ${REPS_NODE} |\n| ${REPS_NODE} | code | Has a rep? |\n| Has a rep? | conditional | Look the rep up, Held: no rep |\n| Look the rep up | tool | Still active? |\n| Still active? | code | Active? |\n| Active? | conditional | Live handoff?, Held: inactive |\n| Live handoff? | conditional | Handoff, Audiences: pending_ae_review |\n| Held: inactive | code | — |\n| Held: no rep | code | — |\n| Handoff | tool | Audiences: pending_ae_review |`]);
-  edit("build/script.ts",
-    ["const terminals:", `const pin = (path: string) => ({ type: "string", sourceNodeId: reps, sourcePath: "$." + path });
-const owner = node("owner", { nodeType: "code", name: "Account owner", outputSchema: { owner_id: "string" }, inputSchema: { type: "object", properties: { domain: { type: "string", sourceNodeId: trig.workflowNodeId, sourcePath: "$.domain" } } }, code: \`def handler(context):\\n    only = \${JSON.stringify(process.env.TEST_ONLY ?? "")}\\n    return {"owner_id": \${JSON.stringify(process.env.TEST_OWNER ?? "")} if only in ("", context.get_input("domain")) else ""}\\n\`, incomingEdges: [{ sourceNode: ppl }] });
-const reps: string = node("reps", { nodeType: "code", name: "${REPS_NODE}", code: readFileSync(".greenware/context/client/reps/reps.py", "utf8"), inputSchema: { type: "object", properties: { owner_id: { type: "string", sourceNodeId: owner, sourcePath: "$.owner_id" } } }, outputSchema: { rep_id: "string", rep_name: "string", rep_email: "string", took_over_from: "string", rep_missing: "string" }, incomingEdges: [{ sourceNode: owner }] });
-const has = node("has-rep", { nodeType: "conditional", name: "Has a rep?", conditionalMode: "rules", inputSchema: { type: "object", properties: { rep_missing: pin("rep_missing") } }, rulesConditionalConfig: { rules: [{ id: "rep", name: "Rep", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["rep_missing"], operator: "Equal", value: "" }] } }] }, incomingEdges: [{ sourceNode: reps }] });
-const pinOf = (node: string, path: string) => ({ type: "string", sourceNodeId: node, sourcePath: path });
-const look = node("look", { nodeType: "tool", name: "Look the rep up", inputSchema: { type: "object", properties: { rep_id: pin("rep_id") } }, tools: [{ toolType: "clay_action", actionKey: "salesforce-lookup-via-soql", actionPackageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", inputMappingConfig: { soql_query: ref("SELECT Id, IsActive FROM User WHERE Id = '{{rep_id}}' LIMIT 1") } }], incomingEdges: [{ sourceNode: has, ruleId: "rep" }] });
-const works = node("works", { nodeType: "code", name: "Still active?", inputSchema: { type: "object", properties: { found: pinOf(look, "$"), rep_id: pin("rep_id") } }, outputSchema: { rep_inactive: "string" }, code: 'def handler(context):\\n    rows = ((context.get_input("found") or {}).get("result") or {}).get("records") or []\\n    ok = len(rows) == 1 and rows[0].get("IsActive") is True\\n    return {"rep_inactive": "" if ok else "held: owner " + context.get_input("rep_id") + " is not active in the CRM"}\\n', incomingEdges: [{ sourceNode: look }] });
-const active = node("active", { nodeType: "conditional", name: "Active?", conditionalMode: "rules", inputSchema: { type: "object", properties: { rep_inactive: pinOf(works, "$.rep_inactive") } }, rulesConditionalConfig: { rules: [{ id: "yes", name: "Active", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["rep_inactive"], operator: "Equal", value: "" }] } }] }, incomingEdges: [{ sourceNode: works }] });
-const gone = node("gone", { nodeType: "code", name: "Held: inactive", inputSchema: { type: "object", properties: { why: pinOf(works, "$.rep_inactive") } }, outputSchema: { status: "string" }, code: 'def handler(context):\\n    return {"status": context.get_input("why")}\\n', incomingEdges: [{ sourceNode: active, isDefaultRoute: true }] });
-const live = node("live-handoff", { nodeType: "conditional", name: "Live handoff?", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: { type: "string", sourceNodeId: settings, sourcePath: "$.run_mode" } } }, rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }] } }] }, incomingEdges: [{ sourceNode: active, ruleId: "yes" }] });
-const handoff = node("handoff", { nodeType: "tool", name: "Handoff", inputSchema: { type: "object", properties: { rep_email: pin("rep_email") } }, tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { recipientType: lit("email"), recipient: ref("{{rep_email}}"), summary: lit("An account to review") } }], incomingEdges: [{ sourceNode: live, ruleId: "live" }] });
-const held = node("held", { nodeType: "code", name: "Held: no rep", inputSchema: { type: "object", properties: { rep: { type: "object", sourceNodeId: reps, sourcePath: "$" } } }, outputSchema: { status: "string" }, code: 'def handler(context):\\n    return {"status": context.get_input("rep")["rep_missing"]}\\n', incomingEdges: [{ sourceNode: has, isDefaultRoute: true }] });
-const terminals:`],
-    ['"held:pending_ae_review", { sourceNode: ppl }]', '"held:pending_ae_review", { sourceNode: live, isDefaultRoute: true }]'],
-    ["...terminals,", `{ id: owner, name: "Account owner", nodeType: "code" }, { id: reps, name: "${REPS_NODE}", nodeType: "code" }, { id: has, name: "Has a rep?", nodeType: "conditional" }, { id: live, name: "Live handoff?", nodeType: "conditional" }, { id: handoff, name: "Handoff", nodeType: "tool" }, { id: held, name: "Held: no rep", nodeType: "code" }, { id: look, name: "Look the rep up", nodeType: "tool" }, { id: works, name: "Still active?", nodeType: "code" }, { id: active, name: "Active?", nodeType: "conditional" }, { id: gone, name: "Held: inactive", nodeType: "code" }, ...terminals,`],
-    ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the rep lookup" },`]);
-  return dir;
-}
 
 let fixture: string;
 let atGate: Factory;
@@ -76,7 +43,7 @@ async function toGateA(f: Factory, id: string) {
   return advance(f, ref, { runner: runner() });
 }
 beforeAll(async () => {
-  fixture = overlay();
+  fixture = handoffPlay();
   const made = tempFactory({ gold: true });
   roots.push(made.f.root, fixture);
   const play = await toGateA(made.f, "p-01");
@@ -89,7 +56,7 @@ beforeEach(() => {
   cpSync(atGate.root, root, { recursive: true });
   t = { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 });
-afterEach(() => { t.cleanup(); delete process.env.TEST_OWNER; delete process.env.TEST_ONLY; });
+afterEach(() => { t.cleanup(); delete process.env.TEST_OWNER; delete process.env.TEST_OWNERS; });
 
 const dir = () => playDir(t.f, REF);
 const prereqs = () => JSON.parse(readFileSync(join(dir(), "prereqs.json"), "utf8"));
@@ -184,7 +151,7 @@ test("several owners: in the order asked, or by ID", () => {
 });
 
 /** The list as a read that found these owners left it, with the question Plan asks about them. */
-function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string }[]): Record<string, unknown> {
+function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string; active?: true; says?: { name?: string; email?: string; won: number; open: number }[] }[]): Record<string, unknown> {
   const { mac: _, ...was } = loadReps(t.f, "acme");
   const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", owners, noOwner: 0, partial: false } };
   writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", record as unknown as Record<string, unknown>);
@@ -210,16 +177,16 @@ function shown(typed: string) {
 
 test("what a rep's words are read as is shown before anything is saved, on every way in", () => {
   const typed = `1: Sam Idris moved on, ${EMAIL}`;
-  const reads = `That reads as: ${RILEY} → Sam Idris moved on, ${EMAIL}, active`;
+  const reads = `Sam Idris moved on still works there and gets the work, at ${EMAIL} (owner ${RILEY})`;
   const plain = () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: typed });
   expect(plain).toThrow(reads);
   // The printed command says all of it, so --as-is can't confirm what was never shown.
   expect(plain).toThrow(`--comment "1: Sam Idris moved on, ${EMAIL}, active"`);
-  expect(() => approve(typed)).toThrow(`Nothing was approved yet. ${reads}. If that is right, answer with it in full: "1: Sam Idris moved on, ${EMAIL}, active"`);
+  expect(() => approve(typed)).toThrow(`${reads}. Nothing was approved yet. If that is right, answer with it in full: "1: Sam Idris moved on, ${EMAIL}, active"`);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   // The popup and the board show the same, and "as is" there is a yes to what was shown.
   const refused = shown(typed);
-  expect(refused.message).toContain(reads);
+  expect(refused.message).toStartWith(reads);
   decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", ...approveWith(holdWords(refused), "as is") });
   expect(loadReps(t.f, "acme").reps).toMatchObject([{ name: "Sam Idris moved on", status: "active" }]);
 });
@@ -259,13 +226,19 @@ test("picking an option keeps names and addresses out of the approval too, and s
   expect(loadReps(t.f, "acme").reps).toEqual([]);
 });
 
+test("a slash in an answer that was set aside leaves no second name on record", () => {
+  approveRead(`1: use-the-list\nTyped at the gate and set aside before approving: 1: Riley Novak, ${EMAIL} / Sam Idris covers / 2: keep it small`);
+  expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: use-the-list\nTyped at the gate and set aside before approving: 2: keep it small / an answer about the client's reps, left out here");
+  expect(everything()).not.toContain("Sam Idris");
+});
+
 test("the names Clay has are confirmed at the gate by one answer, and only the ones that were shown", () => {
   const riley = { ownerId: RILEY, won: 2, open: 0, name: "Riley Novak", email: EMAIL, from: "Clay users" };
   const sam = { ownerId: SAM, won: 1, open: 1 };
   const decision = found([riley, sam]);
   expect(decision.recommended).toBe("accept-the-matches");
   expect(JSON.stringify(decision)).not.toContain("Riley Novak");
-  expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL} (2 won and 0 open deals); nobody has confirmed it. A yes saves them as active`);
+  expect(lines()).toContain(`Clay says owner ${RILEY} is Riley Novak, ${EMAIL}, not known whether they still work there (2 won and 0 open deals); nobody has confirmed it. A yes saves them as active`);
   // Clay says something else by the time they answer: nothing they haven't seen is confirmed.
   found([riley, sam]);
   const asked = prereqs().decisions;
@@ -306,7 +279,7 @@ test("a list that can't be read stops a play that hands work to reps, and no oth
   writeFileSync(path, readFileSync(path, "utf8").replace("Riley Novak", "Mallory Reed"));
   expect(repsUnread(t.f, loadPlay(t.f, REF))).toContain("Deleting it instead loses every confirmed rep");
   expect(repsMissing(t.f, loadPlay(t.f, REF))).toContain("edited by hand");
-  edit("plan.md", (s) => s.replaceAll(REPS_NODE, "Pick a queue"));
+  edit("plan.md", (s) => s.replaceAll(WHO_NODE, "Pick a queue").replaceAll("| rep |", "| the prospect |"));
   expect(repsUnread(t.f, loadPlay(t.f, REF))).toBeNull();
   expect(repsPrompt(t.f, { ...loadPlay(t.f, REF), stage: "plan" })).toContain("the list can't be read");
   expect(repsPlanErrors(t.f, REF)).toEqual([]);
@@ -352,10 +325,19 @@ test("Plan is told the list by owner ID, and refused when it asks for reps itsel
   const plan = readFileSync(join(dir(), "plan.md"), "utf8");
   const contract = readFileSync(join(dir(), "contract.json"), "utf8");
   edit("contract.json", (s) => s.replaceAll("Run output: held:pending_ae_review", "Suppression check"));
-  expect(repsPlanErrors(t.f, REF).join()).toContain(`no assertion has a pathNode after "${REPS_NODE}"`);
+  expect(repsPlanErrors(t.f, REF).join()).toContain(`no assertion has a pathNode after "${WHO_NODE}"`);
   writeFileSync(join(dir(), "contract.json"), contract);
-  edit("plan.md", (s) => s.replace(`| ${REPS_NODE} | code |`, `| ${REPS_NODE} | tool |`));
-  expect(repsPlanErrors(t.f, REF).join()).toContain("exactly one code node");
+  edit("plan.md", (s) => s.replace(`| ${WHO_NODE} | code |`, `| ${WHO_NODE} | tool |`));
+  expect(repsPlanErrors(t.f, REF).join()).toContain(`is a code node named "${WHO_NODE}"`);
+  // Nobody named as a rep's, a step with nobody named at all, and a send that says it sends nothing.
+  writeFileSync(join(dir(), "plan.md"), plan.replace("| rep |", "| the prospect |"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain(`no step after "${WHO_NODE}" is marked \`rep\` under "Who gets it"`);
+  writeFileSync(join(dir(), "plan.md"), plan.replace("| rep |", "| |"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain("| Handoff | tool | Audiences: pending_ae_review | <who gets it> |");
+  writeFileSync(join(dir(), "plan.md"), plan.replace("a Clay user", "nobody"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain('"Rep task: seed AE" is a rep task, which always reaches somebody. Say who');
+  writeFileSync(join(dir(), "plan.md"), plan.replace("a Clay user", "rep"));
+  expect(repsPlanErrors(t.f, REF).join()).toContain("is a Clay rep task, which goes to a Clay user");
   writeFileSync(join(dir(), "plan.md"), `${plan}\nSend to ${EMAIL}.\n`);
   expect(repsPlanErrors(t.f, REF).join()).toContain(`plan.md holds the work email of the rep with owner ID ${RILEY}`);
   writeFileSync(join(dir(), "plan.md"), plan);
@@ -371,35 +353,20 @@ test("Plan is told the list by owner ID, and refused when it asks for reps itsel
 
 // ------------------------------------------------------------------------------------------------------- Build
 
-const pin = (sourcePath: string) => ({ type: "string", sourceNodeId: "nd_reps", sourcePath: `$.${sourcePath}` });
-function graph(over: { code?: string; hold?: boolean; extra?: object } = {}) {
-  return { nodes: [
-    { id: "nd_reps", name: REPS_NODE, nodeType: "code", code: over.code ?? repsCode(loadReps(t.f, "acme").reps) },
-    { id: "nd_has", name: "Has a rep?", nodeType: "conditional", incomingEdges: [{ sourceNode: "nd_reps" }], inputSchema: { properties: { why: pin("rep_missing") } } },
-    { id: "nd_send", name: "Tell the rep", nodeType: "tool", incomingEdges: [{ sourceNode: over.hold === false ? "nd_reps" : "nd_has" }], inputSchema: { properties: { to: pin("rep_email") } }, ...over.extra },
-  ] };
-}
-const wrong = (g: object, startedAt = new Date().toISOString()) => repsGraphErrors(t.f, REF, g, startedAt).errors.join("\n");
-
-test("the draft has to route by the list: the generated step, a hold behind it, and no address typed", () => {
-  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
-  expect(wrong(graph())).toBe("");
-  expect(wrong({ nodes: [] })).toContain("needs exactly one code step");
-  expect(wrong(graph({ code: repsCode([]).replace("REPS = {", `REPS = {\n    "x": ("x", "Mallory", "m@x.example", "", ""),`) }))).toContain("doesn't hold reps.py as Greenware wrote it");
-  expect(wrong(graph({ hold: false }))).toContain('"Tell the rep" uses the rep with nothing to hold a row');
-  expect(wrong(graph({ extra: { inputSchema: {} } }))).toContain("no step reads the rep");
-  expect(wrong(graph({ extra: { tools: [{ to: EMAIL.toUpperCase() }] } }))).toContain("types the address of the rep with owner ID");
-});
-
 test("a list that changes while Build runs doesn't fail it; the next Build has to take the new one", async () => {
   confirm([RILEY, `Riley Novak, ${EMAIL}`]);
-  const given = graph();
+  const given = { nodes: [
+    { id: "nd_who", name: WHO_NODE, nodeType: "code", code: whoCode(loadReps(t.f, "acme").reps, false) },
+    { id: "nd_send", name: "Tell the rep", nodeType: "tool", incomingEdges: [{ sourceNode: "nd_who" }], inputSchema: { properties: { to: { type: "string", sourceNodeId: "nd_who", sourcePath: "$.send_to_email" } } }, tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", inputMappingConfig: { recipient: { type: "reference", expression: "{{to}}" } } }] },
+  ] };
+  const wrong = (startedAt = new Date().toISOString()) => repsGraphErrors(t.f, REF, given, startedAt).errors.join("\n");
   const started = new Date().toISOString();
+  expect(wrong()).toBe("");
   await Bun.sleep(5);
   confirm([SAM, "Sam Idris, sam@acme.example"]);
-  expect(wrong(given, started)).toBe("");
+  expect(wrong(started)).toBe("");
   await Bun.sleep(5);
-  expect(wrong(given)).toContain("holds an earlier version");
+  expect(wrong()).toContain("holds an earlier version");
 });
 
 test("a factory without the list, like a fresh clone, stops before Build spends anything", () => {
@@ -410,22 +377,32 @@ test("a factory without the list, like a fresh clone, stops before Build spends 
 
 // ------------------------------------------------------------------------------------------------------- a whole run, and a list that changes
 
-test("Build puts the list in, Verify runs on it, and a play built on an earlier list keeps working and is told", async () => {
-  approve(`1: Riley Novak, ${EMAIL}, active`);
+const publish = () => decideGate(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
+/** Build and Verify, which have to pass the first time. */
+async function toGateB() {
   const built = await advance(t.f, REF, { runner: runner() });
   expect([built.stage, built.status, built.statusMessage ?? ""]).toEqual(["gate_b", "gate", expect.any(String)]);
-  // The sample's rows carry no owner, so all three were held while every assertion passed. Gate B leads with that.
-  expect(JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).verdicts.map((v: { status: string }) => v.status)).toEqual(Array(4).fill("passed"));
-  expect(gateReviewLines(t.f, built, "B")[0]!.text).toStartWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something");
-  expect(gateSummary(t.f, built, "B")).toStartWith("nothing was handed off in testing");
+  expect(built.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
+  return built;
+}
+const gateB = (play: ReturnType<typeof loadPlay>) => gateReviewLines(t.f, play, "B").map((l) => l.text);
+
+test("Build passes the first time, every row with an active rep goes to them, and a list that changes later is told", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  const built = await toGateB();
+  expect(gateB(built)).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
+  expect(gateSummary(t.f, built, "B")).not.toContain("handed off");
+  // The event log has owner IDs only.
+  expect(JSON.stringify(readEvents(t.f, REF))).not.toContain("Riley");
   const hash = snapshotOf(t.f, REF)!.repsHash;
   expect(hash).toBe(loadReps(t.f, "acme").versions.at(-1)!.hash);
   expect(repsChangedLine(t.f, built)).toBeNull();
   expect(repsPrompt(t.f, { ...built, stage: "verify" })).toContain(`\`${RILEY}\` (2 won and 0 open deals): gets their own rows`);
 
-  expect(confirm([SAM, "Sam Idris, sam@acme.example"]).told).toEqual(["acme/p-01"]);
-  expect(repsChangedLine(t.f, built)).toContain("acme's rep list changed after this play was built. It keeps working on the earlier list. To use the new one: gw reject acme/p-01 --gate B --to build");
-  expect(gateReviewLines(t.f, built, "B").map((l) => l.text).join("\n")).toContain("rep list changed after this play was built");
+  expect(confirm([SAM, "Sam Idris, sam@acme.example"]).after).toEqual([`acme/p-01 is built and not published. It holds the earlier list until it's built again. On the new list, what owner ${SAM} has goes to Sam Idris instead of being held: gw reject acme/p-01 --gate B --to build --comment "use the current rep list"`]);
+  expect(repsChangedLine(t.f, built)).toContain("acme's rep list changed after this play was built. It still holds the earlier list. To use the new one: gw reject acme/p-01 --gate B --to build");
+  expect(gateB(built).join("\n")).toContain("rep list changed after this play was built");
   expect(draftDrift(t.f, REF, "human")).toEqual([]);
   const told = readEvents(t.f, REF).filter((e) => JSON.stringify(e.data).includes("rep list changed"));
   expect(told).toHaveLength(1);
@@ -437,111 +414,123 @@ test("Build puts the list in, Verify runs on it, and a play built on an earlier 
   expect(repsChangedLine(t.f, { ...built, status: "done" })).toContain(`It keeps running on the earlier list. It still hands work to a rep who left after it was built (owner ${RILEY}). To use the new one: gw idea acme "change acme/p-01`);
 });
 
-test("a corrected owner, or a list that was deleted and confirmed again, sends the draft back to Build", async () => {
+test("an owner changed after Gate A: the command names the running play, its log says what it gets, and Gate B says who replaced whom", async () => {
   process.env.TEST_OWNER = RILEY;
-  confirm([SAM, "Sam Idris, sam@acme.example"]);
   approve(`1: Riley Novak, ${EMAIL}, active`);
-  const built = await advance(t.f, REF, { runner: runner() });
-  expect(built.stage).toBe("gate_b");
-  expect(draftDrift(t.f, REF, "human")).toEqual([]);
-  const publish = () => decideShown(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
+  // Said at this play's own gate, so it isn't told; and nothing has changed since.
+  expect(readEvents(t.f, REF).filter((e) => JSON.stringify(e.data).includes("rep list changed"))).toEqual([]);
+  const saved = confirm([RILEY, "Pat Osei, pat@acme.example"]);
+  expect(saved.plays).toEqual([{ play: "acme/p-01", state: "waiting", sendsToEarlier: false, says: "acme/p-01 will be built with the new one", command: null }]);
+  expect(saved.after).toEqual(["acme/p-01 will be built with the new one"]);
+  const notes = () => readEvents(t.f, REF).map((e) => (e.data as { message?: unknown }).message).filter((x) => String(x).includes("rep list changed"));
+  expect(notes()).toEqual(["The client's rep list changed. This play will be built with the new one"]);
 
-  // The owner ID was always Pat's: the draft would write to Riley.
+  const built = await toGateB();
+  const since = `The rep list changed since you approved the plan: what owner ${RILEY} has goes to Pat Osei instead of Riley Novak.`;
+  expect(gateB(built)).toContain(`${since} This play was built with the new list`);
+  expect(JSON.stringify(readEvents(t.f, REF))).not.toContain("Pat Osei");
+  // The same list again as at Gate A is no change to say, though the draft holds the other one.
+  const back = confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  expect(back.plays).toMatchObject([{ state: "built", sendsToEarlier: true, command: 'gw reject acme/p-01 --gate B --to build --comment "use the current rep list"' }]);
+  expect(repsChangedLine(t.f, built)).toStartWith("acme's rep list changed after this play was built.");
+  confirm([RILEY, "left, nobody takes over"]);
+  expect(repsChangedLine(t.f, built)).toStartWith(`The rep list changed since you approved the plan: what owner ${RILEY} has is held instead of going to Riley Novak. acme's rep list changed after this play was built.`);
+  rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true });
   confirm([RILEY, "Pat Osei, pat@acme.example"]);
-  expect(draftDrift(t.f, REF, "human").join()).toContain(`the draft still sends work to the earlier address of a rep corrected after it was built (owner ${RILEY}); reject to Build`);
-  expect(publish).toThrow(`corrected after it was built (owner ${RILEY})`);
+  expect(repsChangedLine(t.f, built)).toBe("The rep list was replaced since you approved the plan, and the one you approved isn't on record, so Greenware can't say who changed. This play was built with the new list");
+});
+
+test("a published workflow still sends to the earlier rep, and saving the change says so with the command, on the sheet too", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  const built = await toGateB();
+  savePlay(t.f, { ...loadPlay(t.f, REF), stage: "document", status: "done" });
+  expect(built.stage).toBe("gate_b");
+  const { after, plays } = repsPart.accept(t.f, "acme", { [RILEY]: "Pat Osei, pat@acme.example, active" }, "dana");
+  const says = `acme/p-01 is published, and still sends to the earlier rep until it's updated. On the new list, what owner ${RILEY} has goes to Pat Osei instead of Riley Novak`;
+  const command = 'gw idea acme "change acme/p-01: use the current rep list"';
+  expect(plays).toEqual([{ play: "acme/p-01", state: "published", sendsToEarlier: true, says, command }]);
+  expect(after).toEqual([`${says}: ${command}`]);
+  expect(JSON.stringify(readEvents(t.f, REF).at(-1))).toContain("The client's rep list changed after this workflow was published. It keeps running on the earlier list until it is updated");
+  const flag = async (words: string) => clientReps(t.f, "acme", { refresh: false, accept: false, rep: [`${RILEY} = ${words}`], by: "dana" });
+  expect(renderReps("acme", await flag("left, nobody takes over"))).toContain(`Plays that hand work to these reps:\n- acme/p-01 is published, and still sends to the earlier rep until it's updated. On the new list, what owner ${RILEY} has is held instead of going to Riley Novak`);
+  // Nobody new gets anything, and nobody loses anything: the workflow only lacks the new one.
+  await flag(`Riley Novak, ${EMAIL}, active`);
+  expect(confirm([SAM, "Sam Idris, sam@acme.example"]).plays).toMatchObject([{ state: "published", sendsToEarlier: false, says: expect.stringContaining("holds the earlier list until it's updated") }]);
+  savePlay(t.f, { ...loadPlay(t.f, REF), stage: "build", status: "running" });
+  expect(confirm([SAM, "left"]).plays).toMatchObject([{ state: "building", command: null }]);
+});
+
+test("Gate A shows each person Clay names for one owner, and approving as recommended picks none", () => {
+  const says = [{ name: "Riley Novak", email: EMAIL, won: 9, open: 0 }, { name: "Pat Osei", email: "pat@acme.example", won: 0, open: 1 }];
+  const decision = found([{ ownerId: RILEY, won: 9, open: 1, says }]);
+  expect(decision.recommended).toBe("hold-their-accounts");
+  expect(JSON.stringify(decision)).not.toContain("Riley Novak");
+  expect(lines()).toContain(`Clay names 2 people for owner ${RILEY}: Riley Novak, ${EMAIL} (9 won deals); Pat Osei, pat@acme.example (1 open deal). What they own is held until you say who it is`);
+  approveRead("1: as recommended");
+  expect(loadReps(t.f, "acme").reps).toEqual([]);
+});
+
+test("Gate B says how many rows go to whom, and why the others are held", async () => {
+  // One row goes to who took over, one to nobody because the CRM has them as inactive, and one has no owner.
+  process.env.TEST_OWNERS = JSON.stringify({ "northwind.example": PAT, "globex.example": SAM });
+  confirm([RILEY, `Riley Novak, ${EMAIL}`], [SAM, "Sam Idris, sam@acme.example"]);
+  confirm([PAT, "left, Riley Novak takes over"]);
+  approve("1: as recommended");
+  const built = await toGateB();
+  expect(gateB(built)).toContain(`Who gets the 3 real rows tested: 1 to Riley Novak (owner ${RILEY}). The others: 1: the record has no owner; 1: the CRM says the rep isn't active. The rep list is in gw client reps acme`);
+});
+
+test("when nobody gets anything, Gate B leads with it; and it never claims what Clay didn't show", async () => {
+  // Simulated Salesforce has this owner as inactive. The list was told otherwise.
+  process.env.TEST_OWNER = SAM;
+  confirm([SAM, "Sam Idris, sam@acme.example"]);
+  approveRead("1: as recommended");
+  const built = await toGateB();
+  const none = `Nobody gets any of the 3 real rows tested (3: the CRM says the rep isn't active), so no check shows that a rep gets anything. To test rows whose owner is on the rep list: gw reject acme/p-01 --gate B --to verify --comment "run rows whose owner is on the rep list"`;
+  expect(gateReviewLines(t.f, built, "B")[0]).toEqual({ text: none, tone: "bad" });
+  expect(gateSummary(t.f, built, "B")).toStartWith("nothing would be handed off");
+
+  const snap = snapshotOf(t.f, REF)!;
+  const draft = clayx(["workflows", "graph", "get", snap.workflowId, "--mode", "full"], { factory: t.f, client: loadClient(t.f, "acme"), play: built, mode: "twin", stage: "verify" }).json as { nodes: { id: string; name: string }[] };
+  const rows = new Map([["r1", "wfr_none"], ["r2", "wfr_none"]]);
+  const at = draft.nodes.find((n) => n.name === WHO_NODE)!.id;
+  await noteHandoffs(t.f, built, snap.snapshotId, draft, rows, new Map([[at, new Set(["r1"])]]));
+  expect(whoGotRows(t.f, REF)).toMatchObject({ tone: "bad", short: "not known who gets the tested rows", text: expect.stringContaining("Greenware can't tell who gets the 2 real rows tested (1: it stopped before that was decided; 1: Clay didn't show what the step decided)") });
+});
+
+test("a rep, a takeover or only a name corrected after Build blocks publishing, and so does a list nobody can vouch for", async () => {
+  process.env.TEST_OWNER = SAM;
+  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  confirm([SAM, "left, Riley Novak takes over"]);
+  approve("1: as recommended");
+  const built = await toGateB();
+  expect(draftDrift(t.f, REF, "human")).toEqual([]);
+  const blocks = (says: string) => {
+    expect(draftDrift(t.f, REF, "human").join()).toContain(says);
+    expect(publish).toThrow(says);
+  };
+  // Someone the draft doesn't hold changes nothing.
+  confirm(["005SIM000000009AAA", "Pat Osei, pat@acme.example"]);
+  expect(draftDrift(t.f, REF, "human")).toEqual([]);
+  // The name is in the message, and the address is where it goes.
+  for (const now of [`Riley Novak-Reyes, ${EMAIL}`, "Riley Novak, riley.other@acme.example"]) {
+    confirm([RILEY, now]);
+    blocks(`owner ${RILEY}'s work under an earlier name or address`);
+  }
+  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
+  expect(draftDrift(t.f, REF, "human")).toEqual([]);
+  for (const now of ["left, Pat Osei takes over", "Sam Idris, sam@acme.example", "left, nobody takes over"]) {
+    confirm([SAM, now]);
+    blocks(`still sends owner ${SAM}'s work to owner ${RILEY}, which was corrected after it was built`);
+  }
 
   // Riley left while the list was gone, so nothing on it says that the draft's reps ever were on it.
   rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true });
   confirm([SAM, "Sam Idris, sam@acme.example"]);
-  expect(draftDrift(t.f, REF, "human").join()).toContain("the draft was built with a rep list that acme has no record of");
+  blocks("the draft was built with a rep list that acme has no record of");
   expect(publish).toThrow("can't tell whether it still hands work to someone who left; reject to Build");
   expect(repsChangedLine(t.f, built)).toContain("has no record of");
-});
-
-test("when only some rows were held, Gate B says how many and why", async () => {
-  process.env.TEST_OWNER = RILEY;
-  process.env.TEST_ONLY = "northwind.example";
-  approve(`1: Riley Novak, ${EMAIL}, active`);
-  const built = await advance(t.f, REF, { runner: runner() });
-  expect(built.stage).toBe("gate_b");
-  expect(nothingReachedARep(t.f, REF)).toBeNull();
-  const says = "Handed off in testing: 1 of 3 real rows. The others: 2: the record has no owner. The rep list is in gw client reps acme";
-  expect(someHeld(t.f, REF)).toBe(says);
-  expect(gateReviewLines(t.f, built, "B").map((l) => l.text)).toContain(says);
-});
-
-test("real rows whose owner is on the list reach the handoff, and Gate B has nothing to say about it", async () => {
-  // The trigger's rows have no owner, so the step reads one from them only here: Riley, as the client's won deals have.
-  process.env.TEST_OWNER = RILEY;
-  approve(`1: Riley Novak, ${EMAIL}, active`);
-  const built = await advance(t.f, REF, { runner: runner() });
-  expect(built.stage).toBe("gate_b");
-  expect(nothingReachedARep(t.f, REF)).toBeNull();
-  expect(readEvents(t.f, REF).flatMap((e) => ((e.data as { repRows?: { tested: number; reached: number } }).repRows ? [(e.data as { repRows: { tested: number; reached: number } }).repRows] : []))).toMatchObject([{ tested: 3, reached: 3 }]);
-
-  // The same runs, had a step of the play's own stopped every row before the gate in front of the send.
-  const snap = snapshotOf(t.f, REF)!;
-  const read = (args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), play: built, mode: "twin", stage: "verify" }).json;
-  const runs = JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).runs as { rowId: string; runId: string }[];
-  const draft = read(["workflows", "graph", "get", snap.workflowId, "--mode", "full"]) as { nodes: { id?: string; nodeId?: string; name: string }[] };
-  const rows = new Set(runs.map((r) => r.rowId));
-  const completed = (but: string[]) => new Map(draft.nodes.filter((n) => !but.includes(n.name) && n.name !== "Handoff" && n.name !== "Held: no rep").map((n) => [(n.id ?? n.nodeId)!, rows]));
-  const note = (but: string[]) => noteHandoffs(t.f, built, snap.snapshotId, draft, new Map(runs.map((r) => [r.rowId, r.runId])), completed(but), read);
-  await note([]);
-  expect(nothingReachedARep(t.f, REF)).toBeNull();
-  await note(["Live handoff?"]);
-  expect(nothingReachedARep(t.f, REF)).toContain("(3: a later step stopped it after a rep was found)");
-});
-
-test("someone the CRM says has left gets nothing, even when a person confirmed them as active", async () => {
-  // Simulated Salesforce has this owner as inactive. The list is told otherwise.
-  process.env.TEST_OWNER = SAM;
-  confirm([SAM, "Sam Idris, sam@acme.example"]);
-  approveRead("1: as recommended");
-  const built = await advance(t.f, REF, { runner: runner() });
-  expect(built.stage).toBe("gate_b");
-  expect(nothingReachedARep(t.f, REF)).toContain("none of the 3 real rows reached a step that hands a rep something");
-});
-
-test("a draft that uses the CRM has to ask it whether the rep is active; one that uses none says it trusts the list", () => {
-  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
-  const task = { tools: [{ actionKey: "create-object" }] };
-  expect(wrong(graph({ extra: task }))).toContain('"Tell the rep" hands off without asking the CRM');
-  const [reps, has, send] = graph({ extra: task }).nodes as Record<string, unknown>[];
-  const look = { id: "nd_look", name: "Look the rep up", nodeType: "tool", tools: [{ actionKey: "salesforce-lookup-via-soql" }], incomingEdges: [{ sourceNode: "nd_has" }], inputSchema: { properties: { rep_id: pin("rep_id") } } };
-  const judge = (code: string) => ({ id: "nd_ok", name: "Still active?", nodeType: "code", code, incomingEdges: [{ sourceNode: "nd_look" }], inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$" } } } });
-  const after = { ...send, incomingEdges: [{ sourceNode: "nd_ok" }] };
-  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), after] })).toBe("");
-  // Looked up and ignored, or gone around.
-  expect(wrong({ nodes: [reps, has, look, judge("return {}"), after] })).toContain("without asking the CRM");
-  expect(wrong({ nodes: [reps, has, look, judge('rows[0]["IsActive"] is True'), { ...send, incomingEdges: [{ sourceNode: "nd_ok" }, { sourceNode: "nd_has" }] }] })).toContain("without asking the CRM");
-  const slack = repsGraphErrors(t.f, REF, graph({ extra: { tools: [{ actionKey: "slack-send-message-to-dm" }] } }), new Date().toISOString());
-  expect([slack.errors, slack.trustsList]).toEqual([[], true]);
-});
-
-test("the CRM is asked however many steps carry the rep to the send, and a step on the held side needs no asking", () => {
-  confirm([RILEY, `Riley Novak, ${EMAIL}`]);
-  const [reps, , send] = graph({ extra: { tools: [{ actionKey: "create-object" }] } }).nodes as Record<string, unknown>[];
-  const has = { id: "nd_has", name: "Has a rep?", nodeType: "conditional", conditionalMode: "rules", incomingEdges: [{ sourceNode: "nd_reps" }], inputSchema: { properties: { why: pin("rep_missing") } }, rulesConditionalConfig: { rules: [{ id: "rep", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["why"], operator: "Equal", value: "" }] } }] } };
-  const step = (id: string, nodeType: string, from: string, over: object = {}) => ({ id, name: id, nodeType, incomingEdges: [{ sourceNode: from }], ...over });
-  const from = (id: string, path: string) => ({ inputSchema: { properties: { to: { sourceNodeId: id, sourcePath: path } } } });
-  const crm = { tools: [{ actionKey: "create-object" }] };
-  const compose = { ...step("nd_msg", "code", "nd_has", { code: 'def handler(c):\\n    return {"to": c.get_input("to")}', inputSchema: { properties: { to: pin("rep_id") } } }), incomingEdges: [{ sourceNode: "nd_has", ruleId: "rep" }] };
-  const asks = (...nodes: object[]) => wrong({ nodes: [reps, has, compose, ...nodes] });
-  // Read from the step between, through a second one, with no pin to tell by, by an agent, and by a called workflow.
-  expect(asks(step("nd_task", "tool", "nd_msg", { ...crm, ...from("nd_msg", "$.to") }))).toContain('"nd_task" hands off without asking the CRM');
-  expect(asks(step("nd_merge", "merge", "nd_msg"), step("nd_task", "tool", "nd_merge", { ...crm, ...from("nd_merge", "$.to") }))).toContain('"nd_task" hands off without asking the CRM');
-  expect(asks(step("nd_task", "tool", "nd_msg", { tools: [{ actionKey: "create-object", inputMappingConfig: { OwnerId: { type: "reference", expression: "{{to}}" } } }] }))).toContain('"nd_task" hands off');
-  expect(asks(step("nd_agent", "agent", "nd_msg", crm))).toContain('"nd_agent" hands off');
-  expect(asks(step("nd_sub", "subworkflow", "nd_msg"), step("nd_look", "tool", "nd_sub", crm))).toContain('"nd_sub" hands off');
-
-  // Asked first: the code between changes nothing, and what a held row's own route sends needs no rep.
-  const look = { ...step("nd_look", "tool", "nd_has", { tools: [{ actionKey: "salesforce-lookup-via-soql" }], inputSchema: { properties: { rep_id: pin("rep_id") } } }), incomingEdges: [{ sourceNode: "nd_has", ruleId: "rep" }] };
-  const judge = step("nd_ok", "conditional", "nd_look", { inputSchema: { properties: { found: { sourceNodeId: "nd_look", sourcePath: "$.IsActive" } } } });
-  const heldNote = { ...step("nd_held", "code", "nd_has", { code: "", inputSchema: { properties: { rep: { sourceNodeId: "nd_reps", sourcePath: "$" } } } }), incomingEdges: [{ sourceNode: "nd_has", isDefaultRoute: true }] };
-  const tellTeam = step("nd_team", "tool", "nd_held", { tools: [{ actionKey: "send-message-to-channel" }], ...from("nd_held", "$.why") });
-  expect(wrong({ nodes: [reps, has, look, judge, { ...compose, incomingEdges: [{ sourceNode: "nd_ok" }] }, { ...send, incomingEdges: [{ sourceNode: "nd_msg" }] }, heldNote, tellTeam] })).toBe("");
 });
 
 // ------------------------------------------------------------------------------------------------------- where the list may go
@@ -554,7 +543,7 @@ test("a blueprint takes no rep's name, and another client's stage never sees the
   const mine = prepareStageContext(t.f, loadPlay(t.f, REF), { includeGold: false }).client;
   const theirs = prepareStageContext(t.f, other, { includeGold: false }).client;
   mkdirSync(theirs, { recursive: true });
-  expect(existsSync(join(mine, "reps", "reps.py"))).toBe(true);
+  expect(existsSync(join(mine, "reps", "who.py"))).toBe(true);
   expect(everything(theirs)).not.toContain(EMAIL);
 });
 

@@ -20,6 +20,8 @@ export interface PlanGraphNode {
   name: string;
   /** The table's type word, or null when the row gives none. */
   type: string | null;
+  /** The "Who gets it" cell (send-to.ts), when the table has that column. */
+  gets?: string;
 }
 
 export interface GraphEdge {
@@ -58,7 +60,7 @@ function isDivider(cells: string[]): boolean {
 }
 
 /**
- * The `Goes to` cell as node names: `A, B`, `pass → A, default → B` or `—` for a terminal node. A listed node whose
+ * The `Goes to` cell as node names: `A, B`, `pass → A, default → B`, or `—` or `End` where nothing follows. A listed node whose
  * own name holds a comma or semicolon is lifted out whole before the cell is split (ORCHID-604).
  */
 function edgeTargets(cell: string, listed: readonly string[]): string[] {
@@ -73,7 +75,7 @@ function edgeTargets(cell: string, listed: readonly string[]): string[] {
     .map((s) => s.trim())
     .filter((s) => s && !/^(none|n\/a|—|-)$/i.test(s))
     .map((s) => plain(s.replace(/^[^→]*→\s*/, "")).replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]!))
-    .filter(Boolean);
+    .filter((s) => s && !(/^end$/i.test(s) && !listed.some((n) => norm(n) === "end")));
 }
 
 /** The node table under `## Graph` (`| Node | Type | Goes to |`), or null when the plan has none. */
@@ -89,6 +91,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   const nodeCol = column("node", "name");
   const typeCol = column("type");
   const edgeCol = column("goes to", "edges", "to");
+  const getsCol = column("who gets it");
   if (nodeCol < 0 || edgeCol < 0) return null;
   const nodes: PlanGraphNode[] = [];
   const edges: GraphEdge[] = [];
@@ -102,7 +105,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
     const name = plain(cells[nodeCol] ?? "");
     if (!name || seen.has(norm(name))) continue;
     seen.add(norm(name));
-    nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null });
+    nodes.push({ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null, ...(getsCol >= 0 ? { gets: (cells[getsCol] ?? "").trim() } : {}) });
     for (const to of edgeTargets(cells[edgeCol] ?? "", listed)) edges.push({ from: name, to });
   }
   // An edge to a name the table doesn't list still plans a node: make it visible to the diff instead of dropping it.
