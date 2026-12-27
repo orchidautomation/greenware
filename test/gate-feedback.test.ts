@@ -118,7 +118,7 @@ test("B rejections to Verify, Plan and Build share the same loop budget", async 
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "verify", buildLoops: 1 });
   const retested = await advance(t.f, ref, { runner: scripted });
   expect(retested.stage).toBe("gate_b");
-  expect(retested.statusMessage).toContain("no Clay changes since the last rejection");
+  expect(retested.statusMessage).toContain('Build changed nothing in the draft since you said "Retest"');
   decideGate(t.f, ref, { gate: "B", decision: "rejected", comment: "Plan a smaller pilot", to: "plan" });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", buildLoops: 2 });
   expect(isGateApproved(t.f, ref, "A")).toBe(false);
