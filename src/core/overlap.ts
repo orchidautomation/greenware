@@ -521,11 +521,15 @@ export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
   ];
 }
 
+/** How overlapFacts names the records two plays share, and what it says without a number: the second when the gate listed them as overlapping anyway. */
+export const SHARED = "records shared with ";
+export const UNKNOWN = "not known";
+export const UNKNOWN_BUT_LISTED = "not known, though the two plays were listed as overlapping";
 /** What the list says, without what changes by itself (when it was counted, how far each play is), and each number apart. */
 export function overlapFacts(f: Factory, play: PlayState): { plays: unknown; shared: Record<string, string> } {
   const others = besides(f, play)?.others ?? [];
   return {
     plays: others.map((x) => [x.ref.id, x.live ?? x.maybe ?? null, x.sources.map((y) => y.label), x.destinations, x.broken ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    shared: Object.fromEntries(others.map((x) => [`records shared with ${refString(x.ref)}`, x.count ? inBoth(x.count).replace(/ in both$/, "") : "not known"])),
+    shared: Object.fromEntries(others.map((x) => [`${SHARED}${refString(x.ref)}`, x.count ? inBoth(x.count).replace(/ in both$/, "") : overlaps(x) ? UNKNOWN_BUT_LISTED : UNKNOWN])),
   };
 }

@@ -14,6 +14,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import { shownChanged } from "../src/core/shown.ts";
 import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
@@ -474,3 +475,34 @@ test("a play with no plan yet is named as not compared, paused or not, and one t
     expect(overlapLines(t.f, loadPlay(t.f, one))).toEqual([]);
   }
 });
+
+test("with 45 plays, an interrupted approval goes on in one visit: a number nobody had is no change, unless two plays turn out to share people", async () => {
+  t = await factoryAtGateA();
+  const f = t.f;
+  const other = (n: number): PlayRef => ({ client: "acme", id: `q-${String(n).padStart(2, "0")}` });
+  // Each on an audience of its own that shares two companies with this play's, and all but the last listed for their destination.
+  for (let n = 1; n <= 45; n++) {
+    createPlay(f, "acme", `play number ${n}`, { id: other(n).id });
+    planned(f, other(n), `Banks ${n}`, { industry: "Financial Services", org_name: `Nobody ${n}` });
+    if (n < 45) cpSync(join(playDir(f, one), "breakdown.json"), join(playDir(f, other(n)), "breakdown.json"));
+  }
+  overlapNote(f, loadPlay(f, one));
+  const cut = (g: Factory) => {
+    const waiting = loadPlay(g, one);
+    decideShown(g, one, A);
+    savePlay(g, waiting);
+    return Object.entries(loadApproval(g, one, "A")!.shown!).filter(([k, v]) => k.startsWith("records shared with") && v.startsWith("not known"));
+  };
+  expect(cut(f).length).toBeGreaterThan(10);
+  const on = await advance(f, one, { runner, maxSteps: 0 });
+  expect([on.stage, on.status]).toEqual(["build", "ready"]);
+
+  const shared = (id: string) => `records shared with acme/${id}`;
+  expect(shownChanged({ [shared("q-01")]: "not known" }, { [shared("q-01")]: "0 records" })).toBeNull();
+  expect(shownChanged({ [shared("q-01")]: "not known" }, { [shared("q-01")]: "2 records" })).toContain("records shared with acme/q-01: not known → 2 records");
+  expect(shownChanged({ [shared("q-01")]: "not known, though the two plays were listed as overlapping" }, { [shared("q-01")]: "at least 2 records" })).toBeNull();
+  expect(shownChanged({ [shared("q-01")]: "2 records" }, { [shared("q-01")]: "not known" })).toContain("2 records → not known");
+  const trigger = "records in the audience trigger trg_1 runs on";
+  expect(shownChanged({ [trigger]: "not known" }, { [trigger]: "40 records" })).toBeNull();
+  expect(shownChanged({ [trigger]: "40 records" }, { [trigger]: "540 records" })).toContain("40 records → 540 records");
+}, 60_000);

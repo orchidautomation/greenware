@@ -6,7 +6,7 @@
  * An approval is only ever finished for exactly what the person approved: decideGate runs again with the signed
  * approval's own hash and choices, so every check it makes is made again. What it refuses goes back to the gate.
  */
-import { ClayUnavailableError, clayx, throwIfClayUnavailable } from "../clay/clayx.ts";
+import { type ClayCallResult, ClayUnavailableError, clayx, throwIfClayUnavailable, unansweredCalls } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
 import { previewCuts } from "./cuts.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -97,16 +97,33 @@ const wordsOf = (a: Approval): string => {
 };
 
 const UNAVAILABLE = "Clay was unavailable while applying your approval";
+/** What stands between why a gate asks again and the gate's own line, which is all of the message the next one keeps. */
+const AGAIN = " · It waits at the gate again · ";
+export const asksAgain = (why: string, own: string): string => `${why}${AGAIN}${own}`;
+const ownLine = (message: string): string => message.split(AGAIN).at(-1)!.split(` · ${UNAVAILABLE}`)[0]!;
+
 /** Whether a driver that runs by itself should try: not over and over while Clay is away. `gw run` tries again. */
 export const goesOnUnasked = (f: Factory, play: PlayState): boolean => goesOn(f, play) && !play.statusMessage?.includes(UNAVAILABLE);
 
+/** A person's free read of Clay. One Clay didn't answer is thrown: it is not a number that moved. */
+const reader = (f: Factory, play: PlayState) => (args: string[]): ClayCallResult => {
+  const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
+  throwIfClayUnavailable(r);
+  return r;
+};
+
+/** The plan's audiences, counted again when Gate B is reached: a yes there is given on today's numbers, not on Gate A's. While Clay can't say, those stay. */
+export function countAtGateB(f: Factory, play: PlayState): void {
+  try {
+    previewCuts(f, play, reader(f, play));
+  } catch (e) {
+    if (!(e instanceof ClayUnavailableError)) throw e;
+  }
+}
+
 /** Every number the gate goes by, asked of Clay again: the audiences of the plan, the ones its triggers run on, and what it shares with other plays. */
 function recount(f: Factory, play: PlayState, gate: "A" | "B"): void {
-  const read = (args: string[]) => {
-    const r = clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
-    throwIfClayUnavailable(r); // not a number that moved: thrown as what it is
-    return r;
-  };
+  const read = reader(f, play);
   previewCuts(f, play, read);
   if (gate === "B") gateBAudienceNote(f, play, read);
   countOthers(f, play, read);
@@ -134,6 +151,7 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     return play;
   }
   const pending = play.deliverable === "workflow" && a.gate === "A" ? pendingBuildTodos(f, play).map((x) => x.key) : null;
+  const asked = unansweredCalls();
   try {
     if (play.deliverable === "workflow") recount(f, play, a.gate);
     decideGate(f, play, {
@@ -158,14 +176,16 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     });
   } catch (e) {
     const now = loadPlay(f, play);
-    const was = (now.statusMessage ?? `Gate ${a.gate}`).split(` · ${UNAVAILABLE}`)[0]!;
-    // At Gate B, publishing is next: while Clay can't say what is live, or who it reaches, the person is asked again.
-    if (e instanceof ClayUnavailableError && a.gate === "A") return setStatus(f, now, "gate", `${was} · ${UNAVAILABLE} (${e.message}); it still stands, and gw run ${refString(play)} tries again`);
+    const was = ownLine(now.statusMessage ?? `Gate ${a.gate}`);
     if (!(e instanceof FactoryError)) throw e;
+    // Clay can be lost at any read of the way. A refusal made of a read it never answered says nothing about the plan or the draft.
+    const away = e instanceof ClayUnavailableError || unansweredCalls() > asked;
+    // At Gate B, publishing is next: while Clay can't say what is live, or who it reaches, the person is asked again.
+    if (away && a.gate === "A") return setStatus(f, now, "gate", `${was} · ${UNAVAILABLE} (${e instanceof ClayUnavailableError ? e.message.split("\n")[0] : "it stopped answering partway"}); it still stands, and gw run ${refString(play)} tries again`);
     // The approval first: once refused, it is never tried again, whatever is put back.
-    const why = `${e instanceof ClayUnavailableError && !e.message.startsWith("Clay is unavailable") ? "Clay is unavailable, so what the gate showed can't be checked: " : ""}${e.message}`;
+    const why = !away || e.message.startsWith("Clay is unavailable") ? e.message : `Clay is unavailable, so what the gate showed can't be checked${e instanceof ClayUnavailableError ? `: ${e.message}` : ""}`;
     voidApproval(f, play, a.gate, why);
-    return setStatus(f, now, "gate", `Greenware was stopped before it applied your approval, and it no longer applies: ${why.split("\n")[0]}${wordsOf(a)} · ${was}`);
+    return setStatus(f, now, "gate", asksAgain(`Greenware was stopped before it applied your approval, and it no longer applies: ${why.split("\n")[0]}${wordsOf(a)}`, was));
   }
   return loadPlay(f, play);
 }

@@ -58,7 +58,7 @@ import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, c
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { overlapNote, publishInTurn } from "./overlap.ts";
-import { answered as clarifyAnswered, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
+import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
@@ -671,6 +671,7 @@ function openGate(f: Factory, moved: PlayState): PlayState {
     ].filter(Boolean).join("");
     const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
+    if (moved.deliverable === "workflow") countAtGateB(f, moved);
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
     const under = settledIds(f, moved).size;
     const tested = testedOnMade(f, moved);
@@ -1116,7 +1117,7 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
       const back = savePlay(f, { ...play, stage: "gate_b", status: "ready", statusMessage: r.error });
       voidApproval(f, play, "B", r.error);
       const opened = openGate(f, back);
-      return setStatus(f, opened, "gate", `${r.error} · ${opened.statusMessage}`);
+      return setStatus(f, opened, "gate", asksAgain(r.error, opened.statusMessage ?? "Gate B"));
     }
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
     if (!r.ok && !r.draft && !r.unclear) {

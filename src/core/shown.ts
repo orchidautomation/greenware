@@ -7,15 +7,14 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { loadCutCounts } from "./cuts.ts";
-import { currentDecisions } from "./decisions.ts";
+import { decidedNow } from "./decided.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { fieldMapFingerprint, loadFieldMap } from "./fields.ts";
 import { sha256 } from "./fsutil.ts";
 import { PLANNER_FILE } from "./gate-decisions.ts";
 import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
-import { overlapFacts } from "./overlap.ts";
+import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts";
 import { playDir } from "./play.ts";
 import { gateReviewFiles, gateReviewLines } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
@@ -24,14 +23,12 @@ import type { PlayState } from "./schemas.ts";
  * Every client decision in force (`gw client decide`), field mappings included. A stage reads all of them and a new one
  * can rule out what the play does without a word in common with it, so any that is added, changed or gone counts.
  */
-function clientDecisions(f: Factory, client: string): [string, unknown][] {
-  return [
-    ...currentDecisions(f, client).map((d): [string, unknown] => [d.key, [d.value, d.note ?? null]]),
-    ...fieldMapFingerprint(loadFieldMap(f, client)).map((e): [string, unknown] => [`fields.${String(e.concept)}`, e]),
-  ].map(([key, value]) => [`the client decision ${key}`, value]);
-}
+const DECISION = "the client decision ";
+const clientDecisions = (f: Factory, client: string): [string, unknown][] => Object.entries(decidedNow(f, client)).map(([key, value]) => [DECISION + key, value]);
+/** The keys of those among the parts that changed. */
+export const changedDecisions = (changed: readonly string[]): string[] => changed.filter((k) => k.startsWith(DECISION)).map((k) => k.slice(DECISION.length));
 
-const records = (n: number | null): string => (n === null ? "not known" : `${n} record${n === 1 ? "" : "s"}`);
+const records = (n: number | null): string => (n === null ? UNKNOWN : `${n} record${n === 1 ? "" : "s"}`);
 
 /** The numbers a gate goes by, each as the person reads it, so that one that moved is named with both. */
 function numbers(f: Factory, play: PlayState, gate: "A" | "B", shared: Record<string, string>): Record<string, string> {
@@ -62,9 +59,16 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B"): Recor
 
 const HASH = /^[0-9a-f]{64}$/;
 
+/**
+ * A number nobody had, now that Clay gave it: the person said yes without it, and nothing moved. Only two plays that
+ * turn out to share people, and weren't listed as overlapping, are news.
+ */
+const onlyLearned = (what: string, then: string | undefined, now: string | undefined): boolean =>
+  (then === UNKNOWN || then === UNKNOWN_BUT_LISTED) && now !== undefined && /^(?:at least )?[\d,]+ record/.test(now) && (then === UNKNOWN_BUT_LISTED || !what.startsWith(SHARED) || /^0 /.test(now));
+
 /** The parts that differ, in words: a number with what it was and what it is. */
 export const changedParts = (then: Record<string, string>, now: Record<string, string>): string[] =>
-  Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k]).map((k) => (HASH.test(then[k] ?? now[k]!) ? k : `${k}: ${then[k] ?? "not listed"} → ${now[k] ?? "not listed"}`));
+  Object.keys({ ...then, ...now }).filter((k) => then[k] !== now[k] && !onlyLearned(k, then[k], now[k])).map((k) => (HASH.test(then[k] ?? now[k]!) ? k : `${k}: ${then[k] ?? "not listed"} → ${now[k] ?? "not listed"}`));
 
 /** What differs now from what the approval was given on, in words, or null when nothing does. */
 export function shownChanged(then: Record<string, string> | undefined, now: Record<string, string>): string | null {

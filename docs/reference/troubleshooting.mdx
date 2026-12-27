@@ -2052,6 +2052,10 @@ gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed
 
 `gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. At Gate A the message goes on with the list as it is now and the command that approves it. At Gate B, run `gw show` again, read the new review, and approve with the new hash.
 
+`The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Plan. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
+
+`A yes covers the client's decisions too, and the gw that showed you this review didn't say so` appears once after an upgrade, when the client has decisions and you approve with a hash the older version printed. Approvals you gave before the upgrade still count.
+
 `Gate A has no record of showing you its list with the hash …` means the hash is right, but the record of what `gw show` printed is gone or was edited. The message prints the list again; read it and run its command.
 
 ### "Gate A has something to show you before you say yes"
@@ -2504,16 +2508,20 @@ Another terminal, popup or agent answered that question or decided that play whi
 ### "Greenware was stopped before it applied your approval, and it no longer applies"
 
 ```txt
-Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. …
+Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. … · It waits at the gate again · Gate A: review spec, contract and plan, then approve or reject …
 ```
 
-Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, a number of records (with what it was and what it is), a decision recorded, changed or removed with `gw client decide` (with its key), or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
+Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, a number of records (with what it was and what it is), a decision recorded, changed or removed with `gw client decide` (with its key), or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. If a decision changed, the message also has the command that goes back to Plan: approving again doesn't put the decision in the play. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
 
 ### "Clay was unavailable while applying your approval"
 
 Your Gate A approval is saved and still stands, but Clay didn't answer while `gw` was finishing it. Nothing goes on by itself: run `gw run <client>/<play>` once Clay is back.
 
 At Gate B, where publishing comes next, the approval ends instead: `it no longer applies: Clay is unavailable, so …`. Nothing was published. Once Clay is back, look at the gate again with `gw show <client>/<play>` and approve again.
+
+### "Clay is unavailable, so Gate B can't compare the draft with what Build recorded"
+
+Clay stopped answering while `gw approve` read the draft, so nobody can tell whether it is still the one that was tested. The message lists what couldn't be read. Nothing was approved, and nothing is known to be wrong with the draft: don't reject it. Approve again once Clay answers.
 
 ### A gate says "records in both: not known", or "could not compare this play"
 
