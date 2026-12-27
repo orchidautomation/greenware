@@ -2490,6 +2490,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     for (const note of ledger) d.report?.(note); // for one approved without looking at the gate
     keepSpent(f, ref);
   }
+  // Verify tests against Build's record of the draft: without one it only stops, and a retry ends at the same record.
+  const unusable = d.decision === "rejected" && d.gate === "B" && d.to === "verify" ? readSnapshot(f, ref).problem : undefined;
+  if (unusable) throw new FactoryError(`Nothing was changed: Verify can't test again. ${snapshotMismatch(f, ref, unusable)}`);
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }

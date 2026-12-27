@@ -1282,7 +1282,13 @@ Approving is refused, and Publish stops, until one of these is done:
 
 A plain word ("Sales") or a short number is never taken as found, because a step can hold it for another reason. Look at the draft yourself, then use the second way.
 
-A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, `gw check <client>` reads the live workflow first.
+A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, nobody has looked yet, and `gw show`, `gw recheck` and `gw inbox` say so:
+
+```txt
+Not checked yet: whether the live workflow holds owner.fallback, which you gave. gw check acme looks in Clay
+```
+
+At Gate B, `gw` looks when you approve. `can't tell whether … holds` means that the play's `snapshot.json` can't be used, so `gw` doesn't know which version to look at ([way back](#its-snapshotjson-isnt-as-this-factory-signed-it)).
 
 ### "gw couldn't read the draft … whether it holds …"
 
@@ -3148,12 +3154,16 @@ The schedule, routine, function, signal or audience filter would run a play buil
 
 `snapshot.json` is the engine's signed record of the draft a play built: which workflow, which version, and which opt-out lists it holds. This one is signed, but it belongs to another play, another workflow or an earlier version, so nothing reads it: Gate B can't be approved, and Verify, Audit, Publish and Document stop before they start. The message names the file and the way back:
 
-- At Gate B: `gw reject <client>/<play> --gate B --comment 'build it again and record the draft'`.
+- At Gate B: `gw reject <client>/<play> --gate B --to build --comment 'build it again and record the draft'` (without `--to build` for a function). `--to verify` is refused, because Verify only reads that record.
 - At Publish: `gw reopen <client>/<play> --gate B --comment 'build it again and record the draft'`.
 - In Build, Verify or Audit: `gw retry <client>/<play> --from build`.
 - Once it is published: put the play's own file back from a backup or git history. Or make a new version with the `gw idea` command in the message.
 
 Build then records the draft again, and needs no other change to pass.
+
+### "its snapshot.json isn't as this factory signed it"
+
+The play's `snapshot.json` was edited by hand, cut short or damaged, so it can't be read and nothing uses it. Restore it from git, then approve or retry as before. Without a copy, take the same way back as for one that is not the play's own, above: Build records the draft again.
 
 ### "uses whether the step … cleared somebody" (Build, Gate B)
 

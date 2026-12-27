@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { confirmedLines, confirmedOpening } from "../core/confirmed.ts";
-import { PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
+import { checksOnlyNext, PlayBusyError, resetForRetry, stopPlay } from "../core/engine.ts";
 import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withOtherClients } from "../core/workspace-owner.ts";
@@ -1639,13 +1639,15 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const width = termWidth();
       const damaged = found.filter((x) => x.damaged).length;
-      const live = found.filter((x) => x.todo && x.where === "published").length;
-      const todos = found.filter((x) => x.todo).length - live;
-      const replans = found.length - damaged - todos - live;
+      const unknown = found.filter((x) => x.unknown).length;
+      const live = found.filter((x) => x.todo && !x.unknown && x.where === "published").length;
+      const todos = found.filter((x) => x.todo && !x.unknown).length - live;
+      const replans = found.length - damaged - unknown - todos - live;
       const parts = [
         ...(replans ? [`${replans} play${replans === 1 ? "" : "s"} in flight need${replans === 1 ? "s" : ""} a replan under gw ${VERSION}`] : []),
         ...(todos ? [`${todos} play${todos === 1 ? "" : "s"} can't go on without something from you`] : []),
         ...(live ? [`${live} published play${live === 1 ? " doesn't" : "s don't"} show a value you gave`] : []),
+        ...(unknown ? [`${unknown} play${unknown === 1 ? "" : "s"} may not hold a value you gave`] : []),
         ...(damaged ? [`${damaged} damaged play${damaged === 1 ? "" : "s"} couldn't be checked`] : []),
       ];
       console.log(bold(`${parts.join(", ")}:`));
@@ -2012,7 +2014,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
       const late = notLiveYet(f, ref).has(rec.key);
       if (kept) io.print(`  No step has to hold ${rec.value}, on your word. It stays on record, and a later Build gets it.`);
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : "Build reads it from there"}`}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : checksOnlyNext(f, play) ? "the draft is already built, and only its checks run next: Gate B then says whether the draft holds it, and has Build put it in if it doesn't" : "Build reads it from there"}`}`));
       if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;

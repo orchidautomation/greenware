@@ -137,6 +137,9 @@ export function stageEnv(f: Factory, play: PlayState): Record<string, string> {
 const RECHECK_FILE = ".clay-recheck.json";
 const Recheck = z.object({ stage: z.string(), startedAt: z.string(), kept: z.number().int() });
 
+/** The play goes on with the checks of the draft Build already made, after a wait or a retry: no agent runs, so nothing new is built in. */
+export const checksOnlyNext = (f: Factory, play: PlayState): boolean => play.stage === "build" && existsSync(join(playDir(f, play), RECHECK_FILE));
+
 /**
  * The marker lives in the play folder, which stage agents write, and it skips an agent: the engine signs it, and
  * an unsigned or unreadable one is no marker (the stage runs its agent as usual).

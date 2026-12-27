@@ -28,6 +28,9 @@ function published(f: Factory, ref: PlayRef): { workflowId?: string; built?: str
   }
 }
 
+/** Edited, cut short, or with a field of another type. Read as "there is none", the views would say nothing of it. */
+const UNREADABLE = "its snapshot.json isn't as this factory signed it, so it can't be read (edited by hand, or damaged)";
+
 /** Why a snapshot isn't of what the play published, or null. */
 function notPublished(snap: SnapshotRecord, built: string | undefined, tested: string | undefined): string | null {
   if (built && snap.workflowId !== built) return `its snapshot.json is of the workflow ${snap.workflowId}, not of ${built}, which it published`;
@@ -37,14 +40,15 @@ function notPublished(snap: SnapshotRecord, built: string | undefined, tested: s
 
 /**
  * A play's snapshot.json, only when it is that play's own, of the workflow and the version its last Build recorded. The
- * signature alone says this factory wrote it, not for which play or when. `problem`: a signed file that is another's.
+ * signature alone says this factory wrote it, not for which play or when. `problem`: there is a file, and it is another's
+ * or can't be read. Without a `problem`, null means there is none.
  * A play built by an earlier gw has no `builtDraft` in its signed state; once it is published, published.json says which
  * draft it was, and until then its Gate B approval is bound to the file (gates.ts).
  */
 export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord | null; problem?: string } {
   const snap = signedSnapshot(f, ref);
-  if (!snap) return { snap };
   const not = (problem: string) => ({ snap: null, problem });
+  if (!snap) return existsSync(join(playDir(f, ref), "snapshot.json")) ? not(UNREADABLE) : { snap };
   if (snap.play !== undefined && snap.play !== refString(ref)) return not(`its snapshot.json is ${snap.play}'s, not its own`);
   let play: PlayState;
   try {
@@ -65,6 +69,10 @@ export function readSnapshot(f: Factory, ref: PlayRef): { snap: SnapshotRecord |
   return { snap };
 }
 
+/** From Gate B back to Build for its record of the draft. Verify only reads that record, so going back there ends at the same gate. */
+export const recordAgain = (f: Factory, ref: PlayRef): string =>
+  `gw reject ${refString(ref)} --gate B${loadPlay(f, ref).deliverable === "workflow" ? " --to build" : ""} --comment "build it again and record the draft"`;
+
 /** How a play whose snapshot.json can't be used gets a right one: Build writes it, so it goes back there while it can. */
 export function snapshotWayBack(f: Factory, ref: PlayRef): string {
   const name = refString(ref);
@@ -73,20 +81,20 @@ export function snapshotWayBack(f: Factory, ref: PlayRef): string {
     const play = loadPlay(f, ref);
     if (play.status !== "done" && play.status !== "retired") stage = play.stage;
   } catch {}
-  if (stage === "gate_b") return `Build records it again: gw reject ${name} --gate B --comment "build it again and record the draft"`;
+  if (stage === "gate_b") return `Build records it again: ${recordAgain(f, ref)}`;
   if (stage === "publish") return `Build records it again: gw reopen ${name} --gate B --comment "build it again and record the draft"`;
   if (stage === "build" || stage === "verify" || stage === "audit") return `Build records it again: gw retry ${name} --from build`;
   return `A person puts ${name}'s own snapshot.json back from a backup or git history, or makes a new version: gw idea ${ref.client} "change ${name}: build it again"`;
 }
 
-/** A signed snapshot.json that isn't this play's draft. Never read as if it were missing. */
+/** A snapshot.json that isn't this play's draft, or can't be read. Never taken for one that is missing. */
 export class SnapshotMismatch extends FactoryError {}
 
 export function snapshotMismatch(f: Factory, ref: PlayRef, problem: string): string {
   return `${refString(ref)}: ${problem} (${join(playDir(f, ref), "snapshot.json")}), so it isn't used. ${snapshotWayBack(f, ref)}`;
 }
 
-/** The play's own signed snapshot, or null when there is none. Throws when the file is another play's, workflow's or version's. */
+/** The play's own signed snapshot, or null when there is none. Throws when the file is another play's, workflow's or version's, or can't be read. */
 export function snapshotOf(f: Factory, ref: PlayRef): SnapshotRecord | null {
   const { snap, problem } = readSnapshot(f, ref);
   if (problem) throw new SnapshotMismatch(snapshotMismatch(f, ref, problem));
@@ -106,7 +114,7 @@ export const shownSnapshot = (f: Factory, ref: PlayRef): SnapshotRecord | null =
 export function playSnapshot(f: Factory, ref: PlayRef, workflowId?: string): { snap: SnapshotRecord | null; problem?: string } {
   const { snap, problem } = readSnapshot(f, ref);
   if (problem) return { snap: null, problem };
-  if (!snap) return { snap, ...(existsSync(join(playDir(f, ref), "snapshot.json")) ? { problem: "its snapshot.json isn't as this factory signed it" } : {}) };
+  if (!snap) return { snap };
   const went = published(f, ref);
   const wrong = notPublished(snap, went.built ?? workflowId, went.tested);
   return wrong ? { snap: null, problem: wrong } : { snap };

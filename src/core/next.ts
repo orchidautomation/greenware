@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
-import { readSnapshot } from "./snapshot.ts";
+import { readSnapshot, recordAgain } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { confirmedOpening } from "./confirmed.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -442,7 +442,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (notOwn) {
         return {
           action: "reject_gate",
-          command: `gw reject ${ref} --gate B --comment "build it again and record the draft"`,
+          command: recordAgain(f, play),
           needsHuman: true,
           reason: `Gate B can't be approved: ${notOwn}. Rejecting sends the play back to Build, which records its own draft again`,
           review: gateReviewFiles(f, play, "B"),
@@ -740,7 +740,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: "after the file is restored from git" }],
         };
       }
-      if (play.status === "blocked" && msg.includes(NO_SNAPSHOT)) {
+      if (play.status === "blocked" && (msg.includes(NO_SNAPSHOT) || /so it isn't used\. Build records it again: gw retry /.test(msg))) {
         return { action: "retry", command: `gw retry ${ref} --from build`, needsHuman: false, reason: "snapshot.json, Build's signed record of the draft, is missing, cut short or changed, so nothing can be tested against it: Build records it again, then Verify and Audit run" };
       }
       // The Gate B approval is gone (a stop of a play v0.20.1 left half-way ended it): a retry finds it ended again.

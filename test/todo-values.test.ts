@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { signRecord } from "../src/core/integrity.ts";
+import { nowLines } from "../src/tui/now.ts";
 import { checkClient } from "../src/core/check.ts";
 import { noteDraftValues, seenInDraft } from "../src/core/draft-values.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -15,7 +17,7 @@ import { reopenGate } from "../src/core/gates.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { gateBNeeds, owedLines, owedTodos } from "../src/core/owed.ts";
-import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { draftLacks, loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
 import { bringsOf } from "../src/core/todo-values.ts";
@@ -241,6 +243,53 @@ describe("whether the draft holds a value", () => {
     expect([play.stage, play.status, existsSync(join(dir(), "published.json"))]).toEqual(["publish", "blocked", false]);
   });
 
+  test("a snapshot.json with a field of another type: every view says it can't be read, Verify isn't offered it again, and Build settles it", async () => {
+    await atGateB([owner], { [owner.key]: ID });
+    const { mac: _, ...snap } = json(dir(), "snapshot.json");
+    save(dir(), "snapshot.json", signRecord(t.f.root, { ...snap, takenAt: 5 }));
+    const back = 'gw reject acme/p --gate B --to build --comment "build it again and record the draft"';
+    const unread = "snapshot.json isn't as this factory signed it, so it can't be read";
+    expect(nextStep(t.f, now())).toMatchObject({ action: "reject_gate", command: back, needsHuman: true, reason: expect.stringContaining(unread) });
+    expect(inFlightReplans(t.f, [now()])).toMatchObject([{ command: back, checks: [expect.stringContaining(unread)], todo: true }]);
+    expect(listInbox(t.f)).toMatchObject([{ title: "Gate B: needs Build to record the draft again", next: back }]);
+    expect(nowLines(t.f, now()).map((l) => l.text).join("\n")).toContain(unread);
+    expect(shown()).toContain("can't tell whether the draft holds owner.fallback");
+    expect(() => approveB()).toThrow(back);
+    // Verify would only read the same file again, and a retry there too.
+    expect(() => decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "test it again" })).toThrow(back);
+    expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
+    decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "build", comment: "build it again and record the draft" });
+    await go();
+    approveB();
+    expect((await go()).status).toBe("done");
+  });
+
+  test("a value an older gw's draft was built with, and nobody looked yet: said up front, and approving looks", async () => {
+    await atGateB([owner], { [owner.key]: ID });
+    expect([shown(), inFlightReplans(t.f, [now()])]).toEqual(["", []]);
+    forget();
+    expect(shown()).toStartWith("Not checked yet: whether the draft holds owner.fallback, which you gave. gw looks in Clay when you approve");
+    expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "at Gate B", summary: "not checked yet", command: "gw show acme/p", todo: true }]);
+    expect(listInbox(t.f)).toMatchObject([{ title: "Gate B: review and decide; not checked yet: whether the draft holds owner.fallback" }]);
+    approveB();
+    await go();
+    expect([now().status, shown(), inFlightReplans(t.f, [now()]), listInbox(t.f)]).toEqual(["done", "", [], []]);
+    // Live, the same until gw check has looked.
+    forget();
+    expect(shown()).toStartWith("Not checked yet: whether the live workflow holds owner.fallback, which you gave. gw check acme looks in Clay");
+    expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "published", summary: "not checked yet", command: "gw check acme", todo: true }]);
+    expect(listInbox(t.f)).toMatchObject([{ kind: "waiting", next: "gw check acme", title: expect.stringContaining("not checked yet") }]);
+    // Without a snapshot.json it can read, gw can't look, and never says that all is well.
+    const right = readFileSync(join(dir(), "snapshot.json"), "utf8");
+    writeFileSync(join(dir(), "snapshot.json"), right.slice(0, 40));
+    expect(shown()).toContain("can't tell whether the live workflow holds owner.fallback, which you gave: its snapshot.json isn't as this factory signed it");
+    expect(inFlightReplans(t.f, [now()])).toMatchObject([{ summary: "can't tell whether it holds a value you gave", todo: true }]);
+    expect(listInbox(t.f)).toContainEqual(expect.objectContaining({ kind: "waiting", next: "gw show acme/p", title: expect.stringContaining("can't tell whether the live workflow holds owner.fallback") }));
+    writeFileSync(join(dir(), "snapshot.json"), right);
+    await checkClient(t.f, "acme");
+    expect([shown(), inFlightReplans(t.f, [now()])]).toEqual(["", []]);
+  });
+
   test("one to-do open and another value late: the next step isn't an approval that would be refused", async () => {
     await atGateB([owner, channel]);
     expect(gateBNeeds(t.f, now())).toMatchObject({ short: "owner.fallback is still open", value: false });
@@ -275,11 +324,24 @@ test("live without a value: gw show and gw recheck say so until it is there, or 
   expect(inFlightReplans(t.f, [now()])).toHaveLength(1);
   // Recorded before the build: only a read of the live workflow tells, and gw check makes it.
   resign("setup.json", (x) => x.external.forEach((e: { doneAt: string }) => (e.doneAt = "2020-01-01T00:00:00.000Z")));
-  expect(inFlightReplans(t.f, [now()])).toEqual([]);
+  expect(inFlightReplans(t.f, [now()])).toMatchObject([{ summary: "not checked yet", command: "gw check acme" }]);
   await checkClient(t.f, "acme");
   expect(shown()).toContain(`gw can't see owner.fallback in the live workflow: no step holds "${ID}" as you gave it`);
   expect(inFlightReplans(t.f, [now()])).toHaveLength(1);
   record(owner.key, { noValue: true });
   expect([shown(), inFlightReplans(t.f, [now()]), entry().value]).toEqual(["", [], ID]);
   expect(readFileSync(join(dir(), "ops.md"), "utf8")).not.toContain("Still to do");
+});
+
+test("recorded while only Build's checks are left to run: gw todo done says what happens to the value, not that Build reads it", async () => {
+  await atGateB([owner]);
+  savePlay(t.f, { ...now(), stage: "build", status: "blocked" });
+  const env = { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", USER: "dana" } as Record<string, string | undefined>;
+  for (const k of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) delete env[k];
+  const done = () => Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "todo", "done", "acme/p", owner.key, "--value", ID], { env }).stdout.toString();
+  expect(done()).toContain("Build reads it from there");
+  writeFileSync(join(dir(), ".clay-recheck.json"), "{}");
+  const said = done();
+  expect(said).toContain("only its checks run next: Gate B then says whether the draft holds it, and has Build put it in if it doesn't");
+  expect(said).not.toContain("Build reads it from there");
 });
