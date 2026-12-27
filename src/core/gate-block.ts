@@ -16,6 +16,7 @@ import { profileDeparture } from "./icp.ts";
 import { type OwedTodo, owedLines, owedTodos } from "./owed.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
+import { ledgerNotes } from "./ledger-notes.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { playDir, refString, type Reading } from "./play.ts";
@@ -119,6 +120,8 @@ export interface GateAFacts {
   gate: "A";
   ref: string;
   where: { simulated: boolean; workspace: string | null; name?: string; confirmed: boolean };
+  /** That part of the record of what was spent can't be read. */
+  ledger?: string[];
   idea: string;
   reading: Reading | null;
   workflow: boolean;
@@ -294,6 +297,8 @@ function answersAtA(x: GateAFacts): BlockLine[] {
   return [...lines, ...says];
 }
 
+const unreadLedger = (x: { ledger?: string[] }): BlockLine[] => (x.ledger ?? []).map((l) => line(l, "bad"));
+
 function blockA(x: GateAFacts): GateBlock {
   const { groups: g } = x;
   const list = "problem" in x.list ? null : x.list;
@@ -311,7 +316,7 @@ function blockA(x: GateAFacts): GateBlock {
     where: whereLine(x.where),
     sections: [
       ...section("first", "READ THIS FIRST", [
-        ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
+        ...unreadLedger(x), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
@@ -360,6 +365,7 @@ export interface GateBFacts {
   gate: "B";
   ref: string;
   where: GateAFacts["where"] | null;
+  ledger?: string[];
   /** What it does, in Decompose's words. */
   job?: string | null;
   isFunction?: boolean;
@@ -553,6 +559,7 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
+      ...section("first", "READ THIS FIRST", unreadLedger(x)),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("unbuilt", "PLANNED, BUT NOT BUILT", unbuilt(r, dropped)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x) : []),
@@ -655,7 +662,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     const plan = readPlanSends(f, play);
     const estimated = creditEstimate(f, play);
     return {
-      gate, ref, where: whereOf(f, play), job: currentReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
+      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), job: currentReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? creditsShort(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       overCap: costCapWarnings(f, play),
@@ -690,7 +697,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     // gateACreates says that prereqs.json can't be read
   }
   return {
-    gate, ref, where: whereOf(f, play), idea: play.idea, reading: currentReading(f, play), workflow: play.deliverable === "workflow", runs: runsOf(play),
+    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play.client), idea: play.idea, reading: currentReading(f, play), workflow: play.deliverable === "workflow", runs: runsOf(play),
     sends: readPlanSends(f, play), counts: play.deliverable === "workflow" ? loadCutCounts(dir) : [],
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(dir), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],

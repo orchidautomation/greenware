@@ -495,7 +495,7 @@ describe("the play's view", () => {
     set({ stage: "research", status: "running" });
     expect(view(100)).toContain("Research stopped partway");
     expect(view(100)).toContain("next: gw retry acme/p-01");
-    expect(view(100)).not.toContain("is running");
+    expect(view(100)).not.toContain("Research is running");
     if (!("info" in acquireLease(t.f, ref, "run-1"))) throw new Error("expected the lease");
     expect(view(100)).toContain("Research is running.");
   });

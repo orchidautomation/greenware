@@ -345,6 +345,58 @@ test("what is simulated says so through a function, a function inside a function
   }
 });
 
+test("a step real Clay would fail says so on the step that calls it: through functions, a Repeat, a simulated step before it, and a function that fails later", () => {
+  const takes = { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) };
+  // It reads an input it doesn't declare, so real Clay leaves its required output empty.
+  const blind = { nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("domian")}\n', outputSchema: { v: "string" } };
+  const similar = { nodeType: "tool", name: "Similar", tools: [{ toolType: "clay_action", actionKey: "find-company-lookalikes-v2", actionPackageId: twinCatalog().actions.find((a) => a.actionKey === "find-company-lookalikes-v2")!.packageId, inputMappingConfig: { company_identifier: ref("{{domain}}") } }] };
+  const wrap = (...specs: Json[]) => {
+    const fn = draft(takes);
+    let last = fn.start;
+    for (const spec of specs) last = fn.node({ ...spec, ...(spec.name === "Blind" ? {} : { inputSchema: inputs({ domain: pin(fn.start, "$.domain") }) }), incomingEdges: [{ sourceNode: last }] });
+    clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { v: { type: "string" } } }, outputRefs: { v: { sourceNodeId: last, path: "$.v" } } }));
+    return { nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") } };
+  };
+  const once = wrap(blind);
+  // Between its own first step and the function's end, one more step fails outright.
+  const stops = wrap(blind, { nodeType: "code", name: "Stop", code: "def handler(context):\n    raise ValueError('no')\n" });
+  const each = { ...once, listMode: true, listFailureMode: "ignore_errors" };
+  for (const [what, spec, status] of [["the step", blind, "completed"], ["a function", once, "completed"], ["a function in a function", wrap(once), "completed"], ["after a simulated step", wrap(similar, blind), "completed"], ["a Repeat", each, "completed"], ["a function that fails", stops, "failed"]] as const) {
+    const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" }, list: { type: "array" } }) });
+    const step = d.node({ ...spec, ...(spec === blind ? {} : { inputSchema: inputs({ domain: pin(d.start, "$.domain") }) }), ...(spec === each ? { listEntriesRef: { sourceNodeId: d.start, path: "$.list" } } : {}), incomingEdges: [{ sourceNode: d.start }] });
+    const [id] = run(d.wf, [{ inputs: { domain: "northwind.example", list: ["a", "b"] } }]) as [string];
+    const note = steps(d.wf, id, "--node-id", step)[0]!.statusDetail as string;
+    expect([what, note.split("REAL CLAY WOULD FAIL THIS STEP: ").length - 1]).toEqual([what, 1]);
+    const shown = clay("workflows", "runs", "get", id, "--nodes").nodes.find((n: Json) => n.nodeId === step);
+    expect({ what, ...shown }).toMatchObject({ what, status, simulatorNote: note, clayWouldFail: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP: output schema mismatch: v is required") });
+  }
+  // A Repeat that ignores errors goes on without the items real Clay would fail, so it is marked only when none is left.
+  const some = { nodeType: "code", name: "Some", code: 'def handler(context):\n    return {"v": "x" if context.item == "a" else None}\n', outputSchema: { v: "string" }, listMode: true };
+  for (const [listFailureMode, list, marked] of [["ignore_errors", ["a", "b"], false], ["ignore_errors", ["b", "c"], true], [undefined, ["a", "b"], true]] as const) {
+    const fn = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+    fn.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: fn.start, path: "$.list" }, incomingEdges: [{ sourceNode: fn.start }] });
+    const d = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+    d.node({ ...some, ...(listFailureMode ? { listFailureMode } : {}), listEntriesRef: { sourceNodeId: d.start, path: "$.list" }, incomingEdges: [{ sourceNode: d.start }] });
+    d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputSchema: inputs({ list: pin(d.start, "$.list", "array") }), inputMappingConfig: { list: ref("{{list}}") }, incomingEdges: [{ sourceNode: d.start }] });
+    const [id] = run(d.wf, [{ inputs: { list } }]) as [string];
+    for (const n of clay("workflows", "runs", "get", id, "--nodes").nodes as Json[]) {
+      expect({ list, name: n.nodeName, marked: n.clayWouldFail !== undefined, note: n.simulatorNote }).toEqual({ list, name: n.nodeName, marked, note: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP") });
+    }
+  }
+  // What it hands on is what real Clay would: the items that are left, in order.
+  const d3 = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+  const kept = d3.node({ ...some, code: some.code.replace('== "a"', '!= "b"'), listFailureMode: "ignore_errors", listEntriesRef: { sourceNodeId: d3.start, path: "$.list" }, incomingEdges: [{ sourceNode: d3.start }] });
+  const counted = d3.node({ nodeType: "code", name: "Count", code: 'def handler(context):\n    return {"n": len(context.get_input("all"))}\n', inputSchema: inputs({ all: pin(kept, "$.results", "array") }), outputSchema: { n: "number" }, incomingEdges: [{ sourceNode: kept }] });
+  const [three] = run(d3.wf, [{ inputs: { list: ["a", "b", "c"] } }]) as [string];
+  expect(steps(d3.wf, three, "--node-id", kept, "--parent-only")[0]).toMatchObject({ status: "completed", stepOutputs: { results: [{ v: "x" }, { v: "x" }] }, mapReduceStats: { totalEntries: 3, successCount: 2, failedCount: 1 }, statusDetail: expect.stringMatching(/REAL CLAY WOULD FAIL THIS STEP.*1 of 3 items failed and were left out/) });
+  expect(steps(d3.wf, three, "--node-id", counted)[0]!.stepOutputs).toEqual({ n: 2 });
+  // Nothing is marked where real Clay would run it too.
+  const d = draft(takes);
+  d.node({ nodeType: "code", name: "Fine", code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const [id] = run(d.wf, [{ inputs: { domain: "a.example" } }]) as [string];
+  expect(clay("workflows", "runs", "get", id, "--nodes").nodes[0]).not.toHaveProperty("clayWouldFail");
+});
+
 test("a function that fails after a simulated step says what was simulated", () => {
   const fn = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
   const enrich = fn.node({ nodeType: "tool", name: "Enrich", tools: action("enrich-company", { domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: fn.start }] });
@@ -382,4 +434,18 @@ test("a machine without Python answers not modelled, with a hint, and starts no 
     expect(JSON.parse(r.stderr).error).toMatchObject({ code: "twin_unsupported", retryable: false, hint: expect.stringContaining("install Python 3") });
   }
   expect(clay("workflows", "runs", "list", d.wf).data).toEqual([]);
+});
+
+test("a retest of a tool needs only the values that come from the bad run typed, not a setting the step fixes (ORCHID-782)", () => {
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const blind = d.node({ nodeType: "code", name: "Blind", code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+  const search = d.node({ nodeType: "tool", name: "Search", inputSchema: inputs({ v: pin(blind, "$.v") }), tools: action("find-similar-companies", { domain: ref("{{v}}"), limit: lit(3) }), incomingEdges: [{ sourceNode: blind }] });
+  const [source] = run(d.wf, [{ inputs: { domain: "acme.com" } }]) as [string];
+  const test = (from: string, ...typed: string[]) => clay("workflows", "nodes", "test", d.wf, search, "--source-run", from, ...typed).runId as string;
+  const marked = (id: string) => clay("workflows", "runs", "get", id, "--nodes").nodes[0].clayWouldFail !== undefined;
+  const alone = test(source); // its own run holds the tool alone, with both values
+  expect(marked(alone)).toBe(true);
+  for (const [given, bad] of [[{ limit: 5 }, true], [{ v: "x.example", limit: 5 }, true], [{ v: "x.example", domain: "x.example" }, false]] as const) {
+    expect({ given, bad: marked(test(alone, "--inputs", JSON.stringify(given))) }).toEqual({ given, bad });
+  }
 });

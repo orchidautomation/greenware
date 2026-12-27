@@ -15,7 +15,7 @@ import { blockLines, type GateBlock, gateBlock, gateWarnings } from "../core/gat
 import { gateBReport, gateReviewFiles } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
-import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
 import { boundTo, type Next, nextStep, showFirst } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -51,15 +51,15 @@ export function playExitCode(f: Factory, play: PlayState, run?: RunInspection): 
 }
 
 /** The run, as JSON: who runs it and since when (live), or why nobody does (stale). */
-export function runJson(play: PlayState, r: RunInspection): { state: RunInspection["state"]; pid?: number; host?: string; since?: string; reason: string } {
+export function runJson(play: PlayState, r: RunInspection): { state: RunInspection["state"]; pid?: number | null; host?: string; since?: string; reason: string } {
   const since = r.lease?.startedAt ?? openAttempt(play)?.startedAt;
-  return { state: r.state, ...(r.state === "live" && r.lease ? { pid: r.lease.pid, host: r.lease.host } : {}), ...(since && r.state !== "idle" ? { since } : {}), reason: r.reason };
+  return { state: r.state, ...(r.state === "live" && r.lease ? { pid: knownPid(r.lease.pid), host: r.lease.host } : {}), ...(since && r.state !== "idle" ? { since } : {}), reason: r.reason };
 }
 
 /** The text lines for a play's run state (only when something runs it, or should). */
 export function runLines(play: PlayState, r: RunInspection): string[] {
   const ref = refString(play);
-  if (r.state === "live" && r.lease) return [`run: live · pid ${r.lease.pid} on ${r.lease.host} since ${r.lease.startedAt} (heartbeat ${r.lease.heartbeatAt})`];
+  if (r.state === "live" && r.lease) return [`run: live · ${holderName(r.lease)} since ${r.lease.startedAt} (heartbeat ${r.lease.heartbeatAt})`];
   if (r.state === "stale") return [`run: interrupted · ${r.reason} (gw retry ${ref} recovers it)`];
   return [];
 }
@@ -89,12 +89,21 @@ function credits(f: Factory, play: PlayState) {
   };
 }
 
+/** The one next step of a damaged play, whatever its stage: nothing else can be offered on it. */
+export const repairStep = (d: PlayDamage): Next => ({ action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` });
+
+/** A play's next step, or the repair when a file of it or of its client can't be read. */
+export function soundStep(f: Factory, play: PlayState, run?: RunInspection): Next {
+  const damage = playDamage(f, play);
+  return damage ? repairStep(damage) : nextStep(f, play, run);
+}
+
 /**
  * A damaged play as a `gw status --json` item: the usual keys with what is still known (`status` is "damaged" when
  * state.json itself can't be read), plus `damaged` with the file and what is wrong.
  */
 export function damagedStatusItem(d: PlayDamage, play?: PlayState) {
-  const next: Next = { action: "repair", command: "gw doctor", needsHuman: true, reason: `it can't be read (${d.problem}); gw doctor says how to put it back` };
+  const next = repairStep(d);
   return { ref: d.ref, client: d.client, id: d.id, stage: play?.stage ?? null, status: play?.status ?? ("damaged" as const), statusMessage: play?.statusMessage ?? null, updatedAt: play?.updatedAt ?? null, credits: null, damaged: { file: d.file, problem: d.problem }, next };
 }
 
@@ -240,7 +249,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: nextStep(f, play),
+    next: soundStep(f, play),
   };
 }
 
@@ -348,8 +357,11 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
   }
 }
 
+/** What a view says of a play whose process is gone, instead of "is running". */
+export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
+
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: RunInspection): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
   const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
@@ -407,7 +419,7 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: RunInspection): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
   const ref = refString(play);
   const s = statusSummary(play, replan);
   const title = stageDef(play.stage, play.deliverable).title;

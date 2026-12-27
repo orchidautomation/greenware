@@ -136,10 +136,12 @@ export function ensureSigningKey(root: string, undone?: string): Buffer {
       throw new FactoryError(`${no}the factory's signing secret (.greenware/secret) is missing, and gw couldn't check whether anything here was signed with it (${(e as Error).message}), so it made no new one. Make that readable, then run the command again`);
     }
   }
-  // Another gw may have made the key and its first play between the two reads: look again before refusing.
+  // Another gw may have made the key, and its first play, since the last read: look for the file, then read it again, in
+  // that order, so a key that lands in between is used and never called damaged.
+  const there = isThere(path);
   const since = readFactorySecret(root);
   if (since) return since;
-  if (plays || signed || isThere(path)) throw new FactoryError(`${no}${secretHelp(root, signed)}`);
+  if (plays || signed || there) throw new FactoryError(`${no}${secretHelp(root, signed)}`);
   mkdirSync(dirname(path), { recursive: true });
   // Written whole beside it, then linked into place: the link fails when another process got there first, and nobody
   // can read half a key. Both processes then sign with the one that is there.

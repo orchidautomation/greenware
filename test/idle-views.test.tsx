@@ -173,8 +173,28 @@ test("a window that only watches says when the process running the play died, th
   await die();
   expect(screens).toHaveLength(2);
   expect(screens[0]).not.toContain("gw retry");
+  expect(screens[0]).toContain("is running. Nothing needed from you.");
   expect(screens[1]).toContain("gw retry");
+  expect(screens[1]).toContain("stopped partway: nothing is running it.");
+  expect(screens[1]).toContain("interrupted · ");
+  expect(screens[1]).not.toMatch(/Nothing needed from you|· running ·/);
 });
+
+for (const [name, client] of [["the board", undefined], ["the client board", "acme"]] as const) {
+  test(`${name} says on its next look that a play's process died, though no file moved, whichever play is selected`, async () => {
+    t = await factoryAtGateA();
+    createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" }); // the newer one, so the detail panel shows it
+    const die = runElsewhere();
+    const s = await board(20, client);
+    const list = () => (s.renderer.requestRender(), s.renderOnce().then(() => s.captureCharFrame()));
+    expect(await list()).toContain("running · Gate A");
+    await die();
+    await Bun.sleep(200);
+    const after = await list();
+    expect(after).toContain("interrupted · Gate A stopped partway");
+    expect(after).not.toContain("running · Gate A");
+  });
+}
 
 /** No /proc to see when a process started, as on a Mac: only ps says. */
 const hideProc = () =>
@@ -183,7 +203,12 @@ const hideProc = () =>
     return realRead(path, ...rest);
   }) as typeof fs.readFileSync);
 
-test("a window that drives still notices a run whose pid another process has now, without /proc", async () => {
+const RECORDED_BY = [
+  ["this gw", { pidStart: "utc Thu Jan  1 00:00:00 1970" }],
+  // Its stamp may be the same process seen from another time zone, so it goes only once nothing has refreshed it for 2 minutes.
+  ["gw v0.20.1 on a Mac", { pidStart: "Thu Jan  1 00:00:00 1970", bootId: `boot-${Math.floor(Date.now() / 1000) - 86_400}`, heartbeatAt: new Date(Date.now() - 180_000).toISOString() }],
+] as const;
+for (const [who, recorded] of RECORDED_BY) test(`a window that drives still notices a run whose pid another process has now, without /proc: recorded by ${who}`, async () => {
   t = await factoryAtGateA();
   hideProc();
   let die = async () => {};
@@ -192,7 +217,7 @@ test("a window that drives still notices a run whose pid another process has now
     const start = () => {
       die = runElsewhere();
       const lock = join(t.f.root, ".greenware", "locks", "acme--p-01.lock");
-      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), pidStart: "utc Thu Jan  1 00:00:00 1970" }));
+      fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, "utf8")), ...recorded }));
       expect(inspectRun(t.f, loadPlay(t.f, P), { ps: false }).state).toBe("live");
     };
     await watch(12, { 4: start }, { drive: true, advance: (async () => {}) as never });
