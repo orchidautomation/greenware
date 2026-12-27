@@ -181,18 +181,14 @@ function without(condition: unknown, clear: ReadonlySet<string>): boolean | null
 }
 
 /**
- * Whether a run takes each connection of a draft, when `is` says what a conditional's rule comes to: true, false, or
- * null when it can't be told. Null when a connection can't be read.
+ * Every connection of a draft, `shut` when it is a conditional's rule that `is` says can't hold. The default route is
+ * never shut: it is where a run goes that no rule let through. Null when a connection can't be read.
  */
-function routesWhen(graph: unknown, nodes: readonly Raw[], is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; taken: boolean | null }[] | null {
+function routesWhen(graph: unknown, nodes: readonly Raw[], is: (gate: Raw, condition: unknown) => boolean | null): { from: string; to: string; shut: boolean }[] | null {
   return draftRoutes(graph)?.map((e) => {
     const gate = nodes.find((n) => idOf(n) === e.from);
-    const rules = gate?.nodeType === "conditional" && gate.conditionalMode === "rules" && isRecord(gate.rulesConditionalConfig) ? list(gate.rulesConditionalConfig.rules).filter(isRecord) : [];
-    // The default route runs only when no rule is true.
-    const answers = e.isDefault ? rules.map((r) => is(gate!, r.condition)) : [];
-    if (e.isDefault) return { from: e.from, to: e.to, taken: answers.includes(true) ? false : answers.length && answers.every((x) => x === false) ? true : null };
-    const own = e.rule === undefined ? [] : rules.filter((r) => r.id === e.rule);
-    return { from: e.from, to: e.to, taken: own.length === 1 ? is(gate!, own[0]!.condition) : null };
+    const rules = isRecord(gate?.rulesConditionalConfig) && !e.isDefault && e.rule !== undefined ? list(gate.rulesConditionalConfig.rules).filter(isRecord).filter((r) => r.id === e.rule) : [];
+    return { from: e.from, to: e.to, shut: rules.length === 1 && is(gate!, rules[0]!.condition) === false };
   }) ?? null;
 }
 
@@ -231,7 +227,7 @@ export function recordsCheck(graph: unknown): RecordsCheck {
     const into = new Set(routes.map((r) => r.to));
     const seen = new Set([...routes.map((r) => r.from).filter((x) => !byId.has(x)), ...nodes.filter((n) => n.nodeType === "trigger" || !into.has(idOf(n))).map(idOf)]);
     // The two ends may be connected more than once: one open connection is enough.
-    for (const at of seen) for (const r of routes) if (r.from === at && r.taken !== false) seen.add(r.to);
+    for (const at of seen) for (const r of routes) if (r.from === at && !r.shut) seen.add(r.to);
     const past = nodes.find((n) => seen.has(idOf(n)) && reaches(n));
     if (past) doubts.push(`${named(past)} can run for someone ${check.name} didn't clear`);
     else holding.push(check);

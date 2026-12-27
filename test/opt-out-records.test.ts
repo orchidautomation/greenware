@@ -145,6 +145,7 @@ test("the gate says every record is checked only when the built steps prove it",
   expect(why(but(g.gate, (n) => { n.rulesConditionalConfig.rules[0].condition.items[0].operator = "False"; }))).toBe(past);
   expect(why(but(g.gate, (n) => { n.rulesConditionalConfig.rules[0].condition.combinationMode = "Or"; n.rulesConditionalConfig.rules[0].condition.items.push({ type: "BinOp", dataPath: ["vip"], operator: "True" }); }))).toBe(past);
   expect(why(but(g.gate, (n) => { n.inputSchema.properties.clear.sourcePath = "$.records"; }))).toBe(past);
+  expect(why(but(g.gate, (n) => { n.rulesConditionalConfig.rules.push({ ...clearRule, condition: { type: "BinOp", dataPath: ["vip"], operator: "True" } }); }))).toBe(past); // two rules with one id
   expect(why(but(g.check, nothing, [send(g.skip)]))).toBe('"Send" can run for someone "Opted out on any record?" didn\'t clear');
   // An email from somewhere else.
   const finder = step("Find email", "waterfall", g.draft, { tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "find-people" }] });
