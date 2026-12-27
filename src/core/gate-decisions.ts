@@ -197,9 +197,11 @@ const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless
 /** What already leaves something out, so "them" could mean either side: "Skip excluding customers?" isn't "Skip them". */
 const LEFT_OUT = /exclu|suppress|skip|stop|block|omit|ignor|remov|drop|unsubscrib|opt(?:ed|ing)?-?outs?/;
 /** What makes a yes less than one: "Yes, but only the US", "Yes, unless they opted out". */
-const HEDGED = /\b(?:but|except|excluding|outside|other than|apart from|only|just|unless|if|once|when|while|after|before|until|till|provided|providing|assuming|depending|though|although|however|instead|rather|not|no|never|without)\b|n['\u2019]?t\b/i;
+const HEDGED = /\b(?:but|except|excluding|only|just|unless|if|once|when|while|after|before|until|till|provided|providing|assuming|depending|though|although|however|instead|rather|not|no|never|without)\b|n['\u2019]?t\b/i;
+/** The same after a "Yes,": an option that repeats its whole question can hold these, since the question does too. */
+const YES_OUTSIDE = /\b(?:outside|other than|apart from)\b/i;
 /** A recommendation that says yes and sets no condition. */
-export const isPlainYes = (what: string): boolean => /^\W*yes(?:$|[\s,.:;!\u2013\u2014-])/i.test(what) && !HEDGED.test(what) && !setsCondition(what);
+export const isPlainYes = (what: string): boolean => /^\W*yes(?:$|[\s,.:;!\u2013\u2014-])/i.test(what) && !HEDGED.test(what) && !YES_OUTSIDE.test(what) && !setsCondition(what);
 /** Whether an option is a yes to its question for certain: it says yes, repeats what was asked, or repeats its verb with "them" ("Skip personal emails?", "Skip them"). In any doubt it isn't. */
 function saysYes(question: string, what: string): boolean {
   const asked = askedFor(question);

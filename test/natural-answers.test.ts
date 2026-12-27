@@ -155,7 +155,7 @@ describe("nothing is guessed", () => {
   test("on the plan's options, only a recommendation that is the question's own yes goes through without the plan saying so", () => {
     const one = (question: string, what: string, other = "Something else") => [decision("the-one", question, undefined, ["first-one", what], ["other-one", other])];
     for (const [question, what] of [
-      ["Skip personal emails?", "Skip them"], ["Should we skip personal emails?", "Skip them."], ["Exclude existing customers?", "Exclude them"], ["Hold the sends for review?", "Hold the sends for review"], ["Keep competitors out?", "Keep competitors out"], ["Skip excluding customers?", "Skip excluding customers"], ["Should we remove blocked domains?", "Remove blocked domains"], ["Post it in Slack?", "Yes, in #sales"],
+      ["Skip personal emails?", "Skip them"], ["Should we skip personal emails?", "Skip them."], ["Exclude existing customers?", "Exclude them"], ["Hold the sends for review?", "Hold the sends for review"], ["Keep competitors out?", "Keep competitors out"], ["Email contacts outside Europe?", "Email contacts outside Europe"], ["Skip the suppression list?", "Skip the suppression list"], ["Should we remove blocked domains?", "Remove blocked domains"], ["Post it in Slack?", "Yes, in #sales"],
     ] as const) for (const words of ["yes to all", "1 yes"]) expect([question, words, say(words, one(question, what))]).toEqual([question, words, [`as recommended: ${what}`]]);
     for (const [question, what] of [
       // The opposite of the yes, and it does more.
