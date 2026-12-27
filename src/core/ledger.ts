@@ -142,6 +142,12 @@ export interface ResolvedCall extends LedgerStart {
 /** The two calls that put a play's workflow live: `workflows publish`, and approving the request Clay held it on. */
 export const isPublishCall = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && ["workflows publish", "approvals approve"].includes(c.args.slice(0, 2).join(" "));
 
+/** The call that makes a published function of a function play's tested group. */
+export const isConversion = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && c.args.slice(0, 3).join(" ") === "workflows groups publish-as-function";
+
+/** The calls that put a play's work live. One Clay accepted is settled only by what Clay shows. */
+const putsLive = (c: { stage: string; args: string[] }): boolean => isPublishCall(c) || isConversion(c);
+
 /** The approval request Clay held this publish on: nothing ran, and approving it publishes. */
 export const heldPublish = (c: LedgerCall): string | undefined => (isPublishCall(c) && c.args[0] === "workflows" ? c.heldRequest : undefined);
 
@@ -151,7 +157,7 @@ export const heldPublish = (c: LedgerCall): string | undefined => (isPublishCall
  */
 export function unanswered(c: LedgerCall): boolean {
   if (!c.callId || c.denied || heldPublish(c) || c.refused) return false;
-  if (c.exitCode === 0) return isPublishCall(c);
+  if (c.exitCode === 0) return putsLive(c);
   return c.unanswered ?? [1, 5, 81].includes(c.exitCode);
 }
 
@@ -244,13 +250,13 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
     if (answered.has(id)) continue;
     const live = !onThisHost(s) || mayStillRun(s);
     const running = live && Date.parse(s.deadline) > now;
-    const resolution = (isPublishCall(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
+    const resolution = (putsLive(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
     if (running) inFlight.push(s);
     else if (resolution) resolved.push({ ...s, resolution });
     else interrupted.push(s);
   }
   for (const c of calls) {
-    const resolution = c.callId ? ((isPublishCall(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
+    const resolution = c.callId ? ((putsLive(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
     if (resolution && resolvable(c)) c.resolution = resolution;
   }
   return { calls, interrupted, inFlight, resolved, unread };
@@ -281,7 +287,7 @@ export function resolveInterruptedCall(
   const answered = ledger.calls.find((c) => c.callId === callId);
   const settled = ledger.resolved.find((c) => c.callId === callId);
   const r = settled?.resolution ?? answered?.resolution;
-  if (r && !(corrects(r, outcome) && isPublishCall((settled ?? answered)!))) {
+  if (r && !(corrects(r, outcome) && putsLive((settled ?? answered)!))) {
     throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
   }
   if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);

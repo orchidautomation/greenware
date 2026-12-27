@@ -31,6 +31,8 @@ import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
+import { conversionOnRecord } from "./conversion.ts";
+import { buildAgain, CANT_FINISH, DELETED, endPlay, NOT_APPROVED } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
@@ -65,6 +67,8 @@ export type NextAction =
   | "retry"
   | "record_todo"
   | "resolve_call"
+  /** End a play that can't finish, once the person has looked in Clay. */
+  | "stop"
   | "answer"
   | "supply_list"
   | "rule"
@@ -192,6 +196,25 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
   if (waiterAlive(w) || f.config.runner === "herdr") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
+}
+
+/** The step after a stop at Publish that neither a retry nor a rebuild of this draft gets past (way-on.ts). */
+function wayOnStep(play: PlayState, msg: string): Next | null {
+  const said = msg.replace(/^Publish: /, "");
+  if (msg.includes(DELETED)) {
+    const workflow = said.slice(0, said.indexOf(` ${DELETED}`));
+    return { action: "reopen", command: buildAgain(play), needsHuman: true, reason: `${workflow} ${DELETED}: the user reopens Gate B, Build makes it again, and they approve again` };
+  }
+  if (msg.includes(CANT_FINISH)) {
+    return {
+      action: "stop",
+      command: endPlay(play),
+      needsHuman: true,
+      reason: `${cut(said.split(". gw recorded nothing")[0]!, 400)}. ${CANT_FINISH}: the user looks at it in Clay first, then ends the play`,
+      alternatives: [{ action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "when they put it right in Clay: it reads Clay again and sends nothing" }],
+    };
+  }
+  return null;
 }
 
 function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
@@ -568,7 +591,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (lock) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `another machine was publishing for ${play.client} and stopped answering: once the user knows it no longer runs, they delete ${lock}, then retry publishes`, alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }] };
       }
-      const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
+      // An older gw stopped at a conversion without an answer and asked for a new approval; gw retry looks for the function now.
+      const looks = buildsFunction(play.deliverable) && conversionOnRecord(f, play);
+      const unconfirmed = play.status === "blocked" && play.stage === "publish" && !looks ? unconfirmedGate(msg) : null;
       if (unconfirmed) {
         return {
           action: "reopen",
@@ -648,7 +673,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: existing(f, play, ["golive.md"]),
         };
       }
-      if (play.status === "blocked" && msg.includes(WENT_LIVE)) {
+      const ending = play.status === "blocked" && play.stage === "publish" ? wayOnStep(play, msg) : null;
+      if (ending) return ending;
+      if (play.status === "blocked" && (msg.includes(WENT_LIVE) || msg.includes(NOT_APPROVED))) {
         return {
           action: "retry",
           command: `gw retry ${ref}`,
@@ -687,7 +714,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         if (saidWhatClayShows(f, play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: SAID_IT };
         return {
           ...lookFirst,
-          reason: `${cut(said.split(". If no version of it went live")[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
+          reason: `${cut(said.split(/\. If no (?:version of it went live|function was made)/)[0]!, 400)}. Only the user records that nothing went live, once they have looked; then gw retry goes on`,
           alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when a version is live, or once every such publish is recorded: it reads Clay first" }],
         };
       }

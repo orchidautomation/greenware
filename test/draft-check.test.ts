@@ -180,7 +180,8 @@ describe("a function Clay refuses to convert", () => {
     answer((args) => (args.includes("publish-as-function") ? (sent++, { exitCode: 81, stderr: error("timed out", "timeout") }) : undefined));
     for (const stopped of [await go(1), await retry()]) {
       expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
-      expect(nextStep(t.f, stopped)).toMatchObject({ action: "reopen", command: 'gw reopen acme/fn-01 --gate B --comment "<what Clay shows>"', needsHuman: true });
+      expect(nextStep(t.f, stopped)).toMatchObject({ action: "resolve_call", command: expect.stringMatching(/^gw client resolve-call acme \S+ did-not-happen$/), needsHuman: true, alternatives: [{ command: "gw retry acme/fn-01" }] });
+      expect(() => reopenGate(t.f, fn, { gate: "B", comment: "Checked Clay: the group is still a group" })).toThrow("may still go live");
     }
     expect(sent).toBe(1);
   }, 60_000);

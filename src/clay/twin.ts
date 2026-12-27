@@ -441,6 +441,11 @@ function keepPublished(wf: Wf): void {
 /** Clay's trigger lists leave out which signal a trigger listens to (clay workflows triggers list --help); `triggers get` has it. */
 const listedSettings = ({ signalId: _signalId, ...settings }: Record<string, unknown>) => settings;
 
+/** Keeps the draft's graph under its latest snapshot, so `snapshots get` still shows it once the draft is edited: what a conversion was made from, and what it left. */
+function keepLatest(wf: Wf): void {
+  if (wf.snapshots[0]) wf.publishedGraphs[wf.snapshots[0].id] = structuredClone({ nodes: wf.nodes, triggers: wf.triggers.map((t) => ({ ...t, testRows: [] })) });
+}
+
 /** `triggers list --scope live`: published settings, draft-deleted triggers included, draft-only ones left out. */
 function liveTriggers(wf: Wf): Array<z.infer<typeof Trigger> & { edited: boolean }> | null {
   if (!wf.publishedSnapshotId) return [];
@@ -1887,6 +1892,7 @@ export class ClayTwin {
         keepPublished(fn);
         fn.versions = 1;
         s.workflows[fn.id] = fn;
+        keepLatest(w);
         const call = { id: this.id(s, "nd"), name: group.name, nodeType: "subworkflow_call", subworkflowId: fn.id, incomingEdges: inputs };
         w.nodes = w.nodes.filter((n) => !group.nodeIds.includes(n.id)).map((n) => ({
           ...n, incomingEdges: edgesOf(n).map((e) => group.nodeIds.includes(e.sourceNode) ? { ...e, sourceNode: call.id } : e),
@@ -1894,6 +1900,7 @@ export class ClayTwin {
         w.nodes.push(call);
         w.groups = w.groups.filter((g) => g.id !== group.id);
         this.snapshot(s, w);
+        keepLatest(w);
         if (confirmingFunction) confirmingFunction.functionId = fn.id;
         return done(ok({ operation: "published", workflow: { id: fn.id, name: fn.name } }));
       }

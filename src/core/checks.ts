@@ -22,7 +22,7 @@ import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
 import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
-import { sameApproval, unconfirmedMessage } from "./journal.ts";
+import { sameApproval } from "./journal.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
@@ -38,9 +38,11 @@ import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
+import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
+import { type Converted, earlierConversion, lookForFunction } from "./conversion.ts";
+import { cantFinish, endPlay, isDeleted, notApproved, settleAccepted } from "./way-on.ts";
 import { clayPassing, type Passing } from "./passing.ts";
-import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
+import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
 import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
@@ -710,6 +712,31 @@ function functionRefused(f: Factory, play: PlayState, snap: SnapshotRecord, fail
   return { ok: false, error: personDecides(play, refusal, failure, "Nothing was converted"), unclear: reasons };
 }
 
+/** Clay named the function, and it can't be confirmed as the one Gate B approved. Only what Clay couldn't show is worth another look. */
+function notConfirmed(play: PlayState, snap: SnapshotRecord, fn: string, found: Exclude<Converted, { fn: unknown }>): string {
+  const why = found === "none" ? "" : "unread" in found ? `: ${found.unread}` : "other" in found ? `: ${found.other}` : `: ${snap.workflowId} was deleted in Clay`;
+  const says = `Cannot confirm that function ${fn} is published and its conversion immediately followed source snapshot ${snap.snapshotId}${why}.`;
+  return found !== "none" && "unread" in found ? `${says} Nothing is sent again; gw retry ${refString(play)} looks again. If that keeps failing, end the play: ${endPlay(play)}` : `${says} ${cantFinish(play)}`;
+}
+
+/** Whether published.json names this function as the one made of the tested snapshot. */
+function isRecorded(dir: string, snap: SnapshotRecord, fn: string): boolean {
+  const path = join(dir, "published.json");
+  if (!existsSync(path)) return false;
+  const was = PublishedFunction.safeParse(JSON.parse(readFileSync(path, "utf8"))).data;
+  return was?.functionId === fn && was.sourceWorkflowId === snap.workflowId && was.testedSnapshotId === snap.snapshotId;
+}
+
+/** The function an approved request made when Clay's answer to it names none, as the source workflow shows it. */
+function madeOnApproval(f: Factory, play: PlayState, snap: SnapshotRecord, id: string): z.infer<typeof FunctionReceipt> | Extract<PublishResult, { ok: false }> {
+  const says = `Clay approved ${id} but did not return a confirmed new function ID`;
+  const found = lookForFunction(f, play, snap);
+  if (found !== "none" && "fn" in found) return { operation: "published", workflow: found.fn };
+  if (found !== "none" && "other" in found) return { ok: false, error: `${says}, and gw can't confirm what it made: ${found.other}. ${cantFinish(play)}` };
+  if (found !== "none" && "deleted" in found) return { ok: false, error: `${says}, and ${snap.workflowId} was deleted in Clay. ${cantFinish(play)}` };
+  return { ok: false, error: `${says}, and ${found === "none" ? `${snap.workflowId} still holds the tested group` : found.unread}. Nothing is sent again; gw retry ${refString(play)} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
+}
+
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
   const target = snap.functionTarget;
@@ -720,23 +747,44 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   }
   const journal = join(f.root, ".greenware", "function-publish", play.client, play.id + ".json");
   let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash, approvedAt: approval.at };
+  /** Takes what became of a submission without an answer into the journal, or says why Publish stops. */
+  const goOnFrom = (same: boolean, sentNow = false): PublishResult | null => {
+    const went = earlierConversion(f, play, snap, same);
+    if ("stop" in went) return { ok: false, error: went.stop, ...(went.asks ? { final: true as const } : {}) };
+    if ("clear" in went) {
+      rmSync(journal);
+      if (sentNow) return { ok: false, final: true, error: `Clay gave no clear answer to the conversion, and nothing was converted. gw retry ${refString(play)} sends it once more, without new tests` };
+    }
+    else {
+      submission = { ...submission, ...went };
+      writeJson(journal, submission);
+    }
+    return null;
+  };
   if (existsSync(journal)) {
     const prior = readJson(journal, FunctionSubmission);
     // A request that was denied, or that Clay refused once approved, converted nothing: a new approval starts over.
-    if (!prior.receipt && (prior.refused || !prior.requestId) && !sameApproval(prior, approval)) rmSync(journal);
-    else {
+    if (!prior.receipt && prior.refused && !sameApproval(prior, approval)) rmSync(journal);
+    else if (!prior.receipt && !prior.requestId) {
+      // No answer to it is on record: what Clay shows of it, or a person, decides whether it is sent again.
+      const went = goOnFrom(sameApproval(prior, approval));
+      if (went) return went;
+    } else {
       submission = prior;
       if (submission.review !== approval.artifactHash) return { ok: false, error: "A prior function submission has a different Gate B review; inspect it in Clay before starting a new play" };
-      if (!submission.receipt && !submission.requestId) return { ok: false, error: unconfirmedMessage("The conversion", "B", "its submission has no confirmed receipt") };
     }
   }
   if (!existsSync(journal)) {
+    // Asked only before it is sent: once the function is made, a later edit of its source changes nothing that was approved.
+    const drift = draftDrift(f, play, "publish", snap);
+    if (drift.length) return { ok: false, error: driftError(drift) };
     const build = readJson(join(dir, "build.json"), BuildRecord);
     if (build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId || JSON.stringify(functionGroup(f, play, build)) !== JSON.stringify(target.nodeIds)) {
       return { ok: false, error: "The reviewed function group or its membership changed; re-verify before publishing" };
     }
     const list = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
-    if (list.exitCode || (list.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return { ok: false, error: "The function draft changed after Gate B; re-verify and re-approve" };
+    if (list.exitCode) return { ok: false, error: driftError([`cannot read ${snap.workflowId}'s snapshots (exit ${list.exitCode})`]) };
+    if ((list.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return { ok: false, error: "The function draft changed after Gate B; re-verify and re-approve" };
     mkdirSync(dirname(journal), { recursive: true });
     writeFileSync(journal, JSON.stringify(submission), { flag: "wx", mode: 0o600 });
     const result = clayx(["workflows", "groups", "publish-as-function", snap.workflowId, target.groupId], {
@@ -745,16 +793,24 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     if (result.exitCode) {
       const id = approvalRequestId(result.stderr);
       if (!id || !/^aar_[A-Za-z0-9]+$/.test(id)) {
-        if (mayStillLand(result)) return { ok: false, error: unconfirmedMessage("The conversion", "B", `publish-as-function failed: ${errorMessage(result.stderr)}`) };
-        rmSync(journal);
-        return functionRefused(f, play, snap, `publish-as-function failed: ${errorMessage(result.stderr)}`, result);
+        if (!mayStillLand(result)) {
+          rmSync(journal);
+          return functionRefused(f, play, snap, `publish-as-function failed: ${errorMessage(result.stderr)}`, result);
+        }
+        const went = goOnFrom(true, true);
+        if (went) return went;
+      } else {
+        submission.requestId = id;
+        writeJson(journal, submission);
       }
-      submission.requestId = id;
-      writeJson(journal, submission);
     } else {
       submission.receipt = FunctionReceipt.safeParse(result.json).data;
-      if (!submission.receipt || submission.receipt.workflow.id === snap.workflowId) return { ok: false, error: unconfirmedMessage("The conversion", "B", "Clay did not confirm a new published function") };
-      writeJson(journal, submission);
+      if (submission.receipt && submission.receipt.workflow.id !== snap.workflowId) writeJson(journal, submission);
+      else {
+        submission.receipt = undefined;
+        const went = goOnFrom(true, true);
+        if (went) return went;
+      }
     }
   }
   if (!submission.receipt) {
@@ -778,8 +834,9 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
       FunctionReceipt,
       z.object({ status: z.number().min(200).max(299).optional(), body: z.union([FunctionReceipt, z.object({ result: FunctionReceipt }).transform((v) => v.result)]) }).transform((v) => v.body),
     ]).safeParse(request.data.result);
-    if (!receipt.success || receipt.data.workflow.id === snap.workflowId) return { ok: false, error: `Clay approved ${id} but did not return a confirmed new function ID. Inspect the executed request and source graph in Clay; no resubmission.` };
-    submission.receipt = receipt.data;
+    const shown = receipt.success && receipt.data.workflow.id !== snap.workflowId ? receipt.data : madeOnApproval(f, play, snap, id);
+    if ("ok" in shown) return shown;
+    submission.receipt = shown;
     writeJson(journal, submission);
   }
   const fn = submission.receipt.workflow;
@@ -787,22 +844,12 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     kind: "function", id: fn.id, name: fn.name, workflowId: snap.workflowId, createdAt: nowIso(), stage: "publish", play: refString(play),
     workspaceId: target.workspaceId, mode: f.config.clay,
   });
-  const versions = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
-  const history = (versions.json as { data?: { id: string }[] } | undefined)?.data;
-  const published = clay(f, play, "publish", ["workflows", "get", fn.id]);
-  const confirmed = z.object({ id: z.literal(fn.id), type: z.literal("subworkflow"), publishedSnapshotId: z.string().min(1) }).safeParse(published.json);
-  const graph = clay(f, play, "publish", ["workflows", "graph", "get", snap.workflowId, "--mode", "full"]);
-  const replaced = z.object({
-    summary: z.object({ workflowId: z.literal(snap.workflowId), nodeGroups: z.array(z.object({ id: z.string() })).optional() }),
-    nodes: z.array(z.object({ nodeType: z.string(), subworkflowId: z.string().nullish(), nodeConfig: z.object({ subworkflowId: z.string().nullish() }).nullish() })),
-  }).safeParse(graph.json);
-  if (versions.exitCode || !history?.[0]?.id || history[0].id === snap.snapshotId || history[1]?.id !== snap.snapshotId || published.exitCode || !confirmed.success ||
-      graph.exitCode || !replaced.success || replaced.data.summary.nodeGroups?.some((g) => g.id === target.groupId) ||
-      !replaced.data.nodes.some((n) => n.nodeType === "subworkflow_call" && (n.subworkflowId ?? n.nodeConfig?.subworkflowId) === fn.id)) {
-    return { ok: false, error: `Cannot confirm that function ${fn.id} is published and its conversion immediately followed source snapshot ${snap.snapshotId}. Inspect both workflows in Clay; no resubmission.` };
-  }
+  // On record since an earlier run, which stopped at the routine: what happened to the source since changes nothing.
+  if (isRecorded(dir, snap, fn.id)) return { ok: true, versionNumber: null };
+  const made = lookForFunction(f, play, snap, fn);
+  if (made === "none" || !("fn" in made)) return { ok: false, error: notConfirmed(play, snap, fn.id, made) };
   writeJson(join(dir, "published.json"), {
-    deliverable: play.deliverable, functionId: fn.id, functionName: fn.name, publishedSnapshotId: confirmed.data.publishedSnapshotId,
+    deliverable: play.deliverable, functionId: fn.id, functionName: fn.name, publishedSnapshotId: made.publishedSnapshotId,
     sourceWorkflowId: snap.workflowId, functionGroupId: target.groupId, testedSnapshotId: snap.snapshotId,
     publishedAt: nowIso(), approvedBy: approval.by, clayApprovalId: submission.requestId,
   });
@@ -830,14 +877,16 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     const created = clayx(["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])], {
       factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,
     });
-    if (created.exitCode) {
+    read = clay(f, play, "publish", ["routines", "get", id]);
+    // An answer that got lost: the routine is there all the same.
+    if (created.exitCode && read.exitCode !== 0) {
+      if (isDeleted(f, play, published.functionId, "publish")) return { ok: false, error: `Function ${published.functionId} was published and has been deleted in Clay since, so there is nothing to register as a routine. ${cantFinish(play)}` };
       return { ok: false, error: `Function ${published.functionId} is published, but registering routine ${id} failed: ${errorMessage(created.stderr)}. If Clay asked for approval, decide it in Clay; gw retry reads the routine before registering again.` };
     }
-    read = clay(f, play, "publish", ["routines", "get", id]);
   }
   const confirmed = RoutineReceipt.safeParse(read.json);
   if (read.exitCode || !confirmed.success || confirmed.data.id !== id || confirmed.data.name !== routine.name) {
-    return { ok: false, error: `Cannot confirm routine ${id} named "${routine.name}" for function ${published.functionId}. Inspect routines in Clay; Greenware will not rename or replace one.` };
+    return { ok: false, error: `Cannot confirm routine ${id} named "${routine.name}" for function ${published.functionId}. Inspect routines in Clay; Greenware will not rename or replace one.${confirmed.success && confirmed.data.id === id ? ` Clay calls it "${confirmed.data.name}": rename it to "${routine.name}" there, then gw retry ${refString(play)}. To keep that name instead, end the play: ${endPlay(play)}` : ""}` };
   }
   writeJson(join(dir, "published.json"), { ...published, routineId: id, routineName: routine.name, registeredAt: nowIso() });
   return { ok: true, versionNumber: null };
@@ -884,8 +933,6 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {
-    const drift = draftDrift(f, play, "publish", snap);
-    if (drift.length) return { ok: false, error: driftError(drift) };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
     if (result.ok) writeNativeOps(f, play);
@@ -1042,7 +1089,8 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if (drift.length) return driftError(drift);
     const snaps = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
     const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
-    return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
+    if (snaps.exitCode !== 0) return driftError([`cannot read ${snap.workflowId}'s snapshots (exit ${snaps.exitCode})`]);
+    return latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
   };
   if (!edits.length) {
     const why = tested();
@@ -1063,6 +1111,9 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const pending = approvalRequestId(r.stderr);
   const names = draftNames(snap);
   if (r.exitCode !== 0 && pending) {
+    // Approving publishes the draft as it is then, and it stood open while Clay held it.
+    const moved = movedSince((args) => clay(f, play, "publish", args), snap.workflowId, publishing);
+    if (moved) return { ok: false, final: true, error: `Clay holds this publish for approval, and ${moved}. gw didn't approve it. Clay approval ${pending} ${UNDECIDED}, so the play stays here: deny ${pending} in Clay, then gw retry ${refString(play)}` };
     r = clay(f, play, "publish", ["approvals", "approve", pending]);
     const result = (r.json as { result?: { body?: unknown } | null } | undefined)?.result;
     const refused = r.exitCode !== 0 ? r : refusedOnApproval(result);
@@ -1084,7 +1135,8 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const claimed = out?.workflow?.publishedSnapshotId;
   if (after.publishedSnapshotId !== publishing || (claimed && claimed !== after.publishedSnapshotId)) {
     const expected = publishing === snap.snapshotId ? `the snapshot ${snap.snapshotId} Gate B approved` : `the snapshot ${publishing} Publish made by applying golive.md to the tested ${snap.snapshotId}`;
-    return { ok: false, error: `Clay shows ${snap.workflowId} published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}. Nothing was recorded; inspect the workflow in Clay.` };
+    settleAccepted(f, play, after.publishedSnapshotId);
+    return { ok: false, error: notApproved(play, snap.workflowId, `is published at snapshot ${after.publishedSnapshotId}${claimed && claimed !== after.publishedSnapshotId ? ` (the publish answer said ${claimed})` : ""}, not ${expected}`) };
   }
   if (!edits.length) return record(after, out?.publishedVersion ?? null, false);
   // What went live is read back from Clay, never assumed from the edit having been sent.
@@ -1115,6 +1167,8 @@ function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { 
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */
 function driftError(drift: string[]): string {
+  // No answer isn't a change: sending the play back for it would pay for its tests again.
+  if (drift.every((d) => /^[Cc]annot read /.test(d) && !d.includes("exit 6)"))) return `Clay didn't show all of the draft, so gw can't tell whether it is still the one that was approved (${drift.join("; ")}). gw published nothing now; gw retry reads it again`;
   return onlyCutDrift(drift)
     ? `a Gate A cut changed in Clay after Gate B (${drift.join("; ")}); restore it as shown, then gw retry`
     : `the reviewed draft changed after Gate B (${drift.join("; ")}); gw reopen --gate B, then re-verify and re-approve`;

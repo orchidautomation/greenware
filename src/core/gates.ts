@@ -47,7 +47,9 @@ import { checkSearchSize } from "./searches.ts";
 import { carryingReviews, kept as keepIfPossible, onceRefused } from "./printed.ts";
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
+import { leftByConversion } from "./conversion.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
+import { isDeleted } from "./way-on.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { changedDecisions, changedParts, mostAtGate, numbersAtGate, shownAtGate, shownChanged } from "./shown.ts";
@@ -2792,8 +2794,8 @@ const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z
 
 /**
  * Whether Publish put this play's workflow live, or may have. `published`: it left a record, or the play got past it.
- * `maybe`: Clay was sent the conversion into a function. `unconfirmed`: one with no answer, whose way on is the person
- * looking in Clay and reopening Gate B with what it shows. A workflow's publish is asked of Clay itself (leftByPublish).
+ * `maybe`: Clay was sent the conversion into a function. `unconfirmed`: one with no answer, so Build gets the group back
+ * only once it is known that nothing was converted (leftByConversion). A workflow's publish is asked of Clay itself (leftByPublish).
  */
 function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
   if (state.stage === "document" || existsSync(join(playDir(f, state), "published.json"))) return "published";
@@ -2821,11 +2823,13 @@ function restoreTested(f: Factory, state: PlayState): void {
   const edits = goLiveEdits(f, state);
   if (approval && typeof edits !== "string" && edits.length) {
     const why = revertGoLive(f, state, snap, approval.artifactHash, edits, true);
+    if (why && isDeleted(f, state, snap.workflowId, "human")) return; // no draft is left that could hold them
     if (why) throw new FactoryError(`${stays}, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
   }
   // Gate A approved golive.md. When it, or another file a gate covers, was changed or deleted since, it can't say what Publish edited.
   if (approval && currentApproval(f, state, "A")) return;
   const left = untestedValues(f, state, snap);
+  if (typeof left === "string" && isDeleted(f, state, snap.workflowId, "human")) return;
   if (typeof left === "string") throw new FactoryError(`${refString(state)} can't be reopened yet: golive.md's go-live values may still be in the draft, and it couldn't be read (${left}). Nothing was changed on the play. Run this again.`);
   if (left.length) {
     throw new FactoryError(
@@ -2869,14 +2873,11 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const asNew = changeCommand({ ...state, status: "done" }, words, { typed: d.vouched?.typed });
   if (sent === "published") throw new FactoryError(`${ref.client}/${ref.id} is already published. ${asNew}`);
   // What Clay shows, not what the last stop said: the person may have denied a request or recorded an answer since.
-  const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : state.status === "done" ? null : leftByPublish(f, state);
+  const left = sent === "maybe" ? { what: "Clay was sent the conversion, and gw has no record that it went through" } : sent === "unconfirmed" ? leftByConversion(f, state) : state.status === "done" ? null : leftByPublish(f, state);
   if (left) {
     throw new FactoryError(
       `${ref.client}/${ref.id} may already be published: ${left.what}. ${"todo" in left && left.todo ? `${left.todo}. Then run this again. ` : ""}gw retry ${refString(ref)} checks Clay, and finishes the play when a version is live. ${asNew.replace("This play is finished; to change it, start a new one:", "To change it, start a new play:")}`,
     );
-  }
-  if (sent === "unconfirmed" && d.gate === "A") {
-    throw new FactoryError(`${ref.client}/${ref.id} may already be published: Clay never confirmed the conversion. Look at the function in Clay, then: gw reopen ${refString(ref)} --gate B${goOn} --comment "<what Clay shows>"`);
   }
   if (!["blocked", "manual", "stopped"].includes(state.status) && !(legacy && (state.status === "gate" || state.status === "ready"))) {
     throw new FactoryError(`${ref.client}/${ref.id} is ${whereNow(state)}; reopen is for blocked, manual or stopped plays. ${instead()}`);
@@ -2895,6 +2896,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   }
   const standing = d.approve ? standingApproval(f, state, d.comment, d.asIs, "reopen", d.vouched?.typed) : undefined;
   restoreTested(f, state);
+  const gone = builtIsDeleted(f, state);
   const voided = Approval.parse({
     gate: d.gate,
     decision: "rejected",
@@ -2923,7 +2925,14 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
   setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  if (gone) rmSync(join(playDir(f, ref), "snapshot.json"), { force: true });
 }
+
+/** Whether the workflow a play stopped at Publish was built as has been deleted in Clay: its snapshot.json then describes nothing Build could revise. */
+const builtIsDeleted = (f: Factory, state: PlayState): boolean => {
+  const snap = state.stage === "publish" ? snapshotOf(f, state) : null;
+  return snap !== null && isDeleted(f, state, snap.workflowId, "human");
+};
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */
 export class ReadingConfirmed extends FactoryError {}

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { ClayUnavailableError, clayx, refusedOnApproval } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, notFound, refusedOnApproval } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { refString } from "./play.ts";
 import { earlierPublishes, openPublishes, UNDECIDED } from "./publish-refusal.ts";
@@ -15,7 +15,7 @@ import type { PlayState } from "./schemas.ts";
 export const WENT_LIVE = "A version of this workflow is live in Clay, although Clay had refused to publish it";
 
 /** The live snapshot, null when Clay shows none, or why it couldn't be read. */
-export function liveSnapshot(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish" = "human"): { snapshotId: string | null } | { unread: string } {
+export function liveSnapshot(f: Factory, play: PlayState, workflowId: string, stage: "human" | "publish" = "human"): { snapshotId: string | null; deleted?: true } | { unread: string } {
   let r: ReturnType<typeof clayx>;
   try {
     r = clayx(["workflows", "get", workflowId], { factory: f, client: loadClient(f, play.client), stage, play, mode: f.config.clay });
@@ -23,6 +23,7 @@ export function liveSnapshot(f: Factory, play: PlayState, workflowId: string, st
     if (e instanceof ClayUnavailableError) return { unread: e.message };
     throw e;
   }
+  if (notFound(r)) return { snapshotId: null, deleted: true };
   const wf = z.object({ id: z.literal(workflowId), publishedSnapshotId: z.string().min(1).nullable() }).safeParse(r.json);
   return r.exitCode === 0 && wf.success ? { snapshotId: wf.data.publishedSnapshotId } : { unread: `workflows get ${workflowId} exited ${r.exitCode} without saying whether it is published` };
 }
@@ -90,11 +91,14 @@ export function leftByPublish(f: Factory, play: PlayState): (Omit<MayLand, "todo
   if (play.stage !== "publish" || play.deliverable !== "workflow") return null;
   const wf = earlierPublishes(f, play).workflowId;
   if (!wf) return null;
+  let deleted = false;
   const live = (): { what: string; todo?: string } | null => {
     const now = liveSnapshot(f, play, wf);
+    deleted = "deleted" in now;
     if ("unread" in now) return { what: `Clay didn't say whether a version is live (${now.unread})`, todo: `Look at ${wf} in Clay` };
     return now.snapshotId ? { what: `${wf} is live in Clay at snapshot ${now.snapshotId}` } : null;
   };
   // Read again last of all: a publish can land while its request is being read.
-  return live() ?? stillOut(f, play, "human") ?? live();
+  // Nothing of a deleted workflow is live, and nothing sent for it can land.
+  return live() ?? (deleted ? null : stillOut(f, play, "human") ?? live());
 }

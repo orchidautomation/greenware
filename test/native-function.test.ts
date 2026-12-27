@@ -187,9 +187,9 @@ test("malformed success never creates a receipt or triggers a second conversion"
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Fixture holdout is unverified" });
-  expect((await advance(t.f, ref, { runner })).statusMessage).toContain("did not confirm");
+  expect((await advance(t.f, ref, { runner })).statusMessage).toContain("never got a clear answer from Clay");
   resetForRetry(t.f, ref);
-  expect((await advance(t.f, ref, { runner })).statusMessage).toContain("will not resubmit");
+  expect((await advance(t.f, ref, { runner })).statusMessage).toContain("so it may still go live");
   expect(ledger().filter((e) => e.args.includes("publish-as-function"))).toHaveLength(1);
   expect(existsSync(file(ref, "published.json"))).toBe(false);
 }, 30_000);
