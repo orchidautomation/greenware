@@ -432,7 +432,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const mayStand = feedback.firstStep === true || (!feedback.loop && (feedback.gate === "A" ? before?.workflowId === wf : feedback.gate === "B" || stands));
     if (!changed && !(mayStand && (stands || saysSomething(build.retestOnly)))) {
       const without = feedback.firstStep ? "if the step is right as it is" : feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
-      unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify` : ""}.${changedParts?.length ? ` ${HALF_CHANGED}: ${changedParts.join(", ")} changed before it.` : ""}`;
+      unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to why and make no edit, and the play goes on to Verify` : ""}.${changedParts?.length ? ` ${HALF_CHANGED}: ${changedParts.join(", ")} changed before it.` : ""}`;
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
