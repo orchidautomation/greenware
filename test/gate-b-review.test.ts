@@ -253,8 +253,8 @@ test("the popup is open while the draft changes and a pane, or another person, l
   const lines: string[] = [];
   const log = spyOn(console, "log").mockImplementation((...a: unknown[]) => void lines.push(a.join(" ")));
   const popup = (meanwhile: () => void) => {
-    // The word, then a yes to approving without client standards.
-    const keys = [() => (meanwhile(), "approve"), () => "y"];
+    // The word, then the one for publishing without client standards.
+    const keys = [() => (meanwhile(), "approve"), () => "no standards"];
     return gatesPopup(t.f, { asker: { question: async () => keys.shift()?.() ?? null, close() {} } });
   };
   try {
@@ -302,7 +302,9 @@ test("without a hash and with nobody ever shown a review: refused once when Clay
   rmSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"));
   expect(panes()).toContain("Greenware hasn't read this draft's steps for Gate B yet. Open the review with gw show");
   expect(existsSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"))).toBe(false);
-  expect(outcome()).toContain("- nobody has been shown these steps yet\n");
+  const first = outcome();
+  expect(first).toStartWith("Gate B: nothing was approved, because you haven't been shown these steps yet.\nThe review now:\n");
+  expect(first).not.toContain("last shown"); // no review was ever shown, so none can differ
   expect(outcome()).toBe("approved");
 });
 
@@ -313,7 +315,7 @@ test("what is kept of the reviews is signed: a hand-edited one counts for nothin
   const now = JSON.parse(readFileSync(path, "utf8"));
   now.reviews[0].parts = [];
   writeFileSync(path, JSON.stringify(now));
-  expect(outcome()).toContain("nobody has been shown these steps yet");
+  expect(outcome()).toContain("because you haven't been shown these steps yet.");
 });
 
 test("the command a refusal prints keeps --not-a-secret, so the words it stands for aren't refused next", () => {

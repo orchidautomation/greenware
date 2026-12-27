@@ -138,12 +138,12 @@ test("an approval refused for a consent it lacks prints a command that keeps wha
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), external: [{ key: "crm.attio", what: "Connect Attio in Clay", neededBy: "build", reason: "connection_missing", connection: "Attio" }] }));
   let said = "";
   try {
-    approve(`1: Riley Novak, ${EMAIL}`);
+    approve(`1: Riley Novak, ${EMAIL}, active`);
   } catch (e) {
     said = (e as Error).message;
   }
   // Nothing was saved, so "use-the-list" alone would approve a list without them.
-  expect(said).toContain(`--comment "1: Riley Novak, ${EMAIL}" --ack-todo crm.attio`);
+  expect(said).toContain(`--comment "1: Riley Novak, ${EMAIL}, active" --ack-todo crm.attio`);
   expect(said).not.toContain("use-the-list");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect(loadApproval(t.f, REF, "A")).toBeNull();

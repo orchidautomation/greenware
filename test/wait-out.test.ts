@@ -448,12 +448,12 @@ describe("Publish", () => {
   };
   const publishes = () => readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"publish","') && l.includes('"exitCode"') && JSON.parse(l).args.slice(0, 2).join(" ") === "workflows publish").length;
 
-  test("a publish Clay made but never answered waits, reads the workflow, and is never sent twice", async () => {
+  test("a publish Clay made but never answered is read from the workflow at once, and is never sent twice", async () => {
     const ref = await toGateB();
     injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 5, code: "network_error", times: 1, commit: true });
     const clock = fakeClock();
     const play = await runHere(t.f, ref, { runner: scripted(), clock, say: () => {} });
-    expect(clock.waits).toEqual([MIN]);
+    expect(clock.waits).toEqual([]);
     expect(play.status).toBe("done");
     expect(publishes()).toBe(1);
     expect(JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8")).recoveredAfterInterruption).toBe(true);

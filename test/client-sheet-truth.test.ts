@@ -425,7 +425,8 @@ test("a play waiting at Gate B when a rule is corrected is sent back to Gate A, 
   const next = () => nextStep(t.f, loadPlay(t.f, ref)).command;
   expect(next()).toStartWith("gw approve acme/p-01 --gate B");
   const done = await approve(t.f, "acme", { expect: sheet().hash, corrections: ["persona.default=CFO"], width: 200 });
-  expect(done.lines.join("\n")).toContain('gw reopen acme/p-01 --gate A --comment "<what changed>"');
-  expect(next()).toBe('gw reopen acme/p-01 --gate A --comment "<what changed>"');
+  const command = 'gw reject acme/p-01 --gate B --to plan --comment "plan it again under the changed persona.default"';
+  expect(done.lines.join("\n")).toContain(command);
+  expect(next()).toBe(command);
   expect(nextStep(t.f, loadPlay(t.f, ref)).reason).toContain("the client's standards changed");
 });

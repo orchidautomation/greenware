@@ -85,15 +85,12 @@ test("the onboarding popup accepts only the standards it showed: a proposal or a
     console.log = (...a) => void said.push(a.join(" "));
     try {
       const answers = ["https://www.globex.example/", "", "Globex"];
-      let asked = false;
-      const question = async (q: string) => {
-        if (!q.startsWith("Press Enter to approve") || asked) return answers.shift() ?? null;
-        asked = true;
-        change(t.f);
-        return "y";
-      };
+      let asked = 0;
+      // The yes comes after the change; then the page is shown again, and nobody answers it.
+      const question = async (q: string) => (!q.startsWith("Press Enter to approve") ? (answers.shift() ?? null) : asked++ ? null : (change(t.f), "y"));
       expect(await clientPopup(t.f, { asker: { question, close: () => {} }, login: () => true })).toBe(0);
-      expect(said.join("\n")).toContain("Nothing was approved: globex's sheet changed since you read it");
+      expect(asked).toBe(2);
+      expect(said.join(" ").replace(/\s+/g, " ")).toContain("Nothing was approved: globex's sheet changed since you read it.");
       expect(loadStandards(t.f, "globex").map((s) => s.rule)).toEqual(i ? ["Decided meanwhile"] : []);
       expect(existsSync(join(clientDir(t.f, "globex"), "standards.proposed.json"))).toBe(true);
     } finally {

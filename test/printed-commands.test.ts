@@ -159,7 +159,7 @@ test("every blank gw prints after a flag, or as a ruling or an answer, is one no
 test("the line gw prints back for words that look like a secret keeps every flag, and its blanks are only what was already typed", () => {
   const vouching = Object.entries(SPECS).filter(([name, spec]) => name !== "idea" && spec.boolean?.includes("not-a-secret"));
   // A command that newly takes the flag is added here once its printed line has been read.
-  expect(vouching.map(([name]) => name).sort()).toEqual(["accept", "answer", "approve", "client decide", "client read-only", "client resolve-call", "client standard", "client standards", "inbox", "reject", "reopen", "stop", "todo done"]);
+  expect(vouching.map(([name]) => name).sort()).toEqual(["accept", "answer", "approve", "client approve", "client decide", "client read-only", "client resolve-call", "client standard", "client standards", "inbox", "reject", "reopen", "stop", "todo done"]);
   for (const [name, spec] of vouching) {
     const names = flagNames(spec);
     const typed = names.filter((x) => x !== "not-a-secret").flatMap((x) => (spec.boolean!.includes(x) ? [`--${x}`] : [`--${x}`, "hunter 22"]));

@@ -816,3 +816,33 @@ test("a refused publish puts back a trigger's private value as Clay had it, neve
   expect(snapshotOf(t.f, ref)!.triggerSettings![triggerId(snap.workflowId)]!.inputs).toEqual(snap.triggerSettings![triggerId(snap.workflowId)]!.inputs);
   expect(again.statusMessage).toContain("changed the trigger settings");
 }, 60_000);
+
+test("golive.md gone after a failed publish: the values to set back are the trigger's own, never the marks the snapshot shows (ORCHID-765, ORCHID-770)", async () => {
+  t = tempFactory();
+  const { ref } = await toGateA(`${GOLIVE}- trigger audience_scheduled inputs.owner: "jane.doe@northwind.example" → "sam.roe@northwind.example"\n`);
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "The twin has no holdout data" });
+  const play = await advance(t.f, ref, {
+    runner: runner({
+      build: async (ctx) => {
+        const { workflowId } = JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")) as { workflowId: string };
+        const id = (read(ref, ["workflows", "graph", "get", workflowId, "--mode", "full"]).summary.triggers as Array<{ id: string }>)[0]!.id;
+        expect(buildEdit(ref, ["workflows", "triggers", "update", id, "--input", JSON.stringify({ inputs: { owner: "jane.doe@northwind.example", phone: "+1 415 555 0132" } })]).exitCode).toBe(0);
+      },
+    }),
+    maxSteps: 20,
+  });
+  expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+  approveB(ref);
+  injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 1, code: "quota_exceeded", message: "The plan has no published workflow left" });
+  expect(await advance(t.f, ref, { runner: scripted, maxSteps: 1 })).toMatchObject({ stage: "publish", status: "blocked" });
+  rmSync(join(playDir(t.f, ref), "golive.md"));
+  let said = "";
+  try {
+    reopenGate(t.f, ref, { gate: "B", comment: "Lower the limit of Find similar companies to 10" });
+  } catch (e) {
+    said = (e as Error).message;
+  }
+  expect(said).toContain('inputs.owner is "sam.roe@northwind.example", set it back to "jane.doe@northwind.example"');
+  expect(said).not.toContain("hidden-by-greenware");
+  expect(said).not.toContain("inputs.phone"); // the same as it was tested
+}, 60_000);

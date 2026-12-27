@@ -154,16 +154,16 @@ describe("any other failure stays at Publish, and gw retry publishes once", () =
       await approved();
       injectFault(t.f.root, fault);
       const stopped = await step();
-      expect(stopped).toMatchObject({ stage: "publish", status: "blocked", buildLoops: 0 });
-      expect(stopped.statusMessage).toContain(fault.message!);
-      expect(stopped.statusMessage).toContain("Clay shows no published version");
-      expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01");
+      const waits = what === "the network";
+      expect(stopped).toMatchObject({ ...(waits ? WAITS : { stage: "publish", status: "blocked" }), buildLoops: 0 });
+      if (!waits) {
+        expect(stopped.statusMessage).toContain(fault.message!);
+        expect(stopped.statusMessage).toContain("Clay shows no published version");
+        expect(nextStep(t.f, stopped).command).toBe("gw retry acme/p-01");
+      }
       expect(loadApproval(t.f, ref, "B")!.decision).toBe("approved");
       expect(feedback()).toEqual([]);
-      // Longer than an unclear answer holds the drafts.
-      rmSync(join(t.f.root, ".greenware", "locks", "drafts"), { recursive: true, force: true });
-      resetForRetry(t.f, ref);
-      expect((await step()).stage).toBe("document");
+      expect((await retry()).stage).toBe("document");
       expect(publishes()).toEqual([fault.exitCode!, 0]);
     }, 60_000);
   }
@@ -180,9 +180,14 @@ describe("any other failure stays at Publish, and gw retry publishes once", () =
 const later = (s: number) => setSystemTime(new Date(Date.now() + s * 1000));
 const retry = () => {
   rmSync(join(t.f.root, ".greenware", "locks", "drafts"), { recursive: true, force: true });
-  resetForRetry(t.f, ref);
+  // One that waits by itself goes on once its time has come; a person runs gw retry on one that stopped.
+  const { wait } = loadPlay(t.f, ref);
+  if (wait?.until) setSystemTime(new Date(Math.max(Date.now(), Date.parse(wait.until))));
+  else resetForRetry(t.f, ref);
   return step();
 };
+/** An unclear answer from Clay passes with time, so the play waits and reads the workflow before it publishes again. */
+const WAITS = { stage: "publish", status: "ready", wait: { source: "clay" } };
 const showsLive = (id: string | null) => answer((args) => (is(args, "workflows get") ? { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: id }) } : undefined));
 const realGet = (args: string[]) => realExec.call(new ClayTwin(t.f.root), args, t.f.root, undefined as never)!.stdout;
 
@@ -249,7 +254,7 @@ describe("a publish that lands after Clay refused a later one", () => {
   async function lostThenRefused() {
     await approved();
     injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
-    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(await step()).toMatchObject(WAITS);
     injectFault(t.f.root, REFUSED);
     later(600);
     return retry();
@@ -301,7 +306,7 @@ describe("a publish that lands after Clay refused a later one", () => {
       if (is(args, "workflows publish")) flags.push(args.includes("--no-launch-sequences")), sent++;
       if (sent < 2 && is(args, "workflows get")) return { exitCode: 0, stdout: JSON.stringify({ ...JSON.parse(realGet(args)), publishedSnapshotId: null }) };
     });
-    expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+    expect(await step()).toMatchObject(WAITS);
     const first = JSON.parse(realGet(["workflows", "get", wf()])).publishedSnapshotId;
     expect((await retry()).stage).toBe("document");
     expect(publishes()).toEqual([81, 0]);
@@ -629,6 +634,32 @@ describe("never to Build while a version may be live", () => {
     reopenGate(t.f, ref, { gate: "B", comment });
     expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready" });
     expect(runMode()).toBe("test");
+  }, 60_000);
+
+  test("golive.md is deleted or edited while the play is stopped at Publish: it isn't reopened with the draft left live, and says what to set back", async () => {
+    for (const [gate, change] of [["B", (p: string) => rmSync(p)], ["A", (p: string) => writeFileSync(p, readFileSync(p, "utf8").replaceAll('"live"', '"paused"'))]] as const) {
+      await approved();
+      injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 1, code: "quota_exceeded", message: "The plan has no published workflow left" });
+      expect(await step()).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(runMode()).toBe("live");
+      const path = join(playDir(t.f, ref), "golive.md");
+      const text = readFileSync(path, "utf8");
+      change(path);
+      const reopen = () => reopenGate(t.f, ref, { gate, comment: "Lower the limit of Find similar companies to 10" });
+      expect(reopen).toThrow(/can't be reopened yet: golive\.md's go-live values are still in the draft.*\n- "Play settings" \(\w+\): mergeInputMappingConfig\.run_mode\.candidates\.0\.value is "live", set it back to "test"\nOr put golive\.md/);
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "blocked" });
+      expect(runMode()).toBe("live");
+      if (gate === "B") {
+        // Set back in Clay by hand.
+        const node = (read(["workflows", "graph", "get", wf(), "--mode", "full"]).nodes as Record<string, any>[]).find((n) => n.name === "Play settings")!;
+        const input = JSON.stringify({ mergeInputMappingConfig: JSON.parse(JSON.stringify(node.mergeInputMappingConfig).replaceAll('"live"', '"test"')) });
+        expect(realExec.call(new ClayTwin(t.f.root), ["workflows", "nodes", "update", wf(), node.id, "--input", input], t.f.root, undefined as never)!.exitCode).toBe(0);
+      } else writeFileSync(path, text); // Or the approved file is put back, and Greenware restores the values.
+      reopen();
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: gate === "B" ? "build" : "plan", status: "ready" });
+      expect(runMode()).toBe("test");
+      t.cleanup();
+    }
   }, 60_000);
 
   test("a version that went live is never reopened over, whatever the last stop said", async () => {

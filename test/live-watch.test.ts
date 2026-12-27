@@ -344,7 +344,7 @@ test("drift: every part of the live workflow is compared with what was approved"
   expect(drift()).toEqual([expect.stringContaining('what it does when a step fails changed: onNodeFailure (unset) → "continue_empty"')]);
   reset();
   republishWith(f, wf, (g) => {
-    g.nodes[0]!.tools = [];
+    g.nodes.find((n) => n.name === "Find similar companies")!.tools = [];
     g.nodes.push(sendStep("nd_new", "Post to Slack", { channel: "C1" }));
   });
   const [step] = check().items;

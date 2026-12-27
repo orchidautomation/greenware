@@ -191,7 +191,9 @@ describe("a play may mean something else only by saying so, where the person app
     try {
       const play = loadPlay(t.f, { client: "acme", id: "p-01" });
       dir = playDir(t.f, play);
-      given(); prereqs(half);
+      given();
+      const whole = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
+      writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...whole, audiences: [{ entityType: "companies", name: "[GREENWARE] a", description: "won", role: "source", query: half, filter: { type: "GroupOp", combinationMode: "And", items: [] } }] }));
       writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replace("## Risks\n", "## Risks\n- Departs from `fields.closed_won`: signed but unpaid deals are left out on purpose.\n"));
       const lines = gateReviewLines(t.f, play, "A").map((l) => l.text).join("\n");
       expect(lines).toContain("signed but unpaid deals are left out on purpose");
