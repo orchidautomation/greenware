@@ -50,7 +50,7 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
@@ -796,6 +796,14 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
       const waiting = awaitSuppressionLists(f, p);
       return { play: waiting ?? moveOn(f, p), missing: waiting ? planListsMissing(f, p).missing : [] };
     });
+}
+
+/** After a list is saved: a function Clay holds for approval was submitted with the list as it was, so its message is written again. */
+export function refreshPendingFunctions(f: Factory, clientId: string): PlayState[] {
+  return listPlays(f, clientId).flatMap((p) => {
+    const said = pendingFunction(f, p);
+    return said && `Publish: ${said}` !== p.statusMessage ? [setStatus(f, p, "blocked", `Publish: ${said}`)] : [];
+  });
 }
 
 /**

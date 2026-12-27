@@ -1621,9 +1621,13 @@ An opt-out list changed since a play that would start again went live, so starti
 
 Greenware can't tell which opt-out list something uses that would start, that you are publishing, or that your draft calls. Everything it couldn't tell is named in one question. Look at each in Clay. If they are fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
 
+Your yes is remembered for the version that is live and the lists as they are saved now. You are asked again when somebody publishes another version, or when a list is saved again.
+
 - **`wasn't made by a play here`**, or a schedule that `names no workflow Greenware knows`: open that workflow and check the list in it.
-- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Greenware doesn't go by the step's name.
-- **`no record says which version of … it holds`**: an older Greenware built it, and none of its live steps hold that list. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
+- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone.
+- **`its code isn't the generated code`**: somebody wrote or edited that step by hand. Compare its list with the saved one.
+- **`none of its live steps holds it`** or **`no record says which version of … it holds`**: the play's plan applies a list, and the live version doesn't show it. A new version settles it: `gw idea <client> "change <client>/<play>: rebuild it with the current opt-out lists"`.
+- **`which version of it is live couldn't be read`**: Clay didn't answer. Try again in a minute.
 - **`isn't as this factory signed it`**, **`not its own`**, **`is of the workflow …`** or **`is of the version …`**: the play's `snapshot.json` was edited or replaced. Restore it from git.
 - **`that may be …'s workflow, and nobody can tell`**: that play's publish record is damaged, and so is what else would say which workflow it runs. `gw doctor` names the file to restore. Then run the command again.
 
@@ -1656,7 +1660,11 @@ Build then records the draft again, and needs no other change to pass.
 
 ### "no step of it holds it" or "holds other code than" (Build)
 
-The `## Scope` of a function or routine play's `spec.md` has a line `Opt-out list: suppression/<name>`, and the built function has no step that applies that list. Build adds one: a code step inside the function's group, named `[GREENWARE] suppress: <name>`, that holds `clients/<client>/suppression/<name>.py` unchanged. `holds other code than … as it is saved now` means the step is there with an earlier or edited list. `has no saved list by that name` means a person saves it first: `gw client suppression <client> <name> --csv <file>`. If the function isn't meant to apply that list, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) and have the line taken out. Only a line like that counts: any other mention of suppression in the spec is read as text.
+The `## Scope` of a function or routine play's `spec.md` has a line `Opt-out list: suppression/<name>`, and the built function has no step that applies that list. Build adds one: a code step inside the function's group, named `[GREENWARE] suppress: <name>`, that holds `clients/<client>/suppression/<name>.py` unchanged. `holds other code than … as it is saved now` means the step is there with an earlier or edited list, and `isn't the generated code` that a step is named for a list, or holds one, in words of its own. Both apply to a workflow play too, also for a step its plan doesn't name. `has no saved list by that name` means a person saves it first: `gw client suppression <client> <name> --csv <file>`. If the function isn't meant to apply that list, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) and have the line taken out. Only a line like that counts: any other mention of suppression in the spec is read as text.
+
+### "reads like an opt-out list, and nothing reads it as one" (Spec, Gate A)
+
+A line of a function or routine play's `spec.md` starts like an opt-out list, and doesn't name one in the only form Greenware reads: `Opt-out list: suppression/<name>`, one line per list, in `## Scope`. `Opt out list:`, `Opt-out list (email):` and a table row don't count. Spec is run again with this message. At Gate A, reject to Spec, or put the line right yourself. Write `Opt-out list: none` when the function applies none, and say in a sentence what the workflows that call it check.
 
 ### "is pending: don't approve it" (Publish)
 
@@ -1676,7 +1684,7 @@ A step of this play's draft calls another play's workflow, directly or through o
 
 ### "Nobody said yes to that at Gate B" (Publish)
 
-The draft calls a workflow Greenware can't check or a play that is paused, or holds a list nobody can tell the version of, and the Gate B approval doesn't name it: it was approved with an earlier Greenware, or something changed since. Nothing was published. If it is a play paused since, and it should run, `gw resume` it and retry. Otherwise the command in the message reopens Gate B: the play goes through Build and Verify again, and then `gw approve` at your own terminal asks you the question.
+The draft calls a workflow Greenware can't check or a play that is paused, or holds a list nobody can tell the version of, and the Gate B approval doesn't name it: it was approved with an earlier Greenware, or something changed since: another version of what it calls, or a list saved again. Nothing was published. If it is a play paused since, and it should run, `gw resume` it and retry. Otherwise the command in the message reopens Gate B: the play goes through Build and Verify again, and then `gw approve` at your own terminal asks you the question.
 
 ### "unpublished; not confirmed that its live trigger can't start it" (`gw check`, `gw client suppression`)
 

@@ -226,6 +226,21 @@ test("what nobody can check is asked at a terminal: no flag answers it, and none
   expect(scheduleStatus()).toBe("active");
 });
 
+test("a yes about lists nobody can check is kept for that live version: the next start doesn't ask, and a list saved again does", async () => {
+  save("a@old.example");
+  addWorkflow(f, "wf_theirs", "Theirs", { calls: "wf_none" });
+  calls(ref, "wf_theirs");
+  listed("acme/lookalikes");
+  const args = ["schedules", "update", ID, "--input", '{"status":"active"}'];
+  const start = (agreed?: string) => (setSchedule({ status: "paused", prompt: `Run ${wf}` }), runPersonAction(f, ref, args, true, { agreed }));
+  const first = person(["y"]);
+  expect((await asPerson(start, first.at))?.exitCode).toBe(0);
+  expect(first.asked).toEqual([expect.stringContaining("Did you check those opt-out lists yourself")]);
+  expect(start().exitCode).toBe(0);
+  save("b@optedout.example");
+  expect(() => start()).toThrow(PersonNeeded);
+});
+
 test("a play somebody paused is started only by a yes that names it, called directly or through another workflow", async () => {
   listed("acme/lookalikes");
   addWorkflow(f, "wf_between", "Between", { calls: d.workflowId });
@@ -274,7 +289,7 @@ test("a new filter for an audience names the paused play it would reach", async 
   const reach = () => audienceReach(f, "acme", "gw clay", ["audiences", "update", "audseg_x", "--filter", "{}"]);
   expect(reach().questions).toEqual(["Change who they reach?"]);
   await pausePlay(f, d.ref);
-  expect(reach()).toEqual({ lines: [expect.stringContaining("acme/second"), expect.stringContaining("Paused by a person: acme/second is paused")], questions: ["Change who they reach?", "Start acme/second though it is paused?"] });
+  expect(reach()).toEqual({ lines: [expect.stringContaining("acme/second"), expect.stringContaining("Paused by a person: acme/second is paused")], questions: ["Change who they reach?", "Start acme/second though it is paused?"], unchecked: [] });
 });
 
 test("what was read from a file is what is sent, so changing the file in between changes nothing", () => {
@@ -328,7 +343,7 @@ test("a live play with no snapshot.json is held to its plan's lists too", () => 
   rmSync(join(playDir(f, ref), "snapshot.json"));
   signal();
   listens(wf);
-  for (const args of [["routines", "create", "workflow", wf, "--name", "x"], ["signals", "resume", "td_a"]]) expect(() => act(...args)).toThrow(/acme\/lookalikes: no record says which version of "customers" it holds/);
+  for (const args of [["routines", "create", "workflow", wf, "--name", "x"], ["signals", "resume", "td_a"]]) expect(() => act(...args)).toThrow(/acme\/lookalikes: its plan applies the opt-out list "customers", and none of its live steps holds it/);
   expect(twinState(f).routines).toEqual({});
 });
 

@@ -852,6 +852,16 @@ Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01:
 
 followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when any holdout assertion did not verify (with or without a Gate A waiver), whatever the share; `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
+#### Which opt-out lists it holds
+
+Build records every opt-out list the draft's steps hold, also one you asked for at Gate B that the plan doesn't name. For a function or routine, both gates print one line about it:
+
+```text
+Opt-out lists this function applies: none (saved: customers)
+```
+
+At Gate A that is what `spec.md` promises in a line `Opt-out list: suppression/<name>`, and at Gate B what the built steps hold. If it says `none` and people must be left out, reject with the list to apply.
+
 #### Workflows the draft calls
 
 A draft can call other workflows, and those contact people with the opt-out lists they were built with. So approving Gate B reads what the draft calls, and what those call, and checks each one's lists like this play's own:
@@ -865,11 +875,12 @@ It is one question, whatever is in it:
 
 ```text
 Opt-out lists not checked: "Their enrichment" (wf_9k2) wasn't made by a play here.
+If it holds an old list, people who opted out will be contacted. Compare the step with clients/acme/suppression/customers.py.
 Paused by a person: acme/champions-02 is paused (gw pause, 2026-12-14) and would run again.
 Did you check those opt-out lists yourself, and publish a workflow that calls acme/champions-02 though it is paused? [y/N] ›
 ```
 
-Enter approves nothing. The question is asked only at a terminal (or in the gates popup), so an agent or a script can't answer it: run `gw approve` yourself. Your yes is part of the signed approval. Publish checks again just before it sends anything, and stops if a list changed or a called play was paused in between, or if Clay can't be read. When it needs a yes you haven't given, its command sends the play through Build and Verify again before Gate B asks you.
+Enter approves nothing. The question is asked only at a terminal (or in the gates popup), so an agent or a script can't answer it: run `gw approve` yourself. Your yes is part of the signed approval, for the version and the saved lists you were shown. It is remembered, so `gw resume` and `gw action` don't ask you the same again until one of the two changes. Publish checks again just before it sends anything, and stops if a list changed or a called play was paused in between, or if Clay can't be read. When it needs a yes you haven't given, its command sends the play through Build and Verify again before Gate B asks you.
 
 Clay table functions (`t_…`) aren't plays, so Greenware doesn't ask about them: if one contacts people, check its table in Clay.
 

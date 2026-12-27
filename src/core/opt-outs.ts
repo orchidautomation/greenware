@@ -2,12 +2,11 @@ import { checkedItems, loadCheck } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { nodeReach } from "./golive.ts";
 import type { InboxItem } from "./inbox.ts";
-import { heldNow, liveSteps, rebuildListsCommand, updateListCommand } from "./live-lists.ts";
+import { heldNow, type LiveNow, liveNow, rebuildListsCommand, updateListCommand } from "./live-lists.ts";
 import { type LivePlay, livePlays, targetOf } from "./live-plays.ts";
 import { sharedMap, startsNow } from "./live-starts.ts";
 import { provenPause } from "./pause-record.ts";
 import type { SnapshotRecord } from "./schemas.ts";
-import type { StepLists } from "./held-lists.ts";
 import { liveReader } from "./live-state.ts";
 import { playSnapshot } from "./snapshot.ts";
 import { suppressionListHash, suppressionListSince, suppressionLists } from "./suppression.ts";
@@ -49,37 +48,36 @@ const sends = (snap: SnapshotRecord | null) => {
   return !steps.length || steps.some(([, n]) => !n.nodeType || !nodeReach(n.nodeType, n.tools).inside);
 };
 
-/** The live steps of a play as the last gw check read them. */
-const lastSteps = (f: Factory) => (live: LivePlay): StepLists | null => loadCheck(f, live.play.client)?.plays.find((x) => x.play === live.ref)?.lists ?? null;
+/** What ran of a play when the last gw check looked, or undefined when none did. */
+const lastSeen = (f: Factory) => (live: LivePlay): LiveNow | undefined => {
+  const x = loadCheck(f, live.play.client)?.plays.find((y) => y.play === live.ref && y.workflowId === live.workflowId);
+  return x?.versions && { versions: x.versions, steps: () => x.lists ?? null };
+};
 
-export function oldLists(f: Factory, client?: string, steps = lastSteps(f)): OldList[] {
+export function oldLists(f: Factory, client?: string, seen: (live: LivePlay) => LiveNow | null | undefined = lastSeen(f)): OldList[] {
   return livePlays(f, client).flatMap((entry) => {
     const live = targetOf(entry);
     if (!live) return []; // gw check names a play whose publish record can't be read
-    let read = true;
-    const { old: lists, undated: unknown, unsure } = heldNow(f, live.play, live.workflowId, () => {
-      const held = steps(live);
-      read = held !== null;
-      return held;
-    });
+    const now = seen(live);
+    const { old: lists, undated: unknown, unsure } = heldNow(f, live.play, live.workflowId, now);
     const { snap } = playSnapshot(f, live.play, live.kind === "workflow" ? live.workflowId : undefined);
-    return lists.length || unknown.length || unsure.length ? [{ live, ref: live.ref, lists, unknown, unsure, read, sends: live.kind === "function" || sends(snap) }] : [];
+    return lists.length || unknown.length || unsure.length ? [{ live, ref: live.ref, lists, unknown, unsure, read: !!now, sends: live.kind === "function" || sends(snap) }] : [];
   });
 }
 
 /** Which of them can still start, read from Clay now. A pause record or an earlier check is never taken as the answer. */
 export function listsNow(f: Factory, client: string, who = "gw client suppression"): ListNow[] {
-  const maybe = oldLists(f, client, () => null);
-  if (!maybe.length) return [];
-  const map = sharedMap(f, maybe[0]!.live.play, who);
-  const steps = (live: LivePlay) => {
+  const first = livePlays(f, client).flatMap((x) => targetOf(x) ?? [])[0];
+  if (!first) return [];
+  const map = sharedMap(f, first.play, who);
+  const now = (live: LivePlay) => {
     try {
-      return liveSteps(f, client, liveReader(f, client, who).read, live.workflowId, map().map.graphs.get(live.workflowId));
+      return liveNow(f, client, liveReader(f, client, who).read, live.workflowId, map().map);
     } catch {
       return null; // not read, so not known: said of the play, like everything else here
     }
   };
-  return oldLists(f, client, steps).flatMap((x): ListNow[] => {
+  return oldLists(f, client, now).flatMap((x): ListNow[] => {
     try {
       const now = startsNow(f, x.live, map, who);
       const stopped = !now.live.length && !now.problems.length;

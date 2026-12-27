@@ -1476,7 +1476,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const edits = state.deliverable === "workflow" ? goLiveEdits(f, ref) : [];
     const snap = snapshotOf(f, ref);
     if (!snap) throw new FactoryError("Gate B: snapshot.json is missing or was not written by the engine");
-    const open = approveGoingLive(f, ref, { workflowId: snap.workflowId, edits: typeof edits === "string" ? [] : edits, unknown: draftLists(f, ref, "human", snap).unknown, back: rebuildCommand(f, ref, "human", "call the updated workflow") }, d.agreed);
+    const open = approveGoingLive(f, ref, { workflowId: snap.workflowId, version: snap.snapshotId, edits: typeof edits === "string" ? [] : edits, unknown: draftLists(f, ref, "human", snap).unknown, back: (comment) => rebuildCommand(f, ref, "human", comment) }, d.agreed);
     if (open.length) uncheckedCalls = open;
   }
   const recorded = () => Approval.parse({

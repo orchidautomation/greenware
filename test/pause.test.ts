@@ -472,9 +472,19 @@ test("resume asks when nobody can tell which lists a play holds: a yes at a term
   signSnapshot(f, ref, (s) => void delete s.suppressionHashes);
   cpSync(join(import.meta.dir, "..", "fixtures", "scripted", "no-audiences", "plan", "plan.md"), join(playDir(f, ref), "plan.md"));
   saveList(["a@old.example"]);
-  expect(await resume("")).toMatchObject({ code: 1, out: expect.stringContaining('no record says which version of "customers" it holds'), asked: question });
+  expect(await resume("")).toMatchObject({ code: 1, out: expect.stringContaining('its plan applies the opt-out list "customers", and none of its live steps holds it If it holds an old list, people who opted out will be contacted. Compare the step with clients/acme/suppression/customers.py.'), asked: question });
   expect(status(trigger)).toBe("paused");
   expect(await resume("y")).toMatchObject({ code: 0, asked: question });
+  // The same version on the same lists: said, and not asked again.
+  const again = async () => (await pausePlay(f, ref), resume("n"));
+  expect(await again()).toMatchObject({ code: 0, asked: "", out: expect.stringMatching(/checked before, with nothing changed since: - acme\/lookalikes \(.+, \d{4}-/) });
+  // A list saved again, or another version published in Clay, asks again.
+  saveList(["b@optedout.example"]);
+  expect(await again()).toMatchObject({ code: 1, asked: question });
+  saveList(["a@old.example"]);
+  expect(await resume("n")).toMatchObject({ code: 0, asked: "" });
+  republishWith(f, wf, () => {});
+  expect(await again()).toMatchObject({ code: 1, asked: question });
 });
 
 test("resume checks every play that would start: a caller that holds an old list, and one that can't be read", async () => {

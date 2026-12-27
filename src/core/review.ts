@@ -4,6 +4,7 @@ import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./cr
 import { type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
+import { specLists } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
@@ -299,6 +300,24 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
   return [{ text: `Saved suppression list${unused.length === 1 ? "" : "s"} not used by this plan: ${unused.join(", ")}${used.length ? ` (plan uses: ${used.join(", ")})` : ""}. Reject to Plan if this play should exclude them.`, tone: "warn" }];
 }
 
+/** Which opt-out lists a function or routine applies, always said: by its spec at Gate A, and by what its steps hold at Gate B. */
+function optOutListLine(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  if (!buildsFunction(play.deliverable)) return [];
+  const { snap } = gate === "B" ? readSnapshot(f, play) : { snap: null };
+  const recorded = snap?.suppressionFrom === "steps";
+  const saved = suppressionLists(f, play.client);
+  const lists = recorded ? Object.keys(snap!.suppressionHashes ?? {}).sort() : specLists(f, play);
+  const unknown = recorded ? snap!.uncheckedLists ?? [] : [];
+  const missing = lists.filter((x) => !saved.includes(x));
+  const others = saved.filter((x) => !lists.includes(x));
+  const note = lists.length ? (others.length ? ` (also saved: ${others.join(", ")})` : "") : ` (${saved.length ? `saved: ${saved.join(", ")}` : "none saved"})`;
+  const text = `Opt-out lists this function applies: ${lists.join(", ") || (unknown.length ? "not known" : "none")}${note}`;
+  return [{
+    text: [text, ...missing.map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`), ...unknown, ...(gate === "B" && !recorded ? ["that is what spec.md says: an earlier gw built it, and approving reads its steps"] : [])].join("; "),
+    ...((saved.length && !lists.length) || missing.length || unknown.length || (gate === "B" && !recorded) ? { tone: "warn" as const } : {}),
+  }];
+}
+
 /** The questions Gate A asks, by the numbers gw gave them, when the file's own don't name each one. */
 function questionLines(f: Factory, play: PlayState): ReviewLine[] {
   const own = ownNumbers(openDecisions(f, play));
@@ -311,10 +330,10 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([target, ...cost, ...optOutListLine(f, play, "A"), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), target, ...cost]), ...gateBLines(report)];
+  return [...plainLines([...owedLines(f, play), target, ...cost, ...optOutListLine(f, play, "B")]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */

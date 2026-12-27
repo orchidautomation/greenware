@@ -2459,7 +2459,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       return 1;
     }
     const saved = saveSuppressionList(f, cid, list);
-    const { releasePlaysWaitingOnLists } = await import("../core/engine.ts");
+    const { refreshPendingFunctions, releasePlaysWaitingOnLists } = await import("../core/engine.ts");
+    const pending = refreshPendingFunctions(f, cid);
     const { playSnapshot } = await import("../core/snapshot.ts");
     const { suppressionListDrift } = await import("../core/suppression.ts");
     const { liveListLines, lostListLines, renderListSaved, sendingNow } = await import("./suppression-save.ts");
@@ -2467,7 +2468,8 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { lostPlays } = await import("../core/live-lists.ts");
     const live = new Set(oldLists(f, cid).map((x) => x.ref));
     const stalePlays = listPlays(f, cid).filter((pl) => pl.status !== "retired" && !live.has(refString(pl)) && suppressionListDrift(f, pl, playSnapshot(f, pl).snap?.suppressionHashes).includes(list.name));
-    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays));
+    console.log(renderListSaved(cid, { name: list.name, kind: list.kind, count: list.values.length, csv: relative(f.root, saved.csv) }, releasePlaysWaitingOnLists(f, cid), stalePlays.filter((x) => !pending.some((y) => refString(y) === refString(x)))));
+    for (const x of pending) console.log(`\n${refString(x)}: ${x.statusMessage}`);
     // Only what Clay shows now says whether one of them is stopped, never an earlier pause or check.
     const old = listsNow(f, cid);
     const sending = sendingNow(list.name, old);

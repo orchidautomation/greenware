@@ -3,6 +3,7 @@ import { UsageError } from "./args.ts";
 import { alsoName, type AlsoStarts, pausePlay, type PauseResult, previewResume, resumePlay, type ResumePreview, type ResumeResult, startName } from "../core/pause.ts";
 import type { PlayRef } from "../core/play.ts";
 import type { Asker } from "../herdr/interactive.ts";
+import { rememberYes } from "../core/live-lists.ts";
 import { cyan, dim, green, nextLine, red, termWidth, wrap, yellow } from "./format.ts";
 import { yesOr } from "./yes.ts";
 
@@ -77,7 +78,8 @@ export function previewLines(p: ResumePreview, width: number): string[] {
   else out.push("Nothing in the workflow changed since.");
   if (p.starts.length) out.push("", p.blocked.length ? "Stays stopped until that is fixed:" : "Would start:", ...p.starts.flatMap((x) => bullet(startName(x), width)));
   if (p.left.length) out.push("", "Won't start:", ...p.left.flatMap((x) => bullet(`${startName(x.start)}: ${x.why}`, width)));
-  if (p.unchecked.length) out.push("", yellow("Opt-out lists not checked:"), ...p.unchecked.flatMap((x) => bullet(x, width, yellow)));
+  if (p.unchecked.length) out.push("", yellow("Opt-out lists not checked:"), ...p.unchecked.flatMap((x) => bullet(x, width, yellow)), ...(p.risk ? wrap(p.risk, width) : []));
+  if (p.settled.length) out.push("", "Opt-out lists a person checked before, with nothing changed since:", ...p.settled.flatMap((x) => bullet(x, width)));
   if (p.stays.length) out.push("", "Stays stopped:", ...p.stays.flatMap((x) => bullet(x, width)));
   return out;
 }
@@ -122,6 +124,8 @@ export async function resumeCommand(f: Factory, io: Out, ref: PlayRef, opts: { y
     return 1;
   }
   const r = await resumePlay(f, ref, p);
+  // The same version on the same lists isn't asked about at the next start. Kept only now: resumePlay looks again, and must see what was shown.
+  rememberYes(f, ref.client, p.asks);
   if (io.json) io.emit({ command: "resume", ...r });
   else for (const l of ["", ...resumedLines(r, width)]) io.print(l);
   return r.problems.length ? 1 : 0;

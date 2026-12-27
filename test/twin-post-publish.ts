@@ -182,7 +182,7 @@ export function clonePlay(f: Factory, of: PlayRef, id: string, after = 1000): { 
   cpSync(playDir(f, of), playDir(f, ref), { recursive: true });
   const workflowId = `wf_${id}`;
   const play = loadPlay(f, of);
-  savePlay(f, { ...play, id, ...(play.builtDraft ? { builtDraft: { ...play.builtDraft, workflowId } } : {}) });
+  savePlay(f, { ...play, id, ...(play.builtDraft ? { builtDraft: { ...play.builtDraft, workflowId } } : {}), ...(play.wentLive ? { wentLive: { ...play.wentLive, workflowId } } : {}) });
   editTwin(f, (s) => {
     const w = structuredClone(s.workflows[from.workflowId]!);
     const renamed = JSON.parse(JSON.stringify({ ...w, id: workflowId, name: `${w.name} ${id}` }).replaceAll("trg_twin", `trg_${id}`)) as FullWorkflow;

@@ -74,7 +74,7 @@ Save it as initech's "customers" suppression list? Plays will never reach these 
 - List names are lowercase letters, digits and dashes.
 - A list holds at most 10,000 entries (one code node). Split a bigger list.
 - Build turns each list into a `[GREENWARE] suppress: <name>` code node. The engine generates its handler (saved beside the CSV as `<name>.py`), so no agent rewrites the list.
-- A function or routine play has no plan: the Scope of its spec has a line of its own for each list it applies, `Opt-out list: suppression/<name>`. Any other mention is text. Build puts the same code node inside the function and records which version it holds, and Gate B and Publish refuse the function once you save that list again, until it is rebuilt.
+- A function or routine play has no plan: the Scope of its spec has a line of its own for each list it applies, `Opt-out list: suppression/<name>`. A line that starts like it in other words fails Spec, `Opt-out list: none` says there is none, and any other mention is text. Build puts the same code node inside the function and records which version it holds, and Gate B and Publish refuse the function once you save that list again, until it is rebuilt.
 - `gw client suppression initech` lists the saved lists.
 - A play that is already live keeps the list it was built with. Saving a new one names those plays and offers to pause the ones that send ([When someone opts out](/guides/live-plays#when-someone-opts-out)).
 

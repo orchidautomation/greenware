@@ -172,12 +172,12 @@ test("Build records an opt-out step whose code Clay doesn't show as not known, a
   await advance(t.f, ref, { runner });
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
-  const why = `Clay doesn't show the code of its step "[GREENWARE] suppress: customers", so nobody can tell which version of "customers" it holds`;
+  const why = `Clay doesn't show the code of its step "[GREENWARE] suppress: customers", so nobody can tell whether it holds an opt-out list, or which version`;
   const snap = snapshotOf(t.f, ref)!;
-  expect([snap.uncheckedLists, snap.suppressionHashes]).toEqual([[why], undefined]);
+  expect([snap.uncheckedLists, snap.suppressionHashes]).toEqual([[why], {}]);
   const approve = (agreed?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true, agreed });
   expect(() => approve()).toThrow(why);
-  expect(agreeing(approve).uncheckedCalls).toEqual([{ id: "lists:acme/lookalikes-csv", why: `acme/lookalikes-csv: ${why}` }]);
+  expect(agreeing(approve).uncheckedCalls).toMatchObject([{ id: "lists:acme/lookalikes-csv", why: `acme/lookalikes-csv: ${why}` }]);
   expect((await advance(t.f, ref, { runner })).status).toBe("done");
 }, 60_000);
 

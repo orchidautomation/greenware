@@ -11,8 +11,9 @@ import { liveListLines, sendingNow } from "../src/cli/suppression-save.ts";
 import { checkAll } from "../src/core/check.ts";
 import { runPublish } from "../src/core/checks.ts";
 import { draftEstimate } from "../src/core/credits.ts";
-import { advance, resetForRetry } from "../src/core/engine.ts";
+import { advance, refreshPendingFunctions, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
+import { draftLists } from "../src/core/freeze.ts";
 import { decideGate, type GateDecision, gateApprovalProblem, loadApproval } from "../src/core/gates.ts";
 import { stepLists, stepScript, withCode } from "../src/core/held-lists.ts";
 import { listInbox } from "../src/core/inbox.ts";
@@ -23,16 +24,17 @@ import { readMapSync, Reads } from "../src/core/live-starts.ts";
 import { nextStep } from "../src/core/next.ts";
 import { listsNow } from "../src/core/opt-outs.ts";
 import { pausePlay } from "../src/core/pause.ts";
+import { optOutLineErrors, optOutLines } from "../src/core/opt-out-lines.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBReport } from "../src/core/review.ts";
+import { gateBReport, gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { agreeing, type TempFactory, tempFactory } from "./helpers.ts";
-import { addWorkflow, clonePlay, editTwin, publishedPlay, signSnapshot, twinState } from "./twin-post-publish.ts";
+import { addWorkflow, clonePlay, editTwin, publishedPlay, republishWith, signSnapshot, twinState } from "./twin-post-publish.ts";
 
 // What is checked before a play goes live (ORCHID-762): the snapshot read is the play's own, a function play's opt-out
 // lists are recorded and checked like a workflow's, and so are the lists of every workflow the draft calls.
@@ -218,7 +220,7 @@ test("a called workflow nobody here made is named and asked about at a terminal,
   expect(asked).toEqual([expect.stringContaining("Did you check those opt-out lists yourself")]);
   expect(loadApproval(f, mine, "B")).toBeNull();
   const approval = (await asPerson((agreed) => approveB(mine, { agreed }), at(true, "y")))!;
-  expect(approval.uncheckedCalls).toEqual([{ id: "wf_theirs", why }]);
+  expect(approval.uncheckedCalls).toEqual([{ id: "wf_theirs", why, version: "snap_wf_theirs", lists: {} }]);
   expect((await advance(f, mine, { runner: scripted })).status).toBe("done");
 });
 
@@ -228,6 +230,7 @@ test("Publish refuses a call nobody could check that the approval doesn't name, 
   const { uncheckedCalls: _yes, ...rest } = agreeing((agreed) => approveB(mine, { agreed }));
   const { mac: _mac, ...approval } = rest as typeof rest & { mac?: string };
   writeFileSync(file(mine, "approvals/B.json"), JSON.stringify(signRecord(f.root, approval)));
+  rmSync(join(f.root, ".greenware/list-checks"), { recursive: true }); // as an earlier gw left it
   savePlay(f, { ...loadPlay(f, mine), status: "running" });
   expect(runPublish(f, loadPlay(f, mine))).toMatchObject({ ok: false, error: expect.stringContaining("Nobody said yes to that at Gate B") });
   injectFault(f.root, { command: "workflows list", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 1 });
@@ -460,7 +463,7 @@ test("a live function whose step Clay doesn't show is said not to be known, neve
   await olderFunction();
   hideCode();
   const { now, said } = saving();
-  expect(now).toEqual([expect.objectContaining({ ref: "acme/fn", lists: [], unsure: [expect.stringMatching(/^Clay doesn't show the code of its steps "Normalize domain", "Mark presence", "\[GREENWARE\] suppress: customers", so nobody can tell whether they hold/)] })]);
+  expect(now).toEqual([expect.objectContaining({ ref: "acme/fn", lists: [], unsure: [expect.stringMatching(/^Clay doesn't show the code of its steps "\[GREENWARE\] suppress: customers", "Normalize domain", "Mark presence", so nobody can tell whether they hold/)] })]);
   expect(said).toContain('acme/fn may hold "customers" too');
   expect(said).toContain('gw idea acme "change acme/fn: rebuild it with the current opt-out lists"');
   expect(sendingNow("customers", now)).toHaveLength(1);
@@ -505,8 +508,8 @@ test("a spec that only mentions suppression names no list: Build passes, and so 
   forgetLists(fn);
   approveB(fn);
   expect(loadApproval(f, fn, "B")).toMatchObject({ decision: "approved" });
-  // The line of its own counts, and only in Scope.
-  for (const [scope, lists] of [["- **Opt-out list:** `suppression/customers`", 1], [`## Notes\nOpt-out list: suppression/customers`, 0]] as const) {
+  // The line of its own counts.
+  for (const [scope, lists] of [["- **Opt-out list:** `suppression/customers`", 1], ["Opt-out list: none; the caller checks suppression/customers", 0]] as const) {
     const { play: p } = await functionAtGateB(null, { scope });
     expect([p.stage, p.attempts.at(-1)!.errors.length]).toEqual(lists ? ["build", 1] : ["gate_b", 0]);
   }
@@ -548,7 +551,9 @@ test("the code of a step is read wherever Clay keeps it, from the draft only whi
   save("a@old.example");
   const name = "[GREENWARE] suppress: customers";
   const node = (more: object) => ({ id: "nd_1", nodeType: "code", name, ...more });
-  expect([stepScript(node({ code: "x" })), stepScript(node({ currentScriptVersion: { code: "y" } })), stepScript(node({ currentScriptVersion: "z" })), stepScript(node({ scriptVersionId: "sv_1" }))]).toEqual(["x", "y", "z", null]);
+  expect([stepScript(node({ code: "x" })), stepScript(node({ scriptVersionId: "sv_1", currentScriptVersion: { id: "sv_1", code: "y" } }))]).toEqual(["x", "y"]);
+  // Another script than the one this version runs, or one that doesn't say which it is, isn't its script.
+  for (const kept of [{ scriptVersionId: "sv_1", currentScriptVersion: { id: "sv_2", code: "y" } }, { currentScriptVersion: { id: "sv_2", code: "y" } }, { scriptVersionId: "sv_1", currentScriptVersion: { code: "y" } }, { currentScriptVersion: "z" }, { scriptVersionId: "sv_1" }]) expect(stepScript(node(kept))).toBeNull();
   const version = { id: "snap_1", nodes: [node({ scriptVersionId: "sv_1" })] };
   const clay = (latest: string) => (args: string[]) => args[1] === "graph" ? { nodes: [node({ code: code() })] } : { data: [{ id: latest }] };
   const current = { customers: suppressionListHash(f, "acme", "customers")! };
@@ -570,7 +575,7 @@ test("a function whose code Clay doesn't show goes through on one yes at Gate B,
   const need = askedAt(fn)!;
   expect(need.questions).toHaveLength(1);
   expect(need.lines.join(" ")).not.toContain("doesn't hold");
-  expect(approveB(fn, { agreed: need.shown }).uncheckedCalls).toEqual([{ id: "lists:acme/fn", why }]);
+  expect(approveB(fn, { agreed: need.shown }).uncheckedCalls).toEqual([{ id: "lists:acme/fn", why, version: snapshotOf(f, fn)!.snapshotId, lists: { customers: suppressionListHash(f, "acme", "customers")! } }]);
   expect((await advance(f, fn, { runner })).status).toBe("done");
 });
 
@@ -580,7 +585,7 @@ test("a called play whose code Clay doesn't show is asked about, not passed", as
   const id = made()[0]!.id;
   const s = new Reads(f, fn, "a test");
   const guard = new ListGuard(f, "acme", readMapSync(s), s.clay.read);
-  expect(guard.check(guard.reach([id]))).toEqual({ blocked: [], paused: [], unchecked: [{ id, why: expect.stringContaining("acme/fn: Clay doesn't show the code of its step") }] });
+  expect(guard.check(guard.reach([id]))).toEqual({ blocked: [], paused: [], unchecked: [{ id, workflowId: id, version: expect.any(String), lists: expect.any(Object), why: expect.stringContaining("acme/fn: Clay doesn't show the code of its step") }] });
 });
 
 test("Gate B names a paused play the draft calls, in one question with the rest, and Publish needs that yes", async () => {
@@ -623,4 +628,223 @@ test("when a play on an old list is called through another live play, that one i
   expect(at[0]).toBeGreaterThan(0);
   expect(at[1]).toBeGreaterThan(at[0]!);
   expect(at[2]).toBeGreaterThan(at[1]!);
+});
+
+/* Every list the steps hold is recorded, for every play type, and only for the version Build recorded. */
+
+/** Build, and then the opt-out step somebody asked for that no plan names, recorded in build.json as a change to the plan. */
+const addsStep = (script: () => string | undefined = code): Runner => ({ name: "scripted", async runStage(ctx) {
+  const r = await scripted.runStage(ctx);
+  if (ctx.stage !== "build") return r;
+  const build = json(mine, "build.json");
+  const name = "[GREENWARE] suppress: customers";
+  editTwin(f, (s) => {
+    const w = s.workflows[build.workflowId]!;
+    const trigger = w.triggers[0]!.nodeId!;
+    w.nodes = [...w.nodes.filter((n) => n.id !== "nd_list"), { id: "nd_list", name, nodeType: "code", code: script(), inputSchema: {}, outputSchema: { suppressed: "boolean", key: "string" }, incomingEdges: [{ sourceNode: trigger }] }];
+  });
+  const planDeltas = [...(build.planDeltas ?? []).filter((d: { node?: string; to?: string }) => d.node !== name && d.to !== name), { kind: "node-added", node: name, reason: "Asked for at Gate B" }];
+  writeFileSync(file(mine, "build.json"), JSON.stringify({ ...build, planDeltas, nodes: [...build.nodes.filter((n: { id: string }) => n.id !== "nd_list"), { id: "nd_list", name, nodeType: "code" }] }));
+  return r;
+} });
+async function askedForList(script?: () => string | undefined) {
+  save("a@old.example");
+  const runner = addsStep(script);
+  decideGate(f, mine, { gate: "B", decision: "rejected", comment: "also leave out everyone on our customers opt-out list" });
+  return { runner, play: await advance(f, mine, { runner }) };
+}
+const guardOf = (ref: PlayRef) => {
+  const s = new Reads(f, ref, "a test");
+  return new ListGuard(f, "acme", readMapSync(s), s.clay.read);
+};
+const starting = (ref: PlayRef, id: string) => {
+  const guard = guardOf(ref);
+  return guard.check(guard.reach([id]));
+};
+
+test("a list step no plan names is recorded at Build, so Gate B, Publish, saving the list, the inbox and a start all check it", async () => {
+  const { runner, play } = await askedForList();
+  expect(play.stage).toBe("gate_b");
+  expect(snapshotOf(f, mine)!.suppressionHashes).toEqual({ customers: suppressionListHash(f, "acme", "customers")! });
+  save("b@optedout.example");
+  expect(said(() => approveB(mine))).toContain('gw reject acme/mine --gate B --to build --comment "rebuild with updated customers suppression list"');
+  save("a@old.example");
+  approveB(mine);
+  save("b@optedout.example");
+  const stopped = await advance(f, mine, { runner });
+  expect([stopped.stage, stopped.status]).toEqual(["publish", "blocked"]);
+  expect(stopped.statusMessage).toContain("customers");
+  save("a@old.example");
+  resetForRetry(f, mine);
+  expect((await advance(f, mine, { runner })).status).toBe("done");
+  save("b@optedout.example");
+  expect(saving().now.map((x) => [x.ref, x.lists])).toContainEqual(["acme/mine", ["customers"]]);
+  expect(optOut()).toContainEqual(expect.objectContaining({ play: "acme/mine", title: expect.stringContaining('still holds the old "customers" list') }));
+  const wf = snapshotOf(f, mine)!.workflowId;
+  expect(starting(mine, wf).blocked).toMatchObject([{ ref: "acme/mine" }]);
+  // Recorded by an earlier gw, which wrote down only what a plan names: its live steps are read.
+  for (const change of [(s: { suppressionHashes?: unknown; suppressionFrom?: unknown }) => void (s.suppressionHashes = {}, delete s.suppressionFrom), (s: { suppressionHashes?: unknown }) => void delete s.suppressionHashes]) {
+    signSnapshot(f, mine, change);
+    expect(starting(mine, wf).blocked).toMatchObject([{ ref: "acme/mine" }]);
+  }
+});
+
+test("a draft an earlier gw built has its steps read, whatever that gw wrote down of its plan", async () => {
+  await askedForList();
+  signSnapshot(f, mine, (s) => void (s.suppressionHashes = {}, delete s.suppressionFrom));
+  const lists = () => draftLists(f, mine, "human", snapshotOf(f, mine)!);
+  expect(lists()).toEqual({ old: [], unknown: [] });
+  save("b@optedout.example");
+  expect(lists()).toEqual({ old: [expect.stringContaining("customers")], unknown: [] });
+});
+
+test("Build is sent back for a step that holds a list in other words than the generated code", async () => {
+  const { play } = await askedForList(() => code().split("\n").slice(1).join("\n"));
+  expect(play).toMatchObject({ stage: "build", status: "manual" });
+  expect(play.attempts.at(-1)!.errors[0]).toContain("isn't the generated code");
+});
+
+test("Build's record counts only for the version gw published: another one published in Clay is judged by its own steps", async () => {
+  const { runner } = await askedForList();
+  approveB(mine);
+  expect((await advance(f, mine, { runner })).status).toBe("done");
+  const wf = snapshotOf(f, mine)!.workflowId;
+  const old = code();
+  expect(starting(mine, wf)).toEqual({ blocked: [], unchecked: [], paused: [] });
+  save("b@optedout.example");
+  const now = code();
+  const step = (script: string | undefined) => republishWith(f, wf, (g) => { const n = g.nodes.find((x) => x.id === "nd_list")!; if (script === undefined) delete n.code; else n.code = script; });
+  // Updated in Clay: Build's record says old, and the live step holds the new one.
+  step(now);
+  expect(starting(mine, wf)).toEqual({ blocked: [], unchecked: [], paused: [] });
+  expect(saving().now.map((x) => x.ref)).not.toContain("acme/mine");
+  // The other way round: the record is current, and the live step isn't.
+  save("a@old.example");
+  expect(starting(mine, wf).blocked).toMatchObject([{ ref: "acme/mine" }]);
+  expect(saving().now.map((x) => x.ref)).toContain("acme/mine");
+  expect(quiet()).toContain("acme/mine");
+  expect(optOut().map((x) => x.play)).toContain("acme/mine");
+  step(old);
+  expect(starting(mine, wf).blocked).toEqual([]);
+  step(undefined);
+  expect(starting(mine, wf).unchecked).toMatchObject([{ id: wf, why: expect.stringContaining("Clay doesn't show the code of its step") }]);
+});
+
+test("the version that went live is signed at Publish", async () => {
+  const wf = snapshotOf(f, mine)!.workflowId;
+  approveB(mine);
+  await advance(f, mine, { runner: scripted });
+  expect(loadPlay(f, mine).wentLive).toEqual({ workflowId: wf, snapshotId: published(wf)!, builtSnapshotId: snapshotOf(f, mine)!.snapshotId });
+});
+
+/* What a spec promises. */
+
+test("a line that starts like an opt-out line and names no list in the one form fails Spec with the form; prose decides nothing", () => {
+  const spec = (line: string) => `# Spec\n## Goal\nx\n## Scope\nInputs: domain\n${line}\n## Out of scope\nOpt-out lists: the caller's\n`;
+  for (const line of ["Opt-out list: customers", "Opt out list: suppression/customers", "Opt-out list (email): suppression/customers", "2. Opt-out list: customers", "| Opt-out list | suppression/customers |", "- **Opt-out lists:** suppression/a, suppression/b", "### Opt-out lists", "Opt-out list: none of the people on suppression/customers", "Suppression list: customers"]) {
+    expect([line, optOutLineErrors(spec(line))]).toEqual([line, [expect.stringContaining("exactly `Opt-out list: suppression/<name>`")]]);
+  }
+  for (const line of ["Opt-out list: suppression/customers", "- **Opt-out list:** `suppression/customers`", "3. Opt-out list: suppression/customers."]) expect(optOutLines(spec(line))).toEqual({ lists: ["customers"], unread: [] });
+  for (const line of ["Opt-out list: none", "Opt-out list: none; the caller checks suppression/customers", "It never returns anybody on `suppression/customers`.", "Suppression/DNC checks belong to the workflow that calls this function"]) expect(optOutLines(spec(line))).toEqual({ lists: [], unread: [] });
+  // Named outside Scope, where nothing reads it.
+  expect(optOutLineErrors(`${spec("x")}## Assumptions\nOpt-out list: suppression/customers\n`)).toHaveLength(1);
+});
+
+test("Spec itself fails on such a line, and both gates always say which lists a function applies", async () => {
+  copyOf(fnBase);
+  save("a@old.example");
+  createPlay(f, "acme", "Normalize incoming domains as a reusable function", { id: "fn" });
+  const inner = new ScriptedRunner("function");
+  const promising: Runner = { name: "scripted", async runStage(ctx) {
+    const r = await inner.runStage(ctx);
+    if (ctx.stage === "spec") writeFileSync(file(fn, "spec.md"), text(fn, "spec.md").replace("## Acceptance criteria", "Opt-out list: customers\n## Acceptance criteria"));
+    return r;
+  } };
+  const failed = await advance(f, fn, { runner: promising });
+  expect([failed.stage, failed.status]).toEqual(["spec", "manual"]);
+  expect(failed.attempts.at(-1)!.errors.join()).toContain("exactly `Opt-out list: suppression/<name>`");
+
+  const line = (gate: "A" | "B") => gateReviewLines(f, loadPlay(f, fn), gate).filter((x) => x.text.startsWith("Opt-out lists this function applies"));
+  await functionAtGateB(null, { scope: "It never returns anybody on `suppression/customers`." });
+  const none = { text: "Opt-out lists this function applies: none (saved: customers)", tone: "warn" as const };
+  expect([line("A"), line("B")]).toEqual([[none], [none]]);
+  await functionAtGateB(holding, { names: true });
+  const applied = { text: "Opt-out lists this function applies: customers" };
+  expect([line("A"), line("B")]).toEqual([[applied], [applied]]);
+});
+
+/* Asked once. */
+
+test("a yes at Gate B is remembered for the version that went live, and asked again when the list or the version changes", async () => {
+  const { runner } = await functionAtGateB({ code: () => undefined, inGroup: true });
+  agreeing((agreed) => approveB(fn, { agreed }));
+  // Saved again after the yes: that is another question, and Publish says what Build is to do.
+  save("b@optedout.example");
+  const stopped = await advance(f, fn, { runner });
+  expect([stopped.stage, stopped.status]).toEqual(["publish", "blocked"]);
+  expect(stopped.statusMessage).toContain("Nobody said yes to that at Gate B, as it stands now");
+  expect(stopped.statusMessage).toContain('--comment "put the opt-out lists in as they are saved now, and Gate B asks a person about them"');
+  save("a@old.example");
+  resetForRetry(f, fn);
+  expect((await advance(f, fn, { runner })).status).toBe("done");
+  const id = made()[0]!.id;
+  hideCode();
+  expect(starting(fn, id)).toEqual({ blocked: [], unchecked: [], paused: [], settled: [expect.stringContaining("acme/fn (")] });
+  expect(optOut()).toEqual([]);
+  save("b@optedout.example");
+  expect(starting(fn, id).unchecked).toHaveLength(1);
+  save("a@old.example");
+  republishWith(f, id, () => {});
+  hideCode();
+  expect(starting(fn, id).unchecked).toHaveLength(1);
+  // A record nobody signed is no yes.
+  save("a@old.example");
+  const at = join(f.root, ".greenware/list-checks/acme", `${id}.json`);
+  writeFileSync(at, readFileSync(at, "utf8").replace(/"version": "[^"]+"/, `"version": "${published(id)}"`));
+  expect(starting(fn, id).unchecked).toHaveLength(1);
+});
+
+test("the way back tells Build what is so: nothing was updated when a person only has to be asked", async () => {
+  calls(second.workflowId);
+  approveB(mine);
+  await pausePlay(f, second.ref);
+  const stopped = await advance(f, mine, { runner: scripted });
+  expect(stopped.statusMessage).toContain('--comment "no change needed for acme/second, which is paused: Gate B asks a person about it"');
+  expect(stopped.statusMessage).not.toContain("call the updated workflow");
+});
+
+test("saving a list rewrites the message of a function Clay holds for approval, in the inbox and gw show, before any retry", async () => {
+  const { runner } = await functionAtGateB(holding);
+  approveB(fn);
+  process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+  try {
+    await advance(f, fn, { runner });
+  } finally {
+    delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+  }
+  const shown = () => [listInbox(f).find((x) => x.play === "acme/fn")!.title, loadPlay(f, fn).statusMessage!];
+  const before = shown();
+  expect(refreshPendingFunctions(f, "acme")).toEqual([]);
+  save("b@optedout.example");
+  expect(refreshPendingFunctions(f, "acme").map((x) => x.id)).toEqual(["fn"]);
+  for (const x of shown()) expect(x).toContain("don't approve it");
+  save("a@old.example");
+  refreshPendingFunctions(f, "acme");
+  expect(shown()).toEqual(before);
+  // The command a person saves a list with does it, at a real terminal, since only a person may.
+  const csv = join(f.root, "new.csv");
+  writeFileSync(csv, "email\nb@optedout.example\n");
+  let screen = "";
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("HERDR_")));
+  const child = Bun.spawn(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "suppression", "acme", "customers", "--csv", csv], {
+    env: { ...env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" },
+    terminal: { cols: 200, rows: 40, data: (at: { write(s: string): void }, d: Uint8Array) => {
+      const asked = screen.includes("[y/N]");
+      screen += Buffer.from(d).toString("utf8");
+      if (!asked && screen.includes("[y/N]")) at.write("y\r");
+    } },
+  } as Parameters<typeof Bun.spawn>[1]);
+  await child.exited;
+  expect(screen).toContain("acme/fn: Publish: Clay approval");
+  for (const x of shown()) expect(x).toContain("don't approve it");
 });

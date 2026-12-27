@@ -20,7 +20,7 @@ import type { InboxItem } from "./inbox.ts";
 import { activeAck, itemFacts, loadAcks } from "./inbox-acks.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
 import type { StepLists } from "./held-lists.ts";
-import { heldNow, liveSteps } from "./live-lists.ts";
+import { heldNow, liveNow } from "./live-lists.ts";
 import { isUnread, type LivePlay, livePlays } from "./live-plays.ts";
 import { clean, sharedMap, startName, startsNow } from "./live-starts.ts";
 import { approvedState, graphChanges, liveReader, type ReadJson, readLiveState, readSnapshotGraph, stateChanges } from "./live-state.ts";
@@ -54,7 +54,8 @@ export interface PlayCheck {
   paused?: string;
   /** The function ids the play's live graph calls, for `gw client callers`. */
   functions?: string[];
-  /** The opt-out lists its live steps hold, when Build didn't record them. */
+  /** The versions that ran, and the opt-out lists their steps hold when Build's record doesn't answer for them. */
+  versions?: string[];
   lists?: StepLists;
 }
 
@@ -73,7 +74,7 @@ const CacheFile = z.object({
   checkedAt: z.string(),
   found: z.record(z.string(), z.string()).optional(),
   unreadSince: z.string().optional(),
-  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()) }).optional() })),
+  plays: z.array(z.object({ play: z.string(), workflowId: z.string(), items: z.array(z.looseObject({ key: z.string(), kind: z.string(), client: z.string(), title: z.string() })), error: z.string().optional(), notes: z.array(z.string()).optional(), unread: z.array(z.string()).optional(), paused: z.string().optional(), functions: z.array(z.string()).optional(), versions: z.array(z.string()).optional(), lists: z.object({ hashes: z.record(z.string(), z.string()), unknown: z.array(z.string()) }).optional() })),
 });
 
 /** Everything of one play that couldn't be read: the whole check, or a part of it. */
@@ -455,11 +456,13 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
   return { items, notes, unread, functions: called.map((x) => x.id) };
 }
 
-/** The opt-out lists of a play Build recorded none for, read from its live steps: the inbox compares them with the saved lists (opt-outs.ts). */
-function heldInClay(f: Factory, live: LivePlay, { read, map }: Reads): { lists?: StepLists; unread: string[] } {
-  let lists: StepLists | null | undefined;
-  const { unsure } = heldNow(f, live.play, live.workflowId, () => (lists = liveSteps(f, live.play.client, read, live.workflowId, map().map.graphs.get(live.workflowId))));
-  return { ...(lists ? { lists } : {}), unread: lists === null && unsure.length && map().map.unread.has(live.workflowId) ? ["couldn't read its live steps, so nobody can tell which opt-out lists it holds"] : [] };
+/** The version of a play that is live, and the opt-out lists its steps hold when Build's record doesn't answer for that version: the inbox compares them with the saved lists (opt-outs.ts). */
+function heldInClay(f: Factory, live: LivePlay, { read, map }: Reads): { held: Pick<PlayCheck, "versions" | "lists">; unread: string[] } {
+  const now = liveNow(f, live.play.client, read, live.workflowId, map().map);
+  if (!now) return { held: {}, unread: heldNow(f, live.play, live.workflowId, null).unsure.length ? ["couldn't read its live steps, so nobody can tell which opt-out lists it holds"] : [] };
+  let lists: StepLists | null = null;
+  heldNow(f, live.play, live.workflowId, { ...now, steps: () => (lists = now.steps()) });
+  return { held: { versions: now.versions, ...(lists ? { lists } : {}) }, unread: [] };
 }
 
 /** Check everything one client has live and cache the result. A play that can't be read is recorded with why. */
@@ -483,7 +486,7 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
       const held = heldInClay(f, live, reads);
       const notes = [...got.notes, ...fns.notes, ...held.unread];
       const unread = [...got.unread, ...fns.unread, ...held.unread];
-      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}), ...(held.lists ? { lists: held.lists } : {}) };
+      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}), ...held.held };
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {

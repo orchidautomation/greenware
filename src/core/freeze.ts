@@ -12,7 +12,7 @@ import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
-import { stepLists } from "./held-lists.ts";
+import { type StepLists, stepLists } from "./held-lists.ts";
 
 /**
  * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
@@ -127,17 +127,18 @@ export interface DraftLists {
 }
 
 /**
- * Opt-out lists the draft holds in another version than the one saved now, and the ones nobody can tell. A function built
- * before Build recorded its lists has them read from its steps instead: the same as saved is fine, an old one goes back to
- * Build, which records them. `made`: the workflow Clay made of the function, read in place of the draft it left.
+ * Opt-out lists the draft holds in another version than the one saved now, and the ones nobody can tell. A draft built
+ * before Build recorded every list its steps hold has them read from its steps instead: the same as saved is fine, an old
+ * one goes back to Build, which records them. `made`: the workflow Clay made of a function, read in place of the draft it left.
  */
 export function draftLists(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord, made?: string): DraftLists {
-  const unrecorded = !snap.suppressionHashes && !!snap.functionTarget;
-  let held = { hashes: snap.suppressionHashes, unknown: snap.uncheckedLists ?? [] };
+  const unrecorded = snap.suppressionFrom !== "steps" || !snap.suppressionHashes;
+  let held: StepLists = { hashes: snap.suppressionHashes ?? {}, unknown: snap.uncheckedLists ?? [] };
   if (unrecorded) {
     const graph = reader(f, ref, stage)(["workflows", "graph", "get", made ?? snap.workflowId, "--mode", "full"]);
-    if (graph.exitCode !== 0) return { old: [`cannot read which opt-out lists this function holds, which its Build didn't record (graph get exit ${graph.exitCode}); try again once Clay answers`], unknown: [] };
-    held = stepLists(f, ref.client, [graph.json], made ? undefined : snap.functionTarget!.nodeIds);
+    if (graph.exitCode !== 0) return { old: [`cannot read which opt-out lists this ${snap.functionTarget ? "function" : "workflow"} holds, which its Build didn't record (graph get exit ${graph.exitCode}); try again once Clay answers`], unknown: [] };
+    const steps = stepLists(f, ref.client, [graph.json], made ? undefined : snap.functionTarget?.nodeIds);
+    held = { hashes: { ...held.hashes, ...steps.hashes }, unknown: steps.unknown };
   }
   const old = suppressionListDrift(f, ref, held.hashes).map((name) => `suppression list "${name}" changed after Build (the draft still holds the earlier list)${made ? "" : `; Build puts the updated list in${unrecorded ? ", and records it from now on" : ""}: ${rebuildCommand(f, ref, stage, `rebuild with updated ${name} suppression list`)}`}`);
   return { old, unknown: held.unknown };

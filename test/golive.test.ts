@@ -291,6 +291,9 @@ describe("Publish applies golive.md after Gate B and reads it back (ORCHID-298)"
     expect(published.publishedSnapshotId).not.toBe(snap.snapshotId); // the node edit took a new snapshot
     expect(publishedId(ref, snap.workflowId)).toBe(published.publishedSnapshotId);
     expect(published.goLive.testedSnapshotId).toBe(snap.snapshotId);
+    // Signed too, so what Build recorded of the tested draft still answers for the version made of it.
+    expect(loadPlay(t.f, ref).wentLive).toEqual({ workflowId: snap.workflowId, snapshotId: published.publishedSnapshotId, builtSnapshotId: snap.snapshotId });
+    expect(published.publishedSnapshotId).not.toBe(snap.snapshotId);
     expect(published.goLive.edits.map((e: { readBack: unknown }) => e.readBack)).toEqual([50, { batchSize: 50 }, SCHEDULE]);
     expect(limitOf(ref, snap.workflowId)).toBe(50);
     expect(triggerOf(ref, snap)).toMatchObject({ batchProcessing: { batchSize: 50 }, scheduleConfig: SCHEDULE });

@@ -21,6 +21,8 @@ import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
 import { foldName, saysNothing } from "./lenient.ts";
+import { optOutLineErrors } from "./opt-out-lines.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
@@ -1035,6 +1037,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       if (kind !== "workflow" && existsSync(join(dir, "spec.md"))) {
         errors.push(...checkStandards(dir, readFileSync(join(dir, "spec.md"), "utf8"), "spec.md", kind === "segment" ? "segment" : kind === "one_off_search" ? "search" : "assertion"));
       }
+      if (buildsFunction(kind) && existsSync(join(dir, "spec.md"))) errors.push(...optOutLineErrors(readFileSync(join(dir, "spec.md"), "utf8")));
       if (kind === "segment") {
         errors.push(...validateSegmentContract(dir));
         checkUnknownAssumptions(dir, errors);
