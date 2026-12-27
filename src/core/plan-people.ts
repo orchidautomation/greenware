@@ -7,13 +7,15 @@
  * Gate A's approval, and a text that doesn't match it is not put back, so what gets created is what was approved. On a
  * machine without the text the mark stays, and Gate A refuses instead of creating an audience from it.
  */
-import { existsSync, readFileSync, renameSync, statSync, utimesSync } from "node:fs";
+import { readFileSync, renameSync, statSync, utimesSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { FactoryError, writeAtomic } from "./fsutil.ts";
 import { keyedHash, MISSING_SECRET_HINT } from "./integrity.ts";
 import { holdsMarker, marker, markPeople } from "./private-data.ts";
 
 const PLAN_FILES = ["plan.md", "prereqs.json"] as const;
+/** Anything else under the name is for the checks on the plan to refuse. */
+const isFile = (path: string) => statSync(path, { throwIfNoEntry: false })?.isFile() ?? false;
 const storeOf = (dir: string) => join(dir, ".greenware", "people.json");
 const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
 const hashOf = (root: string, text: string) => keyedHash(root, `people:${text}`)?.slice(0, 16) ?? null;
@@ -132,7 +134,7 @@ function rewrite(path: string, text: string): void {
 /** Once Plan's agent has written its files, whatever else is wrong with them. The texts are kept before a file loses them. */
 export function hidePeopleInPlan(dir: string): void {
   const root = rootOf(dir);
-  const files = PLAN_FILES.filter((name) => existsSync(join(dir, name))).map((name) => ({ name, was: readFileSync(join(dir, name), "utf8") }));
+  const files = PLAN_FILES.filter((name) => isFile(join(dir, name))).map((name) => ({ name, was: readFileSync(join(dir, name), "utf8") }));
   const prereqs = parsed(files.find((x) => x.name === "prereqs.json")?.was ?? "");
   const keep = testPeople(prereqs);
   const numbers = bareNumbers(prereqs);
@@ -152,7 +154,7 @@ export function hidePeopleInPlan(dir: string): void {
 export function showPeopleInPlan(dir: string): void {
   for (const name of PLAN_FILES) {
     const path = join(dir, name);
-    if (!existsSync(path)) continue;
+    if (!isFile(path)) continue;
     const was = readFileSync(path, "utf8");
     const text = withPeople(dir, was);
     if (text !== was) rewrite(path, text);
@@ -162,7 +164,7 @@ export function showPeopleInPlan(dir: string): void {
 /** The plan files that hold a mark and can be read whole here, for a stage that builds from them. */
 export function wholePlan(dir: string): Array<{ name: string; text: string }> {
   return PLAN_FILES.flatMap((name) => {
-    if (!existsSync(join(dir, name))) return [];
+    if (!isFile(join(dir, name))) return [];
     const was = readFileSync(join(dir, name), "utf8");
     const text = withPeople(dir, was);
     return text === was ? [] : [{ name, text }];
@@ -172,7 +174,7 @@ export function wholePlan(dir: string): Array<{ name: string; text: string }> {
 /** Whom the plan files count, for the person who approves them. `said` is absent when this machine doesn't have it. */
 export function hiddenPeople(dir: string): Array<{ file: string; what: string; said?: string }> {
   return PLAN_FILES.flatMap((file) => {
-    if (!existsSync(join(dir, file))) return [];
+    if (!isFile(join(dir, file))) return [];
     const marks = new Map([...readFileSync(join(dir, file), "utf8").matchAll(MARK)].filter((m) => PEOPLE_KIND.test(m[2]!)).map((m) => [`${m[2]}, ${m[3]}`, m[2]!]));
     return [...marks].map(([key, kind]) => {
       const mark = `[hidden-by-greenware: ${key}]`;
@@ -185,7 +187,7 @@ export function hiddenPeople(dir: string): Array<{ file: string; what: string; s
 /** Why Gate A can't create what prereqs.json lists: what it leaves out isn't on this machine. */
 export function missingPeople(dir: string): string | null {
   const path = join(dir, "prereqs.json");
-  if (!existsSync(path) || !holdsMarker(readPlan(path))) return null;
+  if (!isFile(path) || !holdsMarker(readPlan(path))) return null;
   return `prereqs.json leaves people's addresses or numbers out ("[hidden-by-greenware: …]"), and this machine doesn't have them. Copy .greenware/people.json of this play and the factory's .greenware/secret from the machine that ran Plan, or reject Gate A so Plan writes them again`;
 }
 
@@ -193,7 +195,7 @@ export function missingPeople(dir: string): string | null {
 export function copiedMarkErrors(dir: string): string[] {
   // Prose may quote what Clay's answers show in a key's place. What gw creates from may not.
   const copied = (name: string, text: string) => (name === "prereqs.json" ? holdsMarker(text) : [...text.matchAll(MARK)].some((m) => PEOPLE_KIND.test(m[2]!)));
-  return PLAN_FILES.flatMap((name) => (existsSync(join(dir, name)) && copied(name, readPlan(join(dir, name))) ? [`${name} holds "[hidden-by-greenware: …]", which Greenware puts where it leaves a value out of a committed file. Write the value itself, from the person's own words or the client's files; Greenware leaves it out again when it saves the file`] : []));
+  return PLAN_FILES.flatMap((name) => (isFile(join(dir, name)) && copied(name, readPlan(join(dir, name))) ? [`${name} holds "[hidden-by-greenware: …]", which Greenware puts where it leaves a value out of a committed file. Write the value itself, from the person's own words or the client's files; Greenware leaves it out again when it saves the file`] : []));
 }
 
 /** What a stage after Plan is told when the plan it builds from leaves people out. */

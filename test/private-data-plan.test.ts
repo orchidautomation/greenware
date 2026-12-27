@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadFactory } from "../src/core/factory.ts";
@@ -93,6 +93,16 @@ describe("the plan's two files", () => {
     writeFileSync(store, readFileSync(store, "utf8").replaceAll("stop@globex", "other@globex"));
     expect(readPlan(join(dir, "prereqs.json"))).not.toContain("other@globex");
     expect(copiedMarkErrors(dir).join("\n")).toContain('prereqs.json holds "[hidden-by-greenware: …]"');
+  });
+
+  test("a folder where prereqs.json should be is left for the plan's checks to refuse", () => {
+    const dir = planned();
+    rmSync(join(dir, "prereqs.json"));
+    mkdirSync(join(dir, "prereqs.json"));
+    hidePeopleInPlan(dir);
+    expect(readFileSync(join(dir, "plan.md"), "utf8")).not.toContain(PEOPLE[0]!);
+    showPeopleInPlan(dir);
+    expect(readFileSync(join(dir, "plan.md"), "utf8")).toBe(PLAN);
   });
 
   test("a ruling's scope is judged on the same plan, also one an older gw recorded from the whole text", () => {
