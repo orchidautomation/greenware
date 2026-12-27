@@ -19,9 +19,9 @@ import { createPlay, loadPlay } from "../core/play.ts";
 import { askWhich, type NamedClient, namesOthers, otherClientsNamed, pickedClient, pickOne } from "../core/named-clients.ts";
 import { inOnePass } from "../core/hold.ts";
 import { findSecrets, holdsSecret } from "../core/secrets.ts";
-import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.ts";
 import { oneLine } from "../core/reasons.ts";
 import { goesOnByItself, pendingWait } from "../core/wait-out.ts";
+import { answerQuestion, loadQuestions, markShown, questionPrint, takesDefault } from "../core/questions.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
 import { runAsRead } from "../core/lease.ts";
@@ -125,7 +125,7 @@ interface Taken {
   /** Reasons they let stand as typed. */
   asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -342,14 +342,14 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   /** Answer a question the person is looking at, unless someone else answered it since the list was read: never replace their answer. */
-  const answer = (ref: string, qid: string, text: string | null, ok: string) => {
+  const answer = (ref: string, qid: string, print: string, text: string | null, ok: string) => {
     const [client, id] = ref.split("/") as [string, string];
     const before = inbox().map(questionKey);
     let recorded = false;
     act((report) => {
       const now = loadQuestions(f, { client, id })?.questions.find((x) => x.id === qid);
       if (now && now.status !== "open") throw new Error(`${qid} was answered meanwhile (${now.answer ?? now.status}); left as it is.`);
-      answerQuestion(f, { client, id }, qid, text, { report });
+      answerQuestion(f, { client, id }, qid, text, { expect: print, report });
       recorded = true;
       props.actions.kick({ client, id });
     }, ok);
@@ -421,7 +421,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     setMode({ kind: "normal" });
     setDraft("");
     if (m.kind === "answer") {
-      answer(m.ref, m.qid, text ? text : null, text && !takesDefault(text) ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
+      answer(m.ref, m.qid, m.print, text ? text : null, text && !takesDefault(text) ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
     }
     if (m.kind === "approve") {
       const [client, id] = m.ref.split("/") as [string, string];
@@ -545,8 +545,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const acts = k === "return" || k === "enter" || k === "d";
       const item = inbox()[questions.index()];
       if (!item) return acts ? say(gone(inbox().length)) : undefined;
-      if (k === "d") return answer(item.ref, item.question.id, null, `Accepted the default for ${item.question.id}`);
-      if (acts) return ask({ kind: "answer", ref: item.ref, qid: item.question.id });
+      if (k === "d") return answer(item.ref, item.question.id, questionPrint(item.question), null, `Accepted the default for ${item.question.id}`);
+      if (acts) {
+        markShown(f, item.play, [item.question]);
+        return ask({ kind: "answer", ref: item.ref, qid: item.question.id, print: questionPrint(item.question) });
+      }
       return;
     }
     // What a person is about to approve is read now, not when a file was last seen to move.

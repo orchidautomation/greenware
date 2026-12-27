@@ -84,9 +84,12 @@ export const todoText = (f: Factory, play: PlayRef) => (text: string): string =>
   return t.length <= MAX_TODO ? t : `${t.slice(0, MAX_TODO).trimEnd()}… (${t.length - MAX_TODO} more characters: read all of it before you approve, in ${relative(f.root, join(playDir(f, play), "prereqs.json"))} under "external")`;
 };
 
+/** Off while gateWarnings builds the same lines for a reader with no screen to fit. */
+let shorten = true;
+
 function cut(text: string, max = MAX_EVIDENCE): string {
   const t = text.replace(/\s+/g, " ").trim();
-  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+  return shorten && t.length > max ? `${t.slice(0, max - 1)}…` : t;
 }
 
 function readOptional<T>(dir: string, file: string, parse: (raw: unknown) => T): { value: T | null; problem: string | null } {
@@ -259,7 +262,7 @@ function answerLines(f: Factory, play: PlayState): ReviewLine[] {
   for (const q of answers) {
     const cites = assumptions.filter((l) => new RegExp(`\\b${q.id}\\b`).test(l)).map((l) => l.trim().replace(/^[-*]\s*/, ""));
     const said = q.answer!.trim();
-    lines.push({ text: `  ${q.id} you: ${cut(said)}` });
+    lines.push({ text: `  ${q.id} you: ${cut(said)}${shorten ? "" : `  (asked: ${q.question.trim()})`}` });
     if (!cites.length) lines.push({ text: "     spec.md: doesn't cite it", tone: "bad" });
     for (const c of cites) {
       const repeats = words(c).includes(words(said));
@@ -457,6 +460,37 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
   }
   return { does: plainLine([...does, ...where].join(" · ")), warnings: warnings.map(plainLine) };
+}
+
+/** What a yes at Gate A covers with no question about it. The list shows it under its own headings, not as warnings. */
+function unasked(f: Factory, play: PlayState, opened?: GateAList | null): string[] {
+  let list: GateAList;
+  try {
+    list = opened ?? gateAList(f, play);
+  } catch {
+    return []; // the review says why the list can't be read
+  }
+  return [...list.accepts.map((x) => `Approving also accepts: ${x.what}`), ...(list.settled?.lines ?? []).map((x) => `Not asked, because the plan keeps the answer from Clarify: ${x}`), ...list.kept.map((x) => `Kept from an earlier approval: ${x.text}`)];
+}
+
+/**
+ * Every line of the gate's review that warns, whole and all of them: what `gw show` marks and shortens, for whoever
+ * explains the gate from `--json`. One that hangs under a plain line ("no assertion tests it") carries that line first.
+ */
+export function gateWarnings(f: Factory, play: PlayState, gate: "A" | "B", opened?: Parameters<typeof gateReviewLines>[3]): string[] {
+  shorten = false;
+  try {
+    const lines = gateReviewLines(f, play, gate, opened);
+    const indent = (l: ReviewLine) => l.text.length - l.text.trimStart().length;
+    const warned = lines.flatMap((l, i) => {
+      if (l.tone !== "warn" && l.tone !== "bad") return [];
+      const over = lines.slice(0, i).reverse().find((x) => indent(x) < indent(l));
+      return [`${over && !over.tone ? `${over.text.trim()} · ` : ""}${l.text.trim()}`];
+    });
+    return gate === "A" ? [...warned, ...unasked(f, play, opened?.list)] : warned;
+  } finally {
+    shorten = true;
+  }
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -783,7 +817,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       text: n ? `Plan vs built graph (plan.md's node table): ${n} recorded difference${n === 1 ? "" : "s"} Build made on purpose` : "Plan vs built graph (plan.md's node table): the draft builds the approved graph",
       tone: "heading",
     });
-    for (const d of r.planGraph.differences.slice(0, 6)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
+    for (const d of r.planGraph.differences.slice(0, shorten ? 6 : n)) lines.push({ text: `  Δ ${cut(d, 140)}`, tone: "warn" });
     if (n > 6) lines.push({ text: `  … and ${n - 6} more recorded difference${n - 6 === 1 ? "" : "s"} (snapshot.json planGraph)`, tone: "dim" });
   }
   return plainLines(lines);

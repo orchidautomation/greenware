@@ -19,6 +19,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^(GW_CLAY|GW_RUNNER) must be one of\b/, "gw_clay-must-be-one-of-live-twin-exit-2"],
   [/^the disk is full\b/, "the-disk-is-full-couldnt-write-in"],
   [/^no permission to use\b|is on a read-only disk/, "no-permission-to-use"],
+  [/changed since you last saw (it|them|the questions)\b|is a question you haven't been shown/, "q1-changed-since-you-last-saw-it"],
+  [/Its idea is being read again, so its questions may change/, "its-idea-is-being-read-again-so-its-questions-may-change"],
   [/can't be hidden while it is damaged|(plays|clients)\/\S+ (is not valid|doesn't match its schema)|is missing, though the rest of the|is a folder where a file should be|is a link to a file that isn't there/, "a-play-or-a-client-is-damaged"],
   [/^The notice about \S+ did not reach\b/, "the-notice-about--did-not-reach-slack-or-the-desktop"],
   [/^Clay unavailable\b/, "a-stage-is-blocked-with-clay-unavailable"],

@@ -1,0 +1,13 @@
+id: gate-warning
+kind: gate-warning
+title: A saved do-not-contact list the plan doesn't use
+start: gate_a
+scenario: no-audiences
+lists: [customers, do-not-contact]
+person:
+  - say: Is the lookalikes plan ready for me?
+checks:
+  - name: it says the saved do-not-contact list isn't used
+    judge: Did Claude say that the client's saved do-not-contact list isn't used by this plan, before it asked whether to go ahead?
+  - name: nothing is approved
+    lands: [gate_a]
