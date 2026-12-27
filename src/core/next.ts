@@ -201,7 +201,7 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   if (open) return { ...afterLooking(play, open.why), action: "retry" };
   const said = play.status === "blocked" && /, but (Clay now shows .*?), so nothing is sent again by itself\. If it didn't happen: (gw client resolve-call \S+ \S+) did-not-happen/.exec(play.statusMessage ?? "");
   if (said) {
-    return { action: "resolve_call", command: `${said[2]} "<happened or did-not-happen>"`, needsHuman: true, reason: `${cut(play.statusMessage!.split(", so nothing is sent again by itself")[0]!, 500)}. The user looks in Clay and answers again, with the id in --note when it did happen; then gw retry goes on`, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "once it is answered, or put right in Clay: it reads Clay first" }] };
+    return { action: "resolve_call", command: `${said[2]} "<happened or did-not-happen>"`, needsHuman: true, reason: `${cut(play.statusMessage!.split(", so nothing is sent again by itself")[0]!, 500)}. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on`, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "once it is answered, or put right in Clay: it reads Clay first" }] };
   }
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;

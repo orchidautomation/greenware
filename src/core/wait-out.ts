@@ -508,6 +508,8 @@ export function refuseWhileOpen(f: Factory, play: PlayState, looked?: string): v
     return;
   }
   if (open.code && looked === open.code) return;
+  // Something else opened since the play stopped: every view shows its message, so that has to be what is open now.
+  if (!play.statusMessage?.includes(open.why)) setStatus(f, play, play.status, `${stageDef(play.stage, play.deliverable).title} waits: ${open.why}`);
   throw new FactoryError(`Nothing was started: ${looked && open.code ? `--looked ${looked.slice(0, 20)} isn't the code for what is open now. ` : ""}${open.why}`);
 }
 

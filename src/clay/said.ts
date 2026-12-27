@@ -179,14 +179,63 @@ export interface ClayReads {
   owned: FactoryResource[];
 }
 
+/** Something in Clay a create could have made. `why`: what keeps Greenware from using it by itself. */
+export interface Found {
+  id: string;
+  name: string;
+  createdAt: string | null;
+  /** Workflows: null when Clay doesn't say. */
+  published?: boolean | null;
+  why?: "older" | "published" | "publication unknown" | "undated" | "another name" | "another play's";
+}
+
 /** What Clay shows of a recorded call now. */
 export type Shown =
-  | { state: "seen"; ids: string[] }
-  | { state: "none" }
-  | { state: "several"; ids: string[] }
+  /** `own`: Clay's answer to the call itself named it. */
+  | { state: "seen"; ids: string[]; found?: Found; own?: true }
+  /** `older`: of that name, but there before the call, so not what it made. */
+  | { state: "none"; older?: Found[] }
+  /** Several, or one that Greenware may not take for it by itself. */
+  | { state: "several"; ids: string[]; found?: Found[] }
   | { state: "unread"; why: string }
   /** Nothing in Clay says whether it was this call: an edit, a deletion. `gone`: the workflow it was for is no longer there, so nothing of it is either. */
   | { state: "no-trace"; gone?: true };
+
+/** How far this computer's clock and Clay's may be apart. */
+const CLOCKS_APART_MS = 2 * 60_000;
+type Judged = { found: Found } | { unread: string };
+
+/**
+ * Whether a row Clay lists can be what a create sent at `since` made (ORCHID-761). A person's own of the same name is never
+ * taken over: one made before the call isn't it, and a workflow that is published, or that Clay doesn't say is unpublished,
+ * is never used, since Build would edit it and Publish replace what runs.
+ */
+export function judge(kind: ResourceKind, row: Record<string, unknown>, since: string | undefined, json: ClayReads["json"]): Judged {
+  const id = String(row.id);
+  const time = (x: unknown): number => (typeof x === "string" ? Date.parse(x) : NaN);
+  const from = Date.parse(since ?? "");
+  let full = row;
+  if (kind === "workflow" && (Number.isNaN(time(row.createdAt)) || row.publishedSnapshotId === undefined)) {
+    const wf = json(["workflows", "get", id]);
+    if (!isObject(wf) || wf.id !== id) return { unread: `\`clay workflows get ${id}\` didn't answer` };
+    full = { ...row, ...wf };
+  }
+  const at = time(full.createdAt);
+  const found: Found = { id, name: typeof full.name === "string" ? full.name : "", createdAt: Number.isNaN(at) ? null : new Date(at).toISOString() };
+  if (kind === "workflow") found.published = full.publishedSnapshotId === undefined ? null : full.publishedSnapshotId !== null;
+  const older = !Number.isNaN(at) && !Number.isNaN(from) && at < from - CLOCKS_APART_MS;
+  if (kind === "workflow" && found.published === false && !older) {
+    // A trigger can run a version of its own while the workflow itself has none published.
+    const live = json(["workflows", "triggers", "list", "--workflow-id", id, "--scope", "live"]);
+    if (!isObject(live) || live.scope !== "live" || !Array.isArray(live.data)) return { unread: `\`clay workflows triggers list\` didn't answer for ${id}` };
+    if (live.data.length) found.published = true;
+  }
+  const why = older ? "older" : found.published ? "published" : found.published === null ? "publication unknown" : Number.isNaN(at) || Number.isNaN(from) ? "undated" : undefined;
+  return { found: { ...found, ...(why ? { why } : {}) } };
+}
+
+/** When a recorded call was sent. A line of its answer has only the time of that. */
+const sentAt = (c: SaidCall): string | undefined => ("phase" in c && c.phase === "started" ? c.ts : (c as LedgerCall).began);
 
 const wordsIn = (note: string | undefined): string[] => note?.match(/[A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_-]+/g) ?? [];
 /** The ids a note names of the kind these rows have. */
@@ -211,15 +260,31 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
     const list = listOf(c);
     const rows = clay.rows(list);
     if (!rows) return { state: "unread", why: notAll(list) };
+    const name = nameIn(c);
+    const own = clay.owned.filter((r) => r.kind === kind && !r.pending && r.play === c.play && !r.fromCall && r.name === name && Date.parse(r.createdAt) >= Date.parse(c.ts));
     // One that this very call made and gw registered, just before it was cut off.
-    const mine = (r: FactoryResource) => r.kind === kind && !r.pending && r.play === c.play && (r.fromCall === c.callId || (!r.fromCall && r.name === nameIn(c) && Date.parse(r.createdAt) >= Date.parse(c.ts)));
-    const taken = new Set(clay.owned.filter((r) => r.kind === kind && !r.pending && !mine(r)).map((r) => r.id));
-    const free = rows.filter((r) => typeof r.id === "string" && !taken.has(r.id));
-    const noted = notedIds(c.resolution.note, kind === "workflow" ? ["wf"] : ["aud", "audseg"]);
-    if (noted.length) return pick(free.filter((r) => noted.includes(r.id as string)).map((r) => r.id as string));
-    const known = clay.owned.filter(mine).map((r) => r.id);
-    if (known.length === 1 && free.some((r) => r.id === known[0])) return { state: "seen", ids: known };
-    return pick(free.filter((r) => r.name === nameIn(c)).map((r) => r.id as string));
+    if (own.length === 1 && rows.some((r) => r.id === own[0]!.id)) return { state: "seen", ids: [own[0]!.id], own: true };
+    const others = new Set(clay.owned.filter((r) => r.kind === kind && !r.pending && r.fromCall !== c.callId).map((r) => r.id));
+    const { use, note } = c.resolution;
+    const noted = use ? [use] : notedIds(note, kind === "workflow" ? ["wf"] : ["aud", "audseg"]);
+    const found: Found[] = [];
+    for (const r of rows) {
+      const isNoted = noted.includes(r.id as string);
+      // An id goes into the commands gw prints, so anything but a plain one is left out.
+      if (typeof r.id !== "string" || !/^[\w-]+$/.test(r.id) || !(isNoted || (!use && name !== undefined && r.name === name && !others.has(r.id)))) continue;
+      const j = judge(kind, r, sentAt(c), clay.json);
+      if ("unread" in j) return { state: "unread", why: j.unread };
+      if (others.has(r.id)) j.found.why = "another play's";
+      // The person confirmed this very id: its name and an unknown time no longer count, its age and being published do.
+      else if (use) j.found.why = j.found.why === "undated" ? undefined : j.found.why;
+      else if (isNoted && r.name !== name) j.found.why ??= "another name";
+      found.push(j.found);
+    }
+    const could = found.filter((x) => x.why !== "older");
+    if (!could.length) return { state: "none", ...(found.length ? { older: found } : {}) };
+    const picked = noted.length ? found.filter((x) => noted.includes(x.id)) : could;
+    if (picked.length === 1 && !picked[0]!.why) return { state: "seen", ids: [picked[0]!.id], found: picked[0]! };
+    return { state: "several", ids: could.map((x) => x.id), found: could };
   }
   const wf = targetOf(c.args)[0];
   const left = c.sent?.key === keyName(f.root) ? c.sent!.left : undefined;
@@ -271,7 +336,7 @@ export function stillThere(f: Factory, c: SaidCall, ids: string[], clay: ClayRea
 /** The registry entry for what a recorded create made: the one it has, or a new one. */
 export const madeBy = (c: SaidCall, id: string, owned: FactoryResource[]): FactoryResource => {
   const has = owned.find((r) => r.kind === kindOf(c) && r.id === id && !r.pending);
-  if (has) return { ...has, fromCall: c.callId };
+  if (has) return has;
   const type = c.args.indexOf("--entity-type");
   return { kind: kindOf(c)!, id, name: nameIn(c) ?? id, ...(type >= 0 ? { entityType: c.args[type + 1] } : {}), createdAt: c.ts, stage: c.stage, play: c.play, mode: c.mode as "live" | "twin", fromCall: c.callId };
 };
@@ -316,6 +381,16 @@ export const callTarget = (c: SaidCall): string | undefined => targetOf(c.args)[
 /** `clay workflows nodes create wf_1`: a recorded call as a message names it. */
 export const callName = (c: { args: string[] }): string => `clay ${[...classify(c.args).path, ...targetOf(c.args)].join(" ")}`;
 export const recordedBy = (c: SaidCall): string => `${c.resolution.by} recorded on ${c.resolution.ts.slice(0, 10)} that it happened${c.resolution.note ? ` ("${c.resolution.note}")` : ""}`;
+
+const WHY: Record<NonNullable<Found["why"]>, string> = {
+  older: "it was there before this call", published: "it is published, and Greenware never takes over a published workflow",
+  "publication unknown": "Clay doesn't say whether it is published", undated: "Clay doesn't say when it was created",
+  "another name": "it has another name than the one Build asked for", "another play's": "it belongs to something else Greenware made",
+};
+/** `"Closed-won" (wf_1), created 2026-12-27 15:04 UTC, not published`: what a person needs to know it by. */
+export const foundLine = (x: Found): string =>
+  `${JSON.stringify(x.name.replace(/\s+/g, " ").slice(0, 80))} (${x.id}), created ${x.createdAt ? `${x.createdAt.slice(0, 16).replace("T", " ")} UTC` : "at a time Clay doesn't say"}${x.published === undefined ? "" : x.published === null ? "" : x.published ? ", published" : ", not published"}`;
+export const whyNot = (x: Found): string | undefined => x.why && WHY[x.why];
 
 /** What Clay's own answer to a create would have named its result, so an agent reads this answer the same way. */
 export function answerShape(c: SaidCall, ids: string[], clay: () => ClayReads): Record<string, unknown> {

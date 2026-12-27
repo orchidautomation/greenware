@@ -10,18 +10,18 @@ import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
-import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
+import { ledgerPath, readLedger } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
 import { nextStep } from "../src/core/next.ts";
 import { loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
-import { mayAnswerAgain } from "../src/core/said-done.ts";
+import { recordAnswer, settleSaid } from "../src/core/said-done.ts";
 import { spentRecordPath } from "../src/core/spent-record.ts";
 import { leftOpen } from "../src/core/wait-out.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { editTwin } from "./twin-post-publish.ts";
+import { editTwin, twinState } from "./twin-post-publish.ts";
 import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -83,10 +83,7 @@ function cutOff(args: string[], carriedOut: boolean, kept: Kept = "this version"
   writeFileSync(registry, JSON.stringify({ resources: resources.filter((r) => !r.pending) }));
   return id;
 }
-const say = (id: string, outcome: "happened" | "did-not-happen", note?: string) => {
-  const again = mayAnswerAgain(t.f, "acme", id, outcome, note);
-  return resolveInterruptedCall(t.f, "acme", id, outcome, { by: "pat", note, ...(again ? { clayShows: again.shows } : {}) });
-};
+const say = (id: string, outcome: "happened" | "did-not-happen", note?: string, use?: string) => recordAnswer(t.f, "acme", id, outcome, { by: "pat", note, use });
 /** How often this command went out to Clay. */
 const sentTimes = (command: string) => readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && (JSON.parse(l) as { args: string[] }).args.join(" ").startsWith(command)).length;
 
@@ -255,6 +252,17 @@ test("a play sent back to Plan with the code isn't asked about the same call aga
   expect(leftOpen(t.f, { ...loadPlay(t.f, P), stage: "build" })).toBeNull();
 });
 
+test("a stopped play's message says what is open now, not what was open when it stopped", async () => {
+  const d = await midBuild();
+  const id = cutOff(KINDS["test rows"]!.args(d), true, "another key");
+  expect(() => resetForRetry(t.f, P)).toThrow(`gw client resolve-call acme ${id}`);
+  say(id, "happened");
+  expect(() => resetForRetry(t.f, P)).toThrow("Greenware can't tell it from a new call");
+  const { status, statusMessage } = loadPlay(t.f, P);
+  expect([status, statusMessage]).toEqual(["blocked", expect.stringMatching(/Greenware can't tell it from a new call.*--looked [0-9a-f]{6}/s)]);
+  expect(statusMessage).not.toContain("resolve-call");
+});
+
 describe("Clay doesn't bear out that it happened", () => {
   const CREATE = ["workflows", "create", "--name", "made once"];
   const made = () => json(["workflows", "list"]).data.filter((x) => x.name === "made once").map((x) => x.id);
@@ -279,6 +287,7 @@ describe("Clay doesn't bear out that it happened", () => {
     expect(nextStep(t.f, play)).toMatchObject({ action: "resolve_call", command: `gw client resolve-call acme ${id} "<happened or did-not-happen>"`, needsHuman: true });
     expect(() => say(id, "happened")).toThrow("Name the one it made by its id");
     expect(() => say(id, "happened", "it is wf_nope")).toThrow("Name the one it made by its id");
+    expect(() => say(id, "happened", undefined, "wf_nope")).toThrow("Greenware can't use wf_nope: Clay now shows nothing of it");
     say(id, "did-not-happen");
     // The first answer stays on record, and the second one counts.
     const answers = readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"resolved"')).map((l) => JSON.parse(l) as { outcome: string; clayShows?: string[] });
@@ -297,8 +306,9 @@ describe("Clay doesn't bear out that it happened", () => {
     });
     const ids = made();
     expect(ids).toHaveLength(2);
-    expect(play.statusMessage).toContain(`Clay now shows 2 that it could have made (${ids.join(", ")})`);
-    say(id, "happened", `It is ${ids[0]}`);
+    expect(play.statusMessage).toContain("Clay now shows 2 that it could have made (");
+    for (const x of ids) expect(play.statusMessage).toContain(`"made once" (${x}), created 20`);
+    say(id, "happened", undefined, ids[0]);
     expect((await goOn(runner)).stage).toBe("verify");
     expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, id: ids[0] });
     expect(made()).toEqual(ids);
@@ -320,11 +330,11 @@ describe("Clay doesn't bear out that it happened", () => {
     expect((await goOn(runner)).statusMessage).toContain("Clay now shows nothing of it");
   });
 
-  test("an answer Clay bears out is final, and so is one nothing in Clay speaks to", async () => {
+  test("an answer Clay bears out needs no other, and so is one nothing in Clay speaks to", async () => {
     const d = await midBuild();
     const id = cutOff(CREATE, true);
-    say(id, "happened");
-    expect(() => say(id, "did-not-happen")).toThrow(/Clay shows it: wf_\w+\. That answer is final/);
+    expect(say(id, "happened").tells).toMatch(/^Build will use "made once" \(wf_\w+\), created 20.* UTC, not published\. If that isn't what the call made, say so before gw retry: gw client resolve-call acme \S+ did-not-happen/);
+    expect(() => say(id, "happened")).toThrow(/Clay shows it: "made once" \(wf_\w+\).*Nothing has to be recorded again/);
     const edit = cutOff(["workflows", "nodes", "update", d.wf, d.step, "--input", '{"description":"once"}'], false);
     say(edit, "happened");
     expect(() => say(edit, "did-not-happen")).toThrow("make it in Clay yourself, then gw retry acme/p-01");
@@ -340,6 +350,170 @@ describe("Clay doesn't bear out that it happened", () => {
     say(id, "did-not-happen");
     expect((await goOn(runner)).stage).toBe("verify");
     expect(step.count(d)).toBe(1);
+  });
+});
+
+describe("a person's own workflow of the same name", () => {
+  const CREATE = ["workflows", "create", "--name", "Closed-won lookalikes"];
+  const DAY = 24 * 3600_000;
+  type Twin = ReturnType<typeof twinState>["workflows"][string] & { createdAt: string; publicationUnknown?: string; createdUnknown?: boolean };
+  /** One a person made, which no registry knows. */
+  function theirs(change: (w: Twin) => void, name = "Closed-won lookalikes"): string {
+    const registry = join(t.f.root, "clients", "acme", "resources.json");
+    const before = readFileSync(registry, "utf8");
+    const { id } = clayx(["workflows", "create", "--name", name], { ...build(), play: undefined } as ClayCallOptions).json as { id: string };
+    writeFileSync(registry, before);
+    editTwin(t.f, (s) => change(s.workflows[id] as Twin));
+    return id;
+  }
+  const old = (w: Twin) => void (w.createdAt = new Date(Date.now() - 30 * DAY).toISOString());
+  const live = (w: Twin) => void Object.assign(w, { publishedSnapshotId: "snap_theirs", publishedGraphs: { snap_theirs: { nodes: w.nodes, triggers: [] } } });
+  const kept = (id: string) => twinState(t.f).workflows[id];
+  const owned = () => (JSON.parse(readFileSync(join(t.f.root, "clients", "acme", "resources.json"), "utf8")) as { resources: { id: string }[] }).resources.map((r) => r.id);
+
+  for (const [what, change, says] of [
+    ["older", old, "was there before this call"],
+    ["older and live", (w: Twin) => (old(w), live(w)), "published was there before this call"],
+    ["new and live", live, "Greenware never takes over a published workflow"],
+    ["of an unknown time", (w: Twin) => void (w.createdUnknown = true), "Clay doesn't say when it was created"],
+    ["not known to be unpublished", (w: Twin) => void (w.publicationUnknown = "everywhere"), "Clay doesn't say whether it is published"],
+  ] as const) {
+    test(`${what}: Build doesn't start, nothing is taken over, and Build then makes its own, to done`, async () => {
+      await midBuild();
+      const own = theirs(change);
+      const before = kept(own);
+      const id = cutOff(CREATE, false);
+      // The person sees the name in Clay. They are told at once.
+      expect(say(id, "happened").tells).toContain(says);
+      const runner = buildAgain([]);
+      const held = await goOn(runner);
+      expect([held.status, runner.runs]).toEqual(["blocked", 0]);
+      expect(held.statusMessage).toContain(says);
+      expect(held.statusMessage).toContain(`"Closed-won lookalikes" (${own})`);
+      expect(owned()).not.toContain(own);
+      if (what !== "of an unknown time") {
+        expect(held.statusMessage).not.toContain("--use");
+        expect(() => say(id, "happened", undefined, own)).toThrow(`Greenware can't use ${own}`);
+      }
+      say(id, "did-not-happen");
+      const play = await goOn(runner, undefined, 20);
+      expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
+      decideShown(t.f, P, { gate: "B", decision: "approved", ackNoStandards: true, acceptUnverified: "The twin has no holdout data", ...(what.includes("live") ? { ackLive: [own] } : {}) });
+      expect(await advance(t.f, P, { runner })).toMatchObject({ status: "done" });
+      expect((JSON.parse(readFileSync(join(playDir(t.f, P), "published.json"), "utf8")) as { workflowId: string }).workflowId).not.toBe(own);
+      expect(kept(own)).toEqual(before);
+    });
+  }
+
+  test("an older one beside the one the call made: Build uses the new one", async () => {
+    await midBuild();
+    const own = theirs((w) => (old(w), live(w)));
+    const id = cutOff(CREATE, true);
+    const { uses } = say(id, "happened");
+    expect(uses).toMatchObject({ name: "Closed-won lookalikes", published: false });
+    expect(uses!.id).not.toBe(own);
+    expect((await goOn(buildAgain([CREATE]))).stage).toBe("verify");
+    expect(owned()).toContain(uses!.id);
+    expect(owned()).not.toContain(own);
+  });
+
+  test("an id in the note under another name is used only once the person confirms that id, and a live one never", async () => {
+    await midBuild();
+    const [liveOne, draft] = [theirs((w) => (old(w), live(w)), "Our live one"), theirs(() => {}, "Renamed")];
+    const id = cutOff(CREATE, false);
+    say(id, "happened", `right under our live one ${liveOne}`);
+    const runner = buildAgain([CREATE]);
+    expect((await goOn(runner)).statusMessage).toContain(`"Our live one" (${liveOne})`);
+    expect(() => say(id, "happened", undefined, liveOne)).toThrow(`Greenware can't use ${liveOne}`);
+    expect([runner.runs, owned().includes(liveOne)]).toEqual([0, false]);
+    // They rename the draft it made. Naming it in a second step is the confirmation.
+    expect(say(id, "happened", undefined, draft).uses).toMatchObject({ id: draft, name: "Renamed" });
+    expect((await goOn(runner)).stage).toBe("verify");
+    expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, id: draft });
+  });
+
+  test("an id in the first note under another name asks, with the command that confirms it", async () => {
+    await midBuild();
+    const draft = theirs(() => {}, "Renamed");
+    const id = cutOff(CREATE, false);
+    expect(say(id, "happened", `it is ${draft}`).tells).toContain("it has another name than the one Build asked for");
+    const held = await goOn(buildAgain([]));
+    expect(held.statusMessage).toContain(`gw client resolve-call acme ${id} happened --use ${draft}. Then gw retry acme/p-01`);
+    expect(() => say(id, "did-not-happen", undefined, draft)).toThrow("it goes with happened");
+  });
+
+  test("the one Build will use can be corrected until Build has worked on it", async () => {
+    await midBuild();
+    const [first, right] = [theirs(() => {}), theirs(() => {}, "The right one")];
+    const id = cutOff(CREATE, false);
+    expect(say(id, "happened").uses).toMatchObject({ id: first });
+    expect(say(id, "happened", undefined, right).uses).toMatchObject({ id: right });
+    expect(settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" }).said).toMatchObject({ [id]: { ids: [right] } });
+    expect([owned().includes(first), owned().includes(right)]).toEqual([false, true]);
+    expect(say(id, "happened", undefined, first).uses).toMatchObject({ id: first });
+    expect(owned()).not.toContain(right);
+    settleSaid(t.f, { ...loadPlay(t.f, P), status: "ready" });
+    expect(clay(["workflows", "nodes", "create", first, "--input", code("by Build")]).exitCode).toBe(0);
+    for (const again of [() => say(id, "did-not-happen"), () => say(id, "happened", undefined, right)]) expect(again).toThrow("has worked on it since, so that answer is final");
+  });
+
+  test("one nobody was shown isn't used: Clay couldn't be read when the answer was recorded", async () => {
+    await midBuild();
+    const id = cutOff(CREATE, true);
+    injectFault(t.f.root, { command: "workflows list", kind: "error", exitCode: 5, code: "network_error", times: 1 });
+    expect(say(id, "happened").tells).toContain("couldn't look up what it made");
+    clearFaults(t.f.root);
+    const runner = buildAgain([CREATE]);
+    const held = await goOn(runner);
+    expect([held.status, runner.runs]).toEqual(["blocked", 0]);
+    const use = /happened --use (wf_\w+)\. Then/.exec(held.statusMessage!)![1]!;
+    say(id, "happened", undefined, use);
+    expect((await goOn(runner)).stage).toBe("verify");
+    expect(runner.answers[0]!.json).toMatchObject({ alreadyDone: true, id: use });
+  });
+
+  describe("after a create Clay answered unclearly", () => {
+    const unclear = (carriedOut: boolean) => {
+      injectFault(t.f.root, { command: "workflows create", kind: "timeout", times: 1, commit: carriedOut });
+      expect(clay(CREATE).exitCode).toBe(81);
+      return readLedger(t.f, "acme").calls.at(-1)!.callId!;
+    };
+
+    test("an older live one isn't adopted: the create is sent again", async () => {
+      await midBuild();
+      const own = theirs((w) => (old(w), live(w)));
+      const before = kept(own);
+      unclear(false);
+      const made = json(CREATE);
+      expect(made).not.toHaveProperty("adopted");
+      expect(made.id).not.toBe(own);
+      expect([kept(own), owned().includes(own)]).toEqual([before, false]);
+    });
+
+    test("the one it made is adopted beside an older one", async () => {
+      await midBuild();
+      const own = theirs(old);
+      unclear(true);
+      const made = json(CREATE);
+      expect(made).toMatchObject({ adopted: true });
+      expect(made.id).not.toBe(own);
+    });
+
+    for (const [what, change] of [["new live", live], ["undated", (w: Twin) => void (w.createdUnknown = true)]] as const) {
+      test(`a ${what} one is asked about, and sent once the person says it isn't the one`, async () => {
+        await midBuild();
+        const id = unclear(false);
+        const own = theirs(change);
+        const refused = clay(CREATE);
+        expect(refused.stderr).toContain("pending_create_unresolved");
+        expect(refused.stderr).toContain(`gw client resolve-call acme ${id}`);
+        expect(owned()).not.toContain(own);
+        say(id, "did-not-happen");
+        const made = json(CREATE);
+        expect(made).not.toHaveProperty("adopted");
+        expect(made.id).not.toBe(own);
+      });
+    }
   });
 });
 

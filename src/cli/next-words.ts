@@ -68,7 +68,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/^a person stopped it /, "it was stopped "],
   [/ first: only the user says what they found, and gw retry goes on once it is recorded\. If they can't tell, /, " first: record what you found, and gw retry goes on. If you can't tell, "],
   [/\. Only the user says that they looked\. If they can't tell, /, ". The code says that you looked. If you can't tell, "],
-  [/\. The user looks in Clay and answers again, with the id in --note when it did happen; then gw retry goes on/, ". Look in Clay and answer again, with the id in --note when it did happen; then gw retry goes on"],
+  [/\. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on/, ". Look in Clay and answer again, with --use and the id when Clay shows what it made; then gw retry goes on"],
   [/; resume only with their OK$/, "; resume it when you're ready"],
   [/\. A person signs in once with `(gw client login \S+)` in their own terminal; /, ". Sign in once with `$1`; "],
 ];

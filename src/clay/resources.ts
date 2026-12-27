@@ -36,6 +36,9 @@ export interface FactoryResource {
    * back by exact name and adopts it (replacing this entry) or drops the entry.
    */
   pending?: true;
+  /** While pending: the create, and when it was sent. */
+  call?: string;
+  since?: string;
   /** The call that made it, when gw never saw the answer and a person recorded that it happened (said.ts). */
   fromCall?: string;
   /** Set once the resource was archived, hidden, paused or deleted (or Clay no longer has it): retire skips it. */
@@ -109,6 +112,11 @@ export function pendingResource(f: Factory, client: ClientConfig, kind: Resource
 /** Drop a pending entry: read-back showed Clay never created it. */
 export function dropPendingResource(f: Factory, client: ClientConfig, pending: FactoryResource): void {
   updateResources(f, client, (all) => all.filter((x) => !sameResource(x, pending)));
+}
+
+/** Forget what a call was taken to have made: a person said that it was another one, or none. Nothing in Clay changes. */
+export function forgetMadeBy(f: Factory, client: ClientConfig, callId: string, keep?: string): void {
+  if (loadResources(f, client).some((x) => x.fromCall === callId && x.id !== keep)) updateResources(f, client, (all) => all.filter((x) => x.fromCall !== callId || x.id === keep));
 }
 
 /** Mark a resource retired (archived, hidden, paused, deleted, or already gone) so a retire rerun skips it. */

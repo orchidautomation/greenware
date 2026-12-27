@@ -609,12 +609,14 @@ The list is `clients/<id>/reps/`, signed and kept out of git. `--json`: `{comman
 ### gw client resolve-call
 
 ```bash
-gw client resolve-call <id> <call-id> happened|did-not-happen [--note '<text>'] [--not-a-secret] [--json]
+gw client resolve-call <id> <call-id> happened|did-not-happen [--note '<text>'] [--use <id>] [--not-a-secret] [--json]
 ```
 
 Records what a Clay call that never answered did, once you have checked Clay. A call that can change Clay or spend credits writes a `started` line before it runs; if `gw` is killed mid-call that line has no answer, and `gw show` and `gw doctor` report it as interrupted, with the call's id and this command. `resolve-call` appends one `{"phase":"resolved", callId, ts, outcome, by, note?}` line to `clients/<id>/ledger.jsonl`: the earlier lines are never rewritten, `by` is your OS user, and `ts` is now. After it, `gw show` (and `interruptedClayCalls` in `--json`) and `gw doctor` stop listing the call. A test call with no answer, and no run of it in Clay, counts as one assumed cost against the play's credit limit; `did-not-happen` takes that cost away, unless a run of the call turns up later, and `happened` keeps it. If Clay already lists a run that may be the call's, `did-not-happen` is refused and names it. The call never becomes a call record, so it is not Verify evidence or a Build read-back.
 
-The answer also decides what the stage does when it starts again. A call that `happened` is never sent again by itself: name what it made with its id in the note (`--note 'It is wf_abc123'`), and the stage uses that one. An answer is final, except when Clay, read again as you answer, shows nothing the call made, or several it could have made: then a second answer is taken and counts instead. The first stays in the ledger ([what you see then](/reference/troubleshooting#recorded-on--that-it-happened--but-clay-now-shows)).
+The answer also decides what the stage does when it starts again. A call that `happened` is never sent again by itself. For a workflow or an audience it created, `gw` reads Clay as you answer and prints the one Build will use, with its name, id, when it was created and whether it is published. An id in the note (`--note 'It is wf_abc123'`) picks one of several. Greenware never uses one that was there before the call, or a workflow that is published, and asks when Clay doesn't say. One with another name than the call asked for is used only after you confirm it with `--use <id>`, which `gw` prints once it has shown you that one.
+
+You can answer again while Clay shows nothing the call made, several it could have made, or one that Build hasn't worked on yet: `did-not-happen`, or `happened --use <id>` for another one. The last answer counts, and the earlier ones stay in the ledger. Any other answer is final ([what you see then](/reference/troubleshooting#recorded-on--that-it-happened--but-clay-now-shows)).
 
 It also takes a call that timed out or failed without a clear answer, and a publish that Clay held or took and never showed live: [Publish](/guides/running-plays#a-publish-without-an-answer) prints the command for one that may still go live. When Greenware later reads that version live itself, it records `happened` as `greenware`, and you have nothing to answer. If you recorded `happened` for a publish and Clay still shows nothing live, Publish asks again, and `did-not-happen` takes your answer back, once.
 
@@ -627,7 +629,13 @@ gw show and gw doctor no longer list it. The answer is a new line in the client'
 own line is unchanged.
 ```
 
-`--json`: `{command, client, callId, resolution:{phase, callId, ts, outcome, by, note?}, call:{ts, play, stage, args, class}}`. See [troubleshooting](/reference/troubleshooting#clay-call-started-and-never-answered-gw-show-gw-doctor).
+After `happened` for a create, it also prints:
+
+```text
+Build will use "Closed-won lookalikes" (wf_abc123), created 2026-12-27 15:04 UTC, not published. If that isn't what the call made, say so before gw retry: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen, or for another one gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --use "<the id of the one it made>"
+```
+
+`--json`: `{command, client, callId, resolution:{phase, callId, ts, outcome, by, note?, use?, showed?}, call:{ts, play, stage, args, class}, uses?:{id, name, createdAt, published?}, tells?}`. `uses` is the one Build will use, and `tells` what `gw` prints about it or asks. See [troubleshooting](/reference/troubleshooting#clay-call-started-and-never-answered-gw-show-gw-doctor).
 
 ### gw client precedent
 
