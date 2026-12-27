@@ -7,10 +7,11 @@ import { quietLines } from "../src/cli/check-quiet.ts";
 import { pauseThese } from "../src/cli/pause.ts";
 import { liveListLines, lostListLines, sendingNow } from "../src/cli/suppression-save.ts";
 import { lostPlays } from "../src/core/live-lists.ts";
-import { checkAll, checkClient } from "../src/core/check.ts";
+import { checkAll, checkClient, couldNotCheck } from "../src/core/check.ts";
 import { creditEstimate } from "../src/core/credits.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { signRecord } from "../src/core/integrity.ts";
 import { notifyWaiting } from "../src/core/notices.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { writesOf } from "../src/core/live-overlap.ts";
@@ -316,6 +317,31 @@ test("overlap: two live plays that write to the same campaign; not when either i
   checkClient(f, "acme");
   expect(items()).toEqual([]);
 });
+
+test("overlap: a live play whose setup.json can't be read is named, never read as no overlap, and the others are still checked (ORCHID-787)", () => {
+  const second = clonePlay(f, ref, "second");
+  clonePlay(f, ref, "third");
+  const overlaps = () => checkClient(f, "acme").plays.flatMap((p) => p.items.filter((x) => x.kind === "overlap").map((x) => x.key));
+  expect(overlaps()).toEqual(["overlap:acme/second:lookalikes", "overlap:acme/third:lookalikes", "overlap:acme/third:second"]);
+  const file = join(playDir(f, second.ref), "setup.json");
+  const whole = readFileSync(file, "utf8");
+  const { mac: _, ...record } = JSON.parse(whole);
+  const says = "plays/acme/second/setup.json can't be read, so its overlaps with the client's other live plays couldn't be checked: it ";
+  // Without the signed snapshot nothing before the comparison reads setup.json, and the whole client used to fail there.
+  for (const snapshot of [true, false]) {
+    if (!snapshot) rmSync(join(playDir(f, second.ref), "snapshot.json"));
+    for (const [text, why] of [[whole.slice(0, 200), "isn't valid JSON"], [JSON.stringify(signRecord(f.root, { ...record, external: [7] })), "isn't a setup record this version of gw reads"]] as const) {
+      writeFileSync(file, text);
+      expect(overlaps()).toEqual(["overlap:acme/third:lookalikes"]);
+      const plays = checkClient(f, "acme").plays;
+      expect(plays.map((p) => [p.play, couldNotCheck(p).filter((x) => x.startsWith(`${says}${why}`)).length])).toEqual([["acme/lookalikes", 0], ["acme/second", 1], ["acme/third", 0]]);
+      expect(plays.filter((p) => p.play !== "acme/second").flatMap(couldNotCheck)).toEqual([]);
+    }
+  }
+  const gw = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "check", "acme"], { stdin: "ignore", env: { ...process.env, GW_HOME: f.root, GREENWARE_STATE_DIR: join(f.root, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
+  expect({ code: gw.exitCode, out: gw.stdout.toString() }).toEqual({ code: 1, out: expect.stringMatching(/✗ acme: checked 3 published workflows[^]*couldn't check acme\/second: plays\/acme\/second\/setup\.json/) });
+  expect(gw.stdout.toString()).not.toContain("all fine");
+}, 60_000);
 
 test("where a step writes: CRM and Audiences by field, without the ledger every play stamps", () => {
   const map = (inputs: Record<string, unknown>) => Object.fromEntries(Object.entries(inputs).map(([k, value]) => [k, { type: "static", value }]));
