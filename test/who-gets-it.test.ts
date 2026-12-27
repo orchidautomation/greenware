@@ -63,8 +63,8 @@ async function plan(shape: Parameters<typeof handoffPlay>[0]) {
   acceptAllDefaults(t.f, REF);
   return advance(t.f, REF, { runner: runner() });
 }
-async function build() {
-  decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana" });
+async function build(comment?: string) {
+  decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", ...(comment ? { comment } : {}) });
   return advance(t.f, REF, { runner: runner() });
 }
 /** Through both gates' stages, with one Build attempt. */
@@ -72,7 +72,8 @@ async function toGateB(shape: Parameters<typeof handoffPlay>[0]) {
   const planned = await plan(shape);
   expect([planned.stage, planned.statusMessage ?? ""]).toEqual(["gate_a", expect.any(String)]);
   const atA = outside("A");
-  const built = await build();
+  // Where Clay lists owners who aren't on the client's list, Gate A asks who they are.
+  const built = await build(shape?.companyOwner ? "all as recommended" : undefined);
   expect([built.stage, built.statusMessage ?? ""]).toEqual(["gate_b", expect.any(String)]);
   expect(built.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
   return { atA, atB: outside("B"), lines: gateReviewLines(t.f, built, "B").map((l) => l.text.trim()), built };
