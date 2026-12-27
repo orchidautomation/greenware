@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { addClient, initFactory, loadFactory } from "../src/core/factory.ts";
 import { main, parseArgs, standing } from "../scripts/release-checks.ts";
 import { type Idle, ownCost, verdictOf } from "../scripts/release-checks/balance.ts";
@@ -472,6 +472,15 @@ test("one check of Part B can run alone, and a no or a stop keeps what this comm
   writeFileSync(join(out, "results.json"), JSON.stringify({ ...saved(), results: all.map((r) => ({ ...r, commit: "0123456789ab" })) }));
   await go("b", person([[/type the client's name/, "Kestrel"], [/which workspace this login opens/, "yes"], [/./, "no"]]));
   expect([verdicts().B1, why("B1"), verdicts().B12]).toEqual(["couldn't tell", "Not run: you didn't say yes.", "couldn't tell"]);
+});
+
+test("the pretend Clay loses nothing when gw asks many things at once", async () => {
+  clay();
+  const asks = Array.from({ length: 16 }, () => Bun.spawn([process.execPath, join(import.meta.dir, "fake-clay-release.ts"), "credits", "balance"], { env: { ...process.env, CLAY_CONFIG_HOME: dirname(state) }, stdout: "ignore", stderr: "pipe" }));
+  // Whoever looks meanwhile sees whole files only.
+  const over = Promise.all(asks.map((x) => x.exited));
+  for (let done = false; !done; done = await Promise.race([over.then(() => true), Bun.sleep(2).then(() => false)])) read();
+  expect([await over, read().calls.length]).toEqual([asks.map(() => 0), asks.length]);
 });
 
 /** The same Clay goes on, behaving in another way. */

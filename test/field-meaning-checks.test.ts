@@ -76,6 +76,9 @@ test("a plan, segment or search with `not in (…)` is told that Clay refuses it
   expect(only({ "plan.md": `## Audiences\n\n\`\`\`\n${bad.replace(" where", "\nwhere").replace("industry", "size > 5\n  and industry")}\n\`\`\`\n` })).toEqual([`plan.md: ${refused}`]);
   // Talk about it, Python and Salesforce's own NOT IN are none of Clay's search language.
   expect(only({ "plan.md": `## Risks\n\n\`${bad}\` is refused.\n\n## Primitives\n\n\`\`\`\ncount from companies where size > 5\nif row not in ("a"): pass\n\`\`\`\n\n\`SELECT Id FROM Account WHERE Id NOT IN (SELECT AccountId FROM Opportunity)\`\n` })).toEqual([]);
+  // Snowflake and Salesforce name columns, and `not in` is right there, also on objects called what Clay's are.
+  expect(only({ "plan.md": `## Primitives\n\n\`\`\`sql\nselect id, name\nfrom companies\nwhere industry not in ('x')\n\`\`\`\n\n\`select id from people where title not in ('x')\`\n\n\`SELECT Id, (SELECT Id FROM Opportunities WHERE StageName NOT IN ('Lost')) FROM Account\`\n` })).toEqual([]);
+  expect(only({ "plan.md": `## Audiences\n\n\`${bad.replace("industry", '"industry"')}\`\n` })).toEqual([`plan.md: ${refused}`]);
   // Every kind of play is stopped at the stage that writes the query.
   const config = {} as Parameters<typeof validateStage>[2];
   only({ "prereqs.json": { audiences: [{ name: "a", query: bad }] }, "plan.md": "## Audiences\n" });

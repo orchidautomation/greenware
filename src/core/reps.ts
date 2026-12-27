@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type ClayCallResult, clayxReads } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import type { ClientPart, ReadBack, SheetFact, SheetSection, Unread } from "./client-facts.ts";
+import { type ClientPart, type ReadBack, readFrom, readHere, type SheetFact, type SheetSection, type Unread } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
@@ -87,7 +87,7 @@ export type FoundOwner = z.infer<typeof FoundOwner>;
 export const RepsRecord = z.object({
   reps: z.array(Rep),
   /** What the last read of the client's deals found. Null before one worked. */
-  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional() }).nullable(),
+  found: z.object({ at: z.string().min(1), /** The Clay workspace they were read from. */ workspace: z.string().optional(), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional() }).nullable(),
   /** Every version of who.py, oldest first, with whose work goes to whom in it, so a draft built on an older one can be judged. */
   versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, to: OwnerId, name: z.string().min(1), email: z.string().min(3) })) })),
   mac: z.string().optional(),
@@ -97,14 +97,14 @@ export type RepsRecord = z.infer<typeof RepsRecord>;
 const EMPTY: RepsRecord = { reps: [], found: null, versions: [] };
 const dirOf = (f: Factory, clientId: string) => join(clientDir(f, clientId), REPS_DIR);
 
-/** The client's reps. A file that was edited or can't be read stops whoever needs it: it never counts as "no reps". */
+/** The client's reps, with what was last read of their deals unless that was another workspace. A file that was edited or can't be read stops whoever needs it: it never counts as "no reps". */
 export function loadReps(f: Factory, clientId: string): RepsRecord {
   const path = join(dirOf(f, clientId), REPS_FILE);
   if (!existsSync(path)) return EMPTY;
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     const parsed = RepsRecord.safeParse(raw);
-    if (parsed.success && verifyRecord(f.root, raw)) return parsed.data;
+    if (parsed.success && verifyRecord(f.root, raw)) return parsed.data.found && !readHere(loadClient(f, clientId), parsed.data.found.workspace) ? { ...parsed.data, found: null } : parsed.data;
   } catch {
     /* not JSON: the same answer */
   }
@@ -625,7 +625,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<Unread[]> {
   const sorted = [...owners.values()].map(settled).sort((a, b) => b.won + b.open - (a.won + a.open) || (a.ownerId < b.ownerId ? -1 : 1));
   withClientLock(f, client.id, () => {
     const before = loadReps(f, client.id);
-    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}) } }, before);
+    save(f, client.id, { reps: before.reps, found: { at: nowIso(), ...readFrom(client), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}) } }, before);
   });
   return problems;
 }
@@ -699,7 +699,7 @@ export function repsInForce(f: Factory, clientId: string): Array<{ key: string; 
 function section(f: Factory, clientId: string): SheetSection | null {
   const r = loadReps(f, clientId);
   if (!r.found && !r.reps.length) return null;
-  const counts = (id: string) => dealsOf(r.found?.owners.find((o) => sameOwner(o.ownerId, id)));
+  const counts = (id: string) => (!r.found ? "their deals aren't read yet" : dealsOf(r.found.owners.find((o) => sameOwner(o.ownerId, id))));
   const noneLeft = heldReps(r.reps);
   const changed = changedReps(r);
   const keys = keysOf(r);

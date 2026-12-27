@@ -98,6 +98,11 @@ export interface ReadBack {
 export type Unread = string | { lasting: string };
 export const unreadSays = (x: Unread): string => (typeof x === "string" ? x : x.lasting);
 
+/** What a saved reading keeps of where it came from: the client's Clay workspace. */
+export const readFrom = (client: Pick<ClientConfig, "clayWorkspaceId">): { workspace?: string } => (client.clayWorkspaceId ? { workspace: client.clayWorkspaceId } : {});
+/** Whether a saved reading is of the workspace the client is pinned to now. Another one's fields, deals and people are never shown as this client's. */
+export const readHere = (client: Pick<ClientConfig, "clayWorkspaceId">, workspace: string | undefined): boolean => (workspace ?? null) === (client.clayWorkspaceId || null);
+
 export interface ClientPart {
   id: SheetSection["id"];
   /** Reads the client's Clay with free, read-only calls. Returns what it couldn't read. The page reads again for all of it but what is `lasting`. */

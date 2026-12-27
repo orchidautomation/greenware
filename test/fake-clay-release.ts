@@ -41,18 +41,39 @@
 //   runLateMs: { <row>: ms }: that post's run is listed late               resumeRuns: resuming runs what was posted while paused
 //   noSteps: the posts whose run shows no steps                             blankMs: { <row>: ms }: that post's run shows blank steps at first
 //   lostRun: the test run of a row starts nothing, and its answer is lost  approveFails: approving a publish does nothing, with exit 1
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 if (process.argv[2] === "--version" && process.env.FAKE_CLAY_SLOW) Bun.sleepSync(Number(process.env.FAKE_CLAY_SLOW));
 if (process.argv[2] === "--version") (console.log("1.39.0"), process.exit(0));
 const path = join(process.env.CLAY_CONFIG_HOME!, "fake.json");
+// gw asks several things at once: one call at a time reads the state, changes it and writes it back, and whoever only
+// looks at the file never sees half of it.
+const lock = `${path}.lock`;
+for (const until = Date.now() + 30_000; ; Bun.sleepSync(5)) {
+  try {
+    closeSync(openSync(lock, "wx"));
+    break;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() > until) throw e;
+  }
+}
+let held = true;
+const release = () => {
+  if (held) rmSync(lock, { force: true });
+  held = false;
+};
+process.on("exit", release);
 const s = JSON.parse(readFileSync(path, "utf8"));
 const args = process.argv.slice(2);
 s.calls.push(args);
 // What a gw command of B9 asks for itself: the script starts gw with GW_HOME set, and Clay without.
 if (process.env.GW_HOME) (s.byGw ??= []).push(JSON.stringify(args));
-const save = () => writeFileSync(path, JSON.stringify(s));
+const save = () => {
+  writeFileSync(`${path}.${process.pid}`, JSON.stringify(s));
+  renameSync(`${path}.${process.pid}`, path);
+  release();
+};
 const ok = (v: unknown): never => (save(), process.stdout.write(`${JSON.stringify(v)}\n`), process.exit(0));
 const fail = (exit: number, code: string, message: string, details?: unknown): never => (save(), process.stderr.write(`${JSON.stringify({ error: { code, message, details } })}\n`), process.exit(exit));
 const flag = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1]! : undefined);

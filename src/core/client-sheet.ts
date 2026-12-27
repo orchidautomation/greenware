@@ -2,7 +2,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync } 
 import { join } from "node:path";
 import { z } from "zod";
 import { clearOldCopies, onCopy } from "./client-copy.ts";
-import { type ClientPart, factsHash, MADE_FROM, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, MADE_FROM, readFrom, readHere, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
 import { clayText } from "./client-text.ts";
@@ -58,7 +58,7 @@ export interface ClientSheet {
   hash: string;
   /** The last yes, and whether the page still says what it said then. */
   approved: { at: string; by: string; current: boolean } | null;
-  /** When each part on the page was last read from Clay. */
+  /** When what the page shows of each part was read from Clay: a refresh that failed doesn't make it any newer. */
   readAt: Partial<Record<SheetSection["id"], string>>;
   /** An approval that stopped partway (the process was killed): some of its lines may be saved, and nothing says it was approved. */
   interrupted: { at: string; by: string } | null;
@@ -70,7 +70,7 @@ const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().
 const Shown = z.object({ hash: z.string(), /** For the code of a reading: the page it was shown on. */ page: z.string().optional(), at: z.string(), sections: z.array(z.object({ id: z.string(), title: z.string(), hash: z.string(), facts: z.array(Fact) })) });
 const Notes = z.object({
   /** When each part was last read, and what couldn't be. */
-  read: z.record(z.string(), z.object({ at: z.string(), problems: z.array(z.string()), /** What it says beside what it read, which reading again wouldn't change. */ lasting: z.array(z.string()).optional(), /** Why nothing at all could be read, as a sentence. */ stopped: z.string().optional() })).default({}),
+  read: z.record(z.string(), z.object({ at: z.string(), /** When what the page shows was read, if that was an earlier time: the last reading failed or missed something. */ good: z.string().optional(), /** The Clay workspace it was. */ workspace: z.string().optional(), problems: z.array(z.string()), /** What it says beside what it read, which reading again wouldn't change. */ lasting: z.array(z.string()).optional(), /** Why nothing at all could be read, as a sentence. */ stopped: z.string().optional() })).default({}),
   /** The pages last shown, newest first, so an approval of an older one can name what changed. */
   shown: z.array(Shown).default([]),
   /** When an existing client was offered the sheet. */
@@ -113,9 +113,18 @@ function interruptedApproval(f: Factory, clientId: string, logged: string | unde
 
 // ------------------------------------------------------------------ building the page
 
+/** The notes on each part's last reading, but for one of another workspace than the client is pinned to now. */
+function lastRead(f: Factory, clientId: string): Notes["read"] {
+  const client = loadClient(f, clientId);
+  return Object.fromEntries(Object.entries(loadNotes(f, clientId).read).filter(([, x]) => readHere(client, x.workspace)));
+}
+
+/** When what the page shows of a part was read. Undefined when no reading of it ever worked. */
+const goodAt = (x: Notes["read"][string] | undefined): string | undefined => x?.good ?? (x?.stopped ? undefined : x?.at);
+
 /** Whether a part's last reading left nothing to do: it was read whole, and what it read can still be shown. */
 function wellRead(f: Factory, clientId: string, part: ClientPart): boolean {
-  const last = loadNotes(f, clientId).read[part.id];
+  const last = lastRead(f, clientId)[part.id];
   if (!last || last.problems.length || last.stopped) return false;
   try {
     return part.section(f, clientId) !== null && !part.stale?.(f, clientId);
@@ -143,7 +152,8 @@ export async function collectSheet(f: Factory, clientId: string, opts: { parts?:
     } catch (e) {
       last = { problems: [], stopped: oneLine((e as Error).message).replace(/\.$/, "") };
     }
-    saveNotes(f, clientId, (n) => ({ ...n, read: { ...n.read, [part.id]: { at: nowIso(), ...last } } }));
+    const good = last.stopped || last.problems.length ? goodAt(lastRead(f, clientId)[part.id]) : undefined;
+    saveNotes(f, clientId, (n) => ({ ...n, read: { ...n.read, [part.id]: { at: nowIso(), ...(good ? { good } : {}), ...readFrom(client), ...last } } }));
     done();
   };
   const parts = opts.parts ?? clientParts();
@@ -161,7 +171,7 @@ const unreadWhy = (problems: readonly string[], lasting: readonly string[] = [])
 
 export function buildSheet(f: Factory, clientId: string, parts: readonly ClientPart[] = clientParts()): ClientSheet {
   const client = loadClient(f, clientId);
-  const { read } = loadNotes(f, clientId);
+  const read = lastRead(f, clientId);
   const sections: SheetSection[] = [];
   const gaps: SheetGap[] = [];
   const unread: SheetGap[] = [];
@@ -216,7 +226,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     gaps,
     unread,
     hash: sha256([canonical([sections.map((s) => [s.id, s.title, s.facts.map(({ asOf, ...x }) => x)]), gaps, unread])]).slice(0, 12),
-    readAt: Object.fromEntries(parts.flatMap((p) => (p.id !== "rules" && read[p.id] ? [[p.id, read[p.id]!.at]] : []))),
+    readAt: Object.fromEntries(parts.flatMap((p) => { const at = p.id === "rules" ? undefined : goodAt(read[p.id]); return at ? [[p.id, at]] : []; })),
     approved: last ? { at: last.at, by: last.by, current: !sinceApproval(f, last, sections, parts).length } : null,
     interrupted: interruptedApproval(f, clientId, last?.at),
   };

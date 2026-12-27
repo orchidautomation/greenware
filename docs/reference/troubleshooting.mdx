@@ -1026,7 +1026,7 @@ Read the plan and approve it: `gw approve <client>/<play> --gate A`. After an up
 If the new plan doesn't say it either, the play stops at Build, and the message, `gw show`, `gw inbox` and the board all name the same command:
 
 ```txt
-Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: gw reopen acme/lookalikes-01 --gate A --comment 'add the go-live edit that opens 'Live run?''
+Build can't finish on this plan: it doesn't say how the workflow is switched on after Gate B, and only a new plan can. Run: gw reopen acme/lookalikes-01 --gate A --comment "add the go-live edit that opens 'Live run?'"
 ```
 
 `gw retry` can't help there, so it is refused with that same command: Build would stop on the same plan again.
@@ -1170,7 +1170,7 @@ These never stop a plan. Each is one line about the plan's lookups and messages:
 prereqs.json "[GREENWARE] prospects": Clay refuses "industry not in (…)". Write industry not_in (…), or not (industry in (…))
 ```
 
-Clay's search language has no `not` after a field. Live and simulated Clay both answer `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col 37)`. The message has the spelling that works, and the stage tries once more with it. If you typed the query yourself, change it the same way. A Salesforce query (`Id NOT IN (SELECT …)`) is another language, where `NOT IN` is right.
+Clay's search language has no `not` after a field. Live and simulated Clay both answer `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col 37)`. The same goes for a field name in quotes (`"industry" not in ("x")`). The message has the spelling that works, and the stage tries once more with it. If you typed the query yourself, change it the same way. A Salesforce query (`Id NOT IN (SELECT …)`) is another language, where `NOT IN` is right.
 
 ### Plan fails on `neededBy`
 
