@@ -160,12 +160,12 @@ gw client audience map acme --accept --expect 3f9a1c02b7de \
   --set "example.14=leave out: they closed down"
 ```
 
-One answer settles the whole list of who opted out. `also Contact rule except OK, Ask first` means that everybody with any other value in that field is left out, including a value nobody has used yet. `none: nobody was ever emailed` says that nothing on the list means it.
+One answer settles the whole list of who opted out, and the command says how many lists and fields that was. `also Contact rule except OK, Ask first` means that everybody with any other value in that field is left out, including a value nobody has used yet. `none: nobody was ever emailed` says that nothing on the list means it.
 
-After that, every plan has to leave out each group you confirmed, or say why it may reach them. Gate A lists each one a plan doesn't apply, with how many people that is. Greenware looks again before each play's Research. New people on a list you agreed on are left out without asking. For opt-outs, Gate A then names only what is new or changed since your answer: an audience or field, a name, a filter, a value, or a list that grew a lot. When nothing is, it says nothing:
+After that, every plan has to leave out each group you confirmed, or say why it may reach them. Gate A lists each one a plan doesn't apply, with how many people that is. Greenware looks again before each play's Research. New people on a list you agreed on are left out without asking. For opt-outs, Gate A then names only what is new or changed since your answer: an audience or field, a name, a filter, a value in a field that is left out, or a list that grew a lot. What Clay couldn't read stays there until it can be read and you have answered it. When nothing is new, it says nothing. Otherwise:
 
 ```txt
-Audience map: Opt-outs, since dana settled them on 2026-12-20: "Nurture 7": it is called "Legal: do not contact" now; left out until a person answers. 14 other lists, settled on 2026-12-20 (gw client audience map acme)
+Audience map: Opt-outs, since dana settled them on 2026-12-20: "Nurture 7": it is called "Legal: do not contact" now; left out until a person answers. In all 120 of 2,792 people are left out. 14 other lists, settled on 2026-12-20 (gw client audience map acme)
 ```
 
 A golden record changes a standard, so a play already waiting at Gate A has to be planned again. The command names any such play. Every flag is in the [CLI reference](/reference/cli#gw-client-audience-map).

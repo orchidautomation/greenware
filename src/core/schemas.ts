@@ -1184,7 +1184,7 @@ export const OptOutItem = z
     dataType: z.string().optional(),
     /** Who is on it, or who the field says something of. Null when it couldn't be counted. */
     count: z.number().int().nonnegative().nullable(),
-    /** Every value a field holds; a yes/no field's yes. */
+    /** What a field holds; a yes/no field's yes. All of it, unless `different` says how many there are. */
     values: z.array(OptOutValue).optional(),
     /** Why its filter or values couldn't be read. */
     failed: z.string().optional(),
@@ -1192,19 +1192,28 @@ export const OptOutItem = z
     guess: z.enum(["out", "check", "rest"]),
     /** The values that don't mean it: the suggested ones, then the ones a person marked. */
     fine: z.array(OptOutValue.shape.value).optional(),
+    /** The only values that do mean it, in a field with too many to mark the rest. */
+    only: z.array(OptOutValue.shape.value).optional(),
+    /** Why its values aren't here: too many to list, none, a date, or a field or audience Greenware made itself. */
+    plain: z.enum(["many", "empty", "date", "own"]).optional(),
+    /** How many different values it has, when they aren't all here. `partly`: Greenware stopped reading before the last. */
+    different: z.number().int().positive().optional(),
+    partly: z.boolean().optional(),
   })
   .strict();
 export type OptOutItem = z.infer<typeof OptOutItem>;
 /** The same as a person answered it. `old`: who a list held before it changed or was deleted, still left out. */
 export const OptOutAnswer = OptOutItem.extend({ out: z.boolean(), old: z.boolean().optional() }).strict();
 export type OptOutAnswer = z.infer<typeof OptOutAnswer>;
-/** Who opted out: everything that could say it, and the one answer that settled the whole list. */
+/** Who opted out: everything that could say it, and the one answer that settled the whole list. `settled.unread` is what that answer didn't cover, `settled.most` where a person agreed to leaving out more than half. */
 export const OptOuts = z
   .object({
     items: z.array(OptOutItem),
-    /** What isn't on the list, and why: a field with too many values to read, or none, and what Greenware made itself. */
-    passed: z.array(z.object({ id: z.string(), entityType: z.enum(["companies", "people"]), name: z.string(), why: z.enum(["many", "empty", "date", "own"]) }).strict()),
-    settled: z.object({ by: z.string(), at: z.string(), none: z.string().optional(), items: z.array(OptOutAnswer), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
+    /** The lists of audiences or fields Clay didn't give, so nobody knows what is on them. */
+    unread: z.array(z.object({ entityType: z.enum(["companies", "people"]), kind: z.enum(["audience", "field"]) }).strict()),
+    /** How many people and companies the client has, for the share an opt-out leaves out. */
+    totals: z.object({ people: z.number().int().nonnegative().nullable(), companies: z.number().int().nonnegative().nullable() }).strict(),
+    settled: z.object({ by: z.string(), at: z.string(), none: z.string().optional(), items: z.array(OptOutAnswer), unread: z.array(z.string()), most: z.array(z.enum(["companies", "people"])).default([]), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
   })
   .strict();
 export type OptOuts = z.infer<typeof OptOuts>;

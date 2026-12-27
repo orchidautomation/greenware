@@ -378,8 +378,8 @@ export function parseArgs(command: string, spec: CommandSpec, typed: readonly st
     refuseBlanks: () => {
       for (const [name, given] of values) {
         const by = !PROSE.has(name) ? "the real one" : /^(comment|reason|note|waive|accept)/.test(name) ? undefined : "your own words";
-        // Whole, or as one part of it: --comment "Q1: <your answer>".
-        for (const v of given) for (const x of [v, ...v.split(/[:;=]/).filter((part) => part.includes("<"))]) rejectPlaceholder(x, `--${name}`, by);
+        // Whole, or as one part of it: --comment "Q1: <your answer>", --set "never_contact=also <name>".
+        for (const v of given) for (const x of [v, ...v.split(/[:;=]|\b(?:also|only|without)\s/).filter((part) => part.includes("<"))]) rejectPlaceholder(x, `--${name}`, by);
       }
       const free = spec.rest ? spec.positionals.length - 1 : Infinity;
       for (const [i, a] of positional.slice(0, free).entries()) rejectPlaceholder(a, spec.positionals[i]!, "the real one");

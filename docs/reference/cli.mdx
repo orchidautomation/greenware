@@ -355,17 +355,19 @@ Shows the client's audience map: what each audience a play needs is for this cli
 
 `never_contact`, `customers`, `open_deals` and `contacted_recently` are who a play leaves out. Each is everyone on any of several lists and fields.
 
-For who opted out, Greenware's words only suggest. The map lists every saved audience, and every yes/no field, select, and text field with up to 25 different values, whatever they are called: first what is named for it, then what looks like it (`Never contacted`, or a `Lead Status` that says `Do Not Contact`) with its values and counts, then the rest by name. What isn't on the list is counted: longer text fields, empty ones, dates and numbers, and what Greenware made itself. You can still name one of those fields. Until somebody answers, what is preselected is left out, and Gate A says that opt-outs aren't settled.
+For who opted out, Greenware's words only suggest. Every saved audience and every field Clay has is on the map by name, or named as one that couldn't be read. First comes what is named for it, then what looks like it (`Never contacted`, or a `Lead Status` that says `Do Not Contact`) with its values and counts, then the rest: people first, each field with its values when they are few and short, else with how many it has. A field is looked at for this however many values it has; of one with more than 5,000 the map says that not all were read. Company lists whose name only repeats their filter (`Germany - under 200`) are one count, and `--details` names them. Until somebody answers, what is preselected is left out, and Gate A says that opt-outs aren't settled.
 
-One answer settles the whole list, by each audience's id, name and filter, and by each field's id, name and values. In a field you chose, every value means it except an empty one and the ones you marked as fine, so a value nobody has used yet is left out too. After that Gate A names only what is new or changed: a new audience or field, a new name (also of a field a filter asks about), a changed filter, a new value, a list that grew by half or emptied, or one that is gone. Something new that looks like an opt-out is left out until you answer; anything else is only named. A list whose filter changed is left out both ways, and one that was deleted by its old filter.
+The map says how many of the client's people that leaves out, and when it is more than half it asks whether some of it is no opt-out, like `Subscribed` in an `Unsubscribe Status`. What Clay couldn't read isn't settled by any answer: a field that says who opted out leaves out everyone it is filled in for until then, and Gate A keeps naming it. Once it can be read you are asked about its values.
+
+One answer settles the whole list, by each audience's id, name and filter, and by each field's id, name and values, and the command says how many lists and fields that was. In a field you chose, every value means it except an empty one and the ones you marked as fine, so a value nobody has used yet is left out too. After that Gate A names only what is new or changed: a new audience or field, a new name (also of a field a filter asks about), a changed filter, a list that grew by half or emptied, one that is gone, and a new value in a field that is left out. In a field you said isn't one, a new value is named only when it looks like an opt-out, and a list over a moving window ("in the last 30 days") can grow without a word. Something new that looks like an opt-out is left out until you answer; anything else is only named. A list whose filter changed is left out both ways, and one that was deleted by its old filter.
 
 For the other three, lists are compared by how many each adds. After your yes, new companies on a list you agreed on are left out without asking; a new list, or one whose filter changed, is left out and becomes a question, and so does a list you let back in once it would let in more than you were told. People who share an email with somebody who opted out are counted and named, up to 500 opted-out people; Greenware can't leave those out by itself. On a list of over 20,000 records Greenware notices another count, not other people at the same count, and the map says so.
 
 An answer in `--set` is one of these:
 
-- for `never_contact`: `yes` for what is shown as left out; `without <name>`; `also <name>`; `also <field> except <value>, <value>` when those values are fine, or `also <field> when <value>` when only those of today's values mean it; `only <name>`; or `none: <why nobody opted out>`. For a yes/no field, `except yes` leaves out whoever it says no of. Put a value with a comma in double quotes
+- for `never_contact`: `yes` for what is shown as left out; `without <name>`; `also <name>`; `also <field> except <value>, <value>` when those values are fine, or `also <field> when <value>` when only those of today's values mean it (in a field with over 100 values, those alone count from then on); `only <name>`; or `none: <why nobody opted out>`. For a yes/no field, `except yes` leaves out whoever it says no of. Put a value with a comma in double quotes
 - for `customers`, `open_deals` and `contacted_recently`: `yes` for everyone on any of the lists, `without <list>` to let one back in, `also <audience or field>` to add one, or `only <list>`
-- join several with `;`. A name that holds a `;`, or that two share, is shown with its id: use that
+- join several with `;`. A name that holds a `;`, or that two share, is shown with its id: use that. When people and companies share an id too, it is `people:<id>` or `companies:<id>`
 - for any other entry: one of the options it lists, or a saved audience
 - for either: `none: <why the client has none>`, the only way to say there are none. `none of these` means you don't know, and stays a gap (not for `never_contact`)
 - a list is named by its exact id or exact name. A name two audiences share, one that differs in capitals, and a list of the wrong kind of record are refused, and nothing is saved
@@ -375,17 +377,19 @@ An answer in `--set` is one of these:
 ```txt
 acme's audience map: 3 questions, 1 not known
 
-? Never contact: until you answer, Greenware leaves out the 4 people on any of
-  these. By name: "Do not contact" (4 people, where "Do Not Contact" is true);
-  the field "Do Not Contact" (yes for 4 people).
+? Never contact: until you answer, Greenware leaves out 7 of 40 people on any of
+  these. By name: "Do not contact" and the field "Do Not Contact" (the same 4
+  people, where "Do Not Contact" is true); the field "Abgemeldet" (yes for 3
+  people).
     Is that everyone who said no? Look through the names below too. To change
     it: "without <name>", "also <name>", "also <field> except <value>, <value>".
     never_contact: right as shown (recommended)
-• Not left out unless you say so: people fields: "Quiet period"; company
-  audiences: "Customers", "All customers", "Current clients", "Fresh logos",
-  "Europe", "TEST customers"; company fields: "Active Customer", "ICP Tier",
-  "Region". Not on this list: 2 fields with more than 25 different values, 1
-  empty text field and 1 date or number field.
+• Not left out unless you say so. People fields: "Email" (40 values), "Last
+  Contacted" (a date, on 40).
+• Not left out unless you say so. Company lists: "Customers", "All customers",
+  "Customers EU", "Fresh logos", "Europe", "TEST customers". Company fields:
+  "Company Name" (30 values), "Active Customer" (yes for 8), "ICP Tier" ("A",
+  "C"), "Region" ("US", "EU"), "Experiment Group" (empty).
 ? Customers: Greenware would leave out the 10 companies on any of these:
   "Customers" (8, where "Active Customer" is true); "All customers" (10, where a
   deal's "Is Won" is true).
@@ -419,6 +423,12 @@ Not saved: acme's audience map isn't the one you read. What changed:
   Now: Contacted recently: Greenware will leave out the 12 people where "Last Contacted" is in the last 30 days.
 If it is right as it is now:
   gw client audience map acme --accept --expect 1903b621c7e4
+```
+
+After a yes that settled opt-outs, the command says how much that was:
+
+```txt
+This also settled 93 opt-out lists and fields: 3 leave out 99 of 2,792 people, and 90 aren't opt-outs.
 ```
 
 When customers can't be established, the command lists the saved audiences you could name, with their ids. With none to list, it asks you to name a field or save an audience in Clay, then to read the map again. When nothing looks like an opt-out, a plain yes doesn't settle it: name what means it, or say `none: <why>`.

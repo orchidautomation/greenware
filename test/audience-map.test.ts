@@ -134,7 +134,7 @@ describe("proposing it from what exists", () => {
 
   test("what one filter says plainly is settled: no question; who opted out comes first, then the questions", () => {
     const { f } = messy();
-    expect(facts(f).slice(0, 4).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["never_contact", true, "proposed"], ["never_contact.rest", false, "proposed"], ["customers", true, "proposed"], ["recent_wins", true, "proposed"]]);
+    expect(facts(f).slice(0, 4).map((x) => [x.key, Boolean(x.ask), x.state])).toEqual([["never_contact", true, "proposed"], ["never_contact.people", false, "proposed"], ["never_contact.companies", false, "proposed"], ["customers", true, "proposed"]]);
     expect(fact(f, "open_deals").says).toBe("Open deals: Greenware will leave out the 3 companies where a deal's \"Is Closed\" is false.");
     accept(f); // one yes covers both kinds, and never what isn't known
     expect(facts(f).filter((x) => x.state !== "confirmed" || x.ask).map((x) => x.key)).toEqual([]);
@@ -337,7 +337,7 @@ describe("a yes counts only for the map that was read", () => {
     ["renamed", (w) => { w.audiences.find((a) => a.id === "audseg_dnc")!.name = "Opted out"; }, /You read: Never contact: .*"Do not contact"[\s\S]*Now: Never contact: .*"Opted out"/],
     ["emptied", (w) => { w.audiences.find((a) => a.id === "audseg_custwon")!.filter = and(); }, /Now: Customers: .*a deal's "Is Won" is true \(10\)/],
     ["deleted", (w) => { w.audiences = w.audiences.filter((a) => a.id !== "audseg_wins30"); }, /You read: Recent wins: .*"Fresh logos"[\s\S]*Now: Recent wins: /],
-    ["counted differently", (w) => { w.records.people[20]!.fields.audf_dnc = true; }, /Now: Never contact: until you answer, Greenware leaves out the 5 people/],
+    ["counted differently", (w) => { w.records.people[20]!.fields.audf_dnc = true; }, /Now: Never contact: until you answer, Greenware leaves out 5 of 40 people/],
   ];
   for (const [how, change, says] of edits) {
     test(`an audience ${how} between the reading and the yes: nothing is saved, and it says what changed`, () => {
@@ -504,7 +504,7 @@ describe("what isn't known", () => {
     const play = createPlay(f, "acme", "x", { id: "p-01" });
     const shown = () => gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:"));
     expect(shown()).toEqual([
-      { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 4 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that look like it (gw client audience map acme)", tone: "warn" },
+      { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 8 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that look like it (gw client audience map acme)", tone: "warn" },
       { text: "Audience map: Who is already a customer isn't known: no saved audience, field or won deal says who is a customer: nobody is on the list where \"Active Customer\" is true (gw client audience map acme)", tone: "warn" },
     ] as never);
     accept(f); // a yes settles the list of who opted out, and can't settle who is a customer

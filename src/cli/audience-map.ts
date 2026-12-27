@@ -1,6 +1,7 @@
 /** `gw client audience map`: what each audience a play needs is, for one client, and a person's yes to it (ORCHID-746). */
 import { NONE } from "../core/audience-exclusions.ts";
-import { acceptCommand, type AudienceMapInputs, audienceMapPart, INPUTS, loadAudienceMap } from "../core/audience-map.ts";
+import { acceptCommand, type AudienceMapInputs, audienceMapPart, INPUTS, loadAudienceMap, OPT_OUTS_UNREAD } from "../core/audience-map.ts";
+import { settledSays } from "../core/audience-opt-outs.ts";
 import type { SheetFact } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
@@ -67,8 +68,12 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
     const before = new Map(loadStandards(f, clientId).map((s) => [s.key, s.version]));
     // On stderr: it takes a while on a real workspace, and --json stays one value.
     if (!a.json && process.stderr.isTTY) console.error(dim("Reading Clay again before anything is saved…"));
+    const was = loadAudienceMap(f, clientId)?.optOuts;
     const redo = part.accept(f, clientId, { ...said, ...(a.expect === undefined ? {} : { expect: a.expect }) }, process.env.USER ?? "human");
     const changed = loadStandards(f, clientId).filter((s) => before.get(s.key) !== s.version).map((s) => s.key);
+    const now = loadAudienceMap(f, clientId);
+    const settled = settledSays(was, now?.optOuts, now?.entries ?? []);
+    if (settled) notes.push(settled);
     if (changed.length) notes.push(`Added to the golden records of ${changed.join(", ")}: every later play is checked against them.`);
     if (redo.length) notes.push(`${redo.join(", ")} ${redo.length === 1 ? "waits" : "wait"} at Gate A with a plan written under older standards, so ${redo.length === 1 ? "it needs" : "they need"} planning again: ${redo.map((ref) => `gw reject ${ref} --gate A --to plan --comment "the client's standards changed"`).join(" && ")}`);
   } else if (a.refresh || !loadAudienceMap(f, clientId)) unread = await part.collect(f, client);
@@ -89,7 +94,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   }
   const asked = section.facts.filter((x) => x.ask);
   const gaps = section.facts.filter((x) => x.state === "gap" && !x.ask).length;
-  const open = section.facts.some((x) => x.state === "proposed");
+  // The lines under the first one about opt-outs have nothing of their own to say yes to.
+  const open = section.facts.some((x) => x.state === "proposed" && !x.key.startsWith("never_contact."));
   const tally = [asked.length && `${asked.length} question${asked.length === 1 ? "" : "s"}`, gaps && `${gaps} not known`].filter(Boolean).join(", ") || (open ? "no questions" : "all confirmed");
   say(a.accept ? `✓ Saved ${clientId}'s audience map: ${tally}` : `${clientId}'s audience map: ${tally}`, bold);
   console.log("");
@@ -97,7 +103,8 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   const short = [...section.facts.filter((x) => !x.key.startsWith("example.") && !isAside(x)), ...companies(map?.examples ?? []), ...section.facts.filter(isAside)];
   for (const x of a.details ? section.facts : short) for (const l of factLines(x, width, a.details)) console.log(l);
   console.log("");
-  for (const u of unread) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
+  // What opt-outs couldn't be read from has a line on the map.
+  for (const u of unread.filter((x) => !x.startsWith(OPT_OUTS_UNREAD))) say(u.startsWith("Clay can't be reached") ? `! ${u}: this is the map as it was last read.` : `! Couldn't tell ${u}`, yellow);
   for (const x of notes) say(x);
   const other = asked.flatMap((x) => x.ask!.options.filter((o) => o !== x.ask!.recommended && o !== NONE).map((o) => ({ [x.key]: o.replace(/ \(lets [\d,]+ back in\)$/, "") })))[0];
   if (asked.length) say(`One yes takes every recommendation.${other ? " To choose another:" : ""}`, dim);

@@ -14,6 +14,8 @@ export interface FakeWorkspace {
   tables?: { id: string; name: string; rows: number; columns: string[] }[];
   noAudiences?: boolean;
   down?: boolean;
+  /** Every call that has one of these in it fails, as when Clay is busy. */
+  fails?: string[];
 }
 
 const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);

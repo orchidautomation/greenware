@@ -23,7 +23,7 @@ import { type AudienceMap, type AudienceMapCut, type AudienceMapEntry, type Audi
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, playDir } from "./play.ts";
 import { spaced } from "./opt-out-words.ts";
-import { all, audienceItem, FEW_VALUES, fieldItem, leaf, neverKey, optOutEntries, optOutLines, optOutWarnings, settleOptOuts, standing, yesNo } from "./audience-opt-outs.ts";
+import { all, audienceItem, fieldItem, itemKey, keptValues, leaf, namedForIt, neverKey, optOutEntries, optOutLines, optOutWarnings, overHalf, settleOptOuts, standing, yesNo } from "./audience-opt-outs.ts";
 import { oneLine } from "./reasons.ts";
 import { loadStandards, setStandard, standardsIn, withClientLock } from "./standards.ts";
 import { suppressionLists } from "./suppression.ts";
@@ -358,75 +358,70 @@ function valuesOf(r: ClayCallResult): { values: OptOutValue[]; failed?: string; 
 }
 const valuesIn = (f: Factory, client: ClientConfig, entity: Entity, id: string) => valuesOf(clayx(valuesArgs(entity, id), human(f, client)));
 
-const SELECT = /select|enum|picklist|option|status/i;
-/** Fields that are on the list whatever they hold: named or mapped for it, or one a person already answered. */
-const mustList = (x: { id: string; name: string }, entity: Entity, names: FieldNames, prior: OptOuts | undefined) =>
-  names.concept(entity, x.id) === "do_not_contact" || optOutField(x.name) !== null || Boolean(prior?.settled?.items.some((i) => i.id === x.id && i.entityType === entity));
-/** How a field is read to tell whether it could say that somebody opted out: by its yes, by its values, or not at all. */
-function readsOf(x: { id: string; dataType: string }, entity: Entity, must: boolean): string[] | null {
-  if (yesNo(x.dataType)) return yesArgs(entity, x.id);
-  if (/date/i.test(x.dataType)) return null;
-  // A few rows more than are listed show that there are too many. A number is read for being only 0 and 1.
-  return valuesArgs(entity, x.id, must || SELECT.test(x.dataType) ? VALUES_LISTED : FEW_VALUES * 2);
+/** How the line of what `collect` couldn't read starts for opt-outs; the map has a line of its own for them. */
+export const OPT_OUTS_UNREAD = "who opted out, from ";
+/** A field Greenware made itself: it is named, and not read. */
+const ownField = (x: { id: string; name: string }, entity: Entity, names: FieldNames) => x.name.startsWith("[GREENWARE]") && !namedForIt(x.name, names.concept(entity, x.id) === "do_not_contact");
+const filledArgs = (entity: Entity, id: string) => ["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(all(leaf(entity, id, "NotEmpty")))];
+/** How a field is read to tell whether it could say that somebody opted out: by its yes, by how many have a date, or by its values. */
+const readsOf = (x: { id: string; dataType: string }, entity: Entity): string[] => (yesNo(x.dataType) ? yesArgs(entity, x.id) : /date/i.test(x.dataType) ? filledArgs(entity, x.id) : valuesArgs(entity, x.id));
+/** What Clay's answer to that says. `always`: its values are kept whatever they are, because it is an opt-out or named for one. */
+function fieldRead(dataType: string, r: ClayCallResult, always: boolean): Parameters<typeof fieldItem>[2] {
+  if (yesNo(dataType) || /date/i.test(dataType)) {
+    const held = r.exitCode === 0 ? countIn(r.json) : null;
+    if (held === null) return { count: null, failed: r.exitCode === 0 ? "Clay gave no count for it" : errorText(r.stderr) };
+    return yesNo(dataType) ? { count: held, values: held ? [{ value: true, count: held }] : [] } : { count: held, plain: "date" };
+  }
+  const read = valuesOf(r);
+  if (read.failed) return { count: null, failed: read.failed };
+  const kept = keptValues(read.values, always);
+  return { ...kept, count: read.values.reduce((k, v) => k + v.count, 0), ...(read.rows >= VALUES_LISTED ? { partly: true } : {}) };
 }
 
 /**
- * Every saved audience and every field that could say somebody must not be contacted. `again` is what an answer reads once
- * more; the rest is as the page showed it, and a later change to it is told at the next gate. Undefined reads everything.
+ * Every saved audience and every field that could say somebody must not be contacted: each one is an item, named on the page
+ * or as one that couldn't be read. `again` is what an answer reads once more; the rest is as the page showed it, and a later
+ * change to it is told at the next gate. Undefined reads everything.
  */
-function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, names: FieldNames, prior: OptOuts | undefined, answers: Answers, unread: string[], again?: { ids: ReadonlySet<string>; said: string }): OptOuts {
+function readOptOuts(f: Factory, client: ClientConfig, facts: WorkspaceFacts, names: FieldNames, prior: OptOuts | undefined, answers: Answers, unread: string[], again?: { ids: ReadonlySet<string>; said: string; since: string }): OptOuts {
   const items: OptOutItem[] = [];
-  const passed: OptOuts["passed"] = [];
-  for (const entity of ["people", "companies"] as const) {
-    // What this read can't say stands as it was.
-    for (const [kind, known] of [["audience", facts.audiences[entity]], ["field", facts.fields[entity]]] as const) if (!known) items.push(...(prior?.items ?? []).filter((x) => x.kind === kind && x.entityType === entity));
-    for (const a of facts.audiences[entity] ?? []) {
-      const item = audienceItem(a, entity, names);
-      if (a.owner === "factory" && item.guess === "rest" && !prior?.settled?.items.some((i) => i.id === a.id)) passed.push({ id: a.id, entityType: entity, name: a.name, why: "own" });
-      else items.push(item);
+  const lists: OptOuts["unread"] = [];
+  const before = new Map((prior?.items ?? []).map((i) => [itemKey(i), i]));
+  const answered = new Map((prior?.settled?.items ?? []).filter((i) => !i.old).map((i) => [itemKey(i), i]));
+  for (const entityType of ["people", "companies"] as const) {
+    for (const [kind, known] of [["audience", facts.audiences[entityType]], ["field", facts.fields[entityType]]] as const) {
+      if (known) continue;
+      // What this read can't say stands as it was, and is named as unread.
+      lists.push({ entityType, kind });
+      items.push(...(prior?.items ?? []).filter((x) => x.kind === kind && x.entityType === entityType));
     }
-    for (const x of facts.fields[entity] ?? []) {
-      const mapped = names.concept(entity, x.id) === "do_not_contact";
-      const pass = (why: OptOuts["passed"][number]["why"]) => passed.push({ id: x.id, entityType: entity, name: x.name, why });
-      const had = prior?.items.find((i) => i.kind === "field" && i.id === x.id && i.entityType === entity);
-      const was = prior?.passed.find((i) => i.id === x.id && i.entityType === entity);
-      const must = mustList(x, entity, names, prior);
-      if (x.name.startsWith("[GREENWARE]") && !must) pass("own");
-      else if (again && was && !must && !again.ids.has(x.id)) passed.push({ ...was, name: x.name });
-      else if (again && had && !again.ids.has(x.id) && !again.said.includes(oneLine(x.name)) && !again.said.includes(x.id)) items.push(fieldItem(x, entity, { count: had.count, ...(had.values ? { values: had.values } : {}), ...(had.failed ? { failed: had.failed } : {}) }, mapped));
-      else {
-        const args = readsOf(x, entity, must);
-        const r = args && answerTo(f, client, answers, args);
-        if (!r) {
-          if (must) items.push(fieldItem(x, entity, { count: countIn(answerTo(f, client, answers, filledArgs(entity, x.id)).json) }, mapped));
-          else pass("date");
-          continue;
-        }
-        const read = yesNo(x.dataType) ? yesOf(r) : valuesOf(r);
-        const different = read.values.length;
-        const number = /^(?:number|integer|currency|percent)/i.test(x.dataType) && !read.values.every((v) => v.value === 0 || v.value === 1);
-        if (!must && !read.failed && !yesNo(x.dataType) && (number || !different || (!SELECT.test(x.dataType) && (different > FEW_VALUES || read.rows >= FEW_VALUES * 2)))) pass(number ? "date" : different ? "many" : "empty");
-        else items.push(fieldItem(x, entity, { count: read.failed ? null : read.values.reduce((k, v) => k + v.count, 0), ...(read.failed ? { failed: read.failed } : { values: read.values }) }, mapped));
-      }
+    for (const a of facts.audiences[entityType] ?? []) {
+      const key = itemKey({ entityType, kind: "audience", id: a.id });
+      const at = a.countedAt ?? "";
+      const old = conjuncts(a.filter).length > 0 && (typeof a.count !== "number" || (again ? Boolean(before.get(key)?.failed) && at < again.since : at < facts.collectedAt));
+      const item = audienceItem(a, entityType, names, old);
+      items.push(a.owner === "factory" && item.guess === "rest" && !item.failed && !answered.has(key) ? { ...item, plain: "own" } : item);
+    }
+    for (const x of facts.fields[entityType] ?? []) {
+      const key = itemKey({ entityType, kind: "field", id: x.id });
+      const mapped = names.concept(entityType, x.id) === "do_not_contact";
+      const had = before.get(key);
+      const named = again && (again.ids.has(key) || again.said.includes(oneLine(x.name)) || again.said.includes(x.id));
+      if (ownField(x, entityType, names)) items.push(fieldItem(x, entityType, { count: null, plain: "own" }, mapped));
+      else if (again && had && !named) items.push(fieldItem(x, entityType, { count: had.count, ...(had.values ? { values: had.values } : {}), ...(had.failed ? { failed: had.failed } : {}), ...(had.plain ? { plain: had.plain } : {}), ...(had.different ? { different: had.different } : {}), ...(had.partly ? { partly: true } : {}) }, mapped));
+      else items.push(fieldItem(x, entityType, fieldRead(x.dataType, answerTo(f, client, answers, readsOf(x, entityType)), namedForIt(x.name, mapped) || Boolean(answered.get(key)?.out)), mapped));
     }
   }
-  const failed = items.filter((i) => i.kind === "field" && i.failed).map((i) => quoted(i.name));
-  if (failed.length) unread.push(`what ${list(failed)} ${failed.length === 1 ? "says" : "say"}: Clay gave no values`);
-  return { items, passed, ...(prior?.settled ? { settled: prior.settled } : {}) };
+  const failed = [...lists.map((l) => `the ${l.entityType} ${l.kind}s`), ...items.filter((i) => i.failed).map((i) => quoted(i.name))];
+  if (failed.length) unread.push(`${OPT_OUTS_UNREAD}${list(failed)}: Clay couldn't be read`);
+  // Records come and go all day, and a yes is to the share that was read.
+  const totals = again && prior ? prior.totals : { people: facts.recordCounts.people ?? null, companies: facts.recordCounts.companies ?? null };
+  return { items, unread: lists, totals, ...(prior?.settled ? { settled: prior.settled } : {}) };
 }
-const filledArgs = (entity: Entity, id: string) => ["audiences", "records", "search-count", "--entity-type", entity, "--filter", JSON.stringify(all(leaf(entity, id, "NotEmpty")))];
-const yesOf = (r: ClayCallResult): ReturnType<typeof valuesOf> => {
-  const yes = r.exitCode === 0 ? countIn(r.json) : null;
-  return yes === null ? { values: [], failed: errorText(r.stderr), rows: 0 } : { values: yes ? [{ value: true, count: yes }] : [], rows: 1 };
-};
 /** Every read that list takes, four at a time. */
 async function askedFor(f: Factory, client: ClientConfig, facts: WorkspaceFacts): Promise<Answers> {
   const names = fieldNames(f, client.id, facts);
-  const prior = loadAudienceMap(f, client.id)?.optOuts;
-  const calls = ENTITIES.flatMap((entity) => (facts.fields[entity] ?? []).flatMap((x) => {
-    const args = x.name.startsWith("[GREENWARE]") ? null : readsOf(x, entity, mustList(x, entity, names, prior));
-    return args ? [args] : [];
-  }));
+  const calls = ENTITIES.flatMap((entity) => (facts.fields[entity] ?? []).filter((x) => !ownField(x, entity, names)).map((x) => readsOf(x, entity)));
   const answers = calls.length ? await clayxReads(calls, human(f, client)) : [];
   return new Map(calls.map((args, i) => [args.join(" "), answers[i]!]));
 }
@@ -1056,7 +1051,7 @@ async function collect(f: Factory, client: ClientConfig, inputs: AudienceMapInpu
 }
 
 /** Every saved audience an answer could rest on: each entry's, each list of an exclusion, each option and each one offered. */
-const idsIn = (map: AudienceMap): Set<string> => new Set([...map.entries.flatMap((e) => [e.cut, ...(e.parts ?? []).map((p) => p.cut), ...(e.ask?.options ?? []).map((o) => o.cut)]).flatMap((c) => (c?.source.kind === "audience" ? [c.source.id] : [])), ...map.entries.flatMap((e) => (e.dropped ?? []).map((d) => d.id)), ...(map.optOuts ? standing(map.optOuts).outs : []).map((x) => x.item.id), ...(map.choices?.audiences ?? []).map((a) => a.id)]);
+const idsIn = (map: AudienceMap): Set<string> => new Set([...map.entries.flatMap((e) => [e.cut, ...(e.parts ?? []).map((p) => p.cut), ...(e.ask?.options ?? []).map((o) => o.cut)]).flatMap((c) => (c?.source.kind === "audience" ? [c.source.id] : [])), ...map.entries.flatMap((e) => (e.dropped ?? []).map((d) => d.id)), ...(map.optOuts ? standing(map.optOuts).outs : []).map((x) => (x.item.kind === "field" ? itemKey(x.item) : x.item.id)), ...(map.choices?.audiences ?? []).map((a) => a.id)]);
 
 /** An unedited audience keeps its last count in the inventory, however old. Each is counted again: one that could stand for a role, and one that grew since a person said it isn't an opt-out. */
 async function countedNow(f: Factory, client: ClientConfig, facts: WorkspaceFacts): Promise<WorkspaceFacts> {
@@ -1076,7 +1071,7 @@ function remade(f: Factory, client: ClientConfig, prior: AudienceMap | null, fac
   };
   const fresh = facts.audiencesAvailable ? proposeFromAudiences(f, client, facts, prior?.keep ?? [], inputs) : proposeFromLists(f, client, read.tables ?? listed());
   // An answer rests on what was read for the page, so only what is left out or named in it is read once more.
-  const again = read.answers || !prior ? undefined : { ids: idsIn(prior), said: read.said ?? "" };
+  const again = read.answers || !prior ? undefined : { ids: idsIn(prior), said: read.said ?? "", since: prior.collectedAt };
   const optOuts = facts.audiencesAvailable ? readOptOuts(f, client, facts, fieldNames(f, client.id, facts), prior?.optOuts, read.answers ?? NOTHING_READ, fresh.unread, again) : undefined;
   const known = new Map<string, Live>();
   for (const e of fresh.entries) for (const c of [e.cut, ...(e.ask?.options ?? []).map((o) => o.cut)]) if (c?.source.kind === "filter" && c.count !== null && (c.countedAt ?? "") >= since) known.set(cutId(c), { count: c.count });
@@ -1262,8 +1257,9 @@ function shownBy(map: AudienceMap): Shown[] {
   const aside = [...map.setAside].sort((a, b) => a.id.localeCompare(b.id));
   const line = (key: string, text: string, behind: unknown = "", more = ""): Shown => ({ key, text, more, behind: short(behind), agreed: false });
   const o = map.optOuts;
+  const unread = [...new Set(map.unread.filter((u) => !u.startsWith(OPT_OUTS_UNREAD)).map(about))];
   // Its first line stands for the filters, the values and the people behind all of them.
-  const behind = o && [map.entries.filter((e) => neverKey(e.key)).map((e) => e.who ?? null), o.items.map((i) => [i.id, i.name, i.guess, i.uses, i.filter && filterKey(i.filter), i.values?.map((v) => v.value), i.fine]), o.passed.map((x) => x.id)];
+  const behind = o && [map.entries.filter((e) => neverKey(e.key)).map((e) => e.who ?? null), o.items.map((i) => [itemKey(i), i.name, i.guess, i.uses, i.filter && filterKey(i.filter), i.values?.map((v) => v.value), i.fine, i.only, i.plain, Boolean(i.failed)]), o.unread];
   const never = neverLines(map).map((x, i): Shown => ({ ...line(x.key, [x.says, ...(x.ask ? [x.ask.question, `(${x.ask.options.join(" · ")})`] : [])].join(" "), i ? "" : behind), agreed: x.state === "confirmed" }));
   return [
     ...never,
@@ -1271,7 +1267,7 @@ function shownBy(map: AudienceMap): Shown[] {
     ...examples,
     ...(aside.length ? [{ ...line("set_aside", `Never used as a source: ${aside.map((a) => `${quoted(a.name)} (${a.id})`).join(", ")}.`, aside.map((a) => [a.id, a.kind]), aside.map((a) => `${quoted(a.name)}: ${a.why}`).join("; ")), agreed: aside.every((a) => a.confirmed) }] : []),
     ...(tooMany(map) ? [line("large", tooMany(map)!)] : []),
-    ...(map.unread.length ? [line("unread", `Greenware couldn't tell ${list([...new Set(map.unread.map(about))])}.`)] : []),
+    ...(unread.length ? [line("unread", `Greenware couldn't tell ${list(unread)}.`)] : []),
     ...(map.choices ? [line(`${map.choices.key} choices`, `Saved audiences to choose from: ${map.choices.audiences.map((a) => `${a.id} (${a.name})`).join(", ")}.`, map.choices.audiences.map((a) => filterKey(a.filter)))] : []),
   ];
 }
@@ -1444,20 +1440,16 @@ function named({ f, client, facts, names }: Asked, e: AudienceMapEntry, typed: s
 }
 
 /** The answer to who opted out, saved for the whole list; as it was when nobody answered. */
-function settledNow({ f, client, facts, names }: Asked, map: AudienceMap, answer: string | undefined, by: string, at: string): OptOuts {
+function settledNow({ f, client, names }: Asked, map: AudienceMap, answer: string | undefined, by: string, at: string): OptOuts {
   const o = map.optOuts!;
   const bad = (why: string) => new FactoryError(`never_contact: ${why || "that isn't an answer here"}. Answer with "yes", "without <name>", "also <name>", "also <field> except <value>, <value>", "only <name>", several of them with a ";" between, or "none: <why nobody opted out>". Nothing was saved.`);
-  // A field that was too long to list, or whose name only a person understands.
-  const find = (said: string): OptOutItem | null => {
-    const x = exactly(said, o.passed.filter((p) => p.why !== "own"), bad);
-    const field = x && facts.fields[x.entityType]?.find((y) => y.id === x.id);
-    if (!field) return null;
-    const filled = clayx(filledArgs(x.entityType, x.id), human(f, client));
-    const read = /date/i.test(field.dataType) ? null : valuesOf(clayx(valuesArgs(x.entityType, x.id), human(f, client)));
-    if (read?.failed) throw bad(`${quoted(x.name)} couldn't be read (${read.failed})`);
-    return fieldItem(field, x.entityType, { count: countIn(filled.json), ...(read ? { values: read.values } : {}) }, names.concept(x.entityType, x.id) === "do_not_contact");
+  // A field that was too long to list: its values are read when a person names it.
+  const whole = (i: OptOutItem): OptOutItem => {
+    const read = valuesOf(clayx(valuesArgs(i.entityType, i.id), human(f, client)));
+    if (read.failed) throw bad(`${quoted(i.name)} couldn't be read (${read.failed})`);
+    return fieldItem({ id: i.id, name: i.name, dataType: i.dataType ?? "unknown" }, i.entityType, { ...i, values: read.values, count: read.values.reduce((k, v) => k + v.count, 0) }, names.concept(i.entityType, i.id) === "do_not_contact");
   };
-  return settleOptOuts(o, answer, find, bad, by, at, map.entries.find((e) => e.key === "never_contact")?.sameEmail?.count ?? (map.entries.some((e) => e.sameEmail) ? null : undefined)) ?? o;
+  return settleOptOuts(o, answer, whole, bad, by, at, map.entries.find((e) => e.key === "never_contact")?.sameEmail?.count ?? (map.entries.some((e) => e.sameEmail) ? null : undefined)) ?? o;
 }
 
 /** What an answer means for an entry that is one cut: another cut, the person's word that there is none, or that none here is right. */
@@ -1539,8 +1531,10 @@ function readAgain(f: Factory, client: ClientConfig, map: AudienceMap, correctio
   if ("unread" in read) throw stop(read.unread);
   const now = remade(f, client, map, read.facts, inputs, { said: said.map((x) => oneLine(x)).join("\n") });
   // Something that could be told when the map was shown and can't be now: a failed read, never a change in Clay.
+  const unread = (m: AudienceMap) => (m.optOuts?.items ?? []).filter((i) => i.failed);
   const lost = [
-    ...now.unread.filter((u) => !map.unread.some((x) => about(x) === about(u))),
+    ...unread(now).filter((i) => !unread(map).some((x) => itemKey(x) === itemKey(i))).map((i) => `${quoted(i.name)}: ${i.failed}`),
+    ...now.unread.filter((u) => !u.startsWith(OPT_OUTS_UNREAD) && !map.unread.some((x) => about(x) === about(u))),
     ...now.entries.filter((e) => e.flag?.kind === "unread" && map.entries.find((x) => x.key === e.key)?.flag?.kind !== "unread").map((e) => `${e.title}: ${e.flag!.says}`),
   ];
   if (lost.length) throw stop(lost[0]!);
@@ -1559,6 +1553,8 @@ function answered(f: Factory, client: ClientConfig, map: AudienceMap, facts: Wor
   const kept: string[] = [];
   const optOuts = map.optOuts && settledNow(asked, map, corrections.never_contact, by, at);
   const never = optOuts ? neverEntries(f, client, facts, names, optOuts, []) : [];
+  // The person read how many of the client's people that is.
+  if (optOuts?.settled) optOuts.settled = { ...optOuts.settled, most: overHalf(optOuts, never) };
   const entries = map.entries.map((was): AudienceMapEntry => {
     const mine = never.find((x) => x.key === was.key);
     if (mine) return { ...mine, who: was.who, sameEmail: was.sameEmail };

@@ -82,7 +82,7 @@ describe("people opt out in more than one place", () => {
     for (const r of w.records.companies) r.fields.audf_block = r.id === 30;
     const { f } = await read(w);
     expect(entry(f, "never_contact_companies")).toMatchObject({ state: "proposed", cut: { count: 1 } });
-    expect(fact(f, "never_contact").says).toContain('Greenware leaves out the 1 company on any of these. By name: the field "Do Not Contact" (companies) (yes for 1 company).');
+    expect(fact(f, "never_contact").says).toContain('Greenware leaves out 1 of 30 companies on any of these. By name: the field "Do Not Contact" (companies) (yes for 1 company).');
     expect(gate(f).join("\n")).toContain("Audience map: Opt-outs aren't settled");
     accept(f);
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", none: "nothing on the list says it of a person" });

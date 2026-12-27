@@ -1,4 +1,4 @@
-/** Who is a customer when Clay only hints at it, and what a yes and a plan are held to (ORCHID-746). Opting out is in opt-outs.test.ts. */
+/** Who is a customer when Clay only hints at it, and what a yes and a plan are held to (ORCHID-746). Opting out is in audience-opt-outs.test.ts. */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
