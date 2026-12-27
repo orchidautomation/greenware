@@ -16,7 +16,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
-import { assumedAnswers, changeAssumed, expectFlag, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
+import { acceptedDefaults, assumedAnswers, assumedBy, changeAssumed, expectFlag, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { gateReviewLines, plainText, repsChangedLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
@@ -134,6 +134,7 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
   const answered = personAnswers(q).length;
   const assumedList = assumedAnswers(q);
   const assumed = assumedList.length;
+  const took = acceptedDefaults(f, play);
   const facts = [answered ? `${answered} answered` : null, assumed ? plural(assumed, "assumed answer") : null].filter(Boolean).join(" · ");
   const commands: DetailLine[] = [
     // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
@@ -148,11 +149,11 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
       { text: "" },
       ...(assumed
         ? [
-            { text: "Assumed answers (you typed none of these)", tone: "heading" as const },
+            { text: took.size ? "Assumed answers" : "Assumed answers (you typed none of these)", tone: "heading" as const },
             ...assumedList.flatMap((x, i): DetailLine[] => [
               ...(i ? [{ text: "" }] : []),
               { text: x.question, bullet: x.id },
-              { text: `assumed: ${x.answer ?? "none"} (${x.answeredBy === "agent" ? "agent" : "default"})`, tone: "dim", indent: 3 },
+              { text: `assumed: ${x.answer ?? "none"} (${assumedBy(x, took)})`, tone: "dim", indent: 3 },
             ]),
             ...(change ? [{ text: "" }, { text: `change one: ${change}`, tone: "dim" as const }] : []),
           ]

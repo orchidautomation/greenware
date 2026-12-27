@@ -16,6 +16,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/co
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readyReason } from "../src/core/ready-reason.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
+import { withReason } from "../src/cli/person.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -28,6 +29,7 @@ const REF: PlayRef = { client: "acme", id: "p-01" };
 const REASONS = [
   "only the US accounts", "please don't", "don't turn it on until legal signs off", "don't turn it on until legal signs off, and US accounts only", "nein", "I don't accept these", "bitte warten",
   "publish it paused", "waiting for legal", "cancel this", "Sam says no", "not ready", "no publicar", "wait, Sam is exporting the list", "We have no labelled list", "I read every draft myself",
+  "we have no export yet", "client has not sent the export", "I accept the backtest wasn't run", "no closed-won export on hand for the backtest; fine for a first run", "once Sam is back", "まだエクスポートがありません",
 ];
 const B_READY = { acceptFailed: readyReason("--accept-failed", ["A1"]), acceptUnverified: readyReason("--accept-unverified", ["A2"]) };
 
@@ -134,6 +136,58 @@ for (const { gate, flag, key, rest, typed } of FLAGS) {
     expect(loadApproval(f, REF, gate)).toMatchObject({ decision: "approved", [key]: "only the US accounts" });
   });
 }
+
+/** Somebody at a terminal who gives these answers; `null` ends the input. */
+function person(...answers: (string | null)[]) {
+  const said: string[] = [];
+  const asked: string[] = [];
+  return { said, asked, at: { tty: true, print: (l: string) => void said.push(l), ask: () => ({ question: async (q: string) => (asked.push(q), answers.shift() ?? null), close() {} }) } };
+}
+for (const gate of ["A", "B"] as const) {
+  test(`at a terminal, Gate ${gate} shows what is accepted and the reason word for word, and takes one plain yes`, async () => {
+    const approve = (f: Factory, words: string) => async (yes: Partial<GateDecision>) => decideGate(f, REF, { gate, decision: "approved", ...(gate === "A" ? { waiveGold: words } : { acceptUnverified: words, acceptFailed: B_READY.acceptFailed }), ...yes });
+    const f = at(gate);
+    for (const words of REASONS) {
+      const p = person("");
+      expect(await withReason(approve(f, words), p.at)).toBeNull();
+      const said = p.said.join(" ").replace(/\s+/g, " ");
+      expect([words, said]).toEqual([words, expect.stringContaining(`"${words}". ${changesNothing(gate)} What you accept: A2, `)]);
+      // One question, and no command or flag to learn.
+      expect([p.asked, said.includes("--as-is") || said.includes("--confirm")]).toEqual([["Approve with that on record? [y/N] › "], false]);
+      untouched(f, gate, words);
+    }
+    for (const no of ["n", "no", "accept", "only the EU accounts", null]) {
+      expect(await withReason(approve(f, "once Sam is back"), person(no).at)).toBeNull();
+      untouched(f, gate, no);
+    }
+    // Without a terminal the refusal stands, with the command that is the yes.
+    await expect(withReason(approve(f, "once Sam is back"), { ...person("yes").at, tty: false })).rejects.toThrow(/on record: gw approve .* --confirm \w{12}\./);
+    untouched(f, gate, "no terminal");
+    // The one yes also covers what was named with it: at Gate B, that no client standards apply.
+    expect(await withReason(approve(f, "まだエクスポートがありません"), person("yes").at)).toMatchObject({ decision: "approved", [gate === "A" ? "waiveGold" : "acceptUnverified"]: "まだエクスポートがありません" });
+  });
+}
+
+test("a reason that is itself an answer to an open question is refused, and gw asks which was meant", async () => {
+  const f = at("A");
+  const file = join(playDir(f, REF), "prereqs.json");
+  const decisions = [{ id: "seed-cap", question: "How many per company?", recommended: "ten", options: [{ id: "ten", action: "approve", what: "At most 10" }, { id: "more", action: "approve", what: "At most 50" }] }];
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), decisions }));
+  const A = (more: Partial<GateDecision>): GateDecision => ({ gate: "A", decision: "approved", expectedArtifactHash: reviewGate(f, REF, "A").hash, ...more });
+  for (const words of ["1: ten", "seed-cap: more", "all as recommended", "We have none\n1: ten"]) {
+    const said = refusal(() => decideGate(f, REF, A({ waiveGold: words })));
+    expect(said).toContain("reads as an answer to an open question, not as a reason. Which did you mean? If it is your answer, it goes in --comment: gw approve acme/p-01 --gate A --comment ");
+    untouched(f, "A", words);
+  }
+  expect(refusal(() => decideGate(f, REF, A({ waiveGold: "Q1: only the EU" })))).toContain("If it is a new answer, it sends the play back: gw reject acme/p-01 --gate A --to research");
+  // A number that answers nothing open is a reason like any other.
+  expect(refusal(() => decideGate(f, REF, A({ waiveGold: "2 weeks of data is all there is", comment: "1: ten" })))).toStartWith("Nothing was approved yet. This is your reason:");
+  // The command it prints is the answer, and works.
+  const command = /in --comment: (gw approve .*?)\. If it is your reason/.exec(refusal(() => decideGate(f, REF, A({ waiveGold: "1: ten" }))))![1]!;
+  const r = await gw(f, `${command} --no-run`);
+  expect([r.code, r.err]).toEqual([0, expect.not.stringContaining("gw: ")]);
+  expect(loadApproval(f, REF, "A")).toMatchObject({ comment: "1: ten", waiveGold: WITHOUT_RESULTS });
+});
 
 test("gw's own reasons need no second yes, and one with anything added does", () => {
   const a = at("A");

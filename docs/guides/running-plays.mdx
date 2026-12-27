@@ -897,15 +897,25 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
   comment: Bob in finance wants a copy
 ```
 
-**A reason in your own words** (`--waive-gold`, `--accept-unverified`, `--accept-failed`) is only kept on record. It limits and delays nothing: "only the US accounts" publishes to everyone the gate shows, and "once legal signs" publishes now. Greenware doesn't guess which words mean a limit, a wait or a no. It shows every reason back once and approves nothing:
+**A reason in your own words** (`--waive-gold`, `--accept-unverified`, `--accept-failed`) is only kept on record. It limits and delays nothing: "only the US accounts" publishes to everyone the gate shows, and "once legal signs" publishes now. Greenware doesn't guess which words mean a limit, a wait or a no. It shows every reason back once, word for word, with what you accept, and takes one plain yes. In a terminal it asks you there, and Enter is a no:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate B --accept-unverified 'we have no export yet' --ack-no-standards
+Nothing was approved yet. This is your reason: --accept-unverified "we have no export yet". A reason is only kept on record. It limits and delays nothing: everything shown goes live right away. What you accept: A2, not confirmed on real records: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass.
+Approve with that on record? [y/N] › y
+```
+
+Where nobody can answer, such as in a script or an agent's shell, nothing is approved, and `gw` prints the command that is your yes:
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate B --accept-unverified 'only the US accounts' --ack-no-standards
-gw: Nothing was approved yet. This is your reason: --accept-unverified "only the US accounts". A reason is only kept on record. It limits and delays nothing: everything shown goes live right away.
+gw: Nothing was approved yet. This is your reason: --accept-unverified "only the US accounts". A reason is only kept on record. It limits and delays nothing: everything shown goes live right away. What you accept: A2, not confirmed on real records: …
 If you want that, this is your yes, with that reason on record: gw approve acme/lookalikes-01 --gate B --accept-unverified "only the US accounts" --ack-no-standards --expect 4bdb7d13… --confirm 9f2c41d07ab3. To leave it unapproved, run nothing. To send it back with your words: gw reject acme/lookalikes-01 --gate B --to plan --comment "only the US accounts".
 ```
 
 `--confirm` holds a code for exactly those words and that review. Change a word, or let the gate change, and your reason is shown back again. The board and the gates popup show it back too, and go on only when you type `yes`. The reason in a command Greenware prints (`Accepted without confirmation on real records: A2`, `Going ahead without past results`) says only what you accept, so it needs no second yes; `accept` in the board and the popup gives the same one.
+
+A reason that is itself an answer (`--waive-gold '1: ten'` while question 1 is open) is refused, and `gw` asks which you meant: it prints the command that gives it as your answer.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 

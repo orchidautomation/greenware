@@ -350,7 +350,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const list = gateAList(f, play);
         const accepts = acceptsNote(list);
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
-        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"${expectFlag(f, play)}` : "";
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject ${ref} --gate A --to research --comment "Qn: <their answer>"${expectFlag(f, play)}` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
         const tables = (loadPrereqs(playDir(f, play))?.existingTables ?? []).filter((u) => !keptTables(f, play).includes(u));
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");

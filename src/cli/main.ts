@@ -33,7 +33,7 @@ import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { ADVISED, splitAdvice } from "../core/advice.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, acceptedDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, assumedTitle, changeAssumed, expectFlag, loadQuestions, markShown, openQuestions, type ReadFrom, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
@@ -773,8 +773,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const assumed = assumedAnswers(loadQuestions(f, ref));
   const change = changeAssumed(f, play);
   if (assumed.length && change) {
-    say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
-    for (const x of assumed) say(block(assumedLine(x), "  "));
+    const took = acceptedDefaults(f, ref);
+    say(`\n${bold("assumed answers")} ${dim(`(${assumedTitle(took)}):`)}`);
+    for (const x of assumed) say(block(assumedLine(x, took), "  "));
     markShown(f, ref, assumed);
     say(dim(`  change one: ${change}`));
   }
@@ -1778,9 +1779,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       let covered: string | undefined;
       let ledger: string[] | undefined;
       try {
-        const { asPerson } = await import("./person.ts");
-        const decided = await asPerson((agreed) => decideGate(f, ref, {
-          agreed,
+        const { asPerson, withReason } = await import("./person.ts");
+        const decided = await withReason((yes) => asPerson((agreed) => decideGate(f, ref, {
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
@@ -1810,7 +1810,9 @@ async function main(argv: string[], io: Io): Promise<number> {
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
           readFrom: cmd === "reject" ? readFrom(p.str("expect"), gate) : undefined,
-        }));
+          ...yes,
+          agreed,
+        })));
         if (!decided) return 1;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);

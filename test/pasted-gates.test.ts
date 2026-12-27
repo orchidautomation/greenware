@@ -48,9 +48,25 @@ function pasteOnCopy(line: string): ReturnType<typeof paste> {
 }
 
 /** `gates`: where the play waits for the person, in order. */
-const PLAYS: { scenario: string; gates: string[]; idea?: string; gold?: boolean; env?: Partial<Record<(typeof OWN)[number], string>>; first?: () => unknown; atA?: (ref: PlayRef) => void; afterA?: (ref: PlayRef) => void }[] = [
+const PLAYS: { scenario: string; gates: string[]; idea?: string; gold?: boolean; beside?: boolean; env?: Partial<Record<(typeof OWN)[number], string>>; first?: () => unknown; atA?: (ref: PlayRef) => void; afterA?: (ref: PlayRef) => void }[] = [
   { scenario: "lookalikes", gates: ["A", "B"] },
   { scenario: "lookalikes", gold: true, gates: ["A", "B"] },
+  {
+    // Its twin is live already, so Gate B prints two ways on: unpublish that one in Clay first, or keep it, by its id.
+    scenario: "lookalikes", beside: true, gates: ["A", "B"],
+    first: async () => {
+      const ref = createPlay(t!.f, "acme", "lookalikes off last 45 days of closed-won", { id: "first" });
+      const runner = new ScriptedRunner("lookalikes");
+      await advance(t!.f, ref, { runner });
+      acceptAllDefaults(t!.f, ref);
+      for (const gate of ["A", "B"] as const) {
+        await advance(t!.f, ref, { runner, maxSteps: 20 });
+        await paste(`${approvals((await paste("gw show acme/first")).out)[0]} --no-run`);
+        expect(loadApproval(t!.f, ref, gate)?.decision).toBe("approved");
+      }
+      expect(await advance(t!.f, ref, { runner, maxSteps: 20 })).toMatchObject({ status: "done" });
+    },
+  },
   { scenario: "open-rulings", gates: ["A", "B"] },
   { scenario: "open-rulings-hold", gates: ["A", "B"] },
   { scenario: "function", idea: "Create a reusable domain-normalization function", gates: ["A", "B"] },
@@ -78,14 +94,16 @@ const PLAYS: { scenario: string; gates: string[]; idea?: string; gold?: boolean;
 
 /** What gw printed, line by line: a long command stands on several lines, each but the last ending in a backslash. */
 const whole = (text: string): string[] => text.replace(/ ?\\\n\s*/g, " ").split("\n");
+/** Each way to approve that `gw show` ends in. Whole lines: one can hold the to-dos it records before it approves. */
+const approvals = (shown: string): string[] => whole(shown.slice(shown.search(/^next:/m))).flatMap((l) => /^(?:next: |\s+(?:→ )?)(gw .*)/.exec(l)?.[1] ?? []).filter((c) => c.includes("gw approve"));
 /** Every approval and rejection in the sentences of a refusal, as a person copies it: the play, then its flags. */
 const commandsIn = (text: string): string[] =>
   [...text.matchAll(/\bgw (?:approve|reject) [\w-]+\/[\w-]+(?: --(?:no-run|as-is|ack-no-standards|json)\b| --[a-z-]+ (?:"[^"]*"|'[^']*'|(?!-)[\w:/-]+(?:\.[\w-]+)*))+/g)].map((m) => m[0]);
 /** A blank is for the person's own words. */
 const filled = (command: string): string => command.replace(/<[^<>]*>/g, "Cap the list at 10 companies");
 
-for (const { scenario, gates, idea, gold, env, first, atA, afterA } of PLAYS) {
-  test(`${scenario}${gold ? " with past results" : ""}: every command printed at Gate ${gates.join(" and Gate ")} works as pasted`, async () => {
+for (const { scenario, gates, idea, gold, beside, env, first, atA, afterA } of PLAYS) {
+  test(`${scenario}${gold ? " with past results" : beside ? " beside a live one" : ""}: every command printed at Gate ${gates.join(" and Gate ")} works as pasted`, async () => {
     t = tempFactory({ gold });
     Object.assign(process.env, env);
     await first?.();
@@ -106,9 +124,17 @@ for (const { scenario, gates, idea, gold, env, first, atA, afterA } of PLAYS) {
       // On a copy: opening the gate is part of what the person does next, and a refusal must work without it too.
       const refusal = pasteOnCopy(`gw approve acme/x --gate ${gate} --comment 'hold off until the client signs' --no-run --json`);
       const shown = await paste("gw show acme/x");
-      // Whole lines: one can hold the to-dos it records before it approves.
-      const printed = whole(shown.out.slice(shown.out.search(/^next:/m))).flatMap((l) => /^(?:next: |\s+(?:→ )?)(gw .*)/.exec(l)?.[1] ?? []).filter((c) => c.includes("gw approve"));
+      const printed = approvals(shown.out);
+      // Every gate command on the screen names the play, and at Gate B no id gw knows is left for the person to find.
+      const json = await paste("gw show acme/x --json");
+      const mentioned = [shown.out, json.out].flatMap((text) => text.replace(/\s+/g, " ").match(/\bgw (?:approve|reject|reopen) (?:--?)?[^\s"`)]+/g) ?? []);
+      expect(mentioned.filter((c) => !/ acme\/(?:x|first)$/.test(c))).toEqual([]);
+      if (gate === "B") expect([shown.out, json.out].join("\n")).not.toMatch(/--ack-live \\?"</);
       expect([shown.out, printed.length > 0]).toEqual([shown.out, true]);
+
+      // A live twin has to be unpublished in Clay before the first way, so there the person keeps it.
+      const ready = beside && gate === "B" ? printed.slice(-1) : printed;
+      if (beside && gate === "B") expect([printed.length, ready[0]]).toEqual([2, expect.stringMatching(/ --ack-live wf_\w+/)]);
 
       // Words gw won't take as a yes, which say nothing about past results.
       const refused = await refusal;
@@ -118,11 +144,11 @@ for (const { scenario, gates, idea, gold, env, first, atA, afterA } of PLAYS) {
       expect([message, offered.some((c) => c.startsWith("gw approve"))]).toEqual([message, true]);
       for (const c of offered) expect(c).toContain(`--gate ${gate}`);
 
-      const lines = [...new Set([...printed.slice(1), ...offered.map(filled)])];
+      const lines = [...new Set([...ready.slice(1), ...offered.map(filled)])];
       const results = await Promise.all(lines.map(async (line) => ({ line, ...(await pasteOnCopy(line.includes("--no-run") ? line : `${line} --no-run`)) })));
       for (const r of results) expect([r.line, r.code, r.code ? r.err : ""]).toEqual([r.line, 0, ""]);
 
-      const print = printed[0]!;
+      const print = ready[0]!;
       expect(print).not.toContain("<");
       const pasted = await paste(`${print} --no-run`);
       expect([print, pasted.code, pasted.code ? pasted.err : ""]).toEqual([print, 0, ""]);

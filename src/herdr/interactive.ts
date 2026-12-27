@@ -23,7 +23,7 @@ import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, acceptedDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
@@ -683,7 +683,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const assumed = assumedAnswers(loadQuestions(f, play));
         if (assumed.length) {
           show("Assumed answers (defaults and the agent's own answers)", bold, 0);
-          for (const x of assumed) show(plainText(`  ${assumedLine(x)}`));
+          for (const x of assumed) show(plainText(`  ${assumedLine(x, acceptedDefaults(f, play))}`));
           markShown(f, play, assumed);
           show(`  change one: ${changeAssumed(f, play)}`, dim);
         }

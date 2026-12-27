@@ -27,7 +27,7 @@ import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { type WriteSaid, writesSaid } from "../core/write-lines.ts";
 import { quotedSaid } from "../core/advice.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
+import { acceptedDefaults, assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging } from "./format.ts";
@@ -205,6 +205,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       replan: replanJson(f, play),
     };
   }
+  const took = acceptedDefaults(f, play);
   return {
     ref: refString(play),
     stage: play.stage,
@@ -219,7 +220,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     questionsPrint: questionsPrint(loadQuestions(f, play)),
-    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(f, play, x.id) })),
+    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", ...(took.has(x.id) ? { accepted: true } : {}), change: changeAssumed(f, play, x.id) })),
     stoppedOn: stoppedOn(f, play),
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),

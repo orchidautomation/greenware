@@ -2260,12 +2260,18 @@ Run the `gw approve` command it prints with your decision in place of `<your rul
 
 ### "Nothing was approved yet. This is your reason: …"
 
+In a terminal, `gw` then asks `Approve with that on record? [y/N]`: `y` approves everything the gate shows, and Enter leaves it. This refusal is what you get where nobody can answer.
+
 You gave a reason in your own words with `--accept-unverified`, `--accept-failed` or `--waive-gold`. A reason is only kept on record: it doesn't limit who is reached, and it doesn't make anything wait. `gw` doesn't guess whether yours was meant to, so it shows every one back once and approves nothing.
 
 - **You want everything the gate shows, now:** run the `gw approve` command it prints. It holds `--confirm` with a code for exactly those words on that review. With other words, or after the gate changed, your reason is shown back again.
 - **You meant a limit, a wait or a no:** run nothing, and the play stays at the gate. To have it changed, run the `gw reject` command.
 
 `--as-is` doesn't get past this. The reason in the command `gw show` prints names the checks you accept, so it works as printed. A script can't answer the question: let a person approve, or use the reason `gw` prints.
+
+### "… reads as an answer to an open question, not as a reason"
+
+What you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` starts with the number or name of an open question, or takes the recommendations. As a reason it would answer nothing. If it is your answer, run the command the message prints, which gives it with `--comment`. If it is your reason, put a word before the number and approve again.
 
 ### "Gate B: nothing was approved, because the checks that --accept-unverified … names aren't the ones open now"
 
