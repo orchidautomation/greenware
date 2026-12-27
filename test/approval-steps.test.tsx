@@ -366,6 +366,8 @@ describe("a step longer than the screen (ORCHID-781)", () => {
       const text = flat(out.join("\n"));
       for (const x of ITEMS) expect(text).toContain(x);
       expect(text).toContain("todo.n12: Connect HubSpot Type seen to approve");
+      // No line of the printed text starts with the plan's own second line.
+      expect(out.filter((l) => !l.includes("(blank = wait)")).join("\n")).not.toMatch(/^\s*Type seen to approve/m);
       await popupLines(["approve", ...Array(stops).fill(""), "seen"]);
       expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(12);
     } finally {

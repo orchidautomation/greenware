@@ -506,10 +506,11 @@ describe("a stage's pane", () => {
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
   });
 
-  test("a pane that ended with nothing said about what runs there is a finished stage, not a failed one", async () => {
-    script({ foreground: { "*": [] }, promptStatus: ["done"] });
+  test("Herdr naming no process at all in a stage's pane isn't an agent that ended: the stage finished", async () => {
+    script({ onPrompt: "sleep 1" });
     const r = run();
     await until(() => told().length === 1);
+    script({ foreground: { [loadPlay(t.f, ref).herdr.stagePaneId!]: [] } });
     expect((await r).ok).toBe(true);
   });
 

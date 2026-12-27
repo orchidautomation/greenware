@@ -1155,7 +1155,7 @@ Herdr updated itself while its server kept running, so the binary path panes inh
 
 That stage failed, and its Claude Code pane stays open so you can see what the agent did. The viewer and `gw show <client>/<play>` say why it stopped and what to run. `gw retry <client>/<play>` closes the pane and opens the next attempt in the same place; accepting, rejecting or answering past it closes it when the play reaches its next gate or question. Closing it by hand is fine too.
 
-If the pane has already closed, its agent had ended: what it showed last is in the play's folder, in `.greenware/panes/<stage>-<attempt>.txt`.
+If the pane has already closed, its agent had ended: what it showed last is in the factory's folder, in `.greenware/panes/<client>--<play>/<stage>-<attempt>.txt`.
 
 ### "Claude Code needs you to sign in (or finish its setup)"
 
@@ -1181,11 +1181,11 @@ gw retry acme/lookalikes-01
 
 ### "Claude Code ended in …'s pane before the stage finished"
 
-The Claude Code process in the stage's pane exited: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `plays/acme/lookalikes-01/.greenware/panes/research-1.txt`. Read that, then `gw retry <client>/<play>`.
+The Claude Code process in the stage's pane exited: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `.greenware/panes/acme--lookalikes-01/research-1.txt`, in the factory's folder. Read that, then `gw retry <client>/<play>`.
 
-### "Claude Code took …'s instructions and stopped at once"
+### "Herdr saw no sign of Claude Code working on …'s instructions"
 
-Claude got the stage's instructions and gave its prompt straight back. Its pane is still open and shows why: usually no connection, a usage limit, or a sign-in that ran out. Fix that, then `gw retry <client>/<play>`.
+The stage's instructions went to Claude, and in the first seconds Herdr never saw it at work. Its pane is still open and may say why: usually no connection, a usage limit, or a sign-in that ran out. Fix that, then `gw retry <client>/<play>`.
 
 ### "Claude Code never became ready in …'s pane"
 
@@ -1193,7 +1193,19 @@ Claude started, but its prompt never came up, so Greenware sent it nothing. The 
 
 ### "Left an old maestro pane open", "Left a stage's pane open" or "Left this play's old tab open"
 
-Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. A stage's pane left this way is titled `yours · …`.
+Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, its window was resized after a restart (which looks the same on Linux), somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. A stage's pane left this way is titled `yours · …`.
+
+### "Closed a finished stage's pane. You had typed something there and not sent it"
+
+The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept: the play's viewer shows them for a day and names the file they're in. The stage never saw them. To change its result, say so when you reject the next gate.
+
+### "Another gw is opening Herdr's tabs for this factory"
+
+Greenware opens and restarts the clients' boards one at a time, and another `gw` was at it for more than ten seconds. Run the command, or press the key, again.
+
+### "Not taken yet: there is more below" or "Not taken yet: read to the end first"
+
+What the gate asks is longer than the window. Press enter until its end has been on screen, then type the word or the reason. In a small window that can take several screens; making it larger starts the text again from the top.
 
 ### "… can't be approved at Gate A as it is: replan needed"
 
