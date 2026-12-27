@@ -1,6 +1,7 @@
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import type { Factory } from "./factory.ts";
 import { acceptanceWhy, gateBCoverage, gateBStandards, needsReason, notCheckedLine } from "./gates.ts";
+import { addressesNamed } from "./kept-addresses.ts";
 import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { changesNothing } from "./own-reason.ts";
@@ -27,15 +28,16 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B"): App
   if (gate === "A" || (!workflow && !buildsFunction(play.deliverable))) return steps;
   const coverage = gateBCoverage(f, play);
   const open = needsReason(coverage);
+  const address = (words: string) => addressesNamed(f, play, [words]).says || null;
   const how = `type accept, or a reason of your own. ${changesNothing("B")} ${LEAVE}`;
   if (coverage.requiresFailedAcceptance) {
     const ready = readyReason("--accept-failed", open["--accept-failed"]);
-    steps.push({ key: "failed", lines: [`Failed: ${coverage.failedIds.join(", ")}.`, `Typing accept records: "${ready}".`], ask: `To publish with ${coverage.failedIds.join(", ")} failed, ${how}`, word: null, ready, gives: (acceptFailed) => ({ acceptFailed }) });
+    steps.push({ key: "failed", lines: [`Failed: ${coverage.failedIds.join(", ")}.`, `Typing accept records: "${ready}".`], ask: `To publish with ${coverage.failedIds.join(", ")} failed, ${how}`, word: null, ready, address, gives: (acceptFailed) => ({ acceptFailed }) });
   }
   if (coverage.requiresAcceptance) {
     const ids = open["--accept-unverified"].join(", ");
     const ready = readyReason("--accept-unverified", open["--accept-unverified"]);
-    steps.push({ key: "unverified", lines: [`Not confirmed on real records: ${ids}.`, ...acceptanceWhy(coverage), ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : []), `Typing accept records: "${ready}".`], ask: `To publish with ${ids} unverified, ${how}`, word: null, ready, gives: (acceptUnverified) => ({ acceptUnverified }) });
+    steps.push({ key: "unverified", lines: [`Not confirmed on real records: ${ids}.`, ...acceptanceWhy(coverage), ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : []), `Typing accept records: "${ready}".`], ask: `To publish with ${ids} unverified, ${how}`, word: null, ready, address, gives: (acceptUnverified) => ({ acceptUnverified }) });
   }
   if (!workflow) return steps;
   const live = liveSiblingsAtGateB(f, play);
@@ -63,9 +65,10 @@ export const givenWith = (a: Given, b: Given): Given => ({ ...a, ...b, ...(a.con
 
 /** A reason in their own words, shown back: only yes, typed, gives it. */
 function shownBackStep(step: ApprovalStep, words: string): ApprovalStep {
+  const address = step.address?.(words);
   return {
     key: step.key,
-    lines: [`Nothing is approved yet. Your reason: "${shownBack(words, 400)}"`, changesNothing("B"), "To change what goes live, leave without approving, then reject with those words."],
+    lines: [`Nothing is approved yet. Your reason: "${shownBack(words, 400)}"`, changesNothing("B"), ...(address ? [address] : []), "To change what goes live, leave without approving, then reject with those words."],
     ask: `Type yes to approve everything shown, with that reason on record. ${LEAVE}`,
     word: "yes",
     gives: () => ({ ...step.gives(words), confirmed: [words] }),

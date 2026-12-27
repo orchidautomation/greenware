@@ -5,7 +5,7 @@ import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "nod
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
-import { addressRule, againAsIs, hidingAddresses, refuseAddresses } from "./kept-addresses.ts";
+import { addressRule, sameCommand, hidingAddresses, refuseAddresses } from "./kept-addresses.ts";
 import { type Factory, FactoryError } from "./factory.ts";
 import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
 import { isHeld } from "./hold.ts";
@@ -407,7 +407,8 @@ function changeWith(play: PlayState, words: string, read: string, opts: { answer
   return `Get it to Gate A first: gw ${play.status === "ready" ? "run" : "retry"} ${ref}, then: ${reject}`;
 }
 
-const inStage = () => Boolean(process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF);
+/** Whether a stage's agent runs this. */
+export const inStage = (): boolean => Boolean(process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF);
 
 /**
  * Refuses a decision that is only a person's when it comes from inside a stage session, as gw accept does: the engine sets
@@ -549,7 +550,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
       throw new FactoryError(`${state}. ${changeCommand(f, play, words, { answers: true, typed: opts.vouched?.typed, from })}`);
     }
     if (answer !== null && !answer.trim()) throw new FactoryError("Answer is empty");
-    refuseAddresses(f, play, addressRule(f, play), [answer], { nothing: `${id} wasn't answered`, again: againAsIs("answer", ref, ` ${id}${opts.standing ? " --standing" : ""}${goOnWords(opts.vouched?.typed, "<…>")}`, ' "<the same words>"'), vouched: opts.vouched });
+    refuseAddresses(f, play, addressRule(f, play), [answer], { nothing: `${id} wasn't answered`, again: sameCommand("answer", ref, ` ${id}${opts.standing ? " --standing" : ""}${goOnWords(opts.vouched?.typed, "<…>")}`, ' "<the same words>"'), vouched: opts.vouched });
     const read = answer === null ? { answer: null } : readAnswer(f, ref, item, answer);
     const typed = read.answer;
     if (opts.standing && !typed) throw new FactoryError("A standing answer is the person's own words; the default can't be marked standing.");

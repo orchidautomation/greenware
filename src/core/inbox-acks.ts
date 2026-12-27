@@ -65,13 +65,13 @@ export function parseDuration(text: string): number {
 }
 
 /** Acknowledge (or, with `untilMs`, snooze) an item as it stands now. */
-export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: { untilMs?: number; by?: string; now?: Date; vouched?: Vouched } = {}): Ack {
+export function acknowledge(f: Factory, item: InboxItem, reason: string, opts: { untilMs?: number; /** `untilMs` as it was typed, for the same command again. */ for?: string; by?: string; now?: Date; vouched?: Vouched } = {}): Ack {
   if (!reason.trim()) throw new FactoryError("A reason is required: say why this item doesn't need anyone (--reason \"…\")");
   refuseSecrets(reason, "--reason", opts.vouched); // committed with the client's files
   if (item.play) {
     const ref = parseRef(item.play);
     const play = loadPlay(f, ref);
-    refuseAddresses(f, play, addressRule(f, play), [reason], { nothing: `${item.play} wasn't hidden`, again: `gw inbox ${opts.untilMs ? "snooze" : "ack"} ${item.key} --reason "<the same words>" --as-is`, vouched: opts.vouched });
+    refuseAddresses(f, play, addressRule(f, play), [reason], { nothing: `${item.play} wasn't hidden`, again: `gw inbox ${opts.untilMs ? "snooze" : "ack"} ${item.key} --reason "<the same words>"${opts.untilMs && opts.for ? ` --for ${opts.for.trim()}` : ""}`, vouched: opts.vouched });
   }
   const now = opts.now ?? new Date();
   const ack: Ack = {

@@ -105,7 +105,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   retry: { value: ["from", "looked"], boolean: ["json", "detach", "clear-rows", "fresh-budget"], positionals: ["<client>/<play>"] },
   "todo done": { value: ["value"], boolean: ["not-a-secret", "json"], positionals: ["<client>/<play>", "<key>"] },
   "todo recreate": { boolean: ["json", "detach"], positionals: ["<client>/<play>", "<key>"] },
-  stop: { value: ["comment"], boolean: ["not-a-secret", "as-is", "force", "json"], positionals: ["<client>/<play>"] },
+  stop: { value: ["comment"], boolean: ["not-a-secret", "force", "json"], positionals: ["<client>/<play>"] },
   action: { boolean: ["confirm"], repeatable: ["acknowledge-unowned"], positionals: ["<client>/<play>"] },
   pause: { value: ["workflow"], repeatable: ["also"], boolean: ["json"], positionals: ["<client>/<play>"] },
   // Without a play: every play whose run died. With one: what `gw pause` stopped.
@@ -120,7 +120,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   models: { boolean: ["json"], positionals: [] },
   "bench run": { int: ["trials"], boolean: ["json", "yes", "keep"], positionals: ["<suite>"] },
   "bench list": { boolean: ["json"], positionals: [] },
-  inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "as-is", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
+  inbox: { value: ["client", "reason", "for"], boolean: ["not-a-secret", "json", "line", "all", "notify", "hook"], positionals: ["<ack|snooze>", "<key>"] },
   check: { boolean: ["all", "json", "quiet"], positionals: ["<client>"] },
   blueprints: { boolean: ["json"], positionals: [] },
   "blueprint show": { boolean: ["json"], positionals: ["<id>"] },

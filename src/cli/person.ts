@@ -2,6 +2,7 @@ import { FactoryError } from "../core/factory.ts";
 import { type ApprovalFlags, ReasonShown } from "../core/gates.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
 import { AddressError, KEEP_ADDRESS } from "../core/kept-addresses.ts";
+import { inStage } from "../core/questions.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { visible } from "../core/reasons.ts";
@@ -57,7 +58,7 @@ export async function askingOfAddresses<T>(run: (address: readonly string[]) => 
     try {
       return await run(said);
     } catch (e) {
-      if (!(e instanceof AddressError) || !at.tty) throw e;
+      if (!(e instanceof AddressError) || !at.tty || inStage()) throw e;
       for (const x of wrap(visible(e.why), termWidth())) at.print(yellow(x));
       const asker = at.ask();
       try {

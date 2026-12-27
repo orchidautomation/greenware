@@ -516,6 +516,8 @@ export interface ApprovalStep {
   word: string | null;
   /** The reason gw writes itself, naming exactly what is accepted: typing accept gives it. */
   ready?: string;
+  /** What to say of an email address in a reason of their own, where one is asked about before it is saved. */
+  address?: (words: string) => string | null;
   /** What it adds to the approval. */
   gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "confirmed" | "ackLive" | "ackNoStandards">;
 }
