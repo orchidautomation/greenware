@@ -1501,6 +1501,90 @@
      "placeholder": "<n>"
     }
    ]
+  },
+  "workflows runs export start": {
+   "arguments": [
+    {
+     "name": "workflowId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--run-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--status",
+     "arg": "required",
+     "placeholder": "<status>"
+    },
+    {
+     "flag": "--created-after",
+     "arg": "required",
+     "placeholder": "<datetime>"
+    },
+    {
+     "flag": "--created-before",
+     "arg": "required",
+     "placeholder": "<datetime>"
+    },
+    {
+     "flag": "--batch-id",
+     "arg": "required",
+     "placeholder": "<id>"
+    },
+    {
+     "flag": "--query",
+     "arg": "required",
+     "placeholder": "<query>"
+    },
+    {
+     "flag": "--node",
+     "arg": "required",
+     "placeholder": "<nodeId[:path]>"
+    },
+    {
+     "flag": "--output",
+     "arg": "required",
+     "placeholder": "<path>"
+    },
+    {
+     "flag": "--wait",
+     "arg": "optional",
+     "placeholder": "[seconds]"
+    }
+   ]
+  },
+  "workflows runs export get": {
+   "arguments": [
+    {
+     "name": "exportId",
+     "required": true
+    }
+   ],
+   "options": [
+    {
+     "flag": "--output",
+     "arg": "required",
+     "placeholder": "<path>"
+    },
+    {
+     "flag": "--wait",
+     "arg": "optional",
+     "placeholder": "[seconds]"
+    }
+   ]
+  },
+  "workflows runs export cancel": {
+   "arguments": [
+    {
+     "name": "exportId",
+     "required": true
+    }
+   ],
+   "options": []
   }
  },
  "probes": [

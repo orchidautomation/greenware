@@ -117,7 +117,7 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
     "tables get") echo '{"id":"t_demo123","type":"regular","workspace":{"id":"ws_demo"}}';;
     "workflows nodes") echo '{"node":{"id":"n_output","name":"[GREENWARE] result t_demo123","nodeType":"code"}}';;
-    "workflows runs") cp "${raw}" "\${!#}"; echo '{"status":"finished","workspace":{"id":"ws_demo"}}';;
+    "workflows runs") if [ "$3" = list ]; then echo '{"data":[{"runId":"wfr_1","createdAt":"2026-12-08T09:00:00.000Z"},{"runId":"wfr_0","createdAt":"2026-11-08T09:00:00.000Z"}],"workspace":{"id":"ws_demo"}}'; exit 0; fi; cp "${raw}" "\${!#}"; echo '{"status":"finished","workspace":{"id":"ws_demo"}}';;
   `);
   approve(destination);
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
@@ -131,7 +131,12 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   expect(validateStage("build", dir, t.f.config)).toEqual([]);
   writeFileSync(join(dir, "snapshot.json"), JSON.stringify(signRecord(t.f.root, { workflowId: build.workflowId, snapshotId: "snap_1", takenAt: "now", estimatedCredits: null })));
   expect(() => exportResults(t.f, ref, { table: "t_wrong" })).toThrow(/not a Gate A-approved destination/);
+  // A table is the client's, so only live runs reach its file: none before the play is published.
+  expect(() => exportResults(t.f, ref, { table })).toThrow(/isn't published, so it has no live runs/);
+  expect(() => exportResults(t.f, ref, { table, testRuns: true })).toThrow(/live runs only/);
+  writeFileSync(join(dir, "published.json"), JSON.stringify({ workflowId: "wf_output", publishedAt: "2026-12-01T00:00:00.000Z" }));
   const out = exportResults(t.f, ref, { table });
+  expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).toMatch(/export start wf_output --node n_output --run-id wfr_1 --wait/);
   expect(out.path).toBe(join(dir, "deliverables", `${table}.csv`));
   expect(readFileSync(out.path, "utf8")).toBe('"company","count"\r\n"Acme, Inc.","2"\r\n');
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((s) => s.startsWith("tables"))).toEqual([`tables get ${table}`]);

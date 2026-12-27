@@ -35,7 +35,7 @@ const res = node("result", {
   nodeType: "code",
   name: "[GREENWARE] result",
   code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": context.get_input("status"), "buyers": context.get_input("buyers") or []}\n',
-  outputSchema: { domain: "string", status: "string" },
+  outputSchema: { domain: "string", status: "string", buyers: { type: "array" } },
   incomingEdges: [{ sourceNode: ppl }, { sourceNode: fit, isDefaultRoute: true }],
 });
 const v = gw("workflows", "graph", "validate", wf);

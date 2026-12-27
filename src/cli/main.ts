@@ -154,9 +154,10 @@ Run and watch
       the full-screen board of every play: pick one to see what it needs now
       (plays × stages, inbox, gates, graph, contract, log, cost); --client: one
       client's board (its plays, what needs you, its workflows, onboarding)
-  gw export <client>/<play> [--status completed] [--table t_ID]
-      the play's results as deliverables/results.csv
-      (its [GREENWARE] result node, from Clay's run export)
+  gw export <client>/<play> [--status completed] [--test-runs] [--table t_ID]
+      the play's results as deliverables/results.csv: a row per live run, a
+      column per field its [GREENWARE] result node returned
+      --test-runs: test runs too, marked in a column greenware_test_run
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
       one reader's brief of the play, opening with its data flow
@@ -1604,8 +1605,14 @@ async function main(argv: string[], io: Io): Promise<number> {
     }
     case "export": {
       const { exportResults } = await import("../core/results.ts");
-      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table") });
+      const r = exportResults(f, refArg(need(p.positional[0], "play"), f), { status: p.str("status"), table: p.str("table"), testRuns: p.bool("test-runs") });
+      const s = (n: number) => (n === 1 ? "" : "s");
       console.log(`✓ Results of ${r.workflowId} (node ${r.nodeId}) → ${r.path}`);
+      console.log(`  ${r.rows} row${s(r.rows)}: ${r.columns.join(", ")}`);
+      if (r.tests) console.log(p.bool("test-runs") ? `  Test runs are in it too: greenware_test_run says which. Don't hand it to a client` : `  ${r.tests} test run${s(r.tests)} left out (--test-runs adds ${r.tests === 1 ? "it" : "them"}, marked)`);
+      if (r.withoutResult) console.log(`  ${r.withoutResult} run${s(r.withoutResult)} ended before the result step, so ${r.withoutResult === 1 ? "it has" : "they have"} no row`);
+      if (r.unnamed) console.log(yellow(`  ⚠ ${r.unnamed} test${s(r.unnamed)} started since it went live never named ${r.unnamed === 1 ? "its" : "their"} runs, so a test row may be in the file: check it before you hand it over`));
+      if (r.missing.length) console.log(yellow(`  ⚠ deliverables/README.md names ${r.missing.join(", ")}, which no result has`));
       return 0;
     }
     case "questions": {

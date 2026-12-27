@@ -83,6 +83,8 @@ const SMALL_CALLS: Call[] = [
 /** What a workspace holds. The twin answers every read from the one it entered. */
 export interface TwinWorld {
   records: Record<EntityType, TwinRecord[]>;
+  /** The records before any run saved on them, where one has (twin-saved-records.ts). */
+  started?: Record<EntityType, TwinRecord[]>;
   dealFields: DealField[];
   deals: (now: number) => Deal[];
   calls: Call[];
@@ -96,12 +98,14 @@ export interface TwinWorld {
   /** The simulated CRM's tables, where the workspace has its own (twin-crm.ts holds the small one's). */
   crm?: Record<string, () => Record<string, Value>[]>;
 }
-const SMALL: TwinWorld = { records: SMALL_RECORDS, dealFields: SMALL_DEAL_FIELDS, deals: smallDeals, calls: SMALL_CALLS, signals: [] };
+export const SMALL: TwinWorld = { records: SMALL_RECORDS, dealFields: SMALL_DEAL_FIELDS, deals: smallDeals, calls: SMALL_CALLS, signals: [] };
 let world = SMALL;
 
 /** The records and deal fields of the workspace in use: bindings that follow `enterWorld`, the small workspace outside a call. */
 export let RECORDS = SMALL.records;
 export let DEAL_FIELDS = SMALL.dealFields;
+/** What the CRM and the company directory know: a save on an Audiences record reaches neither. */
+export const startedRecords = () => world.started ?? world.records;
 export const deals = (now = Date.now()): Deal[] => world.deals(now);
 export const crmTables = (): TwinWorld["crm"] => world.crm;
 

@@ -8,6 +8,7 @@ import { readJson, sha256, writeJson } from "../core/fsutil.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
+import { triggerAudience } from "../core/golive.ts";
 import { type FaultRule, faultError, loadTwinConfig, nextFault, nextRunCost, runTicks, saveTwinConfig, twinDir, twinLockPath } from "./twin-faults.ts";
 import { emptyLifecycles, LIFECYCLE_COMMANDS, Lifecycles, twinLifecycle } from "./twin-lifecycles.ts";
 import { sleepSync, withTwinLock } from "./twin-store.ts";
@@ -17,8 +18,10 @@ import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAc
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { SEARCH_RECORDS } from "./twin-directory.ts";
 import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
+import { type ExportedRun, RUN_EXPORT_COMMANDS, RunExport, runExport } from "./twin-run-export.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
+import { readSavedRecords, type SavedRecords, savedRecordsPath, saveOnRecord, withSaved } from "./twin-saved-records.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
 import { DEFAULT_WORKSPACE, REALISTIC, startingState, statePath, wantedWorkspace, worldOf, worldRead } from "./twin-world/index.ts";
 
@@ -104,6 +107,8 @@ const State = z.object({
   searchResultsUsed: z.number().default(0),
   // Audience CSV exports (Clay CLI 1.32 audiences export start / get).
   exports: z.record(z.string(), z.object({ segmentId: z.string(), fields: z.array(z.string()), total: z.number(), createdAt: z.string() })).default({}),
+  // Exports of a workflow's runs (Clay CLI 1.39 workflows runs export start / get / cancel).
+  runExports: z.record(z.string(), RunExport).default({}),
   clock: z.number().default(0),
   // A function, not a value: zod shallow-clones a default object, so one shared value would share its nested maps
   // across every fresh state in the process (a signal made under one factory would appear in the next).
@@ -306,6 +311,7 @@ const RECORDED_ONLY = new Set([
   "workflows runs steps", "workflows runs entries", "workflows runs query reference", "workflows runs query run", "workflows code test",
   "workflows nodes create-account-agent", "workflows nodes upgrade-to-account-agent", "workflows graph format", "workflows groups add-nodes",
   "workflows sources list", "budgets list", "claygents list", "audiences records search-calls",
+  ...RUN_EXPORT_COMMANDS,
 ]);
 const STEP_STATUSES = ["pending", "active", "waiting", "paused", "completed", "failed"];
 const ENTRY_STATUSES = ["succeeded", "failed", "pending", "in_progress"];
@@ -317,15 +323,16 @@ type DatasetRow = Pick<z.infer<typeof Row>, "origin" | "label" | "inputs" | "rec
  * The rows a trigger's own source holds from index `from`, with the origin live Clay gives them: search for Find
  * leads hits, csv for the linked file, record for audience members, ai for rows generated against a manual or
  * webhook input schema. Never "source", and never "manual": that is what a row added by value gets.
+ * `members`: who is in the saved audience the trigger runs on; undefined for a trigger that runs on none.
  */
-function sourceRows(t: z.infer<typeof Trigger>, from: number, count: number): { rows: DatasetRow[]; hasMore: boolean } {
+function sourceRows(t: z.infer<typeof Trigger>, from: number, count: number, members?: ReadonlySet<number>): { rows: DatasetRow[]; hasMore: boolean } {
   const label = (inputs: Record<string, unknown>) => String(Object.values(inputs).find((v) => typeof v === "string" || typeof v === "number") ?? "");
   const take = <T>(all: T[], make: (x: T) => DatasetRow) => ({ rows: all.slice(from, from + count).map(make), hasMore: from + count < all.length });
   const type = t.triggerType;
   if (type === "csv_upload") return take<Record<string, unknown>>(t.csvRows ?? CSV_ROWS, (inputs) => ({ origin: "csv", label: label(inputs), inputs }));
   if (type.startsWith("audience_")) {
     const entity: EntityType = t.settings.entityType === "CONTACT" ? "people" : "companies";
-    return take(RECORDS[entity], (r) => ({ origin: "record", label: label(r.fields), inputs: { ...r.fields }, record: { id: r.id } }));
+    return take(RECORDS[entity].filter((r) => !members || members.has(r.id)), (r) => ({ origin: "record", label: label(r.fields), inputs: { ...r.fields }, record: { id: r.id } }));
   }
   if (type === "action_source_scheduled") {
     const entity = ((t.settings.dataSource as { entityType?: string } | undefined)?.entityType === "people" ? "people" : "companies") as EntityType;
@@ -598,6 +605,8 @@ function pinnedByOtherLogins(root: string, home: string): Set<string> {
 
 export class ClayTwin {
   private rowFailures: FaultRule["rows"];
+  /** What runs saved on the workspace's records, for the call in hand; `changed` once one of its runs saved something. */
+  private saved: { records: SavedRecords; changed: boolean } = { records: { people: {}, companies: {} }, changed: false };
   constructor(
     private readonly root: string,
     private readonly options: { workspaceName?: string; configHome?: string; cliVersion?: string; /** Tests only: a machine without Python. */ python?: null } = {},
@@ -662,6 +671,8 @@ export class ClayTwin {
   }
   private save(s: State) {
     writeJson(this.statePath(), s);
+    if (this.saved.changed) writeJson(savedRecordsPath(this.root, activeWorkspace.id), this.saved.records);
+    this.saved.changed = false;
   }
   /** Clay re-creates a node's incoming edges on every create or update: same endpoints, new edge ids. */
   private recreateEdges(s: State, n: NodeT) {
@@ -676,6 +687,17 @@ export class ClayTwin {
   private id(s: State, prefix: string) {
     s.seq += 1;
     return `${prefix}_twin${s.seq}`;
+  }
+  /** The rows a trigger's own source holds now: for one on a saved audience, the records its filter matches. */
+  private sourceRows(s: State, t: z.infer<typeof Trigger>, from: number, count: number) {
+    const audience = s.audiences.find((a) => a?.id === triggerAudience(t.settings));
+    if (!audience) return sourceRows(t, from, count);
+    try {
+      return sourceRows(t, from, count, new Set(matchFilter(audience.entityType as EntityType, audience.filter, (e) => this.fieldTypes(s, e))));
+    } catch (e) {
+      if (e instanceof UnmodelledScope) throw new CodeUnavailable(`the audience this trigger runs on: ${e.message}`, "Add rows by record id instead (test-data add --rows)");
+      throw e;
+    }
   }
   /** The trigger whose test dataset a test-data command reads: --trigger, or the only trigger that has one. */
   private datasetTrigger(w: Wf, id: string | undefined): z.infer<typeof Trigger> | TwinResult {
@@ -1055,26 +1077,15 @@ export class ClayTwin {
   exec(args: string[], cwd: string, scenario = process.env.GW_SCENARIO): TwinResult | null {
     // Help never resolves a workspace or touches state; clayx answers it from the command list.
     if (args.includes("--help") || args.includes("-h") || args[0] === "help") return null;
-    // The whole call runs under the store lock, so concurrent gw processes see one call at a time.
     let ws: TwinWorkspace | undefined;
-    const result = withTwinLock(twinLockPath(this.root), () => {
-      ws = this.workspace();
-      const previous = activeWorkspace;
-      const previousVersion = activeCliVersion;
-      activeWorkspace = ws;
-      activeCliVersion = this.options.cliVersion ?? PINNED_CLAY_VERSION;
-      let leaveWorld = () => {};
+    const result = this.inWorkspace((entered) => {
+      ws = entered;
       try {
-        leaveWorld = enterWorld(worldOf(this.workspaceKind()));
         return this.guarded(args, cwd, scenario);
       } catch (e) {
         if (!(e instanceof CodeUnavailable)) throw e;
         // The same answer as any command the twin has no model of (clayx), and nothing was saved.
         return { exitCode: 80, stdout: "", stderr: `${JSON.stringify({ error: { code: "twin_unsupported", message: `Simulated Clay does not model ${e.message}`, retryable: false, hint: e.hint } })}\n` };
-      } finally {
-        leaveWorld();
-        activeWorkspace = previous;
-        activeCliVersion = previousVersion;
       }
     });
     const name = process.env.GW_TWIN_WORKSPACE_NAME ?? this.options.workspaceName;
@@ -1082,6 +1093,56 @@ export class ClayTwin {
     const json = JSON.parse(result.stdout) as { workspace?: unknown };
     if (!json.workspace) return result;
     return { ...result, stdout: `${JSON.stringify({ ...json, workspace: { id: ws.id, name } })}\n` };
+  }
+
+  /** Runs under the store lock, so concurrent gw processes see one call at a time, in this login's workspace with what its runs saved. */
+  private inWorkspace<T>(act: (ws: TwinWorkspace) => T): T {
+    return withTwinLock(twinLockPath(this.root), () => {
+      const ws = this.workspace();
+      const previous = activeWorkspace;
+      const previousVersion = activeCliVersion;
+      activeWorkspace = ws;
+      activeCliVersion = this.options.cliVersion ?? PINNED_CLAY_VERSION;
+      let leaveWorld = () => {};
+      try {
+        this.saved = { records: readSavedRecords(this.root, ws.id), changed: false };
+        leaveWorld = enterWorld(withSaved(this.saved.records, worldOf(this.workspaceKind())));
+        return act(ws);
+      } finally {
+        leaveWorld();
+        activeWorkspace = previous;
+        activeCliVersion = previousVersion;
+      }
+    });
+  }
+
+  /**
+   * What Clay does by itself when a published workflow's trigger fires: one run of the published version for each row the
+   * trigger's source holds now. No `clay` command starts one, so a test of a second week calls this. Returns the runs' ids.
+   */
+  livePass(workflowId: string): string[] {
+    return this.inWorkspace(() => {
+      const s = this.load();
+      const w = s.workflows[workflowId];
+      const graph = w?.publishedSnapshotId ? w.publishedGraphs[w.publishedSnapshotId] : undefined;
+      if (!w || !graph) throw new Error(`${workflowId} is not published on simulated Clay`);
+      const live = { ...w, nodes: graph.nodes, triggers: graph.triggers };
+      const ids: string[] = [];
+      // A webhook or a manual trigger fires when somebody sends it something, never by itself.
+      const firing = live.triggers.filter((t) => !["webhook", "manual"].includes(t.triggerType) && w.triggers.some((x) => x.id === t.id && x.status === "live"));
+      for (const trigger of firing) {
+        const inputs = this.sourceRows(s, trigger, 0, Infinity).rows.map(triggerOutput);
+        const made = inputs.map(() => ({ id: this.id(s, "wfr"), workflowId, rowId: "live", snapshotId: w.publishedSnapshotId!, startedAt: new Date().toISOString(), status: "completed", dataCreditsUsed: 0, actionCreditsUsed: 0, triggerId: trigger.id }));
+        const ran = runGraph(this.world(s, live, { spent: 0 }), inputs.map((x) => ({ outputs: { [trigger.nodeId]: x } })));
+        for (const [i, run] of made.entries()) {
+          s.runs[run.id] = run;
+          this.recordRun(run, inputs[i]!, ran[i]!, { data: 0, action: 0 });
+        }
+        ids.push(...made.map((r) => r.id));
+      }
+      this.save(s);
+      return ids;
+    });
   }
 
   /** Injected faults (twin-faults.ts) and held approval requests wrap a call. */
@@ -1210,6 +1271,10 @@ export class ClayTwin {
         return known && { outputSchema: known.outputSchema };
       },
       claygent: (id) => (Object.hasOwn(s.claygents, id) ? s.claygents[id] : undefined),
+      saveRecord: (entity, id, fields) => {
+        this.saved.changed = true;
+        return saveOnRecord(this.saved.records, entity, id, fields);
+      },
       sent: (call) => appendFileSync(outsideCallsPath(this.root), `${JSON.stringify({ workflowId: w.id, ...call })}\n`),
     };
   }
@@ -1268,7 +1333,14 @@ export class ClayTwin {
     if (!this.followsGraph()) return;
     // ASSUMED: a test-data run's batch id. Its form is recorded only for a CSV upload ("csv_upload:job_1").
     const batchId = `test_data:${runs[0]?.id ?? ""}`;
-    const input = (run: z.infer<typeof Run>) => triggerOutput(trigger.testRows.find((r) => r.id === run.rowId)!);
+    // A row of an Audiences record holds the record, which Clay reads as it starts the run: the run gets what the record
+    // says by then (`test-data run --help`: a record "no longer readable" starts none).
+    const entity: EntityType = trigger.settings.entityType === "CONTACT" ? "people" : "companies";
+    const inputs = new Map(trigger.testRows.map((r) => {
+      const record = r.record && RECORDS[entity].find((x) => x.id === r.record!.id);
+      return [r.id, triggerOutput(record ? { ...r, inputs: { ...record.fields } } : r)];
+    }));
+    const input = (run: z.infer<typeof Run>) => inputs.get(run.rowId)!;
     for (const run of runs) Object.assign(run, { triggerId: trigger.id, batchId });
     const started = runs.filter((run) => run.status !== "failed");
     const ran = runGraph(this.world(s, w, { spent: 0 }), started.map((run) => ({ outputs: { [trigger.nodeId]: input(run) } })));
@@ -2000,7 +2072,7 @@ export class ClayTwin {
         if (key === "workflows test-data list") return ok({ trigger: { id: trigger.id }, data: trigger.testRows.map(liveRow) });
         if (key === "workflows test-data seed") {
           if (trigger.testRows.length || trigger.seeded) return ok({ trigger: { id: trigger.id }, seeded: false, data: trigger.testRows.map(liveRow) });
-          const { rows } = sourceRows(trigger, 0, 10);
+          const { rows } = this.sourceRows(s, trigger, 0, 10);
           trigger.testRows = draw(rows);
           trigger.seeded = true;
           trigger.drawn = rows.length;
@@ -2011,7 +2083,7 @@ export class ClayTwin {
           let hasMore = false;
           if (rawCount !== undefined) {
             if (trigger.triggerType === "action_source_scheduled") return bad("--count is not available on a Find leads trigger; use test-data seed for its first hits");
-            const more = sourceRows(trigger, trigger.drawn, Number(rawCount));
+            const more = this.sourceRows(s, trigger, trigger.drawn, Number(rawCount));
             trigger.drawn += more.rows.length;
             added.push(...draw(more.rows));
             hasMore = more.hasMore;
@@ -2170,6 +2242,26 @@ export class ClayTwin {
           (nodeId === undefined || x.nodeId === nodeId) && (status === undefined || x.status === status) && (!stepIds || stepIds.includes(x.stepId)) &&
           !(parsed!.flags.has("--parent-only") && x.stepType === "entry") && !(parsed!.flags.has("--entries-only") && x.stepType !== "entry"));
         return ok({ data: rows });
+      }
+      case "workflows runs export start":
+      case "workflows runs export get":
+      case "workflows runs export cancel": {
+        const exported = (r: z.infer<typeof Run>): ExportedRun => {
+          const view = this.runView(s, r);
+          const record = this.runRecord(r.id);
+          return { id: r.id, status: view.status, createdAt: Date.parse(r.startedAt ?? ""), ...(r.batchId ? { batchId: r.batchId } : {}), data: view.data, action: view.action, ...(record ? { record: { input: record.input, steps: this.stepsShown(s, r) } } : {}) };
+        };
+        return runExport(key, args, parsed!, {
+          exports: s.runExports, cwd, ok, statuses: RUN_STATUSES,
+          workflow: (id) => {
+            const w = getWf(id);
+            return "exitCode" in w ? w : { nodes: w.nodes, runs: Object.values(s.runs).reverse().filter((r) => r.workflowId === w.id).map(exported) };
+          },
+          run: (id) => exported(s.runs[id]!),
+          newId: () => this.id(s, "ej"),
+          save: () => this.save(s),
+          invalid: (option, value, why) => invalidOption(key, option, value, why),
+        });
       }
       case "workflows runs query run": {
         const query = parsed!.flags.get("--query");

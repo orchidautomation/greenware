@@ -121,7 +121,7 @@ A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`,
 gw export initech/lookalikes-csv
 ```
 
-reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`. `--status` picks which runs (default `completed`). It's a read, so it needs no gate. Simulated Clay doesn't model run exports, so `gw export` works against a live workspace only.
+reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`: a row per live run, a column per field the node returns. `--status` picks which runs (default `completed`). Test runs are left out; `--test-runs` adds them, marked. It's a read, so it needs no gate.
 
 ## Holdouts from a CRM
 

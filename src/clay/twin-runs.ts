@@ -4,7 +4,7 @@ import { nodeFacts } from "../core/golive.ts";
 import { actionReach } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { directoryAnswer } from "./twin-directory.ts";
-import { deals, type EntityType, RECORDS } from "./twin-records.ts";
+import { deals, type EntityType, RECORDS, type TwinRecord } from "./twin-records.ts";
 import { isObject, outputProblem, pick, resultSchema, schemaOf, simulate, simulatedId } from "./twin-simulate.ts";
 import { z } from "zod";
 
@@ -49,6 +49,8 @@ export const Step = z.object({
   simulated: z.literal(true).optional(),
   /** Real Clay would fail this step, or one inside the function it calls, and simulated Clay let it pass: why. Verify counts no such step. */
   clayWouldFail: z.string().optional(),
+  /** It completed a save to an Audiences record that changed nothing there, for every item of a Repeat: why. Verify and Gate B count no such save as tested. */
+  savedNothing: z.string().optional(),
   /** A Repeat step's items. */
   entries: z.array(Entry).optional(),
 });
@@ -90,6 +92,8 @@ export interface World {
   /** A workflow function: another draft of this twin, or one the catalog only describes. */
   workflowFunction: (id: string) => { world: World; outputs: Record<string, { sourceNodeId: string; path: string }> } | { outputSchema: unknown } | undefined;
   claygent: (id: string) => Claygent | undefined;
+  /** Saves fields on a person's or company's record, or on a new one (null), and returns its id. */
+  saveRecord: (entity: EntityType, id: number | null, fields: TwinRecord["fields"]) => number;
   /** Notes a step that would have sent or written outside Clay had it been real. */
   sent: (call: { step: string; does: string; times: number }) => void;
 }
@@ -176,6 +180,8 @@ interface Outcome {
   simulated?: true;
   /** Why real Clay would fail the step that simulated Clay completes. */
   clayWouldFail?: string;
+  /** Why a save to an Audiences record changed nothing there. */
+  savedNothing?: string;
 }
 /** A node ready to run for one job (and one item of a Repeat): the inputs it resolved, and how to read more. */
 interface Call {
@@ -237,6 +243,7 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
       const step = items ? repeated(world, n, calls, mine, items) : single(world, n, calls[0]!, mine[0]!);
       const wouldFail = [...new Set(mine.flatMap((o) => o.clayWouldFail ?? []))];
       // Under ignore_errors real Clay leaves out the items it fails, and the step fails only when none is left.
+      if (mine.length && mine.every((o) => o.savedNothing !== undefined)) step.savedNothing = [...new Set(mine.map((o) => o.savedNothing))].join("; ");
       if (wouldFail.length && !(items && goesOn(n, mine))) step.clayWouldFail = wouldFail.join("; ");
       // Inputs the source run recorded came from the same steps the node reads now.
       const { start } = run.job;
@@ -581,7 +588,7 @@ function tool(world: World, n: Node, c: Call): Outcome {
   }
   const action = world.action(String(t.actionPackageId), String(t.actionKey));
   if (!action) return { error: `${String(t.actionPackageId)}/${String(t.actionKey)} is not in the workspace catalog` };
-  if (/^(?:upsert|update)-audiences-record$/.test(action.actionKey)) return audienceWrite(c.inputs, done);
+  if (/^(?:upsert|update)-audiences-record$/.test(action.actionKey)) return audienceWrite(world, c.inputs, done);
   if (action.actionKey === "lookup-audiences-record") {
     const entity: EntityType = /contact|people|person/i.test(String(c.inputs.entity_type ?? "")) ? "people" : "companies";
     const domain = String(c.inputs.domain ?? "").trim().toLowerCase();
@@ -624,15 +631,31 @@ function recordedAction(action: CatalogTool, droppedOf: (inputs: Fields) => stri
   return { output: { success: true, result }, notes: [action.actionKey === "outreach-create-task" ? NOTHING_SENT : didNotRun(action), ...notes], simulated: true };
 }
 
-/** Writes change no stored record: the answer says which record Clay would have matched, by the lookup fields. */
-function audienceWrite(inputs: Fields, done: (result: unknown, note: string) => Outcome): Outcome {
+/**
+ * A write to a person's or company's record: kept in the workspace, so later steps, runs, counts and filters read it.
+ * A blank value changes nothing unless its write mode says so, and `write_if_empty` keeps what is there (the write modes
+ * of `audiences records write --help`). ASSUMED: a list or an object is kept as its JSON.
+ */
+function audienceWrite(world: World, inputs: Fields, done: (result: unknown, note: string) => Outcome): Outcome {
   const entity: EntityType = inputs.entityType === "CONTACT" ? "people" : "companies";
-  const ids = Array.isArray(inputs["lookupFields|selectedLookupFields"]) ? (inputs["lookupFields|selectedLookupFields"] as unknown[]).map(String) : [];
-  const wanted = ids.map((id) => [id, inputs[`lookupFields|${id}`]] as const).filter(([, v]) => v !== undefined && v !== null && v !== "");
-  if (!wanted.length) return { error: `the write has no value to match a record on (${quote(ids)})` };
+  const picked = (group: "lookupFields" | "recordFields", list: string) => (Array.isArray(inputs[`${group}|${list}`]) ? (inputs[`${group}|${list}`] as unknown[]).map(String) : []).map((id) => [id, inputs[`${group}|${id}`]] as const);
+  const blank = (v: unknown) => v === undefined || v === null || v === "";
+  const lookups = picked("lookupFields", "selectedLookupFields");
+  const wanted = lookups.filter(([, v]) => !blank(v));
+  if (!wanted.length) return { error: `the write has no value to match a record on (${quote(lookups.map(([id]) => id))})` };
   const match = RECORDS[entity].find((r) => wanted.some(([id, v]) => (id === "id" ? String(r.id) === String(v) : String(r.fields[id] ?? "").toLowerCase() === String(v).toLowerCase())));
-  const recordId = match ? String(match.id) : simulatedId("record", [entity, wanted]);
-  return done({ recordId, created: !match, entityId: recordId }, `simulated write: it would ${match ? `update ${entity} record ${match.id}` : `create a ${entity} record`}, and no record was changed`);
+  const kept = (v: unknown) => (typeof v === "string" || typeof v === "number" || typeof v === "boolean" ? v : JSON.stringify(v));
+  const given = picked("recordFields", "selectedRecordFields");
+  const values = given.flatMap(([id, v]): [string, string | number | boolean | null][] => {
+    const mode = inputs[`recordFields|writeMode|${id}`];
+    if (blank(v)) return mode === "always_write_including_blanks" ? [[id, null]] : [];
+    return mode === "write_if_empty" && !blank(match?.fields[id]) ? [] : [[id, kept(v)]];
+  });
+  const id = world.saveRecord(entity, match?.id ?? null, Object.fromEntries([...(match ? [] : wanted.filter(([k]) => k !== "id").map(([k, v]) => [k, kept(v)] as const)), ...values]));
+  const saved = values.length ? `saved ${quote(values.map(([k]) => k))}` : "saved nothing";
+  // Clay finishes such a step all the same. A field that write_if_empty found filled is a save that worked.
+  const blanks = given.every(([k, v]) => blank(v) && !values.some(([x]) => x === k)) ? `it saved nothing on ${entity} record ${id}: ${given.length ? `${quote(given.map(([k]) => k))} ${given.length > 1 ? "were" : "was"} blank, and Clay keeps what a record holds when the new value is blank` : "it names no field to save"}` : undefined;
+  return { ...(blanks ? { savedNothing: blanks } : {}), ...done({ recordId: String(id), created: !match, entityId: String(id) }, `simulated write: it ${match ? `${saved} on` : `created and ${saved} on`} ${entity} record ${id} of this simulated workspace, where later runs read it`) };
 }
 
 function classify(c: Call, done: (result: unknown, note: string) => Outcome): Outcome {

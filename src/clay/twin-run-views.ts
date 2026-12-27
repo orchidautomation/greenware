@@ -43,6 +43,7 @@ export function nodeViews(run: RunHead, steps: Step[], o: { detail: boolean; ver
         // reads clayWouldFail (core/verify-evidence.ts).
         ...(s.detail === undefined || s.status === "skipped" ? {} : { simulatorNote: s.detail }),
         ...(s.clayWouldFail === undefined ? {} : { clayWouldFail: s.clayWouldFail }),
+        ...(s.savedNothing === undefined ? {} : { savedNothing: s.savedNothing }),
         ...(s.entries ? {
           mapReduce: mapReduce(run, s, o.only !== undefined),
           entryProgress: { total, completed: done(s), failed: total - done(s), active: 0, waiting: 0, pending: 0, percentage: 100 },

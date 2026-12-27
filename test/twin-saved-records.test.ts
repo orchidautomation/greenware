@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, rmSync } from "node:fs";
+import { ClayTwin } from "../src/clay/twin.ts";
+import { handoffAnswer } from "../src/clay/twin-crm.ts";
+import { directoryAnswer } from "../src/clay/twin-directory.ts";
+import { enterWorld, RECORDS } from "../src/clay/twin-records.ts";
+import { savedRecordsPath, withSaved } from "../src/clay/twin-saved-records.ts";
+import { draftStepLines, openSteps } from "../src/core/gate-steps.ts";
+import { loadPlay } from "../src/core/play.ts";
+import { runNodes, provenNodes, unprovenNodeTest } from "../src/core/verify-evidence.ts";
+import { builtDraft, type Draft } from "./draft-fixture.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+
+/** What a run saves on a person's or company's record is there for the next run (ORCHID-744). */
+setDefaultTimeout(120_000);
+
+let t: TempFactory;
+beforeEach(() => { t = tempFactory(); });
+afterEach(() => t.cleanup());
+
+type Json = Record<string, any>;
+const twin = () => new ClayTwin(t.f.root);
+function clay(...args: string[]): Json {
+  const r = twin().exec(args, t.f.root)!;
+  if (r.exitCode !== 0) throw new Error(`clay ${args.join(" ")} → ${r.exitCode}: ${r.stderr}`);
+  return JSON.parse(r.stdout);
+}
+const ref = (expression: string) => ({ type: "reference", expression });
+const lit = (value: unknown) => ({ type: "static", value });
+const save = (value: unknown, field: string, more: object = {}) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record", inputMappingConfig: {
+  entityType: lit("CONTACT"), "lookupFields|selectedLookupFields": lit(["id"]), "lookupFields|id": ref("{{id}}"), "recordFields|selectedRecordFields": lit([field]), [`recordFields|${field}`]: value, ...more,
+} }] });
+
+/** A weekly play that briefs each person once: it runs on the people with no brief yet, writes one, and saves when. */
+function briefOnce(saved: unknown = lit("2026-12-27")) {
+  const field = clay("audiences", "fields", "create", "--entity-type", "people", "--name", "Briefed on", "--data-type", "text").id as string;
+  const filter = { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: field, operator: "Empty" }] };
+  const audience = clay("audiences", "create", "--entity-type", "people", "--name", "To brief", "--filter", JSON.stringify(filter)).id as string;
+  const wf = clay("workflows", "create", "--name", "Brief once").id as string;
+  const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({
+    triggerType: "audience_scheduled", entityType: "CONTACT", audienceId: audience, scheduleConfig: { recurrenceType: "simple", value: { periodUnit: "weekly", startDate: "2026-11-01", timezone: "UTC" } },
+    inputSchema: { type: "object", properties: { id: { type: "number" }, first_name: { type: "string" } } },
+  }));
+  const node = (name: string, spec: object, from: string) => clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name, ...spec, incomingEdges: [{ sourceNode: from }] })).nodeId as string;
+  const brief = node("Brief", { nodeType: "message", message: { subject: "Brief", body: "About {{first_name}}" } }, trigger.workflowNodeId);
+  const write = node("Save briefed on", save(saved, field), brief);
+  clay("workflows", "publish", wf, "--no-launch-sequences");
+  const waiting = () => clay("audiences", "records", "search-count", "--entity-type", "people", "--audience-id", audience).count as number;
+  /** One week: who got a brief. */
+  const week = () => twin().livePass(wf).map((run) => {
+    const { nodes } = clay("workflows", "runs", "get", run, "--verbose") as { nodes: Json[] };
+    expect(nodes.find((n) => n.nodeId === brief)!.status).toBe("completed");
+    return nodes.find((n) => n.nodeId === write)!.inputs["lookupFields|id"] as number;
+  });
+  return { field, wf, week, waiting };
+}
+
+test("two weeks of a play that briefs a person once: nobody comes twice, until the records start clean", () => {
+  const play = briefOnce();
+  expect(play.waiting()).toBe(3);
+  expect(play.week()).toEqual([101, 102, 103]);
+  // The second week reads what the first one saved: in the audience, its count, a query and the record itself.
+  expect(play.waiting()).toBe(0);
+  expect(play.week()).toEqual([]);
+  expect(clay("audiences", "records", "get", "--entity-type", "people", "--ids", "101").data[0].fields).toMatchObject({ first_name: "Ada", [play.field]: "2026-12-27" });
+  expect(clay("audiences", "records", "search-count", "--query", `count from people where ${play.field} = "2026-12-27"`).count).toBe(3);
+  // A clean start: the records are as they began, and the workflow is still there.
+  rmSync(savedRecordsPath(t.f.root, "ws_demo"));
+  expect(play.week()).toEqual([101, 102, 103]);
+});
+
+test("the same play with its saving step broken briefs everybody again the next week", () => {
+  const play = briefOnce(ref("{{briefed_on}}"));
+  expect([play.week(), play.week()]).toEqual([[101, 102, 103], [101, 102, 103]]);
+});
+
+test("records are kept for one simulated workspace: another factory starts clean", () => {
+  briefOnce().week();
+  const other = tempFactory();
+  try {
+    const r = new ClayTwin(other.f.root).exec(["audiences", "records", "get", "--entity-type", "people", "--ids", "101"], other.f.root)!;
+    expect(Object.keys(JSON.parse(r.stdout).data[0].fields)).toEqual(["first_name", "last_name", "email", "job_title", "company_domain", "country"]);
+    expect(existsSync(savedRecordsPath(other.f.root, "ws_demo"))).toBe(false);
+  } finally {
+    other.cleanup();
+  }
+});
+
+test("a save follows Clay's write modes, creates a record it can't match, and a test row reads the record as it is by then", () => {
+  const wf = clay("workflows", "create", "--name", "Saves").id as string;
+  const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "audience_segment", entityType: "CONTACT", inputSchema: { type: "object", properties: { id: { type: "number" }, job_title: { type: "string" } } } }));
+  const node = clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Save", ...save(lit("CFO"), "job_title"), incomingEdges: [{ sourceNode: trigger.workflowNodeId }] })).nodeId as string;
+  const row = clay("workflows", "test-data", "add", wf, "--rows", '[{"recordId":101}]').data[0].id as string;
+  const run = (value: unknown, more: object = {}) => {
+    clay("workflows", "nodes", "update", wf, node, "--input", JSON.stringify(save(value, "job_title", more)));
+    const id = clay("workflows", "test-data", "run", wf, "--rows", row).runs[0].workflowRunId as string;
+    return clay("workflows", "runs", "get", id, "--verbose").nodes[0] as Json;
+  };
+  const title = () => clay("audiences", "records", "get", "--entity-type", "people", "--ids", "101").data[0].fields.job_title;
+  const mode = (m: string) => ({ "recordFields|writeMode|job_title": lit(m) });
+  run(lit("COO"), mode("write_if_empty"));
+  expect(title()).toBe("VP Finance");
+  // The row was added when the title was VP Finance. Its next run hands on what the record says now.
+  run(lit("CFO"));
+  expect(run(ref("{{job_title}}")).inputs["recordFields|job_title"]).toBe("CFO");
+  expect(run(ref("{{nothing}}")).savedNothing).toContain('it saved nothing on people record 101: "job_title" was blank');
+  expect(title()).toBe("CFO");
+  expect(run(ref("{{nothing}}"), mode("always_write_including_blanks")).savedNothing).toBeUndefined();
+  expect(title()).toBeNull();
+  const created = run(lit("New"), { "lookupFields|selectedLookupFields": lit(["email"]), "lookupFields|email": lit("new@northwind.example") });
+  expect(created.outputs.result).toMatchObject({ created: true, recordId: "104" });
+  expect(clay("audiences", "records", "get", "--entity-type", "people", "--ids", "104").data[0].fields).toEqual({ email: "new@northwind.example", job_title: "New" });
+});
+
+test("a save on a record reaches neither the CRM nor the company directory", () => {
+  const leave = enterWorld(withSaved({ people: { "101": { job_title: "Saved title" } }, companies: { "101": { industry: "Saved industry" } } }));
+  try {
+    expect([RECORDS.people[0]!.fields.job_title, RECORDS.companies[0]!.fields.industry]).toEqual(["Saved title", "Saved industry"]);
+    expect(JSON.stringify(handoffAnswer("salesforce-lookup-via-soql", { soql_query: "SELECT Title FROM Contact WHERE Email != null" })!.result)).not.toContain("Saved title");
+    expect(directoryAnswer("enrich-company", { domain: RECORDS.companies[0]!.fields.domain })!.result).toMatchObject({ industry: expect.not.stringContaining("Saved") });
+  } finally {
+    leave();
+  }
+});
+
+const saves = (d: Draft, value: unknown) => d.twin("workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ name: "Save briefed on", incomingEdges: [{ sourceNode: d.twin("workflows", "graph", "get", d.wf, "--mode", "full").summary.triggers[0].nodeId }], nodeType: "tool", tools: [{
+  toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record",
+  inputMappingConfig: { entityType: lit("ACCOUNT"), "lookupFields|selectedLookupFields": lit(["domain"]), "lookupFields|domain": ref("{{domain}}"), "recordFields|selectedRecordFields": lit(["industry"]), "recordFields|industry": value },
+}] })).nodeId as string;
+
+test("a saving step that completes and saves nothing is no proof at Verify, and Gate B names it", async () => {
+  for (const [value, broken] of [[lit("Briefed"), false], [ref("{{briefed_on}}"), true]] as const) {
+    const d = await builtDraft("brief-once");
+    try {
+      const step = saves(d, value);
+      const row = d.twin("workflows", "test-data", "add", d.wf, "--trigger", d.segment, "--rows", '[{"recordId":101}]').data[0].id as string;
+      const run = d.ran(row);
+      const nodes = runNodes(d.t.f, loadPlay(d.t.f, d.play), run);
+      expect(nodes.find((n) => n.nodeId === step)!.status).toBe("completed");
+      const { proven, unproven } = provenNodes(nodes);
+      expect(proven.some((n) => n.nodeId === step)).toBe(!broken);
+      const why = '"Save briefed on" completed, but it saved nothing on companies record 101: "industry" was blank, and Clay keeps what a record holds when the new value is blank';
+      expect(unproven.get(step)).toBe(broken ? why : undefined);
+      expect(unprovenNodeTest(d.t.f, step, [run], () => nodes)).toEqual(broken ? expect.stringContaining("completed, but it saved nothing") : undefined);
+      const named = draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text).filter((l) => l.includes("Save briefed on"));
+      expect(named).toEqual(broken ? [expect.stringContaining('Tests ran it for 1 test row. It completed there, but it saved nothing on companies record 101')] : []);
+    } finally {
+      d.t.cleanup();
+    }
+  }
+});
