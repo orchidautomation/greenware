@@ -1660,7 +1660,7 @@ function questionsByNumber(open: OpenDecision[], read?: SortedWords): string {
   const ruled = new Map(read ? ruledOn({ ...read, open }).filter((r) => r.ruling !== read.answers.get(r.name)).map((r) => [r.name, r.ruling]) : []);
   const listed = open.filter((d) => (own && isNumberName(d.name)) || ruled.has(d.name));
   if (!listed.length) return "";
-  const why = own ? "gw numbered the questions itself, because the file's own numbers don't name each one. The numbers in the rulings above are these. " : "The rulings above are on these. ";
+  const why = own ? "The file's own numbers don't name each question, so gw numbered them itself. The numbers in the rulings above are these. " : "The rulings above are on these. ";
   return `\n${QUESTIONS_HEADING}\n\n${why}The text is the planner's, not a ruling.${ruled.size ? " What a ruling came to is after the arrow." : ""}\n\n${listed.map((d) => `- ${decisionText(d)}${!own || d.recommendation === null ? "" : ` (${d.quoted ? "the planner wrote" : "recommended"}: ${d.recommendation})`}${ruled.has(d.name) ? ` → ${ruled.get(d.name)}` : ""}`).join("\n")}\n`;
 }
 
