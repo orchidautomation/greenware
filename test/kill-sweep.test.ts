@@ -15,7 +15,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { decide } from "../src/core/decisions.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, decideGate, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateReview, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { draftSteps } from "../src/core/gate-steps.ts";
 import { inspectRun } from "../src/core/lease.ts";
 import { resolveInterruptedCall } from "../src/core/ledger.ts";
@@ -72,7 +72,7 @@ const points = (async () => {
   await until((p) => p.stage === "gate_b" && p.status === "gate");
   reviewGate(t.f, ref, "B"); // the person reads it before anything is approved
   keep("gateB");
-  decideGate(t.f, ref, B);
+  decideShown(t.f, ref, B);
   keep("publish");
   return at;
 })();
@@ -93,6 +93,7 @@ async function take(f: Factory): Promise<string> {
     await advance(f, ref, { runner, maxSteps: goesOn(f, play) && play.status !== "ready" ? 0 : 1 });
   } else if (verb === "retry") resetForRetry(f, ref);
   else if (verb === "questions") acceptAllDefaults(f, ref);
+  else if (verb === "show") gateReview(f, ref, play.stage === "gate_a" ? "A" : "B");
   else if (verb === "approve") decideShown(f, ref, gate === "A" ? A : B);
   else if (verb === "reject") decideGate(f, ref, { gate, decision: "rejected", comment: words, to });
   else if (verb === "reopen") reopenGate(f, ref, { gate, comment: words! });
@@ -189,7 +190,7 @@ test("rejecting Gate A", async () => {
 test("approving and rejecting Gate B", async () => {
   await sweep({
     from: "gateB",
-    step: (f) => decideGate(f, ref, B),
+    step: (f) => decideShown(f, ref, B),
     done: past("publish"),
     after: (f, took, wrote) => {
       if (wrote.includes("approvals/B.json")) expect(took).not.toContain("approve");
@@ -283,7 +284,7 @@ test("Publish going back to Gate B for a step the person didn't see: the old app
       // Whichever write it was, the first run after it says why, and what the client decided since the approval.
       if (moved) expect(took.filter((x) => x === "run").length).toBeLessThan(2);
       const { statusMessage, askAgain } = loadPlay(f, ref);
-      expect(statusMessage).toMatch(/^Publish came back and published nothing, because your approval doesn't cover this: .* was to stay off when you approved, and would now run after publishing\. · what you said with it: "Twin demo has no holdouts" · Changed since you approved: the client decision contacts\.do_not_contact · Gate B: /);
+      expect(statusMessage).toMatch(/^Publish came back and published nothing, because your approval doesn't cover this: .* was to stay off when you approved, and would now run after publishing\. · what you said with it: "Twin demo has no holdouts" · Changed since you approved: the client decision contacts\.do_not_contact · It waits at the gate again · Gate B: /);
       expect(askAgain).toBeUndefined();
       expect(loadApproval(f, ref, "B")?.voided?.why).toContain("was to stay off when you approved");
     },
@@ -403,7 +404,8 @@ test("a client decision added, changed or gone since an approval sends an interr
   for (const gate of ["A", "B"] as const) {
     const base = copy(at[gate === "A" ? "gateA" : "gateB"]);
     for (const [key, value] of [["accounts.never_contact", "initech.example"], ["routing.reps", "Dana Whitfield, Lee Moreno"], ["icp.employees", "200-2000"]] as const) decide(base, "acme", { key, value, by: "sam" });
-    await killedAt(base, ref, `approvals/${gate}.json`, () => decideGate(base, ref, gate === "A" ? A : B));
+    gateReview(base, ref, gate);
+    await killedAt(base, ref, `approvals/${gate}.json`, () => decideShown(base, ref, gate === "A" ? A : B));
     for (const [what, change, names] of cases) {
       const f = copy(base.root);
       change(f);
@@ -496,7 +498,7 @@ test("stopping a play v0.20.1 left half approved puts it back at the gate, and i
 async function recorded(gate: "A" | "B"): Promise<Factory> {
   const f = copy((await points)[gate === "A" ? "gateA" : "gateB"]);
   const before = loadPlay(f, ref);
-  decideGate(f, ref, gate === "A" ? A : B);
+  decideShown(f, ref, gate === "A" ? A : B);
   savePlay(f, before);
   return f;
 }
@@ -538,7 +540,7 @@ test("a play v0.20.1 left between its two writes goes on", async () => {
   const cases: [Factory, PlayState["stage"]][] = [
     [half("gateA", (f) => decideGate(f, ref, A)), "build"],
     [half("gateA", (f) => decideGate(f, ref, { gate: "A", decision: "rejected", comment: "use the last 30 days instead" })), "plan"],
-    [half("gateB", (f) => decideGate(f, ref, B)), "publish"],
+    [half("gateB", (f) => decideShown(f, ref, B)), "publish"],
   ];
   for (const [f, stage] of cases) {
     expect(loadPlay(f, ref).status).toBe("gate");

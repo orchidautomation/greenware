@@ -1,3 +1,4 @@
+import { PersonNeeded } from "../src/core/live-lists.ts";
 import { cpSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,6 +8,7 @@ import { addClient, type Factory, initFactory, loadFactory } from "../src/core/f
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
 import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { refusalPrinted } from "../src/core/printed.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 
@@ -37,6 +39,16 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
 export function decideShown(f: Factory, ref: PlayRef, d: GateDecision): ReturnType<typeof decideGate> {
   if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) gateReview(f, ref, "B");
   return decideGate(f, ref, d);
+}
+
+/** Runs a decision as a person who reads what it answers: a refusal that is a review has then been shown to them, as when gw has printed it. */
+export function readBy<T>(decision: () => T): T {
+  try {
+    return decision();
+  } catch (e) {
+    refusalPrinted(e);
+    throw e;
+  }
 }
 
 /** Approve Gate A as a person does: read the gate as it is now, then say yes to exactly that. `said` is what they typed. */
@@ -101,6 +113,19 @@ esac
   );
   chmodSync(bin, 0o755);
   return bin;
+}
+
+/** A fake Clay's answers for a workspace with nothing live in it: what `gw action` reads before a command that may start something. */
+export const NOTHING_LIVE = `"workflows list"|"functions list"|"schedules list"|"signals list"|"workflows triggers") echo '{"data":[]}';;`;
+
+/** What `run` does once a person at the terminal says yes to everything it asks. */
+export function agreeing<T>(run: (agreed?: string) => T): T {
+  try {
+    return run();
+  } catch (e) {
+    if (!(e instanceof PersonNeeded)) throw e;
+    return run(e.shown);
+  }
 }
 
 /** A schema-valid workspace.json body (what gw writes), with `over` laid on top. Fixtures use this, never a hand-rolled shape. */

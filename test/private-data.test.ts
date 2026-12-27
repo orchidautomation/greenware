@@ -210,8 +210,15 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
         for (const args of [["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", input], ["workflows", "nodes", "update", "wf_1", "wfn_2", `--input=${input}`]]) {
           const r = clayx(args, o);
           expect([r.exitCode, JSON.parse(r.stderr).error.code]).toEqual([EXIT_DENIED, "hidden_value_in_write"]);
+          expect(r.stderr).toContain("where Clay has a credential");
         }
       }
+      // Hidden for its looks alone, it may be a sheet's id: the refusal says so, and how to give it.
+      const id = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ zone: KEY }))], o);
+      expect(clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ Lusha: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }))], o).stderr).toContain("may be a key or an id");
+      expect(id.exitCode).toBe(EXIT_DENIED);
+      expect(id.stderr).toContain("may be a key or an id");
+      expect(id.stderr).toContain("clients/acme/CLAUDE.md");
     } finally {
       process.chdir(cwd);
     }
@@ -295,11 +302,11 @@ describe("a factory that is already in git", () => {
     expect(note.ok).toBeNull();
     expect(note.detail).toContain("plays/acme/p-01/deliverables/people.csv (client data)");
     expect(note.detail).toContain("plays/acme/p-01/out.json (people's contacts)");
-    expect(note.detail).not.toContain("spec.md");
+    expect(note.detail).toContain("a file can name people or companies a play reaches or leaves out, so this repository has to be private: plays/acme/p-01/spec.md"); // the approved spec stays in git
     git("commit", "-qm", "x");
     expect(Bun.spawnSync(["bash", "-c", note.fix!.replaceAll("commit -m", "-c user.name=t -c user.email=t@example.com commit -m")]).exitCode).toBe(0);
     expect(existsSync(join(t.f.root, "plays/acme/p-01/deliverables/people.csv"))).toBe(true);
-    expect(ignoreLinesCheck(t.f)).toBeNull();
+    expect(ignoreLinesCheck(t.f)!.detail).toBe("a file can name people or companies a play reaches or leaves out, so this repository has to be private: plays/acme/p-01/spec.md");
     expect(git("rev-list", "--count", "HEAD").stdout.toString().trim()).toBe("2"); // a new commit; the old one is as it was
   });
 
@@ -310,7 +317,7 @@ describe("a factory that is already in git", () => {
     git("add", "-A");
     const check = ignoreLinesCheck(t.f)!;
     expect(check.ok).toBe(false);
-    expect(check.detail).toContain("clients/acme/functions.md (a key)");
+    expect(check.detail).toContain("holds a key git has or would commit: clients/acme/functions.md");
     expect(check.detail).toContain("revoke it");
     expect(check.fix).toContain("by hand");
     clean(JSON.stringify(check));

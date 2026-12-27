@@ -4,6 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
+import { previewCuts } from "../src/core/cuts.ts";
 import { audienceChangesPath, previewAudienceChanges } from "../src/core/gate-asks.ts";
 import { approvalPath, decideGate, loadApproval } from "../src/core/gates.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
@@ -64,6 +65,7 @@ test("--update-audience: the audience Clay holds by then is the reviewed one, an
   const leaf = (operator: string, value: number) => ({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["employees"], key: "employees", operator, value, entityType: "ACCOUNT" }] });
   const id = inClay("audiences", "create", "--entity-type", "companies", "--name", "Closed won", "--description", "the client's own", "--filter", JSON.stringify(leaf("GreaterThan", 200))).id as string;
   plan((p) => ({ ...p, audiences: [...p.audiences, { id, entityType: "companies", name: "Closed won", description: "the client's own", query: "count from companies where employees >= 100", filter: leaf("GreaterThanOrEqual", 100) }] }));
+  previewCuts(t.f, ref); // as when a plan with this audience reaches the gate
   previewAudienceChanges(t.f, loadPlay(t.f, ref));
   expect(existsSync(audienceChangesPath(t.f, ref))).toBe(true);
   const { play, given, resumed } = await cutShort(t.f, ref, () => approveShown(t.f, ref, { updateAudiences: [id] }));

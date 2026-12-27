@@ -12,7 +12,7 @@ import { type ClayCallResult, clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { canonical, hasFactorySecret } from "./integrity.ts";
-import { acquireLease, hostName, leaseExpiry, leasePath, newRunId } from "./lease.ts";
+import { acquireLease, holderName, hostName, leaseExpiry, leasePath, newRunId } from "./lease.ts";
 import { describeSibling, liveSiblings } from "./live-workflows.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
@@ -46,7 +46,7 @@ export async function publishInTurn(f: Factory, play: PlayState, run: { signal: 
     } finally {
       if (mine) turn.release();
     }
-    const by = `another play of ${play.client} has been publishing since ${turn.busy.startedAt} (pid ${turn.busy.pid} on ${turn.busy.host})`;
+    const by = `another play of ${play.client} has been publishing since ${turn.busy.startedAt} (${holderName(turn.busy)})`;
     if (turn.busy.host !== hostName() && leaseExpiry(turn.busy)) {
       return setStatus(f, play, "blocked", `Publish: ${by}, and gave no sign since ${turn.busy.heartbeatAt}. This machine can't see whether it still runs, so nothing was published. Once you know it doesn't, delete ${relative(f.root, leasePath(f, lock))}, then gw retry ${refString(play)}`);
     }
@@ -462,7 +462,9 @@ export function overlapNote(f: Factory, play: PlayState): string {
 const MAX_LINES = 8;
 const MAX_OVERLAPS = 20;
 
-const named = (xs: Beside[], name: (x: Beside) => string = (x) => refString(x.ref)) => `${xs.slice(0, 30).map(name).join(", ")}${xs.length > 30 ? ` and ${xs.length - 30} more` : ""}`;
+/** How many plays one line names. */
+const NAMED = 30;
+const named = (xs: Beside[], name: (x: Beside) => string = (x) => refString(x.ref)) => `${xs.slice(0, NAMED).map(name).join(", ")}${xs.length > NAMED ? ` and ${xs.length - NAMED} more` : ""}`;
 
 /** Where a play is: what tells the person whether it contacts anyone now. */
 const where = (x: Beside): string => (x.live ? `live: ${x.live}` : `${x.play ? `${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}` : "damaged"}${x.maybe ? ", may be live" : ""}`);
@@ -498,6 +500,15 @@ function rowsOf(xs: Beside[]): Beside[][] {
   });
 }
 
+/** Which plays have a line of their own, and which are only named, or counted, on the last one. */
+function listed(others: Beside[]) {
+  const all = rowsOf(others);
+  const n = Math.max(Math.min(all.filter((r) => overlaps(r[0]!)).length, MAX_OVERLAPS), MAX_LINES);
+  const rest = all.slice(n).flat();
+  const [over, open] = [rest.filter(overlaps), rest.filter((x) => !overlaps(x) && !x.count)];
+  return { rows: all.slice(0, n), rest, over, open, none: rest.length - over.length - open.length };
+}
+
 /** Both gates: the client's other plays that are unfinished or live, the ones that overlap first. Reads files only. */
 export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
   let others: Beside[];
@@ -507,25 +518,28 @@ export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
     return [{ text: `Could not compare this play with ${play.client}'s other plays: ${(e as Error).message}`, tone: "warn" }];
   }
   if (!others.length) return [];
-  const rows = rowsOf(others);
-  const listed = Math.max(Math.min(rows.filter((r) => overlaps(r[0]!)).length, MAX_OVERLAPS), MAX_LINES);
-  const rest = rows.slice(listed).flat();
-  const [over, open] = [rest.filter(overlaps), rest.filter((x) => !overlaps(x) && !x.count)];
-  const none = rest.length - over.length - open.length;
-  const more = [over.length ? `${over.length} that overlap${over.length === 1 ? "s" : ""}: ${named(over)}` : "", open.length ? `${open.length} not compared, which may overlap: ${named(open)}` : "", none ? `${none} with no records in both` : ""].filter(Boolean);
+  const { rows, rest, over, open, none } = listed(others);
+  const more = [over.length ? `${over.length} that overlap${over.length === 1 ? "s" : ""}: ${named(over, (x) => `${refString(x.ref)}${x.count ? ` (${inBoth(x.count)})` : ""}`)}` : "", open.length ? `${open.length} not compared, which may overlap: ${named(open)}` : "", none ? `${none} with no records in both` : ""].filter(Boolean);
   return [
     { text: `${play.client}'s other plays, unfinished or live, and whether they could reach the same people:`, tone: "heading" },
-    ...rows.slice(0, listed).map((r) => (r.length > 1 ? groupLine(r) : line(r[0]!))),
+    ...rows.map((r) => (r.length > 1 ? groupLine(r) : line(r[0]!))),
     ...(more.length ? [{ text: `  and ${rest.length} more: ${more.join("; ")}`, tone: over.length || open.length ? ("warn" as const) : ("dim" as const) }] : []),
     { text: "  Destinations are compared as each play wrote them. This list stops nothing: to keep two plays apart, finish or stop one, or reject this one with what to leave out.", tone: "dim" },
   ];
 }
 
+/** How overlapFacts names the records two plays share, and what it says without a number: the second when the gate listed them as overlapping anyway. */
+export const SHARED = "records shared with ";
+export const UNKNOWN = "not known";
+export const UNKNOWN_BUT_LISTED = "not known, though the two plays were listed as overlapping";
 /** What the list says, without what changes by itself (when it was counted, how far each play is), and each number apart. */
 export function overlapFacts(f: Factory, play: PlayState): { plays: unknown; shared: Record<string, string> } {
   const others = besides(f, play)?.others ?? [];
+  const { rows, over } = listed(others.filter((x) => !x.hidden));
+  // Only numbers the list prints: a line names so many plays and counts the rest.
+  const uncounted = new Set([...over.slice(NAMED), ...rows.filter((r) => r.length > 1).flatMap((r) => r.slice(NAMED))]);
   return {
     plays: others.map((x) => [x.ref.id, x.live ?? x.maybe ?? null, x.sources.map((y) => y.label), x.destinations, x.broken ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
-    shared: Object.fromEntries(others.map((x) => [`records shared with ${refString(x.ref)}`, x.count ? inBoth(x.count).replace(/ in both$/, "") : "not known"])),
+    shared: Object.fromEntries(others.filter((x) => !x.hidden).map((x) => [`${SHARED}${refString(x.ref)}`, x.count && !uncounted.has(x) ? inBoth(x.count).replace(/ in both$/, "") : overlaps(x) ? UNKNOWN_BUT_LISTED : UNKNOWN])),
   };
 }

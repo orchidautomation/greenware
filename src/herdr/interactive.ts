@@ -7,7 +7,7 @@ import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { saysNoPastResults } from "../core/no-data.ts";
-import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
@@ -20,6 +20,7 @@ import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, wha
 import { askLines, withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -521,7 +522,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // never saw, so a decision is taken only against the artifacts shown here.
       const files = reviewedHash(f, play, gate);
       // The approval is bound to more than the files: to Gate A's list, and to Gate B's steps as Clay shows them now. Both are the ones printed below.
-      const opened = gateReview(f, play, gate);
+      const opened = tryReview(f, play, gate);
       /** What stays beside a prompt that approves. */
       const about: Drawn = () => {
         const { does, warnings } = gateInShort(f, play, gate, opened?.steps);
@@ -596,6 +597,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             return given ? decide({ ...d, ...given }, before) : undefined;
           }
           say(`Nothing decided: ${e.message}`, red);
+          refusalPrinted(e);
           const words = [d.comment, d.waiveGold, d.acceptFailed, d.acceptUnverified].filter((x) => x).join("; ");
           if (words && !(e instanceof SecretError)) say(`Your words: "${oneLine(words)}"`, dim);
           refused = true;
@@ -692,6 +694,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const creditWarning = gateCreditWarning(f, play, gate);
       if (creditWarning) show(creditWarning, bold);
       seen = await readAll(lines);
+      if (seen) opened?.printed();
       // Paged through once, and there to page through again beside the prompt.
       review?.push(...lines.map((l): Drawn => () => rowsAsRead([l], termWidth())));
       if (replan) {

@@ -3,6 +3,7 @@ import { appendFileSync, cpSync, existsSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { previewCuts } from "../src/core/cuts.ts";
 import { applyAutoApprove, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -158,6 +159,7 @@ test("Gate A's next.command never pre-fills --allow-table; the reason names each
 
 test("an approval with --allow-table that gw was killed in is finished with it", async () => {
   const { ref, approve } = atGate([source, destination]);
+  previewCuts(t.f, ref); // as when the play reaches the gate
   const { play, given, resumed } = await cutShort(t.f, ref, () => approve(source, destination));
   expect([...(given.tableConsent?.uses ?? [])].sort()).toEqual([source, destination].sort());
   expect(resumed).toEqual(given);

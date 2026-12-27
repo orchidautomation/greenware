@@ -20,7 +20,9 @@ export function pauseLines(r: PauseResult, width: number): string[] {
   const out: string[] = [];
   const all = [...r.stopped, ...r.already];
   const shows = `Clay shows ${all.length === 1 ? `the one thing that starts "${r.name}"` : `all ${all.length} things that start "${r.name}"`} as stopped.`;
-  if (r.proven) {
+  if (r.gone) {
+    out.push(`${r.gone}.`);
+  } else if (r.proven) {
     out.push(r.stopped.length ? `${green("✓")} Paused ${r.ref}. ${shows}`
       : all.length ? `${green("✓")} ${r.ref} is already paused. ${shows}`
       : `${green("✓")} Nothing starts ${r.ref} by itself: "${r.name}" has no live trigger, and no live workflow calls it.`);
