@@ -294,14 +294,14 @@ test("a play with no credit estimate anywhere passes Plan, both gates and its te
   expect(gatedA.statusMessage).not.toContain("Warning");
   const atA = JSON.parse(gw("show", target, "--json").out);
   expect(atA.gate.creditWarning).toBeNull();
-  expect(atA.gate.summary.join("\n")).toContain("metered credits for the whole play");
+  expect(atA.gate.summary.join("\n")).toContain("metered credits for all of this play's tests");
 
   expect(gw("approve", target, "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   const atB = JSON.parse(gw("show", target, "--json").out);
   expect(atB.gate.creditWarning).toBeNull();
   expect(atB.credits.measured.runs).toBeGreaterThan(0);
   expect(atB.credits.measured.perMonth).toBeNull(); // the plan gave no volume
-  expect(atB.gate.summary.join("\n")).toContain("measured credits per run: ");
+  expect(atB.gate.summary.join("\n")).toMatch(/a run, costs [\d.]+ credits \([\d.]+ data \+ [\d.]+ action\)/);
 }, 60_000);
 
 test("gw reject --to verify runs the named row again; publishing uncovered assertions takes its own reason", () => {
@@ -334,7 +334,8 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(places.every((x) => x > 0)).toBe(true);
   expect(Math.max(...places.slice(0, 3))).toBeLessThan(places[3]!);
   const show = gw("show", "acme/p-02");
-  expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
+  expect(show.out.replace(/\n +/g, " ")).toMatch(/! wf_twin1 "[^"]+" is live already, with the same .*\. It stays published next to this one, and Greenware can't unpublish it/);
+  expect(show.out.replace(/\n +/g, " ")).toContain("Your yes to keeping the other workflow live too: --ack-live wf_twin1");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A2");
   expect(refused.code).not.toBe(0);
   expect(refused.err).toContain('wf_twin1 "Closed-won lookalikes" (same name and audience)');
@@ -384,7 +385,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   const accepted = gw("accept", "acme/p-01", "--comment", "Data credits only is fine");
   expect(accepted.out).toContain("✓ Recorded your ruling on acme/p-01: accepted F2 as it is\n  comment: Data credits only is fine\n");
   expect(accepted.out).toContain("is at Gate B");
-  const gateB = { out: gw("show", "acme/p-01").out.replace(/\n +/g, " ") }; // show wraps long lines
+  const gateB = { out: gw("show", "acme/p-01", "--details").out.replace(/\n +/g, " ") }; // show wraps long lines
   // F1 was sent to Build and the run after it raised nothing new; F2 was accepted on the draft Gate B approves.
   expect(gateB.out).toContain("fixed on a person's ruling, confirmed by a later passing run: Audit F1: [prompts] no candidate can reach qualified");
   expect(gateB.out).toContain("accepted by a person: Audit F2");
@@ -799,7 +800,7 @@ test("gw init keeps the remembered factory unless --remember (test runs used to 
 test("unknown flags and extra arguments are usage errors (exit 2) that change nothing", () => {
   const ref = twinPlay();
   gw("answer", ref, "--defaults");
-  expect(gw("show", ref).out).toContain("Gate A · gate");
+  expect(gw("show", ref).out).toContain("is at Gate A: review and decide");
   const typo = gw("approve", ref, "--gate", "A", "--commnet", "ok");
   expect(typo.code).toBe(2);
   expect(oneLine(typo.err)).toBe("gw: unknown flag --commnet for gw approve (did you mean --comment?)");
@@ -810,7 +811,7 @@ test("unknown flags and extra arguments are usage errors (exit 2) that change no
   const dry = gw("run", "--dry-run", ref);
   expect(dry.code).toBe(2);
   expect(gw("status", "--jsno").code).toBe(2);
-  expect(gw("show", ref).out).toContain("Gate A · gate"); // still waiting: nothing was approved or run
+  expect(gw("show", ref).out).toContain("is at Gate A: review and decide"); // still waiting: nothing was approved or run
   expect(gw("status", "--plain").code).toBe(2);
   expect(gw("board", "--plain").code).toBe(0);
   // A value that starts with -- is still the value.
@@ -838,7 +839,7 @@ test("an empty flag value is a usage error that writes nothing (--workspace-id \
   const waiver = gw("approve", ref, "--gate", "A", "--waive-gold", "  ", "--no-run", "--json");
   expect(waiver.code).toBe(2);
   expect(JSON.parse(waiver.out).error).toEqual({ code: "usage", message: "--waive-gold needs a value, got an empty one (gw approve)", docs: "https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-flag" });
-  expect(gw("show", ref).out).toContain("Gate A · gate");
+  expect(gw("show", ref).out).toContain("is at Gate A: review and decide");
 }, 60_000);
 
 test("gw answer: -- for dash-leading text, -n kept inside free text, --defaults refuses a question id", () => {

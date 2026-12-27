@@ -688,10 +688,11 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       ruled.sent.length && ` · ${ruled.sent.length} sent to Build, not confirmed fixed by a later run`,
       ruled.other && ` · ${ruled.other} earlier ruling${plural(ruled.other)} on other drafts not carried`,
     ].filter(Boolean).join("");
-    const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
     if (moved.deliverable === "workflow") countAtGateB(f, moved);
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
+    // After both counts: what a month costs goes by how many there are.
+    const warning = gateCreditWarning(f, moved, "B");
     const under = settledIds(f, moved).size;
     const tested = testedOnMade(f, moved);
     // What Clay can answer is read there first, so the person is asked only for what no lookup can see.
@@ -801,7 +802,7 @@ export function gateBMessage(f: Factory, play: PlayState): string {
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
-  const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
+  const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md` : "";
   const listed = listedAfterGateA(f, play) ? " · the plan compares with a list, which Publish refuses: reject to Plan (gw show has the command)" : "";
   const audit = auditProblem(f, play) ? " · the audit on file can't be approved (gw show says why, with the command)" : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";

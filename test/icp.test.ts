@@ -441,7 +441,7 @@ test("Gate A always has one line about the approved profile: starts inside, depa
   const { f } = client("smaller", "200-2,000 employees in the United States", t);
   const ref = { client: "acme", id: "p-01" };
   const dir = playDir(f, ref);
-  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => /approved (?:customer )?(?:profile|limits)/.test(l.text));
+  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => /approved (?:customer )?(?:profile|limits)/.test(l.text)).map((l) => ({ text: l.text.trim(), tone: l.tone }));
   expect([profileLine(f, loadPlay(f, ref)), lines()]).toEqual([null, []]);
   await collect(f);
   yes(f);
@@ -810,7 +810,7 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
   made.push(t);
   const before_ = gateReviewLines(t.f, play, "A").length;
   writeFileSync(join(playDir(t.f, play), ".greenware", "context", "client", "icp.json"), "{ half");
-  const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
+  const lines = gateReviewLines(t.f, play, "A").map((l) => l.text.trim());
   expect(lines.length).toBe(before_ + 1);
   expect(lines.filter((l) => l.includes("approved profile"))).toEqual(["Not checked: any companies the workflow finds itself. Not fully checked against the approved profile: this play's copy of it can't be read (acme/p-01/.greenware/context/client/icp.json), so approve the profile again (gw client icp acme), then have this play replanned. Also not checked: what the profile rules out."]);
 });

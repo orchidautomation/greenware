@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, type NeverLive, NO_ANSWER, type ReadJson, settingsStep, type Shut, shutSteps, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, type NeverLive, NO_ANSWER, type ReadJson, settingsStep, type Shut, shutSteps, type StepNow, stepsNow, stepsRun, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { type GoLiveEdit, holds, inputKey, isRunMode, LIVE_RUN, runModeSetBy, withValueAt } from "./golive.ts";
@@ -299,6 +299,25 @@ export function liveSteps(graph: unknown, facts: DraftFacts, edits: readonly GoL
       ...(runs && !runsNow ? { off: inTests.has(now.id) ? { why: "it runs only in tests" } : offOf(shut.get(now.id)), ...(never.has(now.id) ? { never: never.get(now.id)! } : {}) } : {}),
       ...(within.length ? { within } : {}),
     }];
+  });
+}
+
+/** What a run is never charged for: Clay prices what a step calls, and these call nothing. */
+const FREE: ReadonlySet<unknown> = new Set(["trigger", "code", "conditional", "delay", "merge"]);
+
+/**
+ * The steps that publishing turns on and no whole test of the draft ran, because a check that golive.md opens stands before
+ * them. One that ran with another setting isn't among them. Null when that can't be read.
+ */
+export function onlyLive(graph: unknown, edits: readonly GoLiveEdit[]): { id: string; name: string }[] | null {
+  if (!edits.length) return [];
+  if (!isRecord(graph)) return null;
+  // As in liveSteps: a Publish that stopped halfway left golive.md's values in the draft.
+  const [on, before] = [stepsRun(withGoLive(graph, edits)), stepsRun(withGoLive(graph, edits.map((e) => ({ ...e, from: e.to, to: e.from })), true))];
+  if (!on || !before) return null;
+  return list(graph.nodes).filter((n) => !FREE.has(n.nodeType)).flatMap((n) => {
+    const id = String(n.id ?? n.nodeId ?? "");
+    return on.has(id) && !before.has(id) ? [{ id, name: typeof n.name === "string" && n.name.trim() ? n.name : id }] : [];
   });
 }
 

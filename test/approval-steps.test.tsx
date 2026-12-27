@@ -126,7 +126,7 @@ async function popupLines(replies: string[]): Promise<string[]> {
   return lines;
 }
 
-async function board(size = { width: 180, height: 60 }) {
+async function board(size = { width: 180, height: 110 }) {
   setup?.renderer.destroy();
   const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, size));
   const frame = async () => {
@@ -369,7 +369,7 @@ describe("a step longer than the screen (ORCHID-781)", () => {
     return b.say("no standards");
   }
   async function readReview(b: Awaited<ReturnType<typeof board>>): Promise<void> {
-    for (let i = 0; i < 20 && (await b.frame()).includes("read to the end to approve"); i++) {
+    for (let i = 0; i < 60 && (await b.frame()).includes("read to the end to approve"); i++) {
       setup!.mockInput.pressKey("\u001b[6~");
       await Bun.sleep(5);
     }

@@ -374,7 +374,7 @@ function switchDoor(edit: GoLiveEdit, tools: readonly string[], switches: readon
   return null;
 }
 
-const RUN_MODE = /run[\s_-]*mode/i;
+export const RUN_MODE = /run[\s_-]*mode/i;
 
 /** A field that decides what a step calls, wherever it sits in the node. */
 const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|message|repTask|useCase|providers|validation|agentClaygentId)$|tool|mcp|claygent|browser/i;
@@ -383,7 +383,7 @@ const CALLS = /^(?:toolType|actionKey|actionPackageId|tableId|subworkflowId|mess
 const keysIn = (v: unknown): string[] => (Array.isArray(v) ? v.flatMap(keysIn) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => [k, ...keysIn(x)]) : []);
 
 /** An edit that changes what the step calls: one of those fields, by path or inside the value it sets, or a whole tool entry. */
-const changesCall = (edit: GoLiveEdit) => {
+export const changesCall = (edit: GoLiveEdit) => {
   const inTools = edit.path[0] === "tools";
   // Under `tools` the first segment only says which list; what is set there decides.
   return (inTools && edit.path.length <= 2) || [...edit.path.slice(inTools ? 1 : 0), ...keysIn(edit.to)].some((k) => CALLS.test(k));
@@ -470,7 +470,7 @@ export function editDoor(edit: GoLiveEdit, nodes: DoorNodes | undefined, switche
   if (changesCall(edit)) return { door: "one-way", why: "changes what the step calls, which the tested draft doesn't show" };
   const outside = feedsOutside(nodes!, id);
   if (outside) return { door: "one-way", why: outside };
-  return { door: "two-way", why: RUN_MODE.test(edit.path.join(".")) || RUN_MODE.test(t.name) ? "sets the run mode; set it back to undo" : reach.why };
+  return { door: "two-way", why: RUN_MODE.test(edit.path.join(".")) ? "sets the run mode; set it back to undo" : reach.why };
 }
 
 /**
@@ -728,7 +728,7 @@ export function goLiveView(f: Factory, ref: PlayRef, snap: SnapshotRecord | null
     : unsigned.length
       ? `golive.md names ${unsigned.join(", ")}, but this snapshot has no signed record of that plan trigger. Build records each plan trigger's name and draft id in the signed snapshot; editing build.json after Build does not retarget an edit. Reject Gate B to Build to rebuild it`
       : null;
-  const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || (e.target.kind === "node" && RUN_MODE.test(e.target.name)));
+  const runEdits = edits.filter((e) => RUN_MODE.test(e.path.join(".")) || runModeSetBy(e).length > 0);
   const runMode = runEdits.length
     ? runEdits.map((e) => `${show(e.to)} (tested as ${show(e.from)}; ${editLabel(e)})`).join("; ")
     : "as tested: golive.md changes no run mode";

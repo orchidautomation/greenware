@@ -5,6 +5,7 @@ import { killedAt } from "./kill.ts";
 import { auditedHashes, auditProblem } from "../src/core/audited.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { approvalPath, gateReview, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { gateBlock, inShort } from "../src/core/gate-block.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { nextStep } from "../src/core/next.ts";
 import { loadPlay, playDir, savePlay } from "../src/core/play.ts";
@@ -373,6 +374,17 @@ describe("Audit stands on the files it was given", () => {
 });
 
 describe("the other files of Gate B's review", () => {
+  test("every screen says it before anything else, beside a prompt too, and a review that can be approved says nothing", async () => {
+    t = await factoryAt("gate_b");
+    expect(JSON.stringify(gateBlock(t.f, now(), "B"))).not.toContain("Can't be approved");
+    change("audit.json", { verdict: "changes_requested" });
+    const block = gateBlock(t.f, now(), "B");
+    expect(block.sections[0]!.id).toBe("first");
+    expect(block.sections[0]!.lines[0]!.severity).toBe("bad");
+    expect(block.sections[0]!.lines[0]!.text).toContain(COMMAND);
+    expect(inShort(block).problem!.first).toStartWith("Can't be approved: audit.json changed after Audit passed");
+  });
+
   test("one that is gone, or is a pipe: the refusal and the next step name the command that makes it again", async () => {
     const pipe = (name: string) => { rmSync(file(name)); expect(Bun.spawnSync(["mkfifo", file(name)]).exitCode).toBe(0); };
     for (const [name, to] of [["verification.md", "verify"], ["verification.json", "verify"], ["snapshot.json", "build"]] as const) {

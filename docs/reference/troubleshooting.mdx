@@ -32,7 +32,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | Gate A | [decisions only you can make](#gate-a-has-decisions-only-you-can-make), [not a plain yes](#nothing-was-approved--isnt-a-plain-yes), [changed since you reviewed it](#gate-a-changed-since-you-reviewed-it), [needs gold data](#gate-a-needs-gold-data), [replan needed](#a-play-at-a-gate-says-replan-needed), [you already have a signal](#gate-a-is-refused-you-already-have-a-signal-in-clay-for) |
 | Build | [nothing holds a step off in a test](#build-fails-nothing-holds-it-off-in-a-test), [a step would never run live](#build-fails-would-never-run-live), [the draft differs from the plan](#build-fails-the-draft-differs-from-the-plans-graph), [stopped on your to-do](#a-play-is-blocked-at-build-build-stopped-on-your-to-do) |
 | Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1), [`build.json` is missing](#buildjson-is-missing-and-only-build-writes-it) |
-| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [the review changed](#gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown), [the audit changed or asks for changes](#gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost cap](#gate-b-warns-over-a-cost-cap) |
+| Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [the review changed](#gate-b-nothing-was-approved-because-it-changed-since-the-review-last-shown), [the audit changed or asks for changes](#gate-b-nothing-was-approved-because-the-audit-changed-or-asks-for-changes-nobody-ruled-on), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost limit](#gate-b-warns-over-a-cost-limit-a-person-set) |
 | Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [a reviewed file changed after Gate B](#gate-bs-approval-no-longer-counts), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
 | Waiting or cut off | [waiting until a time](#a-play-says-waiting-until-and-a-time), [stopped waiting](#stopped-waiting), [cut off twice](#was-cut-off-2-times-without-finishing), [cut off more than 24 hours ago](#is-more-than-24-hours-ago-so-it-isnt-started-again-by-itself), [a Clay call without an answer](#may-or-may-not-have-reached-clay) |
 | Herdr | ["Is this a project you trust?"](#the-stage-pane-shows-is-this-a-project-you-trust), [couldn't link the plugin](#couldnt-link-the-herdr-plugin-or-herdr-couldnt-link-the-greenware-plugin), [a play doesn't open](#a-play-doesnt-open-in-herdr), [the driver stopped](#a-plays-board-pane-shows-a-shell-prompt-or-the-driver-for--stopped) |
@@ -1466,9 +1466,63 @@ Clay refused the call: the client's workspace is out of credits or over a quota,
 
 A stage tried to pause, bulk pause or resume a run that no test call of its play named: yours, the client's own automation's, or one of a call whose answer never named its runs. Stages may stop only their own runs, by run ID (`workflows runs bulk pause` with `--status` or `--query` is refused too). Pause or resume the run yourself in Clay if it should stop.
 
-### Gate B warns "over a cost cap"
+### Gate A says a step "may send or write outside Clay", or that the plan doesn't say whether steps do
 
-The measured credits are above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
+The plan doesn't declare what that step does: it is an agent, it calls a function Greenware can't see into, it names no Clay action, or it is a loop, a map or a condition with something in it that isn't a declared step of the plan. One that names an app, a message or an agent's tools has a line of its own; the others share one, by number, and `gw show <client>/<play> --details` gives each one's text and why. Greenware doesn't go by the step's sentence, so "only reads the page" doesn't settle it. The plan's `Who gets it` column does, as the plan's word: `nobody` takes the step off this line and lists it under `WHO` with "the plan says". It never takes off a step that uses an action known to send, or that names an app or a message. If you know the function only reads, record that with the `gw client read-only` command the review prints. To have the plan name each action, send it back: `gw reject <client>/<play> --gate A --to plan --comment 'Name the Clay action of every tool step'`. Or approve as it is: Gate B judges the steps that were built.
+
+### Gate B says "Not in the plan you approved"
+
+Build added that step, and it sends, writes or can't be judged. The line says what it does and gives Build's reason. If you want it, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Remove <step>'`. "Not built, though you approved it" is the other way round: the plan has the step and the draft doesn't. "Changed from the plan you approved" lists all the other steps that weren't built or were added, whatever they do: a step that looks like it only prepares data can be what keeps customers out, so read the plan's sentence for each. "gw couldn't match this step to the plan" means the plan has the step in its graph and no sentence for it. A reason such as "you agreed to this" is Build's own claim. What you typed at Gate A stands right under it.
+
+### Gate B says "Not as you approved it", "Not where you approved it" or "can't tell which is which"
+
+The step has the name you approved, and the draft's one has another type, action, app, function or target (`Planned: … Built: …`), or a run can get to it without the check, the wait or the person's yes the plan put before it. When two steps have one name, Greenware can't say which one you approved. If it is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Build <step> as planned'`.
+
+### Gate B says "The plan doesn't name what … uses" or "Check where … goes"
+
+The plan has the step and doesn't name the Clay action it was built with, or it names a channel or campaign while the draft holds its id. Greenware can't tell whether it is what you approved, so look at the step in Clay. To have the plan say it next time, name the action and the id in the step's sentence.
+
+### Gate B says "Not as you approved it: what starts this play", or marks "Starts by …"
+
+The draft starts by another trigger, on another audience or signal, or at another pace than the plan says: `Planned: every week. Built: every hour`. That decides who enters the play and what a month costs, so the monthly cost goes by the draft's schedule, or can't be told. To have it built as planned: `gw reject <client>/<play> --gate B --to build --comment 'Build the trigger as planned: weekly'`. "Greenware can't tell whether that is as planned" means the plan or the draft leaves that part out, or has it in a form Greenware can't read. "Greenware can't read how often in the plan's words" is said of every phrase that isn't one of the forms it knows ("weekly", "every Monday", "every 6 hours"), such as "every other Monday". Look at the trigger in Clay. In simulated Clay a draft often names no audience and no schedule.
+
+### Gate B says "Greenware can't tell from its trigger's settings when the first run would be"
+
+The trigger runs on a schedule, and its settings hold no start date, or one Greenware can't read. The play may then start as soon as it is published. Look at the trigger's schedule in Clay. For a play that has to wait, have its start date set before you approve: `gw reject <client>/<play> --gate B --to build --comment 'Set the start date of the schedule to 2099-01-05'`. With a date Greenware can read, Gate B says "Publishing starts nothing" and [names it](/guides/running-plays#what-publishing-starts).
+
+### Gate B says "Check the numbers of …"
+
+The plan's sentence for that step has a number that none of its settings holds, such as `Planned: 25. Built: limit 2500`, or a setting holds one the sentence doesn't. "Greenware can't tell which of the plan's numbers each one is" means that there are several, so check which setting has which. A limit in quotes, such as `limit "1e3"`, isn't read as a number: look at it in Clay. If the draft's number is what you want, nothing more is needed. If not: `gw reject <client>/<play> --gate B --to build --comment 'Find similar companies: cap 25 per seed'`. "The plan names no number" means nobody approved one: have the plan name its limits next time.
+
+### Gate B says "Build recorded a difference that Greenware can't match with the plan and the draft"
+
+Build wrote down that a step was added or left out, and the plan and the draft, as they are now, don't show that. One of them was changed since, or the play's folder is missing `plan.md`. Compare the two in Clay, or have Build record the draft again: `gw reject <client>/<play> --gate B --to build --comment 'Record the draft again'`.
+
+### A gate says `golive.md` is gone, or that there is none
+
+`golive.md` in the play's folder says what Publish changes after Gate B, and Publish changes nothing without it. A plan that changes nothing may leave it out. If this plan had it, put the file back as it was, or have it written again: `gw reject <client>/<play> --gate A --comment 'write golive.md again'` (at Gate B, `--gate B --to plan`).
+
+### Gate B says "Greenware can't read the steps of the plan you approved (plan.md)"
+
+`plan.md` is missing, or its table of steps can't be read, so nothing in the draft can be called planned or unplanned. Restore the file from git, or send the play back with `gw reject <client>/<play> --gate B --to plan --comment '<your words>'`. "Greenware can't read which steps the draft has" is the same from the other side: send the play back to Build.
+
+### A gate says `snapshot.json` or `audience-counts.json` is missing or can't be read
+
+A record in the play's folder was deleted, moved or changed, and the line says what the gate can't show without it. `audience-counts.json` holds how many records each audience of the plan has. Read them yourself in Clay before you approve. `snapshot.json` is the signed record of the draft that goes live. Have Build make it again: `gw reject <client>/<play> --gate B --to build --comment 'Record the draft again'`.
+
+### Gate B warns "over a cost limit a person set"
+
+The review says it under `COST`, and `gate.creditWarning` in `--json` says the same. What the tests cost on average is above a cap you set for the client or the play (`cost:12/run` or `cost:600/month` in `contract.json`). It doesn't stop the play: approve it as it is, or reject for a cheaper design.
+
+`May go over a cost limit a person set` means that the tests cost less than the cap on average, but the most a run can cost is above it: a test run that cost more than the others, or Clay's own estimate of the whole draft. The line has [both figures](/guides/running-plays#when-the-tests-ran-less-than-what-goes-live). `Can't tell whether it keeps a cost limit a person set` means that nobody knows the most it can cost: Clay gave no estimate, `golive.md` changes a setting of a step that no test ran that way, or how many records come isn't known. It is said however low the known figure is. Look at the steps the line names in Clay before you approve.
+
+### The gates popup says "… left Gate A while you had it open here"
+
+Somebody approved, rejected or stopped the play elsewhere while you read its review: in another window, on the board or with `gw`. What was on your screen decides nothing, so the popup says so and goes on with the next play. `… isn't waiting at a gate any more` is the same for a play whose turn hadn't come. `gw show <client>/<play>` says where it is now.
+
+### The gates popup says "An answer that nobody typed changed while you read …"
+
+The review holds answers that you didn't type, such as a default. One of them changed in the play's files while you paged through it, so the popup shows the review again. Read that one: your yes covers the answers as they are now.
 
 ### `test_writes_outside` (exit 77)
 
@@ -1733,7 +1787,7 @@ Publish: "Create AE task" writes or sends, and would stay off after go-live: run
 Run the command it ends with. Plan and Build then have one run mode that `golive.md` sets to `live` and that every live-run check reads, and you approve again.
 
 - **The check may have its own name for the run mode.** `mode (run_mode in "Play settings") is "test"` means that the check calls it `mode` and reads the setting `run_mode` in the step "Play settings".
-- **Any other switch may stay off.** A kill switch, a pilot, a second phase, a true/false `go_live` or an `outreach` that waits for `live` is never refused, whatever it's called or asks for. Gate B [says first which steps it keeps off](/guides/running-plays#steps-that-stay-off-after-publishing) and how to turn them on later.
+- **Any other switch may stay off.** A kill switch, a pilot, a second phase, a true/false `go_live` or an `outreach` that waits for `live` is never refused, whatever it's called or asks for. Gate B [says which steps it keeps off](/guides/running-plays#steps-that-stay-off-after-publishing) and how to turn them on later.
 - **A step Greenware can't judge is never refused either.** Gate B names it in the same way, and `gw show` keeps saying it after publishing.
 - **"gw published nothing now" speaks only of this run.** The sentence after it says what else is known. "Clay shows … live at snapshot …": somebody published the draft in Clay, or an earlier publish landed. Look at it in Clay first, and unpublish it if it shouldn't run. "may still go live": an earlier publish never got an answer or waits for approval. Do what the message says about that first, because `gw reopen` is refused until it is settled.
 
@@ -2879,7 +2933,7 @@ The filter in Clay isn't the one Gate A's list showed, so it was left as it is a
 
 ### "Not approved yet: what approving does goes on below what you see"
 
-On the board, `approve` counts once the end of the list has been on screen. Press `↓` or PgDn to its end and type `approve` again. The Herdr popup works the same way: Enter shows the next part. When the window is too small to show the list at all, make it larger, or read it with `gw show <client>/<play>` and run the command it ends with.
+On the board, `approve` counts once the end of the list has been on screen. Press `↓` or PgDn to its end, then type what the board asks for: `approve`, or `as is` or a ruling when words you typed wait for one. It keeps those words. The Herdr popup works the same way: Enter shows the next part. When the window is too small to show the list at all, make it larger, or read it with `gw show <client>/<play>` and run the command it ends with.
 
 ### "Gate A needs your yes to one more thing"
 
@@ -3174,7 +3228,7 @@ Once live, this acts outside Clay:
   Create the task → `OwnerId` = the record's owner (`$.owner_id` of "Account owner"). The plan doesn't say who gets it, and Greenware didn't check it.
 ```
 
-Both gates list each step that sends or writes outside Clay. Gate A shows what the plan says, and Gate B adds what the built step uses. Only a step marked `rep` is checked against [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). A warning means:
+Under `WHO`, both gates list each step that sends or writes outside Clay. Gate A shows what the plan says, and Gate B adds what the built step uses. Only a step marked `rep` is checked against [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). A warning means:
 
 | Line | What to do |
 |---|---|
