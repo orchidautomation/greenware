@@ -535,6 +535,19 @@ function ownField(n: FilterNode, entity: EntityType): string {
   return id;
 }
 
+const TEXT_OPS = ["Equal", "NotEqual", "Contain", "NotContain", "ContainAny", "StartsWith", "EndsWith", "Empty", "NotEmpty"];
+const NUMBER_OPS = ["GreaterThan", "LessThan", "Equal", "GreaterThanOrEqual", "LessThanOrEqual", "Empty", "NotEmpty"];
+/** The operators `clay audiences create --help` lists for each type of field. A date's windows are checked where they are read. */
+const LISTED_OPS: Record<string, readonly string[]> = {
+  number: NUMBER_OPS, currency: NUMBER_OPS, boolean: ["True", "False"], select: ["Equal", "NotEqual", "ContainAny"], date: ["Empty", "NotEmpty"],
+  text: TEXT_OPS, email: TEXT_OPS, url: TEXT_OPS, longtext: TEXT_OPS, image: TEXT_OPS, json: TEXT_OPS,
+};
+function assertListed(scope: Scope, key: string, operator: string): void {
+  const type = scope.types.get(key) ?? "";
+  if (!Object.hasOwn(LISTED_OPS, type) || LISTED_OPS[type]!.includes(operator)) return;
+  throw new UnmodelledScope(`the ${operator} operator on the ${type} field "${key}". Clay's help lists ${LISTED_OPS[type]!.join(", ")} for it`);
+}
+
 function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
   assertFilter(node);
   const n = node as unknown as FilterNode;
@@ -575,6 +588,8 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     else instantOf(n);
     return () => false;
   }
+  // Equal and NotEqual null ask which are blank.
+  if (target !== null || !/^(?:Not)?Equal$/.test(String(n.operator))) assertListed(scope, key, String(n.operator));
   switch (n.operator) {
     case "Equal": return (r) => value(r) === target;
     case "NotEqual": return (r) => value(r) !== target;
