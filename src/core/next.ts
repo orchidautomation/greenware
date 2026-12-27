@@ -99,6 +99,15 @@ function firstError(play: PlayState): string {
   return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
 }
 
+/** The steps of a function that no test ran, as Verify's last attempt named them (functionEvidenceErrors); null when it stopped on something else. */
+function untestedSteps(play: PlayState): string | null {
+  for (const e of play.attempts.at(-1)?.errors ?? []) {
+    const names = /every function group member on the reviewed snapshot\. No test ran (".+")$/.exec(e)?.[1];
+    if (names) return cut(names, 120);
+  }
+  return null;
+}
+
 /** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
 function acceptFlags(coverage: ReturnType<typeof gateBCoverage> | null): string {
   return `${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${coverage?.requiresFailedAcceptance ? ' --accept-failed "<the user\'s reason>"' : ""}`;
@@ -548,6 +557,21 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
       }
       if (play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
+        const unrun = play.stage === "verify" ? untestedSteps(play) : null;
+        if (unrun) {
+          // Verify can't change the draft, so running it again stops on the same step. Only Build can.
+          return {
+            action: "reopen",
+            command: `gw reopen ${ref} --gate A --comment "<their words: what the step should do>"`,
+            needsHuman: true,
+            reason: `no test ran ${unrun}, and another Verify of the same draft stops there again. The comment goes to Build, which can change the step`,
+            review: existing(f, play, ["verification.md"]),
+            alternatives: [
+              { action: "retry", command: `gw retry ${ref} --from build`, needsHuman: true, reason: "Build goes over the draft again without new words" },
+              { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" },
+            ],
+          };
+        }
         // The agent was shown these errors and still couldn't clear them, so a bare retry repeats the same run.
         return {
           action: "retry",

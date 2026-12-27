@@ -1455,6 +1455,13 @@ test("applies needs each message to go to the very address the list looked up, a
   // Read as a domain list looks things up.
   const site = { nodeType: "code", name: "[GREENWARE] suppress: customers", code: suppressionCode({ ...list, kind: "domain", values: ["old.example"] }), inputSchema: { properties: { domain: { type: "string", sourceNodeId: "start", sourcePath: "$.domain" } } }, after: ["start"] };
   expect(listVerdicts(graphOf({ ...to({ domain: goes("start", "$.domain") }), list: site })).applied.customers).toMatchObject({ checked: ["$.domain of the trigger"] });
+  // A `domain_name` is a company's site as well: the one that was checked, or another.
+  const ofSite = (inputs: Record<string, unknown>) => listVerdicts(graphOf({ ...to(inputs), list: site }));
+  expect(ofSite({ domain_name: goes("start", "$.domain") }).applied.customers).toMatchObject({ checked: ["$.domain of the trigger"] });
+  expect(ofSite({ website: goes("start", "$.domain"), domain_name: goes("start", "$.domain") }).onlyChecked).toEqual({});
+  expect(ofSite({ website: goes("start", "$.domain"), domain_name: goes("start", "$.parent") }).onlyChecked.customers!.why).toContain("what is in its input `domain_name`, and the list checked $.domain of the trigger");
+  expect(ofSite({ website: goes("start", "$.domain"), companyDomainName: goes("start", "$.parent") }).applied).toEqual({});
+  expect(ofSite({ website: goes("start", "$.domain"), company_name: goes("start", "$.company") }).onlyChecked).toEqual({});
   expect(listVerdicts(graphOf({ ...to({ to: goes("start") }), list: site })).onlyChecked.customers!.why).toBe("Greenware can't see that the list looked up everyone it contacts: \"send\" goes to $.email of the trigger, and the list checked $.domain of the trigger");
 });
 
@@ -1639,6 +1646,56 @@ test("Verify still asks for a run of every step that a rule doesn't surely keep 
   // A step that contacts them.
   const mails = sendStep("nd_odd", "Mail them", { campaign_id: "c1", email: "a@new.example" });
   expect(await missing((from, back) => [...leavesOut(from, back), { ...mails, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } as never])).toEqual(not("Mail them"));
+});
+
+test("after Verify stopped on a step no test ran, both commands gw prints get past it, and a plain retry doesn't", async () => {
+  const mails = sendStep("nd_odd", "Mail them", { campaign_id: "c1", email: "a@new.example" });
+  const alsoMails: Then = (from, back) => [...leavesOut(from, back), { ...mails, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } as never];
+  const stuck = async () => {
+    const at = await functionAtGateB({ ...holding, then: alsoMails });
+    expect([at.play.stage, at.play.status]).toEqual(["verify", "manual"]);
+    return at;
+  };
+  const cli = (args: string[]) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_SCENARIO: "function", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1", COLUMNS: "400" } });
+    return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+  };
+  /** The commands a person reads, in order. */
+  const printed = () => {
+    const { out } = cli(["show", "acme/fn"]);
+    return { out, commands: [...out.matchAll(/(?:next|or): (gw (?:reopen|retry) .+)/g)].map((m) => m[1]!.trim()) };
+  };
+  /** Runs one as it is printed, with words in the place for them. */
+  const words = "People the opt-out list stops go to no other step";
+  const run = (command: string) => cli([...command.replace(/<[^>]+>/, words).matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]!).slice(1));
+
+  const { runner } = await stuck();
+  const { out, commands } = printed();
+  expect(new Set(commands)).toEqual(new Set(['gw reopen acme/fn --gate A --comment "<your words: what the step should do>"', "gw retry acme/fn --from build"]));
+  expect(out).toContain('no test ran "Mail them"');
+  expect([nextStep(f, loadPlay(f, fn)).command, nextStep(f, loadPlay(f, fn)).alternatives![0]!.command]).toEqual(['gw reopen acme/fn --gate A --comment "<their words: what the step should do>"', "gw retry acme/fn --from build"]);
+  resetForRetry(f, fn);
+  expect((await advance(f, fn, { runner })).stage).toBe("verify");
+
+  // The first: the words reach the stages after it, and a draft built by them goes on.
+  expect(run(printed().commands.find((c) => c.startsWith("gw reopen"))!)).toMatchObject({ code: 0 });
+  expect(loadPlay(f, fn).stage).toBe("gate_a");
+  decideGate(f, fn, { gate: "A", decision: "approved" });
+  const told: string[] = [];
+  const inner = building("function", holding);
+  const listening: Runner = { name: "scripted", async runStage(ctx) {
+    if (ctx.stage === "build") told.push(ctx.prompt);
+    return inner.runStage(ctx);
+  } };
+  expect((await advance(f, fn, { runner: listening })).stage).toBe("gate_b");
+  expect(told[0]).toContain(words);
+
+  // The second: Build runs again, and Verify after it.
+  await stuck();
+  const before = loadPlay(f, fn).attempts.filter((a) => a.stage === "build").length;
+  expect(run(printed().commands.find((c) => c.startsWith("gw retry"))!)).toMatchObject({ code: 0 });
+  const built = loadPlay(f, fn);
+  expect([built.stage, built.attempts.filter((a) => a.stage === "build").length > before]).toEqual(["gate_b", true]);
 });
 
 /* What a list step is given to look up, and what else runs. */
