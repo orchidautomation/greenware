@@ -199,6 +199,7 @@ test("a setup.json that is cut short, edited, another play's, or holds a to-do o
       if (command !== "recheck") expect(all).toContain("acme/fine");
     }
     expect(damagedPlays(t.f)).toMatchObject([{ client: "acme", id: "p-01", file: "plays/acme/p-01/setup.json" }]);
+    expect(flat(gw("doctor").all)).toContain(`restore plays/acme/p-01/setup.json from git${says.includes("signature") ? " or undo the edit" : ""}, then run gw doctor again`);
     const status = JSON.parse(gw("status", "--json").out);
     expect(JSON.stringify(status)).toContain("fine");
     const board = JSON.stringify(loadBoard(t.f));
