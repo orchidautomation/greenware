@@ -187,7 +187,14 @@ class Trial {
     mkdirSync(join(dir, "logs"), { recursive: true });
   }
 
-  gw(side: "old" | "new", args: string[], until?: () => boolean): Promise<Ran> {
+  /** Runs gw as a person does: when it shows their reason back first, they say yes with the code it prints. */
+  async gw(side: "old" | "new", args: string[], until?: () => boolean): Promise<Ran> {
+    const ran = await this.once(side, args, until);
+    const yes = args[0] === "approve" && ran.code === 1 ? /--expect [0-9a-f]{64} --confirm \w+/.exec(ran.output)?.[0] : undefined;
+    return yes ? this.once(side, [...args, ...yes.split(" ")], until) : ran;
+  }
+
+  private once(side: "old" | "new", args: string[], until?: () => boolean): Promise<Ran> {
     const root = side === "old" ? this.oldRoot : REPO;
     const log = join(this.dir, "logs", `${String(++this.n).padStart(2, "0")}-${side}-${args[0]}.txt`);
     // `init` makes the factory folder, so it is the one command that starts outside it.

@@ -7,7 +7,7 @@ import { personActionDenial } from "../src/clay/actions.ts";
 import { answersInTheWay } from "../src/clay/answers.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { decideGate, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { recordAnswer, settleSaid } from "../src/core/said-done.ts";
@@ -19,7 +19,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { applySetup, loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -438,5 +438,5 @@ test("an audience Gate A took by its name, then said not to be the play's: Build
   // A damaged setup.json is named, with what to do.
   writeFileSync(join(playDir(t.f, ref), "setup.json"), setup.slice(0, 40));
   const damaged = settleSaid(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }));
-  expect([damaged.status, damaged.statusMessage]).toEqual(["blocked", expect.stringContaining("setup.json isn't valid JSON (edited by hand?), so Greenware can't tell what the play uses in Clay. Undo the edit")]);
+  expect([damaged.status, damaged.statusMessage]).toEqual(["blocked", expect.stringContaining("setup.json isn't valid JSON (cut short, or edited by hand?), so Greenware can't tell what the play uses in Clay. Restore it from git")]);
 });

@@ -192,10 +192,10 @@ function recommendationIn(lines: string[]): Said {
   });
   if (rec) {
     const said = oneLine(after(rec)).replace(/^(?:is|would be) (?:to )?/i, "");
-    return { question: short(oneLine(text.slice(0, rec.index)) || oneLine(text)), recommendation: short(said.replace(/\.$/, "")), follow: followable(said, false, all), stated };
+    return { question: short(oneLine(text.slice(0, rec.index)) || oneLine(text)), recommendation: said.replace(/\.$/, ""), follow: followable(said, false, all), stated };
   }
   const sentence = text.split(/(?<=[.?!])\s+|\n(?![a-z])/).find((s) => /\brecommend/i.test(s) && (!/\?\W*$/.test(s) || /\(recommended\)/i.test(s)));
-  return sentence ? { question: short((text.endsWith(sentence) && oneLine(text.slice(0, -sentence.length))) || oneLine(text)), recommendation: short(oneLine(sentence)), quoted: true, follow: followable(oneLine(sentence), true, all), stated } : { question: short(whole), recommendation: null, follow: false, stated };
+  return sentence ? { question: short((text.endsWith(sentence) && oneLine(text.slice(0, -sentence.length))) || oneLine(text)), recommendation: oneLine(sentence), quoted: true, follow: followable(oneLine(sentence), true, all), stated } : { question: short(whole), recommendation: null, follow: false, stated };
 }
 
 /** A question as the file has it, before it has a name. */

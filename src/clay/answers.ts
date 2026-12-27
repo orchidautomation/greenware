@@ -213,7 +213,8 @@ export function answersInTheWay(f: Factory, play: PlayRef): string | null {
       used = namedInSetup(f, play);
     } catch (e) {
       // One that fails its signature reads as none: the Gate A check stops the stage and says so.
-      return `${setupProblem(f, play) ?? `setup.json can't be read (${(e as Error).message})`}, so Greenware can't tell what the play uses in Clay. ${SETUP_REPAIR(refString(play))}`;
+      const problem = setupProblem(f, play) ?? `setup.json can't be read (${(e as Error).message})`;
+      return `${problem}, so Greenware can't tell what the play uses in Clay. ${SETUP_REPAIR(refString(play), problem)}`;
     }
     const client = loadClient(f, play.client);
     const theirs = used.flatMap((x) => {

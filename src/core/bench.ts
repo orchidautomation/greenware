@@ -9,7 +9,9 @@ import { creditEstimate, planEstimate } from "./credits.ts";
 import { advance } from "./engine.ts";
 import { pendingWait } from "./wait-out.ts";
 import { addClient, type Factory, FactoryError, initFactory, loadFactory, PACKAGE_ROOT } from "./factory.ts";
-import { decideGate, gateBCoverage, gateBStandards, reviewGate } from "./gates.ts";
+import { decideGate, gateBCoverage, gateBStandards, needsReason, reviewGate } from "./gates.ts";
+import { WITHOUT_RESULTS } from "./own-reason.ts";
+import { readyReason } from "./ready-reason.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "./play.ts";
@@ -252,14 +254,13 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
       else if (play.status === "gate") {
         const workflow = play.deliverable === "workflow";
         if (play.stage === "gate_a") {
-          const why = "gw bench: replayed play without holdouts";
           // A person-owned to-do Build needs is acknowledged, not done: Build then stops on it (blocked), which the bench reports.
           const ackTodos = workflow ? pendingBuildTodos(f, ref).map((x) => x.key) : [];
-          decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: why } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
+          decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: WITHOUT_RESULTS } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
         } else {
           // Whatever the play and its gold data, a check nothing or only a step test confirmed needs a reason here.
           const checked = workflow || buildsFunction(play.deliverable);
-          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", expectedArtifactHash: reviewGate(f, ref, "B").hash, ...(checked && gateBCoverage(f, ref).requiresAcceptance ? { acceptUnverified: "gw bench: replayed play, its unconfirmed checks are counted in the table" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
+          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", expectedArtifactHash: reviewGate(f, ref, "B").hash, ...(checked && gateBCoverage(f, ref).requiresAcceptance ? { acceptUnverified: readyReason("--accept-unverified", needsReason(gateBCoverage(f, ref))["--accept-unverified"]) } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
         }
       } else if (pendingWait(play)) return { play, error: play.statusMessage }; // a trial measures; it doesn't sit an outage out
       else if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });

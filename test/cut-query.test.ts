@@ -1,6 +1,6 @@
 /** ORCHID-763: the reader of a cut's conditions says what a plain evaluation says, and never guesses at what it can't read. */
 import { expect, test } from "bun:test";
-import { outcome, readCut, scopes, tests } from "../src/core/cut-query.ts";
+import { outcome, readCut, refusedByClay, scopes, tests } from "../src/core/cut-query.ts";
 
 const STAGE = { entityType: "deals", id: "stage" } as const;
 let seed = 7;
@@ -14,7 +14,7 @@ test("reads any nesting of and, or, not and lists the way a plain evaluation doe
     if (!depth || r < 0.35) {
       const some = values.filter(() => rnd() < 0.5);
       const no = rnd() < 0.5;
-      if (some.length > 1) return [`stage ${no ? "not in" : "in"} (${some.map((x) => `"${x}"`).join(", ")})`, (v) => some.includes(v) !== no];
+      if (some.length > 1) return [`${no ? pick(["stage not_in", "not stage in", "stage not in"]) : "stage in"} (${some.map((x) => `"${x}"`).join(", ")})`, (v) => some.includes(v) !== no];
       const one = some[0] ?? "A";
       return [`stage ${no ? "!=" : "="} '${one}'`, (v) => (v === one) !== no];
     }
@@ -30,8 +30,22 @@ test("reads any nesting of and, or, not and lists the way a plain evaluation doe
   }
 });
 
+test("a query with a `not` after a field is one Clay refuses, and it is told how to write it", () => {
+  for (const [where, ...said] of [
+    ['industry not in ("a", "b")', "Write industry not_in (…), or not (industry in (…))"],
+    ['size > 5 and (account.status NOT IN ("a"))', "Write account.status not_in (…), or not (account.status in (…))"],
+    ['opportunities.exists(stage not in ("a") and type not in ("b"))', "Write stage not_in (…)", "Write type not_in (…)"],
+    ['"industry" not in ("x")', "Write industry not_in (…), or not (industry in (…))"],
+    ['title not contains "CEO"', "not (title contains …)"],
+    ...['industry not_in ("a")', 'not industry in ("a")', 'not (industry in ("a"))', "not opportunities.exists(is_won = true) and not in_scope = true", 'name = "x not in y"', "industry is not null", 'a = "1" or not b in ("2")', 'name = "unclosed'].map((x): [string] => [x]),
+  ] as Array<[string, ...string[]]>) {
+    const found = refusedByClay(`count from companies where ${where}`);
+    expect([where, found]).toEqual([where, said.map((x) => expect.stringContaining(x))]);
+  }
+});
+
 test("any text at all is read or left unread, never an error", () => {
-  const words = ["count", "from", "people", "where", "and", "or", "not", "in", "(", ")", '"A"', '"', "stage", "account.stage", "opportunities.exists(", "=", "!=", "is", "null", "true", ">", "5", "between", "today()", "-", ",", "limit", "order", "by", "\n", "é", "`"];
+  const words = ["count", "from", "people", "where", "and", "or", "not", "in", "(", ")", '"A"', '"', "stage", "account.stage", "opportunities.exists(", "=", "!=", "is", "null", "not_in", "is_null", "is_not_null", "true", ">", "5", "between", "today()", "-", ",", "limit", "order", "by", "\n", "é", "`"];
   for (let i = 0; i < 5000; i++) {
     const cut = readCut(Array.from({ length: 1 + Math.floor(rnd() * 20) }, () => pick(words)).join(" "));
     for (const s of cut ? scopes(cut) : []) { tests(s.of); outcome(s.of, s.entity, STAGE, "A", true); }

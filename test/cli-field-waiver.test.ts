@@ -31,7 +31,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     const ledger = join(f.root, "clients", "acme", "ledger.jsonl");
     const creates = () => (existsSync(ledger) ? readFileSync(ledger, "utf8") : "").split("\n").filter((line) => callRecord(line) && line.includes('"gate_a"') && line.includes('"create"')).length;
     // A token typed for another proposal is refused, with this one's.
-    const held = approve("--waive-gold", "No labels for this pilot", "--waive-field-budget", "0");
+    const held = approve("--waive-gold", "Going ahead without past results", "--waive-field-budget", "0");
     expect(held.code).not.toBe(0);
     expect(creates()).toBe(0);
     expect(loadSetup(f, ref)).toBeNull();
@@ -44,7 +44,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     expect(shown.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5: companies:[GREENWARE] Exception 1,");
     const reviewed = /gw approve \S+ --gate A .*--expect ([a-f0-9]{64})/.exec(shown)?.[1];
     expect(reviewed).toBeDefined();
-    const ok = approve("--waive-gold", "No labels for this pilot", "--expect", reviewed!);
+    const ok = approve("--waive-gold", "Going ahead without past results", "--expect", reviewed!);
     expect(ok.code).toBe(0);
     expect(creates()).toBeGreaterThan(0);
     expect(loadApproval(f, ref, "A")?.waiveGold).toBe("No labels for this pilot");
@@ -63,7 +63,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
       expect.objectContaining({ isDefaultRoute: true }), expect.objectContaining({ sourceNode: write.id }),
     ]));
     gw("show", "small");
-    expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards").code).toBe(0);
+    expect(gw("approve", "small", "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A2", "--ack-no-standards").code).toBe(0);
     expect(loadPlay(f, ref).status).toBe("done");
     expect(readEvents(f, ref).some((e) => e.data.confirmedBy)).toBe(false);
     expect(gw("action", "small", "--confirm", "--acknowledge-unowned", "audseg_closedwon45d", "--", "signals", "create", "--type", "JobChange", "--input", '{"entityType":"CONTACT","segmentIds":["audseg_closedwon45d"]}').out).toContain("Paused");
