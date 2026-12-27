@@ -1607,7 +1607,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
       problem = keepDraftProblem(f, play);
     } catch (e) {
       if (!(e instanceof ClayUnavailableError)) throw e;
-      problem = `gw has to read the draft before it can keep it as it is, and Clay didn't answer (${e.message}). Run this again once it does`;
+      problem = `The draft has to be read before it can be kept as it is, and Clay didn't answer (${e.message}). Run this again once it does`;
     }
     if (problem) throw new FactoryError(problem);
     const attempts = keptOnRetry(play, "build");

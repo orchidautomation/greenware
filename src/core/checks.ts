@@ -214,7 +214,7 @@ function keepProblem(f: Factory, play: PlayState, snap: SnapshotRecord, now: Dra
   const name = refString(play);
   const ways = `To let Build finish: gw retry ${name} --from build. To say what to change instead: gw reopen ${name} --gate A --comment "<what to change in the draft>"`;
   const changed = changedSinceSnapshot(snap, now);
-  if (!changed) return `gw can't keep the draft as it is: an earlier gw recorded it, without what its steps were. ${ways}`;
+  if (!changed) return `The draft can't be kept as it is: an earlier gw recorded it, without what its steps were. ${ways}`;
   if (!changed.length) return null;
   return buildWrites(f, play)(snap.takenAt)
     ? `The draft can't be kept as it is: Build had started to change it, and it isn't the draft that was tested. Changed so far: ${changed.join(", ")}. ${ways}`

@@ -58,7 +58,7 @@ const DID = { reopened: "when you reopened Gate", rejected: "when you rejected G
 const saidLine = (x: PersonWords) => `You said ${DID[x.did]} ${x.gate} (${x.at.slice(0, 10)}): "${oneLine(x.text)}"`;
 
 function becameOf(x: KeptDraft): string {
-  if (x.unread) return "gw couldn't read the draft before Build started on this, so it can't say what Build changed since.";
+  if (x.unread) return "Nobody can say what Build changed since: the draft couldn't be read before Build started on this.";
   if (x.made === "first") return "Build made this draft after you said this.";
   if (x.made) return `Since you said this, Build made the draft anew, in another workflow. ${x.changed.length ? `Its steps by name: ${x.changed.join(", ")}` : "Its steps have the same names as before"}.`;
   if (x.changed.length) return `Since you said this, Build changed: ${x.changed.join(", ")}.`;
@@ -101,7 +101,7 @@ export function keptDraftShort(kept: KeptDraft[] = []): string | null {
   if (x.made) return `Build made this draft${x.made === "anew" ? " anew" : ""} after ${said}`;
   if (x.changed.length) return `Build changed ${x.changed.length} thing${x.changed.length === 1 ? "" : "s"} in the draft since ${said}`;
   const more = same.length > 1 ? ` (and ${same.length - 1} more)` : "";
-  if (x.unread) return `gw can't say what Build changed since ${said}${more}`;
+  if (x.unread) return `nobody can say what Build changed since ${said}${more}`;
   return x.by === "person" ? `you kept the draft as it is after ${said}${more}` : `Build changed nothing in the draft since ${said}${more}`;
 }
 

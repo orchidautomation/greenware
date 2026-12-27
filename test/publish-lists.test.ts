@@ -2089,11 +2089,11 @@ describe("after Verify stopped on a step no test ran", () => {
     const play = (start: Record<string, ReturnType<typeof step> | null> | undefined) => ({ asked: [{ gate: "A", did: "reopened", at, text: "x", ...(start ? { start: 0 } : {}) }], buildStarts: start ? [start] : undefined }) as unknown as PlayState;
     const line = (start: Parameters<typeof play>[0], wrote = true, now = step("B")) => keptDraftLines(keptDraftNow(play(start), [], { workflowId: "wf", parts: now, wroteSince: () => wrote }, { by: "build" }), "acme/fn")[1]!.text.trim();
     expect(line({ wf: step("A") })).toBe('Since you said this, Build changed: "B" (changed, and renamed from "A").');
-    expect(line({ wf: null })).toBe("gw couldn't read the draft before Build started on this, so it can't say what Build changed since.");
+    expect(line({ wf: null })).toBe("Nobody can say what Build changed since: the draft couldn't be read before Build started on this.");
     expect(line({})).toBe("Build made this draft after you said this.");
     expect(line({ old: step("A") })).toBe('Since you said this, Build made the draft anew, in another workflow. Its steps by name: "A" (removed), "B" (new).');
     expect(line({ old: step("B", "other") })).toBe("Since you said this, Build made the draft anew, in another workflow. Its steps have the same names as before.");
-    expect(line({ old: null })).toContain("gw couldn't read the draft");
+    expect(line({ old: null })).toContain("the draft couldn't be read");
     expect(line({ wf: step("A") }, false)).toBe('Build changed nothing since you said this. It gave no reason. The draft is different all the same, by no command of Build\'s: "B" (changed, and renamed from "A").');
     expect(line(undefined, false)).toBe("Build changed nothing since you said this. It gave no reason.");
     // A step's name can't end its quotes, or be left blank.
