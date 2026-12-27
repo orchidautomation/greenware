@@ -11,7 +11,7 @@ import { collectFieldMeanings, isRecordType, meaningsRead, newBusiness, RECORD_T
 import { isMapped, loadFieldMap } from "./fields.ts";
 import { gateBStandardsProblem } from "./gates.ts";
 import { nowIso, readFile, sha256, writeJson } from "./fsutil.ts";
-import { bare, barsIn, blocksAlone, covers, denies, type Doubt, doubtfulSign, exclusionsIn, isMarket, kept, leaveOut, Masked, namesSomething, parseStated, rulesOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
+import { bare, barsIn, blocksAlone, blocksOf, covers, denies, type Doubt, doubtfulSign, exclusionsIn, headingMode, isMarket, kept, labelOf, leaveOut, Masked, namesSomething, parseStated, rulesOut, saysNo as mayRuleOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
 import { AgentReading, linesAlone, ReadLine, readTogether } from "./icp-reading.ts";
 import {
   andList, countryKey, countryName, isCountry, isShared, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey, whichPlace,
@@ -988,7 +988,8 @@ export interface IcpDecision {
   /** Every settled line of the client's, whole, with what was made of it and by whom. `check` ones are also in `checks`. Empty once approved. */
   lines: ReadLine[];
   /** The one question about the client's own lines: which are targets, and which never? Null when they are settled. */
-  question: { lines: Doubt[]; asks: string; fill: string; command: string } | null;
+  /** `both`: the two ways to read limits of different kinds, when the lines name some. */
+  question: { lines: Doubt[]; asks: string; both: string | null; fill: string; command: string } | null;
   /** Said when limits are read together: "retail in Canada" beside "construction in the US" also targets retail in the US. */
   across: string | null;
   /** What plays never target, as far as gw can match it. */
@@ -1298,6 +1299,11 @@ export function icpDecision(f: Factory, clientId: string): IcpDecision | null {
   return { ...shownOf(f, loadClient(f, clientId), v), hash, accept: v.open && (v.rule || (v.unknown && !v.unknown.saved)) && !v.restated && !v.reread && !v.stale ? acceptCommand(clientId, hash) : null };
 }
 
+/** Lines that name limits of different kinds don't say by themselves how those go together, so the question shows both ways. */
+function bothReadings(lines: readonly string[], industries: readonly string[]): string | null {
+  const kinds = new Set(lines.flatMap((l) => new Masked(l, industries).items.filter(isMarket).map((i) => (i.kind === "region" ? "countries" : i.kind))));
+  return kinds.size < 2 ? null : "They may mean only companies that match all of these, or companies that match any one of these. gw can target the first: give its limits. It can't make one filter of the second: approve without an answer, and each play asks whom to target.";
+}
 /** Whether kept words rule something out, by themselves or as a person agreed. */
 const saysNo = (w: string, settled: readonly Settled[]): boolean => rulesOut(w) || settled.some((s) => s.words === w && (s.vague || s.countries.length + s.industries.length + s.sizes.length > 0));
 /** A rule is one filter, so its industries aren't tied to the countries they were named with. */
@@ -1349,7 +1355,7 @@ function shownOf(f: Factory, client: ClientConfig, v: View): Omit<IcpDecision, "
     targets: v.options.length || v.unknown?.saved ? null : targetWords(v.rule ?? r.stated?.rule ?? { size: null, countries: null, industries: null, also: [] }, { ...v.approved?.labels, ...r.labels }),
     // Beside the question, only what stands behind the option to keep it.
     lines: v.open ? (r.stated?.lines ?? []).filter((l) => !v.which || (v.options.length > 1 && !background.includes(kept(bare(l.line))) && !background.includes(l.line))) : [],
-    question: v.open && r.stated?.doubt.length && !v.which ? { lines: r.stated.doubt, asks: ["Which of these are targets, and which never?", ...statesIn(r.stated.doubt.flatMap((d) => d.lines))].join(" "), fill: '"any" where there is no limit, "none" where nothing is ruled out', command: answerCommand(client.id, r) } : null,
+    question: v.open && r.stated?.doubt.length && !v.which ? { lines: r.stated.doubt, asks: ["Which of these are targets, and which never?", ...statesIn(r.stated.doubt.flatMap((d) => d.lines))].join(" "), both: bothReadings(r.stated.doubt.flatMap((d) => d.lines), industriesOf(r)), fill: '"any" where there is no limit, "none" where nothing is ruled out', command: answerCommand(client.id, r) } : null,
     across: acrossIn(rules.length ? rules : r.stated ? [r.stated.rule] : []),
     never: v.open && r.stated?.doubt.length && !v.which ? `${words.some((w) => saysNo(w, v.settled)) ? `${neverWords(words, v.how, r, v.settled)}; ` : ""}not settled for the lines below` : neverWords(words, v.how, r, v.settled, v.open),
     words,
@@ -1394,7 +1400,7 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const reach = `${v.options.length || v.unknown?.saved ? "" : `${rule ? "Plays target" : "Read so far"}: ${d.targets}. `}Never: ${d.never}.${d.across ? ` ${d.across}` : ""}`;
   fact("rule", v.which && !v.unknown!.saved ? whyOpen(v) : v.unknown && (v.unknown.saved || !v.options.length) ? "Who it sells to: not known yet. No play targets by a customer profile." : rule ? ruleSentence(rule, labels) : v.options.length ? d.title : "There is no profile to approve yet.", [...d.evidence, reach].join(" "), state, ask);
   if (d.background.length) facts.push({ key: "background", says: `Background, in the client's own words: ${d.background.map((x) => `"${x}"`).join(" ")}`, evidence: "It limits nothing, so no play filters by it.", state, asOf: r.readAt, settled: true });
-  if (d.question) fact("question", `${d.question.asks} ${d.question.lines.map((x) => `${x.heading ? `Under "${x.heading}": ` : ""}${x.lines.join(" / ")}`).join(" / ")}`, `gw can't be sure of these lines, so none of them is a target yet. Give ${andList([...unreadIn(r), "never"])}: ${d.question.fill}.`, "gap");
+  if (d.question) fact("question", `${d.question.asks} ${d.question.lines.map((x) => `${x.heading ? `Under "${x.heading}": ` : ""}${x.lines.join(" / ")}`).join(" / ")}`, `gw can't be sure of these lines, so none of them is a target yet. ${d.question.both ? `${d.question.both} ` : ""}Give ${andList([...unreadIn(r), "never"])}: ${d.question.fill}.`, "gap");
   // The client's page takes a correction for a line it has, so what is ruled out has one while a person may still have to say it.
   if (d.question || (!v.which && d.lines.some((x) => x.by === "agent"))) fact("never", `Never: ${d.never}.`, d.question ? "" : "As the onboarding agent read it.", d.question ? "gap" : state);
   // One to check is among the checks below, whole.
@@ -1822,10 +1828,31 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   });
 }
 
-/** Of words that may state a profile, only what they rule out. "Only retail" says who is wanted, so it isn't kept. */
-export const stillOut = (words: string): string[] => exclusionsIn(words.split("\n").map(bare).join("\n")).filter((w) => rulesOut(w) && namesSomething(w, []));
+/**
+ * Of words that may state a profile, only what they rule out, as the client says it. "Only retail" says who is wanted, so
+ * it isn't kept. A line under a heading or bullet that says no is kept with it. `unsure`: a part that may rule something
+ * out, and gw can't tell: under a heading it can't read, beside a sign it doesn't know, or anywhere in words whose "no"
+ * doesn't say what it is about.
+ */
+export function stillOut(words: string): Array<{ words: string; unsure: boolean }> {
+  const own = (text: string) => exclusionsIn(bare(text)).filter((w) => rulesOut(w) && namesSomething(w, []));
+  const lines = blocksOf(words, []).flatMap((b) => b.lines.map((l) => ({ ...l, over: b.over, no: mayRuleOut(l.text) || doubtfulSign(l.text) })));
+  const parents = new Set(lines.flatMap((l) => l.under));
+  const loose = lines.some((l) => l.no && !parents.has(l.text) && !own(l.text).length && ![...l.over, ...l.under].some(mayRuleOut) && (l.text.startsWith("|") || !namesSomething(l.text, [])));
+  return lines.flatMap((l) => {
+    const said = own(l.text);
+    if (said.length && !loose) return said.map((x) => ({ words: x, unsure: false }));
+    if (parents.has(l.text) && !loose) return [];
+    const under = [...l.over, ...l.under.map((x) => bare(x).replace(/\s*:\s*$/, ""))];
+    const head = under.filter(mayRuleOut).at(-1) ?? under.filter(doubtfulSign).at(-1) ?? l.over.filter((x) => headingMode(x) === "unknown").at(-1);
+    if (!head && !l.no && !loose) return [];
+    return [{ words: `${head ? `${head}: ` : ""}${kept(bare(l.text))}`, unsure: ![head, labelOf(bare(l.text))].some((x) => x !== undefined && mayRuleOut(x)) }];
+  });
+}
+/** Those words with what gw knows of each. */
+export const saidOut = (x: { words: string; unsure: boolean }): string => (x.unsure ? `The client's words, and gw can't tell whether they rule this out: ${x.words}` : `Still ruled out: ${x.words}`);
 /** How the profile is applied, as a yes to this page saves it: with "not known yet" the old profile's own words go too. */
-const howShown = (v: View): string => (v.unknown ? stillOut(v.how).join("; ") : v.how);
+const howShown = (v: View): string => (v.unknown ? stillOut(v.how).map((x) => (x.unsure ? saidOut(x) : x.words)).join("; ") : v.how);
 /** What every stage reads while nobody has said who the client sells to. What the client rules out still holds. */
 function saveNotKnown(f: Factory, clientId: string, v: View, by: string): void {
   const nevers = v.unknown!.nevers.map((x) => x.replace(/\.$/, ""));

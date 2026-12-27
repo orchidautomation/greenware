@@ -192,11 +192,11 @@ test("two or three groups of companies, each with its own industry, country or s
   expect(wrong).toEqual([]);
 });
 
-test("one group is still read: each kind once, with a comma, a line, a label, \"in\" or \"with\" between two", () => {
+test("one group is still read: each kind under its label, or all of them in one phrase", () => {
   for (const [text, want] of [
     ["Retail, Software in the US, 50-500 employees", "50-500 | United States | retail,software"], ["Industries: Retail, Software\nCountries: US, Canada\nSize: 50-500 employees", "50-500 | United States,Canada | retail,software"],
-    ["Industry: Retail, Country: US", " | United States | retail"], ["Retail companies based in the US with 50-500 employees", "50-500 | United States | retail"], ["- Retail\n- Software\n- US\n- 50-500 employees", "50-500 | United States | retail,software"],
-    ["## Industries\n- Retail\n- Software\n\n## Countries\n- US", " | United States | retail,software"], ["Retail; Software; US", " | United States | retail,software"], ["- Firmographics (industry, headcount, geography, revenue): Retail, US, 50-500 employees", "50-500 | United States | retail"],
+    ["Industry: Retail, Country: US", " | United States | retail"], ["Retail companies based in the US with 50-500 employees", "50-500 | United States | retail"],
+    ["## Industries\n- Retail\n- Software\n\n## Countries\n- US", " | United States | retail,software"], ["Retail, Software, US", " | United States | retail,software"], ["- Firmographics (industry, headcount, geography, revenue): Retail, US, 50-500 employees", "50-500 | United States | retail"],
   ] as const) for (const r of [parseStated(text, KEYS), withAgent(text, eager(text))]) expect([text, limits(r.rule), r.doubt]).toEqual([text, want, []]);
 });
 
@@ -260,10 +260,10 @@ test("parts under headings of their own are one group only when every one of the
   }
   expect(tried).toBeGreaterThan(1_000);
   expect(wrong).toEqual([]);
-  // Under one heading, or none, the same parts are read.
+  // Under labels side by side, or in one phrase, the same parts are read.
   for (const [who, says] of [["gw", "Retail"], ["agent", "DTC brands"]] as const) for (const text of [
     `# Primary segment\n## Industry\n${says}\n## Country\nCanada`, `## Industry\n${says}\n\n## Country\nCanada`, `**Industry**\n- ${says}\n\n**Country**\n- Canada`, `- Industry\n  - ${says}\n- Country\n  - Canada`,
-    `Industry: ${says}\nCountry: Canada`, `## Target industry\n${says}\n\n## Target country\nCanada`, `## Ideal customers\n- ${says}\n- Canada`, `${says} in Canada`, `${says}, Canada`,
+    `Industry: ${says}\nCountry: Canada`, `## Target industry\n${says}\n\n## Target country\nCanada`, `## Ideal customers\n- ${says}, Canada`, `${says} in Canada`, `${says}, Canada`,
   ]) {
     const r = who === "gw" ? parseStated(text, KEYS) : withAgent(text, [say(says, { industries: ["Retail"] }), say("Canada", { countries: ["Canada"] })]);
     expect([who, text, limits(r.rule), r.doubt]).toEqual([who, text, " | Canada | retail", []]);
@@ -282,6 +282,29 @@ test("the review's own examples are questions, whoever reads them", () => {
   // Amounts of money are no headcount, also when the agent says they are.
   for (const text of ["Revenue: 50-500 employees", "## Revenue\n- 50-500 employees"]) expect([text, limits(parseStated(text, KEYS).rule)]).toEqual([text, NONE]);
   for (const text of ["Revenue size: 50-500, US", "Deal size 50-500, US", "## Revenue\n- 50-500\n- US"]) for (const r of [parseStated(text, KEYS), ...["50-500", text.split(/,|\n- US/)[0]!.replace(/^## Revenue\n- /, "")].map((quote) => withAgent(text, [{ quote, means: "target", size: "50-500" }, { quote: "US", means: "target", countries: ["United States"] }]))]) expect([text, r.rule.size, r.doubt.length > 0]).toEqual([text, null, true]);
+});
+
+test("limits of different kinds are joined only where the text is written as proof of one group", async () => {
+  const e: Entry[] = [{ quote: "Retail", means: "target", industries: ["Retail"] }, { quote: "Canada", means: "target", countries: ["Canada"] }];
+  const brands: Entry[] = [{ quote: "DTC brands", means: "target", industries: ["Retail"] }, { quote: "Canada", means: "target", countries: ["Canada"] }];
+  const asked: Array<[string, Entry[]]> = [
+    ["Any of these is a fit:\n- Retail\n- Canada", e], ["Any of these is a fit:\nRetail\nCanada", e], ["Any of these is a fit.\nRetail\nCanada", e], ["Any of these is a fit: Retail, Canada", e], ["Retail, Canada. Any of these is a fit.", e], ["A fit is any of Retail, Canada", e],
+    ["- DTC brands\n- Canada\nEither one is a fit.", brands], ["- DTC brands\n- Canada\n\nEither one is a fit.", brands],
+    ...["Tier 1 | Tier 2", "Inbound | Outbound"].map((h): [string, Entry[]] => [`| ${h} |\n|---|---|\n| Retail | Canada |`, e]),
+    ["- DTC brands\n- Startups in Canada", brands], ["- DTC brands\n- Startups in Canada", [brands[0]!, { quote: "Startups in Canada", means: "target", countries: ["Canada"] }]],
+    ["Startups in Canada", [{ quote: "Startups in Canada", means: "target", countries: ["Canada"] }]],
+    ...["Segments", "ICPs", "Target markets"].map((h): [string, Entry[]] => [`## ${h}\n1. Retail\n2. Canada`, e]), ["- Retail\n- Canada", e], ["Any of these is a fit:\n- Industry: Retail\n- Country: Canada", e],
+  ];
+  for (const [text, quotes] of asked) for (const [by, r] of [["gw", parseStated(text, KEYS)], ["agent", withAgent(text, quotes)]] as const) expect([by, text, limits(r.rule), r.doubt.length > 0]).toEqual([by, text, NONE, true]);
+  for (const text of ["- Industry: Retail\n- Country: Canada", "## Industry\n- Retail\n\n## Country\n- Canada", "Retail companies in Canada", "| Industry | Retail |\n|---|---|\n| Country | Canada |"]) for (const r of [parseStated(text, KEYS), withAgent(text, e)]) expect([text, limits(r.rule), r.doubt]).toEqual([text, " | Canada | retail", []]);
+
+  // On the page: the words whole, their heading too, both ways to read them, and a yes that ends it.
+  const c = client(asked[0]![0], WINS, e);
+  const d = await c.page();
+  expect(d.question).toMatchObject({ lines: [{ heading: "Any of these is a fit", lines: ["- Retail", "- Canada"] }], both: expect.stringContaining("only companies that match all of these, or companies that match any one of these. ") });
+  icpPart.accept(c.f, "acme", { expect: d.hash }, "dana");
+  expect(notKnown(c.f, "acme")).not.toBeNull();
+  expect(await c.page()).toMatchObject({ state: "confirmed", accept: null });
 });
 
 test("a US state is no country: \"Georgia\" is asked about, and a filter for the US isn't what a state means", () => {

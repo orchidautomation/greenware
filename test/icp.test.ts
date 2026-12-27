@@ -751,7 +751,7 @@ test("lines in doubt are one question, answered in one command, and never saved 
   expect(approvedProfile(f, "acme")).toBeNull();
   // The page prints the client's lines whole, the question and the command.
   const out = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), "client", "icp", "acme"], { env: { ...process.env, GW_HOME: f.root, COLUMNS: "200", NO_COLOR: "1" } as Record<string, string> }).stdout.toString();
-  expect(out).toContain(`Which of these are targets, and which never?\n  HVAC and field services contractors in the US, 200-2,000 employees\n  Canada: none\nTo answer ("any" where there is no limit, "none" where nothing is ruled out), and see what that saves:\n  ${command}\n`);
+  expect(out).toContain(`Which of these are targets, and which never?\n  HVAC and field services contractors in the US, 200-2,000 employees\n  Canada: none\n${d.question!.both!.replace("without an answer", "without an\nanswer")}\nTo answer ("any" where there is no limit, "none" where nothing is ruled out), and see what that saves:\n  ${command}\n`);
   expect(out).toContain("Never: not settled for the lines below.");
   expect(out).not.toContain("(recommended)");
   icpPart.accept(f, "acme", { ...answer, expect: p.hash }, "dana");
@@ -768,7 +768,7 @@ test("a doubtful block beside limits that are plain makes the whole profile one 
   await collect(f);
   const d = icpDecision(f, "acme")!;
   // "Graveyard" may be a second group of companies, so the limits above it are asked about with it.
-  expect([d.targets, d.options, d.notKnown!.by, d.question]).toEqual(["any size; any country; any industry", [], null, { lines: [{ heading: "Target", lines: ["- Field services, 200-2,000 employees, United States"], words: ["Target: Field services, 200-2,000 employees, United States"] }, { heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"' }]);
+  expect([d.targets, d.options, d.notKnown!.by, d.question]).toEqual(["any size; any country; any industry", [], null, { lines: [{ heading: "Target", lines: ["- Field services, 200-2,000 employees, United States"], words: ["Target: Field services, 200-2,000 employees, United States"] }, { heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", both: expect.stringContaining("match any one of these"), fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"' }]);
   expect(() => yes(f, { rule: "stated" })).toThrow("Which are targets, and which never?");
   yes(f, { size: "200-2,000", countries: "United States", industries: "Field Services", never: "Family shops" });
   expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: expect.arrayContaining(["Graveyard: Family shops", "exclude Family shops"]) });

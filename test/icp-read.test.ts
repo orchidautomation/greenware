@@ -41,15 +41,18 @@ const LISTS: Array<[text: string, limits: string]> = [
   ["Construction or retail, 50+ employees, US and Canada", `50-null | ${US},${CA} | ${CO},${RE}`],
   ["Industries: construction, retail\nGeography: US, Canada\nEmployees: 50-500", `50-500 | ${US},${CA} | ${CO},${RE}`],
   ["**Industry:** Construction\n**Country:** United States\n**Company size:** 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["## Target\n- Construction\n- United States\n- 50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["## Target\n- Construction, United States, 50-500 employees", `50-500 | ${US} | ${CO}`],
   ["**Industries**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
   ["| Attribute | Value |\n|---|---|\n| Industry | Construction |\n| Employees | 50-500 |\n| Country | US |", `50-500 | ${US} | ${CO}`],
   ["no more than 500 employees, construction", `null-500 | | ${CO}`],
   ["Less than 500 employees, no fewer than 50 employees", "50-499 | | "],
-  ["Construction\nUnited States\n50-500 employees", `50-500 | ${US} | ${CO}`],
+  ["Construction\nRetail", ` | | ${CO},${RE}`],
 ];
 /** Each relates its markets to somebody: who sells, who buys, where who is. Only a person or an agent can tell which. */
 const RELATED = [
+  // Lines of different kinds without a label each: any one of them may be a fit by itself.
+  "## Target\n- Industry: Construction\n- Country: United States\n- 50-500 employees",
+  "Construction\nUnited States\n50-500 employees",
   "We are based in Canada and sell to construction companies in the United States, 50-500 employees.",
   "We are based in Canada and sell to construction companies",
   "We sell software to retail companies",

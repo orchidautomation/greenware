@@ -238,6 +238,8 @@ function phraseOf(p: Placed, m: Masked, industries: readonly string[]): string |
   const kinds = kindsIn(p, m);
   const shape = shapeOf(m).replace(/([A-Z])(?:(?:\s*[,/&]\s*|,?\s+(?:and|or)\s+)\1)+/g, "$1");
   if (new RegExp(`^\\W*${JOINS}\\b|\\b${JOINS}\\W*$`).test(shape)) return null;
+  // "Startups in Canada", given as Canada: nothing says what became of the startups.
+  if (!kinds.includes("I") && saysMore(shape.replace(ONLY, " ").replace(/[A-Z]/g, " "), industries)) return null;
   const own = squash(shape.replace(ONLY, " ").replace(/^\((.*)\)$/, "$1"));
   // "DTC brands and SaaS startups", "law firms or accounting firms": what stands beside it in a sentence may be about the last alone.
   const several = SEVERAL.test(own) || [...own.matchAll(new RegExp(`\\b${NOUN}\\b`, "g"))].length > 1;
@@ -254,8 +256,8 @@ const IN = "(?:(?:based|located|headquartered) )?(?:(?:in|with|of|from|across|be
 const ONE_SENTENCE = new RegExp(`^${PART}(?: ${NOUN})?(?:(?: ?, ?| |,? ?\\( ?)(?:(?:that|which|who) (?:are|have) )?${IN}${PART}\\)?)*(?: ${NOUN})?[ .,;]*$`);
 /**
  * Whether all that the client is taken to want is shown to be one group, by the same rule as for what gw reads by itself
- * (`isOneGroup`). The agent vouches for what a quote names, and for no more: no two quotes share a kind, one sentence joins
- * them in a way gw knows, or they stand next to each other with nothing else said between them. A US state in it is a
+ * (`isOneGroup`). The agent vouches for what a quote names, and for no more: no two quotes share a kind, and one sentence
+ * joins them in a way gw knows, or each stands under its own label. A US state in it is a
  * question too: a filter for its country is wider than what was said.
  */
 function isOneProfile(text: string, blocks: readonly Block[], placed: readonly Placed[], industries: readonly string[]): boolean {
@@ -267,8 +269,8 @@ function isOneProfile(text: string, blocks: readonly Block[], placed: readonly P
   /** What stands before the first quote of each sentence. */
   const leads: string[] = [];
   let [quotedKinds, plainKinds] = ["", ""];
-  /** Something else was said since the last target. */
-  let between = false;
+  /** Something else was said since the last target; and anywhere beside them. */
+  let [between, other] = [false, false];
   for (const b of wants) for (const line of b.lines) {
     if (b.is === "plain") {
       const own = plainPieces(linesOf([line], industries), industries) ?? [];
@@ -286,7 +288,7 @@ function isOneProfile(text: string, blocks: readonly Block[], placed: readonly P
       const quotes = wantedHere.map((p) => new Masked(p.quote, industries));
       if ([new Masked(left, industries), ...quotes].some((m) => m.items.some((i) => i.state))) return false;
       if (!wantedHere.length) {
-        between ||= /[\p{L}\p{N}]/u.test(left) && !heads.has(line);
+        if (/[\p{L}\p{N}]/u.test(left) && !heads.has(line)) between = other = true;
         continue;
       }
       if (between && pieces.length) return false;
@@ -300,14 +302,16 @@ function isOneProfile(text: string, blocks: readonly Block[], placed: readonly P
       const said = squash(`${new RegExp(`\\b${NOUN}\\b`).test(lead!) ? "companies " : ""}${rest!}`.replace(/\u0001(\d+)\u0001/g, (_, k: string) => phrases[wantedHere.indexOf(own[Number(k)]!)]!));
       // "Industry: Logistics", quoted whole.
       const over = label ?? (lead ? undefined : labelOf(wantedHere[0]!.quote));
-      if (!ONE_SENTENCE.test(said) || /[^\s\w.'’-]|\b(?:both|either)\b/.test(lead!)) return false;
+      // Words before the first of them say how they go together: "a fit is any of", "we sell to".
+      if (/[\p{L}\p{N}]/u.test(lead!) && !new RegExp(`^${IN}$`).test(`${squash(lead!)} `)) other = true;
+      if (!ONE_SENTENCE.test(said) || saysMore(lead!, industries) || /[^\s\w.'’-]|\b(?:both|either)\b/.test(lead!)) return false;
       pieces.push({ said, in: [...(line.in ?? []), ...(over === undefined ? [] : [{ text: over }])] });
       leads.push(squash(lead!));
     }
   }
   if ([...quotedKinds].some((k, i) => quotedKinds.indexOf(k) < i || plainKinds.includes(k))) return false;
   // Two sentences may be about two groups: "Our primary segment is …", "Our core segment is …".
-  return isOneGroup(pieces) && (pieces.length < 2 || leads.every((x) => new RegExp(`^${IN}$`).test(x && `${x} `)));
+  return isOneGroup(pieces, other) && (pieces.length < 2 || leads.every((x) => new RegExp(`^${IN}$`).test(x && `${x} `)));
 }
 interface Sentence {
   line: Line;

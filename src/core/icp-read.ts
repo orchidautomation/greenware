@@ -234,6 +234,8 @@ export function sentencesIn(line: string): Array<[from: number, to: number]> {
 export const exclusionsIn = (text: string): string[] => text.split(/\n|;|(?<!\b(?:[a-z]|inc|incl|excl|ex|ltd|co|corp|vs|etc|approx|min|max|est|govt|mfg|e\.g|i\.e))\.(?=\s|$)/i).map(kept).filter(denies);
 /** Whether a clause says no to anything. */
 export const rulesOut = (words: string): boolean => NEGATION.test(words);
+/** The same, also in the words a heading says it with: "Disqualifiers", "Poor fit", "Red flags". */
+export const saysNo = (words: string): boolean => rulesOut(words) || REFUSES.test(words);
 
 // Blocks.
 
@@ -263,7 +265,8 @@ const REFUSES = /disqualif\w*|exclu\w*|\banti\b|\bavoid\w*|\b(?:bad|poor|negativ
 const WANTS = /\b(?:we\s+(?:also\s+)?(?:target|sell|want|love|serve|work|focus|like|win)|ideal|target|great|best|good fit)\b/i;
 const EMPTY = /^(?:none|n\/?a|tbd|unknown|-|–)?\.?$/i;
 
-function headingMode(text: string): Mode {
+/** What a heading says of the lines under it: they are wanted, ruled out, about buyers, or nobody can tell. */
+export function headingMode(text: string): Mode {
   // "Or", or "and", over a list joins it to the one before.
   if (signs(text, PLAIN_SIGNS) || /^(?:and|or)\b|\b(?:and|or)$/i.test(text.trim())) return "unknown";
   const said = new Set([...noes(text), ...(text.match(new RegExp(REFUSES, "gi")) ?? [])].map((x) => x.toLowerCase()));
@@ -317,21 +320,28 @@ export interface Piece {
 }
 /** Whether a heading or label says which parts it lists, and nothing of whose they are: "Target industries", and not "Core segment industry". */
 const isLabel = (h: Head | undefined): boolean => h !== undefined && partsNamed(h.text).length > 0 && tokens(bare(h.text).replace(new RegExp(`\\b(?:${CALLED.map(([, names]) => names).join("|")})\\b`, "gi"), " ")).every((w) => LISTING.has(w) || /^target/.test(w));
+/** Whether a heading only names one profile, and says nothing of how the lines under it go together. "Segments" may be one each. */
+const isTitle = (text: string): boolean => headingMode(text) === "wants" && !/\b(?:any|or|icps|profiles|segments|markets)\b/i.test(text);
 /**
- * Whether what is wanted is shown to be one group of companies, so that one filter can hold it (ORCHID-745). All of it
- * stands under one heading; or each part under a label of its own ("Industry", "Country"), and all of those under one.
- * Each kind is one unbroken list, and a piece that names two kinds is a whole group, so it stands alone. Anything else
- * may be two groups, and is a question.
+ * Whether what is wanted is shown to be one group of companies, so that one filter can hold it (ORCHID-745). Limits of
+ * different kinds (industry, country, size) are joined only when the text is written as proof of it:
+ * - each kind under a label of its own ("Industry:", "Country:"), side by side, and nothing else said there; or
+ * - all of them in one phrase of one sentence, every word of it read: "retail companies in Canada with 200+ employees". A
+ *   phrase that only lists them ("Retail, Canada") proves it when nothing else is said there either.
+ * Anything else may be two groups, and is a question. `other`: more is said beside the pieces than they hold.
  */
-export function isOneGroup(pieces: readonly Piece[]): boolean {
+export function isOneGroup(pieces: readonly Piece[], other = false): boolean {
   const named = pieces.filter((x) => runsIn(x.said));
-  const runs = runsIn(named.map((x) => x.said).join(""));
-  if (new Set(runs).size < runs.length) return false;
-  if (!named.every((x) => (runsIn(x.said).length > 1 ? named.length === 1 && namesOnce(x.said) : named.length === 1 || runs === "I" || runsIn(x.said) === "I" || !new RegExp(`\\b${NOUN}\\b`).test(x.said)))) return false;
-  if (!named.every((x) => x.in.every((h) => ((parts) => !parts.length || [...runsIn(x.said)].every((kind) => parts.includes(kind)))(partsNamed(h.text))))) return false;
-  const under = [...new Set(named.map((x) => x.in.at(-1)))];
-  if (under.length < 2) return true;
-  return under.every(isLabel) && new Set(named.map((x) => x.in.at(-2))).size === 1 && [...runs].every((kind) => new Set(named.filter((x) => x.said.includes(kind)).map((x) => x.in.at(-1))).size === 1);
+  const kinds = named.map((x) => runsIn(x.said));
+  const all = kinds.join("").replace(/(.)\1+/g, "$1");
+  if (new Set(all).size < all.length) return false;
+  if (!named.every((x, i) => x.in.every((h) => ((parts) => !parts.length || [...kinds[i]!].every((kind) => parts.includes(kind)))(partsNamed(h.text))))) return false;
+  const labels = new Set(named.map((x) => x.in.at(-1)));
+  const labelled = [...labels].every(isLabel) && new Set(named.map((x) => x.in.at(-2))).size === 1 && [...all].every((kind) => new Set(named.filter((x) => x.said.includes(kind)).map((x) => x.in.at(-1))).size === 1);
+  if (all.length < 2) return labels.size < 2 || labelled;
+  if (!named.every((x) => x.in.every((h) => isLabel(h) || isTitle(h.text)))) return false;
+  if (named.length === 1) return namesOnce(named[0]!.said) && !(other && /,\s*(?:the )?[A-Z]/.test(named[0]!.said));
+  return !other && labelled && labels.size === all.length && named.every((x, i) => kinds[i] === "I" || !new RegExp(`\\b${NOUN}\\b`).test(x.said));
 }
 const AND = String.raw`(?:\s*[,/&]\s*|(?:\s*,)?\s+(?:and/or|and|or)\s+)`;
 const listOf = (item: string): string => `${item}(?:${AND}${item})*`;

@@ -9,7 +9,7 @@ import { writeAudienceMapContext } from "./audience-map.ts";
 import { dropRecipesFor, RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
-import { APPROVED_FILE, ICP_STANDARD, notKnown, stillOut, writeProfileContext } from "./icp.ts";
+import { APPROVED_FILE, ICP_STANDARD, notKnown, saidOut, stillOut, writeProfileContext } from "./icp.ts";
 import { rulesOut } from "./icp-read.ts";
 import { answersMarkdown, readAnswers } from "./requirements.ts";
 import { goldIndex } from "./gold.ts";
@@ -77,12 +77,12 @@ function writeClientFacts(f: Factory, play: PlayState, client: string): void {
 const PROFILE_HEADING = /^(?:(?:the|our|stated|current|working)\s+)?(?:icps?|ideal customers?(?: profiles?)?)\b/i;
 /** Sections of the research brief written from the profile: a critique of it, and plays that target by it. */
 const FROM_PROFILE = /^(?:icp critique|recommended plays)\b/i;
-/** A text without the sections under such headings. What they rule out is still said. */
-function withoutSections(text: string, gone: (heading: string) => boolean): string {
+/** A text without the sections under such headings. What they rule out is still said. `own`: the client's own words, not research's. */
+function withoutSections(text: string, gone: (heading: string) => boolean, own = true): string {
   const out: string[] = [];
   let [over, cut] = [0, [] as string[]];
   const end = () => {
-    if (over) out.push("", `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`, ...stillOut(cut.join("\n")).map((x) => `- Still ruled out: ${x}`), "");
+    if (over) out.push("", `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`, ...stillOut(cut.join("\n")).filter((x) => own || !x.unsure).map((x) => `- ${saidOut(x)}`), "");
     [over, cut] = [0, []];
   };
   for (const line of text.split("\n")) {
@@ -107,10 +107,11 @@ function withoutOldProfile(f: Factory, clientId: string, client: string): void {
   const rewrite = (file: string, to: (text: string) => string) => existsSync(join(client, file)) && writeFileSync(join(client, file), to(readFileSync(join(client, file), "utf8")));
   rmSync(join(client, APPROVED_FILE), { force: true });
   dropRecipesFor(f, clientId, client, ICP_STANDARD);
+  writeAudienceMapContext(f, clientId, client, ICP_STANDARD);
   for (const file of ["answers.jsonl", "standards-history.jsonl"]) rewrite(file, (text) => text.split("\n").filter((l) => !l.includes(`"${ICP_STANDARD}"`)).join("\n"));
   rewrite("answers.md", () => (({ answers, skipped }) => answersMarkdown(answers.filter((a) => a.key !== ICP_STANDARD), skipped))(readAnswers(f, clientId)));
   rewrite("CLAUDE.md", (text) => withoutSections(text, (h) => PROFILE_HEADING.test(h) && !rulesOut(h)));
-  rewrite(join("research", "brief.md"), (text) => withoutSections(text, (h) => FROM_PROFILE.test(h) || (PROFILE_HEADING.test(h) && !rulesOut(h))));
+  rewrite(join("research", "brief.md"), (text) => withoutSections(text, (h) => FROM_PROFILE.test(h) || (PROFILE_HEADING.test(h) && !rulesOut(h)), false));
 }
 
 /**

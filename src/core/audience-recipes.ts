@@ -179,7 +179,7 @@ export function saveRecipes(f: Factory, clientId: string, recipes: AudienceRecip
 }
 
 /** Whether a recipe is a cut made for the standard `key`. What keeps companies out holds whatever the standard says now. */
-const madeFor = (r: AudienceRecipe, key: string): boolean => r.role === "source" && (r.standards.includes(key) || [...r.why.matchAll(CITE_STD)].some((m) => m[1] === key));
+export const madeFor = (r: AudienceRecipe, key: string): boolean => r.role === "source" && (r.standards.includes(key) || [...r.why.matchAll(CITE_STD)].some((m) => m[1] === key));
 
 /** Takes the source recipes made for a standard out of a stage's copy of the client folder, both files. One gw can't read goes whole. */
 export function dropRecipesFor(f: Factory, clientId: string, dir: string, key: string): void {

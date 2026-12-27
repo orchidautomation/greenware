@@ -676,11 +676,15 @@ Code can't read free text safely: a "no" can stand anywhere near the market it m
 
 "US only" and "Only US companies with 200 to 2,000 employees" are read too, as long as no other line names the same thing.
 
-The whole profile has to be one group of companies, because plays get one filter. Keep the industries together, the countries together and one size: `Retail, Software in the US, 50-500 employees` is read, and so are the same limits under labels (`Industry:`, `Country:`, `Size:`) that stand under one heading. When parts stand under headings of different segments, a kind comes back later, or "and", "or" or "both" stands between two kinds, gw asks about the whole profile:
+The whole profile has to be one group of companies, because plays get one filter. Keep the industries together, the countries together and one size: `Retail, Software in the US, 50-500 employees` is read, and so are the same limits each under its label (`Industry:`, `Country:`, `Size:`) with nothing else said there. When different kinds stand on lines without labels, parts stand under headings of different segments, a kind comes back later, or "and", "or" or "both" stands between two kinds, gw asks about the whole profile:
 
 ```txt
 Which of these are targets, and which never?
   Retail companies and companies in the US
+They may mean only companies that match all of these, or companies that match
+any one of these. gw can target the first: give its limits. It can't make one
+filter of the second: approve without an answer, and each play asks whom to
+target.
 ```
 
 Plays that searched for retail companies in the US would miss most of that client's customers. A profile that names a US state is a question too, because gw filters by country: it asks whether "Georgia" is the state or the country. "Jersey" and "Lebanon" are asked about in the same way.
@@ -696,6 +700,10 @@ Never: not settled for the lines below.
 Which of these are targets, and which never?
   Commercial HVAC and construction contractors in the US, 20-200 employees,
   running ServiceTitan. No residential-only shops.
+They may mean only companies that match all of these, or companies that match
+any one of these. gw can target the first: give its limits. It can't make one
+filter of the second: approve without an answer, and each play asks whom to
+target.
 To answer ("any" where there is no limit, "none" where nothing is ruled out),
 and see what that saves:
   gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"

@@ -34,6 +34,7 @@ function showLines(d: IcpDecision): void {
     console.log("");
     console.log(bold(d.question.asks));
     for (const x of d.question.lines) headed(x.heading, x.lines);
+    if (d.question.both) say(d.question.both);
     say(`To answer (${d.question.fill}), and see what that saves:`);
     console.log(`  ${d.question.command}`);
   }

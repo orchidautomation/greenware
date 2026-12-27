@@ -154,6 +154,8 @@ export const TEN: Profile[] = [
     clay: ["Insurance", "Banking"],
     clauses: [target("Independent insurance agencies", { industries: ["Insurance"] }), target("10-100 employees", { size: "10-100" }), target("US only", { countries: ["United States"] })],
     limits: "10-100 | United States | insurance", never: [],
+    // A phrase that only lists its limits, with more said beside it, isn't written as proof of one group.
+    asks: "Independent insurance agencies, 10-100 employees, US only. The decision maker is the agency principal.",
   },
   {
     text: "DTC ecommerce and retail brands doing $5M-$50M in revenue on Shopify Plus, US and UK. Not a fit: dropshippers, marketplaces.",
@@ -174,6 +176,8 @@ export const TEN: Profile[] = [
     clay: ["Staffing and Recruiting", "Human Resources"],
     clauses: [target("Staffing and recruiting firms", { industries: ["Staffing and Recruiting"] }), target("11-200 employees", { size: "11-200" }), target("US, UK and Australia", { countries: ["United States", "United Kingdom", "Australia"] })],
     limits: "11-200 | United States,United Kingdom,Australia | staffing and recruiting", never: [],
+    // A phrase that only lists its limits, with more said beside it, isn't written as proof of one group.
+    asks: "Staffing and recruiting firms, 11-200 employees, US, UK and Australia. Hiring at least 5 recruiters right now is a strong signal.",
   },
   {
     text: "**Firmographics**\n- Industry: Logistics, Transportation\n- Size: 50-1,000 employees\n- Geo: US, Canada\n\n**Signals**\n- Recently raised funding\n- Hiring SDRs\n\n**Disqualifiers**\n- Freight brokers under 20 people\n- Current customers",
