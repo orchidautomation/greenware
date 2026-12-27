@@ -22,8 +22,11 @@ import { playSnapshot } from "./snapshot.ts";
 
 export type ReadJson = (args: string[]) => unknown;
 
+/** Clay says there is no such thing. Any other failure says nothing about what is there. */
+export class NotInClay extends FactoryError {}
+
 const failed = (args: readonly string[], r: Pick<ClayCallResult, "exitCode" | "stderr">) =>
-  new FactoryError(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().split("\n").at(-1)?.slice(0, 160) ?? ""}`);
+  new (notFound(r) ? NotInClay : FactoryError)(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().split("\n").at(-1)?.slice(0, 160) ?? ""}`);
 
 export interface LiveReader {
   /** The answer whatever it is, a failure included. */
