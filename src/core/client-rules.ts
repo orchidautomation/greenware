@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
-import { type ClientPart, factsHash, MADE_FROM, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clayText, namesSomebody, ruleShown } from "./client-text.ts";
 import { currentDecisions, decide, isConstraintKey, parseConstraintValue } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -177,7 +177,7 @@ function rulesSection(f: Factory, clientId: string): SheetSection {
   });
 
   const facts = [...rules, ...decided];
-  return { id: "rules", title: "The rules every play follows", facts, hash: factsHash(facts), [MADE_FROM]: source };
+  return madeFrom({ id: "rules", title: "The rules every play follows", facts, hash: factsHash(facts) }, source);
 }
 
 /**

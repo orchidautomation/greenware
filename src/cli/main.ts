@@ -1940,12 +1940,12 @@ function branchChange(sub: string, cid: string, p: Parsed): { slug: string; titl
  * client set up before the sheet existed is told about it once.
  */
 async function sheetSince(f: Factory, cid: string): Promise<void> {
-  const { offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
+  const { cutShortSays, offerSheetOnce, recordShown, refreshSheet } = await import("../core/client-sheet.ts");
   const { dim, nextCommand, termWidth } = await import("./format.ts");
   const { sheet, changes } = await refreshSheet(f, cid);
   const unread = [...sheet.gaps, ...sheet.unread].filter((g) => g.why.includes("couldn't read"));
   if (sheet.interrupted) {
-    console.log(wrapHanging(`! An approval by ${sheet.interrupted.by} was cut short on ${sheet.interrupted.at.slice(0, 10)}: some of its lines may be saved, and it isn't on record.`, termWidth()).join("\n"));
+    console.log(wrapHanging(`! ${cutShortSays(sheet.interrupted)}`, termWidth()).join("\n"));
     console.log(nextCommand(`gw client sheet ${cid}`));
   }
   if (!sheet.approved) {
@@ -2138,10 +2138,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       : { command: `gw idea ${cid} "<the user's ask>"`, needsHuman: true, reason: `${cid} is ready for plays; the ask is the user's words` };
     const { describeEntry, fieldMapStatus } = await import("../core/fields.ts");
     const fields = fieldMapStatus(f, cid);
+    const { approvalCutShort, cutShortSays } = await import("../core/client-sheet.ts");
+    const cut = approvalCutShort(f, cid);
     if (io.json) {
       io.emit({
         client: cid,
         ready: r.ready,
+        ...(cut ? { approvalCutShort: cut } : {}),
         fieldMap: {
           mapped: Object.fromEntries(fields.mapped),
           none: fields.none,
@@ -2165,6 +2168,10 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     }
     const left = r.items.filter((i) => i.required && i.state !== "done");
     console.log(r.ready ? `${green("✓")} ${cid} is ready for plays.` : `${cid} isn't ready for plays yet: ${left.length} required ${left.length === 1 ? "step" : "steps"} left.`);
+    if (cut) {
+      console.log(yellow(wrapHanging(`! ${cutShortSays(cut)} To see what holds and approve it:`, termWidth(), "  ").join("\n")));
+      console.log(`  gw client sheet ${cid}`);
+    }
     const mark = { done: green("✓"), pending: yellow("~"), missing: red("✗") } as const;
     const shown = new Set<string>(first?.next ? [first.next] : []);
     for (const required of [true, false]) {

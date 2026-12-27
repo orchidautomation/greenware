@@ -45,7 +45,9 @@ export interface SheetFact {
 
 /**
  * Where a section keeps the data it was made from, for `accept`: files can change between the page and the yes, so a part
- * saves from this and never reads them a second time. A symbol, so it is never printed, logged or hashed.
+ * saves from this and never reads them a second time. It holds what the page leaves out (an address in a rule), so it is
+ * set by `madeFrom`: not enumerable, and read through a getter, because Bun prints what isn't enumerable too. A spread
+ * leaves it behind (`reworded` doesn't), and the page rewords every section, so no sheet shows it when printed.
  */
 export const MADE_FROM: unique symbol = Symbol("the data a sheet section was made from");
 
@@ -57,6 +59,11 @@ export interface SheetSection {
   hash: string;
   [MADE_FROM]?: unknown;
 }
+
+/** The section with the data it was made from. */
+export const madeFrom = (section: SheetSection, data: unknown): SheetSection => Object.defineProperty(section, MADE_FROM, { get: () => data, enumerable: false });
+/** The section with other words, still holding the data it was made from. */
+export const reworded = (section: SheetSection, over: Partial<SheetSection>): SheetSection => madeFrom({ ...section, ...over }, section[MADE_FROM]);
 
 export interface ClientPart {
   id: SheetSection["id"];
