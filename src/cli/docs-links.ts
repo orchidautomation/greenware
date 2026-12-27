@@ -25,6 +25,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/can't be hidden while it is damaged|(plays|clients)\/\S+ (is not valid|doesn't match its schema)|is missing, though the rest of the|is a folder where a file should be|is a link to a file that isn't there/, "a-play-or-a-client-is-damaged"],
   [/^The notice about \S+ did not reach\b/, "the-notice-about--did-not-reach-slack-or-the-desktop"],
   [/A version of this workflow is live in Clay already/, "a-version-of-this-workflow-is-live-in-clay-already"],
+  [/Clay was asked to make a function for it, and its snapshot\.json is/, "clay-was-asked-to-make-a-function-for-it-and-its-snapshotjson-is-cut-short"],
   [/^Clay unavailable\b/, "a-stage-is-blocked-with-clay-unavailable"],
   [/^workspace_unpinned\b/, "workspace_unpinned"],
   [/workspace check failed|workspace_mismatch/, "workspace-check-failed--workspace_mismatch-exit-78"],

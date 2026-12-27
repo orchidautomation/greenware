@@ -1,3 +1,5 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
 import { type ClayCallResult, clayx, notFound } from "../clay/clayx.ts";
 import { canBeMadeBy, CLOCKS_APART_MS, confirmable, type Found, foundLine, likeliest, whyNot } from "../clay/made-by.ts";
@@ -7,10 +9,10 @@ import { unconfirmedMessage } from "./journal.ts";
 import { nowIso } from "./fsutil.ts";
 import { isConversion, type LedgerCall, readLedger, resolvable, resolveInterruptedCall } from "./ledger.ts";
 import { approvalDecision } from "./live-version.ts";
-import { appendEvent, readEvents, refString } from "./play.ts";
+import { appendEvent, playDir, readEvents, refString } from "./play.ts";
 import { isOpen, MAY_LAND, notLiveCommand, type PublishCall, UNDECIDED } from "./publish-refusal.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
-import { readSnapshot } from "./snapshot.ts";
+import { readSnapshot, signedSnapshot } from "./snapshot.ts";
 import { lostLines } from "./spent-record.ts";
 import { cantFinish, deletedInClay, endPlay, NOT_YET } from "./way-on.ts";
 
@@ -351,7 +353,7 @@ function leftByEarlier(f: Factory, play: PlayState, calls: PublishCall[], stage:
 export function leftByConversion(f: Factory, play: PlayState, stage: Stage = "human"): { what: string; todo: string; again?: true; left?: string } | null {
   const sent = conversionsSent(f, play);
   if (!sent.length) return null;
-  const { snap, problem } = readSnapshot(f, play);
+  const { snap, problem = damagedSnapshot(f, play, sent) } = readSnapshot(f, play);
   // Which group was sent isn't known then, so neither is what to look for in Clay.
   if (problem) return { what: `Clay was asked to make a function for it, and ${problem}, so gw can't look for that function`, todo: `Put the play's own snapshot.json back from a backup or git history, or end the play: ${endPlay(play)}`, again: true };
   if (!snap?.functionTarget) return null;
@@ -389,6 +391,17 @@ export function leftByConversion(f: Factory, play: PlayState, stage: Stage = "hu
   }
   const before = leftByEarlier(f, play, sent.filter((c) => !ofGroup(snap)(c) && !denied.has(c)), stage);
   return before && { what: before.stop.split(". Nothing is sent")[0]!, todo: before.stop.includes(MADE_BEFORE) ? `Delete it in Clay if it shouldn't be used. Otherwise: ${endPlay(play)}` : before.stop, again: true };
+}
+
+/**
+ * Why the play has no snapshot.json to look for the function with, while Clay may have made one. Undefined when each
+ * conversion was refused, or when a reopening took the file away itself because the workflow is gone (gates.ts).
+ */
+function damagedSnapshot(f: Factory, play: PlayState, sent: PublishCall[]): string | undefined {
+  if (signedSnapshot(f, play) || sent.every(refused)) return undefined;
+  const there = existsSync(join(playDir(f, play), "snapshot.json"));
+  if (!there && play.builtGone && play.builtGone === (play.builtDraft?.workflowId ?? play.builtGone)) return undefined;
+  return there ? "its snapshot.json is cut short, or was changed since gw signed it" : "its snapshot.json is missing";
 }
 
 /** Whether what became of this play's last conversion is something `gw retry` finds out, or a person can record. */

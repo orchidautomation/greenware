@@ -48,7 +48,7 @@ import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyLi
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { givenValues, loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
-import { askedOf, type Converted, earlierConversion, functionLeft, functionsLeft, justConverted, leftUnconfirmed, lookForFunction, looksAgain, madeSince, notAsMade } from "./conversion.ts";
+import { askedOf, type Converted, earlierConversion, functionLeft, functionsLeft, justConverted, leftByConversion, leftUnconfirmed, lookForFunction, looksAgain, madeSince, notAsMade } from "./conversion.ts";
 import { NO_RECORD, cantFinish, deletedInClay, endPlay, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
 import { draftOffApproval, liveOffApproval } from "./live-approved.ts";
 import { clayPassing, type Passing } from "./passing.ts";
@@ -1132,7 +1132,11 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const snap = snapshotOf(f, play);
   // A reopening found the workflow deleted, and was cut off before the play left Publish.
   if (!snap && play.builtGone) return { ok: false, error: deletedInClay(play, play.builtGone) };
-  if (!isGateApproved(f, play, "B")) return { ok: false, error: gateApprovalProblem(f, play, "B") };
+  if (!isGateApproved(f, play, "B")) {
+    // Without that file the approval doesn't count either, and approving again would have Build make the function twice.
+    const lost = !snap && buildsFunction(play.deliverable) ? leftByConversion(f, play, "publish") : null;
+    return { ok: false, error: lost ? `${lost.what}. gw sent nothing now. ${lost.todo}. Once that file is back: gw retry ${refString(play)}` : gateApprovalProblem(f, play, "B") };
+  }
   const unfollowed = answersInTheWay(f, play);
   if (unfollowed) return { ok: false, error: unfollowed };
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };

@@ -3146,6 +3146,13 @@ Someone (often an assistant following old instructions) edited `setup.json`, whi
 
 The same words name any engine-signed file: `approvals/A.json failed signature verification (edited by hand?)` or `approvals/B.json …` (a gate decision; undo the edit, or reopen that gate and decide again), and `snapshot.json …` at Publish (undo it, or reopen Gate B so Build records it again).
 
+### "Clay was asked to make a function for it, and its snapshot.json is cut short"
+
+`snapshot.json` is Build's signed record of the draft, and the only place that says which group of steps Clay was asked to turn into a function. When it is `cut short, or was changed since gw signed it`, or `missing`, `gw` can't look for that function in Clay. So Publish sends nothing, and `gw reopen` refuses, because building again could make a second function.
+
+- Put the play's own file back from a backup or from git: `git checkout <commit> -- plays/<client>/<play>/snapshot.json`, then `gw retry <client>/<play>`. It looks in Clay, and records the function when it was made.
+- Without a copy: look for the function in Clay, then end the play with `gw stop <client>/<play> --comment '<what Clay shows>'`. The way on is a new play: `gw idea <client> 'change <client>/<play>: <what to change>'`.
+
 ### "setup.json isn't valid JSON"
 
 ```txt
