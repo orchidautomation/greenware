@@ -8,12 +8,11 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
 │                                        ││reject.                                                █│
 │▸ acme/la-01                            ││                                                       █│
-│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Gate A · acme/la-01                                    █│
-│  0m · at Gate A · review and decide    ││Simulated Clay: nothing reaches a real workspace (     █│
-│                                        ││workspace ws_demo, not confirmed by a person)          █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     █│
+│  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)          █│
 │                                        ││DOES                                                   █│
 │                                        ││  Weekly net-new lookalike accounts from recent closed-█│
-│                                        ││  won, approved by AEs before outreach                  │
+│                                        ││  won, approved by AEs before outreach                 █│
 │                                        ││  Starts: Weekly schedule over the closed-won-last-45-  │
 │                                        ││  days segment. Results: Audiences: pending_ae_review;  │
 │                                        ││  Rep task to seed AE                                   │
@@ -29,6 +28,91 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │                                        ││    Greenware can't tell yet whether it can be undone,  │
 │                                        ││    and Gate B says: switches the run mode from "test"  │
 │                                        ││    to "live"                                           │
+│                                        ││WHO                                                     │
+╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
+ j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
+"
+`;
+
+exports[`the board renders within 100×80: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
+" greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
+ 1 Board  2 Inbox (0)  3 Gates (1)                                                                  
+╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
+│ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or │
+│                                        ││reject.                                                 │
+│▸ acme/la-01                            ││                                                        │
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (      │
+│  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
+│                                        ││DOES                                                    │
+│                                        ││  Weekly net-new lookalike accounts from recent closed- │
+│                                        ││  won, approved by AEs before outreach                  │
+│                                        ││  Starts: Weekly schedule over the closed-won-last-45-  │
+│                                        ││  days segment. Results: Audiences: pending_ae_review;  │
+│                                        ││  Rep task to seed AE                                   │
+│                                        ││ONCE LIVE                                               │
+│                                        ││  The plan names no step that sends or writes outside   │
+│                                        ││  Clay                                                  │
+│                                        ││  Reaches your own team: Rep task to seed AE.           │
+│                                        ││  Greenware can't tell yet what these steps do, so Gate │
+│                                        ││  B shows it from the draft: find similar companies, cap│
+│                                        ││  25 per seed; suppression_check; find contacts by      │
+│                                        ││  persona, max 3                                        │
+│                                        ││  After Gate B, Publish changes 1 setting:              │
+│                                        ││    Greenware can't tell yet whether it can be undone,  │
+│                                        ││    and Gate B says: switches the run mode from "test"  │
+│                                        ││    to "live"                                           │
+│                                        ││WHO                                                     │
+│                                        ││  ! Clay has 3 records in audseg_closedwon45d (source); │
+│                                        ││  the plan expected ~40 seeds                           │
+│                                        ││COST                                                    │
+│                                        ││  About 40 credits a run and 1,300 a month, by the plan.│
+│                                        ││  An estimate: Greenware won't stop the play if it costs│
+│                                        ││  more                                                  │
+│                                        ││  Tests try one row first and stop at 500 metered       │
+│                                        ││  credits for the whole play; the last run can go over, │
+│                                        ││  by more if rows run together                          │
+│                                        ││COULD GO WRONG                                          │
+│                                        ││  The plan names no risk that Build stops, or that      │
+│                                        ││  nothing is sent or found.                             │
+│                                        ││YOUR ANSWER                                             │
+│                                        ││  No question to answer. Approving says yes to all of   │
+│                                        ││  the above and to what stands here.                    │
+│                                        ││  Approving accepts this guess, which nobody confirmed: │
+│                                        ││    Buyer titles: VP+ in revenue ops and marketing (    │
+│                                        ││    decides: Which contacts match the buyer personas?)  │
+│                                        ││  Approving keeps these 5 answers, which you didn't     │
+│                                        ││  type:                                                 │
+│                                        ││    Q1 Which hard ICP filters must every lookalike pass │
+│                                        ││    (geography, headcount band)? US + Canada, 50-1000   │
+│                                        ││    employees, B2B software (the default)               │
+│                                        ││    Q2 Should the workflow also add the seed account's  │
+│                                        ││    direct competitors as candidates? No (similar       │
+│                                        ││    companies only) (the default)                       │
+│                                        ││    Q3 What marks an opportunity as closed-won?         │
+│                                        ││    Opportunity stage = Closed Won (client CLAUDE.md,   │
+│                                        ││    Systems) (the agent's answer)                       │
+│                                        ││    Q4 Who approves a lookalike? The seed account's     │
+│                                        ││    owner AE (blueprint default; client has no territory│
+│                                        ││    model) (the agent's answer)                         │
+│                                        ││    Q5 May customer names appear in the outreach copy?  │
+│                                        ││    No customer names in copy (the default)             │
+│                                        ││    To change one: gw reject acme/la-01 --gate A --to   │
+│                                        ││    research --comment "Qn: <your answer>"              │
+│                                        ││  Approving creates 6 fields and 1 saved audience in the│
+│                                        ││  client's Clay workspace                               │
+│                                        ││                                                        │
+│                                        ││Press a to approve (you type approve to confirm), x to  │
+│                                        ││reject with a comment.                                  │
+│                                        ││next: gw approve acme/la-01 --gate A --expect           │
+│                                        ││########################################################│
+│                                        ││########                                                │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
 "

@@ -206,7 +206,8 @@ function gate(f: Factory, play: PlayState): DetailLine[] {
   return [
     { text: `⛨ Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, tone: "warn" },
     { text: "" },
-    ...blockLines(gateBlock(f, play, g, now), "decide").map(gateDetail),
+    // The panel and the line above name the play and the gate.
+    ...blockLines(gateBlock(f, play, g, now), "decide").slice(1).map(gateDetail),
     { text: "" },
     { text: `Press a to approve (you type approve to confirm), x to reject with a comment.`, tone: "dim" },
     { text: g === "B" ? `next: gw show ${refString(play)} (prints the approve command with its hash)` : `next: ${approveAs(play, now)}`, tone: "id" },

@@ -160,7 +160,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     const ref = await atGateB();
     const lines = nowLines(t.f, loadPlay(t.f, ref));
     expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
-    expect(text(lines)).toContain("Verification (verification.json)");
+    expect(text(lines)).toContain("VERDICT");
     expect(text(lines)).toMatch(/passed/);
     expect(last(lines)).toBe("next: gw show acme/la-01 (prints the approve command with its hash)");
     // An approval without the hash of a review is about whichever was opened last, so no command without one is shown.
@@ -208,7 +208,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
   });
 });
 
-test.each([30, 38])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
+test.each([30, 80])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
   t = tempFactory({ gold: true });
   const ref = await atGateA();
   setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 100, height });
