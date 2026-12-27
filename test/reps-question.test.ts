@@ -18,6 +18,7 @@ import { correctReading, decideGate, GATE_ARTIFACTS, type GateDecision, gateHash
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { AddressError } from "../src/core/kept-addresses.ts";
+import { decide } from "../src/core/decisions.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { pickUpStep } from "../src/core/pick-up.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -519,7 +520,8 @@ test("the board asks about an address on its own Enter, and a no or Esc leaves t
       s.mockInput.pressEnter();
       expect(await draw()).toContain("Keep the address?");
       const left = await esc();
-      expect([key, left.includes("Keep the address?"), left.includes(words)]).toEqual([key, false, true]);
+      // The question's own text quotes them, so it has to be gone too.
+      expect([key, left.includes("Keep the address?"), left.includes("Nothing was saved. If"), left.includes(words)]).toEqual([key, false, true, true]);
       expect(state()).toEqual([...NOTHING]);
       await esc();
     }
@@ -561,7 +563,8 @@ test("an address broken at its sign is asked about, and a rep's address on recor
   // gw client decide writes to decisions.jsonl, and a person may paste one into the settings: only the rep list says whose it is.
   again();
   confirm([0, "Riley Novak, riley@acme.example, active"]);
-  for (const x of ["decisions.jsonl", "CLAUDE.md"]) writeFileSync(join(clientDir(t.f, "acme"), x), "riley@acme.example\nzoe@acme.example\n");
+  decide(t.f, "acme", { key: "outreach.sequencer", value: "ask riley@acme.example or zoe@acme.example" });
+  writeFileSync(join(clientDir(t.f, "acme"), "CLAUDE.md"), "Ask riley@acme.example\n");
   expect(() => reject("Too long, ask riley@acme.example")).toThrow("has an email address");
   rmSync(join(clientDir(t.f, "acme"), "CLAUDE.md"));
   expect(() => reject("Too long, ask zoe@acme.example")).toThrow("has an email address");
