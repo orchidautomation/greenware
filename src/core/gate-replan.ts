@@ -4,7 +4,7 @@ import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem, gateBStandardsProblem } from "./gates.ts";
-import { RUN_MODE_REPLAN, runModeNeverOpens } from "./gate-steps.ts";
+import { neverTurnsOn } from "./gate-steps.ts";
 import { goLiveEdits } from "./golive.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
@@ -52,8 +52,8 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (standards) return { gate: "B", checks: [standards.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: standards.command };
   if (play.stage === "gate_b" && play.deliverable === "workflow") {
     const edits = goLiveEdits(f, play);
-    const shut = runModeNeverOpens(f, play);
-    if (shut) return { gate: "B", checks: [shut], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${RUN_MODE_REPLAN}"` };
+    const shut = neverTurnsOn(f, play);
+    if (shut) return { gate: "B", checks: [shut.why], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${shut.replan}"` };
     if (typeof edits !== "string") return null;
     return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }

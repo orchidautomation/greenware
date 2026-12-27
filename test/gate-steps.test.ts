@@ -235,5 +235,7 @@ test("an agent that first shows up in Build, and that Clay doesn't show: Gate A 
     add("Partner skipped", { nodeType: "code", code: "def handler(context):\n    return {}\n" }, check, { isDefaultRoute: true });
   } });
   // The switch isn't one golive.md turns. Greenware can't judge the agent, so it comes after what is known to write.
-  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Nothing turns it on at go-live, so it won\'t act on real people');
+  expect(stepLines(ref).at(-1)).toBe('  "Partner check": is an agent (c_partner) whose tools Clay didn\'t show, so it counts as a write. If it only reads, say so with gw client read-only acme c_partner --play gates. Stays off after publishing');
+  // Why, and how to turn it on, come first of all, whatever else the review says.
+  expect(gateBLines(gateBReport(t.f, loadPlay(t.f, ref)))[0]).toEqual({ text: '"Partner check" stays off after publishing: `partners` is "off" and the step needs "on". To turn it on later, in Clay set `partners` to "on" in "Partner settings", then publish there.', tone: "warn" });
 });
