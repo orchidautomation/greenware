@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { z } from "zod";
 import { loadResources } from "../clay/resources.ts";
 import { writeSignedRecord } from "./artifacts.ts";
+import { consentsAtA } from "./consents.ts";
 import { type CutCount, cutLine, emptyCuts, expectsNone, loadCutCounts } from "./cuts.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { type GateDecision, saidInClarify, settledInClarify } from "./gate-decisions.ts";
 import { planFieldBudget } from "./field-budget.ts";
-import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
+import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions, withoutGold } from "./gates.ts";
+import { holdoutsDecision, holdoutsDecisionLine } from "./decisions.ts";
 import { sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -61,6 +63,10 @@ export interface GateAList {
   settled: { lines: string[]; change: string } | null;
   /** What they allowed before the play went back to Plan by itself, and approving gives again. */
   kept: KeptConsent[];
+  /** The checks that need past results nobody has given, by id. */
+  lacking?: string[];
+  /** The client's standing decision to go ahead without them, where this approval rests on it. */
+  standing?: string;
 }
 
 export const coveredBy = (list: GateAList): Covered => ({
@@ -149,7 +155,11 @@ export function gateAList(f: Factory, play: PlayState): GateAList {
   const kept = settledInClarify(playDir(f, play), play.deliverable);
   const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(f, play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true, from: { print: questionsPrint(loadQuestions(f, play)) } }) } : null;
   const dir = playDir(f, play);
+  const lacking = play.deliverable === "workflow" || buildsFunction(play.deliverable) ? withoutGold(f, play) : [];
+  const standing = lacking.length && !keptWaiver(f, play) ? holdoutsDecision(f, play.client) : null;
   return {
+    ...(lacking.length ? { lacking } : {}),
+    ...(standing ? { standing: visible(holdoutsDecisionLine(standing)) } : {}),
     ...(play.deliverable === "workflow" ? { risks: planRisks(dir).map(visible), risksSaid: risksSaid(dir) } : { risks: [] }),
     waits: clean(waits, "text"), asks: clean(asks, "text"), accepts: clean(acceptedByYes(f, play), "what"), kept: clean(keptConsents(f, play), "text"),
     settled: settled && { ...settled, lines: settled.lines.map(visible) },
@@ -171,14 +181,15 @@ const keptLine = (kept: readonly KeptConsent[]): AskLine[] => (kept.length ? [{ 
 
 /** The list as every view shows it. `below`: the risks and what holds every row stand at the top of the review, so they aren't said twice. */
 export function askLines(list: GateAList, below = false): AskLine[] {
-  const { waits, asks, accepts, settled, kept } = list;
+  const { waits, asks, accepts, settled, kept, standing } = list;
   const lines: AskLine[] = below ? [] : [...waits.map((x): AskLine => ({ text: x.text, tone: "warn" })), ...riskLines(list)];
   const n = asks.length;
   lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : NEEDS_NOTHING, tone: "heading" });
   for (const a of asks) lines.push({ text: `  ${a.text}`, tone: a.kind === "decision" ? undefined : "warn" });
   if (settled) lines.push({ text: "Not asked, because the plan keeps your answer from Clarify:", tone: "heading" }, ...settled.lines.map((x): AskLine => ({ text: `  ${x}` })), { text: `  ${settled.change}`, tone: "dim" });
   lines.push(...keptLine(kept));
-  if (accepts.length) lines.push({ text: "Approving also accepts:", tone: "heading" }, ...accepts.map((x): AskLine => ({ text: `  ${x.what}` })));
+  const also = [...accepts.map((x) => x.what), ...(standing ? consentsAtA(list, "all").filter((x) => x.in === "holdoutsDecision").map((x) => x.text) : [])];
+  if (also.length) lines.push({ text: "Approving also accepts:", tone: "heading" }, ...also.map((text): AskLine => ({ text: `  ${text}` })));
   return lines;
 }
 

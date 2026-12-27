@@ -719,7 +719,7 @@ export interface AudienceConsent {
   /** Whether the person was shown this change as Clay holds it now. A filter someone edited since is never replaced on a yes to the old one. */
   wasShown?: (change: SavedAudienceChange) => boolean | "reach";
   /** Put these changes on the gate's list, and give the command that approves with them: a refusal shows both. */
-  showInstead?: (changes: SavedAudienceChange[]) => string;
+  showInstead?: (changes: SavedAudienceChange[]) => { /** The review as it is now, which the refusal prints with the command. */ review: string[]; command: string };
   /** Only read what approving would change in saved audiences, for the gate to ask about. Nothing is written. */
   preview?: (changes: SavedAudienceChange[]) => void;
   /** Lines for the person approving: what a change replaces, and a tolerance the DSL/AST proof used. */
@@ -939,9 +939,10 @@ export function applySetup(
   }
   /** The refusal to change a saved audience the person hasn't said yes to as it is now: `why`, the change as it is now, and the command that agrees to it. */
   const ask = (why: string, now: SavedAudienceChange[]) => {
-    const command = consent.showInstead?.(now);
+    const instead = consent.showInstead?.(now);
+    const command = instead?.command;
     // A short place shows the reason alone, so it leaves out the words that lead in to the change.
-    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
+    return new ListChanged(why.replace(/ [^.]*:$/, ""), `${why}\n${now.flatMap((c) => c.lines).join("\n")}${instead ? `\n${instead.review.join("\n")}` : ""}\nTo apply the reviewed filter, ${command ? `this approves with it: ${command}\n` : `approve again with ${now.map((c) => `--update-audience ${c.id}`).join(" ")}. `}Or reject Gate A to change the plan (a new audience name leaves any signal pinned to this id watching the old cut).`, command);
   };
   const reachMoved = (c: AudienceChange) => `The live plays that the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) starts or feeds changed after you were shown them, so its filter wasn't replaced and nothing was approved. This is the change now:`;
   const movedSince = (c: AudienceChange) => `Someone changed the saved audience ${visible(JSON.stringify(c.name))} (${c.id}) in Clay after you were shown it, so its filter wasn't replaced and nothing was approved. This is the change now:`;

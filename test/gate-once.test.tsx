@@ -24,7 +24,7 @@ import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
-import { withClientFields } from "./field-facts.ts";
+import { everythingAtA, REASON, TABLE, TODO } from "./everything.ts";
 import { decideConfirmed as decideGate, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -88,54 +88,10 @@ describe("the command gw show ends with approves as it is printed", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 // A play that lacks one of everything
 
-const TABLE = "source:t_demo123";
-const TODO = "Connect Attio in Clay, so Build can write to it";
-const REASON = "AEs must not overwrite the CRM tier with a play's guess";
-const employees = (operator: string, value: number) => ({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["account", "field", "employees"], key: "employees", operator, value, entityType: "ACCOUNT" }] });
-
-/** At Gate A with a decision, a blocked requirement, a to-do Build needs, a table, a duplicate field, a saved audience to change, more fields than the limit and no gold data. */
+/** At Gate A with one of everything (everything.ts). */
 async function everything(): Promise<{ ref: PlayRef; audience: string }> {
   t = tempFactory({ gold: false });
-  await withClientFields(t.f);
-  decide(t.f, "acme", { key: "fields.tier", value: "f_tier", by: "sam" });
-  // Research finds a requirement only a person can settle; everything else is the shipped sample.
-  const sample = new ScriptedRunner("lookalikes");
-  const ref = await toGateA({
-    name: "blocked",
-    runStage: async (ctx) => {
-      const r = await sample.runStage(ctx);
-      const file = join(ctx.dir, "requirements.json");
-      if (ctx.stage === "research") {
-        const found = JSON.parse(readFileSync(file, "utf8"));
-        found.requirements.push({ key: "consent.eu", decisions: ["D5"], need: "Legal basis for EU contacts", status: "blocked", answer: "", source: "none", evidence: "", recommendation: "Leave EU contacts out" });
-        writeFileSync(file, JSON.stringify(found));
-      }
-      return r;
-    },
-  }, "all-01");
-  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
-  process.env.GW_SCENARIO = "table-handoff";
-  const dir = playDir(t.f, ref);
-  const c = loadClient(t.f, "acme");
-  const made = new ClayTwin(t.f.root, { workspaceName: `${c.name} (twin)`, configHome: clayConfigHome(t.f, c) }).exec(["audiences", "create", "--entity-type", "companies", "--name", "Big accounts", "--description", "the client's own", "--filter", JSON.stringify(employees("GreaterThan", 200))], t.f.root, "lookalikes")!;
-  const audience = JSON.parse(made.stdout).id as string;
-  const plan = join(dir, "plan.md");
-  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^\| source .*$/m, "| source | Accounts CSV | audience.source.accounts-csv | table: t_demo123 | 10 | no candidate fits: the accounts arrive in a table |"));
-  const p = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
-  const field = (name: string) => ({ entityType: "companies", name, dataType: "text", purpose: "Shown to AEs" });
-  writeFileSync(join(dir, "prereqs.json"), JSON.stringify({
-    ...p,
-    fields: [...p.fields, field("[GREENWARE] Account Tier"), ...[1, 2, 3, 4, 5].map((i) => field(`[GREENWARE] Key ${i}`))],
-    fieldMapRequest: [{ field: "[GREENWARE] Account Tier", concept: "tier", reason: REASON }],
-    fieldBudgetRequest: "Each key routes one team",
-    existingTables: [TABLE],
-    external: [{ key: "crm.attio", what: TODO, neededBy: "build", reason: "connection_missing", connection: "attio" }],
-    audiences: [...p.audiences, { id: audience, entityType: "companies", name: "Big accounts", description: "the client's own", query: "count from companies where employees >= 100", filter: employees("GreaterThanOrEqual", 100) }],
-    decisions: [{ id: "cap", question: "Keep the cap of 25 per seed?", recommended: "keep", options: [{ id: "keep", action: "approve", what: "Keep 25" }, { id: "no-cap", action: "replan", what: "No cap" }] }],
-  }));
-  renderDecisions(dir, "workflow");
-  previewAudienceChanges(t.f, loadPlay(t.f, ref));
-  return { ref, audience };
+  return everythingAtA(t.f);
 }
 
 /** What each item is recognized by, in the order it is listed. */

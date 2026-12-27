@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, reviewGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
@@ -319,6 +319,8 @@ const sayA = (comment?: string, more: Partial<Parameters<typeof decideGate>[2]> 
 test("rulings: an approval that leaves one open is refused, lists it, and prints one command that finishes it", async () => {
   await atGateA();
   ask(THREE);
+  // Read once: the refusals below then name only what is open.
+  reviewGate(t.f, REF, "A");
   const cases: [string | undefined, string[], string[], string][] = [
     [undefined, ["1. ", "2. ", "3. "], [], "all as recommended"],
     ["ok", ["1. ", "2. ", "3. "], [], "all as recommended"],

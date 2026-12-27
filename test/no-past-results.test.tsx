@@ -192,7 +192,8 @@ test("their word about the data is a yes to nothing else: a risk they weren't sh
   const e = refusal({ comment: "We have no past results" });
   expect(e).toContain("so nothing was approved");
   expect(e).toContain("No won deal is newer than 45 days");
-  expect(e).not.toContain("no gold data");
+  // Nobody was shown this review yet, so it is printed whole beside the command that approves it.
+  expect(e).toContain("You haven't been shown this review yet.\nThe review now:\n");
   const hash = reviewGate(t.f, P, "A").hash;
   expect(e).toContain(`--waive-gold "We have no past results" --expect ${hash} --confirm `);
   expect(existsSync(join(playDir(t.f, P), "approvals", "gate-a.json"))).toBe(false);
@@ -202,10 +203,10 @@ test("their word about the data is a yes to nothing else: a risk they weren't sh
 test("a refusal prints what a yes covers, because its commands carry the hash", async () => {
   t = await factoryAtGateA(false);
   const e = refusal({ comment: "Go ahead without it" });
-  expect(e).toContain("A yes here also covers this:");
-  expect(e).toContain("no gold data: A2");
+  expect(e).toContain("You haven't been shown this review yet.\nThe review now:\n");
+  expect(e.slice(e.indexOf("YOUR ANSWER"))).toContain("no gold data: A2");
   // Beside the hash of a list they read, it isn't said again.
-  expect(refusal({ comment: "Go ahead without it", expectedArtifactHash: reviewGate(t.f, P, "A").hash })).not.toContain("also covers this");
+  expect(refusal({ comment: "Go ahead without it", expectedArtifactHash: reviewGate(t.f, P, "A").hash })).not.toMatch(/also covers this|The review now:/);
   // On a list that has changed since, their words are not read at all.
   expect(refusal({ comment: "We have no past results", expectedArtifactHash: "0".repeat(64) })).toContain("Gate A changed since you reviewed it");
 });

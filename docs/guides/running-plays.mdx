@@ -275,13 +275,14 @@ gate A hash 4bdb7d13…
 next: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 
 $ gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 4bdb7d13…, and it is 3e40f8e0… now). Nothing was approved. This is what it needs now:
+gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints (you gave 4bdb7d13…, and it is 3e40f8e0… now). Nothing was approved.
+The review now:
 …
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 3e40f8e0…
 To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
 ```
 
-At Gate A the refusal prints the whole list as it is now, so you can read it and run the new command.
+At Gate A the refusal prints the whole review as it is now, so you can read it and run the new command. That holds for every refusal at both gates: a command `gw` prints approves the review you read last. If something changed since, or you were never shown a review, the refusal prints what changed and the whole review, and its command is for that one.
 
 ### How to read a gate
 
@@ -1013,7 +1014,17 @@ Nothing was approved yet. This is your reason: --accept-unverified "we have no e
 Approve with that on record, accepting 2 things: A2 not confirmed; no client standards? [y/N] › y
 ```
 
-The question names everything the yes accepts, not only what the reason is about: failed and unconfirmed checks, missing standards, workflows that stay live, and to-dos nobody did. If the gate changed since `gw show` last showed it, the refusal prints the review as it is now, and its yes is for that one.
+The question names everything the yes accepts, not only what the reason is about. It is the same list as `YOUR ANSWER`, taken from what your signed approval will hold:
+
+- at Gate A: checks without past results, more new fields than the limit, lists that are empty as planned, to-dos and tables (what you allowed before the plan went back by itself included), and new fields or saved audiences you agreed to
+- at Gate B: failed and unconfirmed checks, missing standards, workflows that stay live, to-dos nobody did, and steps that stay off after publishing
+- at both: the client's standing decision on past results, and a comment that goes along, such as one kept with `--as-is`:
+
+```txt
+Approve with that on record, accepting 3 things: A2 not confirmed; no client standards; your comment "do not publish yet", which is only kept on record? [y/N] ›
+```
+
+If the gate changed since `gw show` last showed it, the refusal prints the review as it is now, its yes is for that one, and the question ends in `all else listed above`.
 
 Where nobody can answer, such as in a script or an agent's shell, nothing is approved, and `gw` prints the command that is your yes:
 
@@ -1418,7 +1429,7 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 | `WHO` | How many records it reaches now, beside what the plan expected, and [who gets what each step sends](#who-gets-what-the-play-sends), as built |
 | `COULD GO WRONG` | Each check that failed or isn't proven with all of its evidence, a passed check that speaks of no send beside a draft that sends, every audit finding, the to-dos still open, and the client's other plays that could reach the same people |
 | `COST` | [Three costs](#the-three-costs), now measured: what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), one scheduled pass and what a run costs, and a month for the records it reaches now beside the plan's own ([only when the draft starts as planned](#what-starts-the-play)). A `!` when it's over a limit you set |
-| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag |
+| `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag. Then what approving accepts without one: the steps that stay off after publishing, and the client's standing decision on past results |
 | `MORE` | What is only in the details, and the command that shows it |
 
 ### What each check was confirmed by

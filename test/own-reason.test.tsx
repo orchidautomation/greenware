@@ -151,6 +151,7 @@ for (const gate of ["A", "B"] as const) {
   test(`at a terminal, Gate ${gate} shows what is accepted and the reason word for word, and takes one plain yes`, async () => {
     const approve = (f: Factory, words: string) => async (yes: Partial<GateDecision>) => decideGate(f, REF, { gate, decision: "approved", ...(gate === "A" ? { waiveGold: words } : { acceptUnverified: words, acceptFailed: B_READY.acceptFailed }), ...yes });
     const f = at(gate);
+    reviewGate(f, REF, gate);
     for (const words of REASONS) {
       const p = person("");
       expect(await withReason(approve(f, words), p.at)).toBeNull();
@@ -278,7 +279,8 @@ test("the one question at a terminal names everything its yes accepts", async ()
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), external: [{ key: "crm.owner", what: "Name the owner in the CRM", neededBy: "launch" }] }));
   const p = person("y");
   const approved = await withReason(async (yes) => decideGate(f, REF, { gate: "B", decision: "approved", acceptUnverified: "once Sam is back", ...yes }), p.at);
-  expect(p.asked).toEqual(["Approve with that on record, accepting 4 things: A1 failed; A2 not confirmed; no client standards; crm.owner not done? [y/N] › "]);
+  expect(p.asked).toEqual(["Approve with that on record, accepting 5 things: A1 failed; A2 not confirmed; no client standards; crm.owner not done; all else listed above? [y/N] › "]);
+  expect(p.said.join("\n")).toContain("The review now:");
   // Nothing is recorded as accepted that the question left out.
   expect(approved).toMatchObject({ ...B_READY, acceptUnverified: "once Sam is back", acknowledgedTodos: ["crm.owner"] });
   expect(p.said.join("\n")).toContain("3 things by name, which your yes gives: ");
@@ -300,7 +302,7 @@ for (const gate of ["A", "B"] as const) {
     let thrown: unknown;
     await withReason(async (yes) => decideGate(f, REF, { ...d, ...yes }), { ...person().at, tty: false }).catch((e) => (thrown = e));
     const said = (thrown as Error).message;
-    expect(said).toContain(`Gate ${gate} changed since the review last shown. Changed: ${file}. The review now:`);
+    expect(said).toContain(`Gate ${gate} changed since the review last shown. Changed: ${file}.\nThe review now:\n`);
     refusalPrinted(thrown);
     const { hash } = reviewGate(f, REF, gate);
     expect(hash).not.toBe(old);
@@ -363,6 +365,12 @@ async function board(f: Factory, replies: string[]): Promise<{ out: string; kick
     await draw();
     s.mockInput.pressKey("a");
     await draw();
+    // The review is longer than this window, and approve counts once it was read to its end.
+    for (let was = ""; was !== s.captureCharFrame(); await draw()) {
+      was = s.captureCharFrame();
+      s.mockInput.pressKey("\x1b[6~");
+      await s.renderOnce();
+    }
     for (const text of replies) {
       if (text) await s.mockInput.typeText(text);
       s.mockInput.pressEnter();
