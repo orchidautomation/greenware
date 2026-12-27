@@ -546,7 +546,14 @@ export function nothingHandedOff(f: Factory, play: PlayState): { key: string; te
     const asked = askedAbout(dir);
     out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: no deal owner of ${play.client} has a confirmed rep. ${asked ? `Answer question ${asked.name}, or fill` : "Fill"} in the list: gw client reps ${play.client}${asked ? `. To approve a play that hands nothing to anyone, answer "${asked.name}: ${HOLD_ALL}"` : ""}` });
   }
-  const open = new Set(personTodos(f, play).filter((x) => !x.done && !x.engine).map((x) => x.key));
+  let todos: ReturnType<typeof personTodos>;
+  try {
+    todos = personTodos(f, play);
+  } catch (e) {
+    if (!(e instanceof FactoryError)) throw e;
+    return out; // the review says itself that prereqs.json can't be read, and nothing is approved with it
+  }
+  const open = new Set(todos.filter((x) => !x.done && !x.engine).map((x) => x.key));
   for (const x of openTodos(rawPrereqs(dir))) {
     const holds = open.has(x.key) ? holdsEveryRow(x)?.replace(/[.\s]+$/, "") : undefined;
     if (!holds) continue;

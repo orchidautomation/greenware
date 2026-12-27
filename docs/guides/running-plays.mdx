@@ -254,6 +254,17 @@ Gate A is a person's approval of what they read, not whatever is on disk later. 
     [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
 ```
 
+When the client has an [approved customer profile](/guides/onboarding), `gw show` always has one line about it, from the filters and searches the play's records come from:
+
+```txt
+Starts inside the approved limits (200–2,000 employees; United States). Not checked: "exclude Retail", and any companies the workflow finds itself.
+Departs from the approved profile (200–2,000 employees; United States): it aims at Germany. Not checked: "exclude Retail", and any companies the workflow finds itself.
+May depart from the approved profile (200–2,000 employees; United States): its answer says "Germany". Not checked: "exclude Retail", and any companies the workflow finds itself.
+Not fully checked against the approved profile (200–2,000 employees; United States): look at audience "Closed-won last 45d" in plan.md yourself. gw can't see which sizes or countries it takes. Not checked: "exclude Retail", and any companies the workflow finds itself.
+```
+
+Only "departs" and "may depart" are warnings, and none of them blocks the approval. "Not fully checked" is common: a list of past customers sets no size or country. The line covers where a play starts. When the plan has a step that finds companies or people, as every lookalikes play does, it begins with `Not checked: any companies the workflow finds itself.`; for any other workflow that stands at the end. Read the plan's own filter step for those. What counts as a source is in [Concepts](/concepts).
+
 "Left out" and "reached" appear only where they are certain: the value is exactly one address or one domain, in a plain list of conditions that all have to hold. They name the field that is compared and its exact value: Clay's help doesn't say whether capitals count, so `Jo@acme.example` may not match `jo@acme.example`. For a company name, or anything else beside an address, gw prints the condition and says it can't tell whom that leaves out. Clay's help doesn't say what a list of values does under operators such as "is not", so gw refuses one in a plan, several addresses in one text included, and says of a saved audience that has one that it can't tell. A record named only by its number, or a value this machine doesn't have, is said to be one gw can't name.
 
 ```txt

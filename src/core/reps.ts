@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type ClayCallResult, clayxReads } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import type { ClientPart, SheetFact, SheetSection } from "./client-facts.ts";
+import type { ClientPart, ReadBack, SheetFact, SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
@@ -462,13 +462,16 @@ export interface RepsSaved {
 export function saveReps(f: Factory, clientId: string, said: readonly RepSaid[], by: string, from?: string, seen?: Found): RepsSaved {
   refuseInStage("Who a client's reps are");
   loadClient(f, clientId);
-  const { record, changed } = withClientLock(f, clientId, () => {
+  const { before, record, changed } = withClientLock(f, clientId, () => {
     const before = loadReps(f, clientId);
     const record = save(f, clientId, { reps: withSaid(before.reps, before.found, said, by, seen === undefined ? before.found : seen), found: before.found }, before);
-    return { record, changed: currentRepsHash(record) !== currentRepsHash(before) };
+    return { before, record, changed: currentRepsHash(record) !== currentRepsHash(before) };
   });
   const settled = said.flatMap((s) => {
     const rep = repOf(record.reps, s.ownerId)!;
+    const was = repOf(before.reps, s.ownerId);
+    // Somebody else now, or gone: that is no keeping.
+    if (was && repLine(before.reps, was) !== repLine(record.reps, rep)) return [];
     const now = againstList(rep, record.found).filter((x) => isSettled(rep, x)).map((x) => x.c);
     return now.length ? [`Kept as you said: owner ${rep.ownerId} is ${repLine(record.reps, rep)}. Clay says ${candidatesLine(now)}. You are asked again only when more in Clay says so`] : [];
   });
@@ -639,7 +642,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
 export const HOLD_FOR_NOW = "hold for now";
 /** The same for somebody already on the list whom Clay now calls something else: the list keeps counting, and they are asked about again. */
 export const DECIDE_LATER = "decide later";
-const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase());
+const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase().replace(/\s*[.!]+$/, ""));
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 export const dealsOf = (o: Pick<FoundOwner, "won" | "open"> | undefined): string => (o ? `${o.won} won and ${plural(o.open, "open deal")}` : "no won or open deals");
@@ -684,6 +687,20 @@ const wordsOf = (reps: readonly Rep[], rep: Rep): string => {
   return repWords({ ownerId: rep.ownerId, name: rep.name, email: rep.email, status: rep.status, next: next ? (next.name ?? next.ownerId) : null });
 };
 
+const repSays = (reps: readonly Rep[], rep: Rep): string => `${rep.ownerId} is ${repLine(reps, rep)}`;
+
+/** Who each owner is now, as the sheet says it, and who last changed that and when: for someone who left, that may be a word about whoever takes over. */
+export function repsInForce(f: Factory, clientId: string): Array<{ key: string; says: string; by: string; at: string }> {
+  const r = loadReps(f, clientId);
+  const { reps } = r;
+  const keys = keysOf(r);
+  return reps.map((rep) => {
+    const next = rep.status === "left" && rep.replacedBy ? repOf(reps, rep.replacedBy) : undefined;
+    const { by, at } = next && next.at > rep.at ? next : rep;
+    return { key: keys.get(rep.ownerId)!, says: repSays(reps, rep), by, at };
+  });
+}
+
 function section(f: Factory, clientId: string): SheetSection | null {
   const r = loadReps(f, clientId);
   if (!r.found && !r.reps.length) return null;
@@ -694,15 +711,15 @@ function section(f: Factory, clientId: string): SheetSection | null {
   const facts: SheetFact[] = [
     ...r.reps.map((rep): SheetFact => {
       const key = keys.get(rep.ownerId)!;
-      const line = `${rep.ownerId} is ${repLine(r.reps, rep)}`;
+      const line = repSays(r.reps, rep);
       const evidence = `Confirmed by ${rep.by} on ${rep.at.slice(0, 10)}; ${counts(rep.ownerId)}`;
       const now = changed.find((x) => x.rep === rep)?.now;
       if (now) {
         return { key, says: `Changed: the list says ${line}. Clay now says ${now.map((c) => `${personOf(c)}${c.gone ? ", not active in Clay" : c.missing ? ", whom Clay no longer has as a user" : ""}`).sort().join(", and ")}`, evidence: `${evidence}. Clay says: ${candidatesLine(now)}`, state: "proposed", asOf: r.found!.at,
-          ask: { question: `Who is owner ${rep.ownerId} now? The list says ${repLine(r.reps, rep)}. Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}. Pick one, or write ${REP_FORM}`, options: [...new Set([wordsOf(r.reps, rep), ...pickOf(rep.ownerId, now)]), DECIDE_LATER], recommended: DECIDE_LATER, form: ANSWER_FORM } };
+          ask: { question: `Who is owner ${rep.ownerId} now? The list says ${repLine(r.reps, rep)}. Clay now says ${candidatesLine(now)}. ${untilChosen(r.reps, rep)}. Pick one, or write ${REP_FORM}`, options: [...new Set([wordsOf(r.reps, rep), ...pickOf(rep.ownerId, now)]), DECIDE_LATER], recommended: DECIDE_LATER, form: ANSWER_FORM, meanwhile: "to" in handsTo(r.reps, rep) ? "kept" : "held", counted: true } };
       }
       return { key, says: line, evidence, state: "confirmed", asOf: rep.at,
-        ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "left, Riley Novak takes over" } } : {}) };
+        ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "left, Riley Novak takes over", meanwhile: "held" } } : {}) };
     }),
     ...unknownOwners(r).map((o): SheetFact => {
       const key = keys.get(o.ownerId)!;
@@ -710,22 +727,26 @@ function section(f: Factory, clientId: string): SheetSection | null {
       if (doubt.length) {
         const why = doubt.length > 1 ? `Clay names ${doubt.length} people` : "Clay has them as not active";
         return { key, says: `${o.ownerId} isn't on the list, and ${why}: ${doubt.map(personOf).sort().join("; ")}. What they own is held`, evidence: `Clay says: ${candidatesLine(doubt)}; ${dealsOf(o)} in all`, state: "gap", asOf: r.found!.at,
-          ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
+          ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held", counted: true } };
       }
-      if (o.name && o.email) return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at };
+      if (o.name && o.email) return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at, ...(o.active ? {} : { stillThere: `${o.name} (${o.ownerId})` }) };
       const said = candidatesOf(o);
-      return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
+      return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held" } };
     }),
   ];
   // Counts and dates move on their own; what a person approves is who each owner is.
   return { id: "reps", title: "Sales reps", facts, hash: sha256([canonical(facts.map((x) => [x.key, x.says, x.state]))]) };
 }
 
+/** The owner a sheet key stands for, in either way of writing it. */
+const ownerIn = (keys: ReadonlyMap<string, string>) => (key: string): string | undefined =>
+  [...keys].find(([id, k]) => k === key || id === key)?.[0] ?? [...keys.keys()].find((id) => sameOwner(id, key));
+
 /** A person's yes to the sheet. Returns the plays the new list means something for, with `after` in lines to print. */
 function accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string): RepsSaved {
   const r = loadReps(f, clientId);
   const keys = keysOf(r);
-  const ownerAt = (key: string) => [...keys].find(([id, k]) => k === key || id === key)?.[0] ?? [...keys.keys()].find((id) => sameOwner(id, key));
+  const ownerAt = ownerIn(keys);
   const stray = Object.keys(corrections).filter((k) => !ownerAt(k));
   if (stray.length) throw new FactoryError(`The rep list has no owner ${stray.join(", ")}. It has ${[...keys.values()].join(", ") || "none"}.`);
   const typed = Object.entries(corrections).map(([k, words]) => ({ key: k, id: ownerAt(k)!, words }));
@@ -735,4 +756,12 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   return saveReps(f, clientId, [...proposedReps(r).filter((p) => !typed.some((x) => x.id === p.ownerId)), ...said.map((x) => x.rep)], by);
 }
 
-export const repsPart = { id: "reps" as const, collect, section, accept } satisfies ClientPart;
+/** For the sheet: what words that don't say all of it would save. The full words save exactly that, so they are what the yes sends. */
+function readBack(f: Factory, clientId: string, corrections: Record<string, string>): ReadBack | null {
+  const ownerAt = ownerIn(keysOf(loadReps(f, clientId)));
+  const said = Object.entries(corrections).filter(([, v]) => !settlesNothing(v)).map(([key, v]) => ({ key, rep: readRep(ownerAt(key) ?? key, v), words: v }));
+  const unsaid = said.filter((x) => !saysInFull(x.rep, x.words));
+  return unsaid.length ? { lines: unsaid.map((x) => readsAs([x.rep])), say: { ...corrections, ...Object.fromEntries(unsaid.map((x) => [x.key, repWords(x.rep)])) } } : null;
+}
+
+export const repsPart = { id: "reps" as const, collect, section, accept, readBack, private: true as const } satisfies ClientPart;

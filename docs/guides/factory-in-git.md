@@ -43,7 +43,7 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
 
-An ignore line doesn't take out a file git already tracks. `gw doctor` names tracked files that hold a login, a key, client data or a list of contacts, and prints the command that stops tracking them. The files stay on your disk until that commit is pulled or merged back: then git deletes them, on this computer too. Copy the ones you want to keep first, and never do it to a play file that a gate or a later stage needs, such as `verification.md`: the play couldn't go on.
+An ignore line doesn't take out a file git already tracks. `gw doctor` names tracked files that hold a login, a key, client data or a list of contacts, and prints the command that stops tracking them. The files stay on your disk when you run it, but the next pull of that commit deletes them, on this computer too once it is merged, so copy them somewhere first. Never do it to a play file that a gate or a later stage needs, such as `verification.md`: the play couldn't go on.
 
 ```text
   · factory .gitignore         git already has a file with private data in:
