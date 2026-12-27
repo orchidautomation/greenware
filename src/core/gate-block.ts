@@ -159,6 +159,8 @@ export interface GateAFacts {
   others?: ReviewLine[];
   /** What moved under the play since its plan or its last gate, one line each with its own tone: first of what could go wrong. */
   moved?: ReviewLine[];
+  /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
+  notLeftOut?: ReviewLine[];
   /** Records that are missing or damaged, and what can't be shown for it. */
   missing?: string[];
   idea: string;
@@ -413,7 +415,7 @@ function blockA(x: GateAFacts): GateBlock {
     where: whereLine(x.where),
     sections: [
       ...section("first", "READ THIS FIRST", [
-        ...unreadLedger(x), ...unshown(x), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
+        ...unreadLedger(x), ...unshown(x), ...taken(x.notLeftOut ?? []), ...taken(g.lead), ...taken(g.suppression), ...taken(g.replanned),
         ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
@@ -456,6 +458,8 @@ export interface GateBFacts {
   ledger?: string[];
   others?: ReviewLine[];
   moved?: ReviewLine[];
+  /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
+  notLeftOut?: ReviewLine[];
   missing?: string[];
   idea?: string;
   /** Decompose's first reading of the idea. */
@@ -697,6 +701,7 @@ function againstPlan(x: GateBFacts, differences: readonly string[]): { first: Bl
   const light = dropped.filter((d) => !act(d.name));
   const first = [
     ...added.sort((a, b) => a[0] - b[0]).map((a) => a[1]),
+    ...taken(x.notLeftOut ?? []),
     ...heavy.flatMap((d) => [line(`Not built, though you approved it: "${d.name}". ${says(d.reason)}`, "warn"), ...under(d.reason)]),
   ];
   const reasons = [...new Set(light.map((d) => d.reason))];

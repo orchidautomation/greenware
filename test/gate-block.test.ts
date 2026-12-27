@@ -503,6 +503,16 @@ test("both gates name the client's other plays that overlap or weren't compared,
   }
 });
 
+test("people who said no and aren't left out stand among the first lines at both gates, right after unplanned steps that send", () => {
+  const notLeftOut = [{ text: "northwind.example asked not to be contacted, and the plan doesn't leave it out", tone: "warn" as const }];
+  const first = (name: string) => heavy(buildGateBlock({ ...saved(name).facts, notLeftOut } as GateFacts));
+  expect(first("small.A")[0]).toBe(notLeftOut[0]!.text);
+  const b = first("sends.B");
+  const at = b.indexOf(notLeftOut[0]!.text);
+  expect(b.slice(0, at).every((l) => l.startsWith("Not in the plan you approved") || l.startsWith("Not as you approved it"))).toBe(true);
+  expect(b[at + 1]).toStartWith("Not built, though you approved it");
+});
+
 test("what moved since the plan stands first of what could go wrong at both gates, whole, and an agent hears it", () => {
   const moved = [
     { text: `A client decision is newer than the plan: contacts.do_not_contact is new: "${"northwind.example, ".repeat(30)}"`, tone: "warn" as const },
