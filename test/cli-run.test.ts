@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFactory } from "../src/core/factory.ts";
-import { loadPlay } from "../src/core/play.ts";
+import { loadPlay, savePlay } from "../src/core/play.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { stageSettingsFiles, until } from "./run-helpers.ts";
 
@@ -132,8 +132,8 @@ test("a bare gw run leaves plays another gw already has, says so, and exits 0; t
   expect([one.code, one.out.trim(), one.err.trim()]).toEqual([0, said, ""]);
   expect(json(gw("run", "--json").out).results).toEqual([expect.objectContaining({ ref, ok: true, alreadyRunning: true, to: { stage: "decompose", status: "ready" }, lease: expect.objectContaining({ pid: process.pid }) })]);
   // Running already when gw run looked.
-  const state = join(root, "plays", "acme", "p-01", "state.json");
-  writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), status: "running" }));
+  const f = loadFactory(root);
+  savePlay(f, { ...loadPlay(f, { client: "acme", id: "p-01" }), status: "running" });
   const two = gw("run");
   expect([two.code, two.out.trim()]).toEqual([0, said]);
   expect(gw("run", ref).code).toBe(4); // named, it stays an error

@@ -48,7 +48,7 @@ const REFUSED = [
 /** What turns a sentence that is taken into another one. */
 const TURNED: ((s: string) => string)[] = [
   (s) => `${s}, and we don't want them`, (s) => `we don't want this, ${s}`, (s) => `not ${s}`, (s) => `${s}, not yet`, (s) => `${s} but skip EMEA`, (s) => `${s}, but wait`, (s) => `${s} except in EMEA`, (s) => `${s}, except for 2024`,
-  (s) => `${s}. We can't share them`, (s) => `${s}, so ask Dana`, (s) => `${s} and no budget`, (s) => `${s}; but skip EMEA`, (s) => `${s}\nonly US`, (s) => `${s}, no past results`, (s) => `if ${s}`, (s) => `${s} for now`, (s) => `${s}?`,
+  (s) => `${s}. We can't share them`, (s) => `${s}, so ask Dana`, (s) => `${s} and no budget`, (s) => `${s}; but skip EMEA`, (s) => `${s}\nonly US`, (s) => `${s}, no deals`, (s) => `if ${s}`, (s) => `${s} for now`, (s) => `${s}?`,
 ];
 
 const approve = (d: Partial<GateDecision>) => decideGate(t.f, P, { gate: "A", decision: "approved", ...d });
@@ -226,7 +226,7 @@ test("Gate B says it only of the checks whose data was missing: another one's ow
   const approval = approveShown(t.f, P, { comment: "We have no past results" });
   expect(approval.missingGold).toEqual(["A2"]);
   const evidence = "3 of 40 deals matched";
-  writeFileSync(join(dir, "verification.json"), JSON.stringify({ verdicts: [{ id: "A1", status: "passed", evidence: "ok" }, { id: "A2", status: "unverified", evidence: "no data" }, { id: "A8", status: "failed", evidence: "0 of 40 matched" }, { id: "A9", status: "unverified", evidence }] }));
+  writeFileSync(join(dir, "verification.json"), JSON.stringify({ snapshotId: "snap_1", verdicts: [{ id: "A1", status: "passed", evidence: "ok" }, { id: "A2", status: "unverified", evidence: "no data" }, { id: "A8", status: "failed", evidence: "0 of 40 matched" }, { id: "A9", status: "unverified", evidence }] }));
   expect(gateBCoverage(t.f, P)).toMatchObject({ notChecked: { ids: ["A2"], because: "We have no past results" }, waivedHoldoutIds: ["A2"], failedIds: ["A8"], unverifiedHoldouts: [{ id: "A9", evidence }], requiresAcceptance: true, requiresFailedAcceptance: true });
   // Its data came in before Verify, and the check ran: that result counts too.
   writeFileSync(gold("closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\n");

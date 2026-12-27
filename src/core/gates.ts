@@ -791,7 +791,7 @@ export class WordsRefused extends FactoryError {
     /** Whether the person can approve with these words on record: not while a decision they don't answer is open. */
     readonly canStand: boolean,
     /** What the popup and the board keep of the words: the rulings that hold and what they pick, the words that don't, those among them shown back as an answer, and the decisions still open. */
-    readonly parts: { settled: string[]; means: string[]; left: string[]; asked: string[]; open: string[]; } = { settled: [], means: [], left: linesOf(words), asked: [], open: [] },
+    readonly parts: { settled: string[]; means: string[]; left: string[]; asked: string[]; open: string[]; /** It told the person what to type if they have no past results, so that sentence can come next. */ noGold?: boolean } = { settled: [], means: [], left: linesOf(words), asked: [], open: [] },
     /** A reason, or an answer in the person's own words, that the approval can't do without: it can't be set aside. */
     readonly isReason = false,
   ) {
@@ -1396,16 +1396,17 @@ function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string
   const commands = e.message.slice(e.why.length + 1);
   if (without.length) return new WordsRefused(e.why, commands, typed, e.canStand, { ...e.parts, settled: [...without, ...e.parts.settled], means: [goldMeans(ids), ...e.parts.means] }, e.isReason);
   if (!ids.length || flags.waiveGold || holdoutsDecision(f, state.client)) return e;
+  const parts = { ...e.parts, noGold: true };
   const why = `${e.why}${e.why.endsWith("\n") ? "" : " "}${aboutGold(ids)}`;
   // Words that are, or could be, a ruling are not about this data.
   const about = e.parts.left.filter((line) => !numberedAs(line));
-  if (!about.length || about.length < e.parts.left.length || e.parts.asked.length) return new WordsRefused(why, commands, e.words, e.canStand, e.parts, e.isReason);
+  if (!about.length || about.length < e.parts.left.length || e.parts.asked.length) return new WordsRefused(why, commands, e.words, e.canStand, parts, e.isReason);
   const said = about.join("; ");
   const reason = isNoReason(said) || about.some((x) => isNoReason(x) || asksToWait(x)) || isBareAcknowledgement(said) || isPlaceholder(said) ? null : said;
   const open = openDecisions(f, state).filter((d) => e.parts.open.includes(d.name));
   const comment = [...e.parts.settled, ...open.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].join("\n");
   const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_PAST_RESULTS }, comment || undefined, flags.asIs === true);
-  return new WordsRefused(why, `${commands} ${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them"}: ${go}`, e.words, e.canStand, e.parts, e.isReason);
+  return new WordsRefused(why, `${commands} ${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them"}: ${go}`, e.words, e.canStand, parts, e.isReason);
 }
 
 const NO_PAST_RESULTS = "We have no past results";
