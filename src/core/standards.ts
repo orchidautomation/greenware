@@ -251,15 +251,29 @@ function refuseEmails(clientId: string, text: string, had = ""): void {
   if (found) throw new FactoryError(noEmail(clientId, found));
 }
 
+/** What `gw client standard` is given for one standard, before anything is written. */
+type Given = Parameters<typeof setStandard>[2];
+/** Every text in a value, the names in it included. */
+const textsIn = (x: unknown): string[] => (typeof x === "string" ? [x] : x !== null && typeof x === "object" ? Object.entries(x).flatMap(([k, v]) => [...(Array.isArray(x) ? [] : [k]), ...textsIn(v)]) : []);
+/** Refuses an email address in anything given for a standard, whatever part of it that is. What is there already may stay until somebody writes it anew. */
+export function refuseStandardEmails(f: Factory, clientId: string, s: Given): void {
+  const { key, by: _by, vouched: _vouched, rule, implementation, ...checks } = s;
+  const prev = loadStandards(f, clientId).find((x) => x.key === key);
+  if (rule !== undefined && rule.trim() !== prev?.rule) refuseEmails(clientId, rule);
+  refuseEmails(clientId, implementation ?? "", prev?.implementation);
+  refuseEmails(clientId, textsIn(checks).join("\n"));
+}
+
 /** A rule as a list shows it. One that may hold a password or key is only named: it is in the file. */
 export const shownRule = (rule: string): string => (findSecrets(rule).length ? "(not shown: it looks like it holds a password or key)" : rule);
 
 /**
  * Adopt clients/<id>/standards.proposed.json: each proposal becomes (or updates) a versioned standard. One that looks like
  * it holds a secret or an email address stops all of them. A customer profile a person already approved beside the client's wins stays:
- * research's guess would replace it and cancel the approval.
+ * research's guess would replace it and cancel the approval. `ask` refuses what only a person can say belongs there
+ * (kept-addresses.ts), before anything is saved.
  */
-export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }): Standard[] {
+export function acceptProposedStandards(f: Factory, clientId: string, by?: string, vouched: Vouched = { goOn: `gw client standards ${clientId} --accept --not-a-secret` }, ask?: (texts: string[]) => void): Standard[] {
   const p = join(clientDir(f, clientId), "standards.proposed.json");
   return withClientLock(f, clientId, () => {
     if (!existsSync(p)) throw new FactoryError(`${clientId} has no standards.proposed.json; run \`gw client research ${clientId}\` first`);
@@ -268,6 +282,7 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
     for (const s of proposed.standards) refuseSecrets(`${s.rule}\n${s.implementation}`, `The proposed ${s.key} (clients/${clientId}/standards.proposed.json)`, { ...vouched, inFile });
     const mail = proposed.standards.find((s) => emailsIn(`${s.rule}\n${s.implementation}`).length);
     if (mail) throw new FactoryError(`Nothing was accepted: ${noEmail(clientId, emailsIn(`${mail.rule}\n${mail.implementation}`)[0]!)}. It is in the proposed ${mail.key}: take it out of clients/${clientId}/standards.proposed.json and accept again`);
+    ask?.(proposed.standards.flatMap((s) => [s.rule, s.implementation]));
     // Required here because icp.ts imports this module.
     const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
     const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
@@ -388,10 +403,7 @@ export function setStandard(
     const prev = all.find((x) => x.key === s.key);
     const rule = s.rule ?? prev?.rule;
     if (!rule?.trim()) throw new FactoryError(`${s.key} is a new standard: give its rule with --rule "<the rule>"`);
-    // What is there already may stay until somebody writes it anew.
-    if (rule.trim() !== prev?.rule) refuseEmails(clientId, rule);
-    refuseEmails(clientId, s.implementation ?? "", prev?.implementation);
-    refuseEmails(clientId, [...(s.golden ?? []).map((x) => x.expect), ...(s.requiresInput ?? []).flatMap((x) => [x.input, x.matches]), ...(s.precedes ?? []).flatMap((x) => [x.first, x.then])].join("\n"));
+    refuseStandardEmails(f, clientId, s);
     const keep = <T>(given: T[] | undefined, before: T[] | undefined) => (s.clearConstraints ? given : (given ?? before));
     const requiresInput = keep(s.requiresInput, prev?.requiresInput);
     const precedes = keep(s.precedes, prev?.precedes);

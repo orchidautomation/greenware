@@ -19,7 +19,9 @@ import { acknowledge } from "../src/core/inbox-acks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { AddressError, refuseClientAddresses } from "../src/core/kept-addresses.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
-import { loadStandards } from "../src/core/standards.ts";
+import { acceptProposedStandards, loadStandards } from "../src/core/standards.ts";
+import { CODES } from "../src/core/typed-flags.ts";
+import { SPECS } from "../src/cli/args.ts";
 import { decide, decisionLog } from "../src/core/decisions.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { pickUpStep } from "../src/core/pick-up.ts";
@@ -711,13 +713,16 @@ test("a client's decision or standard with an address: nothing is saved without 
   const kept = () => [decisionLog(t.f, "acme").length, loadStandards(t.f, "acme").length];
   const none = kept();
   // The question about the reps is open in the play that waits, so any address may be the answer to it.
-  for (const command of [`gw client decide acme alerts.to "Riley is riley@acme.example"`, `gw client decide acme alerts.to "Riley" --note "riley@acme.example"`, `gw client standard acme alerts.rule --rule "Send alerts to riley@acme.example" --golden "companies:7=excluded"`, `gw client standard acme alerts.rule --rule "Send alerts to Riley" --impl "to riley@acme.example"`, `gw client standard acme alerts.rule --rule "Send alerts to Riley" --golden "companies:7=goes to riley@acme.example"`]) {
+  for (const command of [`gw client decide acme alerts.to "Riley is riley@acme.example"`, `gw client decide acme alerts.to "Riley" --note "riley@acme.example"`, `gw client standard acme alerts.rule --rule "Send alerts to riley＠acme.example"`]) {
     const said = type(command).replace(/\s+/g, " ");
     for (const x of ["nothing was saved", "is open", "acme/p-01, question 2", "in acme's settings, which every stage reads and which go to git"]) expect([command, said.includes(x) || x]).toEqual([command, true]);
-    expect(commands(said)).not.toContain("riley@");
+    expect(commands(said)).not.toMatch(/riley[@＠]/);
     expect(kept()).toEqual(none);
   }
-  expect(type(`gw client standard acme alerts.rule --rule "Send alerts to riley@acme.example" --golden "companies:7=excluded"`).replace(/\s+/g, " ")).toContain(`gw client standard acme alerts.rule --rule "<the same words>" --golden "companies:7=excluded"`);
+  // A standard never holds an ordinary address, so nobody is asked about one: a yes would change nothing.
+  expect(type(`gw client standard acme alerts.rule --rule "Send alerts to riley@acme.example"`).replace(/\s+/g, " ")).toContain("a client's rules never hold one");
+  expect(kept()).toEqual(none);
+  expect(type(`gw client standard acme alerts.rule --rule "Send alerts to riley＠acme.example" --golden "companies:7=excluded"`).replace(/\s+/g, " ")).toContain(`gw client standard acme alerts.rule --rule "<the same words>" --golden "companies:7=excluded"`);
   expect(type(`gw client decide acme alerts.to "Send them to <the same address>"`)).toContain("is a blank to fill in");
   // The yes is asked once, about the settings, and only a person at a terminal gives it.
   const seen: string[] = [];
@@ -736,6 +741,94 @@ test("a client's decision or standard with an address: nothing is saved without 
   expect([decisionLog(t.f, "acme").at(-1)?.value, loadStandards(t.f, "acme").find((x) => x.key === "alerts.rule")?.rule]).toEqual(["Send them to ops@acme.example", "Riley Novak gets no alerts"]);
   for (const words of ["Send them to Ana@acme.example", `${OWNERS[2]} is zoe@acme.example`]) expect(type(`gw client decide acme alerts.to "${words}"`).replace(/\s+/g, " ")).toContain("deal owners");
   expect(decisionLog(t.f, "acme").at(-1)?.value).toBe("Send them to ops@acme.example");
+});
+
+test("research's proposed standards ask about an address too, and nothing is accepted before the yes", async () => {
+  const proposed = join(clientDir(t.f, "acme"), "standards.proposed.json");
+  const before = loadStandards(t.f, "acme");
+  for (const [rule, says] of [["Send alerts to riley@acme.example", "a client's rules never hold one"], ["Send alerts to riley＠acme.example", "gw client standards acme --accept"]] as const) {
+    writeFileSync(proposed, JSON.stringify({ standards: [{ key: "alerts.rule", rule }] }));
+    const said = type("gw client standards acme --accept").replace(/\s+/g, " ");
+    for (const x of ["Nothing was accepted", "email address", says]) expect([rule, said.includes(x) || x]).toEqual([rule, true]);
+    expect([loadStandards(t.f, "acme"), existsSync(proposed)]).toEqual([before, true]);
+  }
+  const accept = (address: readonly string[]) => acceptProposedStandards(t.f, "acme", "dana", undefined, (texts) => refuseClientAddresses(t.f, "acme", texts, { nothing: "Nothing was accepted", again: "gw client standards acme --accept", vouched: { address } }));
+  expect(await askingOfAddresses(accept, terminal(["n"], []))).toBeNull();
+  expect(loadStandards(t.f, "acme")).toEqual(before);
+  expect((await askingOfAddresses(accept, terminal(["y"], [])))?.map((x) => x.key)).toEqual(["alerts.rule"]);
+});
+
+test("more than one play waiting with the question: each is named, and every owner they ask about is in the command", () => {
+  const more = (n: number) => {
+    for (let i = 2; i <= n; i++) {
+      cpSync(dir(), join(dir(), "..", `p-0${i}`), { recursive: true });
+      savePlay(t.f, { ...play(), id: `p-0${i}` });
+    }
+    return saysOf(() => refuseClientAddresses(t.f, "acme", ["Riley is riley@acme.example"], { nothing: "alerts.to wasn't decided", again: "gw client decide acme alerts.to" }));
+  };
+  expect(more(2)).toContain("(acme/p-01, question 2; acme/p-02, question 2) is open");
+  // One asks about an owner the other doesn't.
+  const other = join(dir(), "..", "p-02", "prereqs.json");
+  writeFileSync(other, readFileSync(other, "utf8").replaceAll(OWNERS[0]!, "005SIM000000199AAA"));
+  const said = more(1);
+  for (const owner of [...OWNERS, "005SIM000000199AAA"]) expect(said).toContain(owner);
+  expect(more(5)).toContain("; and 2 more) is open");
+});
+
+/**
+ * Every flag of the commands that keep a person's words in git, with an address in the shape the flag takes. `says`: the
+ * refusal of a flag that takes only gw's own ids. A flag that isn't here fails the test: add it, with a value it would take.
+ */
+const RILEY = "riley@acme.example";
+const NEVER = "a client's rules never hold one";
+const FLAGS: Record<string, { there?: () => void; line: (flags: string) => string; flags: Record<string, { value: string; says?: string }> }> = {
+  "client standard": {
+    line: (flags) => `gw client standard acme alerts.rule${flags.includes("--rule") ? "" : ' --rule "Send alerts to the owner"'}${flags}`,
+    flags: {
+      rule: { value: `Send alerts to ${RILEY}`, says: NEVER }, impl: { value: `to ${RILEY}`, says: NEVER }, golden: { value: `companies:7=goes to ${RILEY}`, says: NEVER },
+      "requires-input": { value: `t_abc123:Owner email=${RILEY}`, says: NEVER }, "requires-input-regex": { value: `t_abc123:Owner email=${RILEY}`, says: NEVER },
+      precedes: { value: `t_abc123 before ${RILEY}`, says: NEVER }, "write-switch": { value: `wf_crmsave:${RILEY}=true`, says: NEVER }, uses: { value: RILEY, says: NEVER },
+    },
+  },
+  "client decide": { line: (flags) => `gw client decide acme alerts.to "Riley"${flags}`, flags: { note: { value: `Riley is ${RILEY}` }, entity: { value: RILEY } } },
+  accept: { there: atAudit, line: (flags) => `gw accept acme/p-01 --no-run${flags.includes("--comment") ? "" : ' --comment "Send the alerts to the owner"'}${flags}`, flags: { comment: { value: `Send them to ${RILEY}` }, fix: { value: RILEY, says: "isn't one" } } },
+  "todo done": { there: withTodo, line: (flags) => `gw todo done acme/p-01 slack.alerts${flags}`, flags: { value: { value: `Riley is ${RILEY}` } } },
+  approve: {
+    line: (flags) => `gw approve acme/p-01 --no-run${flags.includes("--gate") ? "" : " --gate A"}${flags.includes("--comment") ? "" : ' --comment "1: champions; 2: hold-their-accounts"'}${flags}`,
+    flags: {
+      gate: { value: RILEY }, comment: { value: `Build it, and tell ${RILEY}` }, "waive-field-budget": { value: `${RILEY} said so` }, "waive-field-map": { value: `${RILEY} said so` }, "waive-gold": { value: `${RILEY} said so` },
+      "accept-unverified": { value: `${RILEY} said so` }, "accept-failed": { value: `${RILEY} said so` }, confirm: { value: RILEY }, expect: { value: RILEY }, "max-fanout": { value: RILEY },
+      "allow-table": { value: RILEY }, "ack-live": { value: RILEY }, "ack-todo": { value: RILEY }, "update-audience": { value: RILEY },
+    },
+  },
+};
+/** All that the client and its plays keep, but for gw's scratch and the private list. */
+const inGit = () => spawnSync("grep", ["-rhoiE", "riley ?[@＠][^\"]*", clientDir(t.f, "acme"), join(t.f.root, "plays"), "--exclude-dir=.greenware", "--exclude-dir=reps"], { encoding: "utf8" }).stdout;
+
+test.each(Object.keys(FLAGS))("gw %s: no flag it takes saves an address unasked", (command) => {
+  const { there, line, flags } = FLAGS[command]!;
+  const spec = SPECS[command]!;
+  expect(Object.keys(flags).sort()).toEqual([...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])].sort());
+  there?.();
+  for (const [flag, { value, says = "email address" }] of Object.entries(flags)) {
+    const said = type(line(` --${flag} "${value}"`)).replace(/\s+/g, " ");
+    expect([flag, inGit(), CODES.has(flag) || said.includes(says) || said]).toEqual([flag, "", true]);
+    if (!CODES.has(flag)) expect([flag, commands(said).includes("@")]).toEqual([flag, false]);
+  }
+});
+
+test("a flag that is added later is read for an address before anybody lists it", () => {
+  const vouched = { typed: [["added-later", `Riley is ${RILEY}`]] as const };
+  const o = { nothing: "Nothing was saved", again: "gw", vouched };
+  expect(() => refuseClientAddresses(t.f, "acme", [], o)).toThrow("has an email address");
+  expect(() => approve({ comment: "1: champions; 2: hold-their-accounts", vouched })).toThrow("has an email address");
+  expect(() => reject(CUT, { vouched })).toThrow("has an email address");
+  everyone();
+  vouched.typed = [["added-later", "Send them to ana@acme.example"]] as never;
+  atAudit();
+  expect(() => acceptFindings(t.f, REF, { comment: "Send the alerts to the owner", by: "dana", vouched })).toThrow("has an email address");
+  withTodo();
+  expect(() => recordPersonTodoDone(t.f, REF, "slack.alerts", { value: "the owner", by: "dana", vouched })).toThrow("has an email address");
 });
 
 test("whatever is typed: no address reaches a file that git takes without the person's yes, and no word is lost unseen", () => {

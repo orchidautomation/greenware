@@ -677,7 +677,14 @@ function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used
   return vouched;
 }
 
-/** Whether what was typed into the client's settings may be saved: an address in it is asked about once (kept-addresses.ts). */
+/** The flags of this command again: a person's own sentence is left to them, and so is any value an address may stand in. */
+const typedAgain = (p: Parsed): string =>
+  p.typed.map(([name, value]) => ` --${name}${value === undefined ? "" : ` ${["rule", "impl", "note"].includes(name) || /[@＠﹫]/.test(value) ? '"<the same words>"' : quoteArg(value)}`}`).join("");
+
+/**
+ * Whether what was typed into the client's settings may be saved: an address in it is asked about once (kept-addresses.ts).
+ * Every flag's value is read there from what was typed; `texts` are the words that stand after no flag.
+ */
 async function addressesKept(f: Factory, clientId: string, texts: readonly (string | undefined)[], o: { nothing: string; again: string; vouched: Vouched }): Promise<boolean> {
   const { askingOfAddresses } = await import("./person.ts");
   const { refuseClientAddresses } = await import("../core/kept-addresses.ts");
@@ -2692,7 +2699,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     return 0;
   }
   if (sub === "standard") {
-    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, setStandard } = await import("../core/standards.ts");
+    const { constraintLines, loadStandards, parseGolden, parsePrecedes, parseRequiresInput, parseWriteSwitch, refuseStandardEmails, setStandard } = await import("../core/standards.ts");
     const key = need(p.positional[1], "standard key (e.g. customer.definition)");
     const { CORE_STANDARDS } = await import("../core/readiness.ts");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [...CORE_STANDARDS, ...loadStandards(f, cid).map((x) => x.key)] });
@@ -2704,14 +2711,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const constrained = uses.length > 0 || requiresInput.length > 0 || precedes.length > 0 || writeSwitch.length > 0 || p.bool("clear-constraints");
     // A new standard needs its rule; an existing one keeps it when only its constraints change.
     const rule = p.str("rule") ?? (constrained && loadStandards(f, cid).some((x) => x.key === key) ? undefined : need(p.str("rule"), '--rule "<the rule>"'));
-    // The same command again, with a blank wherever an address may stand.
-    const same = [
-      ...(["rule", "impl"].filter((x) => p.str(x) !== undefined).map((x) => ` --${x} "<the same words>"`)),
-      ...["golden", "requires-input", "requires-input-regex", "precedes", "write-switch", "uses"].flatMap((x) => p.list(x).map((y) => ` --${x} ${/[@＠﹫]/.test(y) ? '"<the same words>"' : quoteArg(y)}`)),
-      ...["clear-constraints", "branch", "not-a-secret"].filter((x) => p.bool(x)).map((x) => ` --${x}`),
-    ].join("");
-    if (!(await addressesKept(f, cid, [rule, p.str("impl"), ...golden.map((x) => x.expect)], { nothing: `${key} wasn't set`, again: `gw client standard ${cid} ${key}${same}`, vouched }))) return 1;
-    const s = setStandard(f, cid, {
+    const given = {
       key,
       rule,
       implementation: p.str("impl"),
@@ -2722,7 +2722,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       uses: uses.length ? uses : undefined,
       clearConstraints: p.bool("clear-constraints"),
       vouched,
-    });
+    };
+    // Never one gw reads as an address, whatever a person says; so that isn't asked about either.
+    refuseStandardEmails(f, cid, given);
+    if (!(await addressesKept(f, cid, [], { nothing: `${key} wasn't set`, again: `gw client standard ${cid} ${key}${typedAgain(p)}`, vouched }))) return 1;
+    const s = setStandard(f, cid, given);
     console.log(`${green("✓")} ${cid}: ${s.key} v${s.version} set. Every plan must map it; Verify runs its ${s.golden.length} golden record(s).`);
     const { approvalEnded, ICP_STANDARD } = await import("../core/icp.ts");
     const ended = key === ICP_STANDARD ? approvalEnded(f, cid) : null;
@@ -2747,7 +2751,11 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     if (p.bool("accept")) {
       const { openSizes } = await import("../core/client-rules.ts");
       const sizes = openSizes(f, cid);
-      const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
+      const vouched = vouchedWords(p, argv.slice(2), { subject: cid, others: [] });
+      const { askingOfAddresses } = await import("./person.ts");
+      const { refuseClientAddresses } = await import("../core/kept-addresses.ts");
+      const adopted = await askingOfAddresses((address) => acceptProposedStandards(f, cid, undefined, vouched, (texts) => refuseClientAddresses(f, cid, texts, { nothing: "Nothing was accepted", again: `gw client standards ${cid}${typedAgain(p)}`, vouched: { ...vouched, address } })));
+      if (!adopted) return 1;
       const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
@@ -2791,8 +2799,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const key = need(p.positional[1], "decision key (e.g. outreach.sequencer)");
     const value = need(p.text() || undefined, "decision value");
     const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
-    const flags = `${p.str("note") === undefined ? "" : ' --note "<the same words>"'}${p.str("entity") === undefined ? "" : ` --entity ${quoteArg(p.str("entity")!)}`}${["writable", "branch", "not-a-secret"].filter((x) => p.bool(x)).map((x) => ` --${x}`).join("")}`;
-    if (!(await addressesKept(f, cid, [value, p.str("note")], { nothing: `${key} wasn't decided`, again: `gw client decide ${cid} ${key} "<the same words>"${flags}`, vouched }))) return 1;
+    if (!(await addressesKept(f, cid, [value], { nothing: `${key} wasn't decided`, again: `gw client decide ${cid} ${key} "<the same words>"${typedAgain(p)}`, vouched }))) return 1;
     const d = decide(f, cid, { key, value, note: p.str("note"), vouched, entity: p.str("entity"), writable: p.bool("writable") });
     if (d.field) {
       const { describeEntry } = await import("../core/fields.ts");

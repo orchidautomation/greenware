@@ -66,7 +66,7 @@ import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { refuseSecrets, type Vouched, shownBack } from "./secrets.ts";
 import { AddressError, addressRule, type AddressRule, addressesIn, addressesNamed, hidingAddresses, refuseAddresses, refuseBlanks, sameCommand } from "./kept-addresses.ts";
-import { flagWords, goOnWords, keptFlags, type TypedFlag } from "./typed-flags.ts";
+import { flagWords, goOnWords, keptFlags, type TypedFlag, typedWords } from "./typed-flags.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
 export const GATE_ARTIFACTS: Record<"A" | "B", string[]> = {
@@ -2449,7 +2449,7 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
       : withLeaseToChange(f, ref, d.comment, { answers: rulingAnswers(d.comment ?? "").answers.length > 0, typed: d.vouched?.typed, from: d.readFrom, check: () => refuseUnseenRejection(f, ref, d) }, () => decideGateLocked(f, ref, d)),
   );
   if (d.byRuling || d.recorded) return decide();
-  return hidingAddresses(f, ref, KEPT_WORDS.map(([key]) => d[key]), (hide) => {
+  return hidingAddresses(f, ref, [...KEPT_WORDS.map(([key]) => d[key]), ...typedWords(d.vouched?.typed)], (hide) => {
     const { report, commented } = d;
     d = { ...d, ...(report ? { report: (line: string) => report(hide(line)) } : {}), ...(commented ? { commented: (c: ApprovalComment) => commented(hide(c)) } : {}) };
     return decide();
@@ -2467,7 +2467,9 @@ function addressTo(f: Factory, state: PlayState, d: GateDecision): Parameters<ty
   const again = d.decision === "approved"
     ? approveCommand(f, state, d.gate, d, d.comment?.trim() ? "<the same words>" : undefined, d.asIs === true)
     : sameCommand("reject", state, `${typedFlags(d.gate, d.vouched, [...(d.to ? [["to", d.to] as const] : []), ...(d.rows?.length ? [["rows", d.rows.join(",")] as const] : []), ...(d.approveReplan ? [["approve"] as const] : [])])}${d.asIs === true ? " --as-is" : ""}`);
-  return { nothing: `Nothing was ${d.decision}`, again, vouched: d.vouched };
+  // The words gw keeps are asked about by what they are (checkAddresses); every other flag as it was typed.
+  const typed = d.vouched?.typed?.filter(([name]) => !KEPT_WORDS.some(([, flag]) => flag === `--${name}`));
+  return { nothing: `Nothing was ${d.decision}`, again, vouched: d.vouched && { ...d.vouched, typed } };
 }
 
 /** The answers in a line, and what each says to the question about the client's reps when it answers that one alone. Null when the plan can't be read. */

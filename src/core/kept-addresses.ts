@@ -22,6 +22,7 @@ import { oneLine, quoteArg, WordsError } from "./reasons.ts";
 import { ownerKey } from "./reps.ts";
 import { type PlayState, STAGES } from "./schemas.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
+import { typedWords } from "./typed-flags.ts";
 
 const AT = "[@＠﹫]";
 /** What ends an address on either side, in a sentence or a command. */
@@ -99,7 +100,11 @@ export function clientAddressRule(f: Factory, clientId: string): AddressRule {
     const asked = play.deliverable === "workflow" && play.stage === "gate_a" && play.status === "gate" && routesToReps(dir) ? questionIn(dir) : null;
     return asked ? [{ ...asked, name: [refString(play), asked.name].filter(Boolean).join(", question ") }] : [];
   });
-  return ruleOf(f, clientId, open[0] ?? null, open.flatMap((x) => x.owners), []);
+  if (!open.length) return ruleOf(f, clientId, null, [], []);
+  // Every play that waits with it, and every owner one of them asks about.
+  const name = `${open.slice(0, 3).map((x) => x.name).join("; ")}${open.length > 3 ? `; and ${open.length - 3} more` : ""}`;
+  const owners = [...new Map(open.flatMap((x) => x.owners).map((x) => [ownerKey(x), x])).values()];
+  return ruleOf(f, clientId, { name, owners }, owners, []);
 }
 
 function questionIn(dir: string): AddressRule["asked"] {
@@ -171,14 +176,17 @@ export function refuseAddresses(f: Factory, play: PlayState, rule: AddressRule |
 
 /** The same for what is typed into the client's own settings: a decision, or a standard's rule. */
 export function refuseClientAddresses(f: Factory, clientId: string, texts: readonly (string | null | undefined)[], o: Refusal): void {
+  const held = [...texts, ...typedWords(o.vouched?.typed)].filter((x) => x && addressesIn(x).length);
   // What holds a password is refused for that, before any of it is shown again.
-  for (const x of texts) refuseSecrets(x ?? undefined, "What you typed", o.vouched);
-  refuse(clientId, texts.some((x) => x && addressesIn(x).length) ? clientAddressRule(f, clientId) : null, texts, o, `in ${clientId}'s settings, which every stage reads and which go to git`, keepIn(`${clientId}'s settings`));
+  for (const x of held) refuseSecrets(x ?? undefined, "What you typed", o.vouched);
+  refuse(clientId, held.length ? clientAddressRule(f, clientId) : null, texts, o, `in ${clientId}'s settings, which every stage reads and which go to git`, keepIn(`${clientId}'s settings`));
 }
 
 interface Refusal { nothing: string; again: string; vouched?: Vouched }
 
-function refuse(client: string, rule: AddressRule | null, texts: readonly (string | null | undefined)[], o: Refusal, kept: string, question: string): void {
+/** `words` are what the caller keeps. Every flag the person typed is read beside them, so no command has to name its flags here (typed-flags.ts). */
+function refuse(client: string, rule: AddressRule | null, words: readonly (string | null | undefined)[], o: Refusal, kept: string, question: string): void {
+  const texts = [...words, ...typedWords(o.vouched?.typed)];
   refuseBlanks(texts, o.nothing);
   if (!rule) return;
   // Inside a stage nobody is there to have said it.
