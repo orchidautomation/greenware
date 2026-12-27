@@ -4,6 +4,7 @@ import { afterEach, expect, test } from "bun:test";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { printDoctor, sharedStatusFilterChecks } from "../src/cli/doctor.ts";
+import { statedByRecording } from "../src/core/agreed.ts";
 import { advance } from "../src/core/engine.ts";
 import { isSharedLedgerField } from "../src/core/field-budget.ts";
 import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
@@ -349,6 +350,7 @@ test("a second play reuses the first play's shared ledger ids, and a replan cann
   const dir = playDir(t.f, one);
   const rerun = { name: "replan", async runStage() {
     write(join(dir, "prereqs.json"), { fields: [...shared, ...six], fieldBudgetRequest: request });
+    statedByRecording(dir, "plan", loadPlay(t.f, one).idea);
     dropOutputAudience(dir);
     rewriteOutputs(dir, ["plan.md", "workflow.mmd"]);
     return { ok: true };

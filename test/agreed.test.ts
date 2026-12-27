@@ -7,7 +7,7 @@ import { forReader } from "../src/cli/next-words.ts";
 import { AGREED_UNCHECKED, agreedAtGate, agreedErrors, agreedItems, ideaItems } from "../src/core/agreed.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
-import { reviewGate } from "../src/core/gates.ts";
+import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
@@ -153,7 +153,6 @@ describe("Gate A", () => {
     expect(forReader(next).reason).toContain("the plan leaves out things you agreed to: Left out: you said");
     // A yes covers it, so an approval that didn't see it is refused with it.
     expect(reviewGate(t.f, ref, "A").covers?.leftOut?.join("\n")).toContain(PART);
-    const { decideGate } = await import("../src/core/gates.ts");
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(PART);
     approveShown(t.f, ref, { waiveGold: "no gold data yet" });
     expect(loadPlay(t.f, ref).stage).toBe("build");
@@ -205,6 +204,47 @@ describe("Gate A", () => {
     q.questions.push({ id: "Q90", question: "Weekly or daily?", why: "Cadence.", default: "Weekly", source: "human", priority: "P1", status: "answered", answer: "Daily", answeredBy: "human" });
     writeFileSync(join(dir, "questions.json"), JSON.stringify(q));
     expect(lines(ref).find((l) => l.text.includes('you said "Daily" (asked: Weekly or daily?)'))).toMatchObject({ tone: "warn", text: expect.stringContaining("The plan doesn't say where this is") });
+  }, 60_000);
+});
+
+describe("a standing --approve, for a plan nobody sees", () => {
+  const LIMIT = "Plan limit: cap 25 -> 10";
+  /** Plan again with only the limit changed, and what it says it leaves out. */
+  const limited = (change?: (agreed: Entry[]) => Entry[]): Runner => ({
+    name: "scripted",
+    runStage: async (ctx) => {
+      const before = readFileSync(join(ctx.dir, "plan.md"), "utf8");
+      const r = await states(change ? { plan: change } : {}).runStage(ctx);
+      if (ctx.stage === "plan") writeFileSync(join(ctx.dir, "plan.md"), before.replace("cap 25", "cap 10"));
+      return r;
+    },
+  });
+  async function again(runner: Runner, before?: (dir: string) => void) {
+    t = tempFactory({ gold: true });
+    const ref = createPlay(t.f, "acme", IDEA, { id: "agreed-02" });
+    await advance(t.f, ref, { runner: scripted });
+    answerQuestion(t.f, ref, "Q1", ANSWER);
+    acceptAllDefaults(t.f, ref);
+    await advance(t.f, ref, { runner: scripted });
+    before?.(playDir(t.f, ref));
+    decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", comment: LIMIT, approveReplan: true });
+    return advance(t.f, ref, { runner, maxSteps: 1 });
+  }
+
+  test("doesn't cover one that leaves something out, and still covers one that doesn't", async () => {
+    const held = await again(limited(partLeftOut));
+    expect(held.stage).toBe("gate_a");
+    expect(held.statusMessage).toContain("the plan doesn't have everything you agreed to");
+    t.cleanup();
+    expect((await again(limited())).stage).toBe("build");
+  }, 90_000);
+
+  test("still covers an older plan, whose replan is the first to state it", async () => {
+    const older = (dir: string) => {
+      const { agreed: _, ...rest } = read(dir, "prereqs.json");
+      writeFileSync(join(dir, "prereqs.json"), JSON.stringify(rest, null, 2));
+    };
+    expect((await again(limited(), older)).stage).toBe("build");
   }, 60_000);
 });
 

@@ -24,6 +24,7 @@ import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, advisedAnswers, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, questionsPrint, type ReadFrom, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange, wordsAgain } from "./questions.ts";
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
+import { agreedAtGate, notInPlan } from "./agreed.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
@@ -3064,6 +3065,8 @@ function autoApproveBlocker(f: Factory, ref: PlayRef, answersRulings: boolean): 
   // Gate A only shows these, so a plan nobody sees can't rest on them.
   const risks = answersRulings ? [] : planRisks(playDir(f, ref));
   if (risks.length) return `the plan names ${risks.length === 1 ? "a risk" : "risks"} you haven't seen: ${risks.join("; ")}`;
+  const out = answersRulings ? [] : notInPlan(agreedAtGate(playDir(f, ref), loadPlay(f, ref).idea));
+  if (out.length) return `the plan doesn't have everything you agreed to, and you haven't seen what is missing: ${out.join("; ")}`;
   const settled = answersRulings ? [] : settledInClarify(playDir(f, ref), loadPlay(f, ref).deliverable);
   if (settled.length) return `the plan says you already settled ${settled.map((d) => `"${d.question}"`).join(", ")} in Clarify, which only you can check`;
   const gaps = missingGold(f, ref);
