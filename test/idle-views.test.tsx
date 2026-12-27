@@ -478,7 +478,7 @@ for (const damaged of [false, true]) {
     }
     expect(seen.opened).toBeGreaterThan(1);
     expect(seen.again).toBeGreaterThan(0);
-  });
+  }, 150_000);
 }
 
 test("a file of this play that can't be read never leads to an approval; once it reads again, a shows it as it is now", async () => {

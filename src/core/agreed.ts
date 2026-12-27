@@ -141,17 +141,18 @@ function places(dir: string, stage: StatingStage): Places {
   if (stage === "spec") return among((Array.isArray(raw.assertions) ? raw.assertions : []).flatMap((a: { id?: unknown } | null) => (typeof a?.id === "string" ? [a.id] : [])), "an assertion's id");
   const triggers = (Array.isArray(raw.triggers) ? raw.triggers : []).filter((t): t is PathTrigger => typeof t?.name === "string" && typeof t?.type === "string");
   const nodes = planGraph(dir)?.graph.nodes ?? [];
-  const scope = { nodes, ...pathTriggers(dir, triggers) };
+  // Read only for a name that isn't written as the plan has it: every screen at Gate A comes by here.
+  let scope: Parameters<typeof resolvePathNode>[1] | undefined;
   const rest = [...named(raw.triggers), ...named(raw.audiences), ...named(raw.fields), ...named(raw.signals), ...named(raw.external), ...named(raw.decisions), ...(Array.isArray(raw.existingTables) ? raw.existingTables.filter((x): x is string => typeof x === "string") : [])];
   const own = among([...new Set([...nodes.map((n) => n.name), ...rest])], "a step in the ## Graph table, or a trigger, audience, field, signal, to-do or decision in prereqs.json");
-  return { ...own, has: (n) => own.has(n) || resolvePathNode(n, scope).kind !== "none" };
+  return { ...own, has: (n) => own.has(n) || resolvePathNode(n, (scope ??= { nodes, ...pathTriggers(dir, triggers) })).kind !== "none" };
 }
 
 /** Why `name` is no place for `ids` in the stage's files, or null when it is one. */
-function noPlace(name: string, ids: readonly string[], prose: { file: string; text: string }, at: Places): string | null {
+function noPlace(name: string, ids: readonly string[], prose: { file: string; text: () => string }, at: Places): string | null {
   if (!/^#/.test(name)) return at.has(name) ? null : `${JSON.stringify(name)} is nowhere in ${prose.file} or its JSON file. Name ${at.choices}, or a heading of ${prose.file} whose text names the item by its id`;
   if (noPlaces().includes(name)) return `${JSON.stringify(name)} isn't a place: what stands there isn't done as they said. Use "leftOut" with the reason, or name where it is`;
-  const text = section(prose.text, name);
+  const text = section(prose.text(), name);
   if (!text) return `${prose.file} has no heading ${JSON.stringify(name)} with text under it`;
   const absent = ids.filter((id) => !cites(text, id));
   return absent.length ? `${JSON.stringify(name)} in ${prose.file} doesn't name ${absent.join(", ")}: write the id there, beside what it is about` : null;
@@ -182,7 +183,9 @@ export function statement(dir: string, stage: StatingStage, items: readonly Agre
   const errors: string[] = [];
   const said: Said[] = [];
   const at = places(dir, stage);
-  const text = existsSync(join(dir, prose)) ? readFileSync(join(dir, prose), "utf8") : "";
+  // For a heading only, for the same reason.
+  let text: string | undefined;
+  const written = () => (text ??= existsSync(join(dir, prose)) ? readFileSync(join(dir, prose), "utf8") : "");
   for (const [i, x] of (Array.isArray(raw) ? raw : [raw]).entries()) {
     const where = `${file}: agreed[${i}]`;
     const r = Entry.safeParse(x);
@@ -191,7 +194,7 @@ export function statement(dir: string, stage: StatingStage, items: readonly Agre
       continue;
     }
     const e = r.data;
-    const wrong = entryProblems(e, items, (name) => noPlace(name, e.items, { file: prose, text }, at));
+    const wrong = entryProblems(e, items, (name) => noPlace(name, e.items, { file: prose, text: written }, at));
     errors.push(...wrong.map((w) => `${where}: ${w}`));
     if (wrong.length) continue;
     said.push({
