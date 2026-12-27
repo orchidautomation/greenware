@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from
 import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
+import { AddressError, KEEP_ADDRESS } from "../core/kept-addresses.ts";
 import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, type OpenedReview, openReview, WordsRefused } from "../core/gates.ts";
 import { askLines, type Consents, withConsents } from "../core/gate-asks.ts";
 import { wrapColumns } from "../cli/format.ts";
@@ -121,12 +122,14 @@ const LEAST_PANEL = 8;
 type View = "board" | "inbox" | "gates" | "client";
 /** What the person has taken on so far for one approval, each typed on its own. */
 interface Taken {
+  /** Lines whose address they said belongs there. */
+  address?: readonly string[];
   keys: string[];
   gives: ReturnType<ApprovalStep["gives"]>;
   /** Reasons they let stand as typed. */
   asIs: string[];
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { /** An address gw doesn't save on its own judgment: one yes keeps it. */ kind: "address"; ref: string; yes: () => void; no: () => void } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[]; /** The reason they gave that reads like a wait or a no. */ doubt?: string } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -333,6 +336,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setNotice(`Not opened. ${problem || `${m.ref} changed just now: press a again.`}`);
     }),
   );
+  /** Asks once whether an address belongs in what they typed. `yes` goes on with it; without one, nothing is saved. */
+  const askAddress = (ref: string, e: AddressError, yes: (lines: readonly string[]) => void, no: () => void = () => {}) => {
+    setMode({ kind: "address", ref, yes: () => yes(e.lines), no: () => (no(), setNotice(`Nothing was saved. ${e.onList}`)) });
+    setNotice(`${e.why} ${KEEP_ADDRESS.split(" [")[0]} Type yes to keep it as you typed it.`);
+  };
   /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. Returns whether it went through. */
   const act = (fn: (report: (line: string) => void) => void, ok: string): boolean => {
     const lines: string[] = [];
@@ -352,31 +360,44 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   /** Answer a question the person is looking at, unless someone else answered it since the list was read: never replace their answer. */
-  const answer = (ref: string, qid: string, print: string, text: string | null, ok: string) => {
+  const answer = (ref: string, qid: string, print: string, text: string | null, ok: string, address: readonly string[] = []) => {
     const [client, id] = ref.split("/") as [string, string];
     const before = inbox().map(questionKey);
     let recorded = false;
+    let error: unknown;
     act((report) => {
       const now = loadQuestions(f, { client, id })?.questions.find((x) => x.id === qid);
       if (now && now.status !== "open") throw new Error(`${qid} was answered meanwhile (${now.answer ?? now.status}); left as it is.`);
-      answerQuestion(f, { client, id }, qid, text, { expect: print, report });
+      try {
+        answerQuestion(f, { client, id }, qid, text, { expect: print, report, vouched: { address } });
+      } catch (e) {
+        throw (error = e);
+      }
       recorded = true;
       props.actions.kick({ client, id });
     }, ok);
     if (recorded) questions.advance(before, `${ref} ${qid}`);
+    if (error instanceof AddressError) askAddress(ref, error, (lines) => answer(ref, qid, print, text, ok, lines));
   };
 
   /** What was typed for a rejection that was refused, by play and gate: the next `x` there opens with it. */
   const unsent = new Map<string, string>();
-  const reject = (ref: string, gate: "A" | "B", comment: string, print: string | null, to?: string) => {
+  const reject = (ref: string, gate: "A" | "B", comment: string, print: string | null, to?: string, address: readonly string[] = []) => {
     const [client, id] = ref.split("/") as [string, string];
+    let error: unknown;
     const done = act((report) => {
-      decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, readFrom: { print }, report });
+      try {
+        decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, vouched: { address }, readFrom: { print }, report });
+      } catch (e) {
+        throw (error = e);
+      }
       props.actions.kick({ client, id });
     }, `Rejected at Gate ${gate}`);
     if (done) return void unsent.delete(`${ref} ${gate}`);
     unsent.set(`${ref} ${gate}`, comment);
-    setNotice(`${notice()}\nYour words are kept: press x on ${ref} to change them and send them again.`);
+    const kept = `Your words are kept: press x on ${ref} to change them and send them again.`;
+    if (error instanceof AddressError) return askAddress(ref, error, (lines) => reject(ref, gate, comment, print, to, lines));
+    setNotice(`${notice()}\n${kept}`);
   };
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
@@ -449,7 +470,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     let error: unknown;
     act((report) => {
       try {
-        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, asIs: stood.length ? stood : undefined, expectedArtifactHash: m.hash, report });
+        decideGate(f, { client, id }, { ...m.consents, ...taken.gives, gate: m.gate, decision: "approved", comment, vouched: { address: taken.address }, asIs: stood.length ? stood : undefined, expectedArtifactHash: m.hash, report });
       } catch (e) {
         error = e;
         // The whole new list doesn't fit a notice: the confirm step shows it, from its start.
@@ -458,6 +479,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       props.actions.kick({ client, id });
     }, `Approved Gate ${m.gate} for ${m.ref}`);
     if (error instanceof StepNeeded && error.step) return askStep({ kind: "step", ref: m.ref, of: m, stands, steps: [error.step] });
+    if (error instanceof AddressError) return askAddress(m.ref, error, (lines) => approve({ ...m, taken: { ...taken, address: [...(taken.address ?? []), ...lines] } }, stands), () => setMode(m));
     if (!(error instanceof WordsRefused)) return;
     if (!error.isReason || error.parts.asked.length) return keepWords(m, error);
     // One of their reasons: it is asked for again, and the rest of what they typed stands.
@@ -474,6 +496,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const readStep = m.kind === "step" && stepRead();
     setMode({ kind: "normal" });
     setDraft("");
+    if (m.kind === "address") return /^y(?:es)?$/i.test(text) ? (setNotice(""), m.yes()) : m.no();
     if (m.kind === "answer") {
       answer(m.ref, m.qid, m.print, text ? text : null, text && !takesDefault(text) ? `Answered ${m.qid}` : `Accepted the default for ${m.qid}`);
     }
@@ -495,7 +518,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
           setMode(m);
           return setNotice("That looks like it holds a password or key, so nothing was saved. Take it out and type the rest again.");
         }
-        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, held);
+        const words = approvalWords(f, loadPlay(f, { client, id }), m.gate, text, held, m.taken?.address);
+        if (words && "address" in words) {
+          const taken = m.taken ?? { keys: [], gives: {}, asIs: [] };
+          return askAddress(m.ref, words.address, (lines) => (setMode({ ...m, taken: { ...taken, address: [...(taken.address ?? []), ...lines] } }), submit(value)), () => setMode(m));
+        }
         // The confirm step stays open on the same review, with the words on screen: nothing is approved until the person chooses.
         if (words && "refused" in words) return keepWords(m, words.refused, words.before);
         setNotice(!words ? "" : "refusal" in words ? words.refusal : words.say);
@@ -572,8 +599,10 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     }
     if (mode().kind !== "normal") {
       if (key.name === "escape") {
-        if (mode().kind === "whose") setNotice("Nothing was started.");
+        const was = mode();
+        if (was.kind === "whose") setNotice("Nothing was started.");
         setMode({ kind: "normal" });
+        if (was.kind === "address") was.no();
         setDraft("");
       }
       return;
@@ -688,6 +717,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (m.kind === "step" && stepAt().cut && !stepRead()) return "This window is too small to show it: make it larger ›";
     if (m.kind === "step" && !stepRead() && stepBelow()) return `enter for the rest (${stepBelow()} more line${stepBelow() === 1 ? "" : "s"}) ›`;
     if (m.kind === "step") return m.steps[0]!.word ? `Type ${m.steps[0]!.word} ›` : "Your reason ›";
+    if (m.kind === "address") return "Keep the address? yes · esc ›";
     if (m.kind === "idea") return `New raw idea for ${m.client} ›`;
     if (m.kind === "whose") return `${askWhich(m.client, m.others)} enter = ${m.client} ›`;
     return "";

@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { clayxReads } from "../clay/clayx.ts";
 import { ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
 import { readCut, testsThrough } from "./cut-query.ts";
@@ -9,16 +10,19 @@ import { writeArtifact } from "./artifacts.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { bareId, gateDecisions, REPS_DECISION } from "./gate-decisions.ts";
 import { canonical } from "./integrity.ts";
-import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
+import { BUILT_GRAPH } from "./built-graph.ts";
+import { type Before, gitSays, keepOutOfGit, keptOutOfGit, neverInGit, putOn, SCREEN_WAIT, takeOff, writtenSince } from "./kept-out.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
 import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
+import { marker } from "./private-data.ts";
+import { ANYONE, NOBODY, repsOf, withoutRepCode } from "./rep-code.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
-  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, choiceSays, dealsOf, doubtOf, fieldSpec, fieldWords, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, type OwnerField, ownersFrom, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repAnswer, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
+  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, choiceSays, dealsOf, doubtOf, fieldSpec, fieldWords, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, type OwnerField, ownersFrom, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
   FIND_NODE, isWho, NO_PERSON as NOBODYS, NOT_A_PERSON, settlesNothing, repsPart, ensureReps, saveReps, saysInFull, shareOf, shareSays, trustsList, unknownOwners, untilChosen, whyFrom, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
 import { handsOverPeople, notePlayOwners, ofPlay, playOwnersErrors, playOwnersLine, sinceCount } from "./play-owners.ts";
@@ -135,6 +139,10 @@ const ASKS_FOR_REPS = new RegExp(`\\b${REPS}\\b['’]?s?[^.;]{0,60}\\b${DETAILS}
 /** Whether a text holds this address itself, not one that only ends or starts with it. */
 const holdsAddress = (text: string, email: string): boolean => new RegExp(`(?<![\\w.+%-])${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`, "i").test(text);
 
+/** Whether a text names this person. */
+const namePattern = (name: string) => `(?<![\\p{L}\\p{M}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{M}])`;
+const namesPerson = (text: string, name: string) => new RegExp(namePattern(name), "iu").test(text);
+
 /** How near a name stands to its owner ID to be about them. A name alone may be anybody's, or a word of the client's. */
 const NEAR = 200;
 
@@ -150,14 +158,20 @@ function namesOwner(text: string, rep: { name: string | null; ownerId: string })
 const NOT_THE_AGENTS = [...ENGINE_OWNED_PLAY_FILES, "idea.md", "questions.json", "questions.md", "test-rows/**", "settings.py", "ops.md"];
 const isTheirs = (file: string) => NOT_THE_AGENTS.some((x) => (x.endsWith("/**") ? file.startsWith(x.slice(0, -2)) : file === x));
 
-/** The words in a file that name somebody on the client's list: a work email the idea doesn't give, or a name beside their owner ID. */
+/** The words in a file that name somebody on the client's list. */
 function wordsIn(dir: string, file: string, list: RepsRecord): string[] {
   const path = join(dir, file);
-  if (statSync(path).size > 50_000_000) return [];
-  const text = readFileSync(path, "utf8");
-  const idea = existsSync(join(dir, "idea.md")) ? readFileSync(join(dir, "idea.md"), "utf8") : "";
-  return list.reps.flatMap((r) => (r.email && holdsAddress(text, r.email) && !holdsAddress(idea, r.email) ? [r.email] : namesOwner(text, r) ? [`"${r.name}" beside owner ${r.ownerId}`] : []));
+  return statSync(path).size > 50_000_000 ? [] : wordsOf(dir, readFileSync(path, "utf8"), list);
 }
+
+/** The words in a text that name somebody on the client's list: a work email the idea doesn't give, or a name beside their owner ID, on another line too. */
+function wordsOf(dir: string, text: string, list: RepsRecord): string[] {
+  const said = inOneLine(text);
+  const idea = existsSync(join(dir, "idea.md")) ? readFileSync(join(dir, "idea.md"), "utf8") : "";
+  return list.reps.flatMap((r) => (r.email && holdsAddress(said, r.email) && !holdsAddress(idea, r.email) ? [r.email] : namesOwner(said, r) ? [`"${r.name}" beside owner ${r.ownerId}`] : []));
+}
+/** Line breaks, also as JSON writes them, are spaces here. */
+const inOneLine = (text: string) => text.replace(/\\[nrt]/g, " ").replace(/\s+/g, " ");
 
 /**
  * Keep each file that an agent just wrote and that names a rep out of git (kept-out.ts). It guards privacy in the
@@ -167,17 +181,21 @@ function wordsIn(dir: string, file: string, list: RepsRecord): string[] {
  */
 export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: number): void {
   try {
-    if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
-    const list = readable(f, play.client);
-    if (typeof list === "string") return;
     const dir = playDir(f, play);
     takeOffNeeded(f, play);
     const needed = neededFiles(play.deliverable);
+    // gw wrote the record of what was built, and may have put it on the list while this stage ran.
+    const graph = keptOutOfGit(dir).filter((x) => x === BUILT_GRAPH);
+    // Whatever the stage, only a person takes a line away.
+    keepOutOfGit(dir, before, [...needed], graph);
+    if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
+    const list = readable(f, play.client);
+    if (typeof list === "string") return;
     const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x) && !needed.has(x));
     const naming = written.filter((x) => wordsIn(dir, x, list).length);
     const { anyway } = gitSays(dir, naming);
     const out = naming.filter((x) => !anyway.has(x));
-    keepOutOfGit(dir, before, [...written, ...needed], out);
+    keepOutOfGit(dir, before, [...written, ...needed], [...out, ...graph]);
     // The log is committed: it says which files, never whom they name.
     if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
   } catch (e) {
@@ -185,14 +203,85 @@ export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: 
   }
 }
 
+/** Whether a text of the draft names one of the client's reps; null when their list can't be read. */
+export function namesReps(f: Factory, ref: PlayRef, graph: unknown): boolean | null {
+  const list = readable(f, ref.client);
+  return typeof list === "string" ? null : wordsOf(playDir(f, ref), textsIn(graph), list).length > 0;
+}
+const textsIn = (value: unknown): string =>
+  typeof value === "string" ? value : value && typeof value === "object" ? Object.entries(value).map(([k, v]) => `${Array.isArray(value) ? "" : k} ${textsIn(v)}`).join(" ") : String(value ?? "");
+
+/** What the record of what was built says of the client's reps: whether it names one, or why that can't be told, because their list or a part of the file (`broken`) can't be read. Null when it doesn't, or this play hands nothing to them. */
+function graphNames(f: Factory, play: PlayState): { why: string | null; broken?: true; hash: string } | null {
+  const path = join(playDir(f, play), BUILT_GRAPH);
+  if (!existsSync(path) || !usesReps(f, play)) return null;
+  const text = readFileSync(path, "utf8");
+  const names = { why: null, hash: sha256([text]) };
+  let built: { namesReps?: unknown; nodes?: unknown };
+  try {
+    built = (JSON.parse(text) as typeof built | null) ?? {};
+  } catch {
+    built = {};
+  }
+  if (built.namesReps === true) return names;
+  // An earlier gw left the code in that is made from the list.
+  const reps = repsOf(f, play.client);
+  const all: unknown[] = Array.isArray(built.nodes) ? built.nodes : [null];
+  const nodes = all.filter((n): n is Record<string, unknown> => !!n && typeof n === "object" && !Array.isArray(n));
+  if (nodes.some((n) => !isDeepStrictEqual(withoutRepCode([n], reps === ANYONE ? NOBODY : reps)[0], n))) return names;
+  const list = readable(f, play.client);
+  if (typeof list !== "string") {
+    if (wordsOf(playDir(f, play), text, list).length) return names;
+    // `namesReps: false` was so for the list as it was then. A name beside an address that is gone may be a rep's.
+    if (list.reps.some((r) => ["email", "suppression entry"].some((x) => namesOwner(inOneLine(text), { name: r.name, ownerId: marker(x).slice(0, -1) })))) return names;
+  }
+  if (nodes.length < all.length) return { ...names, why: "a step in it can't be read", broken: true };
+  return typeof list === "string" ? { ...names, why: list } : null;
+}
+
+/** Whether gw kept this very record out before. The person may have taken its line away since. */
+const keptBefore = (f: Factory, ref: PlayRef, hash: string): boolean => readEvents(f, ref).some((e) => (e.data as { keptOut?: unknown }).keptOut === hash);
+
 /**
- * Take the files that a gate or a later stage needs off the list, which an earlier version of gw put there. It runs
- * wherever a play goes on or its gate is shown, so that the person's next commit has them.
+ * The same for the record of what was built, which gw writes itself. A factory's .gitignore lets that one in by name, and
+ * a line in the play's own folder still keeps it out. `written`: just now, so what was done about it before counts no
+ * more. It returns why git may still take the file, for a person to read, or null.
  */
-export function takeOffNeeded(f: Factory, play: PlayRef & Pick<PlayState, "deliverable">): void {
+export function keepGraphOut(f: Factory, play: PlayState, { written = false, wait }: { written?: boolean; wait?: number } = {}): string | null {
+  const dir = playDir(f, play);
+  const ignore = relative(f.root, join(dir, ".gitignore"));
+  const until = "Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown";
+  let names: ReturnType<typeof graphNames> = null;
+  try {
+    names = graphNames(f, play);
+    if (written && !names) takeOff(dir, [BUILT_GRAPH]);
+    if (!names) return null;
+    const unsure = names.why && `Greenware can't tell whether ${BUILT_GRAPH} names the client's reps: ${names.why.split(". ")[0]}`;
+    const kept = names.broken ? `${unsure}. So it keeps that file out of git. To commit it anyway, delete its line in ${ignore}` : null;
+    if (!written && keptOutOfGit(dir, wait).includes(BUILT_GRAPH)) return kept;
+    if (!written && (!names.why || names.broken) && keptBefore(f, play, names.hash)) return null;
+    const { anyway, byHand } = gitSays(dir, [BUILT_GRAPH], wait);
+    if (anyway.has(BUILT_GRAPH) || byHand.has(BUILT_GRAPH)) return null;
+    if (names.why && !names.broken) return `${unsure}. ${until}`;
+    putOn(dir, [BUILT_GRAPH]);
+    appendEvent(f, play, "note", { message: `Greenware keeps ${BUILT_GRAPH} out of git: ${names.broken ? "it can't tell whether that names" : "it names"} the client's reps`, keptOut: names.hash }, play.stage);
+    return kept;
+  } catch {
+    // It stops no play.
+    return names && `${BUILT_GRAPH} ${names.broken ? "may name" : "names"} the client's reps, and Greenware couldn't keep it out of git, because it can't write ${ignore}. ${until}`;
+  }
+}
+
+/**
+ * Take the files that a gate or a later stage needs off the list, which an earlier version of gw put there, and look at
+ * the record of what was built, which one may have written. It runs wherever a play goes on or its gate is shown, so that
+ * the person's next commit is right.
+ */
+export function takeOffNeeded(f: Factory, play: PlayState): void {
   try {
     takeOff(playDir(f, play), [...neededFiles(play.deliverable)]);
   } catch { /* a .gitignore that can't be written stops no play */ }
+  keepGraphOut(f, play);
 }
 
 /**
@@ -201,6 +290,7 @@ export function takeOffNeeded(f: Factory, play: PlayRef & Pick<PlayState, "deliv
  */
 export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const dir = playDir(f, play);
+  const graph = keepGraphOut(f, play, { wait: SCREEN_WAIT });
   const needed = [...neededFiles(play.deliverable)];
   const list = readable(f, play.client);
   const words = (x: string) => (typeof list === "string" ? [] : wordsIn(dir, x, list));
@@ -208,7 +298,7 @@ export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const onList = keptOutOfGit(dir, SCREEN_WAIT).filter((x) => !needed.includes(x)).sort();
   const naming = usesReps(f, play) ? needed.filter((x) => !isTheirs(x) && !neverInGit(x) && existsSync(join(dir, x)) && words(x).length) : [];
   const git = gitSays(dir, [...onList, ...naming], SCREEN_WAIT);
-  const files = onList.filter((x) => !git.anyway.has(x));
+  const files = onList.filter((x) => !git.anyway.has(x) && !(graph && x === BUILT_GRAPH));
   const ignore = relative(f.root, join(dir, ".gitignore"));
   const saved = naming.filter((x) => !git.anyway.has(x) && !git.byHand.has(x));
   const out = naming.filter((x) => git.byHand.has(x));
@@ -216,6 +306,7 @@ export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const one = saved.length === 1;
   const it = (x: readonly string[]) => (x.length === 1 ? "it" : "them");
   const goesIn = [
+    ...(graph ? [graph] : []),
     ...(saved.length ? [`${and(saved.map(meant))} ${one ? "names" : "name"} the client's reps and ${one ? "is" : "are"} ${git.known ? "saved to git" : "left for git to take"} all the same, because this play can't go on from another computer without ${it(saved)}`] : []),
     ...(out.length ? [`Your own ${own.length === 1 ? "line" : "lines"} ${and(own)} in ${ignore} ${own.length === 1 ? "keeps" : "keep"} ${and(out.map(meant))} out of git, and this play can't go on from another computer without ${it(out)}`] : []),
   ].join(". ");
@@ -468,7 +559,7 @@ const ownersUnread = (f: Factory, ref: PlayRef, readAt?: string): string | null 
 interface Asked { name: string; owners: string[]; matches?: string }
 
 /** The rep question as the person is asked it: its number at the gate, and the owners it names, in order. */
-function askedAbout(dir: string): Asked | null {
+export function askedAbout(dir: string): Asked | null {
   const all = rawPrereqs(dir)?.decisions;
   const d = (Array.isArray(all) ? all : []).find((x) => (x as { id?: unknown } | null)?.id === REPS_DECISION) as { owners?: unknown; matches?: unknown } | undefined;
   const name = d && gateDecisions(dir, "workflow").find((x) => x.id === REPS_DECISION)?.name;
@@ -541,9 +632,8 @@ export interface RepsRuling {
   save: () => string[];
 }
 
-/** Whether a text names this person. */
-const namePattern = (name: string) => `(?<![\\p{L}\\p{M}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{M}])`;
-const namesPerson = (text: string, name: string) => new RegExp(namePattern(name), "iu").test(text);
+/** Words of an approval that decide nothing, without an answer about the client's reps among them. */
+export const repsSetAside = (line: string, isAnswer: (words: string) => boolean): string => setAsideWithout(line, isAnswer, (w) => /^\W*(?:question |q)?[\w-]+\W*[:=.)]\s/i.test(w), "an answer about the client's reps, left out here");
 
 /**
  * What the person answered about the client's reps, read from an approval whose words were already read (`answers` and
@@ -554,21 +644,18 @@ const namesPerson = (text: string, name: string) => new RegExp(namePattern(name)
 export function repsRuling(f: Factory, ref: PlayState, read: { answers: ReadonlyMap<string, string>; picked: ReadonlyMap<string, { id: string | null }> }, comment: string | undefined, by: string, shown: readonly string[], isAnswer: (text: string, name: string) => boolean): RepsRuling | null {
   const asked = askedAbout(playDir(f, ref));
   if (!comment || (!asked && !usesReps(f, ref))) return null;
-  const list = readable(f, ref.client);
-  const known = typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)];
   const answer = asked ? read.answers.get(asked.name) : undefined;
   const pick = asked ? read.picked.get(asked.name) : undefined;
   if (asked && answer !== undefined && !pick) notOffered(f, ref, asked, answer);
   const own = asked && answer !== undefined && !pick ? readRepAnswer(asked.owners, answer) : [];
-  const personal = (text: string) => (asked && /\S@\S/.test(text)) || [...own, ...known].some((x) => (x.name && namesPerson(text, x.name)) || (x.email && holdsAddress(text, x.email)));
 
-  // Names and addresses go to the client's list alone: the approval, its events and what Build reads say only that the list is used.
+  // That answer goes to the client's list alone: the approval, its events and what Build reads say only that the list is used.
   // What was set aside decides nothing, so an answer about reps in it is left out.
-  const lines = linesOf(comment).map((line) => (isSetAside(line) ? setAsideWithout(line, (w) => (!!asked && isAnswer(w, asked.name)) || personal(w), (w) => /^\W*(?:question |q)?[\w-]+\W*[:=.)]\s/i.test(w), "an answer about the client's reps, left out here") : line));
+  const lines = linesOf(comment).map((line) => (isSetAside(line) && asked ? repsSetAside(line, (w) => isAnswer(w, asked.name)) : line));
   const words = own.length ? lines.map((l) => (isSetAside(l) ? l : l.replaceAll(answer!, USE_LIST))) : lines;
   const elsewhere = [...read.answers].filter(([name]) => name !== asked?.name).map(([, a]) => a);
-  if ((own.length && (elsewhere.includes(answer!) || !words.some((l, i) => l !== lines[i]))) || personal(words.join("\n"))) {
-    throw new FactoryError(`Nothing was approved: names and emails of reps go on ${ref.client}'s private rep list, and nowhere else in an approval. ${asked ? `Answer question ${asked.name} once, on its own ("${asked.name}: …"), with nothing about reps in the rest.` : `Say it by owner ID, or put it on the list: gw client reps ${ref.client}`}`);
+  if (own.length && (elsewhere.includes(answer!) || !words.some((l, i) => l !== lines[i]))) {
+    throw new FactoryError(`Nothing was approved: names and emails of reps go on ${ref.client}'s private rep list, and nowhere else in an approval. Answer question ${asked!.name} once, on its own ("${asked!.name}: …"), with nothing about reps in the rest.`);
   }
   const keep = (said: RepSaid[], matched = false): RepsRuling => {
     if (said.length) checkReps(f, ref.client, said);
@@ -579,90 +666,12 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
     if (proposalsHash(r) !== asked!.matches) throw new FactoryError(`Nothing was approved: what Clay says about ${ref.client}'s deal owners changed since the plan asked. See it with gw client reps ${ref.client}, confirm it there, then approve with "${asked!.name}: ${USE_LIST}".`);
     return keep(proposedReps(r), true);
   }
+  const list = readable(f, ref.client);
   if (pick?.id === NO_PERSON && typeof list !== "string") return keep(asked!.owners.filter((id) => shareOf(list.found, id)).map((ownerId) => ({ ownerId, name: null, email: null, status: "not a person", next: null })));
   if (own.length && !shown.some((w) => w.includes(answer!)) && !saidInFull(asked!.owners, own, answer!)) {
     throw new FactoryError(`${readsAs(own)}. Nothing was approved yet. If that is right, answer with it in full: "${asked!.name}: ${inFull(asked!.owners, own)}"`);
   }
   return keep(own);
-}
-
-/** The words of a rejection, sorted by whether they say who the client's reps are. */
-export interface RejectionWords {
-  /** What the play may keep: every line that is no answer about a rep, and of a line that is one and more, the rest. */
-  comment: string;
-  /** Lines that say who a rep is and nothing else, as typed. */
-  left: string[];
-  /** Lines that say it beside something else, or that may be a rep's name alone: only the person can part those. */
-  mixed: string[];
-}
-
-/**
- * A rejection's words without the answers that say who the client's reps are: those would go into the approval, the
- * play's log and feedback/, which are committed, and a rejection saves nobody on the list. Only a line that is such an
- * answer from its first word to its last counts as one: an owner ID or the question's number, then a name, a work email,
- * active or left, and who takes over. One that answers the question or starts with an owner ID, and holds an address in
- * any other form, is `mixed`. `answers` says whether a line answers the question with this number. A name in
- * the person's own sentence stays theirs.
- */
-export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, answers: (line: string, name: string) => boolean): RejectionWords {
-  const dir = playDir(f, ref);
-  if (ref.deliverable !== "workflow" || !routesToReps(dir)) return { comment, left: [], mixed: [] };
-  const asked = askedAbout(dir);
-  const list = readable(f, ref.client);
-  const known = new Set((typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)]).flatMap((x) => (x.name ? [x.name.toLowerCase()] : [])));
-  const owners = new Set([...(asked?.owners ?? []), ...(typeof list === "string" ? [] : [...list.reps, ...(list.found?.owners ?? [])].map((x) => x.ownerId))].map(ownerKey));
-  // Letters of any script are words of the person's, never something to skip in front of an ID.
-  const LABEL = /^[^\p{L}\p{N}]*([A-Za-z0-9_-]{1,64})\s*([=:])\s*/u;
-  const FIRST = /^[^\p{L}\p{N}]*([A-Za-z0-9_-]{1,64})/u;
-  const ADDRESS = /\S[@＠]\S/;
-  /** One answer: `whole` for sure, `unsure` when it may be a rep's name or anything else. `ours`: it stands where the question is answered. */
-  const one = (text: string, ours: boolean): { kind: "whole" | "unsure"; full: boolean } | null => {
-    const label = LABEL.exec(text);
-    const owner = !!label && owners.has(ownerKey(label[1]!));
-    const said = repAnswer(label && (owner || /\d/.test(label[1]!)) ? text.slice(label[0].length) : text);
-    if (!said) return null;
-    const { name, email, status } = said;
-    // Whose words these are must show: without an owner or the question, only a whole answer is one.
-    if (!owner && !ours) return email && (name || status) && !said.unsure ? { kind: "whole", full: !!status } : null;
-    if (email || status) return { kind: said.unsure ? "unsure" : "whole", full: email || !!name };
-    const theirs = known.has(name!.toLowerCase());
-    // "keep it" and "Later" are words about the question. Two capitals may be a rep, or a reason in few words.
-    if (!theirs && (said.unsure || !name!.includes(" "))) return null;
-    return { kind: theirs || (owner && label![2] === "=") ? "whole" : "unsure", full: false };
-  };
-  /** A line as `one` reads it, or what is left of it without the answers in it; null when none is. */
-  const read = (line: string, ours: boolean): "whole" | "unsure" | { rest: string } | null => {
-    const parts = line.split("|").map((x) => x.trim()).filter(Boolean);
-    const kinds = parts.map((x) => one(x, ours)?.kind);
-    if (parts.length && kinds.every(Boolean)) return kinds.every((k) => k === "whole") || (parts.length > 1 && ours) ? "whole" : "unsure";
-    const starts = [0, ...[...line.matchAll(/(?:[.!?](?=\s)|[|(–—]|\s-(?=\s))\s*/g)].map((m) => m.index + m[0].length), ...[...line.matchAll(/[A-Za-z0-9_-]+(?=\s*[=:])/g)].filter((m) => owners.has(ownerKey(m[0]))).map((m) => m.index)];
-    const ends = [...line.matchAll(/[.!?](?=\s|$)|[,|)–—]|\s-\s|\s(?:and|but)\s/g)].map((m) => m.index);
-    for (const start of [...new Set(starts)].sort((a, b) => a - b)) {
-      for (const end of [line.length, ...ends.filter((x) => x > start).slice(0, 12).reverse()]) {
-        const said = one(line.slice(start, end), ours && start === 0);
-        if (said?.kind !== "whole" || !said.full) continue;
-        const rest = `${line.slice(0, start).replace(/[\s|(–—-]+$/, "")} ${line.slice(end).replace(/^[\s.,!?|)–—-]+/, "").replace(/^(?:and|but)\s+/i, "")}`.trim();
-        const more = rest ? read(rest, ours) : null;
-        return { rest: more === null ? rest : typeof more === "string" ? "" : more.rest };
-      }
-    }
-    return null;
-  };
-  const out: RejectionWords = { comment, left: [], mixed: [] };
-  const kept: string[] = [];
-  for (const line of linesOf(comment)) {
-    const ours = !!asked && answers(line, asked.name);
-    const number = ours && !owners.has(ownerKey(LABEL.exec(line)?.[1] ?? "")) ? /^[^=:.)]{1,64}[=:.)]\s*/.exec(line)?.[0].length ?? 0 : 0;
-    const said = read(line.slice(number), ours);
-    // Written in a way gw can't read whole, an answer with somebody's address is shown to the person, never kept without a word.
-    if (said === null && !((ours || owners.has(ownerKey(FIRST.exec(line)?.[1] ?? ""))) && ADDRESS.test(line))) kept.push(line);
-    else if (said === "whole") out.left.push(line);
-    else {
-      out.mixed.push(line);
-      if (said && typeof said === "object" && said.rest && !ADDRESS.test(said.rest)) kept.push(said.rest);
-    }
-  }
-  return out.left.length || out.mixed.length ? { ...out, comment: kept.join("\n") } : out;
 }
 
 const told = (clientId: string, saved: RepsSaved, said: readonly RepSaid[]): string[] => {
@@ -719,6 +728,13 @@ const readable = (f: Factory, clientId: string): RepsRecord | string => {
     throw e;
   }
 };
+
+/** The owners and work emails on the client's list, with the ones Clay named; none when it can't be read. */
+export function listedReps(f: Factory, clientId: string): { owners: string[]; emails: string[] } {
+  const r = readable(f, clientId);
+  if (typeof r === "string") return { owners: [], emails: [] };
+  return { owners: [...r.reps, ...(r.found?.owners ?? [])].map((x) => x.ownerId), emails: [...r.reps, ...proposedReps(r)].flatMap((x) => (x.email ? [x.email] : [])) };
+}
 
 /** The key of the line that says no rep is confirmed: an approval that names them answers it. */
 export const NO_REPS = "client reps";

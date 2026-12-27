@@ -426,6 +426,16 @@ gw client standard acme enrich.free-first \
   --precedes "t_freecheck before findymail"
 ```
 
+Each prints the rule as Plan checks it, with a call that passes and one that fails:
+
+```txt
+✓ acme: persona.buckets v1 set. Every plan must map it; Verify runs its 0 golden record(s).
+  Plan fails a plan that breaks these:
+  - Requires: every node that calls `t_abc123` passes `Persona buckets: A, B, C` exactly
+  - Passes: call `t_abc123` with `Persona buckets: A, B, C`
+  - Fails: call `t_abc123` with `Persona buckets: something else`
+```
+
 Plan then fails a plan whose node calling `t_abc123` doesn't pass `` `Persona buckets: A, B, C` `` (or passes something else), or whose `workflow.mmd` reaches the Findymail node without the check, for example:
 
 ```txt
@@ -598,6 +608,8 @@ gw client standard acme crm.writes \
 ✓ acme: crm.writes v1 set. Every plan must map it; Verify runs its 0 golden record(s).
   Plan fails a plan that breaks these:
   - Write switch: `wf_crmsave01` writes only when `Production: true`, `Dry Run: false`
+  - Passes: call `wf_crmsave01` with `Production: false` and `Dry Run: true`
+  - Fails: call `wf_crmsave01` with `Production: true` and `Dry Run: false`
 ```
 
 Or put it on the function's entry in `clients/acme/functions.md`, which every play reads:
@@ -671,7 +683,13 @@ gw client decisions acme
 ```
 
 ```txt
-outreach.sequencer	instantly	(AEs already use it)	you 2026-11-28
+acme has 1 decision; every stage reads them from decisions.md.
+
+DECISION            VALUE                           BY   ON
+outreach.sequencer  instantly (AEs already use it)  sam  2026-11-28
+
+Full text: clients/acme/decisions.md
+Change one: gw client decide acme <key> "<value>"
 ```
 
 The latest value per key wins. Every stage reads `decisions.md`; the history is in `decisions.jsonl`. A decision keyed `constraint.<slug>` is machine-checked: its value is a JSON object with `requiresInput`, `precedes` or `writeSwitch` (the shapes a standard takes), Plan refuses a plan that breaks it, and Gate A refuses if it changed after the plan was written. Every other decision is context that `decisions.md` marks as such, not a rule the engine enforces.
@@ -747,26 +765,38 @@ gw client status acme
 An onboarded client with only the optional extras left looks like this:
 
 ```txt
-✓ Client added with its domain: acme.com
-✓ Clay login, workspace pinned: workspace ws_7f3 (Acme)
-✓ Client context (CLAUDE.md): written
-✓ Research brief (recommended plays, kickoff questions) (optional): 0 days old
-✓ Workspace facts (audiences, record counts, field ids): 0 days old
-✓ Function shortlist (which house functions to reuse): 0 days old
-✓ Client standards (always-on rules: customers, who to exclude, personas, ICP): 5 set
-✗ Golden test records (real companies every play must handle right) (optional): none for customer.definition, reach.company.exclude
-    next: gw client standard acme customer.definition --rule "…" --golden "companies:<record id>=excluded as customer"
-✗ Decisions (sequencer, read-backs, budget, alert channel) (optional): none
-    next: gw client decide acme outreach.sequencer "<tool>"
-✗ Suppression lists the standards name (needed without Audiences) (optional): not saved: competitors, customers
-    next: gw client suppression acme competitors --csv <file>
-✗ Holdouts for backtests (Verify only) (optional): none
-    next: gw client gold acme <name> --audience <audience-id>
+✓ acme is ready for plays.
 
-acme is ready for plays: gw idea acme "<raw ask>"
+   REQUIRED
+✓  Domain              acme.com
+✓  Clay workspace      workspace ws_7f3 (Acme)
+✓  Client context      written
+✓  Workspace facts     0 days old
+✓  Function shortlist  0 days old
+✓  Standards           5 set
+
+   OPTIONAL
+✓  Research brief     0 days old
+✗  Field map          1 of 6 common concepts mapped · unmapped: icp_score, tier, owner, lifecycle_s…
+   → gw client decide acme fields.icp_score "<field name or none>"
+✓  Client sheet       approved by sam, 2026-11-28
+✗  Golden records     none for customer.definition, reach.company.exclude
+   → gw client standard acme customer.definition --rule "…" \
+       --golden "companies:<record id>=excluded as customer"
+✗  Decisions          none
+   → gw client decide acme outreach.sequencer "<tool>"
+✓  Suppression lists  none needed, or all saved
+✗  Holdouts           none (or record that acme has none: verify.holdouts)
+   → gw client gold acme <name> --audience <audience-id>
+
+Field map (clients/acme/fields.yaml)
+  customer  Active Customer (companies, f_active_cust, boolean, read-only)
+  unmapped: icp_score, tier, owner, lifecycle_stage, do_not_contact
+
+next: gw idea acme "<the ask, in the client's words>"
 ```
 
-The suppression row appears as a gap only when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. Each open item names the command that fixes it. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
+The suppression row appears as a gap only when the client's Clay plan has no Audiences and `standards.md` names lists (`[GREENWARE] suppression: <name>`) that aren't saved; Clarify asks about them too, so Plan never stops on them. `✓` is done, `~` is waiting on you (a proposal to review, a workspace to confirm, facts older than 14 days), `✗` is missing. `→` is the command that fills an optional item, and `next:` is the first required step that is open. Under the lists, `Workspace rules` names what this workspace can't do, when there is something. A client is ready when every required item is `✓`. Then [run a play](/guides/running-plays). On a live factory, `gw idea` on a client that isn't ready prints a warning naming what is missing (in `--json`, under `warnings`), and `gw show` repeats it at Gate A: without the client's context and standards, a play never learns who it must not contact. The play still runs; the warning is yours to act on.
 
 ## Every fact has one home
 
