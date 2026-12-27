@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPending, reconcilePending } from "../clay/clayx.ts";
-import { carryOut } from "../clay/answers.ts";
+import { carryOut, saidOfNamed } from "../clay/answers.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
@@ -52,18 +52,28 @@ function isJson(text: string): boolean {
   }
 }
 
-/** How to get a cut-short file of the plan back: from git, or by planning again, with the command the play's stage takes. */
+/** How to get a cut-short file of the plan back: from git, or by planning again, with the command gw takes from where the play is now. */
 function againFrom(dir: string): string {
-  let state: { client?: unknown; id?: unknown; stage?: unknown } = {};
+  let state: { client?: unknown; id?: unknown; stage?: unknown; status?: unknown } = {};
   try {
     state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as typeof state;
   } catch {}
+  const { stage, status } = state;
   const ref = `${String(state.client)}/${String(state.id)}`;
+  // A published play is never planned again: that would only build a second workflow (gw reopen refuses it).
+  const over = status === "done" ? "finished" : status === "retired" ? "retired" : null;
+  if (over || stage === "document" || existsSync(join(dir, "published.json"))) {
+    return `Restore it from git${over ? "" : `, then gw retry ${ref}`}. ${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+  }
   const again = '--comment "write the damaged file again"';
-  const way = state.stage === "gate_a" ? `gw reject ${ref} --gate A --to plan ${again}`
-    : state.stage === "gate_b" ? `gw reject ${ref} --gate B --to plan ${again}`
-    : ["build", "verify", "audit", "publish", "document"].includes(String(state.stage)) ? `gw reopen ${ref} --gate A ${again}`
-    : `gw retry ${ref}`;
+  // What gw retry and gw reopen take is a play that has stopped.
+  const stop = ["blocked", "manual", "stopped"].includes(String(status)) ? "" : `gw stop ${ref}${status === "running" ? " --force" : ""} --comment "a file of the plan is damaged" && `;
+  const way = stage === "gate_a" && status === "gate" ? `gw reject ${ref} --gate A --to plan ${again}`
+    : stage === "gate_b" && status === "gate" ? `gw reject ${ref} --gate B --to plan ${again}`
+    : stage === "gate_a" ? `${stop}gw retry ${ref} --from plan`
+    : ["build", "verify", "audit", "gate_b", "publish"].includes(String(stage)) ? `${stop}gw reopen ${ref} --gate A ${again}`
+    : status === "running" ? `${stop}gw retry ${ref}`
+    : `gw ${status === "ready" ? "run" : "retry"} ${ref}`;
   return `Restore it from git, or have it written again: ${way}`;
 }
 
@@ -438,6 +448,19 @@ export function setupProblem(f: Factory, ref: PlayRef): string | null {
   return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
 }
 
+/**
+ * What the approved setup uses because it has the name the plan asks for, or was created with it. Not a saved audience the
+ * plan names by its id: that one was chosen for what it is, and reviewed as such at Gate A.
+ */
+export function namedInSetup(f: Factory, ref: PlayRef): { kind: "field" | "audience"; id: string; name: string }[] {
+  const setup = loadSetup(f, ref);
+  if (!setup) return [];
+  const planned = (rawPrereqs(playDir(f, ref)) as { audiences?: unknown } | null)?.audiences;
+  const byId = new Set([...setup.existingAudiences, ...(Array.isArray(planned) ? planned : []).map((a) => (a as { id?: unknown } | null)?.id)]);
+  const named = (kind: "field" | "audience", of: Record<string, string>) => Object.entries(of).map(([key, id]) => ({ kind, id, name: key.replace(/^(people|companies):/, "") }));
+  return [...named("field", setup.fields), ...named("audience", setup.audiences).filter((a) => !byId.has(a.id))];
+}
+
 const NO_JSON = "isn't valid JSON (cut short, or edited by hand?)";
 /** What every message about a setup.json that isn't JSON says; next.ts names the way on. */
 export const NOT_JSON = `setup.json ${NO_JSON}`;
@@ -551,7 +574,7 @@ export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
 }
 
 /** An agent may read this, so it doesn't ask for the file to be moved: a person's steps are in the docs. */
-export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay for the signals this play already has: the steps are under "setup.json isn\'t valid JSON" at https://docs.greenware.sh/reference/troubleshooting';
+export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay for the signals this play already has, because which ones they are and what was recorded with gw todo done are lost with the file (answers given with gw client resolve-call are in the ledger and still count): the steps are under "setup.json isn\'t valid JSON" at https://docs.greenware.sh/reference/troubleshooting';
 
 /** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said, `goOn` what follows once the file is back. */
 export const SETUP_REPAIR = (where: string, problem: string, goOn = `gw retry ${where}`) =>
@@ -654,7 +677,7 @@ function verifyAudienceCut(a: Prereqs["audiences"][number], call: (args: string[
 }
 
 const FieldId = z.string().regex(/\S/);
-const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional() })) });
+const ListedFields = z.object({ data: z.array(z.object({ id: FieldId, name: z.string(), dataType: z.string().optional(), entityType: z.string().optional(), createdAt: z.unknown().optional() })) });
 const CreatedField = z.object({ id: FieldId, name: z.string().optional(), dataType: z.string().optional(), entityType: z.string().optional() });
 
 const CreatedAudience = z.object({ id: FieldId, name: z.string().optional(), entityType: z.string().optional() });
@@ -786,6 +809,11 @@ export function applySetup(
   if (shared.length) throw new FactoryError(`${[...new Set(shared)].join(" ")} Reject and replan. No prerequisites were created.`);
   const mistyped = fieldFilterErrors(planned);
   if (mistyped.length) throw new FactoryError(`${mistyped.join(" ")} Reject and replan. No prerequisites were created.`);
+  /** A name isn't enough to use something that a person said isn't the play's: the play would write into it, or change it. */
+  const refuseTheirs = (kind: "field" | "audience", row: { id: string; name: string; createdAt?: unknown }) => {
+    const why = saidOfNamed(f, client, ref, kind, row);
+    if (why) throw new FactoryError(`${why}. So Gate A doesn't use it for the ${kind} of that name in the plan. No prerequisites were created. Have Plan use another name: gw reject ${refString(ref)} --gate A --to plan --comment "give the ${kind} another name"`);
+  };
   const symbolicFilter = (a: Prereqs["audiences"][number]) => fieldFilter(a.filter);
   /** The filter Clay gets. `asText` is how a short filter was written before ORCHID-747, whatever the field's type. */
   const filterFor = (a: Prereqs["audiences"][number], fieldId?: string, asText = false): unknown => {
@@ -829,6 +857,8 @@ export function applySetup(
       }
       const match = a.id ? { id: a.id } : existing.find((candidate) => candidate.name === a.name);
       if (!match) continue;
+      // One the plan names by its id was chosen for what it is, and is reviewed as such.
+      if (!a.id) refuseTheirs("audience", { createdAt: undefined, ...match, name: a.name });
       if (symbolic) {
         symbolicReuse.push({ a, id: match.id });
         continue;
@@ -861,6 +891,7 @@ export function applySetup(
       const key = fieldKey(entityType, row.name);
       const field = wanted.get(key);
       if (!field) continue;
+      refuseTheirs("field", row);
       if (row.dataType !== field.dataType || (ids.has(key) && ids.get(key) !== row.id)) {
         throw new FactoryError(`Cannot reuse ${key}: expected a single ${field.dataType} field. No prerequisites were created.`);
       }

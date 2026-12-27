@@ -104,6 +104,9 @@ import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { attemptEnded, startedAgain } from "./same-stop.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
+import { untestedBecause } from "./untested.ts";
+import { failedOnDisk, failedPrompt, failedSoFar } from "./failed-checks.ts";
+import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
 import { settleSaid } from "./said-done.ts";
@@ -687,10 +690,11 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       ruled.sent.length && ` · ${ruled.sent.length} sent to Build, not confirmed fixed by a later run`,
       ruled.other && ` · ${ruled.other} earlier ruling${plural(ruled.other)} on other drafts not carried`,
     ].filter(Boolean).join("");
-    const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
     if (moved.deliverable === "workflow") countAtGateB(f, moved);
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
+    // After both counts: what a month costs goes by how many there are.
+    const warning = gateCreditWarning(f, moved, "B");
     const under = settledIds(f, moved).size;
     const tested = testedOnMade(f, moved);
     // What Clay can answer is read there first, so the person is asked only for what no lookup can see.
@@ -800,7 +804,7 @@ export function gateBMessage(f: Factory, play: PlayState): string {
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
-  const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
+  const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md` : "";
   const listed = listedAfterGateA(f, play) ? " · the plan compares with a list, which Publish refuses: reject to Plan (gw show has the command)" : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
   // The first thing a person reads: what was confirmed on real records, and if nothing was, why not (ORCHID-782).
@@ -916,7 +920,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     });
   }
   if (play.stage === "verify") {
-    play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
+    play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play), testSample: endSample(f, play) });
     applyVerification(f, play);
     const ruled = carryRulings(f, play, humanFindings(f, play), loadApproval(f, play, "A")?.artifactHash, reopenedIds(f, play));
     play = ruled.play;
@@ -928,7 +932,13 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     // With or without other findings, Build hears of a first step no real record got past, once for each plan.
     const firstStep = firstStepFinding(f, play);
     if (firstStep) play = savePlay(f, { ...play, firstStepSent: firstStep.sent });
-    if (fixable.length || firstStep) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...fixable], firstStep?.note, Boolean(firstStep) && !fixable.length);
+    // So it does, once for each plan, of what it can fix when that kept every test off the real records (ORCHID-796).
+    const untested = readJson(join(dir, "verification.json"), Verification).realRecordsTested ? null : untestedBecause(f, play);
+    const send = !!untested?.causes.length && !noBuildLoopLeft(f, play) && play.untestedSent !== planHash(f, play);
+    play = savePlay(f, { ...play, untested: untested ? { snapshotId: untested.snapshotId, steps: untested.steps, fixes: untested.fixes, ...(untested.unread ? { unread: true } : {}) } : undefined, ...(send ? { untestedSent: planHash(f, play) } : {}) });
+    const causes = send ? untested!.causes.map((x) => `No test could run on a real record, because of this: ${x}`) : [];
+    const note = [firstStep?.note, ...(send ? ["What kept the tests off the real records is sent once: if a test is still refused after this, Gate B says that nothing was tested on real records, and why."] : [])].filter(Boolean).join("\n\n");
+    if (fixable.length || firstStep || send) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...causes, ...fixable], note || undefined, Boolean(firstStep) && !fixable.length && !send);
     play = confirm(play);
   }
   if (play.stage === "audit") {
@@ -1333,7 +1343,7 @@ async function valuesLeftOut(f: Factory, play: PlayState): Promise<string | null
 
 /** Where a stage reads whom the play's audiences leave out: the committed files only count them. */
 const wholeTargetsPrompt = (dir: string, stage: StageId) =>
-  stage === "research" || !wholeTargets(dir).whole ? "" : `\n\n## Who the audiences leave out\n\n\`${AUDIENCES_FILE}\` and \`research.md\` are committed, so where a filter names people or companies they say \`[hidden-by-greenware: …]\` and a count. The whole filters are in \`.greenware/context/research/${AUDIENCES_FILE}\`. When you write or build an audience, use those values exactly, every one of them. A placeholder is never a value: a plan that holds one is refused.\n`;
+  stage === "research" || !wholeTargets(dir).whole ? "" : `\n\n## Who the audiences leave out\n\n\`${AUDIENCES_FILE}\` and \`research.md\` can be committed, so where a filter names people or companies they say \`[hidden-by-greenware: …]\` and a count. The whole filters are in \`.greenware/context/research/${AUDIENCES_FILE}\`. When you write or build an audience, use those values exactly, every one of them. A placeholder is never a value: a plan that holds one is refused.\n`;
 
 /** What the engine knows about this play that a stage needs beside its prompt: owed settings, test rows, settled rulings. */
 /** What a play that went back to Plan by itself needs of every plan after it. */
@@ -1348,7 +1358,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
     // A signal trigger's rows are the events the engine already added (made-events.ts); the agent adds the others.
     const signals = play.stage === "verify" && needsSignalEvents(f, play) ? (loadPrereqs(dir)?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name) : [];
     const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(testRowsFor(f, play).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
-    return (play.stage === "verify" ? confirmGuide(f, play) : "") + rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
+    return (play.stage === "verify" ? confirmGuide(f, play) + samplePrompt(f, play) + failedPrompt(f, play) : "") + rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
   }
   if (play.stage === "document") {
     const tested = testedOnMade(f, play);
@@ -1618,6 +1628,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Read before the copy its agent reads, so a decision that lands in between is named at the gate, never missed.
   const decided = decidedAtStart(f, play, recheck !== undefined);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
+  if (play.stage === "verify") play = savePlay(f, { ...ownedPlay(f, ref, run, key), testSample: startSample(f, play), gateFeedback: stillProven(f, play), failedChecks: failedOnDisk(f, play, prior.at(-1), loadApproval(f, play, "A")?.at) });
   const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + wholeTargetsPrompt(playDir(f, play), play.stage) + oldRows;
   const promptHash = sha256([prompt]);
   {
@@ -1905,8 +1916,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
-  // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
-  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
+  // A round counts from the write that records what it asked, so one killed right after it isn't asked again. What failed in
+  // Verify's report is on record from the write that accepts it: killed right after it, the next report is written over this one.
+  const also: Partial<PlayState> = play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : play.stage === "verify" ? { failedChecks: failedSoFar(f, play) } : {};
+  play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, also);
   return afterSuccess(f, play);
 }
 
@@ -1948,7 +1961,8 @@ function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
   return play.attempts.filter((a) => a.stage !== stage || a.outcome === "success" || a.outcome === "blocked");
 }
 
-function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: RetryOptions = {}): PlayState {
+/** `resetForRetry` for a caller that holds the play's lease. `save`: how the play is saved once it is ready again, for a caller that changes more of it in the same write. */
+export function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: RetryOptions & { save?: (play: PlayState) => PlayState } = {}): PlayState {
   let play = loadPlay(f, ref);
   assertNotRetired(play, "be retried");
   refuseWhileMoving(f, play);
@@ -1957,7 +1971,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   refuseWhileOpen(f, play, opts.looked);
   if (opts.looked) play = clearUntold(f, play);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
-  if (play.died) play = savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
+  if (play.died) play = opts.save ? { ...play, died: undefined } : savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
   if (recovered && play.status === "ready" && !from && !opts.freshBudget) return play;
   if (play.status === "ready" && pendingWait(play) && (from || opts.freshBudget || opts.clearRows)) {
     const name = refString(play);
@@ -1965,7 +1979,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     throw new FactoryError(`${name} is waiting to try again by itself, so nothing was changed. Stop it first: gw stop ${name} --comment "retrying it myself" && gw retry ${name}${flags}`);
   }
   // Signed in again: the stage goes on from the attempts and finished files it has, as it does by itself.
-  if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play, true);
+  if (loginWait(play) && !opts.save && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play, true);
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
   if (play.status === "stopped" && !stoppedToLook(play) && (!from || stoppedWhileHeld(f, play))) {
     const back = resumeStopped(f, play);
@@ -2025,7 +2039,8 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const inLoop = stage === "build" || stage === "verify" || stage === "audit";
   const loopCount = fresh.buildLoops ?? play.buildLoops;
   const budget = !inLoop ? "" : loopCount === 0 ? ` (build loops 0/${f.config.maxBuildLoops})` : ` (Build change ${loopCount} of ${f.config.maxBuildLoops})`;
-  return setStatus(f, { ...play, stage, attempts: kept, wait: undefined, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) }, "ready", `Retrying ${stageDef(stage).title}${budget}`);
+  const next: PlayState = { ...play, stage, attempts: kept, wait: undefined, ...fresh, ...(freshRounds ? { clarifyRounds: 0 } : {}) };
+  return opts.save ? opts.save(next) : setStatus(f, next, "ready", `Retrying ${stageDef(stage).title}${budget}`);
 }
 
 /**

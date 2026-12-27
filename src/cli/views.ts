@@ -12,10 +12,14 @@ import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger
 import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
+import { type LiveCosts, liveCostsOf } from "../core/gate-block.ts";
+import type { Cost } from "../core/live-cost.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
+import { creditLimit } from "../core/meter.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
+import { blockLines, type GateBlock, gateBlock, gateWarnings } from "../core/gate-block.ts";
 import { type PlanAudience, planAudiencesSinceGateA } from "../core/plan-audiences.ts";
-import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
+import { gateBReport, gateReviewFiles } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
@@ -70,13 +74,20 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
 }
 
 /** What a run costs: measured from the draft's completed test runs, Clay's estimate of the draft, and the plan's figure. */
+const tenth = (n: number) => Math.round(n * 10) / 10;
 function credits(f: Factory, play: PlayState) {
   const m = measuredCredits(f, play);
   const e = draftEstimate(f, play);
   const s = spentCredits(f, play);
+  const costs = m && liveCostsOf(f, play);
+  const of = (c: Cost) => ({ average: tenth(c.low), most: tenth(c.high), atLeast: c.atLeast });
+  const part = (p: LiveCosts["month"] | null) => (p === null ? null : "why" in p ? { unknown: p.why } : { runs: tenth(p.runs), ...of(p.cost) });
+  const month = costs && !("why" in costs.month) ? costs.month.cost : null;
   return {
-    /** The mean of the completed whole test runs of the draft; null when none has completed. */
-    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: m.perMonth },
+    /** The mean of the completed whole test runs of the draft; null when none has completed. `perMonth` is the most a month is known to cost once live, and only the least it can come to when `perMonthAtLeast`. */
+    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: month && Math.round(month.high), ...(month?.atLeast.length ? { perMonthAtLeast: true } : {}) },
+    /** What it costs once live, as Gate B says it. With a reason in `atLeast`, `most` is only the least it can come to. */
+    live: costs?.record ? { run: of(costs.record), pass: part(costs.pass), month: part(costs.month) } : null,
     /** Clay's estimate, data plus action credits per run; null until Build, or when either part is unknown. Nothing is refused on it. */
     estimated: e?.total ?? null,
     data: e?.data ?? null,
@@ -92,7 +103,7 @@ function credits(f: Factory, play: PlayState) {
     assumed: s.assumed,
     /** Runs of the workflow that no test call of the play started. Not in `spent`. */
     others: s.others,
-    cap: f.config.maxCreditsPerPlay,
+    cap: creditLimit(f, play),
   };
 }
 
@@ -185,9 +196,10 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; writes: WriteSaid[]; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; writes: WriteSaid[]; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; block: GateBlock; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
+    const block = gateBlock(f, play, gate, { ...now, planLines: Infinity });
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),
@@ -196,12 +208,13 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       needsRuling: pending.needsRuling,
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
+      block,
       decidedSincePlan: decidedSincePlan(f, play, gate),
       ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
-      summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
-      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
+      summary: blockLines(block).map((l) => l.text),
       writes: writesSaid(f, play, gate, now?.steps),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
+      warnings: [...gateWarnings(block), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       replan: replanJson(f, play),
     };
   }

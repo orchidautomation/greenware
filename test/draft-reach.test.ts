@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import catalog from "../src/clay/action-catalog.json" with { type: "json" };
-import { audiencesStart, type DraftFacts, draftWrites, leavesClay, neverLive, stepsNow, stepWrites } from "../src/core/draft-reach.ts";
+import { audiencesStart, type DraftFacts, draftWrites, functionsIn, holdsWaterfall, leavesClay, neverLive, stepsNow, stepWrites } from "../src/core/draft-reach.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
 import { liveSteps, ungatedWrites } from "../src/core/made-guard.ts";
 import { whatClayShows } from "../src/core/read-only-functions.ts";
@@ -38,6 +38,38 @@ const behind = (source: Body, key: string, value: unknown, operator?: string) =>
   source,
   gate: { from: "source", nodeType: "conditional", conditionalMode: "rules", inputSchema: pin(key, "source"), rulesConditionalConfig: when(key, value, operator) },
   task: { from: { sourceNode: "gate", ruleId: "go" }, ...TASK },
+});
+
+describe("a waterfall inside a function the draft calls (ORCHID-784)", () => {
+  const step = (from: string, body: object) => ({ from, ...body });
+  const calls = (id: string) => ({ nodeType: "tool", tools: [{ toolType: "clay_function", tableId: `function:${id}` }] });
+  const paid = (id: string, settings: object = { actionPackageId: "pkg_x", actionKey: "find-email" }) => ({ type: "action", id, name: id, settings });
+  const held = (answers: Record<string, unknown>, id = "wf_fn") => holdsWaterfall(id, factsOf({ read: (args) => answers[args.join(" ")] }));
+  const version = (wf: string, steps: Record<string, Body>) => ({ [`workflows get ${wf}`]: { publishedSnapshotId: "s2" }, [`workflows snapshots get ${wf} s2`]: published(wf, "s2", draft(steps, wf)) });
+
+  test("in the published steps of a workflow function, at any depth, and not in one without", () => {
+    expect(held(version("wf_fn", { find: step("tn", { nodeType: "waterfall" }) }))).toBe(true);
+    expect(held(version("wf_fn", { find: step("tn", action("lookup-audiences-record")) }))).toBe(false);
+    const outer = version("wf_fn", { one: step("tn", { nodeType: "subworkflow_call", subworkflowId: "wf_in" }) });
+    expect(held({ ...outer, ...version("wf_in", { find: step("tn", { nodeType: "waterfall" }) }) })).toBe(true);
+    expect(held(outer)).toBeNull();
+    // One that calls itself ends.
+    expect(held(version("wf_fn", { again: step("tn", { nodeType: "subworkflow_call", subworkflowId: "wf_fn" }) }))).toBe(false);
+  });
+
+  test("in a table function: known where Clay says so, ruled out with one action at most, and else not known", () => {
+    const table = (...data: object[]) => held({ "tables columns get t_1": { data } }, "t_1");
+    expect(table({ type: "basic", id: "f_a", name: "Domain" }, paid("f_b"))).toBe(false);
+    expect(table(paid("f_b"), paid("f_c"))).toBeNull();
+    expect(table(paid("f_b", { actionKey: "find-email", waterfallId: "w1" }))).toBe(true);
+    expect(held({ "tables columns get t_1": { data: [paid("f_b")], hasMore: true } }, "t_1")).toBeNull();
+    expect(held({}, "t_1")).toBeNull();
+  });
+
+  test("the functions among a step's tools", () => {
+    const tools = [calls("t_1"), { nodeType: "subworkflow_call", subworkflowId: "wf_in" }, action("find-email")].flatMap((n) => nodeFacts(n).tools ?? []);
+    expect(functionsIn(tools)).toEqual(["t_1", "wf_in"]);
+  });
 });
 
 describe("a settings step's fixed value", () => {
@@ -489,7 +521,8 @@ test("a step the go-live rule keeps from a test still leaves Clay here, but for 
   const tools = [...(catalog.actions as { package: string; key: string }[]).map((a) => act(a.package, a.key)), ...unlisted, { toolType: "mcp_server" }, { toolType: "document_source" }];
   const types = ["tool", "waterfall", "code", "map", "subworkflow_call", "teleport"];
   const bodies: Body[] = [...types, "agent"].flatMap((nodeType) => [
-    ...tools.map((x) => ({ nodeType, agentPrompt: "x", tools: [x] })), { nodeType }, { nodeType, tools: [] }, { nodeType, message: { text: "Hi" } }, { nodeType, repTask: { title: "Call" } },
+    // Clay keeps a waterfall's actions as the providers of its waterfallConfig.
+    ...tools.map((x) => (nodeType === "waterfall" ? { nodeType, waterfallConfig: { providers: [{ id: "a", ...x }] } } : { nodeType, agentPrompt: "x", tools: [x] })), { nodeType }, { nodeType, tools: [] }, { nodeType, message: { text: "Hi" } }, { nodeType, repTask: { title: "Call" } },
   ]);
   expect(bodies.length).toBeGreaterThan(5_000);
   expect(bodies.filter((b) => passes(b) && !before(b) && !readAgent(b))).toEqual([]);

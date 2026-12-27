@@ -21,7 +21,7 @@ import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { keepGraphOut, onRepList, repsGraphErrors } from "./play-reps.ts";
 import { draftSends, planned } from "./send-to.ts";
-import { draftFacts } from "./draft-reach.ts";
+import { draftFacts, functionsIn, holdsWaterfall } from "./draft-reach.ts";
 import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
 import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
@@ -52,10 +52,13 @@ import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, 
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
 import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
-import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
+import { costLimitLines, liveCostLinesOf } from "./gate-block.ts";
+import { adviseOnCredits, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { checkExpectedStops } from "./expected-stops.ts";
+import { stepFieldErrors } from "./step-fields.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
 /**
@@ -215,6 +218,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       if (!readBack) errors.push(`node ${node} was updated but never read back (nodes update replaces incomingEdges wholesale)`);
     }
   });
+  // After the ledger is read, so this read is never taken for Build's own. Its errors come first, because they name the
+  // field: Clay may keep a wrongly named one without a word (ORCHID-796).
+  const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+  errors.unshift(...stepFieldErrors(graphRead.json));
   if (errors.length) return errors;
   const fieldErrors = fieldMapErrors(f, play, "build", wf);
   if (fieldErrors.length) return fieldErrors;
@@ -234,7 +241,6 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   if (play.deliverable === "workflow") {
     const plan = planGraph(dir);
     if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
-    const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
     graphBody = graphRead.json;
     const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
     if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];
@@ -306,8 +312,9 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     if (read.exitCode !== 0) return [`could not read the draft's steps to check who gets what: ${errorMessage(read.stderr)}`];
     steps = read.json;
   }
+  const facts = draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args)));
   const { sends, errors: sendErrors } = draftSends({
-    graph: steps, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), says: play.deliverable === "workflow" ? planned(dir) : null,
+    graph: steps, facts, says: play.deliverable === "workflow" ? planned(dir) : null,
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
     ref: refString(play),
@@ -375,6 +382,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     wrong.push(...lists.errors);
   }
   if (wrong.length) return wrong;
+  const called = [...new Set(Object.values(freeze.draftNodes).flatMap((n) => functionsIn(n.tools)))].map((id) => ({ id, holds: holdsWaterfall(id, facts) }));
   const takenAt = nowIso();
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
@@ -399,6 +407,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       sends,
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
+      waterfallsInFunctions: { holds: called.filter((x) => x.holds).map((x) => x.id), unsure: called.filter((x) => x.holds === null).map((x) => x.id) },
       takenAt,
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
@@ -477,11 +486,18 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
   /** The members whose latest node test proves nothing, and why. */
   const badTests = new Map<string, string>();
-  if (nodeTests.length && f.config.clay === "twin") {
+  let meant: Verification["expectedStops"];
+  if (report.expectedStops?.length || (nodeTests.length && f.config.clay === "twin")) {
     try {
       const ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+      const stops = checkExpectedStops(f, play, report.expectedStops, {
+        contract: readJson(join(dir, "contract.json"), Contract), names: new Map(Object.entries(snap.draftNodes ?? {}).map(([id, n]) => [id, n.name])), onDraft: new Set(ended),
+        rowRuns: new Set([...testRunsOf(f, play, Date.parse(snap.takenAt)).runs, ...receipts].map((r) => r.runId)), read: (runId) => runNodes(f, play, runId),
+      });
+      if (stops.errors.length) return stops.errors;
+      meant = stops.kept;
       for (const id of target.nodeIds.filter((x) => nodeTests.some((e) => e.args.includes(x)))) {
-        const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId));
+        const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId), stops.byStep.get(id));
         if (why !== undefined) badTests.set(id, why);
       }
     } catch (e) {
@@ -588,7 +604,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const run = read.exitCode === 0 ? (read.json as RunRead | undefined) : undefined;
     if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", ...endOf(run, setup, sent.get(runId)) });
   }
-  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length });
+  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length, meant });
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } }, ...tests.record() }));
@@ -956,13 +972,21 @@ ${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay${x.rea
 
 export { planEstimate } from "./credits.ts";
 
+const CREDIT_WARNING_END = "It doesn't stop the play: approve it as it is, or reject for a cheaper design.";
+/** The message a play got when it reached Gate B, without that warning: the review says the same with the figures of now. */
+export function withoutCreditWarning(message: string): string {
+  const to = message.indexOf(CREDIT_WARNING_END);
+  const from = to < 0 ? -1 : message.lastIndexOf("Warning: ", to);
+  return from < 0 ? message : message.slice(0, from) + message.slice(to + CREDIT_WARNING_END.length);
+}
+
 /**
  * What a person must know about cost before deciding, or null. Never a refusal. Gate A has nothing measured yet, so
- * nothing to warn about; at Gate B it is each cap a person set that the measured cost is above.
+ * nothing to warn about; at Gate B it is each limit a person set that isn't known to be kept, in the review's own words.
  */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
-  const over = gate === "B" ? costCapWarnings(f, ref) : [];
-  return over.length ? `Warning: over a cost cap. ${over.join("; ")}. It doesn't stop the play: approve it as it is, or reject for a cheaper design.` : null;
+  const lines = gate === "B" ? costLimitLines(f, loadPlay(f, ref)) : [];
+  return lines.length ? `Warning: ${lines.join("; ")}. ${CREDIT_WARNING_END}` : null;
 }
 
 /**
@@ -1055,7 +1079,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n- What it costs once live:\n${liveCostLinesOf(f, play).map((l) => `  - ${l.text}\n`).join("")}\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
     );
     settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).

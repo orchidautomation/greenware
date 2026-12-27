@@ -42,6 +42,8 @@ export const Case = z.strictObject({
   id: z.string().regex(/^[a-z0-9-]+$/),
   kind: z.enum(KINDS),
   title: z.string(),
+  /** Why this version can't pass it yet, such as the pull request it waits for: a run leaves it out unless it is named. */
+  heldBack: z.string().min(1).optional(),
   start: z.enum(STARTS),
   /** The scripted runner's scenario, for a play that has to go wrong. */
   scenario: z.string().optional(),

@@ -51,9 +51,9 @@ test("no skill pre-approves a gate decision, or a command that needs the user's 
   }
 });
 
-test("the idea skill reads only plays and index pages unasked, and can't take every default or forget a saved answer", () => {
+test("the idea skill reads only plays unasked, and can't take every default or forget a saved answer", () => {
   const tools = allowedTools("greenware-idea");
-  expect(tools.filter((x) => x.startsWith("Read"))).toEqual(["Read(//**/plays/**)", "Read(//**/index/**)"]);
+  expect(tools.filter((x) => x.startsWith("Read"))).toEqual(["Read(//**/plays/**)"]);
   expect(tools.join(" ")).not.toMatch(/grep|Grep|Glob/);
   for (const skill of readdirSync(SKILLS)) {
     const all = allowedTools(skill).join(" ");
