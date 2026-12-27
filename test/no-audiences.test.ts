@@ -192,7 +192,25 @@ test("a CSV an agent uploads takes a play from idea to Gate B with no new stop, 
   expect(lines({ ownRows: 1 })).toEqual(["  1 of the real records is a row of your own test-rows/ CSV file, as you saved it"]);
   expect(lines({ runRows: 2 })).toEqual(["  2 of the real records are copies of earlier runs. Clay doesn't say what those runs were started on, so they may hold data somebody typed: check that you know those rows"]);
   const told = [{ source: "csv", trigger: "none" }, { source: "person", trigger: "none" }, { source: "run", trigger: "none" }, { source: "real", trigger: "none" }] as const;
-  expect(toldRows(t.f, ref, told)).toEqual({ csvRows: { rows: 1, files: [] }, ownRows: 1, runRows: 1 });
+  expect(toldRows(t.f, ref, told)).toEqual({ suppliersRead: true, csvRows: { rows: 1, files: [] }, ownRows: 1, runRows: 1 });
+
+  // A play an older gw left here: its count stands on Clay's label alone, and Gate B says so until Verify runs again.
+  const shown = () => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text).filter((l) => l.includes("An older Greenware counted"));
+  expect(shown()).toEqual([]);
+  const file = join(playDir(t.f, ref), "verification.json");
+  const { suppliersRead, csvRows: _, ...older } = JSON.parse(readFileSync(file, "utf8"));
+  expect(suppliersRead).toBe(true);
+  writeFileSync(file, JSON.stringify(older));
+  const recheck = 'gw reject acme/csv --gate B --to verify --comment "Check who supplied the test rows"';
+  expect(shown()).toEqual([`  An older Greenware counted these real records by Clay's label alone. Nothing checked whether an agent typed or uploaded them. To have them checked before you publish: ${recheck}`]);
+  writeFileSync(file, JSON.stringify({ ...older, realRecordsTested: 0 }));
+  expect(shown()).toEqual([]);
+  writeFileSync(file, JSON.stringify(older));
+  // The command it prints.
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "verify", comment: "Check who supplied the test rows" });
+  expect(await advance(t.f, ref, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
+  expect(shown()).toEqual([]);
+  expect(JSON.parse(readFileSync(file, "utf8")).csvRows).toEqual({ rows: realRecordsTested, files: ["leads.csv"] });
 }, 60_000);
 
 test("gw export writes the result node's runs to deliverables/results.csv through Clay's run export", async () => {

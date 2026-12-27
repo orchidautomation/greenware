@@ -66,7 +66,7 @@ export interface DecisionOption {
   /** Its text could mean a no, a wait or a condition, though its action builds. A guess from words, so it stops nothing: the person who picks it is shown it once first. */
   doubted?: true;
   recommended?: true;
-  /** A plain "yes" picks it, because the plan says so. Without one, gw shows back what a yes would take: "Mail EU contacts?" can have "Leave them out" as its only option. */
+  /** A plain "yes" picks it, because the plan says so or because it repeats the question ("Skip personal emails?", "Skip them"). Without one, gw shows back what a yes would take: "Mail EU contacts?" can have "Leave them out" as its only option. */
   yes?: true;
 }
 
@@ -177,16 +177,40 @@ function planned(dir: string, kind: Deliverable): GateDecision[] {
     // One for after go-live leaves this version on the recommendation, so that one has to work, and its doubts count.
     const doubts = (o: { action: DecisionAction; what: string }) => (o.action === "later" ? follow && doubtful(options[at]!.what) : o.action === "approve" && doubtful(o.what));
     const clean = options.map((o, i): DecisionOption => ({ id: once(o.id) && isOptionId(o.id, o.action) ? o.id : null, key: bareId(o.id), action: o.action, what: plannerText(o.what), gives: o.action === "later" ? follow : o.action === "approve", ...(doubts(o) ? { doubted: true as const } : {}), ...(i === at ? { recommended: true as const } : {}) }));
-    const meant = yes !== undefined && once(yes) ? options.findIndex((o) => o.id === yes) : -1;
+    const meant = yes !== undefined ? (once(yes) ? options.findIndex((o) => o.id === yes) : -1) : at >= 0 && options.every((o, i) => saysYes(question, o.what) === (i === at)) ? at : -1;
     if (meant >= 0) clean[meant]!.yes = true;
     const need = settles && claims.filter((k) => k === settles).length === 1 ? blocked.find((r) => r.key === settles) : undefined;
     return { name, id, typed: canBeTyped(id, [...blocked.map((r) => r.key), ...parsed.flatMap((x, j) => (x.success && j !== i ? [x.data.id] : []))]), question: plannerText(question), options: clean, pick: clean[at] ?? null, follow, settles: need ? { key: need.key, need: plannerText(need.need) } : null };
   });
 }
 
+/** What a yes-or-no question asks for, in its own words: "should we skip personal emails?" is `skip personal emails`. Null for one with more in it than that: another sentence, a list, a choice, a no. */
+function askedFor(question: string): string | null {
+  const text = /^([^.?!,;:()\u2013\u2014]+)\?$/.exec(plain(oneLine(question)).toLowerCase())?.[1]!.trim();
+  if (!text || /\b(?:or|not|recommend\w*|suggest\w*|why|how|who|whom|whose|what|which|when|where)\b|n['\u2019]?t\b/.test(text)) return null;
+  return text.replace(/^(?:(?:and|so|then) )?(?:should|shall|can|may|do) (?:we|i) /, "");
+}
+/** Verbs that mean the same with "them" after them. "Keep competitors out?" isn't "Keep them", so `keep`, `leave`, `take` and the like aren't here. */
+const WITH_THEM = /^(skip|exclude|include|drop|remove|add|email|mail|contact|enrich|suppress|block|use|watch|score|sync) (.+)$/;
+/** In what the verb is done to, a word that could turn it around or limit it: "Email customers only after they opt in?" isn't "Email them". */
+const LIMITS = /^(?:no|none|nobody|nothing|never|only|just|few|and|but|if|unless|while|once|twice|until|till|after|before|since|because|except|without|with|to|for|from|of|in|on|at|by|as|via|per|than|then|out|off|up|down|away|back|over|into|onto|under|again|instead|rather|too|also|even|still|yet|now|later|first|last|both|either|neither|daily|weekly|monthly|hourly|always|automatically|manually)$/;
+/** Whether an option is a yes to its question for certain: it says yes, repeats what was asked, or repeats its verb with "them" ("Skip personal emails?", "Skip them"). In any doubt it isn't. */
+function saysYes(question: string, what: string): boolean {
+  const asked = askedFor(question);
+  const said = plain(oneLine(what)).toLowerCase().replace(/[.!]$/, "").trim();
+  if (!asked || SAYS_NO.test(said)) return false;
+  if (/^yes(?:$|[,.:;\u2013\u2014-])/.test(said) || said === asked) return true;
+  const [, verb, about] = WITH_THEM.exec(asked) ?? [];
+  const words = about?.split(" ") ?? [];
+  return words.length > 0 && words.length <= 5 && words.every((w) => /^[\p{L}\p{N}][\p{L}\p{N}'\u2019-]*$/u.test(w) && !LIMITS.test(w)) && new RegExp(`^${verb} (?:them|it|these|those)$`).test(said);
+}
+const ASKS_WHICH = /^(?:(?:and|so|then) )?(?:(?:at|to|for|from|in|on|by|with|of) )?(?:(?:which|who|whom|whose)\b|what (?!if\b|about\b)|(?:where|when|how) (?:should|shall|do|does|is|are|will|can|must)\b|how (?:many|much|often|long|soon|far|big|large|old|early|late)\b)[^.?!,;:()\u2013\u2014]*\?$/i;
+/** A question no yes could answer, so "yes to all" can only mean what was recommended: one plain sentence like "Which time zone?". */
+export const takesNoYes = (question: string): boolean => ASKS_WHICH.test(plain(oneLine(question)));
+
 const doubtful = (what: string) => !optionWorks(plain(oneLine(what)));
 /** An option that opens with a no: a "yes" that picks it is shown back first, whatever the plan says. */
-const SAYS_NO = /^\W*(?:no|nope|none|not|never|nobody|nothing|do not|don\W?t)\b/i;
+export const SAYS_NO = /^\W*(?:no|nope|none|not|never|nobody|nothing|do not|don\W?t)\b/i;
 /** A plain yes goes through at once only for the option the plan both recommends and says a yes means. */
 export const yesIsPlain = (o: DecisionOption): boolean => Boolean(o.yes && o.recommended) && !SAYS_NO.test(o.what);
 
