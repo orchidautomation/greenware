@@ -43,7 +43,7 @@ import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, 
 import { recordRecipes } from "./audience-recipes.ts";
 import { saysNoPastResults, saysToGoOn } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, reachMark, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
-import { listedPlanErrors, ONE_VALUE, validateStage } from "./validate.ts";
+import { listedPlanErrors, markedPlanErrors, ONE_VALUE, validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment, segmentListErrors } from "./segments.ts";
@@ -2285,6 +2285,13 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
 }
 
 function artifactProblem(f: Factory, ref: PlayRef, state: PlayState): (Omit<GateAArtifactProblem, "command"> & { command?: string }) | null {
+  if (state.deliverable === "segment" || state.deliverable === "one_off_search") {
+    // Written by a gw that let a placeholder through, or edited since: it stands for a value, and nothing can run on it.
+    const what = state.deliverable === "segment" ? "segment" : "search";
+    const checks = markedPlanErrors(playDir(f, ref));
+    const command = `gw reject ${refString(ref)} --gate A --comment 'write each value itself where a placeholder stands now'`;
+    if (checks.length) return { message: `Cannot approve the ${what}: ${checks.join("; ")}. To write it again: ${command}`, checks, to: "spec", command };
+  }
   if (state.deliverable === "segment") {
     // Counted by a gw that let a list through: whom the segment holds isn't known, so it isn't saved.
     const checks = segmentListErrors(playDir(f, ref));
