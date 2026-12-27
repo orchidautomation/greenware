@@ -10,15 +10,17 @@ import { renderReps } from "../src/cli/client-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
 import { readFrom } from "../src/core/client-facts.ts";
-import { advance, stopPlay } from "../src/core/engine.ts";
+import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { gateAList, noteAudienceChanges } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions } from "../src/core/gate-decisions.ts";
 import { correctReading, decideGate, GATE_ARTIFACTS, type GateDecision, gateHash, loadApproval, ReasonShown, reopenGate, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
 import { acknowledge } from "../src/core/inbox-acks.ts";
 import { listInbox } from "../src/core/inbox.ts";
-import { AddressError } from "../src/core/kept-addresses.ts";
-import { decide } from "../src/core/decisions.ts";
+import { AddressError, refuseClientAddresses } from "../src/core/kept-addresses.ts";
+import { recordPersonTodoDone } from "../src/core/setup.ts";
+import { loadStandards } from "../src/core/standards.ts";
+import { decide, decisionLog } from "../src/core/decisions.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { pickUpStep } from "../src/core/pick-up.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -314,7 +316,7 @@ function again(): void {
 const reject = (comment: string, more: Partial<GateDecision> = {}) => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment, ...more });
 /** Every address in what the play or git keeps, whatever its case or its sign. */
 const ADDRESSED = /(?:riley|zoe|ops)\s*[@＠]/i;
-const commands = (said: string) => [...said.matchAll(/\bgw (?:approve|reject|reopen|stop|answer|idea) [^\n]*/g)].map((m) => m[0]).join("\n");
+const commands = (said: string) => [...said.matchAll(/\bgw (?:approve|reject|reopen|stop|answer|accept|idea|todo|client (?:decide|standard)) [^\n]*/g)].map((m) => m[0]).join("\n");
 const NOTHING = [null, "gate_a", false] as const;
 const state = () => [loadApproval(t.f, REF, "A"), play().stage, ADDRESSED.test(committed())];
 
@@ -664,6 +666,76 @@ test("the same rule for a stop, a reopening, an answer and a correction, and for
   expect(committed()).not.toMatch(ADDRESSED);
   atB("Send alerts to ops@acme.example instead of the owner");
   expect(loadApproval(t.f, REF, "B")?.comment).toContain("ops@acme.example");
+});
+
+/** The play where Audit stopped on two findings for a person. */
+function atAudit(): void {
+  savePlay(t.f, { ...play(), stage: "audit", status: "manual", statusMessage: "Needs a human", attempts: [{ stage: "audit", attempt: 1, startedAt: "2026-12-25T00:00:00Z", endedAt: "2026-12-25T00:01:00Z", runner: "scripted", errors: [], outcome: "success" }] });
+  writeFileSync(join(dir(), "verification.json"), JSON.stringify({ snapshotId: "snap_1", verdicts: [{ id: "A1", status: "passed", evidence: "run 1" }] }));
+  writeFileSync(join(dir(), "audit.json"), JSON.stringify({ verdict: "changes_requested", findings: [{ area: "safety", severity: "needs_human", finding: "who gets the alerts" }, { area: "style", severity: "needs_human", finding: "pick the sender" }] }));
+}
+/** The play past Gate A, with a to-do whose value it still waits for. */
+function withTodo(): void {
+  savePlay(t.f, { ...play(), stage: "build", status: "blocked" });
+  writeSignedRecord(t.f, join(dir(), "setup.json"), "setup.json", { appliedAt: "2026-12-25T00:00:00Z", fields: {}, audiences: {}, records: {}, external: [{ key: "slack.alerts", what: "The address the alerts go to", neededBy: "publish", status: "pending", value: null }] });
+}
+
+test.each<[string, string, () => void, (words: string, address?: readonly string[]) => unknown, () => unknown]>([
+  ["gw accept", "accept", atAudit, (comment, address) => acceptFindings(t.f, REF, { comment, by: "dana", vouched: { address } }), () => [play().stage, play().status]],
+  ["gw accept --fix", "accept acme/p-01 --fix F1", atAudit, (comment, address) => acceptFindings(t.f, REF, { comment, fix: ["f1"], by: "dana", vouched: { address } }), () => [play().stage, play().status]],
+  ["gw todo done", "todo done acme/p-01 slack.alerts", withTodo, (value, address) => recordPersonTodoDone(t.f, REF, "slack.alerts", { value, by: "dana", vouched: { address } }), () => play().status],
+])("%s asks once about a rep's address, saves nothing before the yes, and keeps the words after it", async (_, command, there, run, at) => {
+  everyone();
+  there();
+  const before = [at(), readEvents(t.f, REF).length];
+  const typed = "Send them to ana@acme.example";
+  const refused = saysOf(() => run(typed));
+  for (const x of ["nothing was saved", "it names one of acme's deal owners", `gw ${command}`]) expect(refused).toContain(x);
+  expect(commands(refused)).not.toContain("@");
+  const seen: string[] = [];
+  expect(await askingOfAddresses((address) => run(typed, address), terminal(["n"], seen))).toBeNull();
+  expect([at(), readEvents(t.f, REF).length, committed().includes("ana@acme.example")]).toEqual([...before, false]);
+  seen.length = 0;
+  expect(await askingOfAddresses((address) => run(typed, address), terminal(["y"], seen))).not.toBeNull();
+  expect(seen.filter((x) => x.includes("[y/N]"))).toEqual(["Does the address belong there, and in git with the play? [y/N] › "]);
+  expect(committed()).toContain(typed);
+  // One of nobody on the list is saved as typed.
+  again();
+  everyone();
+  there();
+  run("ops@acme.example takes the alerts");
+  expect(committed()).toContain("ops@acme.example takes the alerts");
+});
+
+test("a client's decision or standard with an address: nothing is saved without the person's yes, and what stands beside no rep is saved as typed", async () => {
+  const kept = () => [decisionLog(t.f, "acme").length, loadStandards(t.f, "acme").length];
+  const none = kept();
+  // The question about the reps is open in the play that waits, so any address may be the answer to it.
+  for (const command of [`gw client decide acme alerts.to "Riley is riley@acme.example"`, `gw client decide acme alerts.to "Riley" --note "riley@acme.example"`, `gw client standard acme alerts.rule --rule "Send alerts to riley@acme.example" --golden "companies:7=excluded"`, `gw client standard acme alerts.rule --rule "Send alerts to Riley" --impl "to riley@acme.example"`, `gw client standard acme alerts.rule --rule "Send alerts to Riley" --golden "companies:7=goes to riley@acme.example"`]) {
+    const said = type(command).replace(/\s+/g, " ");
+    for (const x of ["nothing was saved", "is open", "acme/p-01, question 2", "in acme's settings, which every stage reads and which go to git"]) expect([command, said.includes(x) || x]).toEqual([command, true]);
+    expect(commands(said)).not.toContain("riley@");
+    expect(kept()).toEqual(none);
+  }
+  expect(type(`gw client standard acme alerts.rule --rule "Send alerts to riley@acme.example" --golden "companies:7=excluded"`).replace(/\s+/g, " ")).toContain(`gw client standard acme alerts.rule --rule "<the same words>" --golden "companies:7=excluded"`);
+  expect(type(`gw client decide acme alerts.to "Send them to <the same address>"`)).toContain("is a blank to fill in");
+  // The yes is asked once, about the settings, and only a person at a terminal gives it.
+  const seen: string[] = [];
+  const o = { nothing: "alerts.to wasn't decided", again: "gw client decide acme alerts.to" };
+  const run = (address: readonly string[]) => (refuseClientAddresses(t.f, "acme", ["Riley is riley@acme.example"], { ...o, vouched: { address } }), "kept");
+  expect(await askingOfAddresses(run, terminal(["n"], seen))).toBeNull();
+  expect(seen.join(" ")).toContain("Nothing was saved. If it says who a rep is");
+  seen.length = 0;
+  expect(await askingOfAddresses(run, terminal(["y"], seen))).toBe("kept");
+  expect(seen.filter((x) => x.includes("[y/N]"))).toEqual(["Does the address belong there, and in git with acme's settings? [y/N] › "]);
+  // With nobody left to ask about, only an address of the list, or beside an owner's ID, is asked about.
+  everyone();
+  followReps(t.f, REF);
+  type(`gw client decide acme alerts.to "Send them to ops@acme.example"`);
+  type(`gw client standard acme alerts.rule --rule "Riley Novak gets no alerts"`);
+  expect([decisionLog(t.f, "acme").at(-1)?.value, loadStandards(t.f, "acme").find((x) => x.key === "alerts.rule")?.rule]).toEqual(["Send them to ops@acme.example", "Riley Novak gets no alerts"]);
+  for (const words of ["Send them to Ana@acme.example", `${OWNERS[2]} is zoe@acme.example`]) expect(type(`gw client decide acme alerts.to "${words}"`).replace(/\s+/g, " ")).toContain("deal owners");
+  expect(decisionLog(t.f, "acme").at(-1)?.value).toBe("Send them to ops@acme.example");
 });
 
 test("whatever is typed: no address reaches a file that git takes without the person's yes, and no word is lost unseen", () => {

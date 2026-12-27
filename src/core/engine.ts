@@ -78,7 +78,8 @@ import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtif
 import { rawIdErrors, sentBackForIds } from "./raw-ids.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
-import { addressRule, sameCommand, refuseAddresses } from "./kept-addresses.ts";
+import { goOnWords } from "./typed-flags.ts";
+import { addressRule, hidingAddresses, sameCommand, refuseAddresses } from "./kept-addresses.ts";
 import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
 import { checkOwedTodos, owedSummary, owedTodos, readDraftValues, refreshOwedDocs } from "./owed.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos, playSettings, publishStop } from "./setup.ts";
@@ -1049,12 +1050,14 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
   if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
-  refuseSecrets(d.comment, "--comment", d.vouched);
-  refuseAdvice(d.comment, "--comment");
-  return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
+  return hidingAddresses(f, ref, [d.comment], () => {
+    refuseSecrets(d.comment, "--comment", d.vouched);
+    refuseAdvice(d.comment, "--comment");
+    return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
+  });
 }
 
-function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[] }): RulingOutcome {
+function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by?: string; fix?: "all" | string[]; vouched?: Vouched }): RulingOutcome {
   const play = loadPlay(f, ref);
   assertNotRetired(play, "accept findings");
   if (play.status !== "manual" || (play.stage !== "verify" && play.stage !== "audit")) {
@@ -1109,6 +1112,7 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
   }
   const by = d.by ?? process.env.USER ?? "human";
   requireSubstance(d.comment, d.fix ? "Your ruling" : "Accepting findings");
+  refuseAddresses(f, play, addressRule(f, play), [d.comment], { nothing: d.fix ? "Nothing was sent back to Build" : "Nothing was accepted", again: sameCommand("accept", ref, `${d.fix ? ` --fix ${d.fix === "all" ? "all" : named.join(",")}` : ""}${goOnWords(d.vouched?.typed, "<…>")}`), vouched: d.vouched });
   const comment = d.comment.trim();
   // Only a finding the person named is ruled on: a --fix leaves every needs-a-human finding it doesn't name pending.
   const fixed = stopped.filter((x) => named.includes(x.id));

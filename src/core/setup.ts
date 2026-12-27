@@ -12,6 +12,7 @@ import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, readFile, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
+import { addressRule, refuseAddresses } from "./kept-addresses.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
 import { audienceReach } from "./live-lists.ts";
@@ -587,6 +588,9 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   if (todo && opts.value != null && bringsOf(todo) === "secret") {
     throw new FactoryError(`${key} asks for a secret, and gw keeps none: ${SECRET_PLACE}. Nothing was recorded. Once it is in Clay: ${again}`);
   }
+  // It goes into setup.json and the play's history. A value may well be an address, so one yes keeps it.
+  refuseSecrets(opts.value, "--value", opts.vouched);
+  refuseAddresses(f, play, addressRule(f, play), [opts.value], { nothing: `${key} wasn't recorded`, again: `${again} --value "<the same value>"`, vouched: opts.vouched });
   return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue || (answered && !!before.noValue) });
 }
 

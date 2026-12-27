@@ -9,17 +9,19 @@
  * The yes is the person's, to the lines they were shown: at their own terminal, in the popup or on the board. No flag gives
  * it, and it says nothing of the gate. A reason they typed for an approval is shown back whole anyway (own-reason.ts), so
  * there the address is named in what that one yes is about.
+ *
+ * A client's decisions and standards go to git too, and every stage reads them, so the same holds for what is typed there.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
-import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { listPlays, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { askedAbout, listedReps, routesToReps } from "./play-reps.ts";
 import { inStage } from "./questions.ts";
 import { oneLine, quoteArg, WordsError } from "./reasons.ts";
 import { ownerKey } from "./reps.ts";
 import { type PlayState, STAGES } from "./schemas.ts";
-import type { Vouched } from "./secrets.ts";
+import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 const AT = "[@＠﹫]";
 /** What ends an address on either side, in a sentence or a command. */
@@ -85,20 +87,39 @@ export interface AddressRule {
 export function addressRule(f: Factory, play: PlayState, reopens = false): AddressRule | null {
   const dir = playDir(f, play);
   if (play.deliverable !== "workflow" || !routesToReps(dir)) return null;
-  let asked: AddressRule["asked"];
+  const question = questionIn(dir);
+  const past = !reopens && STAGES.indexOf(play.stage) > STAGES.indexOf("gate_a");
+  return ruleOf(f, play.client, past ? null : question, question?.owners ?? [], PLAN.map((x) => join(dir, x)));
+}
+
+/** The same for what is typed into the client's own settings. The question is open while any of its plays waits at Gate A with it. */
+export function clientAddressRule(f: Factory, clientId: string): AddressRule {
+  const open = listPlays(f, clientId).flatMap((play) => {
+    const dir = playDir(f, play);
+    const asked = play.deliverable === "workflow" && play.stage === "gate_a" && play.status === "gate" && routesToReps(dir) ? questionIn(dir) : null;
+    return asked ? [{ ...asked, name: [refString(play), asked.name].filter(Boolean).join(", question ") }] : [];
+  });
+  return ruleOf(f, clientId, open[0] ?? null, open.flatMap((x) => x.owners), []);
+}
+
+function questionIn(dir: string): AddressRule["asked"] {
   try {
-    asked = askedAbout(dir);
+    const asked = askedAbout(dir);
     // A plan nobody can read asks what nobody can tell.
     if (!asked && existsSync(join(dir, "prereqs.json"))) JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8"));
+    return asked;
   } catch {
-    asked = { name: "", owners: [] };
+    return { name: "", owners: [] };
   }
-  const list = listedReps(f, play.client);
-  const owners = new Set([...(asked?.owners ?? []), ...list.owners].map(ownerKey));
+}
+
+/** `more`: owners a plan asked about, who may not be on the list. `plan`: the plan's files, where an address is on record already. */
+function ruleOf(f: Factory, clientId: string, asked: AddressRule["asked"], more: readonly string[], plan: readonly string[]): AddressRule {
+  const list = listedReps(f, clientId);
+  const owners = new Set([...more, ...list.owners].map(ownerKey));
   const emails = new Set(list.emails.map(plainly));
-  if (!reopens && STAGES.indexOf(play.stage) > STAGES.indexOf("gate_a")) asked = null;
   let known: Set<string> | null = null;
-  const onRecord = (address: string): boolean => (known ??= new Set([...PLAN.map((x) => join(dir, x)), ...SETTINGS.map((x) => join(clientDir(f, play.client), x))].flatMap((path) => (existsSync(path) ? addressesIn(readFileSync(path, "utf8")) : [])))).has(address);
+  const onRecord = (address: string): boolean => (known ??= new Set([...plan, ...SETTINGS.map((x) => join(clientDir(f, clientId), x))].flatMap((path) => (existsSync(path) ? addressesIn(readFileSync(path, "utf8")) : [])))).has(address);
   // The whole text first: cut into lines, an address broken over two is none.
   const found: AddressRule["found"] = (text) =>
     addressesAt(text).flatMap(({ start, end, address }) => {
@@ -110,6 +131,10 @@ export function addressRule(f: Factory, play: PlayState, reopens = false): Addre
   return { asked, found, needs: (text) => found(text).map((x) => x.address) };
 }
 
+const keepIn = (what: string) => `Does the address belong there, and in git with ${what}? [y/N] › `;
+/** What a person is asked of words that are kept with a play. */
+export const KEEP_ADDRESS = keepIn("the play");
+
 /** Refused because it holds an address gw doesn't save on its own judgment. The yes is a person's: at their own terminal, in the popup or on the board. */
 export class AddressError extends FactoryError {
   constructor(
@@ -119,13 +144,13 @@ export class AddressError extends FactoryError {
     /** Where a rep's details go instead. */
     readonly onList: string,
     again: string,
+    /** What they are asked, once, wherever they can answer. */
+    readonly question: string = KEEP_ADDRESS,
   ) {
     super(`${why} ${onList} If the address belongs in what you wrote, only you can say so: run this in your own terminal, and answer its question: ${again}`);
   }
 }
 
-/** What a person is asked, once, wherever they can answer. */
-export const KEEP_ADDRESS = "Does the address belong there, and in git with the play? [y/N] › ";
 
 /** Refuses the blank a printed command has for an address, left as it was. */
 export function refuseBlanks(texts: readonly (string | null | undefined)[], nothing: string): void {
@@ -140,7 +165,20 @@ export function addressesNamed(f: Factory, ref: PlayRef, reasons: readonly strin
 }
 
 /** The texts without a line that has an address nobody has said belongs there. `nothing`: "Nothing was rejected". `again`: the same command, with blanks for the words. */
-export function refuseAddresses(f: Factory, play: PlayState, rule: AddressRule | null, texts: readonly (string | null | undefined)[], o: { nothing: string; again: string; vouched?: Vouched }): void {
+export function refuseAddresses(f: Factory, play: PlayState, rule: AddressRule | null, texts: readonly (string | null | undefined)[], o: Refusal): void {
+  refuse(play.client, rule, texts, o, "in the play's history, which goes to git", KEEP_ADDRESS);
+}
+
+/** The same for what is typed into the client's own settings: a decision, or a standard's rule. */
+export function refuseClientAddresses(f: Factory, clientId: string, texts: readonly (string | null | undefined)[], o: Refusal): void {
+  // What holds a password is refused for that, before any of it is shown again.
+  for (const x of texts) refuseSecrets(x ?? undefined, "What you typed", o.vouched);
+  refuse(clientId, texts.some((x) => x && addressesIn(x).length) ? clientAddressRule(f, clientId) : null, texts, o, `in ${clientId}'s settings, which every stage reads and which go to git`, keepIn(`${clientId}'s settings`));
+}
+
+interface Refusal { nothing: string; again: string; vouched?: Vouched }
+
+function refuse(client: string, rule: AddressRule | null, texts: readonly (string | null | undefined)[], o: Refusal, kept: string, question: string): void {
   refuseBlanks(texts, o.nothing);
   if (!rule) return;
   // Inside a stage nobody is there to have said it.
@@ -149,13 +187,14 @@ export function refuseAddresses(f: Factory, play: PlayState, rule: AddressRule |
   if (!lines.length) return;
   const { asked } = rule;
   const owners = asked?.owners.length ? asked.owners : ["<owner ID>"];
-  const command = `gw client reps ${play.client}${owners.slice(0, 5).map((x) => ` --rep ${quoteArg(`${x} = <name>, <work email>, active`)}`).join("")}`;
+  const command = `gw client reps ${client}${owners.slice(0, 5).map((x) => ` --rep ${quoteArg(`${x} = <name>, <work email>, active`)}`).join("")}`;
   const one = lines.length === 1;
   throw new AddressError(
     lines,
-    `${o.nothing}, and nothing was saved: ${lines.map((x) => `"${oneLine(x)}"`).join(", ")} ${one ? "has" : "have"} an email address, ${asked ? `and the question about who ${play.client}'s reps are${asked.name ? ` (${asked.name})` : ""} is open` : `and ${one ? "it names" : "they name"} one of ${play.client}'s deal owners`}. A rep's details belong on the client's own rep list, not in the play's history, which goes to git.`,
+    `${o.nothing}, and nothing was saved: ${lines.map((x) => `"${oneLine(x)}"`).join(", ")} ${one ? "has" : "have"} an email address, ${asked ? `and the question about who ${client}'s reps are${asked.name ? ` (${asked.name})` : ""} is open` : `and ${one ? "it names" : "they name"} one of ${client}'s deal owners`}. A rep's details belong on the client's own rep list, not ${kept}.`,
     `If it says who a rep is, put that on the list by itself${owners.length > 5 ? `, one --rep for each owner (${owners.join(", ")})` : ""}: ${command}. Then send the rest again without it.`,
     o.again,
+    question,
   );
 }
 

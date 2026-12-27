@@ -18,7 +18,7 @@ import { takeOffNeeded } from "../core/play-reps.ts";
 import { laterLines, repsChangedLines } from "../core/review.ts";
 import { printable } from "../core/printable.ts";
 import { creditLimit } from "../core/meter.ts";
-import { oneLine } from "../core/reasons.ts";
+import { oneLine, quoteArg } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { holderName, inspectRun, knownPid, looksSilent } from "../core/lease.ts";
@@ -670,6 +670,13 @@ function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used
   for (const flag of spec.repeatable ?? []) if (PROSE.has(flag)) for (const words of p.list(flag)) refuseSecrets(words, `--${flag}`, vouched);
   refuseSplitSecret(args, [spec.rest ? p.text() : undefined, ...(spec.value ?? []).filter((x) => PROSE.has(x) && x !== "fix").map((x) => p.str(x))], vouched);
   return vouched;
+}
+
+/** Whether what was typed into the client's settings may be saved: an address in it is asked about once (kept-addresses.ts). */
+async function addressesKept(f: Factory, clientId: string, texts: readonly (string | undefined)[], o: { nothing: string; again: string; vouched: Vouched }): Promise<boolean> {
+  const { askingOfAddresses } = await import("./person.ts");
+  const { refuseClientAddresses } = await import("../core/kept-addresses.ts");
+  return (await askingOfAddresses((address) => (refuseClientAddresses(f, clientId, texts, { ...o, vouched: { ...o.vouched, address } }), true))) ?? false;
 }
 
 /** The ids of the play's questions; none when it has none, or when they can't be read. */
@@ -1921,7 +1928,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       const fixes = fix === undefined ? undefined : fix.trim().toLowerCase() === "all" ? ("all" as const) : fix.split(",");
       let r: Awaited<ReturnType<typeof acceptFindingsRuled>>;
       try {
-        r = acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: vouched(ref) });
+        const { askingOfAddresses } = await import("./person.ts");
+        const ruled = await askingOfAddresses((address) => acceptFindingsRuled(f, ref, { comment, fix: fixes, vouched: { ...vouched(ref), address } }));
+        if (!ruled) return 1;
+        r = ruled;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -2044,7 +2054,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       const { draftLacks, recordPersonTodoDone } = await import("../core/setup.ts");
       let rec: ReturnType<typeof recordPersonTodoDone>;
       try {
-        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, noValue: p.bool("no-value"), vouched: vouched(ref) });
+        const { askingOfAddresses } = await import("./person.ts");
+        const recorded = await askingOfAddresses((address) => recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, noValue: p.bool("no-value"), vouched: { ...vouched(ref), address } }));
+        if (!recorded) return 1;
+        rec = recorded;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -2671,6 +2684,13 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const constrained = uses.length > 0 || requiresInput.length > 0 || precedes.length > 0 || writeSwitch.length > 0 || p.bool("clear-constraints");
     // A new standard needs its rule; an existing one keeps it when only its constraints change.
     const rule = p.str("rule") ?? (constrained && loadStandards(f, cid).some((x) => x.key === key) ? undefined : need(p.str("rule"), '--rule "<the rule>"'));
+    // The same command again, with a blank wherever an address may stand.
+    const same = [
+      ...(["rule", "impl"].filter((x) => p.str(x) !== undefined).map((x) => ` --${x} "<the same words>"`)),
+      ...["golden", "requires-input", "requires-input-regex", "precedes", "write-switch", "uses"].flatMap((x) => p.list(x).map((y) => ` --${x} ${/[@＠﹫]/.test(y) ? '"<the same words>"' : quoteArg(y)}`)),
+      ...["clear-constraints", "branch", "not-a-secret"].filter((x) => p.bool(x)).map((x) => ` --${x}`),
+    ].join("");
+    if (!(await addressesKept(f, cid, [rule, p.str("impl"), ...golden.map((x) => x.expect)], { nothing: `${key} wasn't set`, again: `gw client standard ${cid} ${key}${same}`, vouched }))) return 1;
     const s = setStandard(f, cid, {
       key,
       rule,
@@ -2742,7 +2762,12 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
   }
   if (sub === "decide") {
     const { decide } = await import("../core/decisions.ts");
-    const d = decide(f, cid, { key: need(p.positional[1], "decision key (e.g. outreach.sequencer)"), value: need(p.text() || undefined, "decision value"), note: p.str("note"), vouched: vouchedWords(p, argv.slice(2), { subject: cid }), entity: p.str("entity"), writable: p.bool("writable") });
+    const key = need(p.positional[1], "decision key (e.g. outreach.sequencer)");
+    const value = need(p.text() || undefined, "decision value");
+    const vouched = vouchedWords(p, argv.slice(2), { subject: cid });
+    const flags = `${p.str("note") === undefined ? "" : ' --note "<the same words>"'}${p.str("entity") === undefined ? "" : ` --entity ${quoteArg(p.str("entity")!)}`}${["writable", "branch", "not-a-secret"].filter((x) => p.bool(x)).map((x) => ` --${x}`).join("")}`;
+    if (!(await addressesKept(f, cid, [value, p.str("note")], { nothing: `${key} wasn't decided`, again: `gw client decide ${cid} ${key} "<the same words>"${flags}`, vouched }))) return 1;
+    const d = decide(f, cid, { key, value, note: p.str("note"), vouched, entity: p.str("entity"), writable: p.bool("writable") });
     if (d.field) {
       const { describeEntry } = await import("../core/fields.ts");
       console.log(`${green("✓")} ${cid} ${d.key} → ${describeEntry(d.field)}`);

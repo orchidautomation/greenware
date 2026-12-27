@@ -422,7 +422,7 @@ gw client standard <id> <key> --rule '...' [--impl '...'] [--golden 'companies:1
   [--precedes "<first> before <then>"] [--write-switch '<function id>:<input>=<true|false>,…'] [--uses <function id>] [--clear-constraints] [--branch] [--not-a-secret]
 ```
 
-Sets an always-on client standard. Each change is a new version; every plan must map it. Nothing is saved when one of its texts holds a password, key or login ([`--not-a-secret`](#gw-answer)). `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
+Sets an always-on client standard. Each change is a new version; every plan must map it. Nothing is saved when one of its texts holds a password, key or login ([`--not-a-secret`](#gw-answer)), and one with a rep's email address is saved only after [your yes at the terminal](#an-email-address-in-your-words). `--golden` adds golden records as `<entity>:<record id>=<expected>`, separated by `;`. `--branch` commits the change on its own branch ([see `gw client decide`](#gw-client-decide)).
 
 ```bash
 gw client standard acme reach.company.exclude --rule 'Never reach current customers or open opportunities' \
@@ -506,7 +506,7 @@ A corrected profile is counted by Clay when it is shown, and saved with that cou
 gw client decide <id> <key> '<value>' [--note '...'] [--writable] [--entity companies|people|deals] [--branch] [--not-a-secret]
 ```
 
-Records a client decision. The latest per key wins; every stage reads `decisions.md`.
+Records a client decision. The latest per key wins; every stage reads `decisions.md`. A value or note with a rep's email address is saved only after [your yes at the terminal](#an-email-address-in-your-words).
 
 ```bash
 gw client decide acme outreach.sequencer 'instantly' --note 'AEs already use it'
@@ -1062,15 +1062,23 @@ Segment and function plays go back to Spec from Gate A and to Build from Gate B.
 
 #### An email address in your words
 
-The comment is kept in the play's files, which go to git, so who a rep is doesn't belong there. While the plan's question about [the client's reps](/cookbook/route-to-reps#the-clients-rep-list) is open, `gw reject`, `gw approve`, `gw reopen`, `gw stop`, `gw answer` and `gw inbox ack` save no words with an email address on their own judgment:
+The comment is kept in the play's files, which go to git, so who a rep is doesn't belong there. While the plan's question about [the client's reps](/cookbook/route-to-reps#the-clients-rep-list) is open, `gw reject`, `gw approve`, `gw reopen`, `gw stop`, `gw answer`, `gw accept`, `gw todo done --value` and `gw inbox ack` save no words with an email address on their own judgment:
 
 - Words that are only answers to what the gate asks are read as before. `gw approve` puts the rep on the client's list. `gw reject` saves nobody there, so it leaves that answer out and quotes it on screen; when nothing else is left, nothing is rejected.
-- For anything else, nothing is saved. `gw` shows you the line and asks once, in your own terminal, in the popup or on the board, whether the address belongs there. No flag answers that, `--as-is` included. Without a terminal, the command is refused and says to run it in yours.
+- For anything else, nothing is saved. `gw` shows you the line and asks once, in your own terminal, in the popup or on the board, whether the address belongs there. No flag answers that, `--as-is` included. Without a terminal, the command is refused and says to run it in yours. Only the three reasons below can also be answered with a printed `--confirm <code>`.
 - Your yes is about the address and nothing else. `not yet, ask riley@acme.example first` is still a wait, so after the yes `gw approve` shows it back as it does [any comment that isn't a plain yes](#gw-approve).
 - A reason of your own, given with `--waive-gold`, `--accept-unverified` or `--accept-failed`, is shown back before it counts anyway. What it says then names the address, and your one yes, `--confirm <code>` included, is about both.
 - An address that already stands in the plan or the client's settings needs no yes, unless it is on the client's rep list. Words without an address are saved as typed.
 
 An address broken in two at its `@`, by a line's end or a `;`, counts as one. After Gate A, only an address on the client's rep list, or one on the same line as an owner ID, is asked about. A command `gw` prints never repeats such an address: it has `<the same address>` there, which `gw` refuses until you fill it in. See [the refusal and both ways on](/reference/troubleshooting#nothing-was-rejected-and-nothing-was-saved--has-an-email-address).
+
+The client's own settings go to git too, and every stage reads them. So [`gw client decide`](#gw-client-decide) and [`gw client standard`](#gw-client-standard) ask the same question of what you type there, while one of the client's plays waits at Gate A with its question about the reps open, and at any time about an address on the rep list or beside an owner ID:
+
+```text
+alerts.to wasn't decided, and nothing was saved: "Send them to riley@acme.example" has an email address, and it names one of acme's deal owners. A rep's details belong on the client's own rep list, not in acme's settings, which every stage reads and which go to git.
+Does the address belong there, and in git with acme's settings? [y/N] › y
+acme: alerts.to = Send them to riley@acme.example (dana, 2026-12-27). Every stage reads it from decisions.md.
+```
 
 ### gw test-more
 
@@ -1127,7 +1135,7 @@ The plan declares what each to-do brings back:
 
 Greenware looks for each value in the steps of the draft Build made, and again in Clay when you approve Gate B, at Publish and in `gw check`, where it wasn't found before. A value it can't see there, or one recorded after the draft was built, is said here, at Gate B, at Publish, in `gw show` and in `gw recheck`, also for a published play ([details](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)).
 
-Records a to-do of yours as done: one of the `external` items in the play's `prereqs.json` that only a person can do (create a signal, a table, a Slack channel). The engine writes `status: done`, the value, who and when into the play's `setup.json` and signs it again, so Build reads the value from there (a `sig_` id, a channel name, a URL). `--value` is optional (one line, at most 500 characters); leave it out when the to-do has no value. Recording it again replaces the value, and the play's events keep the old one.
+Records a to-do of yours as done: one of the `external` items in the play's `prereqs.json` that only a person can do (create a signal, a table, a Slack channel). The engine writes `status: done`, the value, who and when into the play's `setup.json` and signs it again, so Build reads the value from there (a `sig_` id, a channel name, a URL). `--value` is optional (one line, at most 500 characters); leave it out when the to-do has no value. A value that is a rep's email address takes [one yes at the terminal](#an-email-address-in-your-words). Recording it again replaces the value, and the play's events keep the old one.
 
 A to-do the engine created from `prereqs.json` `signals` is already recorded; record one by hand only when the play stopped with `Signal not created paused:` and says to. It works once Gate A has written `setup.json`; before that, approve Gate A. It refuses a key the play doesn't list (and names the ones it does), a setting recorded without its `--value` or with a value of the wrong kind, a retired play, a play whose run is live, and a `setup.json` that fails its signature (it never signs a hand-edited file). It is a person's word: inside a play stage (`GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` set) it is refused, and stage agents can't run it. It doesn't run Build: `next:` names `gw retry`.
 

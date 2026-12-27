@@ -133,7 +133,7 @@ Does the address belong there, and in git with the play? [y/N] › y
 ✓ Rejected Gate A for acme/lookalikes-01: back to Plan with your comment
 ```
 
-Only you can answer that, in your own terminal, in the popup or on the board: no flag does. For a rep, answer no and put them on the list with `gw client reps`. A comment without an address is kept as you typed it. [All of the rule](/reference/cli#an-email-address-in-your-words).
+Only you can answer that, in your own terminal, in the popup or on the board. No flag does, but for a reason given with `--waive-gold`, `--accept-unverified` or `--accept-failed`: gw shows that one back with the address named, and the `--confirm <code>` it prints is your yes to both. The same question comes up in `gw accept`, `gw todo done --value`, `gw client decide` and `gw client standard`. For a rep, answer no and put them on the list with `gw client reps`. A comment without an address is kept as you typed it. [All of the rule](/reference/cli#an-email-address-in-your-words).
 
 ### When the list changes later
 
