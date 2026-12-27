@@ -26,10 +26,13 @@ Every play with a publish record (`published.json`), whatever its status says: o
 - **the audience filters:** the records it runs on
 - **its budget**, and what it does when a step fails
 - **the functions it calls**, and whether they changed
+- **for a function or routine, the workflow it was made from:** whether somebody published that too, and what was edited in it ([what to do](/reference/troubleshooting#source-workflow--is-live-in-clay-and-nobody-approved-that))
 
 It also looks at how the play is doing: failing runs, the credits of every run in the last 30 days against what the tests measured, a schedule that stopped or ended, and two live plays that write to the same campaign or field. [The inbox kinds](/guides/running-plays#after-publish-the-inbox) list what each finding means.
 
 What couldn't be read shows as "couldn't check" and makes `gw check` exit `1`. What no record covers, such as a play an older Greenware published, is one `drift` item that says so; hide it with `gw inbox ack` once you know. Neither is ever counted as fine.
+
+`gw show <client>/<play>` calls no Clay. For a published play it repeats what the last check found, with its time, except what you hid.
 
 A play that `gw pause` stopped is called paused only when this check has just read everything that can start it: its own triggers, the live workflows that call it and the schedules that name it.
 

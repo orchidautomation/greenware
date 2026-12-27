@@ -12,7 +12,7 @@ import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
 import { nextStep, pausedStep, publishNeeds } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
-import { stageDef } from "../core/pipeline.ts";
+import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
@@ -255,7 +255,7 @@ function published(f: Factory, play: PlayState, now: number): DetailLine[] {
   lines.push({ text: "" });
   if (items.length) {
     lines.push({ text: `Needs you: ${plural(items.length, "item")}`, tone: "heading" }, ...items.flatMap((x) => inboxItemLines(x)));
-  } else if (play.deliverable === "workflow" && existsSync(pubPath)) {
+  } else if ((play.deliverable === "workflow" || buildsFunction(play.deliverable)) && existsSync(pubPath)) {
     const problem = checkProblems(f, play.client).find((x) => x.play === ref);
     const checked = loadCheck(f, play.client)?.plays.some((x) => x.play === ref);
     if (problem) lines.push({ text: `The last check couldn't read it: ${headline(problem.error, 100)}`, tone: "bad" }, { text: `next: gw check ${play.client}`, tone: "id" });

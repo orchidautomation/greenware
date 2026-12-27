@@ -4158,6 +4158,22 @@ An earlier conversion of this play made a function, and Build has made the teste
 
 "An earlier conversion into a function … never got a clear answer from Clay" is the same case when Greenware can't find what it made. It lists the functions made since. If one came from this play, delete it and record `happened`, or keep it and end the play. If none did, record `did-not-happen`.
 
+### "source workflow … is live in Clay, and nobody approved that"
+
+A function or routine play builds a workflow, and Publish turns the tested group of it into a function. Gate B approves that function. Greenware never publishes the workflow it was made from, so when that is live, somebody published it in Clay, and its trigger can start it on its own:
+
+```txt
+✓ acme: checked 1 published workflow: 1 drift
+  acme/function-01: its source workflow "Normalize domain" (wf_123) is live in Clay, and nobody approved that: its csv_upload trigger starts it; edited since the test: "Normalize domain" changed (description)
+```
+
+`gw check` reads it each time, also while the function is paused, because `gw pause` stops only the function. `gw show` and `ops.md` say it at once when it was live as Publish finished, and `gw show` repeats what the last check found. "edited since the test" names what the live version holds that wasn't tested; what the conversion itself changed isn't counted.
+
+- **It shouldn't run:** unpublish it in Clay, or pause its triggers there. The function keeps working. Then `gw check <client>`.
+- **It should:** `gw inbox ack drift:<client>/<play>:source --reason '<why>'` hides it until another version or trigger goes live.
+
+"whether its source workflow is live couldn't be read" means that Clay didn't answer. `gw check` then exits `1` and doesn't call the play fine. Run it again.
+
 ### "This play can't finish"
 
 A function or routine play made its function, or may have, and Clay doesn't show that it is exactly what you approved. The message says why:

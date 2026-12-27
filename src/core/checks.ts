@@ -61,6 +61,7 @@ import { adviseOnCredits, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { sourceNotes } from "./live-source.ts";
 import { dropPause, isStopped, partOfIt, pausePath, type PauseRecord, standingPause } from "./pause-record.ts";
 import { checkExpectedStops } from "./expected-stops.ts";
 import { stepFieldErrors } from "./step-fields.ts";
@@ -1138,8 +1139,10 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   if (buildsFunction(play.deliverable)) {
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
-    if (result.ok) writeNativeOps(f, play);
-    return result;
+    if (!result.ok) return result;
+    const notes = sourceNotes(f, play);
+    writeNativeOps(f, play, [...(notes?.lines ?? []), ...(notes?.unsure ?? [])]);
+    return { ...result, ...(notes ? { notes } : {}) };
   }
   const readWorkflow = (): { publishedSnapshotId: string | null; url: string | null } | string => {
     const r = clay(f, play, "publish", ["workflows", "get", snap.workflowId]);

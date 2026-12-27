@@ -24,7 +24,8 @@ import { damageFrom } from "./gate-replan.ts";
 import { overlapItems, type Writes, writesOf } from "./live-overlap.ts";
 import type { StepLists } from "./held-lists.ts";
 import { heldNow, liveNow } from "./live-lists.ts";
-import { isUnread, type LivePlay, livePlays } from "./live-plays.ts";
+import { isUnread, livePlay, type LivePlay, livePlays } from "./live-plays.ts";
+import { aboutSource, checkSource } from "./live-source.ts";
 import { clean, sharedMap, startName, startsNow } from "./live-starts.ts";
 import { approvedState, graphChanges, liveReader, type ReadJson, readLiveState, readSnapshotGraph, stateChanges } from "./live-state.ts";
 import { type LiveState, type PauseRecord, provenPause, standingPause } from "./pause-record.ts";
@@ -34,6 +35,7 @@ import { visible } from "./reasons.ts";
 import { noteDraftValues } from "./draft-values.ts";
 import { givenValues, loadSetup, missingValues } from "./setup.ts";
 import { shownSnapshot } from "./snapshot.ts";
+import type { PlayState } from "./schemas.ts";
 
 /** Pages of the workspace's runs read for their credits (100 runs each). Past that, a play's other runs are priced at the mean of its own. */
 const CREDIT_PAGES = 100;
@@ -522,8 +524,11 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
   const reads: Reads = { read, tryRead, credits: runCredits(read, since), map: sharedMap(f, { client, id: lives[0]?.ref.split("/")[1] ?? "" }, "gw check") };
   const running: Array<{ live: LivePlay; snapshotId: string; check: PlayCheck }> = [];
   for (const live of lives) {
+    // Whatever is wrong with the function, and also when gw pause stopped it: its source runs on its own.
+    const source = checkSource(f, live.play, reads);
+    const besides = { items: source.items, ...(source.unread.length ? { notes: source.unread, unread: source.unread } : {}) };
     if (isUnread(live)) {
-      plays.push({ play: live.ref, workflowId: "", items: [], error: live.problem });
+      plays.push({ play: live.ref, workflowId: "", ...besides, error: live.problem });
       continue;
     }
     try {
@@ -531,16 +536,16 @@ export function checkClient(f: Factory, client: string, opts: { now?: Date } = {
       // A workflow that's off runs nothing, so what its functions return doesn't matter until it's back on.
       const fns = got.running ? checkPlayFunctions(f, live) : { items: [], notes: [], unread: [], functions: [] };
       const held = heldInClay(f, live, reads);
-      const notes = [...got.notes, ...fns.notes, ...held.unread];
-      const unread = [...got.unread, ...fns.unread, ...held.unread];
-      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}), ...held.held };
+      const notes = [...got.notes, ...fns.notes, ...held.unread, ...source.unread];
+      const unread = [...got.unread, ...fns.unread, ...held.unread, ...source.unread];
+      const check: PlayCheck = { play: live.ref, workflowId: live.workflowId, items: [...got.items, ...fns.items, ...source.items], ...(notes.length ? { notes } : {}), ...(unread.length ? { unread } : {}), ...(got.paused ? { paused: got.paused } : {}), ...(fns.functions.length ? { functions: fns.functions } : {}), ...held.held };
       plays.push(check);
       if (got.running) running.push({ live, snapshotId: got.running, check });
     } catch (e) {
       const lost = setupLoss(f, live);
       // Left out of the comparison below, where silence would read as "writes nowhere another play does".
-      const overlaps = lost && lives.length > 1 ? { unread: [lost] } : {};
-      plays.push({ play: live.ref, workflowId: live.workflowId, items: [], error: (e as Error).message.replaceAll(`${f.root}/`, ""), ...overlaps });
+      const unread = [...source.unread, ...(lost && lives.length > 1 ? [lost] : [])];
+      plays.push({ play: live.ref, workflowId: live.workflowId, ...besides, error: (e as Error).message.replaceAll(`${f.root}/`, ""), ...(unread.length ? { unread } : {}) });
     }
   }
   // A play whose own state can't be read may still run in Clay: named here, or nobody would know it isn't watched.
@@ -626,8 +631,29 @@ export function checkedItems(f: Factory, client?: string): InboxItem[] {
       return at !== undefined && at > cached!.checkedAt;
     };
     // An overlap names the other play last in its key, and stopping either one ends it.
-    return cached?.plays.flatMap((p) => p.items.filter((x) => !stopped(p.play.split("/")[1]!) && !(x.kind === "overlap" && stopped(x.key.split(":").at(-1)!)))) ?? [];
+    return cached?.plays.flatMap((p) => p.items.filter((x) => (aboutSource(x, { client: c, id: p.play.split("/")[1]! }) || !stopped(p.play.split("/")[1]!)) && !(x.kind === "overlap" && stopped(x.key.split(":").at(-1)!)))) ?? [];
   });
+}
+
+/** What the last gw check found of this play, for views that never call Clay. Null when none has looked since it went live. */
+export function lastCheckOf(f: Factory, play: PlayState): { at: string; found: Pick<InboxItem, "key" | "kind" | "title" | "next">[]; couldNotCheck: string[] } | null {
+  const live = livePlay(f, play);
+  if (!live) return null;
+  const ref = refString(play);
+  const last = loadCheck(f, play.client);
+  const mine = last?.plays.find((p) => p.play === ref);
+  if (!last || !mine || (!isUnread(live) && live.publishedAt > last.checkedAt)) return null;
+  const acks = loadAcks(f, play.client);
+  const found = checkedItems(f, play.client).filter((x) => x.play === ref && !activeAck(acks, x));
+  return { at: last.checkedAt, found: found.map(({ key, kind, title, next }) => ({ key, kind, title, next })), couldNotCheck: couldNotCheck(mine) };
+}
+
+/** What is known of a function play's source workflow, and who read it: the last check that could, else Publish. Null when it isn't live, or a person said that it may be. */
+export function sourceKnown(f: Factory, play: PlayState): { live: boolean; by: "check" | "publish" } | null {
+  const last = lastCheckOf(f, play);
+  if (last?.found.some((x) => aboutSource(x, play))) return { live: true, by: "check" };
+  if (!play.liveNotes || (last && !last.couldNotCheck.length)) return null;
+  return { live: play.liveNotes.lines.length > 0, by: "publish" };
 }
 
 /** Since when each item of the last check has waited, and since when a play of the client couldn't be checked. */

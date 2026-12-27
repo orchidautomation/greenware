@@ -41,7 +41,7 @@ import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { STILL_PUBLISHING, WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
-import { checkedItems } from "./check.ts";
+import { checkedItems, sourceKnown } from "./check.ts";
 import { isStopped, partOfIt, type PauseRecord, standingPause } from "./pause-record.ts";
 import { CANT_FINISH, DELETED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
@@ -1110,13 +1110,19 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const paused = pausedStep(f, play);
       if (paused) return paused;
       if (play.deliverable === "segment") return { action: "none", command: null, needsHuman: false, reason: "saved audience; read segment-saved.json for its ID and segment-count.json for its measured membership" };
-      if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
-      if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
+      if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: `published reusable function; read published.json for the function ID${sourceSaid(f, play)}` };
+      if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: `published function registered as a routine; read published.json for the routine and function IDs${sourceSaid(f, play)}` };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause, and mayBeMissing and paidNotHere if they are there" };
       const results = exportCommands(f, play);
       return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : play.liveNotes.lines.length ? "read which steps stay off" : "read what couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${results.length ? `; results: ${results.join(", ")}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}`, ...(results.length ? { results } : {}) };
     }
   }
+}
+
+/** What a function play that is done says of the workflow it was made from, when that is live or couldn't be read. */
+function sourceSaid(f: Factory, play: PlayState): string {
+  const known = sourceKnown(f, play);
+  return known ? `; ${known.live ? "its source workflow is live in Clay, and nobody approved that" : "whether its source workflow is live in Clay couldn't be read"} (gw show ${refString(play)})` : "";
 }
 
 /** The approval in a command, on its own or after the to-dos it records first. */
