@@ -80,7 +80,7 @@ export function advice(hit: Hit): string {
   const head = `${hit.rel} is written only by the Greenware engine`;
   const f = hit.file;
   if (f === "setup.json") {
-    return `${head}, which signs it: a hand edit makes the engine ignore it, and that voids the play's Gate A approval. To record a person's to-do as done (and its value, such as a sig_ id), the person runs: gw todo done ${ref} <key> --value "<value>". Then gw retry ${ref}.`;
+    return `${head}, which signs it: a hand edit makes the engine ignore it, and that voids the play's Gate A approval. To record a person's to-do as done (and its value, such as a sig_ id), the person runs: gw todo done ${ref} <key> --value '<value>'. Then gw retry ${ref}.`;
   }
   if (f.startsWith("approvals/")) return `${head}, which signs it: a hand edit voids the gate. A person decides gates with gw approve, gw reject or gw reopen ${ref} --gate A|B.`;
   if (f === "state.json") return `${head}, which signs it: a hand edit stops the play. Move a play with gw retry, gw stop or gw reopen ${ref}; gw show ${ref} says what it needs.`;
@@ -271,7 +271,7 @@ export function decide(input: HookInput, env: NodeJS.ProcessEnv = process.env): 
     // A target behind a variable ($PLAY/setup.json) can't be resolved: inside a factory, an engine file name is enough.
     const inFactory = findFactory(realish(resolve(cwd))) ?? (env.GW_HOME && existsSync(join(env.GW_HOME, "factory.yaml")) ? env.GW_HOME : null);
     const named = unresolved.find((w) => ENGINE_NAME.test(w));
-    if (inFactory && named) return `${named} looks like a file only the Greenware engine writes (it signs setup.json, approvals, state.json and snapshot.json; a hand edit voids the play's approval). Use a gw command instead: gw todo done <client>/<play> <key> --value "<value>" records a person's to-do; gw approve, gw reject, gw reopen and gw retry move a play.`;
+    if (inFactory && named) return `${named} looks like a file only the Greenware engine writes (it signs setup.json, approvals, state.json and snapshot.json; a hand edit voids the play's approval). Use a gw command instead: gw todo done <client>/<play> <key> --value '<value>' records a person's to-do; gw approve, gw reject, gw reopen and gw retry move a play.`;
   }
   return null;
 }

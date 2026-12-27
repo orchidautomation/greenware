@@ -10,7 +10,7 @@ Works with any play that ends at a person: lookalikes, signals, inbound, renewal
 ## The raw idea
 
 ```bash
-gw idea acme "lookalikes off last 45 days of closed-won; give each one to the account's owner as a Salesforce task" --id reps-01
+gw idea acme 'lookalikes off last 45 days of closed-won; give each one to the account'\''s owner as a Salesforce task' --id reps-01
 ```
 
 You don't put your reps' emails or user ids in the idea. The workflow finds the owner of each record when it runs. Who that owner is, and who takes over for someone who left, comes from the client's one rep list.
@@ -70,7 +70,7 @@ Without this, nothing will be handed off: no deal owner of acme has a confirmed 
 Answer in the approval. It is saved for this play and the next ones:
 
 ```bash
-gw approve acme/reps-01 --gate A --comment "1: Riley Novak, riley@acme.example, active"
+gw approve acme/reps-01 --gate A --comment '1: Riley Novak, riley@acme.example, active'
 ```
 
 The answer is shown back to you first, as Greenware reads it, with the command to run if it is right. The names and addresses go on the client's list only: the approval records that the list is used.

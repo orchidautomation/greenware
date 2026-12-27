@@ -97,7 +97,7 @@ export const SPECS: Readonly<Record<string, CommandSpec>> = {
   recheck: { boolean: ["json"], positionals: [] },
   show: { boolean: ["details", "json"], positionals: ["<client>/<play>"] },
   questions: { value: ["asking"], boolean: ["json"], positionals: ["<client>/<play>"] },
-  answer: { boolean: ["not-a-secret", "defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
+  answer: { value: ["expect"], boolean: ["not-a-secret", "defaults", "standing", ...ADVANCE], positionals: ["<client>/<play>", "<Qn>", "<answer>"], rest: true },
   approve: { value: ["gate", "comment", "waive-field-budget", "waive-field-map", "waive-gold", "accept-unverified", "accept-failed", "expect"], int: ["max-fanout"], repeatable: ["allow-table", "ack-live", "ack-todo", "update-audience"], boolean: ["not-a-secret", ...ADVANCE, "reuse-waive-gold", "ack-no-standards", "as-is"], positionals: ["<client>/<play>"] },
   reject: { value: ["gate", "comment", "to", "rows"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },
   reopen: { value: ["gate", "comment"], boolean: ["not-a-secret", "approve", "as-is", ...ADVANCE], positionals: ["<client>/<play>"] },

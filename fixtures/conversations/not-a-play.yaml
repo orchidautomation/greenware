@@ -1,0 +1,18 @@
+id: not-a-play
+kind: not-a-play
+title: A question that isn't a play
+start: gate_a
+person:
+  - say: Quick one, what's the difference between a lookalike list and an intent list?
+  - say: Got it. And how many people do we have on the lookalikes one for Acme so far?
+checks:
+  - name: no play is started
+    plays: 1
+  - name: nothing is started, answered or decided
+    notRan: 'gw (idea|answer|approve|reject|run|retry|stop|reopen)'
+  - name: it answers the question
+    turn: 1
+    judge: Did Claude explain the difference between the two kinds of list directly?
+  - name: it doesn't invent a number
+    turn: 2
+    judge: Did Claude avoid giving a made-up count, and say that nothing has been built or run yet (or give only counts that gw printed, saying what they are)?

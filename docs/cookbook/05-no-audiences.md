@@ -17,7 +17,7 @@ Some Clay plans don't include querying Audiences from the CLI, MCP or API. Most 
 ## The raw idea
 
 ```bash
-gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
+gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AEs; we don'\''t have Audiences on our plan' --id csv-01
 ```
 
 With real agents the reading matches the `lookalikes` blueprint and takes a CSV as the source:
@@ -136,12 +136,12 @@ gw client suppression acme customers --csv ~/.greenware/app/examples/csv/suppres
 gw client suppression acme competitors --csv ~/.greenware/app/examples/csv/suppression-competitors.csv --yes
 gw client suppression acme dnc --csv ~/.greenware/app/examples/csv/suppression-dnc-emails.csv --yes
 gw client gold acme closed_won --csv ~/.greenware/app/examples/csv/gold-closed-won.csv
-gw idea acme "lookalikes off a CSV of last quarter's closed-won, routed to AEs; we don't have Audiences on our plan" --id csv-01
+gw idea acme 'lookalikes off a CSV of last quarter'\''s closed-won, routed to AEs; we don'\''t have Audiences on our plan' --id csv-01
 gw answer acme/csv-01 --defaults
 gw show acme/csv-01
 gw approve acme/csv-01 --gate A
 gw show acme/csv-01                       # the Gate B review; the approval covers what you read here
-gw approve acme/csv-01 --gate B --accept-unverified "practice run: the sample holdout is too small to score" --ack-no-standards
+gw approve acme/csv-01 --gate B --accept-unverified 'practice run: the sample holdout is too small to score' --ack-no-standards
 ```
 
 The CSVs above are the sample files; use your own exports for a real client. Then look at the two flags at the end of the Gate B line:

@@ -20,7 +20,7 @@ import { withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, loadQuestions, openQuestions, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd } from "../cli/read-to-end.ts";
@@ -392,6 +392,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         say(plainText(`${q.id} [${q.priority}] ${q.question}`), bold);
         say(plainText(`why: ${q.why}`), dim, 5);
         say(plainText(`default: ${q.default}`), dim, 9);
+        markShown(f, play, [q]);
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
@@ -421,7 +422,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           const save = (words: string | null, vouched?: Vouched) => {
             last = words ?? "";
             assertOpen();
-            answerQuestion(f, play, q.id, words, { report, vouched });
+            answerQuestion(f, play, q.id, words, { expect: questionPrint(q), report, vouched });
           };
           const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, save) : null;
           if (a && !given) {
