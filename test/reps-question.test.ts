@@ -780,6 +780,9 @@ test("more than one play waiting with the question: each is named, and every own
  * refusal of a flag that takes only gw's own ids. A flag that isn't here fails the test: add it, with a value it would take.
  */
 const RILEY_AT = "riley@acme.example";
+/** Past Gate A the question is answered: an address is a rep's when it is on the client's list. */
+const ANA_AT = "ana@acme.example";
+const listed = (there: () => void) => () => { everyone(); there(); };
 const NEVER = "a client's rules never hold one";
 const FLAGS: Record<string, { there?: () => void; line: (flags: string) => string; flags: Record<string, { value: string; says?: string }> }> = {
   "client standard": {
@@ -791,8 +794,8 @@ const FLAGS: Record<string, { there?: () => void; line: (flags: string) => strin
     },
   },
   "client decide": { line: (flags) => `gw client decide acme alerts.to "Riley"${flags}`, flags: { note: { value: `Riley is ${RILEY_AT}` }, entity: { value: RILEY_AT } } },
-  accept: { there: atAudit, line: (flags) => `gw accept acme/p-01 --no-run${flags.includes("--comment") ? "" : ' --comment "Send the alerts to the owner"'}${flags}`, flags: { comment: { value: `Send them to ${RILEY_AT}` }, fix: { value: RILEY_AT, says: "isn't one" } } },
-  "todo done": { there: withTodo, line: (flags) => `gw todo done acme/p-01 slack.alerts${flags}`, flags: { value: { value: `Riley is ${RILEY_AT}` } } },
+  accept: { there: listed(atAudit), line: (flags) => `gw accept acme/p-01 --no-run${flags.includes("--comment") ? "" : ' --comment "Send the alerts to the owner"'}${flags}`, flags: { comment: { value: `Send them to ${ANA_AT}` }, fix: { value: ANA_AT, says: "isn't one" } } },
+  "todo done": { there: listed(withTodo), line: (flags) => `gw todo done acme/p-01 slack.alerts${flags}`, flags: { value: { value: `Ana is ${ANA_AT}` } } },
   approve: {
     line: (flags) => `gw approve acme/p-01 --no-run${flags.includes("--gate") ? "" : " --gate A"}${flags.includes("--comment") ? "" : ' --comment "1: champions; 2: hold-their-accounts"'}${flags}`,
     flags: {
@@ -803,7 +806,7 @@ const FLAGS: Record<string, { there?: () => void; line: (flags: string) => strin
   },
 };
 /** All that the client and its plays keep, but for gw's scratch and the private list. */
-const inGit = () => spawnSync("grep", ["-rhoiE", "riley ?[@＠][^\"]*", clientDir(t.f, "acme"), join(t.f.root, "plays"), "--exclude-dir=.greenware", "--exclude-dir=reps"], { encoding: "utf8" }).stdout;
+const inGit = () => spawnSync("grep", ["-rhoiE", "(riley|ana) ?[@＠][^\"]*", clientDir(t.f, "acme"), join(t.f.root, "plays"), "--exclude-dir=.greenware", "--exclude-dir=reps"], { encoding: "utf8" }).stdout;
 
 test.each(Object.keys(FLAGS))("gw %s: no flag it takes saves an address unasked", (command) => {
   const { there, line, flags } = FLAGS[command]!;
@@ -811,9 +814,10 @@ test.each(Object.keys(FLAGS))("gw %s: no flag it takes saves an address unasked"
   expect(Object.keys(flags).sort()).toEqual([...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])].sort());
   there?.();
   for (const [flag, { value, says = "email address" }] of Object.entries(flags)) {
-    const said = type(line(` --${flag} "${value}"`)).replace(/\s+/g, " ");
+    const out = type(line(` --${flag} "${value}"`));
+    const said = out.replace(/\s+/g, " ");
     expect([flag, inGit(), CODES.has(flag) || said.includes(says) || said]).toEqual([flag, "", true]);
-    if (!CODES.has(flag)) expect([flag, commands(said).includes("@")]).toEqual([flag, false]);
+    if (!CODES.has(flag)) expect([flag, commands(out).includes("@")]).toEqual([flag, false]);
   }
 });
 
