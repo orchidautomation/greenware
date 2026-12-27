@@ -39,7 +39,7 @@ import { gateBNeeds, owedSummary, owedTodos } from "./owed.ts";
 import { draftLacks, loadPrereqs, loadSetup, missingWords, notNeededWhen, pendingBuildTodos, personTodos, type PublishStop, publishStop, setupLost, SETUP_WITHOUT_COPY, OWED_STOP } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
-import { STILL_PUBLISHING, WENT_LIVE } from "./live-version.ts";
+import { LIVE_ALREADY, STILL_PUBLISHING, WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
 import { checkedItems, sourceKnown } from "./check.ts";
 import { isStopped, partOfIt, type PauseRecord, standingPause } from "./pause-record.ts";
@@ -981,7 +981,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       const ending = play.status === "blocked" && play.stage === "publish" ? wayOnStep(f, play, msg) : null;
       if (ending) return ending;
-      if (play.status === "blocked" && (msg.includes(WENT_LIVE) || msg.includes(NOT_APPROVED))) {
+      if (play.status === "blocked" && (msg.includes(WENT_LIVE) || msg.includes(NOT_APPROVED) || msg.includes(LIVE_ALREADY))) {
         return {
           action: "retry",
           command: `gw retry ${ref}`,

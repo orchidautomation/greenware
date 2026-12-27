@@ -56,7 +56,7 @@ import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredRev
 import { draftDrift, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, rebuildCommand } from "./freeze.ts";
 import { approveGoingLive, publishProblem } from "./live-lists.ts";
 import { leftByConversion } from "./conversion.ts";
-import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
+import { leftByPublish, liveAtGateB, liveWaysOn } from "./live-version.ts";
 import { isDeleted } from "./way-on.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB, recordedLiveSiblings } from "./live-workflows.ts";
@@ -2739,12 +2739,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
   }
   if (d.gate === "B" && d.decision === "approved") {
-    // The play may have waited here for days since Clay refused the last draft.
-    const live = liveAfterRefusal(f, state);
-    if (live) {
+    // The play may have waited here for days, and somebody can have published it in Clay since.
+    const live = liveAtGateB(f, state);
+    if (live && !("same" in live)) {
       throw new FactoryError("live" in live
         ? `Gate B: nothing was approved. ${live.live}. ${liveWaysOn(state, "approve again")}`
-        : `Gate B: nothing was approved, because Clay didn't confirm whether a version is live since it refused the last draft (${live.unread}). Approve again once Clay answers.`);
+        : `Gate B: nothing was approved, because Clay didn't confirm ${live.unread}. Approve again once Clay answers.`);
     }
   }
   if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {

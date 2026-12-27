@@ -28,7 +28,7 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { type LiveAudience, recordedAudiences } from "./live-audience.ts";
-import { namedLines, recordedLiveSiblings } from "./live-workflows.ts";
+import { namedLines, recordedLiveItself, recordedLiveSiblings } from "./live-workflows.ts";
 import { nodeKind, parsePlanNodeTable, planRows, stepKey } from "./plan-graph.ts";
 import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
 import { type BuiltStep, type BuiltSteps, byDeclaration, matchSteps, type PlannedStep, plannedSteps, reasonsIn, type StepMatch, weightOf } from "./plan-match.ts";
@@ -569,6 +569,8 @@ export interface GateBFacts {
   cost: { measured: string; spent: string; others: string | null; signals: string[]; /** Clay's own figure for the draft, when no run was measured. */ estimate?: string | null } | null;
   /** This client's other published workflows with the same name or trigger, as Clay listed them when the play got here. */
   siblings?: { id: string; name: string; reasons: string[] }[];
+  /** That this very draft is live already, as Clay showed it when the play got here. */
+  itself?: string;
   /** When its first run would be, by the settings of the triggers that go live. */
   starting?: FirstRun[] | null;
   /** The plan's other sources, as Clay last counted them, free of charge. */
@@ -695,6 +697,7 @@ function actsAtB(x: GateBFacts, above: ReadonlySet<string>, match: StepMatch | n
     ...(x.isFunction ? [line("Publishing makes this function available to every workflow in the workspace, and whatever live calls it uses this version from then on")] : []),
     ...whenItStarts(x),
     ...taken(staysOffLines(r.draftSteps ?? {})),
+    ...(x.itself ? [line(x.itself.replace(/^./, (c) => c.toUpperCase()), "warn")] : []),
     ...(x.siblings ?? []).map((s) => line(`${s.id} "${s.name}" is live already, with the same ${s.reasons.join(" and ")}. It stays published next to this one, and Greenware can't unpublish it: do that in Clay first to replace it`, "warn")),
     ...(x.keeps ?? []).map((l) => line(l, "warn")),
   ];
@@ -1570,7 +1573,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     return {
       gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, held: all ? heldAudienceLines(f, play) : [], replan: replan ? `Can't be published as planned: the plan compares with a list. To plan it again: ${replan.command}` : null, missing, idea: play.idea, reading: currentReading(f, play), people: all && play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], sources: all && play.deliverable === "workflow" ? otherSources(dir, cuts.cuts) : [], starting: play.deliverable === "workflow" ? firstRuns(f, play) : null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), toCheck: stopTexts(f, play, opened?.planLines ?? MOST_PLAN_LINES), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? runCost(estimated) : null },
-      siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
+      siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [], itself: play.deliverable === "workflow" ? recordedLiveItself(f, play) : undefined,
       ...capsOf(f, play), untested: untestedSteps(f, play),
       got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), outs: optOutListLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), ...(exportCommands(f, play).length ? { results: exportCommands(f, play) } : {}), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
