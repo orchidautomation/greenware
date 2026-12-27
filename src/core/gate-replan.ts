@@ -9,12 +9,13 @@ import { type GoLiveEdit, goLiveEdits, runModeSetBy } from "./golive.ts";
 import { inspectRun } from "./lease.ts";
 import { newPlanCommand, switchesOf } from "./made-guard.ts";
 import { approvalGone, nextStep, publishWaits } from "./next.ts";
+import { gateBNeeds, notLiveYet, owedTodos } from "./owed.ts";
 import { stageDef } from "./pipeline.ts";
 import { loadSetup, requireSetupAtGateA } from "./setup.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
-import { loadPrereqs } from "./setup.ts";
+import { loadPrereqs, missingWords } from "./setup.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -196,9 +197,15 @@ export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[
 }
 
 function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
+  const ref = refString(play);
+  if (play.status === "done" && play.deliverable === "workflow") {
+    // It is live, and a value the person gave isn't in it: only a new play puts it there.
+    const late = [...notLiveYet(f, play).values()];
+    const command = owedTodos(f, play).find((x) => x.isNewPlay)?.command;
+    return late.length && command ? [{ ref, where: "published", summary: "live without a value you gave", checks: [missingWords(late, "live workflow").join(". Also, ")], command, todo: true }] : [];
+  }
   if (play.status === "done" || play.status === "retired") return [];
   requireFiles(f, play);
-  const ref = refString(play);
   const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
   const gate = gateReplan(f, play);
   if (gate) {
@@ -219,6 +226,8 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (never) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [`${never}. It goes back to Plan by itself before Build starts, with your earlier answers, and you approve the new plan at Gate A`], command: nextStep(f, play).command ?? `gw show ${ref}` }];
   const again = play.stage === "build" && play.status === "manual" ? newPlanCommand(ref, play.attempts.at(-1)?.errors ?? []) : null;
   if (again) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [play.statusMessage ?? "Build can't finish on this plan"], command: again }];
+  const needs = gateBNeeds(f, play);
+  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem], command: needs.command, todo: true }];
   const gone = approvalGone(f, play);
   if (gone) return [{ ref, where, summary: "can't publish on this approval", checks: [gone.problem], command: gone.command, todo: true }];
   const owed = publishWaits(f, play);

@@ -5,7 +5,7 @@
  * where that leads, until no new place turns up. Every place has to lead to a published play.
  */
 import { afterAll, beforeAll, expect } from "bun:test";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
@@ -20,22 +20,13 @@ import { nextStep, waysNamed } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
-import { loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
+import { loadSetup, missingValues, recordPersonTodoDone } from "../src/core/setup.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { decideConfirmed as decideGate, decideShown, tempFactory } from "./helpers.ts";
-import { buildSettings, json, planWith, runner, save } from "./settings-play.ts";
+import { EXTRA, json, type Kind, olderPlan, OWNER, runner, save, stages, TODO } from "./settings-play.ts";
 
 export const ref: PlayRef = { client: "acme", id: "p" };
 const REASON = "The client has no closed-won history yet";
-const TODO = "slack.channel";
-export type Kind = "value" | "word";
-const EXTRA: Record<Kind, { external: object[]; testCases?: object[] }> = {
-  value: {
-    external: [{ key: TODO, what: "The Slack channel id reviews go to", neededBy: "launch", setting: { name: "review_channel", where: "Slack > the channel > About", kind: "id" } }],
-    testCases: [{ id: "no-channel", holds: "review_channel", inputs: { domain: "northwind.example" }, expect: "is posted for review" }],
-  },
-  word: { external: [{ key: TODO, what: "Invite the Clay app to the review channel", neededBy: "launch" }] },
-};
 
 const made: string[] = [];
 export const base = {} as Record<Kind, string>;
@@ -46,27 +37,33 @@ export const copy = (root: string): Factory => {
   return loadFactory(to);
 };
 const setupFile = (f: Factory) => join(playDir(f, ref), "setup.json");
-/** Signs setup.json with the to-do as v0.20.1 could leave it: open, or done at a time. */
-const sign = (f: Factory, todo: object) => {
+/** Signs setup.json with a to-do as v0.20.1 could leave it: open, or done at a time. */
+const sign = (f: Factory, todo: object, key = TODO) => {
   const { mac: _, ...setup } = json(playDir(f, ref), "setup.json");
-  writeSignedRecord(f, setupFile(f), "setup.json", { ...setup, external: setup.external.map((x: { key: string }) => (x.key === TODO ? { ...x, ...todo } : x)) });
+  writeSignedRecord(f, setupFile(f), "setup.json", { ...setup, external: setup.external.map((x: { key: string }) => (x.key === key ? { ...x, ...todo } : x)) });
 };
+
+/** The same play at Gate B, before anything was said there. */
+const atGate = {} as Record<Kind, string>;
 
 /** Approved at Gate B with the to-do open and nothing said about it, as v0.20.1 let a person do. */
 async function approvedOpen(kind: Kind): Promise<string> {
   const t = tempFactory();
   made.push(t.f.root);
   const settings = kind === "value";
-  const r = runner({ plan: planWith(EXTRA[kind], settings), ...(settings ? { build: buildSettings(() => t.f) } : {}) });
+  const r = runner(stages(kind, () => t.f));
   createPlay(t.f, "acme", "lookalikes", { id: ref.id });
   await advance(t.f, ref, { runner: r });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner: r });
+  if (!settings) olderPlan(playDir(t.f, ref), EXTRA[kind].external);
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: REASON });
   await advance(t.f, ref, { runner: r, maxSteps: 30 });
   if (loadPlay(t.f, ref).stage !== "gate_b") throw new Error(`the play stopped: ${loadPlay(t.f, ref).statusMessage}`);
+  atGate[kind] = copy(t.f.root).root;
   const open = readFileSync(setupFile(t.f), "utf8");
-  sign(t.f, { status: "done", value: settings ? "C1" : null, doneBy: "dana", doneAt: "2020-01-01T00:00:00.000Z" });
+  if (kind === "answer") sign(t.f, { status: "done", value: null, doneBy: "dana", doneAt: "2020-01-01T00:00:00.000Z" }, OWNER);
+  sign(t.f, { status: "done", value: settings ? "C1" : null, noValue: true, doneBy: "dana", doneAt: "2020-01-01T00:00:00.000Z" });
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true });
   writeFileSync(setupFile(t.f), open);
   savePlay(t.f, { ...loadPlay(t.f, ref), attempts: loadPlay(t.f, ref).attempts.map((a) => ({ ...a, engine: "0.20.1" })) });
@@ -83,7 +80,7 @@ export const useBase = (kind: Kind) => {
 
 export const gw = async (f: Factory, kind: Kind, args: string[]) => {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(HERDR|GW|GREENWARE)_/.test(k)));
-  const p = Bun.spawn(["bun", join(import.meta.dir, "settings-gw.ts"), ...args], { cwd: f.root, env: { ...env, NO_COLOR: "1", GW_NO_UPDATE_CHECK: "1", GREENWARE_STATE_DIR: join(f.root, "state"), PLAY_EXTRA: JSON.stringify(EXTRA[kind]) }, stdout: "pipe", stderr: "pipe" });
+  const p = Bun.spawn(["bun", join(import.meta.dir, "settings-gw.ts"), ...args], { cwd: f.root, env: { ...env, NO_COLOR: "1", GW_NO_UPDATE_CHECK: "1", GREENWARE_STATE_DIR: join(f.root, "state"), PLAY_KIND: kind }, stdout: "pipe", stderr: "pipe" });
   const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
   return { code, text: `${out}\n${err}` };
 };
@@ -109,8 +106,13 @@ function printed(f: Factory, play: PlayState): string[] {
 /** Where a play is, as far as what a person can do from there goes. */
 const place = (f: Factory) => {
   const p = loadPlay(f, ref);
-  const todo = loadSetup(f, ref)?.external.find((x) => x.key === TODO);
-  const at = [p.stage, p.status, isEdited(f) ? EDITED : [todo?.status, todo?.value]];
+  // Before Gate B has a draft again, a to-do is only open or done: what it brought back makes no difference there.
+  const early = ["gate_a", "build", "verify"].includes(p.stage);
+  const todos = loadSetup(f, ref)?.external.flatMap((x) => (early ? [x.status] : [x.status, x.value, ...(x.noValue ? ["no value"] : [])]));
+  const at = [p.stage, p.status, isEdited(f) ? EDITED : todos];
+  // What gw saw in the draft: a play that was built again is another place, though it may read the same until it is approved.
+  if (p.status === "done") return JSON.stringify(["published", p.status]);
+  at.push(isEdited(f) || early ? "" : missingValues(f, ref).map((x) => `${x.key}: ${x.how}`));
   // Past a reopening the usual road leads on: only what the to-do is there makes a difference.
   if (p.stage === "gate_b") return JSON.stringify([...at, printed(f, p)]);
   if (p.stage !== "publish") return JSON.stringify([...at, p.status === "blocked" || p.status === "manual" ? p.statusMessage : ""]);
@@ -119,18 +121,17 @@ const place = (f: Factory) => {
 
 interface Way { did: string; to: string; says: string; code: number; told: string }
 /** What a person is told to do first, when a command got the play no further: in its answer, and in the next step before they ran it. */
-const FIRST = [/undo(?:es)? the edit/i, /unpublish it/i, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after/, /still missing: |supplied after this draft was built/];
-/** The answer names something to do first, and the next step (`told`) had named the same thing. */
+const FIRST = [/undo(?:es)? the edit/i, /unpublish it/i, /is there a value to give|doesn't say whether it brings a value back/, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after|^gw can't see /, /still missing: |supplied after this draft was built|gw can't see /];
+/** The answer names something to do first, and what printed the command (`told`) had named the same thing. */
 const saidFirst = (w: Way): boolean => {
-  const first = FIRST.find((x) => x.test(w.says));
-  return first !== undefined && (!w.told || first.test(w.told));
+  return FIRST.some((x) => x.test(w.says) && (!w.told || x.test(w.told)));
 };
 
 /** A person at a gate: reads it and says yes, also to publishing without what may stay open. */
 async function approve(f: Factory, play: PlayState, kind: Kind): Promise<{ code: number; text: string }> {
   try {
     if (play.stage === "gate_a") decideShown(f, ref, { gate: "A", decision: "approved", waiveGold: REASON });
-    else decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true, ackTodos: kind === "word" && loadSetup(f, ref)?.external.some((x) => x.key === TODO && x.status !== "done") ? [TODO] : undefined });
+    else decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true, ackTodos: kind === "value" ? undefined : loadSetup(f, ref)?.external.filter((x) => x.status !== "done").map((x) => x.key) });
     return { code: 0, text: "" };
   } catch (e) {
     return { code: 1, text: (e as Error).message };
@@ -168,11 +169,13 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
         const play = loadPlay(f, ref);
         if (play.status === "done") continue;
         // At a gate the review says it, and the approval is refused with it.
-        const told = play.status === "gate" ? "" : nextStep(f, play).reason;
+        const n = nextStep(f, play);
+        const listed = inFlightReplans(f, listPlays(f));
+        const about = (command: string) => (play.status === "gate" ? "" : [n.reason, ...[...(n.alternatives ?? []), ...listed.map((x) => ({ command: x.command, reason: x.checks.join(". ") }))].flatMap((x) => (x.command === command ? [x.reason] : []))].join(". "));
         const go = async (did: string, act: (f: Factory) => Promise<{ code: number; text: string }>) => {
           const to = copy(f.root);
           const { code, text } = await act(to);
-          ways.get(key)!.push({ did, to: add(to, `${from} > ${did}`), says: `${text}\n${loadPlay(to, ref).statusMessage}`, code, told });
+          ways.get(key)!.push({ did, to: add(to, `${from} > ${did}`), says: `${text}\n${loadPlay(to, ref).statusMessage}`, code, told: about(did) });
         };
         if (isEdited(f)) await go("undo the edit", async (x) => (undo(x), { code: 0, text: "" }));
         let refused = "";
@@ -185,7 +188,14 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
         const named = [...refused.matchAll(/gw (?:todo done \S+ [\w.-]*\w(?: --value "[^"]*")?|reject \S+ --gate B --to build --comment "[^"]*")/g)].map((m) => m[0]).slice(0, 1);
         for (const command of new Set([...printed(f, play), ...named])) {
           if (/^gw (?:show|logs|questions|approve) |^gw reject .*<their words>/.test(command)) continue; // read only, or the gate's own decision, taken above
-          await go(command, (x) => gw(x, kind, typed(command)));
+          let said = "";
+          await go(command, async (x) => {
+            const r = await gw(x, kind, typed(command));
+            said = r.code ? r.text : "";
+            return r;
+          });
+          // Asked whether there is a value: both answers are printed, and both have to work.
+          for (const answer of said.replace(/\s+/g, " ").match(/gw todo done \S+ \S+ --(?:no-value|value '<your answer>')/g) ?? []) await go(answer, (x) => gw(x, kind, typed(answer)));
         }
       } finally {
         running--;
@@ -200,7 +210,7 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
 const STATES = {
   open: () => {},
   closed: (f: Factory, kind: Kind) => sign(f, { status: "done", value: kind === "value" ? "C1" : null, doneBy: "dana", doneAt: "2020-01-01T00:00:00.000Z" }),
-  "closed late": (f: Factory, kind: Kind) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", ...(kind === "value" ? { value: "C0999" } : {}) }),
+  "closed late": (f: Factory, kind: Kind) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", ...(kind === "value" ? { value: "C0999" } : { noValue: true }) }),
   [EDITED]: (f: Factory) => {
     writeFileSync(join(f.root, "setup.before"), readFileSync(setupFile(f), "utf8"));
     edit(f);
@@ -211,7 +221,33 @@ const STATES = {
   },
 } satisfies Record<string, (f: Factory, kind: Kind) => void>;
 
+/** Nothing on file says what the draft holds, as for one an older gw built. */
+const forget = (f: Factory) => rmSync(join(playDir(f, ref), ".greenware", "draft-values.json"), { force: true });
+const given = (f: Factory, key: string, doneAt: string) => sign(f, { status: "done", value: "005FAKE00001", doneBy: "dana", doneAt }, key);
+const [LONG_AGO, LATER] = ["2020-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z"];
+
+/** An older play's to-dos that bring a value: one the draft doesn't show, by any date, with the other open or closed. */
+async function answerStates(): Promise<[string, Factory][]> {
+  const from = (root: string, make: (f: Factory) => void) => {
+    const f = copy(root);
+    make(f);
+    forget(f);
+    return f;
+  };
+  const out: [string, Factory][] = [
+    ["at Gate B, one open and another late", from(atGate.answer, (f) => given(f, OWNER, LATER))],
+    ["at Gate B, one open and another that the draft doesn't show", from(atGate.answer, (f) => given(f, OWNER, LONG_AGO))],
+    ["approved, one open and another late", from(base.answer, (f) => given(f, OWNER, LATER))],
+    ["approved, and a value that the draft doesn't show", from(base.answer, (f) => (given(f, OWNER, LONG_AGO), sign(f, { status: "done", value: null, doneBy: "dana", doneAt: LONG_AGO })))],
+  ];
+  const stopped = copy(out[3]![1].root);
+  await advance(stopped, ref, { runner: runner({}), maxSteps: 1 });
+  if (loadPlay(stopped, ref).status !== "blocked") throw new Error("published without a value the draft doesn't show");
+  return [...out, ["stopped on a value that the draft doesn't show", stopped]];
+}
+
 async function states(kind: Kind): Promise<[string, Factory][]> {
+  if (kind === "answer") return answerStates();
   const out: [string, Factory][] = [];
   for (const [what, make] of Object.entries(STATES)) {
     const ready = copy(base[kind]);

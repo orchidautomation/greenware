@@ -43,7 +43,7 @@ const approveA = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { g
 const channel = { key: "slack.channel", what: "The Slack channel id reviews go to", neededBy: "launch", setting: { name: "review_channel", where: "Slack > the channel > About", kind: "id" } };
 const cases = [{ id: "no-channel", holds: "review_channel", inputs: { domain: "northwind.example" }, expect: "is posted for review" }];
 const owed = { external: [channel], testCases: cases };
-const hubspot = { external: [{ key: "crm.hubspot", what: "Connect HubSpot in Clay", neededBy: "build", reason: "connection_missing", connection: "hubspot" }] };
+const hubspot = { external: [{ key: "crm.hubspot", what: "Connect HubSpot in Clay", neededBy: "build", reason: "connection_missing", connection: "hubspot", brings: "nothing" }] };
 
 describe("the two plays real models wrote", () => {
   for (const [name, id, todos] of [["inbound-routing", "inbound", 6], ["champion-change", "champion", 3]] as const) {
@@ -105,9 +105,10 @@ test("an old play's before-Build to-do doesn't stop Build, and Gate B and Publis
   expect(prompt).toContain("Not done yet, and not a reason to stop");
   expect(play.statusMessage).toContain("only you can supply form.sample, and nothing publishes without it: once it's done, gw todo done acme/p form.sample");
   const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
-  expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission): gw todo done acme/p form.sample");
+  expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission; the plan doesn't say whether it brings a value back: if it does, add --value '<your answer>'; if not, add --no-value; a password, key or token goes into a connection in Clay, never to gw or into chat): gw todo done acme/p form.sample");
   // Past Gate B by an older version: Publish itself refuses.
-  recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" });
+  expect(() => recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" })).toThrow('form.sample: is there a value to give? It asks: "Send a sample submission"');
+  recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana", noValue: true });
   approve();
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
 });

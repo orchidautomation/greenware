@@ -79,7 +79,7 @@ import { rawIdErrors, sentBackForIds } from "./raw-ids.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
-import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
+import { checkOwedTodos, owedSummary, owedTodos, readDraftValues, refreshOwedDocs } from "./owed.ts";
 import { loadPrereqs, pendingBuildTodos, personTodos, playSettings, publishStop } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
@@ -701,7 +701,7 @@ function openGate(f: Factory, moved: PlayState): PlayState {
     const ref = refString(moved);
     const waits = owed.length ? ` · only you can supply ${owed.map((x) => (x.setting ? `${x.setting.name} (${x.key})` : x.key)).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${[
       values.length && `gw todo done ${ref} ${values.length === 1 ? values[0]!.key : "<key>"} --value "<value>" && gw reject ${ref} --gate B --to build --comment "use the values I supplied"`,
-      free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${free.map((x) => `gw todo done ${ref} ${x.key}`).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
+      free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${owedTodos(f, moved).filter((o) => free.some((x) => x.key === o.key)).map((o) => o.command).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
     ].filter(Boolean).join("; ")}` : "";
     const overlap = overlapNote(f, moved);
     const ended = moved.askAgain ? loadApproval(f, moved, "B") : null;
@@ -1182,7 +1182,15 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
   const from = markLedger(f, play.client);
   if (play.stage === "publish") {
     // An approval that doesn't count is what runPublish says first. After an earlier publish, Clay is read before anything else is asked.
-    const owed = isGateApproved(f, play, "B") ? publishStop(f, play)?.problem : undefined;
+    const approved = isGateApproved(f, play, "B");
+    // Only a value found in the draft counts as there, so an approval an older gw took is looked up first.
+    const unread = approved ? readDraftValues(f, play, "publish") : null;
+    if (unread) {
+      const message = `Publish: gw couldn't read the draft to see whether it holds the values you gave (${unread}). gw published nothing now. Once Clay answers: gw retry ${refString(play)}`;
+      const passing = clayTrouble(f, play, from);
+      return passing ? waitOrStop(f, play, { passing, message, now, from, ran: false }) : setStatus(f, play, "blocked", message);
+    }
+    const owed = approved ? publishStop(f, play)?.problem : undefined;
     if (owed && !earlierPublishes(f, play).workflowId) return setStatus(f, play, "blocked", `Publish: ${owed}. gw published nothing now`);
     play = setStatus(f, { ...play, began: { stage: play.stage, ledger: from } }, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play, owed);

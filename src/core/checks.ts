@@ -7,6 +7,7 @@ import { addResource, loadResources, workflowScope } from "../clay/resources.ts"
 import { constraintDecisions, parseConstraintValue } from "./decisions.ts";
 import { fieldWriteErrors, loadFieldMap, type WriteSwitchInput } from "./fields.ts";
 import { writeBuiltGraph } from "./built-graph.ts";
+import { noteDraftValues } from "./draft-values.ts";
 import { hideClayText } from "./private-data.ts";
 import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
@@ -44,7 +45,7 @@ import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
-import { loadPrereqs, loadSetup, playSettings } from "./setup.ts";
+import { givenValues, loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
@@ -411,6 +412,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   keepGraphOut(f, play, { written: true });
   // The signed state names the draft too, so a snapshot.json of another workflow or an earlier Build is told apart.
   savePlay(f, { ...loadPlay(f, play), builtDraft: { workflowId: wf, snapshotId: latest.id, takenAt } });
+  if (play.deliverable === "workflow") noteDraftValues(f, play, latest.id, freeze.graph, givenValues(f, play), Object.values(freeze.rawTriggers));
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
   const diagram = (d.json as { diagram?: string } | undefined)?.diagram;
   if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), hideClayText(`${diagram}\n`));

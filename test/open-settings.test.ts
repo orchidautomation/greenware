@@ -24,7 +24,7 @@ const setting = (over: Partial<OwedSetting> = {}): OwedSetting => ({ key: "owner
 describe("a to-do before Build", () => {
   test("an invented reason, or none, is refused with what to write instead", () => {
     for (const reason of [undefined, "needs_owner", "Clay isn't set up", "connection-missing"]) {
-      const [error, ...rest] = openPlanErrors(play({ external: [{ key: "owner.fallback", what: "Give the owner id", neededBy: "build", reason }] }));
+      const [error, ...rest] = openPlanErrors(play({ external: [{ key: "owner.fallback", what: "Give the owner id", neededBy: "build", reason, brings: "nothing" }] }));
       expect(rest).toEqual([]);
       expect(error).toContain(`to-do owner.fallback says neededBy "build"`);
       expect(error).toContain('Set neededBy "launch"');
@@ -34,7 +34,7 @@ describe("a to-do before Build", () => {
   });
 
   test("connection_missing needs a real app; a named one passes", () => {
-    const with_ = (connection?: string) => openPlanErrors(play({ external: [{ key: "crm", what: "Connect it", neededBy: "build", reason: "connection_missing", connection }] }));
+    const with_ = (connection?: string) => openPlanErrors(play({ external: [{ key: "crm", what: "Connect it", neededBy: "build", reason: "connection_missing", connection, brings: "nothing" }] }));
     expect(with_()[0]).toContain('needs "connection"');
     expect(with_("the owner's id")[0]).toContain("isn't an app connection in Clay");
     expect(with_("HubSpot")).toEqual([]);
@@ -153,8 +153,21 @@ describe("the settings step", () => {
   });
 });
 
+test("a new plan says for every to-do what the person gives back, whatever its words", () => {
+  const todo = { key: "x.y", what: "Confirm the Salesforce User Id that gets leads with no owner", neededBy: "launch" };
+  const errors = (over: object, more: object = {}) => openPlanErrors(play({ external: [{ ...todo, ...over }], ...more })).join();
+  expect(errors({})).toStartWith('prereqs.json: to-do x.y doesn\'t say what the person gives back. A value the workflow needs (an id, a name, a date): add "setting":');
+  expect(errors({})).toContain('"brings":"nothing". A password, key or token: "brings":"secret"');
+  expect([errors({ brings: "nothing" }), errors({ brings: "secret" }), errors({ setting: owner.setting })]).toEqual(["", "", ""]);
+  expect(errors({ brings: "an id" })).toContain('to-do x.y: brings is "nothing" or "secret"; got "an id"');
+  expect(errors({ brings: "nothing", setting: owner.setting })).toContain('has a setting, so it brings that value back: leave "brings" out');
+  // The engine makes a signal's to-do itself, and connecting an app is no exception to saying it.
+  expect(openPlanErrors(play({ external: [{ key: "signal.news", what: "The News signal", neededBy: "build" }], signals: [{ key: "signal.news" }] }))).toEqual([]);
+  expect(errors({ what: "Connect Slack in Clay" })).toContain("doesn't say what the person gives back");
+});
+
 test("a to-do left for after go-live is refused when its fields say the workflow needs it first, never for its words", () => {
-  const later = (over: Record<string, unknown>) => openPlanErrors(play({ external: [{ key: "x.y", what: "Connect Slack before launch, or nothing works", neededBy: "after_launch", ...over }] })).join();
+  const later = (over: Record<string, unknown>) => openPlanErrors(play({ external: [{ key: "x.y", what: "Connect Slack before launch, or nothing works", neededBy: "after_launch", ...("setting" in over ? {} : { brings: "nothing" }), ...over }] })).join();
   expect(later({})).toBe("");
   expect(later({ without: { rows: "all", what: "Nothing is watched" } })).toBe("");
   expect(later({ setting: owner.setting })).toContain('to-do x.y says neededBy "after_launch", but the workflow reads fallback_owner_id on every run, so it is due before go-live. Set neededBy "launch"');

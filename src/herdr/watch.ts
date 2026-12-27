@@ -5,6 +5,7 @@ import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.
 import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
 import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
+import { gateBNeeds } from "../core/owed.ts";
 import { isHeld } from "../core/hold.ts";
 import { nextStep, publishNeeds } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
@@ -247,7 +248,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   // A gate its approval would refuse reads "replan needed", in red: there's nothing to review (ORCHID-565/569).
   const replan = gateReplan(f, play);
   const tone = replan || died || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
-  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
+  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run, gateBNeeds(f, play)?.short)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
   const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced?.total == null ? "cost per run not known yet" : `cost ${creditsShort(priced)}`, `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");

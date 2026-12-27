@@ -28,7 +28,9 @@ import { type LiveState, loadPause, type PauseRecord, provenPause } from "./paus
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { quoted, shellArg } from "./printable.ts";
 import { visible } from "./reasons.ts";
-import { loadSetup } from "./setup.ts";
+import { noteDraftValues } from "./draft-values.ts";
+import { givenValues, loadSetup, missingValues } from "./setup.ts";
+import { shownSnapshot } from "./snapshot.ts";
 
 /** Pages of the workspace's runs read for their credits (100 runs each). Past that, a play's other runs are priced at the mean of its own. */
 const CREDIT_PAGES = 100;
@@ -434,6 +436,9 @@ export function checkPlayFunctions(f: Factory, { play, workflowId }: LivePlay): 
     const why = `couldn't read ${workflowId}'s graph to compare the functions it calls: ${(e as Error).message}`;
     return { items: [], notes: [why], unread: [why], functions: [] };
   }
+  // The live workflow's steps, just read: whether they hold the values a person gave (gw show and gw recheck say it).
+  const built = shownSnapshot(f, play);
+  if (built && missingValues(f, play).length) noteDraftValues(f, play, built.snapshotId, graph, givenValues(f, play));
   const called = calledFunctions(graph);
   const items: InboxItem[] = [];
   const notes: string[] = [];
