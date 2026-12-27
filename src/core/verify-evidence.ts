@@ -17,6 +17,7 @@ import { draftTriggerId, type PathTarget, pathTriggers, resolvePathNode } from "
 import { noteHandoffs } from "./play-reps.ts";
 import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
+import { oneLine } from "./reasons.ts";
 import { errorShown } from "./secrets.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
 
@@ -251,13 +252,13 @@ export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, 
 
 export interface RunRead { runId?: string; workflow?: { id?: string }; startedAt?: string; status?: string; error?: unknown; nodes?: RunNode[] }
 
-/** The step a run failed at. `first`: it failed before any step after the trigger finished, so its row tested nothing. */
-export interface Stop { step: string; error?: string; first: boolean }
+/** The step a run failed at; `nodeId` is missing when Clay named none. `first`: it failed before any step after the trigger finished, so its row tested nothing. */
+export interface Stop { step: string; nodeId?: string; error?: string; first: boolean }
 
 const errorText = (e: unknown): string | undefined => {
   const one = Array.isArray(e) ? e[0] : e;
   const said = typeof one === "string" ? one : (one as { message?: unknown } | null | undefined)?.message;
-  return typeof said === "string" && said.trim() ? errorShown(said).slice(0, 400) : undefined;
+  return typeof said === "string" && oneLine(said) ? errorShown(said).slice(0, 400) : undefined;
 };
 
 /** `setup`: the steps that finishing says nothing of a record, its trigger and the ones that only hand on fixed values. */
@@ -266,7 +267,7 @@ export function stopOf(run: RunRead, setup: ReadonlySet<string>): Stop | null {
   const steps = (run.nodes ?? []).filter((n) => !setup.has(n.nodeId ?? ""));
   const failed = steps.find((n) => n.status === "failed");
   const error = errorText(failed?.errors) ?? errorText(run.error);
-  return { step: failed?.nodeName ?? "", first: !steps.some((n) => n.status === "completed"), ...(error ? { error } : {}) };
+  return { step: oneLine(failed?.nodeName ?? ""), ...(failed?.nodeId ? { nodeId: failed.nodeId } : {}), first: !steps.some((n) => n.status === "completed"), ...(error ? { error } : {}) };
 }
 
 /** Who supplied a test row, as far as a pass resting on it goes: only `real` ones confirm a check on real records. */
@@ -278,31 +279,84 @@ export function restsOn(supplies: readonly Supply[], minRows: number): "records"
   return supplies.includes("file") ? "file" : supplies.includes("copied") ? "copied" : "made_events";
 }
 
+/** How one run of a row ended. `at` is missing when nobody can say when it ran. */
+export interface RowEnd {
+  rowId: string;
+  supply: Supply;
+  stop: Stop | null;
+  at?: number;
+  /** Of a run that finished, by step id. Finishing says nothing of a step the run skipped, or that failed in it. `done` is empty when real Clay would have failed the run. */
+  finished?: { done: ReadonlySet<string>; failed: ReadonlySet<string>; reached: ReadonlySet<string>; listed: boolean };
+}
+
+/** `sent`: when Greenware's ledger has the call that started the run, for a run whose own start Clay doesn't give. */
+export function endOf(run: RunRead, setup: ReadonlySet<string>, sent?: number): Pick<RowEnd, "stop" | "at" | "finished"> {
+  const started = Date.parse(run.startedAt ?? "");
+  const at = Number.isFinite(started) ? started : sent;
+  const nodes = run.nodes ?? [];
+  const ids = (status: string) => new Set(nodes.flatMap((n) => (n.nodeId && n.status === status ? [n.nodeId] : [])));
+  const [completed, failed] = [ids("completed"), ids("failed")];
+  const done = nodes.some((n) => n.clayWouldFail !== undefined) ? [] : [...completed].filter((id) => !failed.has(id));
+  return {
+    stop: stopOf(run, setup),
+    ...(at === undefined ? {} : { at }),
+    ...(run.status === "completed" ? { finished: { done: new Set(done), failed, reached: new Set([...completed, ...failed]), listed: nodes.length > 0 } } : {}),
+  };
+}
+
+/** What became of one row's failures. Null when it never failed. */
+function failureOf(runs: readonly RowEnd[]): (Stop & { onlyFirst: boolean; passedLater: boolean; notReached: boolean }) | null {
+  const stops = runs.flatMap((r) => (r.stop ? [r.stop] : []));
+  if (!stops.length) return null;
+  const failedAgain = (r: RowEnd) => stops.some((s) => s.nodeId !== undefined && r.finished?.failed.has(s.nodeId));
+  // A failure nobody can date is never taken as made good.
+  const last = Math.max(...runs.filter((r) => r.stop || failedAgain(r)).map((r) => r.at ?? Infinity));
+  const later = runs.flatMap((r) => (r.finished && r.at !== undefined && r.at > last ? [r.finished] : []));
+  const open = stops.filter((s) => s.nodeId === undefined || !later.some((r) => r.done.has(s.nodeId!)));
+  const among = open.length ? open : stops;
+  const stop = among.find((s) => !s.first) ?? among[0]!;
+  return {
+    ...stop,
+    onlyFirst: stops.every((s) => s.first),
+    passedLater: !open.length,
+    notReached: open.length > 0 && stop.nodeId !== undefined && later.length > 0 && later.every((r) => r.listed && !r.reached.has(stop.nodeId!)),
+  };
+}
+
 /**
- * Where the most rows failed, over every run read. A row that failed once failed, whatever a later run of it did. Real
- * records come first; `tested` is how many rows from Clay got a step done.
+ * Where the most rows failed, over every run read. A row that failed once is counted, whatever a later run of it did. It
+ * counts as passed later only when every step it failed at completed in a run that finished after its last failure. A step
+ * with a row that hasn't passed since comes before one every row got past. Real records come first; `tested` is how many
+ * rows from Clay got a step done.
  */
-export function whereStopped(ends: readonly { rowId: string; supply: Supply; stop: Stop | null }[], tested: number): Verification["stopped"] {
-  const rows = new Map<string, { supply: Supply; stop: Stop | null }>();
-  for (const { rowId, supply, stop } of ends) {
-    const was = rows.get(rowId)?.stop ?? null;
-    rows.set(rowId, { supply, stop: was && (!stop || !was.first || stop.first) ? was : stop });
-  }
-  const all = [...rows.values()];
-  const group = (of: typeof all) => ({ of, failed: of.flatMap((x) => (x.stop ? [x.stop] : [])) });
+export function whereStopped(ends: readonly RowEnd[], tested: number): Verification["stopped"] {
+  const rows = new Map<string, RowEnd[]>();
+  for (const end of ends) rows.set(end.rowId, [...(rows.get(end.rowId) ?? []), end]);
+  const all = [...rows.values()].map((runs) => ({ supply: runs.at(-1)!.supply, failure: failureOf(runs) }));
+  const group = (of: typeof all) => ({ of, failed: of.flatMap((x) => (x.failure ? [x.failure] : [])) });
+  type Failed = ReturnType<typeof group>["failed"];
+  const later = (failed: Failed) => failed.filter((x) => x.passedLater).length;
   const real = group(all.filter((x) => x.supply === "real"));
   const listed = group(all.filter((x) => x.supply !== "other"));
-  const first = tested === 0 && listed.of.length > 0 && listed.failed.length === listed.of.length && listed.failed.every((s) => s.first);
+  const first = tested === 0 && listed.of.length > 0 && listed.failed.length === listed.of.length && listed.failed.every((s) => s.onlyFirst && !s.passedLater);
   const main = first ? listed : real.failed.length ? real : group(all.filter((x) => x.supply !== "real"));
   if (!main.failed.length) return undefined;
-  const at = (step: string) => main.failed.filter((s) => s.step === step);
-  const step = [...main.failed].sort((x, y) => Number(!x.step) - Number(!y.step) || at(y.step).length - at(x.step).length)[0]!.step;
-  const error = at(step).find((s) => s.error)?.error;
+  // By id, because two steps can share a name.
+  const at = (x: Stop) => main.failed.filter((s) => s.nodeId === x.nodeId && s.step === x.step);
+  const open = (x: Stop) => at(x).length - later(at(x));
+  const [worst] = [...main.failed].sort((x, y) => Number(!open(x)) - Number(!open(y)) || Number(!x.step) - Number(!y.step) || open(y) - open(x) || at(y).length - at(x).length);
+  const here = at(worst!);
+  const error = (here.find((s) => s.error && !s.passedLater) ?? here.find((s) => s.error))?.error;
   const others = group(all.filter((x) => !main.of.includes(x)));
+  const passed = { here: later(here), all: later(main.failed), others: later(others.failed) };
+  const notReached = here.filter((x) => x.notReached).length;
   return {
-    step, rows: at(step).length, of: main.of.length, first, ...(error ? { error } : {}),
-    ...(main.failed.length > at(step).length ? { failed: main.failed.length } : {}),
-    ...(main.of.every((x) => x.supply === "real") ? { ...(others.failed.length ? { others: { rows: others.failed.length, of: others.of.length } } : {}) } : { kind: "other" as const }),
+    step: worst!.step, rows: here.length, of: main.of.length, first, ...(error ? { error } : {}),
+    ...(main.failed.length > here.length ? { failed: main.failed.length } : {}),
+    ...(passed.here ? { passedLater: passed.here } : {}),
+    ...(notReached ? { notReached } : {}),
+    ...(passed.all > passed.here ? { morePassedLater: passed.all - passed.here } : {}),
+    ...(main.of.every((x) => x.supply === "real") ? { ...(others.failed.length ? { others: { rows: others.failed.length, of: others.of.length, ...(passed.others ? { passedLater: passed.others } : {}) } } : {}) } : { kind: "other" as const }),
   };
 }
 
@@ -371,14 +425,15 @@ export function assumptionReader(f: Factory, play: PlayState, workflowId: string
 export interface TestRun { runId: string; rowId: string; at: number; receipt: boolean }
 
 /**
- * Every test run this play started, once each, whichever stage started it and whichever draft it ran on. `unnamed` is how
+ * Every test run this play started on the Clay it is on now, once each, whichever stage started it and whichever draft it
+ * ran on. A play rehearsed on simulated Clay keeps that workflow, and a run there is none of its live draft's. `unnamed` is how
  * many may have started since `since` in a call whose answer never named them.
  */
 export function testRunsOf(f: Factory, play: PlayState, since: number): { runs: TestRun[]; unnamed: number } {
   const runs = new Map<string, TestRun>();
   let unnamed = 0;
   const { calls, interrupted } = readLedger(f, play.client);
-  const ours = (e: { play: string | null }) => e.play === refString(play);
+  const ours = (e: { play: string | null; mode: string }) => e.play === refString(play) && e.mode === f.config.clay;
   const rowsOf = (args: string[]) => (args.find((a) => a.startsWith("--rows="))?.slice(7) ?? (args.includes("--rows") ? args[args.indexOf("--rows") + 1] : undefined))?.split(",").map((x) => x.trim()).filter(Boolean) ?? [];
   const tests = (args: string[]) => ["test-data run", "runs test"].includes(args.slice(1, 3).join(" ")) && args[0] === "workflows";
   for (const e of calls.filter(ours)) {
@@ -450,7 +505,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     ...Object.entries(snap.draftNodes ?? {}).filter(([, n]) => n.nodeType === "merge" || n.name === SETTINGS_NODE).map(([id]) => id),
   ]);
   /** How each run ended that could be read: a row whose first step failed was run, not tested. */
-  const ends: { rowId: string; supply: Supply; stop: Stop | null }[] = [];
+  const ends: RowEnd[] = [];
   for (const [i, [runId, rowId]] of pairs.entries()) {
     if (results[i]!.exitCode !== 0) {
       throwIfClayUnavailable(results[i]!);
@@ -473,8 +528,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     }
     covered.add(rowId);
     const supply = supplyOf(rowId);
-    const stop = stopOf(result, setupSteps);
-    ends.push({ rowId, supply, stop });
+    const end = endOf(result, setupSteps);
+    const { stop } = end;
+    ends.push({ rowId, supply, ...end });
     // An event Greenware made can support a verdict, but it is never one of the real records tested.
     if (supply === "other" && !made.has(rowId)) continue;
     // A row that failed before any step finished tested nothing: it isn't a tested record, and it proves nothing of the trigger either.
@@ -570,7 +626,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       throwIfClayUnavailable(r); // An outage passes, and the check runs again; a run that is gone stays unread.
       const run = r.exitCode === 0 ? (r.json as RunRead | undefined) : undefined;
       if (run?.runId !== uncited[i]!.runId || !["completed", "failed"].includes(run.status ?? "")) runsUnread++;
-      else ends.push({ rowId: uncited[i]!.rowId, supply: supplyOf(uncited[i]!.rowId), stop: stopOf(run, setupSteps) });
+      else ends.push({ rowId: uncited[i]!.rowId, supply: supplyOf(uncited[i]!.rowId), ...endOf(run, setupSteps, uncited[i]!.at) });
     }
     const told = toldRows(f, play, [...real, ...unshown].flatMap((id) => { const row = held.rows.get(id); return row && !theirs.has(id) ? [row] : []; }));
     recordRealRows(playDir(f, play), real.size, told, { earned, stopped: whereStopped(ends, real.size + unshown.size), runsUnread });

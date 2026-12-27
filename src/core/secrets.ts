@@ -16,6 +16,7 @@
  */
 import { FactoryError } from "./fsutil.ts";
 import { printable, quoted } from "./printable.ts";
+import { oneLine } from "./reasons.ts";
 import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
@@ -538,10 +539,9 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
   return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
 }
 
-/** An error as it may be saved and shown: Clay may quote the call it answers, and what looks like a secret is never kept. */
+/** An error as it may be saved and shown: on one line, without control characters. Clay may quote the call it answers, and what looks like a secret is never kept. */
 export const errorShown = (text: string): string => {
-  const line = text.replace(/\s+/g, " ").trim();
-  return hideSecrets([line])[0] ?? "its error holds what looks like a secret, so it isn't shown here";
+  return hideSecrets([oneLine(text)])[0] ?? "its error holds what looks like a secret, so it isn't shown here";
 };
 
 /**

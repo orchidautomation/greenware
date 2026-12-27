@@ -259,11 +259,15 @@ test("a pending Build node test blocks more Build spending until Clay settles it
   "approvals get")
     if [[ "$3" = aar_partial ]]; then
       echo '{"action":"workflows.run","decision":null,"input":{"workflowId":"${wf}","input":{"startingNodeId":"nd_1","inputs":{}}}}'
+    elif [[ "$3" = aar_odd ]]; then
+      echo '{"action":"constructor","decision":null,"input":{"workflowId":"${wf}","input":{"undefined":"nd_1"}}}'
     else echo '{"action":"workflows.run","decision":null,"input":{"workflowId":"${wf}","input":{"inputs":{}}}}'; fi;;
   "approvals approve") echo '{"result":{"workflowRun":{"id":"wfr_partial"}}}';;
 `);
   const live = { ...o, mode: "live" as const };
   expect(clayx(["approvals", "approve", "aar_full"], live).stderr).toContain("only a pending single-node test");
+  // An action named like a built-in property is refused like any other unknown one.
+  expect(clayx(["approvals", "approve", "aar_odd"], live).stderr).toContain("only a pending single-node test");
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).not.toContain("approvals approve");
   expect(clayx(["approvals", "approve", "aar_partial"], live).exitCode).toBe(0);
   expect(metered(t.f, play, "live").buildTestPending).toBe("wfr_partial");
