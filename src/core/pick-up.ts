@@ -133,8 +133,6 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     tellVoided(f, play, decidedHere(f, play));
     return play;
   }
-  // #368 adds these two to an approval: the hash of all the person was shown, and the saved audiences they let it change.
-  const { reviewHash, updatedAudiences } = a as Approval & { reviewHash?: string; updatedAudiences?: string[] };
   const pending = play.deliverable === "workflow" && a.gate === "A" ? pendingBuildTodos(f, play).map((x) => x.key) : null;
   try {
     if (play.deliverable === "workflow") recount(f, play, a.gate);
@@ -142,8 +140,8 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
       gate: a.gate,
       decision: "approved",
       recorded: a,
-      expectedArtifactHash: reviewHash ?? a.artifactHash,
-      updateAudiences: updatedAudiences,
+      expectedArtifactHash: a.reviewHash ?? a.review?.hash ?? a.artifactHash,
+      updateAudiences: a.updatedAudiences,
       by: a.by,
       comment: a.comment,
       asIs: true, // gw already took these words, or was told to let them stand

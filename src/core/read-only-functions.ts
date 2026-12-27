@@ -7,7 +7,9 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { bareId } from "./function-contracts.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
+import { isAddress, lookupAddress, vouchForAddress } from "./lookup-address.ts";
 import { refuseInStage } from "./questions.ts";
+import { quoteArg } from "./reasons.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 import { withClientLock } from "./standards.ts";
 
@@ -25,6 +27,12 @@ import { withClientLock } from "./standards.ts";
  * "Clay doesn't show this" is an answer too, and it fits only the same one. A read that failed is no answer: nothing is
  * declared on it, and nothing declared earlier counts while it lasts.
  *
+ * A web address is the third thing they can vouch for: that a GET to it only looks something up. The address is all of
+ * it, with every query field and every fixed header (lookup-address.ts), so a step that sends another one isn't covered. There is nothing
+ * to read in Clay, and nothing there that could change, so it holds for every play of the client. There is no list of
+ * safe hosts. Whether a step really is a GET to that address, with its headers fixed, is read in the draft
+ * (draft-reach.ts).
+ *
  * The record is signed and only a person can write it: a stage agent that could would switch off the check on its own
  * draft. One that is missing, edited or unsigned declares nothing.
  */
@@ -32,8 +40,8 @@ import { withClientLock } from "./standards.ts";
 export const READ_ONLY_FILE = "read-only-functions.json";
 
 export const ReadOnlyFunctions = z.object({
-  functions: z.array(z.object({ 
-    id: z.string().regex(/^[tc]_[A-Za-z0-9_-]+$/), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1),
+  functions: z.array(z.object({
+    id: z.string().refine((id) => /^[tc]_[A-Za-z0-9_-]+$/.test(id) || lookupAddress(id) === id), name: z.string().optional(), note: z.string().optional(), by: z.string().min(1), at: z.string().min(1),
     /** What Clay answered to each read of it then: a fingerprint, or that it doesn't show this. */
     seen: z.record(z.string(), z.string().min(1)),
     /** The same in a few words, for whoever is asked again. */
@@ -110,6 +118,8 @@ const HOLDS: [string, (body: Raw, id: string) => boolean][] = [
   ["claygents get", (body, id) => typeof body.id === "string" && bareId(body.id) === bareId(id)],
   ["functions get", (body, id) => typeof body.id === "string" && bareId(body.id) === bareId(id)],
   ["workflows graph get", (body) => isRecord(body.summary) || Array.isArray(body.nodes)],
+  // A published version has steps.
+  ["workflows snapshots get", (body) => Array.isArray(body.nodes) && body.nodes.length > 0],
 ];
 /** The keys an error's own body has. A run that failed has an `error` too, beside everything else about it. */
 const ERROR_ONLY = new Set(["error", "message", "code", "status", "statusCode", "details", "hint", "retryable", "requestId", "ok", "success"]);
@@ -138,6 +148,43 @@ const COLUMNS = "tables columns get";
 const keep = (part: string, answer: unknown, whole: boolean): string =>
   typeof answer === "string" ? answer : answer === null || answer === undefined ? "not shown" : sha256([canonical(whole && part === COLUMNS ? without(rowsOf(answer) ?? answer, new Set([...COUNTS, "updatedAt"])) : without(answer, COUNTS))]);
 
+/** Rows in one order, whatever order Clay lists them in. */
+export const inOrder = <T>(rows: readonly T[]): T[] => rows.map((row) => [canonical(row), row] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([, row]) => row);
+
+/** What Clay's help calls a setting of a column, a source, an agent or a tool: whatever is in there counts, a number or a time included. */
+const SETTINGS: ReadonlySet<string> = new Set(["settings", "config", "inputSchema", "outputSchema", "search", "audience"]);
+/** Lists that say the same in any order. */
+const ANY_ORDER: ReadonlySet<string> = new Set(["data", "tools", "sources"]);
+const FIGURES = "(?:run|row|record|call|execution|credit|error|success|failure)s?";
+const FIGURE = new RegExp(`^(?:num|total)(?:Source)?${FIGURES}$|^${FIGURES}(?:Count|Total|Used|Spent)$|^runs$`, "i");
+/** Beside those settings: when it was made, edited or last ran, and how much it has run. `maxRuns` or `retryCount` is a setting. */
+const isUse = (key: string, v: unknown): boolean =>
+  (/^(?:created|updated|modified|edited|last[A-Z][A-Za-z]*)At$/.test(key) && (v === null || typeof v === "string" || typeof v === "number")) ||
+  (typeof v === "number" && FIGURE.test(key));
+/** What it is set to do, without its use. A field nobody knows counts. */
+const setTo = (v: unknown, key = ""): unknown => {
+  if (SETTINGS.has(key)) return v;
+  if (Array.isArray(v)) return ANY_ORDER.has(key) ? inOrder(v.map((x) => setTo(x))) : v.map((x) => setTo(x));
+  return isRecord(v) ? Object.fromEntries(Object.entries(v).flatMap(([k, x]) => (isUse(k, x) ? [] : [[k, setTo(x, k)]]))) : v;
+};
+
+/**
+ * One answer about a function or a Claygent as a short text that changes when what it does may have, and not when it
+ * runs. Of a workflow function that is the version its callers run. Undefined for a read that failed, and for one that
+ * says nothing of its own.
+ */
+export function contentOf(args: readonly string[], answer: unknown): string | undefined {
+  const part = partOf(args);
+  if (args[0] === "workflows") return part === "workflows get" && answer !== undefined ? (isRecord(answer) && typeof answer.publishedSnapshotId === "string" ? answer.publishedSnapshotId : "not published") : undefined;
+  if (answer === undefined || typeof answer === "string") return answer;
+  if (answer === null) return "not shown";
+  // Of what Clay shows only from outside, the time of the last edit is all that tells of one.
+  const outside = part === COLUMNS || (isRecord(answer) && isRecord(answer.version) && Array.isArray(answer.tools)) ? undefined : isRecord(answer) ? answer.updatedAt : undefined;
+  // Clay puts its workspace around every answer, and somebody may rename that one.
+  const own = isRecord(answer) && isRecord(answer.workspace) ? { ...answer, workspace: answer.workspace.id } : answer;
+  return sha256([canonical({ is: setTo(own), ...(outside === undefined ? {} : { edited: outside }) })]).slice(0, 16);
+}
+
 const some = (names: readonly string[], one: string) => `the ${one}${names.length === 1 ? "" : "s"} ${names.slice(0, 5).join(", ")}${names.length > 5 ? ` and ${names.length - 5} more` : ""}`;
 const doing = (rows: readonly Raw[]) => rows.filter((c) => c.type !== "basic" && c.type !== "source").map((c) => `"${plain(c.name) || plain(c.id)}"${isRecord(c.settings) && plain(c.settings.actionKey) ? ` (${plain(c.settings.actionKey)})` : ""}`);
 /** What one answer shows, in a few words. */
@@ -156,12 +203,15 @@ function inWords(part: string, answer: unknown): string {
 
 /** Read what Clay shows of it. */
 export function whatClayShows(id: string, readClay: (args: string[]) => unknown): Shown {
+  if (isAddress(id)) return { unread: false, seen: {}, showed: "a web address", whole: true, vouch: vouchForAddress(id) };
   const read = (args: string[]) => answered(args, readClay(args));
   if (id.startsWith("c_")) {
     const agent = read(["claygents", "get", id]);
     const a = isRecord(agent) ? agent : {};
     const version = isRecord(a.version) ? a.version : {};
-    const whole = a.id === id && typeof version.id === "string" && typeof version.number === "number" && Array.isArray(a.tools) && typeof a.prompt === "string" && a.prompt.trim() !== "";
+    // What an MCP server or a function it calls does can change while the agent stays the same.
+    const own = Array.isArray(a.tools) && a.tools.every((x) => isRecord(x) && (x.type === "document_source" || x.type === "integration"));
+    const whole = a.id === id && typeof version.id === "string" && typeof version.number === "number" && own && typeof a.prompt === "string" && a.prompt.trim() !== "";
     const has = Array.isArray(a.tools) ? (a.tools.length ? `the ${a.tools.length} tool${a.tools.length === 1 ? "" : "s"} it has now` : "no tools now") : "tools Clay doesn't show";
     return {
       unread: agent === undefined, seen: { "claygents get": keep("claygents get", agent, whole) }, showed: inWords("claygents get", agent), whole,
@@ -235,7 +285,7 @@ export function namesOf(f: Factory, clientId: string): Map<string, string> | nul
 export const WRONG_DECLARATION = "a wrong declaration could let a test send something real";
 
 /** The command that declares one. */
-export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${id}${play ? ` --play ${play}` : ""}`;
+export const readOnlyCommand = (clientId: string, id: string, play?: string) => `gw client read-only ${clientId} ${isAddress(id) ? quoteArg(id) : id}${play ? ` --play ${play}` : ""}`;
 
 /** Why nothing is declared while Clay can't be read: there is nothing to vouch for. */
 export const noAnswer = (id: string) => new FactoryError(`Clay gave no answer about ${id}, so nobody can say what it does now and nothing was recorded. Run this again in a moment. If it keeps failing, gw doctor checks the client's Clay login`);
@@ -243,16 +293,17 @@ export const noAnswer = (id: string) => new FactoryError(`Clay gave no answer ab
 export interface Declared { id: string; name?: string; changed: boolean; /** The one play it holds for. */ play?: string; vouch?: string }
 
 /**
- * Record that a table function or a Claygent only reads, as Clay shows it now, or with `revoke` take back every answer
+ * Record that a table function or a Claygent only reads, as Clay shows it now, that a GET to an address does, or with `revoke` take back every answer
  * about it. `play` is the play it is for, needed only when Clay doesn't show it in full. Refused inside a stage.
  */
 export function declareReadOnly(f: Factory, clientId: string, given: string, o: { read: (args: string[]) => unknown; play?: string; note?: string; vouched?: Vouched; revoke?: boolean; by?: string }): Declared {
   refuseInStage("Saying that a function or an agent only reads");
   refuseSecrets(o.note, "--note", o.vouched);
   loadClient(f, clientId);
-  const id = bareId(given.trim());
+  const id = lookupAddress(given) ?? bareId(given.trim());
+  if (/^(?:https?:)?\/\//i.test(id) && lookupAddress(id) !== id) throw new FactoryError(`"${given.trim().slice(0, 300)}" isn't an address a person can vouch for. Write it as https://host/path, with every query field the step sends and {row} for a value from the record: "https://api.example.com/v1/company?domain={row}". A header the step fixes follows it: [accept: application/json]. It can't be on this machine or a private network, and can't hold a login, a key, token or secret (the connection holds it), a #part, the same field twice, or a field that changes the method`);
   if (id.startsWith("wf_")) throw new FactoryError(`${id} is a workflow function: Greenware reads its steps itself, so there is nothing to declare`);
-  if (!/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list)`);
+  if (!isAddress(id) && !/^[tc]_[A-Za-z0-9_-]+$/.test(id)) throw new FactoryError(`"${given}" isn't the id of a table function (t_abc123: gw client functions ${clientId} lists them) or of a Claygent (c_abc123: gw clay --client ${clientId} claygents list), or a web address a step looks something up at (https://host/path)`);
   const usable = () => {
     const { functions, problem, older } = loadReadOnly(f, clientId);
     if (problem && !older) throw new FactoryError(problem);

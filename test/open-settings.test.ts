@@ -232,7 +232,11 @@ test("the example in the plan prompt passes every check it teaches", () => {
   const example = JSON.parse(/One right example[^\n]*\n```json\n([\s\S]*?)```/.exec(prompt)![1]!);
   expect(openTodos(example)[0]!.setting?.name).toBe("fallback_owner_id");
   const contract = { schema: "greenware.contract/v1", play: "acme/x", assertions: [{ id: "A1", statement: "Customers go to their CSM", kind: "deterministic", evidence: "run", tool: "gw clay workflows test-data run", status: "pending" }] };
-  const dir = play({ ...example, triggers: [{ name: "form", type: "webhook" }] }, { "contract.json": JSON.stringify(contract) });
+  const dir = play({ ...example, triggers: [{ name: "form", type: "webhook" }] }, {
+    "contract.json": JSON.stringify(contract),
+    // The answer in Clarify its decision names.
+    "questions.json": JSON.stringify({ round: 1, questions: [{ id: "Q2", question: "Which rep gets each lead?", why: "Routing", default: "By territory", source: "human", priority: "P0", status: "answered", answer: "By territory", answeredBy: "human" }] }),
+  });
   render(dir, "workflow");
   expect([...openPlanErrors(dir), ...errorsIn(dir, "workflow"), ...testCaseErrors(dir)]).toEqual([]);
 });

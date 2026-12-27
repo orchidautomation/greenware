@@ -167,7 +167,7 @@ test("a note, a play or --revoke without the id it is about is refused, never dr
   t = tempFactory();
   catalog();
   for (const lost of [["--note", "a lookup"], ["--play", "asks"], ["--revoke"]]) {
-    expect(cli(["client", "read-only", "acme", ...lost], t.f.root)).toContain(`gw client read-only acme with ${lost[0]} needs the function or agent it is about, so nothing was saved`);
+    expect(cli(["client", "read-only", "acme", ...lost], t.f.root)).toContain(`gw client read-only acme with ${lost[0]} needs the function, agent or address it is about, so nothing was saved`);
   }
   expect(cli(["client", "read-only", "acme"], t.f.root)).not.toContain("nothing was saved");
 });
@@ -302,15 +302,19 @@ describe("Gate A asks only about what Clay doesn't show", () => {
     expect(writes(table("GET")())).toEqual([expect.stringContaining("so that answer is over")]);
   });
 
-  test("a play that is tested on real records only is asked nothing, and nothing is read for it", () => {
+  test("a play that listens to no signal is asked too, because no test of it runs through a function that may write (ORCHID-752)", () => {
     t = tempFactory();
     clay();
     const play = createPlay(t.f, "acme", "lookalikes", { id: "plain" });
-    plan(play, "| d | t_closed |");
+    plan(play, "| a | t_reads |\n| d | t_closed |");
     writeFileSync(join(playDir(t.f, play), "prereqs.json"), readFileSync(join(playDir(t.f, play), "prereqs.json"), "utf8").replaceAll("audience_signal", "audience_scheduled"));
     checkDeclarations(t.f, play);
-    expect(openDeclarations(t.f, play)).toEqual([]);
-    expect(readEvents(t.f, play).filter((e) => "declarations" in (e.data ?? {}))).toEqual([]);
-    expect(existsSync(join(t.f.root, "clay-calls.txt"))).toBe(false);
+    expect(openDeclarations(t.f, play).map((x) => x.id)).toEqual(["t_closed"]);
+    expect(asked(play)).toEqual([expect.stringContaining("won't run a test through it"), "  gw client read-only acme t_closed --play plain"]);
+    // A plan that reuses nothing costs no read and is asked nothing.
+    const bare = createPlay(t.f, "acme", "lookalikes", { id: "bare" });
+    plan(bare, "None.");
+    checkDeclarations(t.f, bare);
+    expect(readEvents(t.f, bare).filter((e) => "declarations" in (e.data ?? {}))).toEqual([]);
   });
 });

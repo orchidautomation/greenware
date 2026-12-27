@@ -1,6 +1,40 @@
 // Bun Snapshot v1, https://bun.sh/docs/test/snapshots
 
-exports[`the board renders within 100×30: the Now panel's state and its next line show, nothing runs off 1`] = `
+exports[`the board renders within 100×30: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
+" greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
+ 1 Board  2 Inbox (0)  3 Gates (1)                                                                  
+╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
+│ ✓ done ◐ working ? asks you ⛨ gate     ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost    │
+│ ✗ stopped · to do                      ││⛨ Gate A: review the plan and its cost, then approve or█│
+│                                        ││reject.                                                █│
+│▸ acme/la-01                            ││                                                       █│
+│  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real          █│
+│  0m · at Gate A · review and decide    ││workspace) · workspace ws_demo (not confirmed by a     █│
+│                                        ││person)                                                █│
+│                                        ││The plan names no risk that Build stops, or that       █│
+│                                        ││nothing is sent or found.                              █│
+│                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is█│
+│                                        ││refused on it                                          █│
+│                                        ││test limit: 500 metered credits for the whole play, one█│
+│                                        ││row first. Clay may not report a run's cost until it   █│
+│                                        ││ends, so tests can go over by one run (more if rows run█│
+│                                        ││together cost more than any run before them)           █│
+│                                        ││Approving Gate A creates, in the client's Clay         █│
+│                                        ││workspace (prereqs.json):                              █│
+│                                        ││  6 fields: [GREENWARE] Play, [GREENWARE] Play Status, █│
+│                                        ││[GREENWARE] la-01: Status, [GREENWARE] Play At, [      █│
+│                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt         █│
+│                                        ││  1 saved audience: [GREENWARE] la-01: qualified (     ▀│
+│                                        ││output)                                                 │
+│                                        ││Gate A needs nothing from you but your approval.        │
+│                                        ││Approving builds on 5 assumed answers.                  │
+│                                        ││                                                        │
+╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
+ j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
+"
+`;
+
+exports[`the board renders within 100×38: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
 " greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
  1 Board  2 Inbox (0)  3 Gates (1)                                                                  
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
@@ -10,6 +44,8 @@ exports[`the board renders within 100×30: the Now panel's state and its next li
 │▸ acme/la-01                            ││                                                        │
 │  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Clay: twin (simulated; nothing reaches a real workspace)│
 │  0m · at Gate A · review and decide    ││· workspace ws_demo (not confirmed by a person)         │
+│                                        ││The plan names no risk that Build stops, or that nothing│
+│                                        ││is sent or found.                                       │
 │                                        ││cost: ~40/run · 1300/month planned, a guess: nothing is │
 │                                        ││refused on it                                           │
 │                                        ││test limit: 500 metered credits for the whole play, one │
@@ -23,11 +59,17 @@ exports[`the board renders within 100×30: the Now panel's state and its next li
 │                                        ││GREENWARE] Play Mode, [GREENWARE] Play Receipt          │
 │                                        ││  1 saved audience: [GREENWARE] la-01: qualified (      │
 │                                        ││output)                                                 │
+│                                        ││Gate A needs nothing from you but your approval.        │
 │                                        ││Approving builds on 5 assumed answers.                  │
 │                                        ││                                                        │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
-│                                        ││next: gw approve acme/la-01 --gate A                    │
+│                                        ││next: gw approve acme/la-01 --gate A --expect           │
+│                                        ││########################################################│
+│                                        ││########                                                │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
 │                                        ││                                                        │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    

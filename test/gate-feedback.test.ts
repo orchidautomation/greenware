@@ -13,7 +13,7 @@ import { injectFault } from "../src/clay/twin-faults.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, rewriteOutputs, tempFactory, type TempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, fakeClayBin, rewriteOutputs, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -28,33 +28,32 @@ async function gateA(gold = true) {
   return ref;
 }
 
-test("Gate A requests the named holdout before setup; the two waivers are separate signed decisions", async () => {
+test("Gate A shows the holdout it has no data for; a reason given there and one given at Gate B are separate signed decisions", async () => {
   const ref = await gateA(false);
   const dir = playDir(t.f, ref);
   expect(loadPlay(t.f, ref).statusMessage).toContain("gold/closed_won.csv");
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", comment: "fine" })).toThrow("--waive-gold");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: " " })).toThrow("--waive-gold");
   expect(existsSync(join(dir, "setup.json"))).toBe(false);
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "fix", to: "verify" })).toThrow("--to");
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
-  await popup("approve", "");
-  expect(loadApproval(t.f, ref, "A")).toBeNull();
-  await popup("approve", "Pilot has no holdout labels");
+  decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Pilot has no holdout labels" });
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBe("Pilot has no holdout labels");
   t.f.config.maxUnverifiedShare = 0.2;
   const b = await advance(t.f, ref, { runner: scripted });
   expect(b.statusMessage).toContain("--accept-unverified");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", comment: "fine", ackNoStandards: true })).toThrow("1/4");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: " ", ackNoStandards: true })).toThrow("--accept-unverified");
   const report = join(dir, "verification.json");
   const raw = readFileSync(report, "utf8");
   writeFileSync(report, raw.replace('"unverified"', '"passed"'));
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("report");
   writeFileSync(report, raw);
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels", "y");
+  expect(loadApproval(t.f, ref, "B")).toBeNull();
+  await popup("approve", "Limited pilot with manual labels", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
 }, 30_000);
 
@@ -158,7 +157,7 @@ test("Clay's run start time, row association and approved assertion path determi
   try {
     t.f.config.clay = "live";
     process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
-  "workflows graph") echo '{"summary":{"triggers":[{"id":"trigger"}]}}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[{"id":"trigger"}],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows test-data") if [[ "$3" == run ]]; then echo '{"data":[{"row":{"id":"wfts_x"},"run":{"id":"wfr_late_receipt"}}]}'; else echo '{"data":[{"id":"wfts_x","origin":"record"}]}'; fi;;
   "workflows snapshots") echo '{"data":[{"id":"${snapshotId}"}]}';;
   "workflows estimate-credits") echo '{"estimatedCredits":{"data":1,"action":0,"hasFanOut":false}}';;

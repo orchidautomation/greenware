@@ -120,6 +120,7 @@ test("no stage or terminal call can pause or resume a trigger through a status c
     const r = clayx(args, opts);
     expect(r.exitCode).toBe(EXIT_DENIED);
     expect(r.stderr).toContain("stage_permission_denied");
+    expect(r.stderr).toContain("gw pause <client>/<play>");
     expect(r.stderr).toContain("Clay UI");
     return r;
   };
@@ -231,6 +232,7 @@ test("Build can test one persisted node or sandbox code, but spends only within 
   expect(clayx(["workflows", "runs", "test", wf], o).stderr).toContain("stage_permission_denied");
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `"workflows code") echo '{"success":true,"output":{"ok":true}}';;
   "workflows runs") echo '{"data":[]}';;`);
+  writeFileSync(join(playDir(t.f, play), "handler.py"), "def handler(context):\n    return {'ok': True}\n");
   const live = { ...o, mode: "live" as const };
   const active = acquireLease(t.f, { ...play, id: `${play.id}.build-test` }, newRunId());
   if ("busy" in active) throw new Error("unexpected Build lease");
@@ -275,6 +277,7 @@ test("a person can approve only their draft's pending test-data operation and th
   t.f.config.maxCreditsPerPlay = 5;
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
   "workflows get") echo '{"id":"${wf}","publishedSnapshotId":null}';;
+  "workflows graph") echo '{"summary":{"workflowId":"${wf}","triggers":[],"edges":[]},"nodes":[{"id":"nd_1","name":"Score","nodeType":"code"}]}';;
   "workflows runs")
     if [[ "$3" = get ]]; then echo '{"runId":"wfr_human","workflow":{"id":"${wf}"},"status":"completed","dataCreditsUsed":0,"actionCreditsUsed":5}';
     else echo '{"data":[]}'; fi;;

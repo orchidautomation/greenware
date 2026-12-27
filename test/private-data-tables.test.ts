@@ -1,0 +1,78 @@
+import { describe, expect, test } from "bun:test";
+import { hideArgs, hideClay, hideClayAnswer, hideCommand, hidePrivate, hideToolInput, holdsMarker } from "../src/core/private-data.ts";
+import { hideFilter, hideQuery } from "../src/core/kept-filter.ts";
+import { ALWAYS_HIDDEN, NEVER_HIDDEN, PEOPLE_HIDDEN, SHORT, TEXT_KEPT } from "./private-data-tables.ts";
+
+const said = (value: unknown) => JSON.stringify(value);
+
+describe("what must never reach a model, in every shape it comes in (ORCHID-754)", () => {
+  for (const [what, value, gone] of ALWAYS_HIDDEN) {
+    test(what, () => {
+      const shown = said(hideClay(value));
+      expect(shown).not.toContain(gone);
+      expect(holdsMarker(shown)).toBe(true);
+      expect(said(hideClay(JSON.parse(shown)))).toBe(shown); // run again on its own answer, nothing changes
+      // The same inside a list, and as what `gw clay` prints.
+      expect(hideClayAnswer({ exitCode: 0, stdout: said({ data: [value] }), stderr: "" }).stdout).not.toContain(gone);
+    });
+  }
+
+  test("an error with the key on its next line, among lines that say other things", () => {
+    const { stderr } = hideClayAnswer({ exitCode: 1, stdout: "", stderr: `Clay refused the call\nInvalid API key:\n  ${SHORT}\n{"error":{"code":"unauthorized","message":"token: ${SHORT}"}}\nretry later` });
+    expect(stderr).not.toContain(SHORT);
+    expect(stderr).toStartWith("Clay refused the call\nInvalid API key:\n  [hidden-by-greenware: ");
+    expect(stderr).toEndWith("retry later");
+  });
+});
+
+describe("what comes through as it was written", () => {
+  for (const [what, value] of NEVER_HIDDEN) {
+    test(what, () => {
+      expect(hideClay(value)).toBe(value); // the same object: nothing in it was even rewritten
+    });
+  }
+  for (const text of TEXT_KEPT) test(`in the event log: ${text}`, () => expect(hidePrivate(text)).toBe(text));
+});
+
+describe("people, in the event log", () => {
+  for (const [text, gone] of PEOPLE_HIDDEN) test(text, () => expect(hidePrivate(text)).not.toContain(gone));
+});
+
+describe("audience filters in a committed file (ORCHID-765)", () => {
+  const is = (field: string, operator: string, value: unknown) => ({ type: "BinOp", key: field, dataPath: [field], operator, value });
+  const and = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "And", items });
+  test("opt-outs and contacts are counted; what the filter does still reads", () => {
+    const filter = and(is("industry", "Equal", "Software"), is("email", "NotEqual", "jo@northwind.example"), is("domain", "NotContain", ["globex.example", "initech.example"]), is("name", "NotEqual", "Globex"), is("work_email", "Equal", "sam@northwind.example"));
+    const shown = said(hideFilter(filter));
+    for (const gone of ["northwind", "globex", "initech", "Globex"]) expect(shown).not.toContain(gone);
+    for (const kept of ["Software", '"operator":"NotContain","value":["[hidden-by-greenware: 2 opt-out values]"]', "work_email"]) expect(shown).toContain(kept);
+    expect(hideFilter(hideFilter(filter))).toEqual(hideFilter(filter));
+  });
+  test("a negated collection hides what its condition names", () => {
+    const shown = said(hideFilter({ type: "ColOp", operator: "NoItems", dataPath: ["lists"], condition: is("domain", "Equal", "globex.example") }));
+    expect(shown).not.toContain("globex");
+  });
+  test("an ordinary rule is the same object", () => {
+    for (const f of [and(is("industry", "NotEqual", "Consulting"), is("employees", "GreaterThan", 100)), is("last_seen", "NotWithinLast", 90), is("title", "ContainAny", ["VP", "Head", "Director"]), is("domain", "EndsWith", ".example"), is("email", "NotEmpty", null)]) expect(hideFilter(f)).toBe(f);
+  });
+  test("a count query: the list goes, the rule stays", () => {
+    const shown = hideQuery('count from people where industry = "Software" and email not in ("jo@northwind.example", "sam@globex.example") and domain != "initech.example"');
+    expect(shown).toBe('count from people where industry = "Software" and email not in ("[hidden-by-greenware: 2 opt-out values]") and domain != "[hidden-by-greenware: 1 opt-out value]"');
+    const plain = 'count from companies where industry != "Consulting" and employees > 100';
+    expect(hideQuery(plain)).toBe(plain);
+  });
+});
+
+test("the check on what goes to Clay knows every mark gw makes", () => {
+  const marks = [
+    hidePrivate("+44 20 7946 0958"),
+    hidePrivate("jo@northwind.example"),
+    hideArgs(["x", "--input", "{}"]).at(-1)!,
+    hideCommand("echo hello world there"),
+    said(hideToolInput({ content: "hello" })),
+    said(hideFilter({ operator: "NotEqual", key: "email", value: "jo@northwind.example" })),
+    hideQuery('count from people where email != "jo@northwind.example"'),
+    ...ALWAYS_HIDDEN.map(([, value]) => said(hideClay(value))),
+  ];
+  for (const mark of marks) expect([mark, holdsMarker(mark)]).toEqual([mark, true]);
+});

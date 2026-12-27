@@ -24,7 +24,7 @@ import { resolveInterruptedCall } from "../src/core/ledger.ts";
 import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA } from "./helpers.ts";
+import { decideShown, factoryAtGateA } from "./helpers.ts";
 
 setDefaultTimeout(90_000);
 
@@ -60,8 +60,8 @@ const routes: Record<string, (f: Factory, ref: PlayRef, said: string, vouched?: 
   "gw approve --waive-gold": (f, ref, waiveGold, vouched) => decideGate(f, ref, { gate: "A", decision: "approved", waiveGold, vouched }),
   "gw approve --waive-field-budget": (f, ref, waiveFieldBudget, vouched) => decideGate(f, ref, { gate: "A", decision: "approved", waiveFieldBudget, vouched }),
   "gw approve --waive-field-map": (f, ref, waiveFieldMap, vouched) => decideGate(f, ref, { gate: "A", decision: "approved", waiveFieldMap, vouched }),
-  "gw approve --accept-unverified": (f, ref, acceptUnverified, vouched) => decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified, vouched }),
-  "gw approve --accept-failed": (f, ref, acceptFailed, vouched) => decideGate(f, ref, { gate: "B", decision: "approved", acceptFailed, vouched }),
+  "gw approve --accept-unverified": (f, ref, acceptUnverified, vouched) => decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified, vouched }),
+  "gw approve --accept-failed": (f, ref, acceptFailed, vouched) => decideShown(f, ref, { gate: "B", decision: "approved", acceptFailed, vouched }),
   "gw reopen": (f, ref, comment, vouched) => reopenGate(f, ref, { gate: "A", comment, vouched }),
   "gw accept": (f, ref, comment, vouched) => acceptFindings(f, ref, { comment, vouched }),
   "gw stop": (f, ref, comment, vouched) => stopPlay(f, ref, { comment, vouched }),
@@ -140,6 +140,10 @@ test("a secret in a proposed standard, sure or likely: none is adopted, none is 
     const error = thrown(() => acceptProposedStandards(f, "acme", "jo")) as Error;
     expect(error).toBeInstanceOf(SecretError);
     expect(error.message).toStartWith("The proposed outreach.policy (clients/acme/standards.proposed.json) looks like it holds");
+    // It wasn't typed: it is in a file, and stays there until a person takes it out.
+    expect(error.message).toContain("so nothing was accepted. It is still in that file, where research wrote it");
+    expect(error.message).toContain("A person has to edit it out of the file, and replace it in the tool it is for if it is a real one");
+    expect(error.message).not.toContain("nothing was saved");
     const [list, accept] = [standards(), standards("--accept")];
     expect([list.code, accept.code, accept.said.includes("next: gw client standards acme --accept --not-a-secret")]).toEqual([0, 1, secret !== KEY]);
     for (const text of [error.message, list.said, accept.said, proposedStandards(f, "acme").join("\n")]) expect(text).not.toContain(secret);

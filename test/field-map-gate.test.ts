@@ -93,7 +93,7 @@ test("a requested exception needs the person's --waive-field-map token at Gate A
   const ref = await gateA({ tier: "f_tier" });
   addField(ref, { name: "[GREENWARE] Account Tier" }, [{ field: "[GREENWARE] Account Tier", concept: "tier", reason: "AEs must not overwrite the CRM tier with a play's guess" }]);
   expect(planErrors(ref)).toBe("");
-  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain("asks for a field-map exception: [GREENWARE] Account Tier duplicates fields.tier");
+  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text).join("\n")).toContain('approving creates new fields that duplicate ones the client has: "[GREENWARE] Account Tier" (fields.tier: AEs must not overwrite');
 
   let token = "";
   try {
@@ -102,7 +102,7 @@ test("a requested exception needs the person's --waive-field-map token at Gate A
     token = /--waive-field-map ([a-f0-9]{64})/.exec((e as Error).message)?.[1] ?? (e as Error).message;
   }
   expect(token).toMatch(/^[a-f0-9]{64}$/);
-  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: "0".repeat(64) })).toThrow(/approve with --waive-field-map/);
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: "0".repeat(64) })).toThrow(new RegExp(`--waive-field-map ${token}`));
   process.env.GW_STAGE = "build";
   try {
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: token })).toThrow(/requires a person at the terminal/);

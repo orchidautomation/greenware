@@ -13,7 +13,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { decide } from "../src/core/decisions.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, decideGate, isGateApproved, loadApproval, NEEDS_RULING, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateReview, isGateApproved, loadApproval, NEEDS_RULING, reopenGate } from "../src/core/gates.ts";
 import { inspectRun } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { goesOn } from "../src/core/pick-up.ts";
@@ -21,7 +21,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } fro
 import { acceptAllDefaults, answerQuestion, loadQuestions, openQuestions } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { tempFactory } from "./helpers.ts";
+import { decideShown, tempFactory } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };
@@ -65,8 +65,9 @@ const points = (async () => {
   await until((p) => p.stage === "audit");
   keep("audit");
   await until((p) => p.stage === "gate_b" && p.status === "gate");
+  gateReview(t.f, ref, "B");
   keep("gateB");
-  decideGate(t.f, ref, B);
+  decideShown(t.f, ref, B);
   keep("publish");
   return at;
 })();
@@ -87,7 +88,8 @@ async function take(f: Factory): Promise<string> {
     await advance(f, ref, { runner, maxSteps: goesOn(f, play) && play.status !== "ready" ? 0 : 1 });
   } else if (verb === "retry") resetForRetry(f, ref);
   else if (verb === "questions") acceptAllDefaults(f, ref);
-  else if (verb === "approve") decideGate(f, ref, gate === "A" ? A : B);
+  else if (verb === "show") gateReview(f, ref, play.stage === "gate_a" ? "A" : "B");
+  else if (verb === "approve") decideShown(f, ref, gate === "A" ? A : B);
   else if (verb === "reject") decideGate(f, ref, { gate, decision: "rejected", comment: words, to });
   else if (verb === "reopen") reopenGate(f, ref, { gate, comment: words! });
   return verb;
@@ -176,7 +178,7 @@ test("rejecting Gate A", async () => {
 test("approving and rejecting Gate B", async () => {
   await sweep({
     from: "gateB",
-    step: (f) => decideGate(f, ref, B),
+    step: (f) => decideShown(f, ref, B),
     done: past("publish"),
     after: (f, took, wrote) => {
       if (wrote.includes("approvals/B.json")) expect(took).not.toContain("approve");
@@ -322,7 +324,7 @@ test("a client decision added, changed or gone since an approval sends an interr
   for (const gate of ["A", "B"] as const) {
     const base = copy(at[gate === "A" ? "gateA" : "gateB"]);
     for (const [key, value] of [["accounts.never_contact", "initech.example"], ["routing.reps", "Dana Whitfield, Lee Moreno"], ["icp.employees", "200-2000"]] as const) decide(base, "acme", { key, value, by: "sam" });
-    await killedAt(base, ref, `approvals/${gate}.json`, () => decideGate(base, ref, gate === "A" ? A : B));
+    await killedAt(base, ref, `approvals/${gate}.json`, () => decideShown(base, ref, gate === "A" ? A : B));
     for (const [what, change, names] of cases) {
       const f = copy(base.root);
       change(f);
@@ -415,7 +417,7 @@ test("stopping a play v0.20.1 left half approved puts it back at the gate, and i
 async function recorded(gate: "A" | "B"): Promise<Factory> {
   const f = copy((await points)[gate === "A" ? "gateA" : "gateB"]);
   const before = loadPlay(f, ref);
-  decideGate(f, ref, gate === "A" ? A : B);
+  decideShown(f, ref, gate === "A" ? A : B);
   savePlay(f, before);
   return f;
 }
@@ -457,7 +459,7 @@ test("a play v0.20.1 left between its two writes goes on", async () => {
   const cases: [Factory, PlayState["stage"]][] = [
     [half("gateA", (f) => decideGate(f, ref, A)), "build"],
     [half("gateA", (f) => decideGate(f, ref, { gate: "A", decision: "rejected", comment: "use the last 30 days instead" })), "plan"],
-    [half("gateB", (f) => decideGate(f, ref, B)), "publish"],
+    [half("gateB", (f) => decideShown(f, ref, B)), "publish"],
   ];
   for (const [f, stage] of cases) {
     expect(loadPlay(f, ref).status).toBe("gate");

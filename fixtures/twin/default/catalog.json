@@ -69,7 +69,13 @@
   "functions": [
     { "id": "function:t_suppress", "kind": "table_function", "name": "suppression_check", "description": "Is this company a customer, open opportunity, partner or competitor? Fails closed.", "source": "custom",
       "inputSchema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string", "description": "Root domain" } } },
-      "outputSchema": { "type": "object", "properties": { "suppressed": { "type": "boolean" }, "reason": { "type": "string", "enum": ["customer", "open_opportunity", "partner", "competitor", "none"] } } } },
+      "outputSchema": { "type": "object", "properties": { "suppressed": { "type": "boolean" }, "reason": { "type": "string", "enum": ["customer", "open_opportunity", "partner", "competitor", "none"] } } },
+      "columns": [
+        { "type": "source", "id": "f_input", "name": "Inputs", "updatedAt": "2026-07-01T00:00:00.000Z", "sources": [{ "id": "s_input", "name": "Function inputs", "numSourceRecords": 0, "sourceType": "function" }] },
+        { "type": "basic", "id": "f_domain", "name": "Domain", "updatedAt": "2026-07-01T00:00:00.000Z" },
+        { "type": "action", "id": "f_lookup", "name": "Find the company", "updatedAt": "2026-07-01T00:00:00.000Z", "settings": { "actionPackageId": "pkg_clay", "actionKey": "lookup-audiences-record" } },
+        { "type": "basic", "id": "f_reason", "name": "Reason", "updatedAt": "2026-07-01T00:00:00.000Z" }
+      ] },
     { "id": "wf_twinfn_route", "kind": "workflow_function", "name": "route_to_owner", "description": "Finds the account owner for a company domain and says who should get the lead.", "source": "custom",
       "inputSchema": { "type": "object", "required": ["domain"], "properties": { "domain": { "type": "string", "description": "Root domain" } } },
       "outputSchema": { "type": "object", "properties": { "owner_email": { "type": "string" }, "owner_name": { "type": "string" }, "territory": { "type": "string" } } } }

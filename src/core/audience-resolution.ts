@@ -10,10 +10,12 @@
  * agent only ever reads its own words. The validator recomputes each candidate and refuses a file that disagrees.
  */
 import { existsSync, lstatSync, readFileSync, renameSync, statSync, utimesSync } from "node:fs";
-import { join } from "node:path";
-import { filterLines, normalizeRelativeDates } from "./audience-filter.ts";
+import { dirname, join, resolve } from "node:path";
+import { filterLines, normalizeDates } from "./audience-filter.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
+import { hideFilter } from "./kept-filter.ts";
+import { holdsMarker } from "./private-data.ts";
 import {
   AUDIENCE_VERDICTS,
   type AudienceCandidate,
@@ -33,11 +35,18 @@ const NO_SOURCE = `${AUDIENCES_FILE} has no resolution block for the source role
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** One predicate of a filter: a comparison key (canonical, order- and relative-date-spelling-free) and a label for people. */
+/**
+ * One predicate of a filter: a comparison key (canonical, order- and relative-date-spelling-free) and a label for people.
+ * The key is made from the values as Clay has them. The label is written to audiences.json and research.md, which are
+ * committed, so it counts opt-outs and contacts instead of listing them.
+ */
 export interface Predicate {
   key: string;
   label: string;
 }
+
+/** How a label is written: as now, or as before ORCHID-765, when it listed every value. An older play's files hold those. */
+type Labels = "now" | "before";
 
 function predicateLabel(node: unknown): string {
   if (isRecord(node) && typeof node.key === "string" && node.dataPath === undefined && node.type !== "GroupOp") return summarizeAudienceFilter(node);
@@ -48,24 +57,24 @@ function predicateLabel(node: unknown): string {
  * The predicates a filter ANDs together: the items of its top-level And group (nested And groups flattened), or the
  * whole filter when its root is anything else (an Or group, a single condition). An empty And group is all records: none.
  */
-export function filterPredicates(filter: unknown): Predicate[] {
+export function filterPredicates(filter: unknown, labels: Labels = "now"): Predicate[] {
   const out = new Map<string, Predicate>();
   const visit = (node: unknown) => {
     if (isRecord(node) && node.type === "GroupOp" && typeof node.combinationMode === "string" && node.combinationMode.toLowerCase() === "and" && Array.isArray(node.items)) {
       for (const item of node.items) visit(item);
       return;
     }
-    const key = canonical(normalizeFilterForComparison(normalizeRelativeDates(node)) ?? null);
-    if (!out.has(key)) out.set(key, { key, label: predicateLabel(node) });
+    const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
+    if (!out.has(key)) out.set(key, { key, label: predicateLabel(labels === "now" ? hideFilter(node) : node) });
   };
   visit(filter);
   return [...out.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
 }
 
 /** The target's predicates the candidate lacks (`missing`) and the candidate's the target lacks (`extra`). */
-export function predicateDiff(target: unknown, candidate: unknown): { missing: string[]; extra: string[]; shared: number } {
-  const t = filterPredicates(target);
-  const c = filterPredicates(candidate);
+export function predicateDiff(target: unknown, candidate: unknown, labels: Labels = "now"): { missing: string[]; extra: string[]; shared: number } {
+  const t = filterPredicates(target, labels);
+  const c = filterPredicates(candidate, labels);
   const tk = new Set(t.map((p) => p.key));
   const ck = new Set(c.map((p) => p.key));
   return {
@@ -198,14 +207,14 @@ export function candidateLine(c: AudienceCandidate, chosen: boolean): string {
 }
 
 /** The research.md block for one role. The engine writes it; the validator looks for every line. */
-export function renderRole(r: AudienceRole): string[] {
+export function renderRole(r: AudienceRole, labels: Labels = "now"): string[] {
   // One row is one line, whatever a saved audience's name or the agent's reason holds.
-  return roleLines(r).map((l) => l.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " "));
+  return roleLines(r, labels).map((l) => l.replace(/\s*[\r\n\u2028\u2029]+\s*/g, " "));
 }
 
-function roleLines(r: AudienceRole): string[] {
+function roleLines(r: AudienceRole, labels: Labels): string[] {
   if (r.notApplicable !== undefined) return [`### Audience resolution: ${r.role} (${r.entityType})`, `- not applicable: ${r.notApplicable}`];
-  const target = filterPredicates(r.target).map((p) => p.label);
+  const target = filterPredicates(r.target, labels).map((p) => p.label);
   const lines = [
     `### Audience resolution: ${r.role} (${r.entityType})`,
     `- target: ${target.length ? target.join(" AND ") : "all records"} · expected ${r.expected === null || r.expected === undefined ? "unknown" : n(r.expected)}`,
@@ -221,9 +230,51 @@ function roleLines(r: AudienceRole): string[] {
 }
 
 /** The whole research.md audience-resolution block. */
-export function renderAudienceResolution(res: AudienceResolution): string {
-  return res.roles.map((r) => renderRole(r).join("\n")).join("\n\n");
+export function renderAudienceResolution(res: AudienceResolution, labels: Labels = "now"): string {
+  return res.roles.map((r) => renderRole(r, labels).join("\n")).join("\n\n");
 }
+
+/** The block as research.md has it: an older play's lists what this version counts. */
+function blockIn(text: string, res: AudienceResolution): string {
+  const block = renderAudienceResolution(res);
+  const older = renderAudienceResolution(res, "before");
+  return older !== block && findBlock(splitLines(text), block) < 0 && findBlock(splitLines(text), older) >= 0 ? older : block;
+}
+
+// ---------------------------------------------------------------- the target cut, as the agent wrote it
+
+/** The targets as the agent wrote them, beside the play's context: audiences.json is committed, so it counts the opt-outs in one. */
+const targetsPath = (dir: string) => join(dir, ".greenware", "audience-targets.json");
+const rootOf = (dir: string) => dirname(dirname(dirname(resolve(dir))));
+
+/** audiences.json's roles with each target as the committed file keeps it; the ones that hide something are kept whole beside the context. */
+function shownRoles(dir: string, roles: AudienceRole[]): AudienceRole[] {
+  const raw: Record<string, unknown> = {};
+  const shown = roles.map((r) => {
+    const target = r.target === undefined ? undefined : hideFilter(r.target, rootOf(dir));
+    if (target === r.target) return r;
+    raw[r.role] = r.target;
+    return { ...r, target };
+  });
+  if (Object.keys(raw).length) writeAtomic(targetsPath(dir), `${JSON.stringify(raw)}\n`, 0o600);
+  return shown;
+}
+
+/** The roles with the targets the agent wrote, so filters are compared on their own values. A target that isn't on this machine stays as it is, hidden. */
+function rawRoles<T extends { role?: unknown; target?: unknown }>(dir: string, roles: T[]): T[] {
+  if (!roles.some((r) => isHidden(r.target))) return roles;
+  let raw: Record<string, unknown> = {};
+  try {
+    const read = JSON.parse(readFileSync(targetsPath(dir), "utf8")) as unknown;
+    if (isRecord(read)) raw = read;
+  } catch {
+    return roles;
+  }
+  return roles.map((r) => (isHidden(r.target) && canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir))) === canonical(r.target) ? { ...r, target: raw[String(r.role)] } : r));
+}
+
+const isHidden = (target: unknown) => target !== undefined && holdsMarker(JSON.stringify(target));
+const HIDDEN_TARGET = "has a target with values Greenware left out of the committed file, and the target itself isn't on this machine: write the values it leaves out again, or run Research again";
 
 /** Whether the client has an audience inventory to resolve against: Audiences on, and at least one saved filter. */
 export function hasAudienceInventory(facts: WorkspaceFacts | null): facts is WorkspaceFacts {
@@ -237,6 +288,7 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
   const errors: string[] = [];
   const where = `${AUDIENCES_FILE}: ${r.role}`;
   if (r.notApplicable !== undefined) return errors;
+  if (isHidden(r.target)) return [`${where} ${HIDDEN_TARGET}`];
   const role = { role: r.role, entityType: r.entityType, target: r.target, expected: r.expected ?? null };
   const computed: Unranked[] = [];
   const news = r.candidates.filter((c) => c.verdict === "new" || c.id === null);
@@ -263,7 +315,8 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
     const label = want.id ?? "new";
     for (const k of FIELDS) {
       if (k === "name" && want.verdict === "new") continue;
-      if (canonical(have[k]) !== canonical(want[k])) {
+      const older = (k === "missing" || k === "extra") && want.id !== null ? predicateDiff(r.target, findAudience(facts, want.id)?.audience.filter, "before")[k] : want[k];
+      if (canonical(have[k]) !== canonical(want[k]) && canonical(have[k]) !== canonical(older)) {
         errors.push(`${where} candidate ${label} has ${k} ${JSON.stringify(have[k])}, but the inventory's saved filter and counts give ${JSON.stringify(want[k])}`);
       }
     }
@@ -288,7 +341,7 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   try {
     const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
-    res = parsed.data;
+    res = { roles: rawRoles(dir, parsed.data.roles) };
   } catch {
     return [`${AUDIENCES_FILE} isn't valid JSON`];
   }
@@ -301,12 +354,13 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const research = join(dir, "research.md");
   const text = existsSync(research) ? readFileSync(research, "utf8") : "";
   const present = new Set(text.split("\n").map((l) => l.trim()));
-  const absent = renderAudienceResolution(res).split("\n").filter((l) => l.trim() && !present.has(l.trim()));
+  const block = blockIn(text, res);
+  const absent = block.split("\n").filter((l) => l.trim() && !present.has(l.trim()));
   if (absent.length) {
     errors.push(`research.md doesn't carry the audience resolution from ${AUDIENCES_FILE}. The engine writes it under "## Existing data" when Research finishes: keep that heading, outside any code fence, with your own findings under it. Not there: ${absent.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${absent.length > 4 ? ` (+${absent.length - 4} more)` : ""}`);
     return errors;
   }
-  const extra = unrenderedLines(text, renderAudienceResolution(res));
+  const extra = unrenderedLines(text, block);
   if (extra.length) errors.push(`research.md has audience-resolution lines the engine didn't write: ${extra.slice(0, 4).map((l) => JSON.stringify(l)).join(", ")}${extra.length > 4 ? ` (+${extra.length - 4} more)` : ""}. Delete each one, with any rows under it: the engine adds its own when Research finishes`);
   return errors;
 }
@@ -384,8 +438,9 @@ function completeRole(facts: WorkspaceFacts, standards: readonly Standard[], raw
   if (entityType && !AUDIENCE_ENTITY_TYPES.includes(entityType)) refuse(`has entityType ${JSON.stringify(entityType)}, but saved audiences hold "companies" or "people"`);
   const target = raw.target;
   const broken = given(target) ? brokenNode(target, "target") : "target";
-  const targetOk = !broken;
+  const targetOk = !broken && !isHidden(target);
   if (!given(target)) refuse("needs target: the cut it runs on, as a saved-audience filter AST (or notApplicable with the reason)");
+  else if (isHidden(target)) refuse(HIDDEN_TARGET);
   else if (!targetOk) refuse('needs target as a saved-audience filter AST (an object such as {"type":"GroupOp","combinationMode":"And","items":[…]}), not a DSL query or a description' + (broken === "target" ? "" : `: ${broken} isn't one`));
   const counted = typeof raw.expected === "number" && Number.isInteger(raw.expected) && raw.expected >= 0;
   if (raw.expected === undefined) refuse("needs expected: the target cut's count from search-count, or null when it couldn't be counted");
@@ -540,13 +595,14 @@ export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | 
   let kept: AudienceResolution;
   try {
     kept = AudienceResolutionSchema.parse(JSON.parse(readFileSync(path, "utf8")));
+    kept = { roles: rawRoles(dir, kept.roles) };
   } catch {
     return; // never completed: all of it is the agent's
   }
   if (regularFile(dir, "research.md") === "regular") {
     const file = join(dir, "research.md");
     const text = readFileSync(file, "utf8");
-    const own = removeResolutionBlock(text, renderAudienceResolution(kept));
+    const own = removeResolutionBlock(text, blockIn(text, kept));
     if (own !== text) rewriteKeepingDate(file, own);
   }
   rewriteKeepingDate(path, `${JSON.stringify({ roles: kept.roles.map(({ candidates: _, ...judgment }) => judgment) }, null, 2)}\n`);
@@ -575,7 +631,8 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   } catch {
     return [];
   }
-  const list = Array.isArray(raw) ? raw : isRecord(raw) ? raw.roles : undefined;
+  const written = Array.isArray(raw) ? raw : isRecord(raw) ? raw.roles : undefined;
+  const list: unknown = Array.isArray(written) && written.every(isRecord) ? rawRoles(dir, written) : written;
   if (!Array.isArray(list)) return [`${AUDIENCES_FILE} must be {"roles": [ … ]}, one entry per audience role the play needs`];
 
   const errors: string[] = [];
@@ -588,12 +645,12 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const parsed = AudienceResolutionSchema.safeParse({ roles });
   if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
 
-  const after = `${JSON.stringify(parsed.data, null, 2)}\n`;
+  const after = `${JSON.stringify({ roles: shownRoles(dir, parsed.data.roles) }, null, 2)}\n`;
   if (after !== before) rewriteKeepingDate(path, after);
   if (research === "regular") {
     const file = join(dir, "research.md");
     const text = readFileSync(file, "utf8");
-    const placed = placeResolutionBlock(text, renderAudienceResolution(parsed.data));
+    const placed = placeResolutionBlock(text, blockIn(text, parsed.data));
     if (placed !== null && placed !== text) rewriteKeepingDate(file, placed);
   }
   return [];

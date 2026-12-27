@@ -279,7 +279,7 @@ test("numbers that start again are numbered by gw: at Gate A, in the commands an
   const asked = ["1. Targeting: Which countries? (recommended: US)", "2. Targeting: Keep the cap? (recommended: yes)", "3. Cost: Keep the cap? (recommended: no)", "4. Cost: Which model? (recommended: small)"];
   expect(ownNumbers(openDecisions(t.f, REF))!.lines).toEqual(asked);
   const shown = gateReviewLines(t.f, loadPlay(t.f, REF), "A").map((l) => l.text.trim());
-  expect(shown).toEqual(expect.arrayContaining(["The file uses a number more than once, so gw numbered its questions. Rule on them by these numbers:", ...asked]));
+  expect(shown).toEqual(expect.arrayContaining(["The file uses a number more than once, so gw numbered its questions as listed here. Rule on them by these numbers.", ...asked]));
   const refused = approve("1: DACH; 3: yes")!;
   expect(refused).toContain(`Still open: ${asked[1]}; ${asked[3]}.`);
   expect(refused).toContain(`--comment "1: DACH; 3: yes; rest as recommended"`);

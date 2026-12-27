@@ -57,13 +57,13 @@ function writesBuild(json: unknown): Runner {
 
 const buildAttempts = (ref: PlayRef) => loadPlay(t.f, ref).attempts.filter((a) => a.stage === "build");
 
-test("Gate A lists a pending to-do Build needs under 'do these before you approve', and a launch one as later", async () => {
+test("Gate A's list asks about a pending to-do Build needs, and a launch one is later", async () => {
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-review");
   const lines = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text);
-  const heading = lines.findIndex((l) => l.startsWith("Do these before you approve, or Build will stop"));
+  const heading = lines.findIndex((l) => l === "Gate A needs your yes to this:");
   expect(heading).toBeGreaterThan(-1);
-  expect(lines[heading + 1]).toBe(`  crm.attio (Build needs it: approve with --ack-todo crm.attio): ${TODO}`);
+  expect(lines[heading + 1]).toBe(`  crm.attio: Build stops until you do this: ${TODO}`);
   expect(lines).toContain("  later, for a person (needed by launch): slack.channel: Create the #ae-lookalikes Slack channel");
   // A long to-do is shown to a generous limit, with where the rest is. Blank-looking letters and a line break in it write nothing of their own.
   const file = join(playDir(t.f, ref), "prereqs.json");
@@ -87,7 +87,7 @@ test("approving Gate A is refused while a to-do Build needs isn't acknowledged, 
   t = tempFactory({ gold: true });
   const ref = await atGate("todo-refuse");
   expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(
-    `Gate A: Build needs a to-do only you can do, and stops without it: crm.attio: ${TODO}. Do it before Build runs, and say you've seen it: gw approve acme/todo-refuse --gate A --ack-todo crm.attio --expect ${gateHash(t.f, ref, "A")}. If Build runs first`,
+    `Gate A needs your yes to one more thing, so nothing was approved. Approving starts Build right away:\n- crm.attio: Build stops until you do this: ${TODO}\nIf that is right, this says yes to it: gw approve acme/todo-refuse --gate A --ack-todo crm.attio --expect ${gateHash(t.f, ref, "A")}\n`,
   );
   expect(loadApproval(t.f, ref, "A")).toBeNull();
   expect(existsSync(join(playDir(t.f, ref), "setup.json"))).toBe(false);
@@ -127,16 +127,16 @@ test("an approval that lacks a ruling and an acknowledgement is refused once, wi
   };
   const both = refusal({});
   expect(both).toContain("Still open: 1. Keep the 25 cap per seed? (recommended: Yes, 25); 2. Include EU contacts?");
-  expect(both).toContain(`Build also needs a to-do only you can do, and stops until it is done: crm.attio: ${TODO}.`);
+  expect(both).toContain(`It also needs your yes to one thing by name, which the command below gives: crm.attio: Build stops until you do this: ${TODO} (--ack-todo).`);
   expect(both).toContain('gw approve acme/todo-and-ruling --gate A --comment "all as recommended" --ack-todo crm.attio.');
   // What was already given stays in the command, and only what is missing is named.
   expect(refusal({ comment: "1: no" })).toContain('--comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
   const acked = refusal({ ackTodos: ["crm.attio"] });
-  expect(acked).not.toContain("Build also needs");
+  expect(acked).not.toContain("It also needs");
   expect(acked).toContain('--comment "all as recommended" --ack-todo crm.attio.');
   const ruled = refusal({ comment: "1: no; rest as recommended", asIs: true });
-  expect(ruled).toStartWith("Gate A: Build needs a to-do only you can do");
-  expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio --as-is.');
+  expect(ruled).toStartWith("Gate A needs your yes to one more thing");
+  expect(ruled).toContain('gw approve acme/todo-and-ruling --gate A --comment "1: no; rest as recommended" --ack-todo crm.attio --as-is\n');
   // Words that aren't an answer print two commands; the approving one settles the to-do too, and says what it leaves out.
   const unclear = refusal({ comment: "yes, but slowly" });
   expect(unclear).toContain('--comment "all as recommended" --ack-todo crm.attio. It leaves out "yes, but slowly".');

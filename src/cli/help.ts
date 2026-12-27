@@ -56,6 +56,9 @@ export function suggestCommand(help: string, typed: string): string | null {
 const PLAY_WORD = /^(plays?|ideas?|workflows?)$/i;
 const CLIENT_WORD = /^(clients?|customers?)$/i;
 
+/** How a sentence goes on after "new workflow": never a client. */
+const NOT_A_CLIENT = /^(for|to|that|which|where|who|when|with|in|on|at|of|from|a|an|the|our|my|we|i|and)$/i;
+
 const NO_CLIENT_REMOVAL = "No gw command removes a client.";
 
 /** `gw delete client acme`, `gw client rm acme`, or `gw delete acme` when acme is a client: no command does that, so say so. Null for anything else. */
@@ -67,8 +70,8 @@ export function removesClient(argv: readonly string[], isClient: (word: string) 
   return `${NO_CLIENT_REMOVAL} Taking one out of the factory is for a person to do, by hand: the docs page has the steps.`;
 }
 
-/** What `gw new …`, `gw list …` or `gw delete …` should have been, as typed otherwise; null for any other word. Never a command that gw would refuse as it stands: what isn't known is a `<…>` to fill in. */
-export function otherWordCommand(argv: readonly string[]): string | null {
+/** What `gw new …`, `gw list …` or `gw delete …` should have been, as typed otherwise; null for any other word. Never a command that gw would refuse as it stands: what isn't known is a `<…>` to fill in. `clients`: the factory's, where there is one. */
+export function otherWordCommand(argv: readonly string[], clients: readonly string[] = []): string | null {
   const [cmd = "", ...typed] = argv;
   if (!Object.hasOwn(OTHER_WORDS, cmd.toLowerCase())) return null;
   let to = OTHER_WORDS[cmd.toLowerCase()]!;
@@ -82,8 +85,16 @@ export function otherWordCommand(argv: readonly string[]): string | null {
     if (to === "idea") return `gw client add ${name && !others.length && ClientConfig.shape.id.safeParse(name.toLowerCase()).success ? name.toLowerCase() : "<id>"}`;
     return "gw client list";
   }
+  const all = rest;
   if (rest[0] && PLAY_WORD.test(rest[0])) rest = rest.slice(1);
-  if (to === "idea") return rest.length ? gwCommand([to, ...rest]) : 'gw idea <client> "<raw idea>"';
+  if (to === "idea") {
+    // The client goes first. One that is named further on ("new workflow for acme that …") is put there, and every word stays.
+    const isClient = (word: string) => (clients.length ? clients.includes(word.toLowerCase()) : !NOT_A_CLIENT.test(word) && ClientConfig.shape.id.safeParse(word.toLowerCase()).success);
+    if (rest[0] && isClient(rest[0])) return gwCommand([to, ...rest]);
+    const words = all.flatMap((a) => a.split(/\s+/)).map((w) => w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+    const named = clients.filter((c) => words.includes(c));
+    return named.length === 1 ? gwCommand([to, named[0]!, ...all]) : 'gw idea <client> "<raw idea>"';
+  }
   // A flag of another tool (rm -rf, ls -la) means nothing here.
   const hash = rest.indexOf("#") < 0 ? rest.length : rest.indexOf("#");
   const [ref, ...more] = rest.slice(0, hash).filter((a) => !a.startsWith("-"));
@@ -181,11 +192,11 @@ export function helpOverview(help: string, width = termWidth()): string {
  * to `gw help`. A message that already ends in its own command lines is printed as it is. The message itself
  * (what `--json` reports) is unchanged.
  */
-export function usageErrorLines(help: string, message: string, argv: string[], subcommandsOf: (cmd: string) => string[]): string[] {
+export function usageErrorLines(help: string, message: string, argv: string[], subcommandsOf: (cmd: string) => string[], clients: () => readonly string[] = () => []): string[] {
   const usage = message.indexOf(" Usage:\n");
   if (usage < 0 && message.includes("\n")) return [message];
   let line = usage < 0 ? message : message.slice(0, usage);
-  let next = line.startsWith(NO_CLIENT_REMOVAL) ? "gw client list" : (otherWordCommand(argv) ?? undefined);
+  let next = line.startsWith(NO_CLIENT_REMOVAL) ? "gw client list" : (otherWordCommand(argv, clients()) ?? undefined);
   const see = line.match(/^(.*?)\s*See `(gw [^`]+)`\.$/);
   if (see) [line, next] = [see[1]!, next ?? see[2]!];
   if (!next) {

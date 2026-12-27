@@ -20,28 +20,35 @@ Labels: **[recorded]** comes from Clay's own action definitions or CLI help (`fi
 | Open lead | give the task to the lead's own owner, on `WhoId` |
 | Open task already | stop: it is handed over |
 | No owner | hold it, never guess |
-| Inactive owner | hold it, naming who left |
+| Inactive owner | give it to whoever the client's rep list says takes over; with nobody named, hold it, giving the owner ID |
 | Failed lookup | fail the run; never read it as "not found" |
 | Failed send | fail the run; write no "sent" marker |
 
 "Hold" means a person is told, with the company, the reason and the records to check. Report held counts by reason, so a person can fix the CRM once instead of row by row.
 
 ## Rules for every handoff
-1. **Look up, don't ask.** An owner's name, email and whether they are active are lookups. Ask only for what no lookup holds: the routing rule for new companies, where held ones go, and whether plays may create records.
+1. **Look up, don't ask.** An owner's ID and whether they are active are lookups. Their name, work email and who takes over for someone who left are on the client's rep list, which Greenware keeps ("Who gets it" below). Ask only for what no lookup holds: the routing rule for new companies, where held ones go, and whether plays may create records.
 2. **A search finds candidates; code decides.** `Website LIKE '%box.com%'` returns only `dropbox.com` when box.com isn't in the CRM.
    - Before: a code step takes off `https://` and `www`, and holds anything but a company's own domain: blank, a sub-domain, a space, an apostrophe, a path, personal email (gmail.com), a shared site (weebly.com).
    - Query: select `Website`, `LIMIT 50`. Fifty rows back means the right one may be cut off: hold.
    - After: a code step compares whole hosts over all rows (05 lesson 13). Never shorten one: `acme.asso.fr` and `other.asso.fr` are two companies.
-3. **Names never go into a query as text.** Search by domain or Id. An apostrophe breaks the query, and two companies share a name.
+3. **Escape every text value a query gets**, a cleaned domain too: a code step runs 07b's `soql()` on it and returns `<name>_soql`, the only form a query takes. Left as it is, an apostrophe or backslash breaks the query or changes what it finds. Still search by domain or Id: two companies share a name.
 4. **A failed lookup is not "not found".** Pin the lookup's whole output (`$`) to the code step. Only `success` true with `result` null, or no records, means nothing was found; anything else raises an error. A null result is [recorded] for `actions test`; that a workflow step completes the same way is [assumed].
 5. **Leave `onNodeFailure` unset** for lookups and writes. `continue_empty` fits only a step whose empty answer is harmless, such as optional enrichment. Even then missing inputs, credits, account problems, misconfigured steps and Clay errors fail the run [recorded].
 6. **Bind fields as `<container>|<field>`**: `object_fields|OwnerId`. A bare `OwnerId` is dropped at run time without an error [recorded]. List the fields with `actions dynamic-fields <pkg> <key> object_fields --type input --account <id> --inputs '{"object_type":"Task"}'`.
 7. **Prove the output path before go-live.** Most of these actions declare no output [recorded], so `$.result.records[0]…` is [assumed]. If it differs live, every known account looks like "no account" and becomes a lead. The contract needs an assertion that accounts known to be in the CRM reach the live-run check before the task step (rule 8), in the client's workspace: three or more, the number a pass needs unless the factory changed `minRealRowsPerAssertion`.
-8. **Test runs write for real.** Every write here reaches outside Clay, so put a live-run check right before it (05 P2): a conditional that goes on to the write only when the run-mode constant is `live`, and whose default route ends in a step that returns what would have been written. A test run completes the check and stops there, so it proves everything before the write. `golive.md` flips the constant.
+8. **Test runs write for real.** Every write here reaches outside Clay, so put a live-run check right before it (05 P2): a conditional that goes on to the write only when the run-mode constant is `live`, and whose default route ends in a step that returns what would have been written. A test run completes the check and stops there, so it proves everything before the write. `golive.md` flips the constant. `gw clay` refuses a test that could reach a write without the check, or with a run mode that comes from the row. `07-handoffs-graph.md` shows where the checks go.
 9. **Reruns repeat writes.** Look for the earlier record before each create, and write a marker only after a step has read that the send worked.
 
 ## Who gets it
 The client's own routing rule comes first (`routing.owner`), then the account's owner. An open lead's owner gets its task. Use the seed deal's owner only when the client says so. No owner: hold. Check that whoever is chosen is active, the rule's rep too.
+
+**The client's rep list decides who receives it.** Send the chosen owner's ID through the one code step `[GREENWARE] reps`, whose code Greenware writes. It gives `rep_id`, `rep_name`, `rep_email`, `took_over_from` and `rep_missing`. For someone who left it gives the person who takes over. It holds a blank owner, an owner nobody identified, and one who left with nobody to take over, or whose replacement left too: it never passes work on twice. So:
+
+- Let an inactive owner through to the step. Only the list knows who takes over.
+- Put a conditional on `rep_missing`, and end the row held with that text.
+- Then look `rep_id` up in the CRM and hold the row unless that rep is active: a person confirmed the list once, and someone may have left since. Build is refused without this when the draft uses Salesforce or HubSpot.
+- Bind the send to the step's `rep_id` or `rep_email`, never to the owner on the record.
 
 ## Salesforce
 There is no "create task" action. Tasks, leads and accounts are all objects.
@@ -55,11 +62,12 @@ There is no "create task" action. Tasks, leads and accounts are all objects.
 | Update | `update-object` | `recordId`, `object_type`, `object_fields\|<field>` |
 | Create or update | `upsert-object` | needs an external ID field (01 §9.3) |
 
-- **Account** [CRM]: `SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain}}%' LIMIT 50`. An account with no website isn't found this way, hence the next two.
+- **Account** [CRM]: `SELECT Id, Name, Website, Owner.Id, Owner.Name, Owner.IsActive FROM Account WHERE Website LIKE '%{{domain_soql}}%' LIMIT 50`. An account with no website isn't found this way, hence the next two.
 - **Open lead** [CRM]: the same on `Lead`, with `Company` for `Name` and `AND IsConverted = false`.
-- **People there** [CRM], before a new lead: `SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain}}' LIMIT 50`, and `SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain}}' AND IsConverted = false LIMIT 50`. Any row means hold. Only the client's own rule can send a single open lead to its owner. Say in the spec what this still misses: an account with neither a website nor contacts, and contacts on a sub-domain address.
+- **People there** [CRM], before a new lead: `SELECT Id, Email, AccountId, Account.Name FROM Contact WHERE Email LIKE '%@{{domain_soql}}' LIMIT 50`, and `SELECT Id, Company, Email FROM Lead WHERE Email LIKE '%@{{domain_soql}}' AND IsConverted = false LIMIT 50`. Any row means hold. Only the client's own rule can send a single open lead to its owner. Say in the spec what this still misses: an account with neither a website nor contacts, and contacts on a sub-domain address.
 - **New lead** [CRM]: `Company`, `LastName` (required: the buyer found, else "Unknown"), `Website` (the next run finds it by this), `OwnerId`. Create an Account only when the client allows it.
 - **Task** [CRM]: `OwnerId`, `Subject`, and `WhatId` for an account or `WhoId` for a lead, never both for a lead. With no `OwnerId` it goes to whoever connected Salesforce. An inactive owner is refused.
+- **Won deals** [CRM]: 07b has the query for each account's latest won deal and its owner. `RecordTypeId` takes only an ID: filter by `RecordType.DeveloperName`.
 - **Open task**: a stable subject, then `WhatId = … AND Subject = … AND IsClosed = false`; for a lead, `WhoId = …`.
 
 ## HubSpot

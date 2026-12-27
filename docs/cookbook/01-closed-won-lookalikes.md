@@ -123,7 +123,7 @@ Approve:
 gw approve acme/lookalikes-01 --gate A
 ```
 
-With no `closed_won` holdout on file, Gate A refuses: `gw: Gate A needs gold data: A2: provide gold/closed_won.csv …`. Import it (above), or approve without it and say why: `gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"`.
+With no `closed_won` holdout on file, Gate A lists it: `no gold data: A2: provide gold/closed_won.csv …`. Import it (above), or approve without it, with the command `gw show` ends with: Verify then can't prove A2, and Gate B asks you why.
 
 ## What Verify proves
 
@@ -155,7 +155,7 @@ gw answer acme/lookalikes-01 Q1 "US + Canada billing country, 50-1000 employees,
 gw answer acme/lookalikes-01 --defaults        # the rest take their defaults
 gw show acme/lookalikes-01                     # Gate A: read plan.md, contract.json, workflow.mmd
 gw approve acme/lookalikes-01 --gate A         # Build → Verify → Audit, stops at Gate B
-                                               # (no holdout: add --waive-gold "<reason>")
+                                               # (no holdout: Gate B asks for a reason)
 gw show acme/lookalikes-01                     # Gate B: read verification.md
 gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequences) → Document
                                                # (holdout waived: add --accept-unverified "<reason>";
@@ -163,12 +163,13 @@ gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequenc
 gw board                                       # or gw status
 ```
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line and `gw board`, and approve the gates with these two lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line and `gw board`, and approve the gates with these lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --waive-gold "practice run"
+gw show acme/lookalikes-01
 gw approve acme/lookalikes-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 

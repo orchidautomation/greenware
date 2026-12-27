@@ -7,7 +7,7 @@ import { injectFault, setRunCosts, setRunTicks } from "../src/clay/twin-faults.t
 import { showJson } from "../src/cli/views.ts";
 import { creditLines, spentCredits } from "../src/core/credits.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { ledgerPath, resolveInterruptedCall } from "../src/core/ledger.ts";
+import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { readMeter } from "../src/core/meter.ts";
 import { NO_TEST_DATASET_TRIGGERS, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { createPlay, loadPlay, readEvents, refString, savePlay } from "../src/core/play.ts";
@@ -58,7 +58,7 @@ function live(stage: "verify" | "build" | "document" = "verify") {
   const files = (dir = "") => {
     writeFileSync(at(`${dir}list.json`), JSON.stringify({ data: [...runs].filter(([, r]) => r.listed !== false).map(([runId, r]) => ({ runId, status: r.status, ...(r.created ? { createdAt: new Date(r.created).toISOString() } : {}) })) }));
     for (const [runId, r] of runs) {
-      writeFileSync(at(`${dir}${runId}.json`), JSON.stringify({ runId, workspace: { id: "ws_demo" }, workflow: { id: "wf_mine" }, status: r.status, dataCreditsUsed: r.data, actionCreditsUsed: r.action ?? 0 }));
+      writeFileSync(at(`${dir}${runId}.json`), JSON.stringify({ runId, workspace: { id: "ws_demo" }, workflow: { id: "wf_mine" }, workflowSnapshot: { id: "snap_1" }, status: r.status, dataCreditsUsed: r.data, actionCreditsUsed: r.action ?? 0 }));
     }
   };
   /** Set what Clay holds for a run; null forgets it, as when its workflow was deleted. */
@@ -107,6 +107,7 @@ function live(stage: "verify" | "build" | "document" = "verify") {
       *) echo '{"ok":true}';;
     esac;;
   "workflows get") cat "$(dirname "$0")/workflow.json";;
+  "workflows snapshots") printf '{"id":"snap_1","workflow":{"id":"wf_mine"},"edges":[],"nodes":[{"id":"nd_1","nodeType":"tool","tools":[{"toolType":"clay_action","actionPackageId":"pkg_clay","actionKey":"enrich-company"}]}]}';;
   "workflows triggers") cat "$(dirname "$0")/trigger.json";;
   "workflows graph") cat "$(dirname "$0")/graph.json";;
   "approvals get") cat "$(dirname "$0")/approval.json";;
@@ -250,7 +251,6 @@ describe("5. only a whole run of the draft is a measurement", () => {
   for (const [what, action, input] of [
     ["a single-node test", "workflows.nodes.test", { nodeId: "nd_1", inputs: [{}] }],
     ["a code test", "workflows.code.test", { inputs: [{}] }],
-    ["an action test", "workflows.actions.test", { inputs: [{}] }],
     ["a run from one node", "workflows.run", { startingNodeId: "nd_1", inputs: [{}] }],
   ] as const) {
     test(`${what} a person approved is billed and never sizes a call`, () => {
@@ -263,7 +263,14 @@ describe("5. only a whole run of the draft is a measurement", () => {
     });
   }
 
-  test("a code or action test that Greenware has no receipt of is the person's to approve; only what the draft would save with it stops an action test", () => {
+  test("a held action test is never approved: no draft shows what it does (ORCHID-752)", () => {
+    const d = live();
+    writeFileSync(d.at("approval.json"), JSON.stringify({ action: "workflows.actions.test", workspace: { id: "ws_demo" }, input: { workflowId: "wf_mine", input: { inputs: [{}] } } }));
+    const r = clayxTestData({ ...d.o, stage: "human" }, { operation: "run", approvalId: "aar_1", confirmed: true }, "someone");
+    expect([r.exitCode, errorOf(r).code, d.calls("approvals approve")]).toEqual([77, "test_call_unclear", 0]);
+  });
+
+  test("a code test that Greenware has no receipt of is the person's to approve, whatever the draft saves", () => {
     const d = live();
     const ask = (action: string) => {
       writeFileSync(d.at("approval.json"), JSON.stringify({ action, workspace: { id: "ws_demo" }, input: { workflowId: "wf_mine", input: { inputs: [{}] } } }));
@@ -273,9 +280,6 @@ describe("5. only a whole run of the draft is a measurement", () => {
     d.graph({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_clay", actionKey: "upsert-audiences-record" }] });
     // A code test runs only the code it was given, so what the draft saves is no reason to stop it.
     expect(ask("workflows.code.test").stderr).toBe("");
-    const said = errorOf(ask("workflows.actions.test")) as { code: string; details?: { hint?: string } };
-    expect(said.code).toBe("made_event_write");
-    expect(said.details?.hint).toStartWith("start the test again and decide the request that one gets");
   });
 
   test("a whole run does size the next call", () => {
@@ -503,7 +507,7 @@ test("the twin's own run: a paused test run no longer holds the next row, and co
   const json = (r: Result) => r.json as Record<string, any>;
   const wf: string = json(clayx(["workflows", "create", "--name", "Probe"], build)).id;
   const from = json(clayx(["workflows", "triggers", "create", wf, "--input", '{"triggerType":"manual"}'], build)).workflowNodeId;
-  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "A", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: from }] })], build);
+  clayx(["workflows", "nodes", "create", wf, "--input", JSON.stringify({ nodeType: "agent", name: "A", agentName: "A", agentPrompt: "x", tools: [], incomingEdges: [{ sourceNode: from }] })], build);
   const rows: string[] = json(clayx(["workflows", "test-data", "seed", wf], verify)).data.map((r: { id: string }) => r.id);
   setRunTicks(t.f.root, 1000);
   setRunCosts(t.f.root, [{ data: 7, action: 0 }]);
@@ -751,7 +755,7 @@ describe("second review, the rest", () => {
     expect(d.clay("workflows", "runs", "bulk", "pause", "wf_mine", "--run-id", id).exitCode).toBe(0);
     expect(d.clay("workflows", "runs", "pause", "wf_mine", id).exitCode).toBe(0);
     d.set(id, { status: "paused", data: 0 });
-    expect(d.clay("workflows", "runs", "resume", "wf_mine", id).exitCode).toBe(0);
+    expect(d.clay("workflows", "runs", "resume", "wf_mine", id)).toMatchObject({ exitCode: 0, stderr: "" });
   });
 
   test("a `test-data seed` whose answer is lost counts as an assumed cost, and holds nothing up", () => {
@@ -1008,7 +1012,7 @@ describe("third review", () => {
     const d = live();
     const { id } = d.row({ status: "paused", data: 3 });
     patchClay("      pause) ", `      resume) echo '{"ok":true}';;\n      pause) `);
-    expect(d.clay("workflows", "runs", "resume", "wf_mine", id).exitCode).toBe(0);
+    expect(d.clay("workflows", "runs", "resume", "wf_mine", id)).toMatchObject({ exitCode: 0, stderr: "" });
     d.set(id, { status: "completed", data: 4 });
     expect(d.row({ status: "completed", data: 4 }).result.exitCode).toBe(0);
     expect(d.spent()).toMatchObject({ total: 8, assumed: 0 });
@@ -1024,12 +1028,10 @@ describe("third review", () => {
   test("a dear unnamed run of a call whose draft couldn't be read makes the next call smaller", () => {
     const d = live();
     d.row({ status: "completed", data: 1 });
-    const graph = readFileSync(d.at("graph.json"), "utf8");
-    writeFileSync(d.at("graph.json"), "{}");
-    // A person's call: an agent's row may not run in a draft nobody can read.
-    d.answer("garbage", { wfr_dear: { status: "completed", data: 60 } });
-    expect(clayxTestData({ ...d.o, stage: "human" }, { operation: "run", rows: "wfts_0", confirmed: true }, "someone").exitCode).toBe(0);
-    writeFileSync(d.at("graph.json"), graph);
+    // Without its trigger the draft has no cost shape. (Without its graph the test guard refuses the call: ORCHID-752.)
+    writeFileSync(d.at("trigger.json"), "");
+    expect(d.lost(1, { wfr_dear: { status: "completed", data: 60 } }).exitCode).toBe(0);
+    d.trigger();
     later(61);
     // 61 spent: 439 left, at 60 a run.
     expect(fits(d)).toBe(7);
@@ -1150,6 +1152,17 @@ describe("fourth review", () => {
       t.cleanup();
     }
     live();
+  });
+
+  test("3. so does a test that timed out, once a person records that it did-not-happen", () => {
+    const d = live();
+    d.row({ status: "completed", data: 200 });
+    patchClay('cat "$(dirname "$0")/answer.json";;', `echo '{"error":{"code":"network_error","message":"reset"}}' >&2; exit 5;;`);
+    d.call(1);
+    later(61);
+    expect(d.spent()).toMatchObject({ total: 400, assumed: 200 });
+    resolveInterruptedCall(t.f, "acme", readLedger(t.f, "acme").calls.at(-1)!.callId!, "did-not-happen", { by: "someone" });
+    expect(d.spent()).toMatchObject({ total: 200, assumed: 0 });
   });
 
   test("3. a run of that call that turns up after the person's answer counts", () => {

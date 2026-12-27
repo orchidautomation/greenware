@@ -3,9 +3,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError } from "./factory.ts";
 import { appendJsonl, nowIso, writeAtomic } from "./fsutil.ts";
-import { personsWords } from "./open-decisions.ts";
+import { feedbackFrom, personsWords } from "./open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { loadQuestions } from "./questions.ts";
+import { isGateYes } from "./reasons.ts";
 import { type Question, QuestionsFile } from "./schemas.ts";
 
 /**
@@ -56,6 +57,46 @@ export function loadRequirements(dir: string): RequirementsFile | null {
 }
 
 export const humanAnswered = (x: Question) => x.status === "answered" && x.answeredBy === "human" && Boolean(x.answer?.trim());
+
+/**
+ * A Clarify question the person settled: their own answer, or the default they took when they were asked. `sentBack`: the
+ * play has gone back to be planned again on their words at a gate since then. Those words may take the answer back, and
+ * nothing here can tell which do.
+ */
+export interface ClarifyAnswer { id: string; said: string; byDefault: boolean; sentBack: boolean }
+
+/** The stages a new plan comes out of. */
+const PLANNING: ReadonlySet<unknown> = new Set(["decompose", "clarify", "research", "spec", "plan"]);
+
+/** What the person settled in Clarify, by question. A default the agent assumed without asking isn't theirs: only taking one while asked leaves an event. */
+export function clarifyAnswers(dir: string): Map<string, ClarifyAnswer> {
+  const events = join(dir, "events.jsonl");
+  const taken = new Set<string>();
+  /** Answered since the person's words at a gate last sent the play back, if they ever did (`replanned`). */
+  const since = new Set<string>();
+  let [words, replanned] = [false, false];
+  for (const line of existsSync(events) ? readFileSync(events, "utf8").split("\n") : []) {
+    let e: { type?: string; stage?: string; data?: { id?: string; by?: string; gate?: string; decision?: string; comment?: string } };
+    try {
+      e = JSON.parse(line);
+    } catch {
+      continue; // a line cut short by a killed process
+    }
+    if (words && PLANNING.has(e.stage)) {
+      [words, replanned] = [false, true];
+      since.clear();
+    }
+    if (e.type === "question.answered" && e.data?.id) {
+      since.add(e.data.id);
+      if (e.data.by === "default") taken.add(e.data.id);
+    } else if (e.type === "gate.reopened") words ||= e.data?.by !== "greenware";
+    else if (e.type === "gate.decided") words = e.data?.decision === "rejected" || Boolean(e.data?.comment?.trim() && !isGateYes(e.data.comment, e.data.gate === "B" ? "B" : "A"));
+  }
+  return new Map((readQuestions(dir)?.questions ?? []).flatMap((x): [string, ClarifyAnswer][] => {
+    const byDefault = x.status === "assumed" && x.answeredBy === "default" && taken.has(x.id);
+    return x.answer?.trim() && (byDefault || humanAnswered(x)) ? [[x.id, { id: x.id, said: x.answer.trim(), byDefault, sentBack: replanned && !since.has(x.id) }]] : [];
+  }));
+}
 
 function readQuestions(dir: string): QuestionsFile | null {
   try {
@@ -176,7 +217,7 @@ export function unreadableRequirements(dir: string, blockedWas = false): string 
 /**
  * Keys that were blocked when Research finished and aren't now, and that no ruling of the person names: the
  * planner can't rule on a blocked requirement. A ruling is a Gate A comment (`comment`, the one being given) or a
- * feedback/ file, which only the engine writes from the person's words.
+ * feedback/ file with the person's words; what Clay or a checking stage said is none.
  */
 export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment = ""): string[] {
   const was = loadPlay(f, ref).blockedAtResearch ?? [];
@@ -186,7 +227,7 @@ export function keysLeftBlockedWithoutRuling(f: Factory, ref: PlayRef, comment =
   if (!file) return was;
   const blocked = new Set(file.requirements.filter((r) => r.status === "blocked").map((r) => r.key));
   const feedback = join(dir, "feedback");
-  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).map((n) => personsWords(n, readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
+  const said = [comment, ...(existsSync(feedback) ? readdirSync(feedback).filter((n) => feedbackFrom(n) === "person").map((n) => personsWords(n, readFileSync(join(feedback, n), "utf8"))) : [])].join("\n");
   return was.filter((k) => !blocked.has(k) && !said.includes(k));
 }
 

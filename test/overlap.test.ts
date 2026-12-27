@@ -14,7 +14,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -70,7 +70,7 @@ test("approved at Gate B before either published, the second play stops before p
   const f = await twoAtGateA();
   for (const ref of [one, two]) decideGate(f, ref, A);
   for (const ref of [one, two]) await advance(f, ref, { runner });
-  for (const ref of [one, two]) decideGate(f, ref, B);
+  for (const ref of [one, two]) decideShown(f, ref, B);
   await advance(f, one, { runner });
   const live = JSON.parse(readFileSync(join(playDir(f, one), "published.json"), "utf8")).workflowId as string;
 
@@ -83,7 +83,7 @@ test("approved at Gate B before either published, the second play stops before p
   expect(loadApproval(f, two, "B")?.decision).toBe("rejected");
   expect((await advance(f, two, { runner })).stage).toBe("gate_b");
   expect(nextStep(f, back).command).toContain("--ack-live");
-  decideGate(f, two, { ...B, ackLive: [live] });
+  decideShown(f, two, { ...B, ackLive: [live] });
   expect((await advance(f, two, { runner })).status).toBe("done");
 }, 60_000);
 
@@ -176,8 +176,8 @@ test("a live workflow of another name on the same audience is named at Gate B an
   const f = await twoAtGateA();
   for (const ref of [one, two]) decideGate(f, ref, A);
   for (const ref of [one, two]) await advance(f, ref, { runner });
-  decideGate(f, one, B);
-  decideGate(f, two, B);
+  decideShown(f, one, B);
+  decideShown(f, two, B);
   await advance(f, one, { runner });
   const live = JSON.parse(readFileSync(join(playDir(f, one), "published.json"), "utf8")).workflowId as string;
   rename(f, live, "West team outreach");
@@ -189,8 +189,8 @@ test("a live workflow of another name on the same audience is named at Gate B an
   // At Gate B the finished play is on the list, and a plain approval is refused.
   expect(back.statusMessage).toContain("may reach the same people as acme/p-01 (live; 3 records in both)");
   expect(lineOf(f, two, one)).toStartWith(`  acme/p-01 (live: ${live}): same source audience audseg_closedwon45d`);
-  expect(() => decideGate(f, two, B)).toThrow(`approve with --ack-live ${live}`);
-  decideGate(f, two, { ...B, ackLive: [live] });
+  expect(() => decideShown(f, two, B)).toThrow(`approve with --ack-live ${live}`);
+  decideShown(f, two, { ...B, ackLive: [live] });
   expect((await advance(f, two, { runner })).status).toBe("done");
 }, 60_000);
 
@@ -198,7 +198,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
   const f = await twoAtGateA();
   for (const ref of [one, two]) decideGate(f, ref, A);
   for (const ref of [one, two]) await advance(f, ref, { runner });
-  decideGate(f, one, B);
+  decideShown(f, one, B);
   await advance(f, one, { runner });
   const live = JSON.parse(readFileSync(join(playDir(f, one), "published.json"), "utf8")).workflowId as string;
   rename(f, live, "West team outreach");
@@ -224,7 +224,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         overlapNote(g, loadPlay(g, two));
         expect(lineOf(g, two, one)).toContain(`acme/p-01 (live: ${live}): `);
         expect(lineOf(g, two, one)).toContain(`not compared, because ${why}`);
-        expect(() => decideGate(g, two, B)).toThrow(`${live} "West team outreach" (not compared: a file of one of the two plays is damaged). Greenware cannot unpublish: unpublish it in Clay and approve again, or approve with --ack-live ${id}`);
+        expect(() => decideShown(g, two, B)).toThrow(`${live} "West team outreach" (not compared: a file of one of the two plays is damaged). Greenware cannot unpublish: unpublish it in Clay and approve again, or approve with --ack-live ${id}`);
         // Damaged only after the approval that didn't have to name it: Publish asks.
         const other = join(root, ".greenware", "twin", "state.json");
         const clay = readFileSync(other, "utf8");
@@ -233,7 +233,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         state.workflows[live].publishedSnapshotId = null;
         writeFileSync(other, JSON.stringify(state));
         writeFileSync(path, whole);
-        decideGate(g, two, B);
+        decideShown(g, two, B);
         damage();
         const now = JSON.parse(readFileSync(other, "utf8"));
         now.workflows[live].publishedSnapshotId = published;
@@ -241,7 +241,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         const back = await advance(g, two, { runner });
         expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
         expect(back.statusMessage).toStartWith(`Not published: acme/p-01: ${live} "West team outreach" (not compared: a file of one of the two plays is damaged) may be live`);
-        decideGate(g, two, { ...B, ackLive: [id] });
+        decideShown(g, two, { ...B, ackLive: [id] });
         expect(loadPlay(g, two).stage).toBe("publish");
       } finally {
         rmSync(root, { recursive: true, force: true });
@@ -260,8 +260,8 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         damage(playDir(g, one));
         overlapNote(g, loadPlay(g, two));
         expect(lineOf(g, two, one)).toMatch(/^  acme\/p-01 \((?:Document, done|damaged), may be live\): /);
-        expect(() => decideGate(g, two, B)).toThrow("the workflow of acme/p-01 (");
-        decideGate(g, two, { ...B, ackLive: ["acme/p-01"] });
+        expect(() => decideShown(g, two, B)).toThrow("the workflow of acme/p-01 (");
+        decideShown(g, two, { ...B, ackLive: ["acme/p-01"] });
       } finally {
         rmSync(root, { recursive: true, force: true });
       }
@@ -276,7 +276,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
       writeFileSync(twin(g), JSON.stringify(state));
       const refused = (ackLive?: string[]) => {
         try {
-          decideGate(g, two, { ...B, ackLive });
+          decideShown(g, two, { ...B, ackLive });
         } catch (e) {
           return (e as Error).message;
         }
@@ -290,8 +290,8 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
     // Or can't be read.
     writeFileSync(join(playDir(f, one), "state.json"), "{ not json");
     writeFileSync(join(playDir(f, one), "snapshot.json"), "{ not json");
-    expect(() => decideGate(f, two, B)).toThrow("the workflow of acme/p-01 (not compared: a file of one of the two plays is damaged)");
-    decideGate(f, two, { ...B, ackLive: ["acme/p-01"] });
+    expect(() => decideShown(f, two, B)).toThrow("the workflow of acme/p-01 (not compared: a file of one of the two plays is damaged)");
+    decideShown(f, two, { ...B, ackLive: ["acme/p-01"] });
     expect(loadPlay(f, two).stage).toBe("publish");
   } finally {
     rmSync(gateB, { recursive: true, force: true });
@@ -305,7 +305,7 @@ test("an interrupted approval is finished only while its source audience and the
   for (const [gate, words] of [["A", A], ["B", B]] as const) {
     const waiting = gate === "A" ? loadPlay(f, one) : await atB();
     expect(waiting.status).toBe("gate");
-    decideGate(f, one, words);
+    decideShown(f, one, words);
     savePlay(f, waiting);
     more();
     try {
@@ -314,7 +314,7 @@ test("an interrupted approval is finished only while its source audience and the
       expect(back.statusMessage).toContain("records in source audience audseg_closedwon45d: 3 records → 4 records; records shared with acme/p-02: 3 records → 4 records");
       expect(lineOf(f, one, two)).toContain("4 records in both");
       // Decided again on the new numbers, and cut short again: it goes on.
-      decideGate(f, one, words);
+      decideShown(f, one, words);
       savePlay(f, waiting);
       expect((await advance(f, one, { runner, maxSteps: 0 })).stage).toBe(gate === "A" ? "build" : "publish");
     } finally {

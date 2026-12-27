@@ -16,7 +16,7 @@ import { gateReviewLines, laterLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;
@@ -120,7 +120,7 @@ describe("a person's answer", () => {
     say("1: champions; 2: hold-them");
     const runner = new ScriptedRunner("lookalikes");
     expect(await advance(t!.f, REF, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
-    decideGate(t!.f, REF, { gate: "B", decision: "approved", acceptUnverified: "sample play", ackNoStandards: true });
+    decideShown(t!.f, REF, { gate: "B", decision: "approved", acceptUnverified: "sample play", ackNoStandards: true });
     const done = await advance(t!.f, REF, { runner });
     expect(done).toMatchObject({ status: "done" });
     expect(laterLines(t!.f, done).map((l) => l.text)).toContain("  Who is watched? → Load the champion list, then only champions");
@@ -719,5 +719,8 @@ test("the examples in the prompts pass every check they teach", () => {
     expect(gateDecisions(folder(example, {}, "contract.json"), kind)[0]!.follow).toBe(true);
   }
   const plan = JSON.parse(/One right example[^\n]*\n```json\n([\s\S]*?)```/.exec(read("plan"))![1]!);
-  expect(decisionErrors(folder(plan.decisions), "workflow")).toEqual([]);
+  const dir = folder(plan.decisions);
+  // The answer in Clarify the example names.
+  writeFileSync(join(dir, "questions.json"), JSON.stringify({ round: 1, questions: [{ id: "Q2", question: "Which rep gets each lead?", why: "Routing", default: "By territory", source: "human", priority: "P0", status: "answered", answer: "By territory", answeredBy: "human" }] }));
+  expect(decisionErrors(dir, "workflow")).toEqual([]);
 });

@@ -13,7 +13,7 @@ import { ideaCommand } from "../src/cli/idea-input.ts";
 import { addClient, addMissingIgnores, type Factory, FACTORY_GITIGNORE, initFactory, loginFolder, missingIgnores } from "../src/core/factory.ts";
 import { createPlay, listPlays, playDir } from "../src/core/play.ts";
 import { ClientConfig } from "../src/core/schemas.ts";
-import { findSecrets, refuseSecrets, SecretError, secretKinds } from "../src/core/secrets.ts";
+import { findSecrets, refuseSecrets, SecretError, secretKinds, secretsIn } from "../src/core/secrets.ts";
 
 setDefaultTimeout(60_000);
 
@@ -311,6 +311,60 @@ describe("passwords as chat apps and documents write them", () => {
     for (const text of [`API key — ${hex(32)}`, `API key #2: ${hex(32)}`, `api key: # ${hex(32)}`, `api key #3: ${V}`, `api key # 3: ${hex(32)}`, `api key (Smartlead): ${hex(32)}`, `API key is now ${hex(32)}`, `| API key | ${hex(32)} |`, `API key\t${hex(32)}`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
   });
 
+  test("brackets around a password or a key don't hide it, and a stand-in is still one", () => {
+    const likely = j("hunt", "er22", "abc");
+    for (const v of [likely, V, T, j("Winter", "2026")]) {
+      for (const text of [`password: <${v}>`, `password: “<${v}>”`, `password: "<${v}>"`, `password: '<${v}>'`, `password is [${v}]`, `pwd = {${v}}, user: ops`, `Password:\n<${v}>`, `Contraseña: <${v}>`]) expect([text, secretKinds(text)]).toEqual([text, ["a password"]]);
+      expect(message(() => refuseSecrets(`password: “<${v}>”`, "This idea"))).not.toContain(v);
+    }
+    for (const v of [j("hunter", "2"), V]) {
+      for (const wrap of [`<<${v}>>`, `< ${v} >`, `([${v}])`, `<< ${v} >>`, `“< ${v} >”`]) {
+        for (const text of [`password: ${wrap}`, `password: ${wrap}, thanks`, `Password:\n${wrap}`]) expect([text, findSecrets(text).map((x) => text.slice(x.start, x.end))]).toEqual([text, [v]]);
+      }
+    }
+    expect(secretKinds(`password: <${j("1234", "5678")}>`)).toEqual(["a password"]);
+    for (const text of [`API key: <${hex(32)}>`, `token: [${hex(32)}]`]) expect([text, secretKinds(text)]).toEqual([text, ["an API key or token"]]);
+    for (const text of [
+      "password: <password>", "password: <your password>", "password: <password1>", "password: “<the password>”", "password: <PASSWORD_2>", "password: <new-password-2>", "password: [redacted]", "password: <12-character>",
+      "password: {{password1}}", "password: {{contact.password1}}", "password: {{hs_token22abc}}", "api key: <your-api-key-2>", "api key: {{HUBSPOT_TOKEN_2026}}", "passwords (SOC2, 2FA) are the hook", "password: <SSO/2FA>", "token: [audseg_0t8xk2m4n6p8q0r2s4t6]", "password: <abc123>", "password: <min8chars>", "password: <min-12-characters>", "password: <xxxx1234>", "api key: <xxxxxxxxxxxx1234>", "ops@acme.com <Q3 2026>", "login: <user1>",
+    ]) expect([text, secretKinds(text)]).toEqual([text, []]);
+  });
+
+  test("reading past brackets never finds less than reading them as part of the text", () => {
+    let seed = 7;
+    const pick = (n: number) => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let x = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x;
+      return ((x ^ (x >>> 14)) >>> 0) % n;
+    };
+    const letters = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz0123456789!@#$%^&*?~-_.+/=";
+    const places: ((v: string) => string)[] = [
+      (v) => `password: ${v}`, (v) => `pwd=${v}, user: ops`, (v) => `api key: ${v}`, (v) => `token ${v} thanks`, (v) => `creds: ops ${v}`, (v) => `ops@acme.com / ${v}`,
+      (v) => `Passwort: "${v}"`, (v) => `(password ${v})`, (v) => `password (tool7) ${v}`, (v) => `| tool | password |\n|---|---|\n| crm | ${v} |`, (v) => `login: ops:${v}`,
+    ];
+    let hidden = 0;
+    const lost: string[] = [];
+    for (let n = 0; n < 8_000; n++) {
+      let v = Array.from({ length: 8 + pick(32) }, () => letters[pick(letters.length)]).join("");
+      for (let k = 1 + pick(3); k--; ) {
+        const from = pick(v.length);
+        const to = from + pick(v.length - from + 1);
+        const [open, close] = ["<>", "[]", "{}", "()"][pick(4)]!.split("");
+        v = v.slice(0, from) + open + v.slice(from, to) + close + v.slice(to);
+      }
+      const text = places[pick(places.length)]!(v);
+      const found = findSecrets(text);
+      for (const x of secretsIn(text)) {
+        hidden++;
+        // All of it, or a command would show the rest.
+        if (!found.some((y) => y.start <= x.start && y.end >= x.end)) lost.push(text);
+      }
+    }
+    expect(hidden).toBeGreaterThan(3_000);
+    expect(lost).toEqual([]);
+  });
+
   test("the saved idea keeps the characters the check reads past", () => {
     const f = factory(["acme"]);
     const text = "Lookalikes\u00a0— “closed\u200b won”, 50–200 people\r\nＡＢＣ list";
@@ -497,8 +551,8 @@ describe("a factory made before the newer ignore lines", () => {
     expect(missing).not.toContain("clients/*/.clay/"); // there, whatever its line end
     expect(missing).not.toContain("clients/*/gold/"); // there, as /clients/*/gold/
     const check = ignoreLinesCheck(f)!;
-    // Git's own answer: the .greenware/ that is there covers the plays' too.
-    for (const line of missing.filter((l) => l !== "plays/*/*/.greenware/")) expect(check.detail).toContain(line);
+    // Git's own answer: the .greenware/ that is there covers the plays' too, and a line that lets a file in keeps nothing out.
+    for (const line of missing.filter((l) => l !== "plays/*/*/.greenware/" && !l.startsWith("!"))) expect(check.detail).toContain(line);
     expect(check.ok).toBeNull();
     expect(check.fix).toStartWith("gw doctor --fix");
   });

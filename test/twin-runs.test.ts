@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { ClayTwin } from "../src/clay/twin.ts";
+import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { OWNER_ID } from "../src/clay/twin-records.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
@@ -51,7 +51,7 @@ const DEDUPE = `def handler(context):
         if company["domain"] not in seen:
             seen.add(company["domain"])
             kept.append(company)
-    return {"companies": kept, "removed": len(context.get_input("first")) + len(context.get_input("second")) - len(kept)}
+    return {"companies": kept, "removed": len(context.get_input("first") or []) + len(context.get_input("second") or []) - len(kept)}
 `;
 const RESULT = `def handler(context):
     return {"owner": context.get_input("owner") or "unassigned", "enriched": len(context.get_input("results") or [])}
@@ -261,7 +261,7 @@ test("a run that fails is charged for the steps before the failure and the faile
   expect(clay("workflows", "runs", "get", id)).toMatchObject({ status: "failed", dataCreditsUsed: 0, actionCreditsUsed: 1 });
 });
 
-test("steps the twin can't compute answer the same marked value for the same input; a record lookup answers the stored record", () => {
+test("steps the twin can't compute answer the same value for the same input, marked; enrichment and a record lookup answer the stored record", () => {
   const d = draft({ triggerType: "audience_segment", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" } }) });
   const add = (name: string, key: string, mapping: object) => d.node({ nodeType: "tool", name, tools: action(key, mapping), incomingEdges: [{ sourceNode: d.start }] });
   const enrich = add("Enrich", "enrich-company", { domain: ref("{{domain}}") });
@@ -278,7 +278,7 @@ test("steps the twin can't compute answer the same marked value for the same inp
     expect(out(again, node)).toEqual(out(one, node));
     expect(out(other, node)).not.toEqual(out(one, node));
   }
-  expect(out(one, enrich)).toMatchObject({ success: true, result: { name: expect.stringMatching(/^simulated /), employee_count: expect.any(Number) } });
+  expect(out(one, enrich)).toMatchObject({ success: true, result: { name: "Northwind", employee_count: 180, country: "United States" }, simulatorAssumption: expect.stringContaining("Simulated: ") });
   const answer = out(one, score);
   expect([answer.score >= 1 && answer.score <= 5, ["A", "B"].includes(answer.tier), answer.reason.startsWith("simulated ")]).toEqual([true, true, true]);
   expect(out(one, lookup).result).toMatchObject({ found: true, record: { fields: { org_name: "Northwind", industry: "Financial Services" } }, records: [{ fields: { id: 101 } }] });
@@ -309,6 +309,50 @@ test("a workflow function runs its own graph and answers its bound outputs", () 
   const caller = d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputSchema: inputs({ site: pin(d.start, "$.site") }), inputMappingConfig: { domain: ref("{{site}}") }, incomingEdges: [{ sourceNode: d.start }] });
   const [id] = run(d.wf, [{ inputs: { site: "ACME.example" } }]) as [string];
   expect(steps(d.wf, id, "--node-id", caller)[0]!.stepOutputs).toEqual({ success: true, result: { clean: "acme.example" } });
+});
+
+test("what is simulated says so through a function, a function inside a function and a pin with no edge, wherever a run is read", () => {
+  const packageId = twinCatalog().actions.find((a) => a.actionKey === "find-company-lookalikes-v2")!.packageId;
+  const similar = { nodeType: "tool", name: "Similar", tools: [{ toolType: "clay_action", actionKey: "find-company-lookalikes-v2", actionPackageId: packageId, inputMappingConfig: { company_identifier: ref("{{domain}}"), locations: lit(["Texas"]) } }] };
+  const takes = { triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) };
+  const PLAIN = 'def handler(context):\n    return {"ok": "yes"}\n';
+  /** A function that runs `spec`, then a step that adds nothing to say, and gives back what `path` of the first holds. */
+  const wrap = (spec: object, path: string) => {
+    const fn = draft(takes);
+    const step = fn.node({ inputSchema: inputs({ domain: pin(fn.start, "$.domain") }), ...spec, incomingEdges: [{ sourceNode: fn.start }] });
+    fn.node({ nodeType: "code", name: "After", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: "string" }, incomingEdges: [{ sourceNode: step }] });
+    clay("workflows", "set-outputs", fn.wf, "--input", JSON.stringify({ outputSchema: { type: "object", properties: { companies: { type: "array" } } }, outputRefs: { companies: { sourceNodeId: step, path } } }));
+    return { nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") } };
+  };
+  const once = wrap(similar, "$.result.companies");
+  const twice = wrap(once, "$.result.companies");
+  const COUNT = 'def handler(context):\n    return {"n": len(context.get_input("companies"))}\n';
+  for (const [spec, depth] of [[similar, 0], [once, 1], [twice, 2]] as const) {
+    const d = draft(takes);
+    const found = d.node({ inputSchema: inputs({ domain: pin(d.start, "$.domain") }), ...spec, incomingEdges: [{ sourceNode: d.start }] });
+    const between = d.node({ nodeType: "code", name: "Between", code: PLAIN, inputSchema: inputs({}), outputSchema: { ok: "string" }, incomingEdges: [{ sourceNode: d.start }] });
+    // Its value comes from the search, and its edge from a step that has nothing to do with it.
+    const counted = d.node({ nodeType: "code", name: "Count", code: COUNT, inputSchema: inputs({ companies: pin(found, "$.result.companies", "array") }), outputSchema: { n: "number" }, incomingEdges: [{ sourceNode: between }] });
+    const [id] = run(d.wf, [{ inputs: { domain: "northwind.example" } }]) as [string];
+    const [source, plain, after] = [found, between, counted].map((node) => steps(d.wf, id, "--node-id", node)[0]!.statusDetail as string | undefined);
+    expect([depth, source, after, plain]).toEqual([depth, expect.stringMatching(/simulated result: .* did not run.*Not applied, because the workspace holds nothing to judge locations by/), expect.stringContaining("after a simulated step"), undefined]);
+    expect(source!.split("inside the function: ").length - 1).toBe(depth);
+    // `runs get --nodes` is where Verify looks. The note is the simulator's own field there.
+    for (const flag of ["--nodes", "--verbose"]) {
+      const nodes = clay("workflows", "runs", "get", id, flag).nodes as Json[];
+      expect([flag, ...[found, between, counted].map((node) => nodes.find((n) => n.nodeId === node)!.simulatorNote)]).toEqual([flag, source, undefined, after]);
+    }
+  }
+});
+
+test("a function that fails after a simulated step says what was simulated", () => {
+  const fn = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const enrich = fn.node({ nodeType: "tool", name: "Enrich", tools: action("enrich-company", { domain: ref("{{domain}}") }), incomingEdges: [{ sourceNode: fn.start }] });
+  fn.node({ nodeType: "code", name: "Stop", code: "def handler(context):\n    raise ValueError('too small')\n", incomingEdges: [{ sourceNode: enrich }] });
+  const d = draft({ triggerType: "manual", inputSchema: inputs({ domain: { type: "string" } }) });
+  const caller = d.node({ nodeType: "subworkflow_call", name: "Call", subworkflowId: fn.wf, inputMappingConfig: { domain: ref("{{domain}}") }, incomingEdges: [{ sourceNode: d.start }] });
+  const [id] = run(d.wf, [{ inputs: { domain: "northwind.example" } }]) as [string];
+  expect(steps(d.wf, id, "--node-id", caller)[0]).toMatchObject({ status: "failed", errors: [expect.stringContaining("the function failed at Stop")], statusDetail: expect.stringContaining("inside the function: Enrich: simulated result") });
 });
 
 test("runs query counts and pages runs by status, time and batch, and refuses what isn't recorded", () => {

@@ -4,8 +4,10 @@
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { clearFaults, injectFault, loadTwinConfig } from "../src/clay/twin-faults.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
+import { playDir } from "../src/core/play.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { builtDraft, type Draft, refused, rowsIn } from "./draft-fixture.ts";
 
@@ -90,6 +92,45 @@ describe("a held step test", () => {
     const id = hold("verify", "least", ...nodeTest(step, run, "--from-here"));
     for (const r of [approve("build", id), decided(id)]) expect(r.exitCode).not.toBe(0);
     undecided(id);
+  });
+});
+
+describe("a held step test and what can leave Clay (ORCHID-752)", () => {
+  const change = (step: string, body: object) => d.twin("workflows", "nodes", "update", d.wf, step, "--input", JSON.stringify(body));
+  const action = (actionPackageId: string, actionKey: string, inputs: object = {}) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId, actionKey, inputMappingConfig: inputs }] });
+  const SLACK = action("pkg_clay", "send-message-to-channel-botname");
+  const AI = action("67ba01e9-1898-4e7d-afe7-7ebe24819a57", "use-ai", { useCase: { type: "static", value: "decision" }, prompt: { type: "static", value: "Sort this account" } });
+
+  for (const shows of SHOWN) test(`the run it reuses counts though Clay doesn't show it, and so do the steps after it (Clay shows ${shows ?? "no inputs"})`, () => {
+    const run = d.ran(real);
+    const step = d.look("Before the message");
+    const id = hold("build", shows, "workflows", "nodes", "test", d.wf, step, "--source-run", run);
+    d.twin("workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ ...SLACK, name: "Tell the AE", incomingEdges: [{ sourceNode: step }] }));
+    expect(refused(approve("build", id))).toMatchObject({ code: "test_writes_outside", message: expect.stringContaining('"Tell the AE"') });
+    undecided(id);
+  });
+
+  for (const shows of SHOWN) test(`typed inputs that could change what an AI step does count, and harmless ones don't stop it (Clay shows ${shows ?? "no inputs"})`, () => {
+    for (const [inputs, stopped] of [['{"useCase":"use-mcp"}', true], ["typed.json", true], [TYPED, false]] as const) {
+      writeFileSync(join(playDir(d.t.f, d.play), "typed.json"), '{"useCase":"use-mcp"}');
+      const step = d.look("Changes");
+      const id = hold("build", shows, "workflows", "nodes", "test", d.wf, step, "--inputs", inputs);
+      change(step, AI);
+      const said = approve("build", id);
+      expect([inputs, said.exitCode === 0 ? false : refused(said).code]).toEqual([inputs, stopped ? "test_writes_outside" : false]);
+      d.twin("workflows", "nodes", "delete", d.wf, step);
+    }
+  });
+
+  test("one that Greenware has no receipt of may go on to the steps after it", () => {
+    const step = d.look("Before the message");
+    const id = hold("build", undefined, "workflows", "nodes", "test", d.wf, step, "--inputs", TYPED);
+    d.twin("workflows", "nodes", "create", d.wf, "--input", JSON.stringify({ ...SLACK, name: "Tell the AE", incomingEdges: [{ sourceNode: step }] }));
+    const kept = readFileSync(ledgerPath(d.t.f, "acme"), "utf8");
+    receipts(id, () => null);
+    expect(refused(approve("build", id)).code).toBe("test_writes_outside");
+    writeFileSync(ledgerPath(d.t.f, "acme"), kept);
+    expect(approve("build", id).stderr).toBe("");
   });
 });
 

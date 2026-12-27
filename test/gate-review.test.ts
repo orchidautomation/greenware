@@ -14,7 +14,7 @@ import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -111,7 +111,7 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
   writeFileSync(contract, saved);
 
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
   await advance(t.f, ref, { runner: scripted });
   expect(flat(readFileSync(join(playDir(t.f, ref), "ops.md"), "utf8"))).toContain(line);
 }, 60_000);

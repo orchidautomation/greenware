@@ -10,7 +10,7 @@ import { currentAnswers, renderRequirementsMermaid, requirementsDigest, validate
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());
@@ -86,7 +86,7 @@ test("Gate A names blocked requirements and renders the graph; precedent waits f
   expect(currentAnswers(t.f, "acme")).toEqual([]); // an approved plan is not yet verified
   await advance(t.f, ref, { runner: withBlocked });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   const answers = currentAnswers(t.f, "acme").map((a) => a.key);
   expect(answers).toEqual(["crm.customer.flag"]); // verified and a fact about the client: the guess, the blocked item and the play's seed audience aren't precedent
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).not.toContain("seeds.closed_won");

@@ -111,8 +111,21 @@ const Page = z.object({
   exhaustionReason: z.string().optional(),
   periodQuota: Quota.optional(),
 });
+const searchJournal = (f: Factory, ref: PlayRef): string => join(f.root, ".greenware", "search-runs", ref.client, `${ref.id}.json`);
+
 /** resumable: the first page was refused outright, so the handle's forward-only iterator hasn't moved and the same search can be paged again. */
 const Journal = z.object({ review: z.string(), approvedAt: z.string().optional(), searchId: z.string().optional(), resumable: z.boolean().optional() });
+
+/**
+ * Whether running this search again after a failure continues it: nothing was started, or Clay refused the first page and
+ * the same handle is still unspent. Once a page came back its records were paid for, and Clay's iterator can't be read again.
+ */
+export function searchGoesOn(f: Factory, ref: PlayRef): boolean {
+  const journal = searchJournal(f, ref);
+  if (!existsSync(journal)) return true;
+  const { resumable, searchId } = readJson(journal, Journal);
+  return Boolean(resumable && searchId);
+}
 
 function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -134,7 +147,7 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   checkSearchSize(f, ref, "publish");
   const approval = loadApproval(f, play, "A")!;
   const cap = Math.min(contract.maxResults, f.config.maxSearchResultsPerPlay);
-  const journal = join(f.root, ".greenware", "search-runs", play.client, play.id + ".json");
+  const journal = searchJournal(f, play);
   let searchId: string | undefined;
   if (existsSync(journal)) {
     const prior = readJson(journal, Journal);

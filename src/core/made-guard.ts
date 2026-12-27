@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { type GoLiveEdit, inputKey, withValueAt } from "./golive.ts";
@@ -25,7 +25,8 @@ import { lacksTestDataset } from "./trigger-plan.ts";
  *                                                    can't tell counts; a function or an agent Clay doesn't show in
  *                                                    full does until a person declares it (read-only-functions.ts)
  *   - one that saves to Audiences                  → none either: a made-up person would be saved
- *   - an update to an Audiences record             → the made-up sample only, never a real record
+ *   - an update to an Audiences record             → the made-up sample only, never a real record; and none when
+ *                                                    something live may start from Audiences (inATest)
  *   - none of these                                → a real record
  *
  * Rows an agent typed and tests of one step follow the same rule, on every play.
@@ -45,7 +46,7 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const nameOf = (w: WriteStep) => `"${w.name.replace(/\s+/g, " ").replaceAll('"', "'").slice(0, 100)}"`;
 
 /** The heaviest of these, the first of its kind: the one a rule and a message are about. */
-const WEIGHT: Record<WriteKind, number> = { changes: 0, unsure: 1, unread: 2, unproven: 3, saves: 4, sends: 5 };
+const WEIGHT: Record<WriteKind, number> = { changes: 0, unsure: 1, unread: 2, unproven: 3, saves: 4, spreads: 5, sends: 6 };
 const heaviest = (steps: readonly WriteStep[]): WriteStep | null => steps.reduce<WriteStep | null>((w, s) => (!w || WEIGHT[s.kind] > WEIGHT[w.kind] ? s : w), null);
 /** What not even a made-up sample may run through. */
 const stopsSample = (w: WriteStep): boolean => leavesClay(w) || w.kind === "saves";
@@ -138,7 +139,7 @@ export function newPlanCommand(ref: string, errors: readonly string[]): string |
  * what is known to leave Clay. Only what the draft itself fixes holds one off, on every play.
  *
  * A step Greenware can't judge isn't Build's mistake: a lookup put behind a gate that nothing opens would never run
- * live, which is worse than one that was never tested. Nothing invented runs through it, and Gate B says so (unjudged).
+ * live, which is worse than one that was never tested. Nothing invented runs through it, and Gate B says so (liveSteps).
  */
 export function ungatedWrites(graph: unknown, facts: DraftFacts, signal: boolean, edits: readonly GoLiveEdit[] = []): string[] {
   const writes = draftWrites(graph, null, facts).filter((w) => isKnown(w) && (signal || leavesClay(w)));
@@ -153,20 +154,6 @@ export interface ToldStep {
   name: string;
   why: string;
 }
-/** One line for each step, by its id: two steps may share a name. */
-const eachStep = (all: readonly ToldStep[]): ToldStep[] => [...new Map([...all].reverse().map((w) => [w.id ?? w.name, { ...(w.id ? { id: w.id } : {}), name: w.name, why: w.why }])).values()].reverse();
-
-/**
- * What Greenware can't judge in a finished draft, for Gate B. No made event and no typed row runs through it. `gated` is
- * reached only once golive.md's edits are in, so no test reaches it and Publish still turns it on.
- */
-export function unjudged(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[] = []): { open: ToldStep[]; gated: ToldStep[] } {
-  const of = (g: unknown) => eachStep(draftWrites(g, null, facts).filter((w) => !isKnown(w)));
-  const open = of(graph);
-  const seen = new Set(open.map((w) => w.id ?? w.name));
-  return { open, gated: edits.length ? of(withGoLive(graph, edits)).filter((w) => !seen.has(w.id ?? w.name)) : [] };
-}
-
 const heldBy = (c: Check) => `${c.input} is ${JSON.stringify(c.held)} and ${quote(c.gate)} ${c.onDefault ? `sends ${c.operator === "Equal" ? JSON.stringify(c.wanted) : "that"} another way` : c.operator === "Equal" ? `asks for ${JSON.stringify(c.wanted)}` : "asks for something else"}`;
 
 /** Why a step behind the live-run gate would never run: golive.md changes nothing that opens it, so nobody would ever see it work. */
@@ -188,6 +175,42 @@ export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readon
 export const staysOff = (graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): ToldStep[] =>
   neverLive(graph, withGoLive(graph, edits), facts, (c) => !isLiveRun(c)).flatMap((x) => x.steps.filter((s) => s.write).map((s) => ({ id: s.id, name: s.name, why: heldBy(x.checks[0]!) })));
 
+/** A step that may write or send, as it is now, and what becomes of it when the play goes live. */
+export interface LiveStep extends Omit<StepNow, "writes"> {
+  why: string;
+  /** It is known to send or write. Without it, Greenware can't tell. */
+  writes?: true;
+  /** All it does is write to Clay's own Audiences. */
+  audiences?: true;
+  /** Whether a run gets to it once golive.md's edits are in; null when that can't be read. */
+  live: boolean | null;
+  /** The switch that keeps it off after go-live too: that may be meant. */
+  off?: string;
+}
+/**
+ * Every step of the finished draft that may write or send, for Gate B and ops.md, judged with golive.md's edits in and
+ * nothing holding it off. `edits` is null when golive.md can't be read. Null when the draft can't.
+ */
+export function liveSteps(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[] | null): LiveStep[] | null {
+  if (!isRecord(graph) || !Array.isArray(graph.nodes) || !graph.nodes.every(isRecord)) return null;
+  const live = edits?.length ? withGoLive(graph, edits) : graph;
+  const reached = edits && draftWrites(live, null, facts);
+  const runs = reached && !reached.some((w) => !w.id) ? new Set(reached.map((w) => w.id)) : null;
+  const off = new Map(staysOff(graph, facts, edits ?? []).map((x) => [x.id, x.why]));
+  // The same steps in the same order: an edit changes a step's settings, never which steps there are.
+  const then = live === graph ? null : stepsNow(live, facts);
+  return stepsNow(graph, facts).flatMap(({ writes: own, ...now }, i): LiveStep[] => {
+    const writes = then?.[i]?.writes ?? own;
+    const outside = writes.filter(leavesClay);
+    const worst = heaviest(outside.filter(isKnown)) ?? heaviest(outside) ?? heaviest(writes);
+    if (!worst) return [];
+    return [{
+      ...now, why: allOf(writes), live: runs && runs.has(now.id),
+      ...(isKnown(worst) ? { writes: true as const } : {}), ...(outside.length ? {} : { audiences: true as const }), ...(off.has(now.id) ? { off: off.get(now.id)! } : {}),
+    }];
+  });
+}
+
 export type EventSource = "records" | "sample" | "none";
 export interface EventRule {
   use: EventSource;
@@ -207,7 +230,9 @@ const deciding = (writes: readonly WriteStep[]): WriteStep | null => heaviest(wr
 /** What an event sent to this trigger may be made from, for the draft in `graph`. */
 export function eventRule(graph: unknown, trigger: readonly string[], facts: DraftFacts): EventRule {
   if (graph === undefined) return { use: "none", why: `${NO_ANSWER} the draft just now`, failed: true };
-  const writes = draftWrites(graph, trigger, facts);
+  const found = draftWrites(graph, trigger, facts);
+  // What else is live is read only when it decides.
+  const writes = found.some(stopsSample) ? found : inATest(found, facts);
   const worst = deciding(writes.filter(stopsSample)) ?? heaviest(writes);
   if (!worst) return { use: "records" };
   if (!stopsSample(worst)) return { use: "sample", why: whyNot(worst) };
@@ -389,9 +414,14 @@ export function stepsThatLeave(f: Factory, play: PlayRef, call: TestCall, read: 
   let found = call.nodeId !== undefined ? one(call.nodeId, call.fromHere === true) : draftWrites(graph, null, facts);
   // Its connections can't be followed: any step may run, and Clay's record of the run says which did.
   if (!found || found.some((w) => !w.id)) found = list(graph.nodes).flatMap((n) => one(str(n.id) || str(n.nodeId), false) ?? []);
-  const leaving = found.filter((w) => leavesClay(w) && w.id).sort((a, b) => WEIGHT[b.kind] - WEIGHT[a.kind]);
-  const line = (v: string, max: number) => v.replace(/[\s\p{C}]+/gu, " ").trim().slice(0, max);
-  return [...new Map([...leaving].reverse().map((w) => [w.id!, { id: w.id!, name: line(w.name, 100), why: line(w.why, 200), ...(w.kind === "sends" ? { sends: true as const } : {}) }])).values()];
+  const line = (v: string, max: number) => {
+    const one = v.replace(/[\s\p{C}]+/gu, " ").trim();
+    return one.length > max ? `${one.slice(0, max)}…` : one;
+  };
+  const steps = new Map<string, WriteStep[]>();
+  for (const w of found) if (leavesClay(w) && w.id) steps.set(w.id, [...(steps.get(w.id) ?? []), w]);
+  // The record of a step says all it may do, cut only where it would be longer than anyone reads, and then marked.
+  return [...steps].map(([id, writes]) => ({ id, name: line(writes[0]!.name, 100), why: line(allOf(writes), 1200), ...(writes.some((w) => w.kind === "sends") ? { sends: true as const } : {}) }));
 }
 
 const startOf = (args: string[]) => args.slice(0, 3).join(" ");
@@ -411,12 +441,14 @@ function ranOn(f: Factory, play: PlayRef, run: string, follow: boolean): { rows:
     const receipt = calls.find((c) => (c.started !== undefined ? c.started?.includes(id) : startOf(c.args) === "workflows test-data run" && c.testRuns?.some((r) => r.runId === id)));
     if (!receipt) break;
     const start = startOf(receipt.args);
-    if (start === "workflows runs test" || receipt.args.some((a) => /^--inputs?(?:=|$)/.test(a))) return { why: `The run it reuses (${id}) was started with typed inputs` };
+    // An approval names only its request, so its receipt keeps what that held.
+    const { held } = receipt;
+    if (held?.typed || start === "workflows runs test" || receipt.args.some((a) => /^--inputs?(?:=|$)/.test(a))) return { why: `The run it reuses (${id}) was started with typed inputs` };
     const row = receipt.testRuns?.find((r) => r.runId === id)?.rowId;
     // Without its own row, any of the rows the call named may be the one.
-    const rows = row ? [row] : start === "workflows test-data run" ? flagIn(receipt.args, "--rows")?.split(",").map((r) => r.trim()).filter(Boolean) : undefined;
+    const rows = row ? [row] : start === "workflows test-data run" ? flagIn(receipt.args, "--rows")?.split(",").map((r) => r.trim()).filter(Boolean) : held?.rows;
     if (rows?.length) return { rows };
-    const source = start === "workflows nodes test" ? flagIn(receipt.args, "--source-run") : undefined;
+    const source = start === "workflows nodes test" ? flagIn(receipt.args, "--source-run") : held?.sourceRun;
     if (!source || !follow) break;
     id = source;
   }
@@ -470,7 +502,7 @@ function stepRefusal(f: Factory, play: PlayRef, call: TestCall, graph: unknown, 
       : `The run it reuses (${call.sourceRun}) holds a row ${notReal(from, refString(play))}`;
   }
   if (!writes) return unreadable("the step's place in the draft");
-  const worst = deciding(sample ? writes.filter(stopsSample) : writes);
+  const worst = deciding(sample ? inATest(writes, facts).filter(stopsSample) : writes);
   if (!worst) return null;
   if (worst.failed) return noAnswerYet(whyNot(worst));
   return {
