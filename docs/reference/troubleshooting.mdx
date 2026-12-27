@@ -2595,15 +2595,15 @@ The comment of `gw reject` is kept in the play's files, which are committed, so 
 ### "Nothing was rejected, and nothing was saved: … has an email address"
 
 ```txt
-gw: Nothing was rejected, and nothing was saved: "Cut the wait, 2: Riley Novak, riley@acme.example, active" has an email address, and the question about who acme's reps are (2) is open. A rep's details belong on the client's own rep list, not in the play's history, which goes to git. If it says who a rep is, put that on the list by itself: gw client reps acme --rep "005SIM000000101AAA = <name>, <work email>, active". Then send the rest again without it. If the address belongs in what you wrote, say so: gw reject acme/lookalikes-01 --gate A --comment "<the same words>" --as-is
+gw: Nothing was rejected, and nothing was saved: "Cut the wait, 2: Riley Novak, riley@acme.example, active" has an email address, and the question about who acme's reps are (2) is open. A rep's details belong on the client's own rep list, not in the play's history, which goes to git. If it says who a rep is, put that on the list by itself: gw client reps acme --rep "005SIM000000101AAA = <name>, <work email>, active". Then send the rest again without it. If the address belongs in what you wrote, only you can say so: run this in your own terminal, and answer its question: gw reject acme/lookalikes-01 --gate A --comment "<the same words>"
 ```
 
 `gw` doesn't guess whose address it is. Take one of the two ways:
 
 - **It is a rep's.** Run the `gw client reps` command with their details filled in, then send your reason again without them.
-- **It belongs in the reason**, such as `Send alerts to ops@acme.example instead of the owner`. At a terminal, in the popup and on the board you are asked once: answer yes, and your words are kept as typed. Without a terminal, add `--as-is`. Only a person says this: a stage's agent can't.
+- **It belongs in the reason**, such as `Send alerts to ops@acme.example instead of the owner`. In your own terminal, in the popup and on the board you are asked once: answer yes, and your words are kept as typed. Answer no, and nothing is saved: the popup shows them again, and the board leaves them in the box. No flag answers it, `--as-is` included, so an agent or a script can't: run the command in your own terminal.
 
-`gw approve`, `gw reopen`, `gw stop`, `gw answer` and `gw inbox ack` do the same. An address that already stands in the plan or the client's settings needs no yes. After Gate A the message says `it names one of acme's deal owners`: the address is on the client's rep list, or on the same line as an owner ID.
+`gw approve`, `gw reopen`, `gw stop`, `gw answer` and `gw inbox ack` do the same. Your yes is about the address alone: `not yet, ask riley@acme.example first` still approves nothing until you choose. An address that already stands in the plan or the client's settings needs no yes, unless it is on the client's rep list. After Gate A the message says `it names one of acme's deal owners`: the address is on the client's rep list, or on the same line as an owner ID.
 
 ### "`<the same address>` is a blank to fill in"
 
