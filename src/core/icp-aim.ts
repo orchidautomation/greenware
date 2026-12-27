@@ -126,7 +126,10 @@ function ofQuery(query: string): Node {
     return any.length === 1 ? any[0]! : { any };
   };
   const tree = either();
-  return lost || !(at >= tokens.length || is("limit", "order")) ? UNKNOWN : tree;
+  // After the conditions come only the order and one limit. Whatever else stands there may change what the query finds.
+  if (take("order")) while (at < tokens.length && !is("limit")) at++;
+  if (take("limit") && typeof tokens[at++]?.value !== "number") lost = true;
+  return lost || at < tokens.length ? UNKNOWN : tree;
 }
 
 const OF = "(?:(?:company|org|organi[sz]ation|account|hq|headquarters?|linkedin|current|primary|total|num|number_of)_)*";

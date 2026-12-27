@@ -91,6 +91,11 @@ test("nothing gw can't follow is read as a limit", () => {
 test("a search is read from its query, and only as far as gw can follow it", () => {
   const SIZED = "employee_count >= 51 and employee_count <= 2000 and industry = 'Construction'";
   expect(search(`${SIZED} and country in ("US", "United States") order by domain limit 50`)).toEqual(INSIDE);
+  // After its limit a query is over: gw can't follow what else stands there, so nothing about the query is proved.
+  for (const end of ["limit 50", "order by domain desc", "order by domain desc limit 50;"]) expect([end, search(`${SIZED} and country = "US" ${end}`)]).toEqual([end, INSIDE]);
+  for (const end of ["limit 50 offset 10", "limit 50 or country = 'Germany'", "order by domain limit 50 union select from companies", "limit 50 limit 60", "limit", "limit all"]) {
+    expect([end, search(`${SIZED} and country = "US" ${end}`)]).not.toEqual([end, INSIDE]);
+  }
   expect(search('headcount > 50 and headcount < 2001 and industry = "Construction" and country = "US" and not (country = "Germany") and country != "France" and founded >= today() - interval 900 day and domain is_not_null')).toEqual(INSIDE);
   expect(search('company.employee_count between 51 and 2000 and company.country = "US" and company.industry = "Construction" and title contains "Germany"', "people")).toEqual(INSIDE);
   expect(search('employee_count between 51 and 5000 and (country = "US" or country = "Germany") and industry in ("Construction")').departs).toEqual(["it aims at 51–5,000 employees, and at Germany"]);
