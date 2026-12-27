@@ -11,6 +11,8 @@ export type ClaudeScreen =
   | "ready"
   /** The person has typed something in the box and not sent it. */
   | "draft"
+  /** Something stands in the box, and gw can't tell whether the person typed it or Claude suggests it. */
+  | "unclear"
   /** It asks the person something: a permission, a choice. */
   | "asking"
   /** Its folder trust question. */
@@ -25,23 +27,53 @@ export type ClaudeScreen =
 /** Claude Code's first-run screens. Only the words shown to a person depend on this, never whether gw types. */
 const SETUP_SCREEN = /Select login method|Choose the text style|Choose an option below to select the text style|Paste code here|Press Enter to (?:continue|retry)|browser didn't open|Security notes:|Not logged in|Login (?:successful|expired)/i;
 
-/** The box's own text, `❯` and spaces aside. */
-const inBox = (text: string) => text.replace(/^\s*❯/, "").trim();
+/** What stands in Claude's box and wasn't sent. */
+export interface ClaudeBox {
+  words: string;
+  /** What of it gw couldn't read, in words for the person. */
+  missing?: string;
+}
+
+export interface ClaudeLook {
+  screen: ClaudeScreen;
+  /** Only with "draft" and "unclear". */
+  box: ClaudeBox | null;
+}
 
 const promptBox = (x: AgentExplain) => x.rules.find((r) => r.region === "prompt_box_body" && r.state === "idle" && r.matched);
+/** Herdr's preview of the box holds no more characters than this. */
+const PREVIEW_CHARS = 240;
+
+const STYLES = /\x1b\[[\d;:]*m/g;
+/** The box's borders start in the first column; its text never does, so a line of dashes in it isn't one. */
+const BORDER = /^[─━]{5,}/;
+/** What stands before the text: `❯`, or `!` for a command Claude is to run in a shell. */
+const SIGN = /^[❯!](?=\s|$)/;
+/** Claude shows these in place of what was pasted. */
+const PASTED = /\[(?:Pasted text|Image|\.{3}Truncated text) #\d+[^\]]*\]/g;
+
+/**
+ * Claude's prompt box, drawn last on a screen read with its styles: the rows between two borders, the first of which starts
+ * with its sign. Null when it isn't there whole (a draft longer than the pane has its top cut off).
+ */
+export function findBox(screen: string): { rows: string[]; styled: boolean } | null {
+  const rows = screen.split("\n").map((l) => l.trimEnd());
+  const plain = rows.map((l) => l.replace(STYLES, ""));
+  const from = plain.map((l, i) => SIGN.test(l) && BORDER.test(plain[i - 1] ?? "")).lastIndexOf(true);
+  const end = plain.findIndex((l, i) => i > from && BORDER.test(l));
+  return from < 0 || end < 0 ? null : { rows: rows.slice(from, end), styled: rows.slice(from - 1, end + 1).some((l) => l !== l.replace(STYLES, "")) };
+}
 
 /**
  * Whether the box's text is Claude Code's own suggestion, which it draws dim behind the cursor (one inverse cell), and not
- * what a person typed. `ansi` is the pane with its styles.
+ * what a person typed.
  */
-export function onlySuggested(ansi: string): boolean {
-  const line = ansi.split("\n").filter((l) => /^(?:\x1b\[[\d;]*m|\s)*❯/.test(l)).at(-1);
-  if (!line) return false;
+function onlySuggested(rows: string[]): boolean {
   let dim = false;
   let inverse = false;
   let cursor = 0;
-  let seen = false;
-  for (const [token] of line.slice(line.indexOf("❯") + 1).matchAll(/\x1b\[[\d;]*m|[^\x1b]/gu)) {
+  let faint = 0;
+  for (const [token] of rows.join("\n").replace(/❯/, "").matchAll(/\x1b\[[\d;:]*m|[^\x1b]/gu)) {
     if (token.startsWith("\x1b[")) {
       const codes = token.slice(2, -1).split(";").map(Number);
       // 38;2;… and 48;2;… are colors, whose numbers aren't styles.
@@ -55,51 +87,52 @@ export function onlySuggested(ansi: string): boolean {
         else if (c === 27) inverse = false;
       }
     } else if (token.trim()) {
-      seen = true;
-      if (inverse && !dim) cursor++;
-      else if (!dim) return false;
+      if (dim) faint++;
+      else if (inverse) cursor++;
+      else return false;
     }
   }
-  return seen && cursor <= 1;
+  return faint > 0 && cursor <= 1;
 }
 
-const BORDER = /^\s*[─━╌-]{5,}/;
+/** The box's words, without its sign (`!` stays: it says what the words are) and its margin. */
+function wordsIn(rows: string[]): ClaudeBox {
+  const words = rows.map((l) => l.replace(STYLES, "").replace(/^❯/, "").replaceAll("\u00a0", " ").replace(/^ {1,2}/, "").trimEnd()).join("\n").trim();
+  const pasted = words.match(PASTED);
+  return { words: words === "!" ? "" : words, ...(pasted ? { missing: `Claude Code showed only ${pasted.join(" and ")} in place of what was pasted, so that isn't here` } : {}) };
+}
 
 /**
- * What the person has typed in Claude's box and not sent: "" when the box is empty, null when gw can't find it. Only ever
- * the box: the rest of the screen may show rows nobody else may read. It is looked for at the bottom of the pane, wherever
- * the person has scrolled to, as the last `❯` between two borders; else Herdr's own preview of it, which may be cut.
+ * What the agent `name` in `pane` shows now, and what stands in its box. Asked over Herdr's socket, so it can be asked every
+ * few seconds. Herdr's own rule says that the box takes a message; it doesn't know a box with `!` or a line of dashes in it.
  */
-export async function boxWords(h: Herdr, name: string, pane: string): Promise<string | null> {
-  const lines = (await h.paneScreen(pane)).split("\n");
-  const from = lines.map((l, i) => /^\s*❯/.test(l) && BORDER.test(lines[i - 1] ?? "")).lastIndexOf(true);
-  const rest = lines.slice(from + 1);
-  const end = rest.findIndex((l) => BORDER.test(l));
-  if (from >= 0 && end >= 0) return [inBox(lines[from]!), ...rest.slice(0, end).map((l) => l.trim())].join("\n").trim();
-  try {
-    const box = promptBox(await h.agentExplain(name));
-    return box ? inBox(box.preview) : null;
-  } catch (e) {
-    if (e instanceof HerdrError) return null;
-    throw e;
-  }
-}
-
-/** What the agent `name` in `pane` shows now. Asked over Herdr's socket, so it can be asked every few seconds. */
-export async function claudeScreen(h: Herdr, name: string, pane: string): Promise<ClaudeScreen> {
+export async function claudeLook(h: Herdr, name: string, pane: string): Promise<ClaudeLook> {
+  const only = (screen: ClaudeScreen): ClaudeLook => ({ screen, box: null });
   let x: AgentExplain;
   try {
     x = await h.agentExplain(name);
   } catch (e) {
     if (!(e instanceof HerdrError)) throw e;
-    return e.code === "agent_not_found" || e.code === "pane_not_found" ? "gone" : "other";
+    return only(e.code === "agent_not_found" || e.code === "pane_not_found" ? "gone" : "other");
   }
   if (x.state !== "blocked") {
-    const box = promptBox(x);
-    if (box) return !inBox(box.preview) || onlySuggested(await h.paneScreen(pane, true)) ? "ready" : "draft";
+    const known = promptBox(x);
+    const preview = known && wordsIn(known.preview.split("\n"));
+    if (preview && !preview.words) return only("ready");
+    const found = findBox(await h.paneStyled(pane));
+    if (found) {
+      const box = wordsIn(found.rows);
+      if (box.words && !found.styled) return { screen: "unclear", box };
+      if (box.words && !onlySuggested(found.rows)) return { screen: "draft", box };
+      if (known) return only("ready");
+    } else if (preview) {
+      return { screen: "unclear", box: known.preview.length < PREVIEW_CHARS ? preview : { ...preview, missing: `Herdr showed only its first ${PREVIEW_CHARS} characters, so the rest isn't here` } };
+    }
   }
   const text = await h.paneScreen(pane);
-  if (TRUST_PROMPT.test(text)) return "trust";
-  if (x.state === "blocked") return "asking";
-  return SETUP_SCREEN.test(text) ? "setup" : "other";
+  if (TRUST_PROMPT.test(text)) return only("trust");
+  if (x.state === "blocked") return only("asking");
+  return only(SETUP_SCREEN.test(text) ? "setup" : "other");
 }
+
+export const claudeScreen = async (h: Herdr, name: string, pane: string): Promise<ClaudeScreen> => (await claudeLook(h, name, pane)).screen;

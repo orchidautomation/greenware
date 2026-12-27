@@ -23,6 +23,7 @@ const HELD: Partial<Record<ClaudeScreen, string>> = {
   trust: "Claude Code asks whether you trust this play's folder, in the maestro's pane on the left. Greenware types nothing there until you answer.",
   asking: "The maestro has news waiting: answer the question in its pane on the left first.",
   draft: "The maestro has news waiting: send or clear what you typed in its pane on the left first.",
+  unclear: "The maestro has news waiting, but Greenware can't tell whether you typed what stands in its box on the left. Send the maestro any message, and the news follows.",
   other: "The maestro has news waiting, but Greenware can't tell whether its pane on the left takes a message. Look at that pane.",
 };
 

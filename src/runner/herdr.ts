@@ -221,7 +221,7 @@ function watchForTrustPrompt(h: Herdr, pane: string, ctx: StageContext, everyMs:
 }
 
 /** What a play says while its stage pane's Claude can't take the stage's instructions yet, and only the person can change that. */
-const STAGE_WAITS: Record<Exclude<ClaudeScreen, "ready" | "gone">, string> = {
+const STAGE_WAITS: Record<Exclude<ClaudeScreen, "ready" | "unclear" | "gone">, string> = {
   trust: TRUST_ATTENTION,
   setup: "Claude Code needs you to sign in (or finish its setup) in the stage pane. The stage starts by itself once it's ready",
   asking: "Claude Code needs you in the stage pane",
@@ -231,6 +231,8 @@ const STAGE_WAITS: Record<Exclude<ClaudeScreen, "ready" | "gone">, string> = {
 
 /** How long a screen gw doesn't know may stay before the play says so: Claude Code takes a moment to draw. */
 const UNKNOWN_FOR_MS = 10_000;
+/** Looks at a box whose text gw can't tell from Claude's own suggestion before the stage starts all the same. */
+const UNCLEAR_LOOKS = 3;
 /** How often a stage's pane is looked at, over Herdr's socket, to see that it was closed. */
 const CLOSED_POLL_MS = 1_000;
 
@@ -287,9 +289,12 @@ export class HerdrRunner implements Runner {
     const start = Date.now();
     let told: string | null = null;
     let gone = 0;
+    let unclear = 0;
     for (let looks = 1; !signal.aborted; looks++) {
       const screen = await claudeScreen(h, name, pane);
-      if (screen === "ready") {
+      // gw opened this pane moments ago: what stands in its box is Claude's suggestion unless it is surely typed.
+      unclear = screen === "unclear" ? unclear + 1 : 0;
+      if (screen === "ready" || unclear >= UNCLEAR_LOOKS) {
         // Also a trust question answered while the agent started.
         if (told !== null || looks === 1) ctx.setAttention?.(null);
         return "ready";
@@ -297,7 +302,7 @@ export class HerdrRunner implements Runner {
       // Herdr may need a moment to know an agent it has just started.
       gone = screen === "gone" ? gone + 1 : 0;
       if (gone >= 3) return "gone";
-      const says: string | null = screen === "gone" || (screen === "other" && (told !== null || Date.now() - start < UNKNOWN_FOR_MS)) ? told : STAGE_WAITS[screen];
+      const says: string | null = screen === "gone" || screen === "unclear" || (screen === "other" && (told !== null || Date.now() - start < UNKNOWN_FOR_MS)) ? told : STAGE_WAITS[screen];
       if (says !== null && says !== told) ctx.setAttention?.((told = says));
       if (Date.now() - start > timeoutMs) return "timeout";
       await Bun.sleep(looks < 10 ? Math.min(500, this.trustPollMs) : this.trustPollMs);

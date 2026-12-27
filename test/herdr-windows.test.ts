@@ -11,13 +11,13 @@ import { acquireLease, liveRuns } from "../src/core/lease.ts";
 import { paneTextDir, saveUnsent } from "../src/core/pane-text.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
-import { boxWords, type ClaudeScreen, claudeScreen, onlySuggested } from "../src/herdr/claude-ready.ts";
+import { type ClaudeScreen, claudeLook, claudeScreen, findBox } from "../src/herdr/claude-ready.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { openPlay, restoreBoards } from "../src/herdr/commands.ts";
 import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, letGoOfStagePane, openClientBoard, restoreBoard, viewerCommand, viewerState } from "../src/herdr/layout.ts";
 import { ensureMaestro, maestroName } from "../src/herdr/maestro.ts";
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
-import { backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
 import { ChromeReporter } from "../src/herdr/reporter.ts";
 import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
@@ -116,7 +116,7 @@ describe("the maestro's news", () => {
   test("nothing is typed into Claude's sign-in, theme or trust screen, nor over the person's own text; the window says why", async () => {
     set({ stage: "gate_a", status: "gate" });
     const play = ensurePlayTab(t.f, herdr(), ref);
-    for (const [screen, says] of [["setup", "Claude Code needs you to sign in"], ["trust", "asks whether you trust"], ["draft", "send or clear what you typed"]] as const) {
+    for (const [screen, says] of [["setup", "Claude Code needs you to sign in"], ["trust", "asks whether you trust"], ["draft", "send or clear what you typed"], ["shell", "send or clear what you typed"], ["unstyled", "can't tell whether you typed what stands in its box"]] as const) {
       script({ screens: { "*": screen } });
       const screens: string[] = [];
       await drive(herdr(), play.herdr.viewerPaneId!, 5, {}, screens);
@@ -212,15 +212,22 @@ describe("the maestro's news", () => {
 test("what a Claude pane shows, from Herdr's rules and its screen", async () => {
   script({ agents: { a: "w1:p5" } });
   const seen: Record<string, ClaudeScreen> = {};
-  for (const s of ["ready", "working", "suggested", "draft", "asking", "trust", "setup", "other"]) {
+  for (const s of ["ready", "working", "suggested", "draft", "shell", "dashes", "unstyled", "tall", "asking", "trust", "setup", "other"]) {
     script({ agents: { a: "w1:p5" }, screens: { a: s } });
     seen[s] = await claudeScreen(herdr(), "a", "w1:p5");
   }
-  expect(seen).toEqual({ ready: "ready", working: "ready", suggested: "ready", draft: "draft", asking: "asking", trust: "trust", setup: "setup", other: "other" });
+  expect(seen).toEqual({ ready: "ready", working: "ready", suggested: "ready", draft: "draft", shell: "draft", dashes: "draft", unstyled: "unclear", tall: "other", asking: "asking", trust: "trust", setup: "setup", other: "other" });
   expect(await claudeScreen(herdr(), "nobody", "w1:p5")).toBe("gone");
   // Dim text that isn't behind Claude's cursor, and colors whose numbers look like styles, are a person's.
-  expect(onlySuggested("❯ \x1b[38;2;2;2;2mhello\x1b[0m\x1b[7m \x1b[0m")).toBe(false);
-  expect(onlySuggested("no prompt here")).toBe(false);
+  const line = `\x1b[38;2;1;1;1m${"─".repeat(20)}\x1b[0m`;
+  const box = async (rows: string) => {
+    script({ agents: { a: "w1:p5" }, screens: { a: "draft" }, paneTexts: { "w1:p5": `${line}\n${rows}\n${line}` } });
+    return claudeScreen(herdr(), "a", "w1:p5");
+  };
+  expect(await box("❯ \x1b[38;2;2;2;2mhello\x1b[0m\x1b[7m \x1b[0m")).toBe("draft");
+  expect(await box("❯ \x1b[7mh\x1b[0m")).toBe("draft"); // one letter, the cursor on it
+  expect(await box("❯ \x1b[7mT\x1b[0m\x1b[2mry this and\x1b[0m\n  \x1b[2mthat too\x1b[0m")).toBe("ready"); // a suggestion that wrapped
+  expect(await box("❯ \x1b[2mdim\x1b[0m\n  then mine")).toBe("draft");
 });
 
 describe("a shell gw made, and whether anybody uses it", () => {
@@ -229,6 +236,11 @@ describe("a shell gw made, and whether anybody uses it", () => {
     expect(["", "$ ls", "$ ls\na b\n$ \n", "Password:"].map(onlyPrompt)).toEqual([false, false, false, false]);
     const c = "'/f/gw' board --client 'acme'";
     expect(backAtPrompt(`$ ${c}\nbye\n$ \n`, c)).toBe(true);
+    // For closing, gw knows its prompt again also with another time or count in it, and Claude's own ❯ isn't the shell's.
+    const agent = "claude --model sonnet --tools Read --settings /f/s.json";
+    const left = (before: string, last: string, between = "") => backAtPrompt(`${before} ${agent}\n${between}Resume this session with:\nclaude --resume 1f\n${last} \n`, AGENT_LINE);
+    expect([left("❯", "❯"), left("❯", "❯", "❯ Read the prompt file\n⏺ done\n"), left("9:59:07 ~/x >", "10:02:13 ~/x >"), left("[3] me@box:~/acme$", "me@")]).toEqual([true, true, true, false]);
+    expect([left("❯", "❯ ls\nplan.md\n❯"), left("❯", "❯\n❯"), left("❯", "❯ rm -rf notes"), left("❯", "❯ claude\nclaude --resume 2e\n❯"), left("9:59 $", "10:01 $ ls\nx\n10:02 $"), left("box>", "box> echo half \\\n>")]).toEqual([false, false, false, false, false, false]);
     expect([`$ ${c}\n`, `$ ${c}\nbye\n$ ls\nx\n$ \n`, `$ ${c}\nbye\n$ rm -rf`, "$ \n"].map((s) => backAtPrompt(s, c))).toEqual([false, false, false, false]);
     expect([["-zsh"], ["bash", "-l"], ["bash", "deploy.sh"], ["sh", "-c", "read x"], ["vim"]].map((argv) => bareShell({ name: "", argv }))).toEqual([true, true, false, false, false]);
   });
@@ -737,6 +749,12 @@ describe("a stage's pane", () => {
       ...more,
     });
   };
+  let runs = 0;
+  /** A stage's agent that works until the test says it has finished. */
+  const worksUntil = () => {
+    const done = join(t.f.root, `done-${++runs}`);
+    return { onPrompt: `until [ -e '${done}' ]; do sleep 0.05; done`, finish: () => writeFileSync(done, "") };
+  };
   const closePane = () => herdr().paneClose(loadPlay(t.f, ref).herdr.stagePaneId!);
 
   test("closed before its agent is up: the stage stops within seconds and says so", async () => {
@@ -758,16 +776,19 @@ describe("a stage's pane", () => {
   const paneText = () => readFileSync(join(paneTextDir(t.f, ref), "research-1.txt"), "utf8");
 
   // Herdr says that an agent isn't running, or calls one that was killed while it worked done.
-  test.if(linux).each([{ failWaitedPrompt: "agent_not_running" }, { diesWorking: true }])("an agent that ended (%j): said in words, its pane closed, and what it showed kept in a file the message names", async (how) => {
+  test.if(linux).each([[{ failWaitedPrompt: "agent_not_running" }, "$", "$"], [{ diesWorking: true }, "$", "$"], [{ diesWorking: true }, "9:59:58 ❯", "10:00:03 ❯"]] as const)("an agent that ended (%j, prompt %s): said in words, its pane closed, and what it showed kept in a file the message names", async (how, prompt, later) => {
     const { pid } = await shell();
-    script({ ...how, onPrompt: "sleep 0.5", foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": [`${LAUNCH}\n⏺ Read(spec.md)\nHalf the accounts have no domain`, `${LAUNCH}\nResume this session with:\nclaude --resume 1f\n$ `] } });
+    typedIn(pid); // Herdr typed the agent's line there, so the shell isn't a new one
+    // It ends once gw has read its pane while it worked.
+    const wasRead = `until sed '1,/"agent","prompt"/d' '${log}' | grep -q recent-unwrapped; do sleep 0.05; done`;
+    script({ ...how, onPrompt: wasRead, foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": [`${prompt}${LAUNCH.slice(1)}\n⏺ Read(spec.md)\nHalf the accounts have no domain`, `${prompt}${LAUNCH.slice(1)}\nResume this session with:\nclaude --resume 1f\n${later} `] } });
     expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. What it showed last is in .greenware/panes/acme--p-01/research-1.txt. To run the stage again: gw retry acme/p-01" });
     const pane = of("agent", "start")[0]![of("agent", "start")[0]!.indexOf("--pane") + 1]!;
     expect(closed(pane)).toBe(true);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
     expect(paneText()).toContain("Half the accounts have no domain");
     expect(paneText()).toContain("claude --resume 1f");
-  });
+  }, 180_000);
 
   test("a Claude that stops at once (no connection, say) is said in words, and its pane stays to be looked at", async () => {
     script({ failWaitedPrompt: "agent_prompt_stalled" });
@@ -791,10 +812,12 @@ describe("a stage's pane", () => {
   });
 
   test("Herdr naming no process at all in a stage's pane isn't an agent that ended: the stage finished", async () => {
-    script({ onPrompt: "sleep 1" });
+    const { onPrompt, finish } = worksUntil();
+    script({ onPrompt });
     const r = run();
     await until(() => told().length === 1);
     script({ foreground: { [loadPlay(t.f, ref).herdr.stagePaneId!]: [] } });
+    finish();
     expect((await r).ok).toBe(true);
   });
 
@@ -802,13 +825,16 @@ describe("a stage's pane", () => {
     // As the stage finishes, and as a retry takes the place of one from before.
     for (const before of [undefined, "w1:p77"]) {
       set({ herdr: { ...loadPlay(t.f, ref).herdr, ...(before ? { stagePaneId: before, stageAgent: "gw-old" } : {}) } });
-      script({ onPrompt: "sleep 0.3", screens: before ? { "gw-old": "draft" } : { "*": "ready" } });
+      const { onPrompt, finish } = worksUntil();
+      if (before) finish();
+      script({ onPrompt, screens: before ? { "gw-old": "draft" } : { "*": "ready" } });
       if (before) writeFileSync(`${log}.state.json`, JSON.stringify({ ...JSON.parse(readFileSync(`${log}.state.json`, "utf8")), agents: { "gw-old": before } }));
       const sent = told().length;
       const r = run();
       if (!before) {
         await until(() => told().length > sent);
         script({ screens: { "*": "draft" } });
+        finish();
       }
       expect((await r).ok).toBe(true);
       const last = of("agent", "start").at(-1)!;
@@ -846,39 +872,80 @@ describe("a stage's pane", () => {
     for (const words of ["only count US accounts, top 50", "stop", "日本だけ"]) expect(shown(words)).toContain(`"${words}"`);
   });
 
-  test("only what stands in Claude's box is ever kept: an empty box is nothing, a box gw can't find is Herdr's preview of it", async () => {
+  test("a new stage starts while Claude's box shows its own suggestion, scrolled up or not, and also when gw can't tell", async () => {
+    for (const [screen, scrolled] of [["suggested", false], ["suggested", true], ["unstyled", false]] as const) {
+      script({ screens: { "*": screen }, ...(scrolled ? { scrolled: { "w1:p9": "❯ something older\n" } } : {}) });
+      const sent = told().length;
+      expect(await run({ signal: AbortSignal.timeout(20_000) })).toMatchObject({ ok: true });
+      expect(told()).toHaveLength(sent + 1);
+      expect(attention.filter(Boolean)).toEqual([]); // nobody is told to clear words they never typed
+    }
+  });
+
+  test("a finished stage's pane keeps nothing of a suggestion, and says what it can't tell or couldn't read", async () => {
+    const h = herdr();
+    let n = 0;
+    const end = async (screen: string, more: object = {}) => {
+      const pane = `w1:p7${++n}`;
+      const name = `gw-a${n}`;
+      script({ agents: { [name]: pane }, screens: { "*": screen }, ...more });
+      writeFileSync(`${log}.state.json`, JSON.stringify({ n: 0, starts: 0, prompts: 0, agents: { [name]: pane } }));
+      const was = notes().length;
+      expect(await letGoOfStagePane(t.f, h, ref, pane, name, 5)).toBe("unused");
+      expect(closed(pane)).toBe(true);
+      const file = join(paneTextDir(t.f, ref), `${name}.unsent.txt`);
+      return { kept: existsSync(file) ? readFileSync(file, "utf8") : null, notes: notes().slice(was), shown: renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 400 }) };
+    };
+    expect(await end("suggested")).toMatchObject({ kept: null, notes: [] });
+    expect(await end("ready")).toMatchObject({ kept: null, notes: [] });
+    // A line of dashes in it, whatever it is drawn with, isn't the box's end; and a command for the shell is words too.
+    expect(await end("dashes")).toMatchObject({ kept: "keep this\n───────────\n-------\nand this\n", notes: [{ stagePane: "closed with unsent words" }] });
+    expect(await end("shell")).toMatchObject({ kept: "! ls my notes\n", notes: [{ stagePane: "closed with unsent words" }] });
+    const maybe = "Greenware can't tell whether you typed it or Claude suggested it";
+    const unstyled = await end("unstyled");
+    expect(unstyled).toMatchObject({ kept: `Try "fix the plan"\n\n[Greenware: ${maybe}]\n`, notes: [{ about: maybe }] });
+    expect(unstyled.shown).toContain(`when its pane closed: "Try "fix the plan"" It's kept in .greenware/panes/acme--p-01/gw-a5.unsent.txt. ${maybe}.`);
+    // What was pasted never was on the screen.
+    const line = `\x1b[2m${"─".repeat(20)}\x1b[0m`;
+    const pasted = await end("draft", { paneTexts: { "*": `${line}\n❯ see this: [Pasted text #1 +59 lines]\x1b[7m \x1b[0m\n${line}` } });
+    expect(pasted.kept).toStartWith("see this: [Pasted text #1 +59 lines]\n");
+    expect(pasted.shown).toContain("Claude Code showed only [Pasted text #1 +59 lines] in place of what was pasted, so that isn't here.");
+    // Longer than its pane: gw keeps none of it, since what is on the screen may be more than the box, and says so.
+    const tall = await end("tall");
+    expect(tall).toMatchObject({ kept: null, notes: [{ stagePane: "closed, box not read" }] });
+    expect(tall.shown).toContain("Greenware couldn't read Claude's box there, so if you had typed something and not sent it, it isn't kept");
+  });
+
+  test("only what stands in Claude's box is ever kept: the box at the pane's bottom, or else Herdr's preview of it, asked for once", async () => {
     const h = herdr();
     const rows = "Checked: northwind.example is closed_won\nholdout row 7";
-    const line = "─".repeat(40);
-    const look = async (text: string, screen: string) => {
-      script({ agents: { a1: "w1:p7" }, screens: { "*": screen }, paneTexts: { "w1:p7": text } });
-      return boxWords(h, "a1", "w1:p7");
+    const line = `\x1b[2m${"─".repeat(40)}\x1b[0m`;
+    const look = async (text: string, screen: string, more: object = {}) => {
+      script({ agents: { a1: "w1:p7" }, screens: { "*": screen }, paneTexts: { "w1:p7": text }, ...more });
+      const was = of("agent", "explain").length;
+      const x = await claudeLook(h, "a1", "w1:p7");
+      expect(of("agent", "explain").length).toBe(was + 1);
+      return x.box?.words ?? null;
     };
-    expect(await look(`${rows}\n${line}\n❯ \n${line}\n  ? for shortcuts`, "ready")).toBe("");
-    expect(await look(`${rows}\n${line}\n❯ first\n  second\n${line}\n  ? for shortcuts`, "draft")).toBe("first\nsecond");
+    expect(await look(`${rows}\n${line}\n❯ \n${line}\n  ? for shortcuts`, "ready")).toBeNull();
+    expect(await look(`${rows}\n${line}\n❯ first\n    second\n${line}\n  ? for shortcuts`, "draft")).toBe("first\n  second");
     expect(await look(rows, "draft")).toBe("hold on, first");
     expect(await look(rows, "other")).toBeNull();
     // Scrolled up, the view shows something else than the box; a line that only starts like the box isn't it.
-    script({ agents: { a1: "w1:p7" }, screens: { "*": "draft" }, scrolled: { "w1:p7": `❯ Read the prompt file\n${rows}\n` }, paneTexts: { "w1:p7": `❯ Read the prompt file\n${rows}\n${line}\n❯ my own words\n${line}` } });
-    expect(await boxWords(h, "a1", "w1:p7")).toBe("my own words");
-    expect(await look(`❯ Read the prompt file\n${rows}\n`, "draft")).toBe("hold on, first");
-    expect(await look(`❯ Read the prompt file\n${rows}\n`, "other")).toBeNull();
-    expect(await look(`❯ Read the prompt file\n${rows}\n${line}\n  Allow this edit?\n${line}`, "other")).toBeNull();
-    // They sent it, or cleared it, between the two looks: the stage's end writes nothing.
-    script({ agents: { a1: "w1:p7" }, restored: { "w1:p7": { tab: "w1:t1", label: `working · ${TITLE}` } }, screens: { "*": "draft" }, paneTexts: { "w1:p7": `${rows}\n${line}\n❯ \n${line}` } });
-    expect(await letGoOfStagePane(t.f, h, ref, "w1:p7", "a1")).toBe("unused");
-    expect(existsSync(paneTextDir(t.f, ref))).toBe(false);
-    expect(notes()).toEqual([]);
-    // Neither the pane nor Herdr's preview gives the box: nothing is kept, and the play says so.
-    script({ agents: { a2: "w1:p8" }, restored: { "w1:p8": { tab: "w1:t1", label: `working · ${TITLE}` } }, screens: { "*": "draft" }, paneTexts: { "w1:p8": rows } });
-    writeFileSync(`${log}.state.json`, JSON.stringify({ n: 0, starts: 0, prompts: 0, agents: { a2: "w1:p8" } }));
-    const real = h.agentExplain.bind(h);
-    let asked = 0;
-    h.agentExplain = async (name) => (asked++ ? { state: "idle", rules: [] } : real(name));
-    expect(await letGoOfStagePane(t.f, h, ref, "w1:p8", "a2")).toBe("unused");
-    expect(existsSync(paneTextDir(t.f, ref))).toBe(false);
-    expect(notes()).toEqual([{ stagePane: "closed, unsent words not read" }]);
-    expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 })).toContain("Greenware couldn't read it, so it isn't kept");
+    const older = `❯ Read the prompt file\n${rows}\n`;
+    expect(await look(`${older}${line}\n❯ my own words\n${line}`, "draft", { scrolled: { "w1:p7": older } })).toBe("my own words");
+    expect(await look(older, "draft")).toBe("hold on, first");
+    expect(await look(older, "other")).toBeNull();
+    expect(await look(`${older}${line}\n  Allow this edit?\n${line}`, "other")).toBeNull();
+    // A box from before that has scrolled off the screen isn't there any more.
+    expect(await look(`${line}\n❯ sent long ago\n${line}\n${"row\n".repeat(40)}`, "other")).toBeNull();
+    // They sent it, or cleared it, between the two looks.
+    expect(await look(`${rows}\n${line}\n❯ \n${line}`, "draft")).toBeNull();
+    // Herdr's preview ends at 240 characters.
+    h.agentExplain = async () => ({ state: "idle", rules: [{ region: "prompt_box_body", state: "idle", matched: true, preview: `❯ ${"word ".repeat(47)}wo...` }] });
+    script({ agents: { a1: "w1:p7" }, paneTexts: { "w1:p7": rows } });
+    expect((await claudeLook(h, "a1", "w1:p7")).box?.missing).toBe("Herdr showed only its first 240 characters, so the rest isn't here");
+    expect(findBox(`${line}\n  ❯ 1. Yes\n${line}`)).toBeNull();
   });
 
   // Herdr can give a closed pane's number to a new one.

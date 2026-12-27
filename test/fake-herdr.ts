@@ -8,12 +8,13 @@
 //   "version": "<x.y.z>" (what `--version` prints, as "herdr x.y.z"; without it, nothing),
 //   "serverVersion": "<x.y.z>" (the running server's version: `status server` prints it, and `plugin link` checks it; defaults to "version"),
 //   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
-//   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
+//   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "shell" | "dashes" | "unstyled" | "tall" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
 //     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
 //     (in these four a pane "*" stands for every other; a text may be [while its agent is there, once it ended]),
-//   "scrolled": {"<pane id>": "<text>"} (what a pane somebody scrolled up has on view; its `detection` source is still its bottom),
+//   "scrolled": {"<pane id>": "<text>"} (what a pane somebody scrolled up has on view; its `recent` and `detection` sources still end at its bottom),
+//   (as in the real one, a text's styles come only with `--format ansi`, and never from the `detection` source),
 //   "failPrompt" / "failWaitedPrompt": "<code>" (what `agent prompt` answers without, and with, --wait; agent_not_running also ends the agent),
 //   "diesWorking": bool (an agent ends while it works on a waited prompt; Herdr answers "done"),
 //   "foreground": {"<pane id>": [["argv0", "arg", ...], ...]} (what `pane process-info` reports; without it the command is unknown)}
@@ -51,12 +52,20 @@ const putAfter = (id: string, target: string | undefined, tab: string) => {
 };
 const agentAt = (id: string) => Object.entries(state.agents).find(([, p]) => p === id)?.[0];
 const screen = (name: string | undefined): string => (name && (script.screens?.[name] ?? script.screens?.["*"])) || "ready";
-// The prompt box as Claude Code draws it: its own suggestion is dim behind an inverse cursor, a person's text is plain.
-const BOX: Record<string, [text: string, ansi: string]> = {
-  ready: ["❯ ", "❯\u00a0\x1b[7m \x1b[0m"],
-  working: ["❯ ", "❯\u00a0\x1b[7m \x1b[0m"],
-  draft: ["❯ hold on, first", "❯\u00a0hold on, first\x1b[7m \x1b[0m"],
-  suggested: ['❯ Try "fix the plan"', '❯\u00a0\x1b[7mT\x1b[0m\x1b[2mry "fix the plan"\x1b[0m'],
+// Claude Code's prompt box as the real one draws it (2.1.358 in Herdr 0.9.5): its own suggestion is dim behind an inverse
+// cursor, a person's text is plain. `herdr`: what Herdr's rule for the box previews; null where that rule doesn't match.
+const LINE = `\x1b[38;2;136;136;136m${"─".repeat(60)}\x1b[0m`;
+const inBox = (rows: string) => `● ok\n\n${LINE}\n${rows}\n${LINE}\n  \x1b[2m? for shortcuts\x1b[0m`;
+const BOX: Record<string, { herdr: string | null; screen: string }> = {
+  ready: { herdr: "❯\u00a0\n", screen: inBox("❯\u00a0\x1b[7m \x1b[0m") },
+  working: { herdr: "❯\u00a0\n", screen: inBox("❯\u00a0\x1b[7m \x1b[0m") },
+  draft: { herdr: "❯\u00a0hold on, first\n", screen: inBox("❯\u00a0hold on, first\x1b[7m \x1b[0m") },
+  suggested: { herdr: '❯\u00a0Try "fix the plan"\n', screen: inBox('❯\u00a0\x1b[0m\x1b[7mT\x1b[0m\x1b[2mry "fix the plan"\x1b[0m') },
+  shell: { herdr: null, screen: inBox("\x1b[38;2;253;93;177m!\u00a0\x1b[0mls my notes\x1b[7m \x1b[0m") },
+  dashes: { herdr: null, screen: inBox("❯\u00a0keep this\n  ───────────\n  -------\n  and this\x1b[7m \x1b[0m") },
+  // A terminal without styles; and a draft longer than the pane, whose top is out of it.
+  unstyled: { herdr: '❯\u00a0Try "fix the plan"\n', screen: inBox('❯\u00a0Try "fix the plan"').replace(/\x1b\[[\d;]*m/g, "") },
+  tall: { herdr: null, screen: `  row 1 of my draft\n  row 2\n${LINE}\n  ? for shortcuts` },
 };
 const SCREEN: Record<string, string> = {
   asking: "Bash command\n  gw approve acme/p-01 --gate A\nDo you want to proceed?\n❯ 1. Yes\n  2. No",
@@ -64,7 +73,7 @@ const SCREEN: Record<string, string> = {
   setup: "Select login method:\n❯ 1. Claude account with subscription",
   other: "",
 };
-const screenText = (name: string, ansi: boolean) => BOX[screen(name)]?.[ansi ? 1 : 0] ?? SCREEN[screen(name)] ?? "";
+const screenText = (name: string) => BOX[screen(name)]?.screen ?? SCREEN[screen(name)] ?? "";
 const place = (id: string, tab: string | undefined) => {
   if (!tab) return;
   state.paneTab = { ...(state.paneTab ?? {}), [id]: tab };
@@ -129,7 +138,7 @@ else if (a === "tab" && b === "rename") {
   closePane(args[2]!);
   console.log("");
 } else if (a === "pane" && b === "get" && gone(args[2]!)) err("pane_not_found");
-else if (a === "pane" && b === "get") out({ pane: pane(args[2]!) });
+else if (a === "pane" && b === "get") out({ pane: { ...pane(args[2]!), scroll: { offset_from_bottom: 0, max_offset_from_bottom: 0, viewport_rows: 24 } } });
 else if (a === "pane" && b === "list") {
   const ids = [...new Set([...Object.keys(state.paneTab ?? {}), ...Object.keys(script.restored ?? {})])].filter((id) => !gone(id));
   const ws = args[args.indexOf("--workspace") + 1];
@@ -158,7 +167,9 @@ else if (a === "pane" && b === "list") {
 } else if (a === "pane" && b === "read") {
   const at = agentAt(args[2]!);
   const text = (args.includes("visible") ? script.scrolled?.[args[2]!] : undefined) ?? script.paneTexts?.[args[2]!] ?? script.paneTexts?.["*"];
-  console.log((Array.isArray(text) ? text[at ? 0 : 1] : text) ?? script.paneText ?? (at && script.screens ? screenText(at, args.includes("ansi")) : "$ "));
+  const all: string = (Array.isArray(text) ? text[at ? 0 : 1] : text) ?? script.paneText ?? (at && script.screens ? screenText(at) : "$ ");
+  const lines = args.includes("recent") && args.includes("--lines") ? all.split("\n").slice(-Number(args[args.indexOf("--lines") + 1])).join("\n") : all;
+  console.log(args.includes("ansi") && !args.includes("detection") ? lines : lines.replace(/\x1b\[[\d;:]*m/g, ""));
 }
 else if (a === "pane" && b === "split") {
   const from = args[2]!;
@@ -178,7 +189,7 @@ else if (a === "agent" && b === "explain") {
   else {
     // Herdr calls Claude's first-run screens idle too: only the prompt box's own rule tells them apart.
     const box = BOX[screen(name)];
-    console.log(JSON.stringify({ state: screen(name) === "asking" || screen(name) === "trust" ? "blocked" : screen(name) === "working" ? "working" : "idle", evaluated_rules: [{ region: "prompt_box_body", state: "idle", matched: Boolean(box), evidence: { region_preview: box?.[0] ?? "" } }] }));
+    console.log(JSON.stringify({ state: screen(name) === "asking" || screen(name) === "trust" ? "blocked" : screen(name) === "working" ? "working" : "idle", evaluated_rules: [{ region: "prompt_box_body", state: "idle", matched: Boolean(box?.herdr), evidence: { region_preview: box?.herdr ?? "" } }] }));
   }
 }
 else if (a === "agent" && b === "get") {

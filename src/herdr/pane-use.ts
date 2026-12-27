@@ -106,16 +106,28 @@ function beforeCommand(line: string, command: string | RegExp): string | null {
   return null;
 }
 
+/** A line with its numbers levelled: a prompt that shows the time or a count is the same prompt a minute later. */
+const still = (line: string) => line.replace(/\d+/g, "0");
+
 /**
  * Whether the shell shows a prompt again below the line `command` was typed at. Enough to tell that what ran there has
- * ended; whether the person typed there since is for `untouchedAtPrompt`.
+ * ended with nothing typed since, so the pane can close; before gw types there itself, `untouchedAtPrompt` has to agree.
  */
 export function backAtPrompt(text: string, command: string | RegExp): boolean {
-  const lines = written(text);
+  const lines = written(text).map(still);
   const prompt = lines.pop();
   if (prompt === undefined || !PROMPT_END.test(prompt)) return false;
-  const typed = lines.filter((l) => l.startsWith(prompt)).at(-1)?.slice(prompt.length).trim();
-  return typed !== undefined && (typeof command === "string" ? typed === command : command.test(typed));
+  // What follows the prompt on a line, also where a window whose width changed has a cut-off copy of it in front.
+  const typed = (l: string) => {
+    const at = l.indexOf(prompt);
+    return at === 0 || (at > 0 && at < prompt.length && prompt.startsWith(l.slice(0, at))) ? l.slice(at + prompt.length).trim() : null;
+  };
+  const at = lines.map(typed).map((x) => x !== null && (typeof command === "string" ? x === still(command) : command.test(x))).lastIndexOf(true);
+  if (at < 0) return false;
+  // What Claude Code printed until it ended may look like the prompt: its own `❯`.
+  const since = lines.slice(at + 1);
+  const bye = command === AGENT_LINE ? since.findIndex((l) => /^\s*claude --resume \S+$/.test(l)) : -1;
+  return !since.slice(bye + 1).some((l) => typed(l) !== null);
 }
 
 /**
@@ -158,7 +170,7 @@ export function paneUse(h: Herdr, pane: string, o: { command?: string; toType?: 
   if (text === null) return "in_use";
   if (o.toType && CONTINUED.test(text.trimEnd())) return "in_use";
   if ((o.typed ?? typedSince)(p.shellPid) === false && onlyPrompt(text)) return "unused";
-  return [AGENT_LINE, ...(o.command ? [o.command] : [])].some((c) => untouchedAtPrompt(text, c)) ? "unused" : "in_use";
+  return [AGENT_LINE, ...(o.command ? [o.command] : [])].some((c) => (o.toType ? untouchedAtPrompt : backAtPrompt)(text, c)) ? "unused" : "in_use";
 }
 
 /** A shell needs a moment to reach its prompt, after a restart or once its agent ended: how often, and how far apart, gw looks. */

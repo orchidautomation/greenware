@@ -349,15 +349,34 @@ export class Herdr {
   }
 
   /** The pane's screen as its program drew it last, wherever the person has scrolled to. Asked again and again: over the socket, or through the CLI when that gives no answer. "" when it can't be read. */
-  async paneScreen(id: string, ansi = false): Promise<string> {
+  async paneScreen(id: string): Promise<string> {
+    return this.readPane(id, { source: "detection" });
+  }
+
+  /**
+   * `paneScreen` with its styles. Herdr's `detection` source has none, whatever format is asked for, and `visible` shows
+   * where the person has scrolled to: only the last lines of `recent`, as many as the pane is high, are the screen itself.
+   */
+  async paneStyled(id: string): Promise<string> {
+    try {
+      const r = (await this.ask("pane.get", { pane_id: id }, ["pane", "get", id])) as { pane?: { scroll?: { viewport_rows?: number } } };
+      const lines = r.pane?.scroll?.viewport_rows;
+      return lines ? await this.readPane(id, { source: "recent", lines, ansi: true }) : "";
+    } catch (e) {
+      if (e instanceof HerdrError) return "";
+      throw e;
+    }
+  }
+
+  private async readPane(id: string, o: { source: "recent" | "detection"; lines?: number; ansi?: boolean }): Promise<string> {
     try {
       this.socket ??= this.socketPath();
-      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: "detection", format: ansi ? "ansi" : "text" })) as { read?: { text?: unknown } } | undefined;
+      const r = (await socketRequest(this.socket, "pane.read", { pane_id: id, source: o.source, format: o.ansi ? "ansi" : "text", ...(o.lines ? { lines: o.lines } : {}) })) as { read?: { text?: unknown } } | undefined;
       if (typeof r?.read?.text === "string") return r.read.text;
     } catch (e) {
       if (e instanceof SocketAnswerError) return "";
     }
-    return this.paneText(id, { ansi, source: "detection" });
+    return this.paneText(id, o);
   }
 
   /** A pane's recent output, wrapped lines joined, or null when it can't be read. */

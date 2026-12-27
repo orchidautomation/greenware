@@ -8,7 +8,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
-import { boxWords, claudeScreen } from "./claude-ready.ts";
+import { claudeLook } from "./claude-ready.ts";
 import { Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
 import { LOOK_WAIT_MS, LOOKS, onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
@@ -223,6 +223,8 @@ export function stagePaneTitle(state: "working" | "stopped", stage: StageId, att
   return `${state} · ${stageDef(stage).title} (attempt ${attempt})`;
 }
 
+/** Looks at a finished stage's Claude for the words in its box. */
+const BOX_LOOKS = 4;
 /** A title gw gives a stage's pane. */
 const STAGE_TITLE = /^(?:working|stopped) · /;
 
@@ -240,11 +242,18 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   // Herdr can give a closed pane's id to a new one, so gw's agent or gw's title has to be there. Any other pane isn't touched.
   if (!live && !STAGE_TITLE.test(title)) return "in_use";
   if (live) {
-    if ((await claudeScreen(h, agent, pane)) === "draft") {
-      const words = await boxWords(h, agent, pane);
-      if (words) saveUnsent(f, ref, agent, words);
-      if (words !== "") appendEvent(f, ref, "note", { stagePane: words ? "closed with unsent words" : "closed, unsent words not read" });
+    let look = await claudeLook(h, agent, pane);
+    // A screen gw doesn't know is most often one being drawn.
+    for (let i = 1; look.screen === "other" && i < BOX_LOOKS; i++) {
+      await Bun.sleep(Math.min(waitMs ?? LOOK_WAIT_MS, 300));
+      look = await claudeLook(h, agent, pane);
     }
+    if (look.box) {
+      const unsure = look.screen === "unclear" ? "Greenware can't tell whether you typed it or Claude suggested it" : null;
+      const about = [unsure, look.box.missing].filter(Boolean).join(". ");
+      saveUnsent(f, ref, agent, look.box.words, about);
+      appendEvent(f, ref, "note", { stagePane: "closed with unsent words", ...(about ? { about } : {}) });
+    } else if (look.screen === "other") appendEvent(f, ref, "note", { stagePane: "closed, box not read" });
     h.paneClose(pane);
     return "unused";
   }

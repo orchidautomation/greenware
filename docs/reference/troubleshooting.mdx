@@ -1167,6 +1167,7 @@ The play moved on, and the maestro can't be told yet:
 
 - `answer the question in its pane on the left first`: it's asking your permission to run a command. Answer it.
 - `send or clear what you typed in its pane on the left first`: its box holds text you haven't sent.
+- `Greenware can't tell whether you typed what stands in its box on the left`: the terminal shows the box without styles, so Claude's own suggestion looks like your text. Send the maestro any message, and the news follows.
 - `Greenware can't tell whether its pane on the left takes a message. Look at that pane.`: it shows something Greenware doesn't know, such as a menu. Close it, usually with `esc`.
 
 The message goes out by itself once the prompt is free, with where the play is at that moment. The viewer and `gw show <client>/<play>` are right all along, and you can answer or approve there without waiting.
@@ -1199,9 +1200,15 @@ Greenware closes only the panes it made and that nobody uses. This one it couldn
 
 The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept for two weeks: the play's viewer shows them for a day and names the file they're in. Words that look like a password or key, and a single word that mixes letters with digits or symbols, are only in the file. The stage never saw them. To change its result, say so when you reject the next gate.
 
-### "Something was typed there and not sent, and Greenware couldn't read it, so it isn't kept"
+What follows the file's name says what isn't in it, or isn't sure:
 
-A finished stage's pane closed while something stood in its Claude's box, but neither the pane nor Herdr's own look at it showed the box. Greenware keeps nothing then, because the rest of that screen may hold rows no other stage may see. If you had typed something for the stage, say it when you reject the next gate.
+- `Claude Code showed only [Pasted text #1 +59 lines] in place of what was pasted, so that isn't here`: paste it again where you need it.
+- `Herdr showed only its first 240 characters, so the rest isn't here`: Greenware had only Herdr's short look at the box.
+- `Greenware can't tell whether you typed it or Claude suggested it`: the terminal showed the box without styles, and only the style tells Claude's suggestion from your text.
+
+### "Greenware couldn't read Claude's box there, so if you had typed something and not sent it, it isn't kept"
+
+A finished stage's pane closed and its Claude's box wasn't on the screen whole: a menu covered it, or your text was longer than the pane. Greenware keeps nothing then, because the rest of that screen may hold rows no other stage may see. If you had typed something for the stage, say it when you reject the next gate.
 
 ### "… was started in Herdr a moment ago, and its window isn't up yet"
 

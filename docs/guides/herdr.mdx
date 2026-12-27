@@ -102,6 +102,8 @@ You hadn't sent this to a stage's agent when its pane closed: "only count US acc
   .greenware/panes/acme--la-01/gw-la-01-pla1-x4f2.unsent.txt.
 ```
 
+Claude's own suggestion in an empty box (dim, such as `Try "fix the plan"`) isn't your text: Greenware types over it and keeps nothing of it. When part of what you typed can't be kept, the line says which: something you pasted, for example, stands in the box only as `[Pasted text #1 +59 lines]`.
+
 Closing the pane of a running stage yourself stops that stage within a few seconds, and the play says so and how to run it again. While the play waits on you (questions, a gate) or is done, the tab holds only the maestro and the viewer.
 
 Reopening a play (`gw herdr open <client>/<play>`, or Herdr starting up) whose viewer pane is gone closes the play's old tab, maestro and any stage pane with it, and builds the tab again with the same layout and split sizes. A tab whose viewer is still running is left as it is. A viewer that ended and left a shell starts again in the same pane, unless something was typed in that shell, or Greenware can't tell: then the play opens in a new tab, and the old pane stays yours, titled `yours · <play>'s old window`. A shell whose prompt ends in `>` always counts as one it can't tell, because shells show the same sign in the middle of an unfinished command, and Enter would run that.
