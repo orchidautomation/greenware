@@ -784,6 +784,8 @@ const RILEY_AT = "riley@acme.example";
 const ANA_AT = "ana@acme.example";
 const listed = (there: () => void) => () => { everyone(); there(); };
 const NEVER = "a client's rules never hold one";
+/** Refused at Gate A before anything is read. */
+const AT_B = "applies only to approv";
 const FLAGS: Record<string, { there?: () => void; line: (flags: string) => string; flags: Record<string, { value: string; says?: string }> }> = {
   "client standard": {
     line: (flags) => `gw client standard acme alerts.rule${flags.includes("--rule") ? "" : ' --rule "Send alerts to the owner"'}${flags}`,
@@ -800,8 +802,8 @@ const FLAGS: Record<string, { there?: () => void; line: (flags: string) => strin
     line: (flags) => `gw approve acme/p-01 --no-run${flags.includes("--gate") ? "" : " --gate A"}${flags.includes("--comment") ? "" : ' --comment "1: champions; 2: hold-their-accounts"'}${flags}`,
     flags: {
       gate: { value: RILEY_AT }, comment: { value: `Build it, and tell ${RILEY_AT}` }, "waive-field-budget": { value: `${RILEY_AT} said so` }, "waive-field-map": { value: `${RILEY_AT} said so` }, "waive-gold": { value: `${RILEY_AT} said so` },
-      "accept-unverified": { value: `${RILEY_AT} said so` }, "accept-failed": { value: `${RILEY_AT} said so` }, confirm: { value: RILEY_AT }, expect: { value: RILEY_AT }, "max-fanout": { value: RILEY_AT },
-      "allow-table": { value: RILEY_AT }, "ack-live": { value: RILEY_AT }, "ack-todo": { value: RILEY_AT }, "update-audience": { value: RILEY_AT },
+      "accept-unverified": { value: `${RILEY_AT} said so`, says: AT_B }, "accept-failed": { value: `${RILEY_AT} said so`, says: AT_B }, confirm: { value: RILEY_AT }, expect: { value: RILEY_AT }, "max-fanout": { value: RILEY_AT },
+      "allow-table": { value: RILEY_AT }, "ack-live": { value: RILEY_AT, says: AT_B }, "ack-todo": { value: RILEY_AT }, "update-audience": { value: RILEY_AT },
     },
   },
 };
