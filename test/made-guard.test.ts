@@ -482,6 +482,89 @@ describe("what Build must hold off", () => {
       expect(neverLiveErrors(at("production", { Live: gate("run_mode", "live"), Send: { from: { sourceNode: "Live", ruleId: "go" }, ...TASK } }), factsOf(), RUN_MODE)).toHaveLength(1);
     });
 
+    /** "Gate" calls the value `mode` and reads it from `path`; `more` is what else gives it one. */
+    const renamed = (path: string, value: string, from = "Play settings", more: object = {}) => ({ ...gate("mode", value), inputSchema: { type: "object", properties: { mode: { type: "string", sourceNodeId: from, sourcePath: path } } }, ...more });
+    const behind = (check: Body, more: Record<string, Body> = {}) => draft({ "Play settings": SETTINGS, ...more, Gate: check, Step: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK } });
+
+    test("a check that has its own name for a value: the line names the setting that is there", () => {
+      const beside = { Live: gate("run_mode", "live"), Send: { from: { sourceNode: "Live", ruleId: "go" }, ...TASK } };
+      // Setting run_mode to "full" would turn off the steps that need "live".
+      expect(stepIn(behind(renamed("$.run_mode", "full"), beside))?.off).toEqual({ why: '`run_mode` is "live" and the step needs "full"', how: 'It runs only while `run_mode` is "full", and then the steps that need "live" don\'t' });
+      expect(stepIn(behind(renamed("$.kill_switch", "on"), beside))?.off).toEqual({ why: '`kill_switch` is "off" and the step needs "on"', how: 'To turn it on later, in Clay set `kill_switch` to "on" in "Play settings", then publish there' });
+      const mapped = { ...gate("mode", "on"), inputSchema: pinned("kill_switch", "Play settings"), inputMappingConfig: { mode: { type: "reference", expression: "{{kill_switch}}" } } };
+      expect(stepIn(behind(mapped, beside))?.off?.how).toBe('To turn it on later, in Clay set `kill_switch` to "on" in "Play settings", then publish there');
+      const code = { nodeType: "code", code: 'def handler(context):\n    return {"alerts": "off"}' };
+      expect(stepIn(behind(renamed("$.alerts", "on", "Switches"), { ...beside, Switches: code }))?.off?.how).toBe('To turn it on later, in Clay set `alerts` to "on" in "Switches", then publish there');
+      // Written on the check itself.
+      const { inputSchema: _, ...own } = gate("mode", "on");
+      expect(stepIn(behind({ ...own, inputMappingConfig: { mode: lit("off") } }, beside))?.off?.how).toBe('To turn it on later, in Clay set `mode` to "on" in "Gate", then publish there');
+    });
+
+    test("a value the check gets from two places: the line says which step to look at and names no setting", () => {
+      const two = renamed("$.kill_switch", "on", "Play settings", { inputMappingConfig: { mode: lit("off") } });
+      expect(stepIn(behind(two))?.off).toEqual({ why: '`mode` is "off" and the step needs "on"', how: 'To turn it on later, in Clay look at where "Gate" gets `mode` from, and make it "on" there, then publish there' });
+    });
+
+    test("in a function, the line names the input of the function that is to be set", () => {
+      const inside = draft({ Gate: { ...renamed("$.alerts", "on", "ft"), from: "ft" }, Post: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK } }, "wf_fn", [{ id: "ftrg", nodeId: "ft" }]);
+      const caller = draft({ Step: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { alerts: lit("off") } } });
+      expect(stepIn(caller, [], factsOf([], functions({ wf_fn: { graph: inside } })))?.off).toEqual({ why: '`alerts` is "off" and the step needs "on"', how: 'To turn it on later, in Clay set `alerts` to "on" where "Step" calls its function, then publish there' });
+    });
+
+    test("a function that calls another: the line names the one of them that sets the switch", () => {
+      const trigger = [{ id: "ftrg", nodeId: "ft" }];
+      const last = (check: Body, more: Record<string, Body> = {}) => draft({ ...more, Gate: { ...check, from: "ft" }, Post: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK } }, "wf_last", trigger);
+      const given = { ...gate("alerts", "on"), inputSchema: pinned("alerts", "ft") };
+      const middle = (call: object) => draft({ Inner: { from: "ft", nodeType: "subworkflow_call", subworkflowId: "wf_last", ...call } }, "wf_mid", trigger);
+      const caller = draft({ Step: { nodeType: "subworkflow_call", subworkflowId: "wf_mid", inputMappingConfig: { notify: lit("off") } } });
+      const how = (mid: object, end: object) => {
+        const step = stepIn(caller, [], factsOf([], functions({ wf_mid: { graph: mid }, wf_last: { graph: end } })));
+        return (step?.off ?? step?.within?.[0]?.off)?.how;
+      };
+      expect(how(middle({ inputMappingConfig: { alerts: lit("off") } }), last(given))).toBe('To turn it on later, in Clay set `alerts` to "on" where "Inner" calls its function, in the function "Step" calls, then publish there');
+      // The middle one passes on what the play gives it, by another name.
+      expect(how(middle({ inputSchema: { properties: { alerts: { sourceNodeId: "ft", sourcePath: "$.notify" } } } }), last(given))).toBe('To turn it on later, in Clay set `notify` to "on" where "Step" calls its function, then publish there');
+      // The last one sets it itself.
+      const own = last({ ...gate("alerts", "on"), inputSchema: pinned("alerts", "Set") }, { Set: { nodeType: "merge", from: "ft", mergeInputMappingConfig: { alerts: { type: "coalesce", candidates: [lit("off")] } } } });
+      expect(how(middle({}), own)).toBe('To turn it on later, in Clay set `alerts` to "on" in "Set" of the function "Inner" calls, then publish there');
+    });
+
+    test("a run mode in a function is the caller's to open when the caller gives it, and the function's own when it is written there", () => {
+      const inside = (check: Body, post: object = TASK) => draft({ ft: { nodeType: "trigger" }, Gate: { ...check, from: "ft" }, Post: { from: { sourceNode: "Gate", ruleId: "go" }, ...post } }, "wf_fn", [{ id: "ftrg", nodeId: "ft" }]);
+      const caller = draft({ Step: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { run_mode: lit("test") } } });
+      const errors = (check: Body, key = "run_mode") => neverLiveErrors(key === "run_mode" ? caller : draft({ Step: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { [key]: lit("test") } } }), factsOf([], functions({ wf_fn: { graph: inside(check) } })), RUN_MODE);
+      expect(errors(renamed("$.run_mode", "live", "ft"))).toEqual([expect.stringContaining('"Post", in the function "Step" calls, would never run live: mode (run_mode) is "test"')]);
+      // Build can't change the function, so the call is what it is told to change.
+      expect(errors(renamed("$.run_mode", "live", "ft"))[0]).toEndWith('"Post": have "Step" pass run_mode from "Play settings", which golive.md changes from "test" to "live"');
+      expect(errors(renamed("$.stage", "live", "ft"), "stage")).toEqual([]);
+      const looks = neverLiveErrors(caller, factsOf([], functions({ wf_fn: { graph: inside(renamed("$.run_mode", "live", "ft"), READ) } })), RUN_MODE)[0]!;
+      expect(looks).toEndWith('"Post": have "Step" pass run_mode from "Play settings", which golive.md changes from "test" to "live"');
+      // golive.md turns on a rule in the play, which opens nothing in there: only a new plan does.
+      const rule = golive('"Mode" rulesConditionalConfig.rules.0.condition.value: "off" → "test"');
+      expect(neverLiveErrors(caller, factsOf([], functions({ wf_fn: { graph: inside(renamed("$.run_mode", "live", "ft")) } })), rule)[0]).toContain("gw reopen acme/");
+      // It gets "live" and asks for another word.
+      const passes = draft({ "Play settings": SETTINGS, Step: { from: "Play settings", nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputSchema: pinned("run_mode", "Play settings") } });
+      const word = neverLiveErrors(passes, factsOf([], functions({ wf_fn: { graph: inside(renamed("$.run_mode", "production", "ft")) } })), RUN_MODE)[0]!;
+      expect(word).toContain('the call already passes "live"');
+      expect(word).toEndWith("--gate A --comment \"have golive.md give 'Step' the run_mode that the check in its function asks for\"");
+      const { inputSchema: _, ...own } = gate("run_mode", "live");
+      expect(errors({ ...own, inputMappingConfig: { run_mode: lit("test") } })).toEqual([]);
+    });
+
+    test("a check that reads $.run_mode under another name is one of the run mode; a person's own switch isn't", () => {
+      const other = { "Other settings": { ...SETTINGS } };
+      const g = behind(renamed("$.run_mode", "live", "Other settings"), other);
+      expect(neverLiveErrors(g, factsOf(), RUN_MODE)).toEqual([expect.stringContaining('"Step" would never run live: mode (run_mode in "Other settings") is "test" and "Gate" asks for "live", and golive.md doesn\'t change that. "Step": have "Gate" read run_mode from "Play settings"')]);
+      expect(stepIn(g)?.never).toBe('mode (run_mode in "Other settings") is "test" and "Gate" asks for "live"');
+      // Where golive.md does set it, it opens.
+      expect(neverLiveErrors(behind(renamed("$.run_mode", "live")), factsOf(), RUN_MODE)).toEqual([]);
+      for (const wanted of ["on", "live"]) {
+        const theirs = behind(renamed("$.kill_switch", wanted));
+        expect(neverLiveErrors(theirs, factsOf(), RUN_MODE)).toEqual([]);
+        expect(stepIn(theirs)?.never).toBeUndefined();
+      }
+    });
+
     test("a step golive.md closes runs only in tests: nobody is told to turn it on", () => {
       const g = behindGate(TASK, "run_mode", "test");
       expect(stepIn(g)?.off).toEqual({ why: "it runs only in tests" });

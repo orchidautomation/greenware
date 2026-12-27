@@ -126,6 +126,29 @@ export function httpCall(step: unknown, action: string): HttpCall {
   return { does, overridden, shown: `${how} ${[...addresses].join(" or ") || "an address the draft doesn't show"}` };
 }
 
+const BODY = /^(?:request|raw|json|http)?[\s_-]*(?:body|payload)(?:[\s_-]*(?:json|raw|text))?$/i;
+/**
+ * What the body of an HTTP step says of the mode when it is written out as "test", as it stands there: `"mode": "test"`.
+ * Whoever gets the call may take it for a test. Undefined when no body says so.
+ */
+export function testBodyOf(step: unknown): string | undefined {
+  const said = (v: unknown): string | undefined => {
+    if (typeof v === "string") {
+      const [, key, value] = /["']((?:run[\s_-]?)?mode)["']\s*:\s*["'](test)["']/i.exec(v) ?? [];
+      return key ? `"${key}": "${value}"` : undefined;
+    }
+    if (!isRecord(v)) return Array.isArray(v) ? v.map(said).find(Boolean) : undefined;
+    for (const [k, x] of Object.entries(v)) {
+      const value = /^(?:run[\s_-]?)?mode$/i.test(k) ? fixed(x) : undefined;
+      if (value && /^test$/i.test(value)) return `"${k}": "${value}"`;
+    }
+    return Object.values(v).map(said).find(Boolean);
+  };
+  const bodies = (v: unknown): unknown[] =>
+    Array.isArray(v) ? v.flatMap(bodies) : isRecord(v) ? Object.entries(v).flatMap(([k, x]) => (BODY.test(k) ? [x] : k === "properties" ? [] : bodies(x))) : [];
+  return bodies(step).map(said).find(Boolean);
+}
+
 /** The call an HTTP column of a table makes, as a person may see it. How Clay keeps a column's settings isn't documented, so this only shows what is there and settles nothing. */
 export function columnCall(settings: Raw): string {
   const bound = [settings.inputsBinding, settings.inputs].flatMap((x) => (Array.isArray(x) ? x.filter(isRecord) : [])).map((x) => [text(x.name), text(x.formulaText) || x.value] as const);

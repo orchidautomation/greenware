@@ -144,6 +144,28 @@ test("a confirmed rep Clay now calls someone else waits for a decision, and isn'
   expect(flat(sheetLines(sheet(), 80))).toMatch(/What 2 owners own stays held until you say who they are\. (?!.*waits for your decision)/);
 });
 
+test("keeping a rep settles only what the page showed: a code from before Clay said more no longer fits, and the yes says what it settled", async () => {
+  saveReps(t.f, "acme", [readRep("own1", "Riley Novak, riley@acme.example")], "sam");
+  const clay = (pat: number) => found([owner(1, { says: [{ name: "Riley Novak", email: "riley@acme.example", won: 5, open: 0 }, { name: "Pat Osei", email: "pat@acme.example", won: pat, open: 0 }] })]);
+  const keep = "reps.own1=Riley Novak, riley@acme.example, active";
+  const say = (expect: string) => approve(t.f, "acme", { expect, corrections: [keep], parts: reps(), width: 80 });
+  clay(1);
+  const before = sheet().hash;
+  // Most deals name Pat now: the line reads the same, but nobody was shown this.
+  clay(9);
+  expect((await say(before)).outcome.kind).toBe("changed");
+  expect(loadReps(t.f, "acme").reps[0]!.despite).toBeUndefined();
+  clay(1);
+  const done = await say(sheet().hash);
+  const { settled } = done.outcome as { settled: string[] };
+  expect(settled).toHaveLength(1);
+  expect(settled[0]).toStartWith("Kept as you said: owner own1 is Riley Novak");
+  expect(flat(done.lines)).toContain(`${settled[0]}.`);
+  expect(sheet().sections[0]!.facts[0]!.ask).toBeUndefined();
+  clay(9);
+  expect(sheet().sections[0]!.facts[0]!.ask!.question).toContain("Pat Osei");
+});
+
 test("nobody's page leaves out that a person may not work there any more, at 80 columns and before the yes", () => {
   found([...Array(12)].map((_, i) => (i % 3 ? known(i + 1) : { ...known(i + 1), active: true as const })));
   const lines = sheetLines(sheet(), 80).map((l) => Bun.stripANSI(l));

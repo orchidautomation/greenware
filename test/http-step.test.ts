@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { draftWrites, leavesClay } from "../src/core/draft-reach.ts";
-import { addressOf, httpCall } from "../src/core/http-step.ts";
+import { addressOf, httpCall, testBodyOf } from "../src/core/http-step.ts";
 import { liveSteps, ungatedWrites } from "../src/core/made-guard.ts";
 
 /** An HTTP step can be a lookup or a webhook (ORCHID-752): every place that holds a method counts, and a person sees the call without its secrets. */
@@ -132,4 +132,13 @@ test("a call written as a command, or a method in an input's value, choices or e
     expect(ungatedWrites(draft(node), facts, false)).toEqual([]);
   }
   for (const node of [input({ value: "GET" }), input({ enum: ["GET", "HEAD"] })]) expect([node, does(node)]).toEqual([node, "reads"]);
+});
+
+test('a body that says "mode": "test" is told as it is written, and nothing else is', () => {
+  const says = (more: object) => testBodyOf(http({ ...GET, ...more }));
+  expect(says({ body: lit('{"mode":"test","email":"{{email}}","count":{{count}}}') })).toBe('"mode": "test"');
+  expect(says({ body: lit({ options: { run_mode: "test" } }) })).toBe('"run_mode": "test"');
+  expect(says({ requestBody: { type: "template", expression: '{ "Mode" : "TEST" }' } })).toBe('"Mode": "TEST"');
+  for (const more of [{}, { body: lit('{"mode":"live"}') }, { body: lit('{"mode":"{{mode}}"}') }, { body: lit('{"plan":"test","note":"mode test"}') }, { headers: lit({ mode: "test" }) }]) expect([more, says(more)]).toEqual([more, undefined]);
+  expect(testBodyOf(http(GET, { inputSchema: { properties: { body: { description: 'such as {"mode":"test"}' } } } }))).toBeUndefined();
 });

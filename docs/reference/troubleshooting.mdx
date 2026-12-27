@@ -1391,6 +1391,8 @@ A workflow is tested with its run mode at `"test"`, and `golive.md` changes it a
 - node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"
 ```
 
+When the plan says `"production"` in both places, no step would stay off, and it is refused all the same: Greenware uses `"live"` as the one name for it, so `golive.md` and the check both say `"live"`.
+
 You have nothing to do while Plan retries. If a play planned on an older Greenware is waiting at Gate A with such a line, approving is refused and `gw recheck` lists the play as `replan needed`: run the `gw reject <client>/<play> --gate A` command it prints, and approve the new plan. Past Gate A, the end of Build finds it and [the play goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on). At Gate B, approving is refused and names the steps that would never run: `gw reject <client>/<play> --gate B --to plan --comment 'set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live'`. A play that an older Greenware already took past Gate B [stops at Publish](#would-stay-off-after-go-live-at-gate-b-or-publish). A workflow that was already published this way keeps those steps off, and `gw recheck` doesn't list it. If one of yours never writes or sends, look at its run mode in Clay.
 
 ### "would stay off after go-live" at Gate B or Publish
@@ -1403,6 +1405,7 @@ Publish: "Create AE task" writes or sends, and would stay off after go-live: run
 
 Run the command it ends with. Plan and Build then have one run mode that `golive.md` sets to `live` and that every live-run check reads, and you approve again.
 
+- **The check may have its own name for the run mode.** `mode (run_mode in "Play settings") is "test"` means that the check calls it `mode` and reads the setting `run_mode` in the step "Play settings".
 - **Any other switch may stay off.** A kill switch, a pilot, a second phase, a true/false `go_live` or an `outreach` that waits for `live` is never refused, whatever it's called or asks for. Gate B [says first which steps it keeps off](/guides/running-plays#steps-that-stay-off-after-publishing) and how to turn them on later.
 - **A step Greenware can't judge is never refused either.** Gate B names it in the same way, and `gw show` keeps saying it after publishing.
 - **"gw published nothing now" speaks only of this run.** The sentence after it says what else is known. "Clay shows … live at snapshot …": somebody published the draft in Clay, or an earlier publish landed. Look at it in Clay first, and unpublish it if it shouldn't run. "may still go live": an earlier publish never got an answer or waits for approval. Do what the message says about that first, because `gw reopen` is refused until it is settled.
@@ -1415,7 +1418,7 @@ Publish came back and published nothing, because your approval doesn't cover thi
 
 Your Gate B approval records the steps you were shown as staying off. Publish found another one off, or one of those would run after all, so the play is back at Gate B with the same draft. Nothing was built or tested again. An approval made before Greenware showed these steps comes back once for the same reason.
 
-When a decision of the client was added, changed or taken back since you approved, the message names it too (`Changed since you approved: the client decision …`).
+The message quotes what you typed with that approval (`what you said with it: "…"`), because the approval has ended and you type it again. When a decision of the client was added, changed or taken back since you approved, the message names it too (`Changed since you approved: the client decision …`).
 
 Read the line and decide again: `gw show <client>/<play>`, then approve. If the step should run from the start, reject to Plan and say so.
 
