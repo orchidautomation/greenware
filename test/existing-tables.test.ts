@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { clayx, EXIT_DENIED } from "../src/clay/clayx.ts";
 import { clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { previewCuts } from "../src/core/cuts.ts";
-import { applyAutoApprove, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { applyAutoApprove, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
@@ -12,7 +12,7 @@ import { exportResults } from "../src/core/results.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR } from "../src/runner/scripted.ts";
-import { cutShort, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { cutShort, decideRead as decideGate, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);

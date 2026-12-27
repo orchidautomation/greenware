@@ -8,13 +8,13 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { sameFilter } from "../src/core/audience-filter.ts";
 import { fieldConditions } from "../src/core/field-filter.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

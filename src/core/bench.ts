@@ -256,7 +256,7 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
         if (play.stage === "gate_a") {
           // A person-owned to-do Build needs is acknowledged, not done: Build then stops on it (blocked), which the bench reports.
           const ackTodos = workflow ? pendingBuildTodos(f, ref).map((x) => x.key) : [];
-          decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: WITHOUT_RESULTS } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
+          decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", expectedArtifactHash: reviewGate(f, ref, "A").hash, ...(workflow && !hasGold ? { waiveGold: WITHOUT_RESULTS } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
         } else {
           // Whatever the play and its gold data, a check nothing or only a step test confirmed needs a reason here.
           const checked = workflow || buildsFunction(play.deliverable);

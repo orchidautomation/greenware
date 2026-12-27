@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate, gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
+import { gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { withPlayLease } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -17,7 +17,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup, personTodos, recordPersonTodoDone, recordTodoDone, TODO_VALUE_MAX } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 

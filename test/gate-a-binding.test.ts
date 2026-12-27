@@ -5,14 +5,14 @@ import known from "../src/clay/commands.json" with { type: "json" };
 import { loadResources } from "../src/clay/resources.ts";
 import { advance } from "../src/core/engine.ts";
 import { clientDir, loadClient, saveClient } from "../src/core/factory.ts";
-import { applyAutoApprove, decideGate, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { applyAutoApprove, GATE_ARTIFACTS, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { expectedReplan } from "../src/core/replan.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { parseGolden, setStandard } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {

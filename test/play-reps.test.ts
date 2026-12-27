@@ -13,7 +13,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
-import { approvalWords, approveWith, decideGate, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
+import { approvalWords, approveWith, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { askForReps, nothingHandedOff, keepGraphOut, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -36,7 +36,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { handoffPlay } from "./handoff-play.ts";
-import { approveShown, cutShort, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { approveShown, cutShort, decideRead as decideGate, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };

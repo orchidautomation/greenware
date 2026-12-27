@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { eventSummary } from "../src/cli/views.ts";
 import { advance, acceptFindingsRuled } from "../src/core/engine.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
 import { loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { type AnswerRuling, answerQuestion, loadQuestions } from "../src/core/questions.ts";
@@ -15,7 +15,7 @@ import { rulingAnswers } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

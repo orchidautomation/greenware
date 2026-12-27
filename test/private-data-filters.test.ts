@@ -8,7 +8,7 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, clientDir, FACTORY_GITIGNORE, loadClient } from "../src/core/factory.ts";
 import { draftDrift } from "../src/core/freeze.ts";
-import { decideGate, isGateApproved } from "../src/core/gates.ts";
+import { isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -16,7 +16,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { standardsIn } from "../src/core/standards.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideRead as decideGate, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Audience filters that list opt-outs: a person sees them at Gate A, gw compares them whole, and no committed file has them (ORCHID-765). */
 setDefaultTimeout(120_000);

@@ -6,11 +6,11 @@ import { chmodSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { loadCutCounts } from "../src/core/cuts.ts";
-import { decideGate, isGateApproved, pendingRulings } from "../src/core/gates.ts";
+import { isGateApproved, pendingRulings } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory | undefined;
 afterEach(() => {

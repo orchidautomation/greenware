@@ -10,7 +10,7 @@ import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
+import { gateHash, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
@@ -21,7 +21,7 @@ import { BuildRecord } from "../src/core/schemas.ts";
 import { loadSetup, recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(30_000);
 

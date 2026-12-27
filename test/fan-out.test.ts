@@ -1,13 +1,13 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { approvalPath, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { approvalPath, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { createPlay, loadPlay, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { showJson } from "../src/cli/views.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);

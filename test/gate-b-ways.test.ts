@@ -11,7 +11,7 @@ import { unknownCost } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { exportCommands } from "../src/core/gate-b-ways.ts";
-import { decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
+import { gateHash, loadApproval } from "../src/core/gates.ts";
 import { boundTo, nextStep, showFirst, waysOf } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -21,7 +21,7 @@ import { setStandard } from "../src/core/standards.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");

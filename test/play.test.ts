@@ -7,11 +7,11 @@ import { acquireLease } from "../src/core/lease.ts";
 import { FactoryError, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { acceptAllDefaults, loadQuestions, markShown, openQuestions, questionsPrint, READING_QUESTION } from "../src/core/questions.ts";
-import { correctReading, decideGate, pendingRulings } from "../src/core/gates.ts";
+import { correctReading, pendingRulings } from "../src/core/gates.ts";
 import { inboxPopup, gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { stderrTail } from "../src/runner/stderr.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

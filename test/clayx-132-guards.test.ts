@@ -8,11 +8,10 @@ import { allPages, argParts, BOOLEAN_FLAGS, clayx, type ClayCallOptions, EXIT_DE
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

@@ -84,6 +84,7 @@ describe("taken: the play goes on, with exactly what they typed on record", () =
     test(TAKEN.slice(i, i + 12).join(" | "), async () => {
       for (const words of TAKEN.slice(i, i + 12)) {
         t = await factoryAtGateA(false);
+        reviewGate(t.f, P, "A");
         const approval = approve({ comment: words });
         expect([words, approval.waiveGold]).toEqual([words, words.split(";")[0]!]);
         expect(approval.missingGold).toEqual(["A2"]);
@@ -164,6 +165,7 @@ test("no accepted sentence survives a no, a but, an except or a second clause", 
 test("beside a decision that is still open, the reason is kept and the decision asked for", async () => {
   t = await factoryAtGateA(false);
   withDecision();
+  reviewGate(t.f, P, "A");
   const e = refusal({ comment: "We have no past results" });
   expect(e).toContain('--waive-gold "We have no past results"');
   expect(e).toContain("Still open: 1.");
@@ -220,6 +222,7 @@ test("the same words where the client has past results are no waiver", async () 
 
 test("--waive-gold shows any reason back and takes it on a second yes; gw's own reason says only what the person does", async () => {
   t = await factoryAtGateA(false);
+  reviewGate(t.f, P, "A");
   for (const words of ["what list?", "wait", "no", "hold off until we have it", "Only 3 deals so far", "We have no past results"]) expect(refusal({ waiveGold: words })).toStartWith(`Nothing was approved yet. This is your reason: --waive-gold "${words}"`);
   expect(refusal({ waiveGold: "ok" })).toContain("needs more than an acknowledgement");
   // The command gw prints beside an objection puts no claim in the person's name.
@@ -230,6 +233,7 @@ test("--waive-gold shows any reason back and takes it on a second yes; gw's own 
 
 test("Gate B shows it, on every surface, and still asks for its own reason", async () => {
   t = await factoryAtGateA(false);
+  reviewGate(t.f, P, "A");
   const said: string[] = [];
   approve({ comment: "We have no checked list of past results", report: (line) => said.push(line) });
   expect(said.join("\n")).toContain('in your words: "We have no checked list of past results"');

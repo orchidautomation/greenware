@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { clayx, ClayUnavailableError, definitelyNotAccepted, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
@@ -14,7 +13,7 @@ import { checkSegmentCount } from "../src/core/segments.ts";
 import { harnessProblem } from "../src/runner/harness.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideRead as decideGate, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
 const oldBin = process.env.GW_CLAY_BIN;
 const oldScenario = process.env.GW_SCENARIO;

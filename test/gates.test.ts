@@ -6,13 +6,13 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, gateBStandards, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { gateBStandards, isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { CLAY_VERSION_LINE, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, decideRead as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // These tests run real subprocesses; bun's 5 s default is too tight when CI runs four shards at once.
 setDefaultTimeout(30_000);

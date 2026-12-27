@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { spentRecordPath } from "../src/core/spent-record.ts";
 import { ClayTwin, outsideCallsPath, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, type GateDecision, loadApproval, type ReasonShown, reviewGate, showWordsBack } from "../src/core/gates.ts";
+import { type GateDecision, loadApproval, type ReasonShown, reviewGate, showWordsBack } from "../src/core/gates.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -12,7 +12,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, readBy, type TempFactory, tempFactory, planRow } from "./helpers.ts";
+import { decideRead as decideGate, decideShown, readBy, type TempFactory, tempFactory, planRow } from "./helpers.ts";
 
 /** The steps a person has to look at, at Gate B and in ops.md (ORCHID-752), on the sample play from idea to Document. */
 // A whole play, from idea to Document: about 40 seconds on a free machine.

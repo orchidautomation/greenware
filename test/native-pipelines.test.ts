@@ -4,14 +4,14 @@ import { join } from "node:path";
 import { runPersonAction } from "../src/core/actions.ts";
 import { runPublish } from "../src/core/checks.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { pipelineFor } from "../src/core/pipeline.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { stageCells } from "../src/cli/board.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { tempFactory, type TempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { decideRead as decideGate, tempFactory, type TempFactory, wsFacts, callRecord } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);

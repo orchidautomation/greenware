@@ -9,7 +9,7 @@ import { type DraftFacts, draftWrites, leavesClay, wrongFields } from "../src/co
 import { advance } from "../src/core/engine.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
-import { decideGate, gateReview } from "../src/core/gates.ts";
+import { gateReview } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { testableCommand } from "../src/core/made-events.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -18,7 +18,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { fieldProblems, stepFieldErrors, TOOL_TYPES } from "../src/core/step-fields.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;

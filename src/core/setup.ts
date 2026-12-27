@@ -23,7 +23,7 @@ import { recipeReviewEntries } from "./audience-recipes.ts";
 import { dueBy, oneLineOf, openTodos, type OpenTodo, type OwedSetting, owedSettings, rawPrereqs, settingLine, settingValueProblem } from "./open-settings.ts";
 import { ENGINE_SIGNAL_BY, forgetSignalClaim, keptForPlan, keptSignal, leftoverSignals, readSignalClaim, signalNow, stillLeft, unsettledSignal } from "./engine-signals.ts";
 import { type GivenValue, seenInDraft } from "./draft-values.ts";
-import { type GateDecision, loadApproval } from "./gates.ts";
+import { type GateDecision, loadApproval, stillShown } from "./gates.ts";
 import { CHECKED_BY, type OwedTodo, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { printable } from "./printable.ts";
@@ -551,7 +551,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   const done: TodoDone = { key, value, by, at, ...(entry.status === "done" ? { previous: entry.value } : {}), ...(opts.noValue ? { noValue: true as const } : {}) };
   // Under the play's lease (re-entrant for an engine caller that holds it), so no run starts and rewrites setup.json
   // between the read above and this write. Every other field stays exactly as the engine signed it.
-  withPlayLease(f, ref, () => {
+  const record = () => {
     const current = readFileSync(p, "utf8");
     if (current !== text) throw new FactoryError(`${where}'s setup.json changed while the to-do was being recorded; run it again.`);
     const external = raw.external.map(({ kept: was, noValue: _n, ...x }) => (x.key === key ? { ...x, ...(asked ? { what: asked.what, asks } : {}), status: "done", value, doneBy: by, doneAt: at, ...(opts.noValue ? { noValue: true } : {}), ...(kept ? { kept } : {}) } : { ...x, ...(was ? { kept: was } : {}), ...(_n ? { noValue: _n } : {}) }));
@@ -559,7 +559,9 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
     writeSignedRecord(f, p, "setup.json", { ...rest, external, ...(oldSignals.length ? { oldSignals } : {}) });
     appendEvent(f, ref, "note", { todoDone: done });
     refreshOwedDocs(f, ref);
-  });
+  };
+  // A to-do done, with nothing to give, leaves the review they read as it was. A value is news to it.
+  withPlayLease(f, ref, () => (value === null ? stillShown(f, ref, record) : record()));
   return done;
 }
 

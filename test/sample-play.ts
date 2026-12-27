@@ -5,14 +5,13 @@ import { type ClayCallOptions, clayx } from "../src/clay/clayx.ts";
 import { setRunCosts } from "../src/clay/twin-faults.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideRead as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Plays whose Verify would test everybody, for the tests of its sample and of `gw test-more` (ORCHID-799). */
 

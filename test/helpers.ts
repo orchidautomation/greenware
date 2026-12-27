@@ -1,5 +1,5 @@
 import { PersonNeeded } from "../src/core/live-lists.ts";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
@@ -7,7 +7,7 @@ import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { refusalPrinted } from "../src/core/printed.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -17,7 +17,6 @@ export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.versi
 
 /** What a stage agent that reads its feedback and rewrites its files does, minimally: every named output that exists is written again as it stands. */
 export function rewriteOutputs(dir: string, names: string[]): void {
-  const { existsSync, readFileSync } = require("node:fs") as typeof import("node:fs");
   for (const name of names) if (existsSync(join(dir, name))) writeFileSync(join(dir, name), readFileSync(join(dir, name)));
 }
 
@@ -35,9 +34,9 @@ export function tempFactory(opts: { workspaceId?: string | null; gold?: boolean 
   return { f, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
-/** Decides a gate as a person does who was shown its review: approving Gate B opens it first, unless the decision names the one it read. */
+/** Decides a gate as a person does who was shown its review: approving opens it first, unless the decision names the one it read. */
 export function decideShown(f: Factory, ref: PlayRef, d: GateDecision): ReturnType<typeof decideGate> {
-  if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) gateReview(f, ref, "B");
+  if (d.decision === "approved" && d.expectedArtifactHash === undefined) gateReview(f, ref, d.gate);
   return decideConfirmed(f, ref, d);
 }
 
@@ -45,7 +44,16 @@ export function decideShown(f: Factory, ref: PlayRef, d: GateDecision): ReturnTy
  * `decideGate` for somebody who already said yes to their own reasons when gw showed them back (own-reason.ts), as the
  * popup and the board pass it on. The second yes itself is tested in own-reason.test.tsx.
  */
-export const decideConfirmed: typeof decideGate = (f, ref, d) => decideGate(f, ref, { confirmed: [d.waiveGold, d.acceptUnverified, d.acceptFailed].flatMap((x) => (x === undefined ? [] : [x])), ...d });
+export const decideConfirmed: typeof decideGate = (f, ref, d) => decideRead(f, ref, { confirmed: [d.waiveGold, d.acceptUnverified, d.acceptFailed].flatMap((x) => (x === undefined ? [] : [x])), ...d });
+
+/**
+ * `decideGate` for somebody who read Gate A: an approval that names no review is of the one it has as the test left it,
+ * unless one was shown before. That an unshown one approves nothing is tested in last-shown.test.ts.
+ */
+export const decideRead: typeof decideGate = (f, ref, d) => {
+  if (d.gate === "A" && d.decision === "approved" && d.expectedArtifactHash === undefined && !existsSync(join(playDir(f, ref), ".greenware", "gate-preview", "A.json"))) gateReview(f, ref, "A");
+  return decideGate(f, ref, d);
+};
 
 /** Runs a decision as a person who reads what it answers: a refusal that is a review has then been shown to them, as when gw has printed it. */
 export function readBy<T>(decision: () => T): T {

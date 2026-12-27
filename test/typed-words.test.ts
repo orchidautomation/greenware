@@ -18,7 +18,7 @@ import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideConfirmed as decideGate, decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -442,7 +442,7 @@ test("rulings: a blocked requirement and an empty audience cut each need their o
   expect(refusal(() => sayA("consent.eu: no; geo.other: US"))).toContain("Still open: 2. ");
   liveCount(0);
   recordedCounts(0);
-  expect(refusal(() => sayA("all as recommended"))).toContain(`${SOURCE}: <your ruling>`);
+  expect(refusal(() => readBy(() => sayA("all as recommended")))).toContain(`${SOURCE}: <your ruling>`);
   sayA(`all as recommended; ${SOURCE}: run on the empty cut`);
   expect(loadPlay(t.f, REF).stage).toBe("build");
 });
@@ -748,7 +748,7 @@ test("review 1: a cut that has only just become empty is shown first, and no com
     liveCount(0);
     recordedCounts(40);
     const approve = (say: string[] = []) => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, report: (l) => say.push(l) });
-    expect(approve).toThrow(/^Nothing was approved: an audience cut has become empty since you were shown the counts: source audseg_closedwon45d: 0 records \(plan expected/);
+    expect(() => readBy(approve)).toThrow(/^Nothing was approved: an audience cut has become empty since you were shown the counts: source audseg_closedwon45d: 0 records \(plan expected/);
     expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
     expect([feedback(), loadApproval(t.f, REF, "A")]).toEqual(["", null]);
     expect(pendingRulings(t.f, REF).emptyCuts?.map((c) => c.name)).toEqual([SOURCE]);
