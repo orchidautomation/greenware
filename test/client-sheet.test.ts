@@ -355,7 +355,7 @@ describe("gw client sheet, approve and refresh", () => {
     writeFileSync(log, readFileSync(log, "utf8").replace(/,"against":\[[^\]]*\]/g, ""));
     const grown = gw("client", "refresh", "acme").out;
     expect(grown).not.toContain("Nothing changed");
-    expect(grown).toContain("  fields.customer_value\n    was: nothing\n    now: off for 2 of 2 companies with a closed-won deal\n");
+    expect(grown).toContain("  fields.customer_value\n    was: nothing\n    now: no, or not filled in, for 2 of 2 companies with a closed-won\n           deal\n");
     expect(grown).toMatch(/next: gw client approve acme --expect \w+\n/);
 
     const json = JSON.parse(gw("client", "sheet", "acme", "--json").out);

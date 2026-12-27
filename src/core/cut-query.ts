@@ -18,7 +18,7 @@ export type Condition =
 export type Test = { said?: string } & (
   /** `as`: how the query writes it, when that isn't a text compared (`dnc = 1`, or `opted_out = true` read as the value "true"). */
   | { kind: "in"; path: string; values: string[]; as?: string }
-  | { kind: "null"; path: string }
+  | { kind: "null"; path: string; as?: string }
   /** `bare`: the query has the name alone, with nothing to compare it with. */
   | { kind: "flag"; path: string; on: boolean; bare?: boolean }
   /** Something this reader doesn't know, with the fields it mentions. */
@@ -128,20 +128,25 @@ export function readCut(query: string): Cut | null {
     if (ends()) return { kind: "flag", path, on: true, bare: true };
     let not = false;
     const wrap = (c: Test): Condition => (not ? { kind: "not", of: { ...c, said: query.slice(all[start]!.at, all[i]?.at ?? query.length).replace(/\s+/g, " ").trim() } } : c);
-    if (is(i, "not") || is(i, "in")) {
-      if (is(i, "not")) { not = true; i++; }
-      if (!is(i, "in")) return null;
+    if (is(i, "not_in") || is(i, "not") || is(i, "in")) {
+      // Clay refuses `not in (…)` (`refusedByClay`), and what it was meant to say is read all the same.
+      if (!is(i, "in")) { not = true; if (is(i, "not")) i++; }
+      if (!is(i, "in") && !is(i, "not_in")) return null;
       i++;
       const at = i;
       const values = list();
       return values && wrap({ kind: "in", path, values, ...numbers(at, `${path} in (${values.join(", ")})`) });
+    }
+    if (is(i, "is_null") || is(i, "is_not_null")) {
+      not = is(i++, "is_not_null");
+      return wrap({ kind: "null", path });
     }
     if (is(i, "is")) {
       i++;
       if (is(i, "not")) { not = true; i++; }
     } else if (all[i]!.kind === "op" && ["=", "!=", "<>"].includes(all[i]!.text)) not = all[i++]!.text !== "=";
     else return null;
-    if (is(i, "null")) { i++; return wrap({ kind: "null", path }); }
+    if (is(i, "null")) { i++; return wrap({ kind: "null", path, as: `${path} is null` }); }
     if (is(i, "true") || is(i, "false")) return wrap({ kind: "flag", path, on: is(i++, "true") });
     const at = i;
     const value = literal();
@@ -190,7 +195,7 @@ export function readCut(query: string): Cut | null {
       }
       if (kind === ")") { deep--; whose.pop(); }
       // A name in quotes before a comparison (`"status" != …`) may be the field, or a text.
-      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || is(i + 1, "in") || is(i + 1, "not") || is(i + 1, "is"));
+      const quotedName = kind === "text" && (all[i + 1]?.kind === "op" || is(i + 1, "in") || is(i + 1, "not_in") || is(i + 1, "not") || is(i + 1, "is"));
       if (kind === "word" || quotedName) paths.push(whose.at(-1) ? `${whose.at(-1)}.${text}` : text);
     }
     if (i === start) i++; // always moves on
@@ -198,6 +203,29 @@ export function readCut(query: string): Cut | null {
   };
   const where = either();
   return i < to ? null : { entity, where, ...most };
+}
+
+const WORDS_BETWEEN = /^(?:and|or|not|where|in|is|exists)$/i;
+/**
+ * Where a query puts `not` after a field, which Clay's search language has no place for: `industry not in ("x")` ends in
+ * "Expected comparison operator but got NOT" and exit 2 (seen in live Clay, CLI 1.39.0, ORCHID-798). Each with how to
+ * write it. `not_in (…)`, `not industry in (…)` and `not (industry in (…))` work, and are one thing.
+ */
+export function refusedByClay(query: string): string[] {
+  let all: Token[];
+  try {
+    all = tokens(query);
+  } catch {
+    return [];
+  }
+  return all.flatMap((t, i) => {
+    const [field, operator] = [all[i - 1], all[i + 1]];
+    if (t.kind !== "word" || t.text.toLowerCase() !== "not" || field?.kind !== "word" || WORDS_BETWEEN.test(field.text) || operator?.kind !== "word") return [];
+    const said = operator.text.toLowerCase();
+    return [said === "in"
+      ? `Clay refuses "${field.text} not in (…)". Write ${field.text} not_in (…), or not (${field.text} in (…))`
+      : `Clay refuses "${field.text} not ${said} …". Put the not in front: not (${field.text} ${said} …)`];
+  });
 }
 
 export interface Field {
@@ -297,8 +325,8 @@ export interface Outcome {
   f: boolean;
 }
 
-/** A yes/no field and how it reads on the record: null is blank. */
-export type FlagState = Field & { on: boolean | null };
+/** A yes/no field and how it reads on the record. Clay answers a stored no and a field nobody filled in alike, so `on: false` is both (ORCHID-798). */
+export type FlagState = Field & { on: boolean };
 
 /** The field with nothing in it. */
 export const BLANK: unique symbol = Symbol("nothing in the field");
@@ -328,13 +356,12 @@ export function outcome(c: Condition, scope: Scope, field: Field, value: Held, t
       return isField(c.path, scope, field) ? sure(typeof value === "string" && c.values.includes(value)) : FREE;
     case "flag": {
       const flag = flags.find((x) => isField(c.path, scope, x));
-      // Clay doesn't say whether a blank is "false", so only "true" is certain not to match one.
-      return !flag || (flag.on === null && !c.on) ? FREE : sure(c.on === flag.on);
+      return flag ? sure(c.on === flag.on) : FREE;
     }
     case "null": {
       if (isField(c.path, scope, field)) return sure(value === BLANK);
       const flag = flags.find((x) => isField(c.path, scope, x));
-      return flag ? sure(flag.on === null) : FREE;
+      return flag ? sure(!flag.on) : FREE;
     }
     default:
       return FREE;
