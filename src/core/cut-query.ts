@@ -16,10 +16,11 @@ export type Condition =
 
 /** One comparison of a field. */
 export type Test =
-  /** `as`: how the query writes it, when that isn't what was read (`opted_out = true` as the value "true"). */
+  /** `as`: how the query writes it, when that isn't a text compared (`dnc = 1`, or `opted_out = true` read as the value "true"). */
   | { kind: "in"; path: string; values: string[]; as?: string }
   | { kind: "null"; path: string }
-  | { kind: "flag"; path: string; on: boolean }
+  /** `bare`: the query has the name alone, with nothing to compare it with. */
+  | { kind: "flag"; path: string; on: boolean; bare?: boolean }
   /** Something this reader doesn't know, with the fields it mentions. */
   | { kind: "unsure"; paths: string[]; text: string };
 
@@ -107,6 +108,8 @@ export function readCut(query: string): Cut | null {
     return of.length === 1 ? of[0]! : { kind, of };
   };
   const literal = (): string | null => (all[i]?.kind === "text" || all[i]?.kind === "number" ? all[i++]!.text : null);
+  /** A number as the query writes it, without the quotes a text has. */
+  const numbers = (from: number, text: string): { as?: string } => (all.slice(from, i).some((t) => t.kind === "number") ? { as: text } : {});
   const list = (): string[] | null => {
     if (all[i]?.kind !== "(") return null;
     i++;
@@ -121,15 +124,16 @@ export function readCut(query: string): Cut | null {
   };
   /** `path = …` and its kin, or null for anything else. */
   const test = (path: string): Condition | null => {
-    if (ends()) return { kind: "flag", path, on: true };
+    if (ends()) return { kind: "flag", path, on: true, bare: true };
     let not = false;
     const wrap = (c: Condition): Condition => (not ? { kind: "not", of: c } : c);
     if (is(i, "not") || is(i, "in")) {
       if (is(i, "not")) { not = true; i++; }
       if (!is(i, "in")) return null;
       i++;
+      const at = i;
       const values = list();
-      return values && wrap({ kind: "in", path, values });
+      return values && wrap({ kind: "in", path, values, ...numbers(at, `${path} in (${values.join(", ")})`) });
     }
     if (is(i, "is")) {
       i++;
@@ -138,8 +142,9 @@ export function readCut(query: string): Cut | null {
     else return null;
     if (is(i, "null")) { i++; return wrap({ kind: "null", path }); }
     if (is(i, "true") || is(i, "false")) return wrap({ kind: "flag", path, on: is(i++, "true") });
+    const at = i;
     const value = literal();
-    return value === null ? null : wrap({ kind: "in", path, values: [value] });
+    return value === null ? null : wrap({ kind: "in", path, values: [value], ...numbers(at, `${path} = ${value}`) });
   };
   const one = (): Condition => {
     const start = i;

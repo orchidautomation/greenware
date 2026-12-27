@@ -50,6 +50,8 @@ export type DealField = z.infer<typeof DealField>;
 const Meaning = z.object({
   entityType: z.enum(ENTITIES),
   field: FieldRef,
+  /** A yes/no field: `values` is "true" or "false", whichever of the two a person said carries the meaning. */
+  yesNo: z.boolean().optional(),
   /** The stored values that carry the meaning. Empty: a person said the client has no such value. */
   values: z.array(z.string()),
   /** Every value the field held when it was read, with its number of records. */
@@ -75,8 +77,8 @@ const MeaningsFile = z.object({ versions: z.array(z.object({ at: z.string(), by:
 
 /** What a play's context holds: the one version it goes by, each meaning with what gw counted since (`counted`) when it read Clay again. */
 const Counted = Meaning.pick({ seen: true, truncated: true, blank: true, leftOut: true, asOf: true });
-/** A field the client's map gives a meaning by itself. `yesNo`: on is the approved value. Otherwise a person has to say which values count. */
-const Mapped = z.object({ entityType: z.enum(ENTITIES), field: FieldRef, yesNo: z.boolean(), on: z.number().optional(), off: z.number().optional(), of: z.number().optional(), asOf: z.string().optional() });
+/** A field the client's map names for a meaning, where nobody has approved which of its values carry it. `yesNo`: whether yes or no does. */
+const Mapped = z.object({ entityType: z.enum(ENTITIES), field: FieldRef, yesNo: z.boolean() });
 export type Mapped = z.infer<typeof Mapped>;
 export const MeaningsSnapshot = z.object({
   /** Absent: only the field map is approved. */
@@ -161,10 +163,7 @@ export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.in
   const mapped = Object.fromEntries(Object.entries(MEANT_BY).flatMap(([key, concept]): Array<[string, Mapped]> => {
     const e = map[concept];
     if (!isMapped(e) || stillMapped(key, version?.meanings[key], map)?.values.length) return [];
-    const counted = reading?.on[concept];
-    const on = counted?.field === e.id ? counted : undefined;
-    const yesNo = isYesNo(e.dataType) || !!on;
-    return [[key, { entityType: e.entityType, field: { id: e.id, name: clayText(e.name) || e.id }, yesNo, ...(yesNo && on ? { on: on.on, of: on.of, ...(on.off === undefined ? {} : { off: on.off }), asOf: reading!.collectedAt } : {}) }]];
+    return [[key, { entityType: e.entityType, field: { id: e.id, name: clayText(e.name) || e.id }, yesNo: isYesNo(e.dataType) || reading?.on[concept]?.field === e.id }]];
   }));
   if (!version && !Object.keys(mapped).length) return null;
   return {
@@ -172,8 +171,8 @@ export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.in
     ...(Object.keys(mapped).length ? { mapped } : {}),
     ...(reading?.dealFields ? { dealFields: reading.dealFields } : {}),
     meanings: Object.fromEntries(Object.entries(version?.meanings ?? {}).filter(([key, m]) => stillMapped(key, m, map)).map(([key, m]) => {
-      const now = reading && Object.values(reading.meanings).find((x) => oneField(x, m));
-      return [key, now && now.asOf > m.asOf ? { ...m, counted: Counted.parse(now) } : m];
+      const now = reading && Object.values(reading.meanings).find((x) => oneField(x, m) && !!x.yesNo === !!m.yesNo);
+      return [key, now && now.asOf > m.asOf && (!m.yesNo || now.seen.length) ? { ...m, counted: Counted.parse(now) } : m];
     })),
   };
 }
@@ -189,6 +188,16 @@ const isNewBusiness = (s: string) => /\bnew (?:business|logo|customer|biz|client
 const CUSTOMER = /\b(?:customer|client|active|current)\b/;
 const NOT_CUSTOMER = /\b(?:former|past|previous|churned|churn|ex|non|not|no|prospect|inactive|lost|never)\b/;
 const isBlocked = (s: string) => /^(?:yes|true|1|y|dnc)$|^(?:do not|don t|never) (?:contact|email|call|mail)\b|^(?:opted out|opt out|unsubscribed)\b/.test(s);
+
+/** Names of people nobody should write to, for a value gw only has to point out. Wider than what it proposes by itself. */
+const WARNS = /\b(?:do not|don t|never|no) (?:contact|e ?mail|call|mail|market\w*)\b|\bopt(?:ed)? ?out\b|\b(?:dnc|gdpr|ccpa|legal|privacy|erasure|deceased|spam|stop)\b|\b(?:unsub|remov|delet|forg[eo]t|suppress|block|blacklist|bounc|complain|revok|withdr|refus|litig|lawsuit)\w*/;
+/** Whether a value nobody has judged reads like the meaning: it is named wherever it gets past a cut, however few records hold it. */
+export function suspect(key: string, value: string): boolean {
+  const s = terms(value);
+  if (key === "do_not_contact_value") return isBlocked(s) || WARNS.test(s);
+  if (key === "customer_value") return CUSTOMER.test(s) && !NOT_CUSTOMER.test(s);
+  return STAGE_KINDS.includes(key) && isWonName(s);
+}
 
 interface WorkspaceField extends FieldRef {
   dataType: string;
@@ -378,6 +387,8 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
         `count from ${entry.entityType}`,
         ...(won?.values.length ? ["", ` and ${field.id} = true`].map((and) => `count from companies where opportunities.exists(${won.field.id} in (${won.values.map((v) => JSON.stringify(v)).join(", ")}))${and}`) : []),
       ]);
+      // Which of the two carries the meaning isn't in the field's name ("OK to contact"), so the page says it for a person to turn round.
+      meanings[key] = { entityType: entry.entityType, field: { id: field.id, name: field.name }, yesNo: true, values: ["true"], seen: yes != null && off != null ? [{ value: "true", count: yes }, { value: "false", count: off }] : [], truncated: false, blank: yes != null && off != null && all != null ? Math.max(0, all - yes - off) : 0, asOf: collectedAt };
       if (yes != null && all != null) on[concept] = { field: field.id, on: yes, of: all, ...(off != null ? { off } : {}), ...(wonAll != null && wonOn != null ? { wonButOff: Math.max(0, wonAll - wonOn) } : {}) };
     } else if (!/^(?:text|select|single_select|unknown)$/.test(field.dataType)) {
       // Its values aren't listed, so a person has to name the ones that count: `truncated` lets them, in double quotes.
@@ -484,11 +495,21 @@ export function meaningSays(key: string, m: Meaning): string {
   }
   const { label } = kindOf(key);
   const field = `${ONE[m.entityType]} field "${m.field.name}"`;
+  if (m.yesNo && m.values.length) return `In the ${field}, ${yesOrNo(m.values[0]!)} means ${labelIn(key)}.`;
   return m.values.length ? `${label} means the ${field} is ${quoted(m.values)}.` : `${label}: the client records no such value.`;
 }
 
+/** A yes/no field's stored value as a person says it. */
+export const yesOrNo = (value: string): string => (value === "true" ? "yes" : value === "false" ? "no" : value);
+/** The meaning in the middle of a sentence. */
+export const labelIn = (key: string): string => kindOf(key).label.toLowerCase();
+
 /** `others`: also list the field's other values. Once per field is enough for a page. */
 function meaningEvidence(m: Meaning, others = true): string {
+  if (m.yesNo) {
+    const on = (value: string) => n(m.seen.find((v) => v.value === value)?.count ?? 0);
+    return m.seen.length ? `yes on ${on("true")} ${m.entityType}, no on ${on("false")}, blank on ${n(m.blank)}` : "Clay didn't count how many are yes and how many are no";
+  }
   const total = m.seen.reduce((sum, v) => sum + v.count, 0) + m.blank + (m.leftOut ?? 0);
   const hit = m.seen.filter((v) => m.values.includes(v.value)).reduce((sum, v) => sum + v.count, 0);
   const rest = uncounted(m);
@@ -535,6 +556,11 @@ function movedSince(key: string, was: Meaning, read: Meaning): { to: "won" | "cl
   return closed.length ? { to: "closed", values: closed } : null;
 }
 
+/** A meaning as it was read, for a person's first yes. */
+function proposed(key: string, now: Meaning, others = true): Omit<Line, "key"> {
+  return { says: meaningSays(key, now), evidence: `${meaningEvidence(now, others)}${now.yesNo ? `; if ${yesOrNo(now.values[0]!) === "yes" ? "no" : "yes"} means it, correct this line to "${yesOrNo(now.values[0]!) === "yes" ? "no" : "yes"}"` : ""}`, state: "proposed", asOf: now.asOf, base: asRead(now), ...restOf(now) };
+}
+
 /** The approved meaning beside a newer reading: the same, or the one thing that changed and needs a person. */
 function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Omit<Line, "key"> {
   const says = meaningSays(key, was);
@@ -544,6 +570,11 @@ function refreshed(key: string, was: Meaning, now: Reading, others: boolean): Om
     return { says: `${kindOf(key).label} was read from "${was.field.name}", which Clay no longer has.`, evidence: `approved as ${quoted(was.values)}`, state: "gap", asOf: now.collectedAt, ...(guess ? { base: asRead(guess) } : {}) };
   }
   const read = Object.values(now.meanings).find((m) => m.entityType === was.entityType && m.field.id === was.field.id);
+  if (read && !!read.yesNo !== !!was.yesNo) return { ...proposed(key, read), evidence: `"${was.field.name}" ${read.yesNo ? "holds yes or no now" : "no longer holds yes or no"}, so say again what it means; ${meaningEvidence(read)}` };
+  if (read && was.yesNo) {
+    const current = read.seen.length ? { ...was, seen: read.seen, blank: read.blank, asOf: read.asOf } : was;
+    return { says, evidence: meaningEvidence(current), state: "confirmed", asOf: current.asOf, base: current };
+  }
   if (!read) return { says, evidence: meaningEvidence(was, others), state: "confirmed", asOf: was.asOf, base: was, ...restOf(was) };
   const current: Meaning = { ...was, seen: read.seen, truncated: read.truncated, blank: read.blank, leftOut: read.leftOut, asOf: read.asOf, ...(read.flag && read.flag.id === was.flag?.id ? { flag: read.flag } : {}) };
   // A stage that moved and isn't asked about here keeps what it was approved on, so the next page still asks.
@@ -693,7 +724,7 @@ function fieldLines(source: Source): Line[] {
       const evidence = !left ? now.problem : `no stage is known to be ${key === "open_deal" ? "open" : "lost"}${left.length ? `: see ${quoted(left)}. To count ${left.length === 1 ? "it" : "all of them"} so, correct fields.closed_unclear to "As ${key === "open_deal" ? "open" : "closed-lost"}"` : ""}`;
       return [{ key, says: `${label}: not known yet.`, evidence, state: "gap", asOf: now.asOf, base, ...restOf(now) }];
     }
-    return [{ key, says: meaningSays(key, now), evidence: meaningEvidence(now, first(now)), state: "proposed", asOf: now.asOf, base, ...restOf(now), ...(now.ask ? { ask: now.ask } : isPlain(key, now) ? { settled: true } : {}) }];
+    return [{ key, ...proposed(key, now, first(now)), ...(now.ask ? { ask: now.ask } : isPlain(key, now) ? { settled: true } : {}) }];
   });
   return [...apart(lines), ...conceptFacts(source)];
 }
@@ -744,6 +775,12 @@ function valuesIn(text: string, seen: readonly SeenValue[]): { values: Set<strin
 /** A correction as the values it names: `Closed Won, Contract Signed`, `Stage: Closed Won`, or `none`. A word that names none of them is refused, never guessed at. */
 function correctedMeaning(key: string, m: Meaning, typed: string): Meaning {
   const text = typed.trim();
+  if (m.yesNo) {
+    const said = /^(?:(yes|true|on)|no|false|off)(?:\s+means\s+(?:a\s+)?(.+))?$/i.exec(plainValue(text));
+    const concept = MEANT_BY[key]!;
+    if (!said || (said[2] && said[2].toLowerCase() !== labelIn(key).replace(/^a /, ""))) throw new FactoryError(`fields.${key}: say yes or no, whichever of the two means ${labelIn(key)} in "${m.field.name}". If that field is about something else, correct fields.${concept} to the right field, or to none.`);
+    return { ...m, values: [said[1] ? "true" : "false"] };
+  }
   if (/^none$/i.test(plainValue(text))) return { ...m, values: [] };
   const { values, rest } = valuesIn(text.toLowerCase().startsWith(`${m.field.name.toLowerCase()}:`) ? text.slice(m.field.name.length + 1) : text, m.seen);
   // Not every value was read: one in double quotes is taken exactly as typed, because that is a person naming it.

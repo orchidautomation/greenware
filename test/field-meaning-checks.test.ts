@@ -473,6 +473,43 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
     expect(cut(`${people} limit 10`)).toEqual([]);
     expect(shown()).toBe("");
   });
+  test("a condition anywhere in a list a play leaves out decides who is left out", () => {
+    const WON = 'stage in ("Closed Won", "Signed")';
+    const flag = { ...flagged(MEANINGS.closed_won!, (v) => (["Closed Won", "Signed"].includes(v) ? [10, 0] : [0, 10])) };
+    const suppress = (query: string, meanings: Record<string, Meaning> = MEANINGS) => { given(meanings); writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", role: "suppression", query }] })); return shown(); };
+    const says = (by: string, start = '"Stage"') => `prereqs.json "a" cuts by ${start}: lets in "Closed Won", "Signed" in part: ${by} who is left out, and everyone else still gets in.`;
+    expect(suppress(deals(WON))).toBe("");
+    expect(suppress(`${deals(WON)} and region = "EMEA"`)).toBe(says('`region = "EMEA"` decides'));
+    expect(suppress(`count from people where account.opportunities.exists(${WON}) and title = "CEO"`)).toBe(says('`title = "CEO"` decides'));
+    expect(suppress(`${deals(`${WON} and amount > 9`)} and region = "EMEA"`)).toBe(says('`amount > 9` and `region = "EMEA"` decide'));
+    expect(suppress(`${deals(WON)} and people.exists(title = "CEO")`)).toBe(says("a condition on its people decide"));
+    expect(suppress(`${deals("is_won = true")} and region = "EMEA"`, { closed_won: flag })).toContain(says('`region = "EMEA"` decides', "`is_won = true`"));
+    // One that only adds to the list lets nobody past, and one that can never hold leaves it empty.
+    expect(suppress(`${deals(WON)} or region = "EMEA"`)).toBe('prereqs.json "a" cuts by "Stage": keeps out "Closed Won", "Signed" only. Its other conditions decide too.');
+    expect(suppress(`${deals(WON)} and region = "EMEA" and not region = "EMEA"`)).toBe('prereqs.json "a" cuts by "Stage": keeps nobody out, because its conditions never hold together.');
+    // Whom a play reaches may be as few as it likes.
+    expect(cut(`${deals(WON)} and region = "EMEA"`)).toEqual([]);
+    expect(shown()).toBe("");
+    // More conditions than can be tried are taken together, and the line still says it is only in part.
+    expect(suppress(`${deals(WON)} and ${Array.from({ length: 14 }, (_, i) => `size_${i} > ${i}`).join(" and ")}`)).toBe(says("its other conditions decide"));
+  });
+  test("a long list names what is dangerous however small, and ends with how much it hides and where", () => {
+    const dnc = again(MEANINGS.do_not_contact_value!, ...(["Newsletter", "Weekly", "Monthly", "Events", "Product", "Webinar"].map((value, i) => ({ value, count: 200 - i }))), { value: "Do Not Email", count: 7 }, { value: "GDPR erasure request", count: 3 });
+    expect(line(people, { do_not_contact_value: dnc })).toBe('prereqs.json "[GREENWARE] a" cuts by "Email Status": lets in 8 values nobody gave a meaning: "Do Not Email" (7), "GDPR erasure request" (3), "Newsletter" (200), "Weekly" (199), "Monthly" (198) and 3 more, 588 people: `gw client sheet tmp --all`.');
+    const stages = again(flagged(MEANINGS.closed_won!, (v) => (["Closed Won", "Signed"].includes(v) ? [10, 0] : [0, 10])), ...["Trial", "Pilot", "Paused", "Legal", "Review"].map((value, i) => ({ value, count: 15 - i, won: "none" as const, wonYes: 0, wonNo: 15 - i })), { value: "Partner Deal", count: 4, won: "all", wonYes: 4, wonNo: 0 }, { value: "Upsell", count: 2, won: "mixed", wonYes: 1, wonNo: 1 });
+    const said = line('count from companies where not opportunities.exists(stage in ("Closed Won", "Signed"))', { closed_won: stages });
+    for (const one of ['"Partner Deal" (4, all won)', '"Upsell" (2, 1 won)', "`gw client sheet tmp --all`"]) expect(said).toContain(one);
+    expect(said).toMatch(/ and \d+ more, \d+ deals: `/);
+    // More than five of them take more lines, and none is left out.
+    const many = Array.from({ length: 12 }, (_, i) => `Do not contact ${i}`);
+    const all = line(people, { do_not_contact_value: again(MEANINGS.do_not_contact_value!, { value: "Newsletter", count: 900 }, ...many.map((value) => ({ value, count: 1 }))) });
+    for (const v of many) expect(all).toContain(`"${v}"`);
+    expect(all).toContain(" and 1 more, 900 people: `gw client sheet tmp --all`");
+  });
+  test("a refusal speaks of the client's customers in plain words", () => {
+    const [refused] = cut('count from people where account.status = "Customer"');
+    expect(refused).toContain('leaves out "VIP", but the client\'s current customers have "Status" = "Customer", "VIP" (`status`)');
+  });
   test("fields that are blank on most records are one line for the whole play", () => {
     const blank = { do_not_contact_value: { ...MEANINGS.do_not_contact_value!, blank: 4000 }, customer_value: { ...MEANINGS.customer_value!, blank: 900 } };
     given(blank);
@@ -491,13 +528,16 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
       given({ closed_won: now }); prereqs(q);
       expect(shown()).not.toBe("");
       for (const one of shown().split("\n")) {
-        expect([one, one.split(/\s+/).length <= 42]).toEqual([one, true]);
+        expect([one, one.split(/\s+/).length <= 44]).toEqual([one, true]);
         const stages = one.match(/"Stage \d+"/g) ?? [];
         expect([one, new Set(stages).size, stages.length <= 5]).toEqual([one, stages.length, true]);
       }
     }
     expect(cut(none(WON), { closed_won: now })).toEqual([]);
-    expect(shown()).toContain('lets in 191 stages nobody has called won, lost or open (58,055 deals): "Stage 000" (400), "Stage 001" (399), "Stage 002" (398), "Stage 003" (397), "Stage 004" (396) and 186 more.');
+// Every stage marked won is named, however small, then the number of deals behind the rest and where they are listed.
+    expect(shown()).toContain('lets in 191 stages nobody called won, lost or open: "Stage 000" (400, all won), "Stage 003" (397, all won)');
+    for (const v of later.filter((x) => x.won === "all")) expect(shown()).toContain(`"${v.value}" (${v.count}, all won)`);
+    expect(shown()).toEndWith(' and 127 more, 38,503 deals: `gw client sheet tmp --all`.');
   });
 
   test("the rule itself, on random cuts: whoever gets in because of a new value or one more condition, there is a line", () => {
@@ -536,7 +576,7 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
       if (slips) { tally.value++; expect([body.text, not, suppresses, print(body, later)]).toEqual([body.text, not, suppresses, expect.stringMatching(/Partner|any (?:other )?value/)]); }
       // One more condition lets in a deal the cut kept out before.
       const extra = pick([both("and", body, more()), both("or", body, more())]);
-      if (approved.some((r) => !reaches(body, r) && reaches(extra, r) && /stage/.test(body.text))) { tally.condition++; expect([extra.text, not, suppresses, print(extra, known)]).toEqual([extra.text, not, suppresses, expect.stringMatching(/ in part|other conditions|any value|nothing by its values/)]); }
+      if (approved.some((r) => !reaches(body, r) && reaches(extra, r) && /stage/.test(body.text))) { tally.condition++; expect([extra.text, not, suppresses, print(extra, known)]).toEqual([extra.text, not, suppresses, expect.stringMatching(/ in part|other conditions|any value|nothing by its values|keeps nobody out/)]); }
       if (!slips && print(body, later) === "") tally.silent++;
     }
     for (const n of Object.values(tally)) expect(n).toBeGreaterThan(40);
@@ -547,10 +587,13 @@ describe("who gets past a cut that keeps an approved meaning out", () => {
 describe("a customer or do-not-contact field, by what it holds", () => {
   type Kind = { yes: string; both: string; no: string; meanings: Record<string, Meaning>; mapped?: Record<string, Mapped>; name: string };
   const field = (id: string, name: string) => ({ id, name });
+  const flagOf = (entityType: Meaning["entityType"], id: string, name: string, means: "true" | "false"): Meaning => ({ ...meaning(entityType, id, name, [means], [means === "true" ? "false" : "true"]), yesNo: true });
   const kinds: Record<string, Kind> = {
     text: { yes: '= "Opted out"', both: 'in ("Opted out")', no: '!= "Opted out"', name: '"Opted out"', meanings: { do_not_contact_value: meaning("people", "opt", "Opt", ["Opted out"], ["OK"]), customer_value: meaning("companies", "cust", "Cust", ["Opted out"], ["OK"]) } },
     select: { yes: '= "Yes"', both: 'in ("Yes")', no: 'not in ("Yes")', name: '"Yes"', meanings: { do_not_contact_value: meaning("people", "opt", "Opt", ["Yes"], ["No"]), customer_value: meaning("companies", "cust", "Cust", ["Yes"], ["No"]) } },
-    "yes/no": { yes: "= true", both: "= true", no: "!= true", name: "do-not-contact people", meanings: {}, mapped: { do_not_contact_value: { entityType: "people", field: field("opt", "Opt"), yesNo: true, on: 10, off: 90, of: 100, asOf: "2026-12-01" }, customer_value: { entityType: "companies", field: field("cust", "Cust"), yesNo: true } } },
+    "yes/no": { yes: "= true", both: "= true", no: "!= true", name: "do-not-contact people", meanings: { do_not_contact_value: flagOf("people", "opt", "Opt", "true"), customer_value: flagOf("companies", "cust", "Cust", "true") } },
+    // "OK to contact", "Active Prospect": no is what a person approved.
+    "yes/no, turned round": { yes: "= false", both: "= false", no: "!= false", name: "do-not-contact people", meanings: { do_not_contact_value: flagOf("people", "opt", "OK to contact", "false"), customer_value: flagOf("companies", "cust", "Active Prospect", "false") } },
     number: { yes: "= 1", both: "in (1)", no: "!= 1", name: '"1"', meanings: { do_not_contact_value: meaning("people", "opt", "Opt", ["1"], ["0"]), customer_value: meaning("companies", "cust", "Cust", ["1"], ["0"]) } },
   };
   const say = (k: Kind, query: string, role = "source") => {
@@ -570,6 +613,9 @@ describe("a customer or do-not-contact field, by what it holds", () => {
     for (const q of [people(`opt ${k.no} or title = "CEO"`), companies(`not people.exists(opt ${k.yes} and title = "CEO")`), people(`not (opt ${k.yes} and title = "CEO")`)]) expect([q, say(k, q)]).toEqual([q, expect.stringContaining(`lets in ${k.name} in part: \`title = "CEO"\` decides who`)]);
     expect(say(k, people(`account.cust ${k.no} or title = "CEO"`))).toContain('in part: `title = "CEO"` decides who');
     for (const more of ["limit 10", 'and region = "EMEA"']) expect(say(k, people(`opt ${k.yes} ${more}`), "suppression")).toContain("everyone else still gets in");
+    // Beside the `exists` it decides just the same.
+    expect(say(k, companies(`people.exists(opt ${k.yes})`), "suppression")).toBe("");
+    for (const q of [companies(`people.exists(opt ${k.yes}) and region = "EMEA"`), companies(`region = "EMEA" and people.exists(opt ${k.yes})`), companies(`not (not people.exists(opt ${k.yes}) or not region = "EMEA")`)]) expect([q, say(k, q, "suppression")]).toEqual([q, expect.stringContaining(`lets in ${k.name} in part: \`region = "EMEA"\` decides who is left out, and everyone else still gets in`)]);
     // The wrong way round, and shapes that say something else.
     expect(say(k, people(`opt ${k.no}`), "suppression")).toContain("lets in people a person approved as do not contact");
     for (const q of [people("opt is null"), people("opt is not null"), people(`opt ${k.yes} or headcount > 5`), people('opt = "Maybe"'), people('opt like "%O%"'), people("lower(opt) = 1"), companies(`people.count(opt ${k.yes}) = 0`), companies(`people.exists(opt ${k.no})`), companies(`people.exists(opt ${k.yes}`)]) expect([q, say(k, q)]).not.toEqual([q, ""]);
@@ -593,30 +639,69 @@ describe("a customer or do-not-contact field, by what it holds", () => {
       const query: Made = (k) => `${start}${body(k)}${start.endsWith("(") ? ")" : ""}`;
       const lines = Object.entries(kinds).map(([kind, k]) => [kind, /^(?:refused)?$/.exec(say(k, query(k), role))?.[0] ?? "line"] as const);
       const [[, as]] = lines as [(typeof lines)[number]];
-      expect([query(kinds["yes/no"]!), role, Object.fromEntries(lines)]).toEqual([query(kinds["yes/no"]!), role, { text: as, select: as, "yes/no": as, number: as }]);
+      expect([query(kinds["yes/no"]!), role, Object.fromEntries(lines)]).toEqual([query(kinds["yes/no"]!), role, { text: as, select: as, "yes/no": as, "yes/no, turned round": as, number: as }]);
       if (/opt/.test(body(kinds.text!))) tally[as || "silent"]!++;
     }
     for (const n of Object.values(tally)) expect(n).toBeGreaterThan(10);
   });
-  test("yes/no: false, a bare name and a double negative are read as what they are", () => {
+  test("yes/no: false and a double negative are read as what they are", () => {
     const k = kinds["yes/no"]!;
-    for (const q of ["opt = false", "not opt", "NOT opt = TRUE", "account.cust = false", "account.cust"]) expect([q, say(k, `count from people where ${q}`)]).toEqual([q, ""]);
-    for (const q of ["opt", "opt != false", "not opt = false"]) expect([q, say(k, `count from people where ${q}`)]).toEqual([q, expect.stringContaining("lets in people a person approved as do not contact")]);
-    const most = { ...k, mapped: { do_not_contact_value: { ...k.mapped!.do_not_contact_value!, off: 5 } } };
-    expect(say(most, "count from people where opt = false")).toContain('leaves values out by "Opt", blank for 85 of 100 people');
+    for (const q of ["opt = false", "not opt = true", "NOT opt = TRUE", "account.cust = false", "account.cust = true"]) expect([q, say(k, `count from people where ${q}`)]).toEqual([q, ""]);
+    for (const q of ["opt != false", "not opt = false"]) expect([q, say(k, `count from people where ${q}`)]).toEqual([q, expect.stringContaining("lets in people a person approved as do not contact")]);
+    const most = (means: "true" | "false"): Kind => ({ ...k, meanings: { do_not_contact_value: { ...flagOf("people", "opt", "Opt", means), blank: 85 } } });
+    for (const q of ["opt = false", "opt != true"]) expect(say(most("true"), `count from people where ${q}`)).toContain('leaves values out by "Opt", blank for 85 of 105 people');
+    expect(say(most("false"), "count from people where opt != false")).toContain('leaves values out by "Opt", blank for 85 of 105 people');
+    // `= true` never matches a blank, so there is nothing to wonder about.
+    expect(say(most("false"), "count from people where opt = true")).toBe("");
   });
-  test("a field nobody approved values of gets one line that says so, whatever the cut", () => {
-    const none: Kind = { ...kinds.number!, meanings: {}, mapped: { do_not_contact_value: { entityType: "people", field: field("opt", "DNC Code"), yesNo: false } } };
+  test("a field where no means do not contact is held to that, not to its yes", () => {
+    const ok: Kind = { ...kinds["yes/no"]!, meanings: { do_not_contact_value: { ...flagOf("people", "ok_contact", "OK to contact", "false"), seen: [{ value: "true", count: 900 }, { value: "false", count: 20 }] } } };
+    expect(say(ok, "count from people where ok_contact = true")).toBe("");
+    for (const q of ["ok_contact != true", "ok_contact = false"]) expect(say(ok, `count from people where ${q}`)).toBe(`prereqs.json "a" cuts by "OK to contact": lets in people a person approved as do not contact.${q.includes("!") ? ' Takes people whose "OK to contact" is no, and blank ones if Clay counts them.' : ""}`);
+    expect(say(ok, "count from people where ok_contact = false", "suppression")).toBe("");
+    expect(say(ok, "count from people where ok_contact = true", "suppression")).toContain("lets in people a person approved as do not contact");
+  });
+  test("until a person has confirmed which way a yes/no field goes, the line says so and claims neither", () => {
+    const open: Kind = { ...kinds["yes/no"]!, meanings: {}, mapped: { do_not_contact_value: { entityType: "people", field: field("ok_contact", "OK to contact"), yesNo: true } } };
+    for (const q of ["ok_contact = true", "ok_contact != true", "ok_contact = false", 'ok_contact = true and region = "EMEA"', "ok_contact"]) for (const role of ["source", "suppression"]) {
+      const line = say(open, `count from people where ${q}`, role);
+      expect([q, line.split("\n").length]).toEqual([q, 1]);
+      expect(line).toMatch(/^prereqs.json "a" cuts by "OK to contact" \(`.+`\), and nobody has confirmed whether yes or no means "do not contact", so gw can't say who gets in\. Settle it on the client's sheet: `gw client sheet \S+`\.$/);
+    }
+  });
+  test("a yes/no field compared with 1, with text or with nothing is one line that says gw doesn't read it", () => {
+    for (const q of ["cust = 1", 'cust = "Yes"', "cust in (1, 2)", "cust", "not cust", "cust != 0"]) {
+      const line = say(kinds["yes/no"]!, `count from companies where ${q}`);
+      expect([q, line]).toEqual([q, expect.stringMatching(/^prereqs.json "a" compares `cust.*` in a way gw doesn't read, so gw can't tell whether it uses the approved values: see "Cust" in /)]);
+      expect(line.split("\n")).toHaveLength(1);
+    }
+    // A value of a text field that isn't one of its own is said once too.
+    for (const q of ['status = "Nope"', 'status in ("Nope", "Never")']) expect(say({ ...kinds.text!, meanings: MEANINGS }, `count from companies where ${q}`).split("\n")).toHaveLength(1);
+  });
+  test("fields nobody approved values of are one line for the play, with the command that settles them", () => {
+    const none: Kind = { ...kinds.number!, meanings: {}, mapped: { do_not_contact_value: { entityType: "people", field: field("opt", "DNC Code"), yesNo: false }, customer_value: { entityType: "companies", field: field("cust", "Is Customer"), yesNo: true } } };
     for (const q of ["opt = 1", "opt not in (1, 2)", "opt > 0", "opt is null", "lower(opt) = 1", "opt = 1 and opt = 2"]) {
       const lines = say(none, `count from people where ${q}`).split("\n");
       expect([q, lines]).toEqual([q, [expect.stringContaining('cuts by "DNC Code"')]]);
-      expect(lines[0]).toContain('nobody has said which of its values mean "do not contact"');
+      expect(lines[0]).toContain('nobody has confirmed which of its values mean "do not contact"');
     }
+    given({}); mapped = none.mapped; given({});
+    writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", query: "count from people where opt = 1" }, { name: "b", query: "count from people where account.cust = true and opt != 2" }, { name: "c", query: "count from companies where cust = false" }] }));
+    expect(shown()).toMatch(/^prereqs.json "a" \(also prereqs.json "b", prereqs.json "c"\) cuts by fields with no confirmed meaning: "DNC Code" \(which of its values mean "do not contact"\) and "Is Customer" \(whether yes or no means "a current customer"\), so gw can't say who gets in\. Settle them on the client's sheet: `gw client sheet \S+`\.$/);
     expect(say(none, "count from people where headcount > 5")).toBe("");
     expect(say({ ...none, meanings: { do_not_contact_value: meaning("people", "opt", "DNC Code", []) } }, "count from people where opt = 1")).toContain("a person said none of its values mean");
   });
+  test("a line names the file this play has", () => {
+    const at = (name: string) => join(dir, ".greenware", "context", "client", name);
+    const line = () => say(kinds.text!, "count from people where lower(opt) = 1");
+    expect(line()).toContain("in field-meanings.json");
+    writeFileSync(at("fields.yaml"), "fields: {}\n");
+    expect(line()).toContain('see "Opt" in fields.yaml');
+    writeFileSync(at("client-facts.md"), "# facts\n");
+    expect(line()).toContain('see "Opt" in client-facts.md');
+  });
   test("a saved audience whose filter compares one is a line", () => {
-    mapped = kinds["yes/no"]!.mapped; given({});
+    given(kinds["yes/no"]!.meanings);
     writeFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), JSON.stringify(wsFacts({ audiences: { companies: [{ id: "audseg_c1", name: "Customers", description: null, filter: { type: "Bool", key: "cust", operator: "is", value: true }, count: 5 }] } })));
     writeFileSync(join(dir, "plan.md"), "## Audiences\n| Role | Audience | Name | Origin | Expected | Justification |\n| --- | --- | --- | --- | --- | --- |\n| source | Customers (audseg_c1) | audience.source.c | existing | ~5 | recipe |\n");
     expect(shown()).toContain('whose filter compares "Cust"');

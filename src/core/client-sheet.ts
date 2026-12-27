@@ -320,8 +320,10 @@ export interface Yes {
  * What approving with these corrections would save, or the error it would stop on. It runs the whole approval on a copy
  * of the client's folder (client-copy.ts), so a person can be shown the result before the yes and nothing of theirs is touched.
  */
-export const previewSheet = (f: Factory, clientId: string, a: Yes): SheetOutcome =>
-  onCopy(f, clientId, ["client-readings", "client-sheets"], (copy) => approveSheet(copy, clientId, a));
+export function previewSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
+  checkWords(f, clientId, a);
+  return onCopy(f, clientId, ["client-readings", "client-sheets"], (copy) => approveSheet(copy, clientId, a));
+}
 
 /** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
 function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | null {
@@ -333,15 +335,20 @@ function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | n
   }
 }
 
-export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
-  if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("approving a client sheet needs a person at the terminal, outside a play stage.");
-  const parts = a.parts ?? clientParts();
+/** Refuses a correction that holds a password or somebody's contact details, before anything repeats it. */
+function checkWords(f: Factory, clientId: string, a: Yes): void {
   const { domain } = loadClient(f, clientId);
   for (const text of a.corrections ?? []) {
     refuseSecrets(text, "This correction", a.vouched);
     const [contact] = contactDetails(text, domain ? [domain] : []);
     if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files are committed to git. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
+}
+
+export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
+  if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("approving a client sheet needs a person at the terminal, outside a play stage.");
+  const parts = a.parts ?? clientParts();
+  checkWords(f, clientId, a);
   const typed = a.corrections ?? [];
   return withClientLock(f, clientId, (): SheetOutcome => {
     const sheet = buildSheet(f, clientId, parts);

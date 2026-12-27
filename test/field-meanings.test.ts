@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, refreshSheet } from "../src/core/client-sheet.ts";
+import { sheetLines } from "../src/cli/client-sheet.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { clayText, showable } from "../src/core/client-text.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
@@ -242,17 +243,72 @@ test("a yes/no or number field the client's map names reaches a play, with or wi
   expect(meaningsSnapshot(t.f, "acme", "9999")).toEqual({ mapped: { customer_value: customers, do_not_contact_value: { entityType: "people", field: { id: "dnc_code", name: "DNC Code" }, yesNo: false } }, meanings: {} } as never);
   const early = play("early");
   expect(plan(early.dir, 'audf_customer != true or headcount > 5')).toEqual([]);
-  expect(meaningLines(early.dir).join("\n")).toContain('cuts by "Active Customer": lets in customers in part: `headcount > 5` decides who');
-  // Proposed and approved on the sheet, with its counts. A proposal alone is nobody's answer.
+  expect(meaningLines(early.dir).join("\n")).toContain('cuts by "Active Customer" (`not audf_customer = true`), and nobody has confirmed whether yes or no means "a current customer", so gw can\'t say who gets in. Settle it on the client\'s sheet: `gw client sheet acme`');
+  // Nobody approved a sheet, so the line names the file this play does have.
+  plan(early.dir, "lower(audf_customer) = 1");
+  expect(existsSync(join(early.dir, ".greenware", "context", "client", "fields.yaml"))).toBe(true);
+  // Proposed on the sheet: a proposal alone is nobody's answer. The page's yes confirms which way it goes.
   writeFileSync(join(clientDir(t.f, "acme"), "fields.yaml"), "fields: {}\n");
   fields("fields.proposed.yaml", customer);
   await collectSheet(t.f, "acme");
   expect(meaningsSnapshot(t.f, "acme", "9999")).toBeNull();
   approve();
-  expect(meaningsSnapshot(t.f, "acme", "9999")!.mapped).toEqual({ customer_value: { ...customers, on: 0, off: expect.any(Number), of: 3, asOf: expect.any(String) } } as never);
+  const snapshot = meaningsSnapshot(t.f, "acme", "9999")!;
+  expect(snapshot.mapped).toBeUndefined();
+  expect(snapshot.meanings.customer_value).toMatchObject({ field: { id: "audf_customer" }, yesNo: true, values: ["true"] });
   const { dir } = play("later");
   expect(plan(dir, "not (audf_customer = true and headcount > 5)")).toEqual([]);
   expect(meaningLines(dir).join("\n")).toContain("lets in customers in part");
+});
+
+/** Clay with one yes/no people field, on for 900 of 930 and off for 20. */
+function askedToContact(name = "OK to contact", yes = 900): void {
+  t.f.config.clay = "live";
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
+"audiences fields") case "$*" in *"--entity-type people"*) echo '{"data":[{"id":"ok_contact","name":"${name}","dataType":"boolean"}]}';; *) echo '{"data":[]}';; esac;;
+"audiences records") case "$*" in *"ok_contact = true"*) echo '{"count":${yes}}';; *"ok_contact = false"*) echo '{"count":20}';; *) echo '{"count":930}';; esac;;`);
+  writeFileSync(join(clientDir(t.f, "acme"), "fields.proposed.yaml"), `fields:\n  do_not_contact:\n    entityType: people\n    id: ok_contact\n    name: ${name}\n    dataType: boolean\n`);
+}
+
+test("the sheet says which way a yes/no field goes, with both counts, and a person turns it round", async () => {
+  askedToContact();
+  await collectSheet(t.f, "acme");
+  // Nothing is guessed from the name: every field starts the same way, and the page says so where a person reads it.
+  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", yes means do not contact.', evidence: 'yes on 900 people, no on 20, blank on 10; if no means it, correct this line to "no"', state: "proposed" });
+  const page = sheetLines(buildSheet(t.f, "acme"), 80).join(" ").replace(/\s+/g, " ");
+  expect(page).toContain("yes means do not contact");
+  expect(page).toContain("yes on 900 people, no on 20");
+  for (const wrong of ["maybe", "none", "no means a customer", "OK to contact"]) expect(() => approve(`do_not_contact_value=${wrong}`)).toThrow("say yes or no, whichever of the two means do not contact");
+  expect(loadMeanings(t.f, "acme")).toBeNull();
+  approve("do_not_contact_value=no");
+  expect(loadMeanings(t.f, "acme")!.do_not_contact_value).toMatchObject({ yesNo: true, values: ["false"], blank: 10 });
+  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", no means do not contact.', state: "confirmed" });
+  expect(clientFactsMarkdown(t.f, "acme", "9999")).toContain('In the person field "OK to contact", no means do not contact.');
+  // Reading Clay again moves the counts and never the answer.
+  askedToContact("OK to contact", 700);
+  await collectSheet(t.f, "acme");
+  expect(fact("do_not_contact_value")).toMatchObject({ says: 'In the person field "OK to contact", no means do not contact.', evidence: "yes on 700 people, no on 20, blank on 210", state: "confirmed" });
+  // The play is held to it: the right cut is silent, and the one that reads right for an opt-out field isn't.
+  const { dir } = play("ok");
+  const people = (query: string) => { writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ audiences: [{ name: "a", role: "source", query: `count from people where ${query}` }] })); return meaningLines(dir).join("\n"); };
+  expect(people("ok_contact = true")).toBe("");
+  for (const q of ["ok_contact != true", "ok_contact = false"]) expect(people(q)).toContain("lets in people a person approved as do not contact");
+  approve("do_not_contact_value=yes means do not contact");
+  expect(loadMeanings(t.f, "acme")!.do_not_contact_value!.values).toEqual(["true"]);
+});
+
+test("a field that held text and holds yes or no now is asked about again", async () => {
+  askedToContact("Contact status");
+  await collectSheet(t.f, "acme");
+  approve("do_not_contact_value=no");
+  const path = join(clientDir(t.f, "acme"), "field-meanings.json");
+  const file = JSON.parse(readFileSync(path, "utf8"));
+  const m = file.versions[0].meanings.do_not_contact_value;
+  delete m.yesNo;
+  Object.assign(m, { values: ["Never"], seen: [{ value: "Never", count: 20 }, { value: "OK", count: 900 }] });
+  writeFileSync(path, JSON.stringify(file));
+  await collectSheet(t.f, "acme");
+  expect(fact("do_not_contact_value")).toMatchObject({ state: "proposed", says: 'In the person field "Contact status", yes means do not contact.', evidence: expect.stringContaining('"Contact status" holds yes or no now, so say again what it means; yes on 900 people') });
 });
 
 test("a field that couldn't be read is named, and a workspace without deals is only a gap", async () => {

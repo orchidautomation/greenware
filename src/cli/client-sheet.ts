@@ -1,3 +1,4 @@
+import { CopyError } from "../core/client-copy.ts";
 import { type ClientSheet, collectSheet, approveSheet, buildSheet, parseCorrections, previewSheet, recordShown, type SheetChange, type SheetGap, type SheetOutcome } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
@@ -259,20 +260,36 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
   for (const l of pageLines(sheet, width)) log(`  ${l}`);
   const say = (lines: string[]) => { for (const l of lines) log(l ? `  ${l}` : ""); };
   let corrections: string[] = [];
+  /** Typed, and gw can't show yet what they would save. Nothing is approved while there is one. */
+  let waiting: string[] = [];
+  /** The last thing typed was refused, so an Enter now may be meant for a page that has it. */
+  let refused = false;
   const key = (words: string) => [...parseCorrections(sheet, [words]).keys()][0]!;
-  /** The corrections gw takes, one at a time: a refused one is named and dropped, and the rest stay. */
+  /** The corrections gw takes, one at a time: a refused one is named and dropped, one it can't work out yet waits, and the rest stay. */
   const keepGood = (words: readonly string[]) => {
     corrections = [];
+    waiting = [];
+    refused = false;
+    let why = "";
     for (const one of words) {
       try {
-        const others = corrections.filter((c) => key(c) !== key(one));
+        const same = key(one);
+        waiting = waiting.filter((c) => key(c) !== same);
+        const others = corrections.filter((c) => key(c) !== same);
         previewSheet(f, client, { expect: sheet.hash, corrections: [...others, one], parts });
         corrections = [...others, one];
       } catch (e) {
         if (!(e instanceof FactoryError)) throw e;
+        if (e instanceof CopyError) {
+          waiting.push(one);
+          why = e.message;
+          continue;
+        }
+        refused = true;
         say(wrap(`Not taken: ${e.message}`, width).map((l) => yellow(l)));
       }
     }
+    if (waiting.length) say([...wrap(`Kept, but nothing can be approved yet: gw can't show what ${count(waiting.length, "correction")} would save. ${why}`, width).map((l) => yellow(l)), ...waiting.map((x) => `  ${oneLine(x)}`)]);
   };
   /** Everything the corrections would change, as it will read: shown before the yes. */
   const showSaved = () => {
@@ -282,14 +299,30 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     if (o.kind === "reread") say([...wrap(`On Enter ${o.saved.join(", ")} will be saved and ${client} read again with it, before anything else is approved.`, width), ...(o.kept.length ? wrap(`Waiting for that: ${o.kept.join(", ")}`, width) : [])]);
   };
   for (;;) {
-    const typed = (await ask(`Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}, or fix a line (<line>=<what is right>) › `))?.trim();
+    const typed = (await ask(waiting.length ? `Press Enter to try ${waiting.length === 1 ? "it" : "them"} again, type drop to leave ${waiting.length === 1 ? "it" : "them"} out, or fix a line › ` : `Press Enter to approve${corrections.length ? ` with ${count(corrections.length, "correction")}` : ""}, or fix a line (<line>=<what is right>) › `))?.trim();
     if (typed === undefined || /^(?:n|no|stop|q|quit)$/i.test(typed)) {
-      if (corrections.length) log(nextCommand(approveCommand(client, sheet.hash, corrections)));
+      if (corrections.length + waiting.length) log(nextCommand(approveCommand(client, sheet.hash, [...corrections, ...waiting])));
       return false;
     }
-    if (typed && !/^(?:y|yes|ok)$/i.test(typed)) {
-      keepGood([...corrections, typed]);
+    if (waiting.length && /^drop$/i.test(typed)) {
+      say(wrap(`Left out: ${waiting.map((x) => oneLine(x)).join(", ")}`, width));
+      waiting = [];
       showSaved();
+      continue;
+    }
+    if (typed && !/^(?:y|yes|ok)$/i.test(typed)) {
+      keepGood([...corrections, ...waiting, typed]);
+      showSaved();
+      continue;
+    }
+    if (waiting.length) {
+      keepGood([...corrections, ...waiting]);
+      showSaved();
+      continue;
+    }
+    if (refused) {
+      refused = false;
+      say(wrap("What you typed last wasn't taken, so the page has nothing of it. Press Enter again to approve it as it is, or type the line again.", width).map((l) => yellow(l)));
       continue;
     }
     try {
