@@ -466,9 +466,9 @@ test("a monthly limit a person set is checked at the pace the draft starts, or i
   })).filter((l) => /A8|A9/.test(l));
   const run = "Over a cost limit a person set: A8: about 14 credits a run, above the 1 a person set";
   const today = "How many records it holds today isn't known";
-  expect(limits("weekly")).toEqual([run, `Can't tell whether it keeps a cost limit a person set: A9: about 140 credits a month at the plan's 10 runs a month. The limit is 5,000. ${today}`]);
-  expect(limits("weekly", 100)).toEqual([run, `Over a cost limit a person set: A9: about 140 credits a month at the plan's 10 runs a month, above the 100 a person set. ${today}`]);
-  expect(limits("hourly")).toEqual([run, `Over a cost limit a person set: A9: about 23,520 credits a month, every hour for the plan's 3 records a start, above the 5,000 a person set. ${today}`]);
+  expect(limits("weekly")).toEqual([run, `Can't tell whether it keeps a cost limit a person set: A9: at least 140 credits a month at the plan's 10 runs a month. The limit is 5,000. ${today}`]);
+  expect(limits("weekly", 100)).toEqual([run, `Over a cost limit a person set: A9: at least 140 credits a month at the plan's 10 runs a month, above the 100 a person set. ${today}`]);
+  expect(limits("hourly")).toEqual([run, `Over a cost limit a person set: A9: at least 23,520 credits a month, every hour for the plan's 3 records a start, above the 5,000 a person set. ${today}`]);
   expect(limits("hourly", 100)).toHaveLength(2);
   expect(limits(null)).toEqual([run, "Can't tell whether it keeps a cost limit a person set: A9: what a month costs isn't known, because Greenware can't tell whether the draft starts as often, and for the same records, as the plan counted on. The limit is 5,000"]);
 });

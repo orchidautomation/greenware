@@ -64,7 +64,7 @@ function rehearsal(change: (x: GateBFacts) => void = () => {}) {
     starting: [firstRun("audience_scheduled", schedule, NOW)],
     people: [{ name: '"Champions"', kind: "contacts", now: 38, expected: "~40" }],
     sources: [{ name: "Qualifying customers", kind: "accounts", now: 8, expected: "~8. Each run counts the qualifying customers for free before any paid step" }],
-    measured: { total: 11.7, highest: 11.7, perMonth: 1872, volume: 160 },
+    measured: { total: 11.7, top: { credits: 11.7, part: false }, perMonth: 1872, volume: 160 },
     untested: { skipped: [], estimate: { total: 11, atLeast: false } },
     starts: { planned: [{ name: "c", type: "audience_scheduled", says: 'audience_scheduled, weekly, segment "Champions"', on: { ids: ["a1"], label: "Champions" } }], built: [{ id: "t1", name: "c", type: "audience_scheduled", on: { id: "a1", label: '"Champions" (a1)' }, schedule, numbers: [] }] },
   });
@@ -93,8 +93,8 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
   test("three costs by name: testing, one pass, a month; and what a run is", () => {
     expect(rehearsal().at("cost").slice(0, 3).map((l) => l.text)).toEqual([
       "Testing, once: used 42 of 500 credits. The limit covers all of this play's tests",
-      "One scheduled pass: about 445 credits, for the 38 people it takes now. One record through the workflow, a run, costs 11.7 credits (8 data + 3.7 action), the mean of 3 completed test runs",
-      "A month, once it is on: about 1,932 credits, every week for the 38 people it reaches now. The plan counts on 160 runs a month for about 40",
+      "One scheduled pass: about 468 credits, for the 40 people the plan expects (it takes 38 now). One record through the workflow, a run, costs 11.7 credits (8 data + 3.7 action), the mean of 3 completed test runs",
+      "A month, once it is on: about 2,034 credits, every week for the 40 people the plan expects (it reaches 38 now). The plan counts on 160 runs a month for about 40",
     ]);
   });
   test("a cost that isn't known is said in words", () => {
@@ -102,21 +102,21 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
     expect(none).toContain("One scheduled pass: not known, because no whole test run of this draft has completed\nA month, once it is on: not known");
     expect(none).not.toContain("?");
     const crowd = text(rehearsal((x) => { x.people![0]!.now = null; }).at("cost"));
-    expect(crowd).toContain("One scheduled pass: about 431 credits, for the plan's 37 people a start. How many records it holds today isn't known. One record through the workflow, a run, costs 11.7 credits");
+    expect(crowd).toContain("One scheduled pass: at least 468 credits, for the 40 people the plan expects. How many records it holds today isn't known. One record through the workflow, a run, costs 11.7 credits");
     const neither = text(rehearsal((x) => { x.people = []; x.measured!.volume = null; x.measured!.perMonth = null; }).at("cost"));
-    expect(neither).toContain("One scheduled pass: not known, because Greenware can't tell how many records one pass takes. One record through the workflow, a run, costs 11.7 credits");
+    expect(neither).toContain("One scheduled pass: not known, because neither Clay nor the plan says how many records it takes. One record through the workflow, a run, costs 11.7 credits");
     const hook = text(rehearsal((x) => { x.starts!.built[0] = { ...x.starts!.built[0]!, type: "webhook", schedule: null }; x.report.goLive!.triggers[0]!.type = "webhook"; }).at("cost"));
     expect(hook).toContain("No scheduled pass: it is one run per POST. One record");
   });
   test("a person's monthly limit is checked with the month of the passes too", () => {
     const over = (credits: number) => rehearsal((x) => { x.monthCaps = [{ id: "A9", credits }]; }).at("cost").filter((l) => l.text.includes("A9")).map((l) => l.text);
-    expect(over(1900)).toEqual(["Over a cost limit a person set: A9: about 1,932 credits a month, every week for the 38 people it reaches now, above the 1,900 a person set"]);
-    expect(over(2000)).toEqual([]);
+    expect(over(1900)).toEqual(["Over a cost limit a person set: A9: about 2,034 credits a month, every week for the 40 people the plan expects (it reaches 38 now), above the 1,900 a person set"]);
+    expect(over(2100)).toEqual([]);
   });
   /** Four paid lookups and the sending step stand behind the live-run check: 14 a record in tests, 29 by Clay's estimate, for 3 companies a week. */
   const LOOKUPS = ["Find email", "Verify email", "Find phone", "Enrich person", "Add to Smartlead"];
   const guarded = (change: (x: GateBFacts) => void = () => {}) => rehearsal((x) => {
-    Object.assign(x, { people: [{ name: "Closed won", kind: "accounts", now: 3, expected: "" }], sources: [], measured: { total: 14, highest: 14, perMonth: 182, volume: 13 }, untested: { skipped: LOOKUPS, estimate: { total: 29, atLeast: false } } });
+    Object.assign(x, { people: [{ name: "Closed won", kind: "accounts", now: 3, expected: "" }], sources: [], measured: { total: 14, top: { credits: 14, part: false }, perMonth: 182, volume: 13 }, untested: { skipped: LOOKUPS, estimate: { total: 29, atLeast: false } } });
     x.cost!.measured = "14 credits (8 data + 6 action), the mean of 3 completed test runs; about 182 credits a month at the plan's 13 runs a month";
     change(x);
   });
@@ -137,8 +137,8 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
     for (const [estimate, why] of [[null, "Clay gave no estimate of the whole draft"], [{ total: 29, atLeast: true }, "is only the least it can cost"], [{ total: 9, atLeast: false }, "is lower than what the tests cost without the steps they skipped"]] as const) {
       const x = guarded((y) => { y.untested!.estimate = estimate; });
       const [pass, month] = costs(x);
-      expect([pass!.severity, month!.severity, pass!.text, month!.text]).toEqual(["warn", "info", expect.stringContaining(why), expect.stringMatching(/more than (?:183|378) credits, every week for the 3 companies it reaches now; nobody knows how much more/)]);
-      for (const l of inShort(x.b).costs.slice(0, 2)) expect(l).toMatch(/^More than \d+ credits/);
+      expect([pass!.severity, month!.severity, pass!.text, month!.text]).toEqual(["warn", "info", expect.stringContaining(why), expect.stringMatching(/at least (?:183|378) credits, every week for the 3 companies it reaches now\. /)]);
+      for (const l of inShort(x.b).costs.slice(0, 2)) expect(l).toMatch(/^At least \d+ credits .*\. Clay/);
     }
     expect(costs(guarded((y) => { y.untested!.skipped = null; }))[0]!.text).toContain("Publishing may turn on steps that the tests skipped, and Greenware can't tell which");
   });
@@ -156,21 +156,21 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
     ] as const) {
       const x = guarded((y) => { y.untested!.skipped = []; y.goLive.changes = edit(line); y.monthCaps = [{ id: "A9", credits: 5000 }]; });
       const [pass, month] = costs(x);
-      expect([line, pass!.severity, pass!.text]).toEqual([line, "warn", expect.stringMatching(/^One scheduled pass: more than 87 credits, for the 3 companies it takes now; nobody knows how much more\. /)]);
+      expect([line, pass!.severity, pass!.text]).toEqual([line, "warn", expect.stringMatching(/^One scheduled pass: at least 87 credits, for the 3 companies it takes now\. /)]);
       expect(pass!.text).toContain("No test ran what go-live changes: ");
       expect(pass!.text).toContain(says);
-      expect(month!.text).toStartWith("A month, once it is on: more than 378 credits, every week for the 3 companies it reaches now; nobody knows how much more. No test ran what go-live changes");
-      expect(inShort(x.b).costs.slice(0, 2)).toEqual([expect.stringMatching(/^More than 87 credits a scheduled pass/), expect.stringMatching(/^More than 378 credits a month/)]);
+      expect(month!.text).toStartWith("A month, once it is on: at least 378 credits, every week for the 3 companies it reaches now. No test ran what go-live changes");
+      expect(inShort(x.b).costs.slice(0, 2)).toEqual([expect.stringMatching(/^At least 87 credits a scheduled pass.*\. No test ran/), expect.stringMatching(/^At least 378 credits a month.*\. No test ran/)]);
       // Far below the limit, and still not known to be kept.
-      expect(x.at("cost").filter((l) => l.text.includes("A9")).map((l) => l.text)).toEqual([expect.stringMatching(/^Can't tell whether it keeps a cost limit a person set: A9: more than 378 credits a month.* The limit is 5,000$/)]);
+      expect(x.at("cost").filter((l) => l.text.includes("A9")).map((l) => l.text)).toEqual([expect.stringMatching(/^Can't tell whether it keeps a cost limit a person set: A9: at least 378 credits a month.* The limit is 5,000$/)]);
     }
     for (const line of ['- node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"', '- trigger audience_scheduled batchProcessing: null → {"batchSize":50}']) expect([line, costs(guarded((y) => { y.goLive.changes = edit(line); }))[0]!.text]).toEqual([line, expect.stringContaining("about 42 to 87 credits")]);
   });
   test("the costliest test and Clay's estimate: the higher of them is the most, with nothing skipped too", () => {
-    const at = (highest: number, total: number, mean = 9) => guarded((y) => { y.untested = { skipped: [], estimate: { total, atLeast: false } }; Object.assign(y.measured!, { total: mean, highest }); y.runCaps = [{ id: "A8", credits: 30 }]; });
+    const at = (highest: number, total: number, mean = 9) => guarded((y) => { y.untested = { skipped: [], estimate: { total, atLeast: false } }; Object.assign(y.measured!, { total: mean, top: { credits: highest, part: false } }); y.runCaps = [{ id: "A8", credits: 30 }]; });
     expect(costs(at(9, 17))[0]!.text).toStartWith("One scheduled pass: about 27 to 51 credits, for the 3 companies");
     const dear = at(35, 29, 14);
-    expect(costs(dear)[0]!.text).toContain("and once live about 14 to 35. The upper figure is the costliest test, 35 a record");
+    expect(costs(dear)[0]!.text).toContain("and once live about 14 to 35. The upper figure is the costliest test run, 35 a record");
     expect(dear.at("cost").filter((l) => l.text.includes("A8"))).toEqual([{ severity: "warn", text: "May go over a cost limit a person set: A8: about 14 to 35 credits a run. Only the lower figure is within the 30 a person set" }]);
   });
   test("a plan that counts on weekly and a draft that goes live daily: the prompt and the body give the same month, for what the audience holds", () => {
@@ -182,52 +182,101 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
     const more = guarded((y) => { Object.assign(y.measured!, { volume: 40, perMonth: 560 }); });
     expect(costs(more).map((l) => l.text)).toEqual([expect.stringMatching(/^One scheduled pass: about 129 to 267 credits, for the plan's 10 companies a start \(it takes 3 now\)\. /), expect.stringMatching(/^A month, once it is on: about 560 to 1,160 credits at the plan's 40 runs a month \(it reaches 3 now\)\. /)]);
   });
-  test("over made-up plays: the prompt says what the body says, never less than any test cost for that many records and runs, and no limit is called kept that may not be", () => {
+  /** The plan's audience, or another one that the draft names instead. */
+  const audience = (y: GateBFacts, now: number | null, expected: string) => { y.people = [{ name: "Closed won", kind: "accounts", now, expected }]; };
+  test("40 people expected, 33 runs a month and 3 there today: the highest of them counts, and a limit goes by it", () => {
+    const x = guarded((y) => { audience(y, 3, "~40"); Object.assign(y.measured!, { volume: 33, perMonth: 462 }); y.untested = { skipped: [], estimate: { total: 14, atLeast: false } }; y.monthCaps = [{ id: "A9", credits: 1000 }]; });
+    expect(costs(x).map((l) => l.text)).toEqual([expect.stringMatching(/^One scheduled pass: about 560 credits, for the 40 companies the plan expects \(it takes 3 now\)\. /), expect.stringMatching(/^A month, once it is on: about 2,433 credits, every week for the 40 companies the plan expects \(it reaches 3 now\)\. /)]);
+    expect(x.at("cost").filter((l) => l.text.includes("A9")).map((l) => l.text)).toEqual(["Over a cost limit a person set: A9: about 2,433 credits a month, every week for the 40 companies the plan expects (it reaches 3 now), above the 1,000 a person set"]);
+  });
+  test("a draft on another audience than the plan's: the plan's numbers say nothing of it, by id and by name", () => {
+    const other = (now: number | null, label: string) => guarded((y) => { audience(y, now, ""); y.starts!.built[0]!.on = { id: "a9", label }; y.monthCaps = [{ id: "A9", credits: 100_000 }]; });
+    expect(costs(other(5000, '"Everybody" (a9)'))[0]!.text).toStartWith("One scheduled pass: about 70,000 to 145,000 credits, for the 5,000 companies it takes now. ");
+    const unread = other(null, '"Everybody" (a9)');
+    expect(costs(unread).map((l) => l.text)).toEqual([expect.stringContaining("One scheduled pass: not known, because Clay gave no count of its audience, and that isn't known to be the plan's"), expect.stringContaining("can't be told, because Clay gave no count of its audience, and that isn't known to be the plan's")]);
+    expect(unread.at("cost").filter((l) => l.text.includes("A9"))).toEqual([{ severity: "warn", text: expect.stringMatching(/^Can't tell whether it keeps a cost limit a person set: A9: what a month costs isn't known/) }]);
+    // Saved anew under another id, it is still the plan's.
+    expect(costs(other(null, '"champions" (a9)'))[0]!.text).toStartWith("One scheduled pass: at least 87 credits, for the plan's 3 companies a start. How many records it holds today isn't known. ");
+  });
+  test("nobody there today and no number from the plan: what it costs isn't known, and neither is whether a limit is kept", () => {
+    const x = guarded((y) => { audience(y, 0, ""); Object.assign(y.measured!, { volume: null, perMonth: null }); y.monthCaps = [{ id: "A9", credits: 300 }]; });
+    const why = "because nobody is in its audience today, and the plan gives no number for it";
+    expect(costs(x).map((l) => l.text)).toEqual([expect.stringContaining(`not known, ${why}`), expect.stringContaining(`not known, ${why}`)]);
+    expect(x.at("cost").filter((l) => l.text.includes("A9")).map((l) => l.text)).toEqual([`Can't tell whether it keeps a cost limit a person set: A9: what a month costs isn't known, ${why}. The limit is 300`]);
+    expect(costs(guarded((y) => { audience(y, 0, "~40"); }))[0]!.text).toContain("for the 40 companies the plan expects (it takes 0 now)");
+  });
+  test("a second trigger by webhook: beside the prompt too, the figure is only the least", () => {
+    const x = guarded((y) => { y.starts!.built.push({ id: "t2", name: null, type: "webhook", on: null, schedule: null, numbers: [] }); y.monthCaps = [{ id: "A9", credits: 5000 }]; });
+    const says = "It also starts by webhook, and how often isn't known";
+    expect(inShort(x.b).costs.slice(0, 2)).toEqual([`At least 87 credits a scheduled pass, for the 3 companies it takes now. ${says}`, `At least 378 credits a month once on, every week for the 3 companies it reaches now. ${says}`]);
+    expect(costs(x).map((l) => l.text)).toEqual([expect.stringMatching(/^One scheduled pass: at least 87 credits.*It also starts by webhook/), expect.stringMatching(/^A month, once it is on: at least 378 credits.*It also starts by webhook/)]);
+    expect(x.at("cost").filter((l) => l.text.includes("A9"))).toEqual([{ severity: "warn", text: expect.stringMatching(/^Can't tell whether it keeps a cost limit a person set: A9: at least 378 credits.*It also starts by webhook/) }]);
+  });
+  test("a run that failed or waits counts for the most, and a waterfall's price is only the least", () => {
+    const cut = guarded((y) => { y.measured!.top = { credits: 35, part: true }; y.untested!.skipped = []; y.runCaps = [{ id: "A8", credits: 30 }]; });
+    expect(costs(cut)[0]!.text).toStartWith("One scheduled pass: at least 105 credits, for the 3 companies it takes now. ");
+    expect(costs(cut)[0]!.text).toContain("and once live at least 35. The costliest test run didn't finish, so it shows only a part of its cost");
+    expect(cut.at("cost").filter((l) => l.text.includes("A8")).map((l) => l.text)).toEqual(["May go over a cost limit a person set: A8: at least 35 credits a run. The limit is 30"]);
+    // Clay's estimate of the whole draft is above what that run had cost.
+    expect(costs(guarded((y) => { y.measured!.top = { credits: 20, part: true }; }))[0]!.text).toStartWith("One scheduled pass: about 42 to 87 credits");
+    const waterfall = guarded((y) => { y.untested!.estimate = { total: 29, atLeast: true, waterfall: true }; });
+    expect(costs(waterfall)[0]!.text).toStartWith("One scheduled pass: at least 87 credits");
+    expect(costs(waterfall)[0]!.text).toContain("Clay's estimate of the whole draft, 29 a record, takes the average of a waterfall's providers, so a record can cost more");
+  });
+  test("over made-up plays: no figure is below the most it can cost by a separate calculation, unless it says so, and the prompt says it too", () => {
     let seed = 7;
     const any = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const pick = <T,>(xs: readonly T[]): T => xs[any(xs.length)]!;
     const HOURS: Record<string, number> = { hourly: 1, daily: 24, weekly: 168, monthly: 730 };
-    const figures = (s: string) => [...s.matchAll(/(more than|to|about) ([\d,]+(?:\.\d+)?)(?= (?:credits|to))/gi)].map((m) => Number(m[2]!.replaceAll(",", "")));
-    let [open, may, kept] = [0, 0, 0];
+    const figures = (s: string) => [...s.matchAll(/(at least|to|about) ([\d,]+(?:\.\d+)?)(?= (?:credits|to))/gi)].map((m) => Number(m[2]!.replaceAll(",", "")));
+    const seen = { sure: 0, atLeast: 0, unknown: 0, may: 0, kept: 0 };
     for (let i = 0; i < 3000; i++) {
       const rows = Array.from({ length: 1 + any(5) }, () => 1 + any(400) / 10);
+      const failed = pick([null, null, null, 1 + any(900) / 10]);
       const total = Math.round((rows.reduce((a, b) => a + b, 0) / rows.length) * 10) / 10;
-      const [now, volume, unit, says] = [pick([null, 0, 1, 3, 38, 106]), pick([null, 1, 4, 13, 160, 900]), pick(Object.keys(HOURS)), pick(["daily", "weekly", "every other Monday"])];
-      const estimate = pick([null, { total: 1 + any(50), atLeast: false }, { total: 1 + any(50), atLeast: false }, { total: 5, atLeast: true }, { total: null, atLeast: false }]);
-      const changes = pick([[], [], [raises], edit('- node "Find email" model: "small" → "large"')]);
-      const batch = pick([undefined, undefined, 1, 50]);
-      const limit = 1 + any(4000);
+      const [now, expected, volume, unit, says] = [pick([null, 0, 1, 3, 38, 106, 5000]), pick([null, null, 0, 2, 40, 300]), pick([null, 1, 4, 13, 160, 900]), pick(Object.keys(HOURS)), pick(["daily", "weekly", "weekly", "every other Monday"])];
+      const estimate = pick([null, ...Array.from({ length: 5 }, () => ({ total: 1 + any(50), atLeast: false })), { total: 5, atLeast: true }, { total: 60, atLeast: true, waterfall: true as const }, { total: null, atLeast: false }]);
+      const changes = pick([[], [], [], [raises], edit('- node "Find email" model: "small" → "large"')]);
+      const [batch, another, second, skipped] = [pick([undefined, undefined, 1, 50]), pick([false, false, true]), pick([false, false, false, true]), pick([[], LOOKUPS, null])];
+      const limit = 1 + any(40_000);
+      const top = Math.max(...rows, failed ?? 0);
       const x = guarded((y) => {
-        y.measured = { total, highest: Math.max(...rows), volume, perMonth: volume === null ? null : Math.round(total * volume) };
-        y.people![0]!.now = now;
-        y.untested = { skipped: pick([[], LOOKUPS, null]), estimate };
+        y.measured = { total, top: { credits: top, part: top > Math.max(...rows) }, volume, perMonth: volume === null ? null : Math.round(total * volume) };
+        // What the plan expects is only on record for its own audience.
+        audience(y, now, expected === null || another ? "" : `~${expected}`);
+        y.untested = { skipped, estimate };
         y.goLive.changes = changes;
         y.monthCaps = [{ id: "A9", credits: limit }];
         y.starts!.planned[0]!.says = `audience_scheduled, ${says}, segment "Champions"`;
-        Object.assign(y.starts!.built[0]!, { schedule: { recurrenceType: "simple", value: { periodUnit: unit } }, ...(batch ? { batch } : {}) });
+        Object.assign(y.starts!.built[0]!, { schedule: { recurrenceType: "simple", value: { periodUnit: unit } }, ...(batch ? { batch } : {}), ...(another ? { on: { id: "a9", label: '"Everybody" (a9)' } } : {}) });
+        if (second) y.starts!.built.push({ id: "t2", name: null, type: "webhook", on: null, schedule: null, numbers: [] });
       });
-      const [pass, month] = costs(x);
-      const [short, body] = [inShort(x.b).costs, [pass!, month!]];
-      const starts = 730 / HOURS[unit]!;
+      // The most it can come to, reckoned apart from live-cost.ts; the plan's runs a month are only known to half a run.
       const pace = { daily: 24, weekly: 168 }[says];
-      const records = (...of: (number | null)[]) => Math.min(Math.max(...of.map((n) => n ?? 0)), batch ?? Infinity);
-      const a = records(now, volume !== null && pace ? volume * (pace / 730) : null);
-      body.forEach((l, k) => {
-        const at = figures(l.text.split(/\. |; /)[0]!);
-        if (!at.length) return expect([i, l.text]).toEqual([i, expect.stringMatching(/not known|can't be told/)]);
-        expect([i, figures(short[k]!.split("; ")[0]!)]).toEqual([i, at]);
-        for (const row of rows) expect([i, row, at.at(-1)! >= Math.round(row * a * (k ? starts : 1) - 1e-6)]).toEqual([i, row, true]);
-      });
+      const known = Math.max(now ?? 0, another ? 0 : expected ?? 0, another || volume === null || !pace ? 0 : (volume - 0.5) * (pace / 730));
+      const records = Math.min(known, batch ?? Infinity);
+      const dearest = Math.max(top, estimate?.total ?? 0);
+      const held = batch !== undefined && known >= batch;
+      const sure = !!estimate?.total && !estimate.atLeast && !changes.length && !(top > Math.max(...rows) && top >= estimate.total) && !(skipped?.length !== 0 && estimate.total < top)
+        && !second && (held || (now !== null && (another || volume === null || !!pace)));
+      const [body, short] = [costs(x).map((l) => l.text), inShort(x.b).costs];
       const said = x.at("cost").filter((l) => l.text.includes("A9"));
-      const most = Math.max(...rows, estimate?.total ?? 0) * a * starts;
-      if (!said.length) {
-        kept++;
-        expect([i, most <= limit, !!estimate?.total && !estimate.atLeast, changes.length, now !== null]).toEqual([i, true, true, 0, true]);
-      } else if (/^May/.test(said[0]!.text)) may++;
-      if (/^A month, once it is on: more than/.test(month!.text)) open++;
+      body.forEach((text, k) => {
+        const least = Math.round(records * dearest * (k ? 730 / HOURS[unit]! : 1) - 1e-6);
+        if (!known) return expect([i, text]).toEqual([i, expect.stringMatching(/not known, because|can't be told, because/)]);
+        const lead = text.split(/\. /)[0]!;
+        expect([i, text, figures(lead).at(-1)! >= least]).toEqual([i, text, true]);
+        expect([i, /at least/.test(lead), /^At least/.test(short[k]!), figures(short[k]!.split(/\. /)[0]!)]).toEqual([i, !sure, !sure, figures(lead)]);
+      });
+      // A limit that no line speaks of is one that is known to be kept.
+      const most = records * dearest * (730 / HOURS[unit]!);
+      if (!said.length) expect([i, !!known, sure, most <= limit + 1]).toEqual([i, true, true, true]);
+      seen.kept += said.length ? 0 : 1;
+      seen.may += /^May/.test(said[0]?.text ?? "") ? 1 : 0;
+      seen[!known ? "unknown" : sure ? "sure" : "atLeast"]++;
     }
-    expect([open > 100, may > 100, kept > 100]).toEqual([true, true, true]);
-  });
+    expect(Object.entries(seen).filter(([, n]) => n < 100)).toEqual([]);
+  }, 30_000);
   test("a person's limit is compared with the most it can cost: between the two figures it isn't called kept", () => {
     const at = (credits: number, change: (x: GateBFacts) => void = () => {}) => guarded((x) => { x.monthCaps = [{ id: "A9", credits }]; change(x); });
     const lines = (x: ReturnType<typeof guarded>, id = "A9") => x.at("cost").filter((l) => l.text.includes(id));
@@ -235,7 +284,7 @@ describe("Gate B of a play that stays off until a person turns it on", () => {
     expect(inShort(at(300).b).costs.at(-1)).toStartWith("May go over a cost limit a person set: A9");
     expect(lines(at(150))[0]!.text).toStartWith("Over a cost limit a person set: A9: about 183 to 378 credits a month");
     expect(lines(at(400))).toEqual([]);
-    expect(lines(at(300, (x) => { x.untested!.estimate = null; }))[0]!.text).toBe("Can't tell whether it keeps a cost limit a person set: A9: more than 183 credits a month, every week for the 3 companies it reaches now; nobody knows how much more. The limit is 300");
+    expect(lines(at(300, (x) => { x.untested!.estimate = null; }))[0]!.text).toBe("Can't tell whether it keeps a cost limit a person set: A9: at least 183 credits a month, every week for the 3 companies it reaches now. The limit is 300");
     expect(lines(at(300, (x) => { x.untested!.skipped = []; x.goLive.changes = [raises]; }))[0]!.text).toStartWith("May go over");
     const run = guarded((x) => { x.runCaps = [{ id: "A8", credits: 20 }]; });
     expect(lines(run, "A8")[0]!.text).toBe("May go over a cost limit a person set: A8: about 14 to 29 credits a run. Only the lower figure is within the 20 a person set");

@@ -1586,14 +1586,12 @@ WHEN YOU APPROVE, THIS GOES LIVE
     can reach outside Clay
 …
 COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
-      ! One scheduled pass: more than 140 credits, for the 10 people it takes now; nobody knows how
-        much more. One record through the workflow, a run, costs, at the tested setting, 14 credits
-        (5 data + 9 action), the mean of 3 completed test runs, and once live more than 14, nobody
-        knows how much more. No test ran what go-live changes: the limit of "Find similar companies"
-        from 25 to 50
-      A month, once it is on: more than 4,258 credits, every day for the 10 people it reaches now;
-      nobody knows how much more. No test ran what go-live changes: the limit of "Find similar
-      companies" from 25 to 50
+      ! One scheduled pass: at least 140 credits, for the 10 people it takes now. One record through
+        the workflow, a run, costs, at the tested setting, 14 credits (5 data + 9 action), the mean
+        of 3 completed test runs, and once live at least 14. No test ran what go-live changes: the
+        limit of "Find similar companies" from 25 to 50
+      A month, once it is on: at least 4,258 credits, every day for the 10 people it reaches now. No
+      test ran what go-live changes: the limit of "Find similar companies" from 25 to 50
       Go-live changes how much it does: the limit of "Find similar companies" from 25 to 50; the
       schedule of the audience scheduled trigger to recurrence type simple, frequency daily, end
       date 2027-01-31, tested with none. The measured cost is for the tested setting. What it costs
@@ -1651,10 +1649,11 @@ Any other play gets `Publishing turns it on: …` with what sets a run off. When
 
 ```txt
 COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
-      One scheduled pass: about 445 credits, for the 38 people it takes now. One record through the
-      workflow, a run, costs 11.7 credits (8 data + 3.7 action), the mean of 3 completed test runs
-      A month, once it is on: about 1,932 credits, every week for the 38 people it reaches now. The
-      plan counts on 160 runs a month for about 40
+      One scheduled pass: about 468 credits, for the 40 people the plan expects (it takes 38 now).
+      One record through the workflow, a run, costs 11.7 credits (8 data + 3.7 action), the mean of
+      3 completed test runs
+      A month, once it is on: about 2,034 credits, every week for the 40 people the plan expects (it
+      reaches 38 now). The plan counts on 160 runs a month for about 40
 ```
 
 - **Testing, once** is what this play's tests may spend (Gate A) or have spent (Gate B), against `maxCreditsPerPlay`.
@@ -1663,10 +1662,11 @@ COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's
 
 At Gate B every one of these figures, the ones beside the prompt too, and every limit you set go by one rule:
 
-- **The most a record can cost** is the higher of the costliest test and Clay's own estimate of the whole draft. When that is more than the tests cost on average, you see both: `about 27 to 51 credits`.
-- **How many records** is the higher of what the audience holds now and what the plan counts on: `for the plan's 10 companies a start (it takes 3 now)`. When today's number isn't known, the line says so.
+- **The most a record can cost** is the higher of the costliest test run, also one that failed or waits, and Clay's own estimate of the whole draft. When that is more than the tests cost on average, you see both: `about 27 to 51 credits`.
+- **How many records** is the highest number there is: what the audience holds now, what the plan expects in it, and the plan's runs a month at its own pace, such as `for the 40 people the plan expects (it takes 38 now)`. The plan's numbers count only when the draft runs on the plan's audience, by its id or its name. For another audience it is what that one holds now. When there is no number, or nobody is there today and the plan gives none, the cost is `not known`.
 - **How often** is the schedule that goes live, with `golive.md`'s edits in it.
-- **A limit you set** is compared with the most it can cost.
+- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too.
+- **A limit you set** is compared with the most it can cost. A figure that says `at least` is never called within a limit.
 
 When the trigger has a batch size that is smaller than its audience, one pass takes that many: `for 10 of the 106 records it reaches now, by its batch size`.
 
@@ -1688,7 +1688,7 @@ COST  One scheduled pass: about 42 to 87 credits, for the 3 companies it takes n
 ```
 
 - **A limit you set** (`cost:300/month`) is compared with the upper figure. When only that one passes it, the line says `May go over a cost limit a person set`.
-- **When Clay gave no estimate**, or one that can't be the most, nobody knows the most it can cost. The first line has a `!`, and both say `more than 42 credits, …; nobody knows how much more`. A limit then gets `Can't tell whether it keeps a cost limit a person set`, however far below it the known figure is.
+- **When Clay gave no estimate**, or one that can't be the most, nobody knows the most it can cost. The first line has a `!`, and both say `at least 42 credits`. Clay prices a waterfall at the average of its providers, so an estimate of a draft with one can't be the most either. A limit then gets `Can't tell whether it keeps a cost limit a person set`, however far below it the known figure is.
 - **When `golive.md` changes a setting of a step**, it is the same: an action, a model, `include_phone`, a longer list of titles, or a limit from 25 to 50. No test ran the step that way, so the line says `No test ran what go-live changes: …`. The run mode doesn't count as one, and a trigger's schedule or batch size is already in the figures.
 - **Beside the prompt** the popup and the board show the same figures, first in the line, so a narrow window doesn't cut them.
 

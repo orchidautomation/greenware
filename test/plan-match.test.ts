@@ -391,7 +391,7 @@ describe("what starts the play", () => {
     expect(month(g)).not.toMatch(/\b462\b|33 runs/);
   });
   test("a schedule that is known says what it means for the month", () => {
-    expect(month(at({ schedule: simple("hourly") }))).toBe("A month, once it is on: more than 77,616 credits, every hour for the plan's 8 records a start; nobody knows how much more. Clay gave no estimate of the whole draft. The draft starts every hour and the plan counted on every week: 168 times as often as you approved. How many records it holds today isn't known");
+    expect(month(at({ schedule: simple("hourly") }))).toBe("A month, once it is on: at least 77,616 credits, every hour for the plan's 8 records a start. Clay gave no estimate of the whole draft. The draft starts every hour and the plan counted on every week: 168 times as often as you approved. How many records it holds today isn't known");
     expect(month(at({ schedule: simple("hourly"), on: elsewhere }))).toContain("can't be told");
   });
   test.each(["every other Monday", "first Monday of the month", "every second Tuesday", "twice weekly", "three times daily", "monthly on the 1st and 15th", "weekly, but only in term time"])("a plan that says \"%s\" is never read as a pace, and no month is reckoned from it", (says) => {
@@ -407,8 +407,8 @@ describe("what starts the play", () => {
     // 3 records there now, and the plan counted on 33.
     const few = { people: [{ name: "Closed-won last 45d", now: 3, expected: "33" }], monthCaps: [{ id: "A3", credits: 20_000 }] } as Partial<GateBFacts>;
     const g = gate(plan, draftOf(sound()), undefined, hourly, undefined, few);
-    expect(month(g)).toContain("more than 77,616 credits, every hour for the plan's 8 records a start (it reaches 3 now)");
-    expect(g.text(g.block.sections.find((s) => s.id === "cost")!.lines)).toContain("Over a cost limit a person set: A3: more than 77,616 credits a month, every hour for the plan's 8 records a start (it reaches 3 now); nobody knows how much more, above the 20,000 a person set");
+    expect(month(g)).toContain("at least 337,260 credits, every hour for the 33 records the plan expects (it reaches 3 now)");
+    expect(g.text(g.block.sections.find((s) => s.id === "cost")!.lines)).toContain("Over a cost limit a person set: A3: at least 337,260 credits a month, every hour for the 33 records the plan expects (it reaches 3 now), above the 20,000 a person set");
   });
   test.each([
     ["no schedule", { schedule: null }, "the draft has no schedule"],
@@ -423,7 +423,7 @@ describe("what starts the play", () => {
   test("one more, none, and a plan that doesn't say", () => {
     const two = gate(plan, draftOf(sound()), undefined, [weekly(), { ...weekly(), id: "trg_2", name: null, type: "webhook", on: null, schedule: null }]);
     expect(two.text(two.first)).toContain("Not in the plan you approved: another trigger that starts this play, webhook");
-    expect(month(two)).toContain("can't be told");
+    expect(month(two)).toMatch(/^A month, once it is on: at least 462 credits .* It also starts by webhook, and how often isn't known$/);
     const none = gate(plan, draftOf(sound()), undefined, []);
     expect(none.text(none.first)).toContain('Not built, though you approved it: the trigger "closed-won" that starts this play (audience_scheduled)');
     for (const vague of ["Trigger: audience_scheduled.", 'Trigger: audience_scheduled, weekly, then hourly, segment "Closed-won last 45d".', 'Trigger: audience_scheduled, not weekly, segment "Closed-won last 45d".', 'Trigger: audience_scheduled, weekly, segment "Somebody else".']) {

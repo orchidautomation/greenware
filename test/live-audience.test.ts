@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
@@ -11,7 +11,7 @@ import { decideGate, loadApproval } from "../src/core/gates.ts";
 import { gateBAudienceNote, LIVE_AUDIENCE_FILE, liveAudienceDocErrors, recordedAudiences } from "../src/core/live-audience.ts";
 import { createPlay, loadPlay, playDir, readEvents, type PlayRef, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { marked } from "../src/core/gate-block.ts";
+import { blockLines, gateBlock, liveCostsOf, marked } from "../src/core/gate-block.ts";
 import { gateBLines, gateBReport } from "../src/core/review.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -125,6 +125,34 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
     } finally {
       RECORDS.companies.pop();
     }
+  }, 240_000);
+
+  test("the cost goes by the audience the draft names once golive.md is applied, and the plan's numbers only by the plan's own", async () => {
+    t = tempFactory();
+    const { ref } = await toGateB(undefined, "audseg_closedwon45d");
+    const pass = () => liveCostsOf(t.f, loadPlay(t.f, ref)).pass;
+    expect(pass()).toMatchObject({ runs: 40, by: "expects", how: ", for the 40 companies the plan expects (it takes 3 now)" });
+    // Another audience at go-live: 5,000 there, and the plan's source still holds 3.
+    editTwinAudience("none", (a) => a, { ...JSON.parse(readFileSync(twinState(), "utf8")).audiences.find((a: { name?: string } | null) => a?.name === PLANNED), id: "audseg_big", name: "Everybody" });
+    appendFileSync(join(playDir(t.f, ref), "golive.md"), '- trigger audience_scheduled segmentId: "audseg_closedwon45d" → "audseg_big"\n');
+    gateBAudienceNote(t.f, ref, (args) => call(ref, "human", args));
+    const file = join(playDir(t.f, ref), LIVE_AUDIENCE_FILE);
+    const rec = JSON.parse(readFileSync(file, "utf8"));
+    expect(rec.audiences.map((a: { audienceId: string }) => a.audienceId)).toEqual(["audseg_big"]);
+    const holds = (count: number | null) => writeFileSync(file, JSON.stringify({ ...rec, audiences: [{ ...rec.audiences[0], count }] }));
+    holds(5000);
+    expect(pass()).toMatchObject({ runs: 5000, by: "today", how: ", for the 5,000 companies it takes now" });
+    expect(blockLines(gateBlock(t.f, loadPlay(t.f, ref), "B")).map((l) => l.text).join("\n")).toContain("It reaches 5,000 companies now, in \"Everybody\"");
+    holds(null);
+    expect(pass()).toEqual({ why: "Clay gave no count of its audience, and that isn't known to be the plan's" });
+    // With a waterfall in the draft, Clay's estimate is only an average of its providers.
+    expect(liveCostsOf(t.f, loadPlay(t.f, ref)).record!.atLeast).toEqual([]);
+    const { signRecord } = await import("../src/core/integrity.ts");
+    const snapshot = join(playDir(t.f, ref), "snapshot.json");
+    const { mac: _mac, ...raw } = JSON.parse(readFileSync(snapshot, "utf8"));
+    Object.values(raw.draftNodes as Record<string, { nodeType?: string }>).find((n) => n.nodeType === "tool")!.nodeType = "waterfall";
+    writeFileSync(snapshot, JSON.stringify(signRecord(t.f.root, raw)));
+    expect(liveCostsOf(t.f, loadPlay(t.f, ref)).record!.atLeast).toEqual([expect.stringContaining("takes the average of a waterfall's providers")]);
   }, 240_000);
 
   test("a trigger on an audience the plan doesn't name, or one Clay no longer has, is flagged", async () => {

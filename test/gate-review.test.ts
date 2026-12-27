@@ -2,7 +2,6 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
-import { costCapWarnings } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate, gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
@@ -97,7 +96,8 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   const play = loadPlay(t.f, ref);
   const m = showJson(t.f, play).credits.measured!;
   expect(m.data).toBeGreaterThan(0);
-  expect(m.perMonth).toBeGreaterThan(0);
+  // The same as on the screen, never the plan's runs times the average.
+  expect([m.perMonth, showJson(t.f, play).credits.live!.month]).toEqual([null, { unknown: expect.stringContaining("Greenware can't tell whether the draft starts as often") }]);
   expect(m.runs).toBeGreaterThan(1);
   const line = `${m.perRun} credits (${m.data} data + ${m.action} action), the mean of ${m.runs} completed test runs`;
   const text = flat(gw("show", "acme/gates").out);
@@ -108,13 +108,24 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
 
   // A cap a person set below what was measured is said at Gate B; it doesn't stop the play or ask for --accept-failed.
   const contract = join(playDir(t.f, ref), "contract.json");
-  expect(costCapWarnings(t.f, ref)).toEqual([]);
+  expect(gateCreditWarning(t.f, play, "B")).toBeNull();
   const saved = readFileSync(contract, "utf8");
   const c = JSON.parse(saved) as { assertions: Record<string, unknown>[] };
   c.assertions.push({ ...c.assertions[0], id: "A99", statement: "cost:1/run", goldRef: null });
   writeFileSync(contract, JSON.stringify(c));
-  expect(gateCreditWarning(t.f, play, "B")).toContain(`A99: measured ${m.perRun} credits a run`);
+  const limit = flat(gw("show", "acme/gates").out).match(/Over a cost limit a person set: A99: .*? a person set/)![0];
+  expect(limit).toContain("credits a run, above the 1 a person set");
+  expect(gateCreditWarning(t.f, play, "B")).toContain(limit);
+  expect(showJson(t.f, play).gate!.creditWarning).toContain(limit);
   expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
+  // Between the average of the tests and the most a run can cost: the review and the JSON say the same.
+  const { average, most, atLeast } = showJson(t.f, play).credits.live!.run;
+  expect([average, most > average, atLeast]).toEqual([m.perRun, true, []]);
+  Object.assign(c.assertions.at(-1)!, { statement: `cost:${average}/run` });
+  writeFileSync(contract, JSON.stringify(c));
+  expect(showJson(t.f, play).gate!.creditWarning).toStartWith(`Warning: May go over a cost limit a person set: A99: about ${average} to ${most} credits a run. Only the lower figure is within the ${average} a person set. It doesn't stop the play`);
+  // The other views give the average, and call it that.
+  expect(flat(gw("show", "acme/gates", "--details").out)).toContain(`${m.perRun}/run, the average of the tests (${m.data} data + ${m.action} action, ${m.runs} runs)`);
   writeFileSync(contract, saved);
 
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });

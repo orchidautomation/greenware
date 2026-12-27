@@ -12,6 +12,8 @@ import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger
 import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
+import { type LiveCosts, liveCostsOf } from "../core/gate-block.ts";
+import type { Cost } from "../core/live-cost.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
 import { blockLines, type GateBlock, gateBlock, gateWarnings } from "../core/gate-block.ts";
@@ -71,13 +73,20 @@ export function runLines(play: PlayState, r: RunInspection): string[] {
 }
 
 /** What a run costs: measured from the draft's completed test runs, Clay's estimate of the draft, and the plan's figure. */
+const tenth = (n: number) => Math.round(n * 10) / 10;
 function credits(f: Factory, play: PlayState) {
   const m = measuredCredits(f, play);
   const e = draftEstimate(f, play);
   const s = spentCredits(f, play);
+  const costs = m && liveCostsOf(f, play);
+  const of = (c: Cost) => ({ average: tenth(c.low), most: tenth(c.high), atLeast: c.atLeast });
+  const part = (p: LiveCosts["month"] | null) => (p === null ? null : "why" in p ? { unknown: p.why } : { runs: tenth(p.runs), ...of(p.cost) });
+  const month = costs && !("why" in costs.month) ? costs.month.cost : null;
   return {
-    /** The mean of the completed whole test runs of the draft; null when none has completed. */
-    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: m.perMonth },
+    /** The mean of the completed whole test runs of the draft; null when none has completed. `perMonth` is the most a month is known to cost once live, and only the least it can come to when `perMonthAtLeast`. */
+    measured: m && { perRun: m.total, data: m.data, action: m.action, highest: m.highest, runs: m.runs, perMonth: month && Math.round(month.high), ...(month?.atLeast.length ? { perMonthAtLeast: true } : {}) },
+    /** What it costs once live, as Gate B says it. With a reason in `atLeast`, `most` is only the least it can come to. */
+    live: costs?.record ? { run: of(costs.record), pass: part(costs.pass), month: part(costs.month) } : null,
     /** Clay's estimate, data plus action credits per run; null until Build, or when either part is unknown. Nothing is refused on it. */
     estimated: e?.total ?? null,
     data: e?.data ?? null,

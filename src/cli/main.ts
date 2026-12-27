@@ -10,7 +10,7 @@ import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, tryReview } from "../core/gates.ts";
-import { gateCreditWarning } from "../core/checks.ts";
+import { withoutCreditWarning } from "../core/checks.ts";
 import { creditEstimate, othersLine, spentCredits } from "../core/credits.ts";
 import { runCost } from "../core/run-cost.ts";
 import { gateBlock } from "../core/gate-block.ts";
@@ -801,8 +801,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
   // Gate B's opening and the credit warning stand in the block above; the rest of the engine's message is here whole.
-  const said = [(gate && gateCreditWarning(f, play, gate)) ?? "\u0000", ...(gate === "B" ? confirmedLines(f, play) : []).map((l) => `${l} · `)];
-  const message = oneLine(said.reduce((m, x) => m.replace(x, () => ""), play.statusMessage ?? "")).replace(/\s*·\s*$/, "").trim();
+  const said = (gate === "B" ? confirmedLines(f, play) : []).map((l) => `${l} · `);
+  const message = oneLine(said.reduce((m, x) => m.replace(x, () => ""), withoutCreditWarning(play.statusMessage ?? ""))).replace(/\s*·\s*$/, "").trim();
   if (message) detail.push(...wrap(message, width, "  "));
   const last = play.attempts.at(-1);
   if (last?.errors.length && last.outcome !== "success") {

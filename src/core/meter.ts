@@ -527,22 +527,33 @@ export const RUNS_PER_FINISHED = 10;
  * A run that cost under one credit is sized as one credit.
  */
 export function runsThatFit(meter: Pick<PlayMeter, "runs" | "unlisted">, shape: string | null, room: number): { fit: number; highest: number | null; completed: number } {
-  const all = shape === null ? [] : [...meter.runs.values()];
-  const same = all.filter((r) => r.kind === "full" && r.shape === shape);
+  const same = shape === null ? [] : wholeRuns(meter, shape);
   const completed = same.filter((r) => r.status === "completed" && !unknownCost(r)).length;
   if (!completed) return { fit: 1, highest: null, completed };
-  // What an unfinished or paused run has already cost is a floor, so it can only raise the figure.
-  const highest = Math.max(...same.concat(all.filter((r) => r.found && (r.shape ?? shape) === shape)).map((r) => costOf(r.cost)));
+  const highest = costOf(costliestRun(meter, shape).cost);
   return { fit: Math.min(Math.floor(room / Math.max(1, highest)), completed * RUNS_PER_FINISHED), highest, completed };
 }
 
+const wholeRuns = (meter: Pick<PlayMeter, "runs">, shape: MeteredRun["shape"]): MeteredRun[] => [...meter.runs.values()].filter((r) => r.kind === "full" && r.shape === shape);
+
+/**
+ * The costliest run of a draft of which one has completed, finished or not, with those Clay never named. What a failed,
+ * unfinished or paused run has already cost is a floor, so it can only raise the figure.
+ */
+function costliestRun(meter: Pick<PlayMeter, "runs">, shape: MeteredRun["shape"]): MeteredRun {
+  const all = [...wholeRuns(meter, shape), ...[...meter.runs.values()].filter((r) => r.found && (r.shape ?? shape) === shape)];
+  return all.reduce((a, b) => (costOf(b.cost) > costOf(a.cost) ? b : a));
+}
+
 export interface MeasuredCredits {
-  /** Completed whole runs of the latest draft that ran. Every figure below is their mean, except `highest`. */
+  /** Completed whole runs of the latest draft that ran. Every figure below is their mean, except `highest` and `top`. */
   runs: number;
   data: number;
   action: number | null;
   total: number;
   highest: number;
+  /** The costliest run of that draft of any outcome. `part`: it didn't finish, so that is only what it had cost by then. */
+  top: { credits: number; part: boolean };
 }
 
 /** What a whole run of the draft measured, or null when none has completed. */
@@ -551,6 +562,7 @@ export function measuredRuns(meter: PlayMeter): MeasuredCredits | null {
   const shape = done.at(-1)?.shape;
   const same = done.filter((r) => r.shape === shape);
   if (!same.length) return null;
+  const top = costliestRun(meter, shape);
   const mean = (of: (c: RunCost) => number) => Math.round((same.reduce((sum, r) => sum + of(r.cost), 0) / same.length) * 10) / 10;
   return {
     runs: same.length,
@@ -558,5 +570,6 @@ export function measuredRuns(meter: PlayMeter): MeasuredCredits | null {
     action: same.every((r) => r.cost.action === null) ? null : mean((c) => c.action ?? 0),
     total: mean(costOf),
     highest: Math.round(Math.max(...same.map((r) => costOf(r.cost))) * 10) / 10,
+    top: { credits: Math.round(costOf(top.cost) * 10) / 10, part: top.status !== "completed" || unknownCost(top) },
   };
 }

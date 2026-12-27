@@ -50,7 +50,8 @@ import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, 
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
 import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
-import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
+import { costLimitLines } from "./gate-block.ts";
+import { adviseOnCredits, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -952,13 +953,21 @@ ${kept.map((x) => `- ${describeSibling(x)}: still live; unpublish in Clay${x.rea
 
 export { planEstimate } from "./credits.ts";
 
+const CREDIT_WARNING_END = "It doesn't stop the play: approve it as it is, or reject for a cheaper design.";
+/** The message a play got when it reached Gate B, without that warning: the review says the same with the figures of now. */
+export function withoutCreditWarning(message: string): string {
+  const to = message.indexOf(CREDIT_WARNING_END);
+  const from = to < 0 ? -1 : message.lastIndexOf("Warning: ", to);
+  return from < 0 ? message : message.slice(0, from) + message.slice(to + CREDIT_WARNING_END.length);
+}
+
 /**
  * What a person must know about cost before deciding, or null. Never a refusal. Gate A has nothing measured yet, so
- * nothing to warn about; at Gate B it is each cap a person set that the measured cost is above.
+ * nothing to warn about; at Gate B it is each limit a person set that isn't known to be kept, in the review's own words.
  */
 export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
-  const over = gate === "B" ? costCapWarnings(f, ref) : [];
-  return over.length ? `Warning: over a cost cap. ${over.join("; ")}. It doesn't stop the play: approve it as it is, or reject for a cheaper design.` : null;
+  const lines = gate === "B" ? costLimitLines(f, loadPlay(f, ref)) : [];
+  return lines.length ? `Warning: ${lines.join("; ")}. ${CREDIT_WARNING_END}` : null;
 }
 
 /**

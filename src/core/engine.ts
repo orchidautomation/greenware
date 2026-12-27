@@ -679,10 +679,11 @@ function openGate(f: Factory, moved: PlayState): PlayState {
       ruled.sent.length && ` · ${ruled.sent.length} sent to Build, not confirmed fixed by a later run`,
       ruled.other && ` · ${ruled.other} earlier ruling${plural(ruled.other)} on other drafts not carried`,
     ].filter(Boolean).join("");
-    const warning = gateCreditWarning(f, moved, "B");
     const live = moved.deliverable === "workflow" ? gateBLiveNote(f, moved) : "";
     if (moved.deliverable === "workflow") countAtGateB(f, moved);
     const audience = moved.deliverable === "workflow" ? audienceAtGateB(f, moved) : "";
+    // After both counts: what a month costs goes by how many there are.
+    const warning = gateCreditWarning(f, moved, "B");
     const under = settledIds(f, moved).size;
     const tested = testedOnMade(f, moved);
     // What Clay can answer is read there first, so the person is asked only for what no lookup can see.
