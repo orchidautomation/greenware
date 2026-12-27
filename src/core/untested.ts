@@ -51,4 +51,7 @@ const SAY = {
   gate: "In the tested draft, put every write behind a rules route on run_mode = live, with run_mode fixed at test in a merge step",
 };
 /** What a person at Gate B types to have Build put it right. */
-export const sendBackCommand = (ref: string, fixes: readonly ("field" | "gate")[]): string => `gw reject ${ref} --gate B --to build --comment "${fixes.map((x) => SAY[x]).join(". ")}"`;
+export function sendBackCommand(ref: string, fixes: readonly ("field" | "gate")[]): string {
+  const words = fixes.length > 1 ? `${SAY.field}. ${SAY.gate}` : SAY[fixes[0] ?? "gate"];
+  return `gw reject ${ref} --gate B --to build --comment "${words}"`;
+}

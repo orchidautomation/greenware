@@ -581,10 +581,10 @@ const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"h
 /** How to have Greenware test what it couldn't, for the person at Gate B. None when nothing they can type would get it tested. */
 export function testableCommand(ref: string, why = ""): string | undefined {
   const said = unquoted(why);
-  const again = `gw reject ${ref} --gate B --to verify --comment`;
-  if (declareCommand(why)) return `only if it changes nothing: ${declareCommand(why)} && ${again} "test it now"`;
-  if (said.includes(NO_ANSWER)) return `${again} "test it now"`;
-  if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${again} "test on new events"`;
+  const again = (words: string) => `gw reject ${ref} --gate B --to verify --comment "${words}"`;
+  if (declareCommand(why)) return `only if it changes nothing: ${declareCommand(why)} && ${again("test it now")}`;
+  if (said.includes(NO_ANSWER)) return again("test it now");
+  if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${again("test on new events")}`;
   if (said.includes(CANT_READ)) return sendBackCommand(ref, ["field"]);
   // A step nobody can judge needs no live-run check, and Build leaves it without one, so asking for one gets nothing tested.
   return /Greenware can't (?:tell|prove)/.test(said) ? undefined : sendBackCommand(ref, ["gate"]);
