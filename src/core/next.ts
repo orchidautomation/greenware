@@ -163,8 +163,8 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
 /** The commands a stop's own text names as ways on, whole, in its order. One named without its play or comment gets them. */
 export function waysNamed(play: PlayState, message = play.statusMessage ?? ""): string[] {
   const ref = refString(play);
-  return [...message.matchAll(/\bgw (?:(retry)\b|(reopen)(?: ([\w-]+\/[\w-]+))?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value "[^"]*")?|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
-    m[1] ? `gw retry ${ref}` : m[2] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] ?? '"<what to re-check>"'}` : m[0]);
+  return [...message.matchAll(/\bgw (?:(retry)\b(?:(?: [\w-]+\/[\w-]+)?( --looked \w+))?|(reopen)(?: [\w-]+\/[\w-]+)?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value "[^"]*")?|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
+    m[1] ? `gw retry ${ref}${m[2] ?? ""}` : m[3] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] ?? '"<what to re-check>"'}` : m[0]);
 }
 
 /** What a command does, whatever its words: `gw reopen acme/p --gate B`. */
@@ -172,14 +172,15 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|fro
 
 /**
  * A stop at Publish says how to go on, and the next step is one of the ways it names, so the two never differ: a retry
- * its text doesn't name would only stop there again. What a person owes is read anew instead (owedAtPublish).
+ * its text doesn't name would only stop there again. What a person owes is read anew instead (owedAtPublish), and so is
+ * what they look for in Clay (lookFirst): once that is settled, the code in the text is refused.
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
   if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || approvalGone(f, play)?.edited || publishWaits(f, play)) return n;
   const [first, ...rest] = waysNamed(play);
-  if (!first || [first, ...rest].some((c) => does(c) === does(n.command))) return n;
+  if (!first || [first, ...rest].some((c) => does(c) === does(n.command) || c.includes(" --looked "))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
-  return { action: first.startsWith("gw reopen") ? "reopen" : first.startsWith("gw todo") ? "record_todo" : first.startsWith("gw client login") ? "login" : "resolve_call", command: first, needsHuman: true, reason, ...(n.review ? { review: n.review } : {}) };
+  return { action: first.startsWith("gw reopen") ? "reopen" : first.startsWith("gw todo") ? "record_todo" : first.startsWith("gw retry") ? "retry" : first.startsWith("gw client login") ? "login" : "resolve_call", command: first, needsHuman: true, reason, ...(n.review ? { review: n.review } : {}) };
 }
 
 const SAID_IT = "what became of the publish that got no answer is on record now: this reads Clay first, then goes on";
