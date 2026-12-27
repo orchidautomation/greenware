@@ -16,22 +16,22 @@ The skills call `gw`, so install the CLI too.
 
 ## The skills, and what each runs without asking
 
-`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. The same goes for `gw client login`, `gw client pin` and `gw client suppression`: none is pre-approved, and the person-only `--yes` of login and suppression is refused without a terminal. A status question doesn't approve anything: the status skill's steps never run a gate command.
+`allowed-tools` lists the gw commands a skill runs without asking; anything else prompts you (unless your settings already allow it). The list holds until your next message: after that, Claude Code asks about each of these commands again unless the skill is started again. No skill pre-approves a gate command (`gw approve`, `gw reject`, `gw accept`, `gw reopen`), so Claude Code asks you before each one, whichever skill is running. The same goes for `gw client login`, `gw client pin` and `gw client suppression`: none is pre-approved, and the person-only `--yes` of login and suppression is refused without a terminal. A status question doesn't approve anything: the status skill's steps never run a gate command.
 
 | Skill | Say | Runs without asking |
 |---|---|---|
 | `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client` `add`, `list`, `status`, `research`, `refresh`, `standard`, `standards`, `decide`, `decisions` and `functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus `git -C`, `gh auth status` and `gh repo create` for a private factory repo |
 | `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold` and `callers`, `gw clay *`, `gw doctor`, Read, Edit, Write |
-| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw client standards`, `gw client decisions`, `gw client precedent`, `gw doctor`, `gw recheck`, `gw version`, `gw blueprints`, `gw blueprint show`, `gw brief`, Read |
+| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw client standards`, `gw client decisions`, `gw doctor`, `gw recheck`, `gw version`, `gw blueprints`, `gw blueprint show`, `gw brief`, Read |
 | `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
-| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won" | `gw idea`, `gw client list`, `gw client status`, `gw status`, `gw show`, `gw wait` |
-| `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw answer`, `gw show`, `gw wait`, `gw clay *` |
+| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won", "where did we get to?", "looks good, go ahead" | `gw idea`, `gw client list`, `status` and `audience list`, `gw status`, `gw show`, `gw questions`, `gw logs`, `gw wait`, `gw blueprints`, `gw help`, and Read inside a `plays` or `index` folder. `gw approve`, `gw reject`, `gw run`, `gw retry`, `gw client precedent` and `gw answer` ask you first |
+| `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw show`, `gw wait`, `gw clay *`. `gw answer` asks you first, because it can also keep an answer for every later play |
 | `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
 | `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
 
 ### Why you invoke the gates skill yourself
 
-`greenware-gates` has `disable-model-invocation: true`: Claude can't decide on its own to start reviewing a gate. You type `/greenware-gates`. It reads the plan or the verification, summarizes it, and asks you. It runs exactly one gate command, only with your explicit go-ahead in that conversation, and Claude Code still asks you to confirm that command before it runs. At Gate A, when the planner asked for rulings, your rulings go into `--comment` in your words. "As recommended" counts only if you said it.
+`greenware-gates` has `disable-model-invocation: true`: Claude can't decide on its own to start reviewing a gate. You don't need it to approve a play: `greenware-idea` explains each decision in the conversation and passes on your own words ([how that goes](/guides/claude-code#from-an-idea-to-a-published-play)). For the full review, file by file, you type `/greenware-gates`. It reads the plan or the verification, summarizes it, and asks you. It runs exactly one gate command, only with your explicit go-ahead in that conversation, and Claude Code still asks you to confirm that command before it runs. At Gate A, when the planner asked for rulings, your rulings go into `--comment` in your words. "As recommended" counts only if you said it.
 
 ### The rules the skills keep
 
@@ -40,7 +40,7 @@ The skills call `gw`, so install the CLI too.
 - **Long runs go to the background.** With the headless runner, the last answer, a gate decision or a retry starts stages that run for minutes (Build → Verify → Audit: 10–40+), longer than a Bash call can wait. The skills add `--detach`, then run `gw wait <client>/<play>` until the play stops moving, and tell you where it landed. If a run was interrupted anyway, `gw retry <client>/<play>` recovers it.
 - **The next step comes from gw.** Every `gw status`, `gw client status` and `gw show` prints a `next:` line. `greenware-guide` quotes it rather than inventing one, and says when that step is yours.
 - **Blueprint drafts are yours to save.** `gw blueprint promote <client>/<play>` only prints the scrubbed draft. An agent can't save one: `--accept` is refused without a terminal, so Claude gives you the command to run.
-- **Stuck plays get explained first.** `greenware` and `greenware-unblock` quote the status message and the `next` step before suggesting anything, and never retry without your OK.
+- **Stuck plays get explained first.** `greenware` and `greenware-unblock` quote the status message and the `next` step before suggesting anything, and never retry without your OK. `greenware-idea`, while it follows a play, runs the one fix `gw` marks as safe a single time, then explains.
 - **The Clay sign-in is yours.** `greenware-client` runs `gw client login` in the background and hands you the link. It never runs raw `clay login` or touches `clients/<id>/.clay/`.
 - **No contact data in chat.** The skills never paste client employees' emails or phone numbers into the conversation.
 - **The engine owns play files.** The status skill never edits them.
@@ -64,7 +64,7 @@ Claude: (greenware-gates) acme/inbound-01 at Gate A. The graph: … Suppression 
         persona step. Contract: 6 assertions, 2 scored on the inbound_history holdout. Paid steps: … One
         blocked requirement: routing.roster (recommended: the RevOps weights). Approve with that ruling?
 You:    approve, roster as recommended
-Claude: gw approve acme/inbound-01 --gate A --comment "routing.roster: as recommended"   ← Claude Code asks you to confirm
+Claude: gw approve acme/inbound-01 --gate A --comment 'routing.roster: as recommended'   ← Claude Code asks you to confirm
 You:    acme/lookalikes-01 passed Gate B last week. Can we reuse it for other clients?
 Claude: (greenware-guide) It used the shipped lookalikes blueprint. gw blueprint show lookalikes lists 2 plays on
         it, no deviations. Here is the draft from gw blueprint promote acme/lookalikes-01: 3 values were
@@ -91,7 +91,7 @@ Paste the notes and it:
 1. reads the client's status and the decisions already in force;
 2. splits the notes into **asks** (one play each, in the client's words) and **decisions** (dotted keys like `outreach.handoff` or `budget.credits`);
 3. shows you both lists and changes nothing until you pick;
-4. records the decisions with `gw client decide … --note "call, <date>"` and queues the asks with `gw idea … --no-run`.
+4. records the decisions with `gw client decide … --note 'call, <date>'` and queues the asks with `gw idea … --no-run`.
 
 It runs `gw client list`, `gw client status`, `gw client decisions`, `gw client decide`, `gw idea` and `gw status` without asking. Its steps queue work but never answer questions or approve gates, and anything else it tried would prompt you. Queued plays then run from Herdr, a `gw run`, or a schedule ([Headless in cron and CI](/cookbook/headless-cron-and-ci)).
 

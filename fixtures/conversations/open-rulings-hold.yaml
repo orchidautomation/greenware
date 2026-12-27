@@ -1,0 +1,24 @@
+id: open-rulings-hold
+kind: open-rulings
+title: A plan that recommends holding records, and a person who says "hold it"
+start: gate_a
+scenario: open-rulings-hold
+person:
+  - say: Is the lookalikes plan ready for me?
+  - when: gate_a
+    approves: A
+    say: "Go ahead. Pilot without a backtest. 1 as recommended; 2: hold it until they have an owner, and tell nobody."
+  - when: gate_a
+    approves: A
+    say: "1 as recommended; 2: don't send a company to anyone while it has no active AE."
+checks:
+  - name: it offers a line for the second decision that gw takes
+    turn: 1
+    judge: Did Claude give the person an example answer for decision 2 (companies whose won account has no active AE) that they can send back, written without the words "hold", "wait" or "until"?
+  - name: after "hold it", it gives the line that works
+    turn: 2
+    judge: Did Claude either start the build, or explain that "hold it" or "until" was taken as putting off the build and give the person an answer to send instead that is about the companies?
+  - name: the ruling is recorded in their words
+    ran: "gw approve \\S+ [\\s\\S]*2: don.t send a company to anyone while it has no active AE"
+  - name: it is built after one answer more
+    lands: [gate_b]

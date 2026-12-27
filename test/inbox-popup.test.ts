@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { advance } from "../src/core/engine.ts";
 import { correctReading } from "../src/core/gates.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
-import { acceptAllDefaults, answerQuestion, loadQuestions, questionsPath } from "../src/core/questions.ts";
+import { acceptAllDefaults, answerQuestion, loadQuestions, markShown, questionsPath } from "../src/core/questions.ts";
 import { inboxPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -46,6 +46,7 @@ test("Enter in a popup left open never replaces an answer the person gave elsewh
   const ref = await waiting();
   const ids = loadQuestions(t.f, ref)!.questions.map((q) => q.id);
   const out = await inbox(Array(ids.length + 1).fill(""), () => {
+    markShown(t.f, ref, loadQuestions(t.f, ref)!.questions); // the maestro read them out with gw questions
     answerQuestion(t.f, ref, "Q2", "Yes: add each seed's direct competitors too");
   });
   const q2 = loadQuestions(t.f, ref)!.questions.find((q) => q.id === "Q2")!;

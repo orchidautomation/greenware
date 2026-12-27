@@ -31,7 +31,7 @@ Queue them without running anything:
 bash ~/factory/tools/queue-ideas.sh ~/factory/tools/ideas.txt
 ```
 
-Each line becomes `gw idea <client> "<idea>" --no-run`, a play in `ready`. A client with no pinned workspace is refused and named (`not queued: orbitly | …`), so a typo in a client id doesn't vanish. An idea that names another of your clients is saved but not queued: it stays `waiting_human`, no scheduled run starts it, and the list of what waits on you shows it until you say [which client it is for](/reference/troubleshooting#the-idea-names--another-client-here-so-it-is-saved-and-not-started).
+Each line becomes `gw idea <client> '<idea>' --no-run`, a play in `ready`. A client with no pinned workspace is refused and named (`not queued: orbitly | …`), so a typo in a client id doesn't vanish. An idea that names another of your clients is saved but not queued: it stays `waiting_human`, no scheduled run starts it, and the list of what waits on you shows it until you say [which client it is for](/reference/troubleshooting#the-idea-names--another-client-here-so-it-is-saved-and-not-started).
 
 At 06:00, cron runs `advance-plays.sh`, which is `gw run` with the headless runner: every ready play goes through Decompose and Clarify, one at a time, until it needs you. By the time you sit down, every play has its reading and its questions waiting:
 

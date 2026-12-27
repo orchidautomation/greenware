@@ -71,6 +71,8 @@ test("a Clay call killed mid-call leaves a started line that every reader report
   expect(warning).toContain("1 Clay call started and never answered, so Clay may have done the work and spent credits");
   expect(warning).toContain(`(call ${started[0].callId})`);
   expect(warning).toContain(`gw client resolve-call acme ${started[0].callId} "<happened or did-not-happen>"`);
+  // An agent explaining a gate reads gate.warnings, so it is there too (ORCHID-764).
+  expect(showJson(t.f, { ...play, stage: "gate_a", status: "gate" }).gate!.warnings).toContain(warning!);
   const check = interruptedCallsCheck(t.f, "acme");
   expect(check).toMatchObject({ ok: null, detail: expect.stringContaining("acme/p1 build: clay workflows create --name Killed mid-call") });
   expect(check?.fix).toContain(`gw client resolve-call acme ${started[0].callId} "<happened or did-not-happen>"`);
