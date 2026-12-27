@@ -496,6 +496,10 @@ export const SnapshotRecord = z.object({
   suppressionHashes: z.record(z.string(), z.string()).optional(),
   /** Which version of the client's rep list the draft holds (ORCHID-772); absent when the play hands nothing to a rep. */
   repsHash: z.string().optional(),
+  /** Whether the built steps check every record with a person's email for an opt-out (ORCHID-792), or why nobody can say so. */
+  optOutRecords: z.object({ checked: z.boolean(), fields: z.array(z.string()), why: z.string().optional() }).optional(),
+  /** Audiences the plan leaves people out by that no built step or trigger names. */
+  unusedSuppressions: z.array(z.string()).optional(),
   /** The draft hands work to a rep without asking a CRM whether they still work there: it uses none. */
   repsUnchecked: z.literal(true).optional(),
   /**

@@ -55,6 +55,7 @@ flowchart LR
 - Scraper runs on the client's key.
 - Filter on the headline first: most engagers fail the persona filter, so resolve only the kept ones.
 - Email waterfall only for fit-passing records.
+- An opt-out belongs to the person: look up every record with the same email address before drafting, after the email waterfall. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** the persona filter and dedupe run before any paid person or company resolution.
@@ -62,6 +63,7 @@ flowchart LR
 - **A3 (deterministic):** zero competitor employees or customers in the outbound set.
 - **A4 (judgment):** zero drafts reference the engagement itself in 20 samples.
 - **A5 (holdout):** kept-to-raw ratio reported (expect under 15%).
+- **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `resolve_company`, `crm_account_match`, `suppression_check`, `icp_fit_score`, `persona_classify`, `email_waterfall`, `person_resolve`, `qa_send_gate`, `draft_message`.

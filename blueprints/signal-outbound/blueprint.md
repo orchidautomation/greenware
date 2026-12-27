@@ -58,6 +58,7 @@ flowchart LR
 - Signal billing: `JobPost`, `NewHire` and intent types charge per record checked × cadence. Narrow the watched segment before slowing the cadence. `News` charges per result.
 - Avoid duplicate signals on the same records.
 - Contact finding and the Claygent only for accounts past the threshold.
+- An opt-out belongs to the person: look up every record with the same email address before drafting, after the email waterfall. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** suppression and the cooldown run before contact finding, email lookup or the why-now Claygent.
@@ -66,6 +67,7 @@ flowchart LR
 - **A4 (holdout):** persona precision at least 80% on 30 sampled contacts.
 - **A5 (judgment):** the why-now fact is verifiable in 100% of 20 sampled drafts.
 - **A6 (deterministic):** owned accounts never enroll without the owner's review.
+- **A7 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `crm_account_match`, `suppression_check`, `engagement_score`, `find_contacts_by_persona`, `email_waterfall`, `qa_send_gate`, `draft_message`.

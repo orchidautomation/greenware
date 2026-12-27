@@ -23,6 +23,7 @@ import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from ".
 import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
+import { builtOptOuts } from "./opt-out-records.ts";
 import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
@@ -310,6 +311,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const unrecorded = recordMissingAudienceFilters(f, play);
   if (unrecorded) return [unrecorded];
   let planTriggers: Record<string, string> | undefined;
+  let optOuts: Pick<SnapshotRecord, "optOutRecords" | "unusedSuppressions"> = {};
   if (play.deliverable === "workflow") {
     // The tested draft keeps the test values: golive.md's edits are Publish's to apply, after Gate B.
     const edits = goLiveEdits(f, play);
@@ -329,6 +331,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     }
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     if (goLive.length) return goLive;
+    optOuts = builtOptOuts(f, play, freeze, edits, (args) => checkRead(f, play, "build", args));
   }
   const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
@@ -348,6 +351,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
       ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
+      ...optOuts,
       ...(repsHash ? { repsHash } : {}),
       ...(repsUnchecked ? { repsUnchecked: true as const } : {}),
       draftNodes: freeze.draftNodes,

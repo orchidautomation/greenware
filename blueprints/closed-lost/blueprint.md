@@ -53,12 +53,14 @@ flowchart LR
 - The Account Agent runs once per lost deal, not every week.
 - The weekly pass is code plus a lookup.
 - The Claygent drafts only on a timing match.
+- An opt-out belongs to the person: look up every record with the same email address before drafting. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** no draft or rep task without a timing match and a clear cooldown; nothing auto-sends.
 - **A2 (holdout):** the agent's loss reason agrees with the AE's or manager's reading on at least 80% of 30 deals.
 - **A3 (holdout):** competitor extraction precision at least 90%.
 - **A4 (holdout, temporal backtest):** timing match flags at least 50% of historically recovered deals in the 60 days before they reopened.
+- **A5 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `crm_account_match`, `route_owner`, `qa_send_gate`, `draft_message`, `account_brief`.

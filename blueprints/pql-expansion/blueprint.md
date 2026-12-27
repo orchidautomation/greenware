@@ -53,12 +53,14 @@ flowchart LR
 ## Cost levers
 - Mostly code and lookups.
 - Enrichment only for personal-email recovery and missing fit fields.
+- An opt-out belongs to the person: look up every record with the same email address before the PQL enroll and any nudge by email. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** the abuse check sits upstream of every seller handoff, enroll and nudge.
 - **A2 (holdout, temporal backtest):** PQL precision at least 40% (PQLs that reach an opp within 60 days).
 - **A3 (holdout):** zero abuse accounts promoted in a 20-case review.
 - **A4 (judgment):** nudge click-through tracked against a 10% no-nudge control group.
+- **A5 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `crm_account_match`, `icp_fit_score`, `person_resolve`, `route_owner`, `qa_send_gate`.

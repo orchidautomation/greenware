@@ -584,8 +584,12 @@ function tool(world: World, n: Node, c: Call): Outcome {
   if (/^(?:upsert|update)-audiences-record$/.test(action.actionKey)) return audienceWrite(c.inputs, done);
   if (action.actionKey === "lookup-audiences-record") {
     const entity: EntityType = /contact|people|person/i.test(String(c.inputs.entity_type ?? "")) ? "people" : "companies";
-    const domain = String(c.inputs.domain ?? "").trim().toLowerCase();
-    const hits = domain ? RECORDS[entity].filter((r) => (entity === "people" ? r.fields.company_domain : r.fields.domain) === domain) : [];
+    const [domain, email] = [c.inputs.domain, c.inputs.email].map((x) => (x === undefined ? undefined : String(x ?? "").trim().toLowerCase()));
+    if (domain === undefined && email === undefined) return { error: "lookup-audiences-record needs a domain or an email to look records up by" };
+    if (email !== undefined && entity !== "people") return { error: "lookup-audiences-record takes an email only for people: a company has none" };
+    const is = (held: unknown, wanted: string | undefined) => wanted === undefined || (wanted !== "" && String(held ?? "").trim().toLowerCase() === wanted);
+    // ASSUMED: with an email it answers every record that holds it, in one list that is never cut short.
+    const hits = RECORDS[entity].filter((r) => is(entity === "people" ? r.fields.company_domain : r.fields.domain, domain) && is(r.fields.email, email));
     const records = hits.map((r) => ({ fields: { id: r.id, ...r.fields } }));
     // `found` and `record` are the catalog's outputs; `records[]` is where the mechanics reference (4.4) reads them.
     return done({ found: hits.length > 0, record: records[0] ?? null, records }, `read from this workspace's stored ${entity}`);

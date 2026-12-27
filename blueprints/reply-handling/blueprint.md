@@ -62,6 +62,7 @@ flowchart LR
 - Classify on every reply (cheap).
 - Contact finding and email waterfalls only on the wrong-person and left-company branches.
 - A code date parser before any Claygent date extraction.
+- An opt-out belongs to the person: look up every record with the same email address before any re-sequence or re-find is drafted or enrolled. An unsubscribe counts for every record with that email. Skip the person if any has opted out, or if the lookup fails or can't tell (`08-opt-outs.md`).
 
 ## Contract (starting assertions)
 - **A1 (deterministic):** every Classify route is guarded by `usedUncertain`, and the unsubscribe branch reaches no enrichment, draft or enroll node.
@@ -69,6 +70,7 @@ flowchart LR
 - **A3 (holdout):** re-find persona precision at least 80% on 30 cases.
 - **A4 (deterministic):** snoozed records re-sequence within 1 day of their snooze date (simulated with backdated records).
 - **A5 (deterministic):** no reply to an `interested` lead goes out without a human step.
+- **A6 (deterministic):** someone who opted out on another record with the same email gets no draft, message or enrollment.
 
 ## Reusable functions
 `suppression_check`, `find_contacts_by_persona`, `email_waterfall`, `person_resolve`, `qa_send_gate`, `draft_message`, `reply_classify`.

@@ -10,6 +10,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { planOutsideAudiences, recordsLine, unusedSuppressions } from "./opt-out-records.ts";
 import { overlapLines } from "./overlap.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
@@ -310,12 +311,27 @@ export function clayTarget(f: Factory, play: PlayState): string {
   return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
 }
 
-/** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
-function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
+/** Whether every record a person is on is checked for an opt-out (ORCHID-792), at both gates of a play that may draft, send or enroll. */
+function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
+  const line = recordsLine(f, play, gate);
+  return line ? [{ text: line.text, ...(line.warn ? { tone: "warn" as const } : {}) }] : [];
+}
+
+/**
+ * What the plan lists to leave people out by and nothing uses: an audience no step names (ORCHID-792), or, without
+ * Audiences, a list the client saved and the plan didn't include (ORCHID-249).
+ */
+function unusedSuppressionLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   if (play.deliverable !== "workflow") return [];
   const dir = playDir(f, play);
   const plan = join(dir, "plan.md");
-  if (!existsSync(plan) || !planDescribesData(dir)) return [];
+  if (!existsSync(plan)) return [];
+  if (gate === "B" || !planDescribesData(dir)) {
+    const text = readFileSync(plan, "utf8");
+    const audiences = gate === "B" ? snapshotOf(f, play)?.unusedSuppressions ?? [] : unusedSuppressions(text, {}, planOutsideAudiences(text), "name");
+    const where = gate === "B" ? "no built step or trigger uses it" : "no step of the plan names it";
+    return audiences.map((name) => ({ text: `The plan lists ${name} as a suppression, and ${where}. Unless something else leaves the same people out, they can still be contacted.`, tone: "warn" }));
+  }
   const saved = suppressionLists(f, play.client);
   if (!saved.length) return [];
   const used = planSuppressionLists(readFileSync(plan, "utf8"));
@@ -389,7 +405,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
     const queries = queryLines(f, play);
     const departs = profileDeparture(f, play);
-    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
+    return plainLines([...ledger, ...late, ...lead, ...replannedLines(play), ...(none ? [] : risks), ...reps, target, ...(none ? risks : []), ...cost, ...queries.answered, ...(departs ? [{ text: departs, tone: "warn" as const }] : []), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...optOutRecordLines(f, play, gate), ...unusedSuppressionLines(f, play, gate), ...fieldMeaningLines(f, play), ...queries.rest, ...signalEventLines(f, play), ...(others ? overlapLines(f, play) : []), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : []), ...listLines(f, play, shown)]);
   }
   const report = gateBReport(f, play, opened?.steps);
   const trusts = trustsListLine(f, play);
@@ -399,7 +415,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
   const opening = confirmedOpening(f, play).length;
   const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
-  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...optOutRecordLines(f, play, gate), ...unusedSuppressionLines(f, play, gate), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
@@ -462,6 +478,7 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
     if (play.deliverable === "workflow" && nothingReachedARep(f, play)) warnings.push("nothing was handed off in testing");
+    if (recordsLine(f, play, "B")?.warn) warnings.push("opt-outs on a person's other records not checked");
     if (r.sentToBuild.length) warnings.push(`${r.sentToBuild.length} fix${r.sentToBuild.length === 1 ? "" : "es"} not confirmed`);
     if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
   }

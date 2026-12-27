@@ -44,7 +44,9 @@
     { "packageId": "pkg_clay", "actionKey": "lookup-audiences-record", "displayName": "Look up record in Audiences", "category": "audiences",
       "inputParameters": [
         { "schemaVersion": 2, "name": "entity_type", "displayName": "Entity type", "type": "select", "required": true, "typeSettings": { "type": "select", "constant": true, "options": [ { "value": "companies", "displayName": "Companies" }, { "value": "people", "displayName": "People" } ] } },
-        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": true, "typeSettings": { "type": "text" } } ],
+        { "schemaVersion": 2, "name": "domain", "displayName": "Domain", "type": "text", "required": false, "typeSettings": { "type": "text" } },
+        { "schemaVersion": 2, "name": "email", "displayName": "Email", "description": "ASSUMED: Clay's own lookup (lookup-in-audiences) isn't recorded, so this input and its answer are the simulator's. People only: every record with this email, whatever its company. Give domain, email or both.", "type": "text", "required": false, "typeSettings": { "type": "text" } } ],
+      "requiredInputCombinations": [ [ "domain" ], [ "email" ] ],
       "outputParameters": [ { "outputPath": "found", "type": "boolean" }, { "outputPath": "record.fields", "type": "object" } ],
       "creditsPerRun": 0 },
     { "packageId": "pkg_clay", "actionKey": "upsert-audiences-record", "displayName": "Write to Audiences", "category": "audiences",
