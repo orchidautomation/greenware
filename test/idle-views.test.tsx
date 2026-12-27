@@ -115,7 +115,7 @@ test("a viewer in Herdr asks which pane has the focus over the socket, and start
 });
 
 async function board(refreshMs: number, client?: string) {
-  setup = await testRender(() => <App factory={t.f} client={client} refreshMs={refreshMs} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 });
+  setup = await testRender(() => <App factory={t.f} client={client} refreshMs={refreshMs} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 70 });
   await setup.renderOnce();
   await Bun.sleep(refreshMs * 4); // its first look
   await setup.renderOnce();
@@ -145,7 +145,7 @@ test("an idle board reads nothing and asks for no redraw; a change shows on the 
 
 test("a on the board reads the play again before it asks for the word, so the review is never an old one", async () => {
   t = await factoryAtGateA();
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 70 }));
   await s.renderOnce();
   savePlay(t.f, { ...loadPlay(t.f, P), status: "stopped", statusMessage: "Stopped elsewhere" });
   s.mockInput.pressKey("a");
@@ -272,7 +272,7 @@ test("so does the board itself: its row, its counts and its inbox say stopped, a
   t = await factoryAtGateA();
   const die = runElsewhere();
   const retried: string[] = [];
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} }} />, { width: 180, height: 44 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={20} links={false} actions={{ kick: () => {}, retry: (r) => void retried.push(r.id), quit: () => {} }} />, { width: 180, height: 70 }));
   try {
     expect(await frameNow()).toContain("◐ 1 running");
     s.mockInput.pressKey("r"); // it runs: nothing to retry
@@ -441,7 +441,7 @@ for (const damaged of [false, true]) {
         fs.rmSync(t.f.root, { recursive: true });
         fs.cpSync(kept, t.f.root, { recursive: true });
         const plan = file("p-01", "plan.md");
-        const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 44 }));
+        const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 70 }));
         for (let i = 0; i < 5; i++) s.mockInput.pressKey("l");
         expect(await frameNow()).toContain("what you are approving");
         if (damaged) unreadable(file("p-02", "plan.md"));

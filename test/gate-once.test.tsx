@@ -226,7 +226,7 @@ test("gw show, next, the popup and the board list the same things, and one appro
   for (const l of lines) expect(flat(popped.join(" "))).toContain(l);
   expect(loadApproval(t.f, ref, "A")).toBeNull();
 
-  const s = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 230, height: 90 });
+  const s = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 230, height: 130 });
   const draw = async () => {
     for (let i = 0; i < 3; i++) await s.renderOnce();
     return s.captureCharFrame();
@@ -234,8 +234,8 @@ test("gw show, next, the popup and the board list the same things, and one appro
   try {
     await draw();
     s.mockInput.pressKey("a");
-    // The play's pane, without its borders and wherever it wraps.
-    const pane = (await draw()).split("\n").map((row) => row.split("││")[1]?.replace(/│\s*$/, "") ?? "").join("").replace(/\s/g, "");
+    // The play's pane, without its borders and scrollbar, wherever it wraps.
+    const pane = (await draw()).split("\n").map((row) => row.split("││")[1]?.replace(/[█▀▄]?│\s*$/, "") ?? "").join("").replace(/\s/g, "");
     for (const l of lines) expect(pane).toContain(l.replace(/\s/g, ""));
     for (const text of ["all as recommended", "approve"]) {
       await s.mockInput.typeText(text);
