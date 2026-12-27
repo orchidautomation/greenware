@@ -55,8 +55,8 @@ test("a plan with a News signal: Gate A shows one line saying its price is unkno
   expect(text).toContain("caps the play's workflow test runs");
   expect(text).toContain("paused");
   // No second figure for the signal: the one cost line is the plan's per-run estimate, unchanged.
-  const cost = lines.filter((l) => /\bcredits a run\b/.test(l.text));
-  expect(cost.map((l) => l.text)).toEqual(["About 40 credits a run and 1,300 a month, by the plan. An estimate: Greenware won't stop the play if it costs more"]);
+  const cost = lines.filter((l) => /\ba run, by the plan\b/.test(l.text));
+  expect(cost.map((l) => l.text)).toEqual([expect.stringContaining("about 1,300 credits a month and 40 a run, by the plan. An estimate: Greenware won't stop the play if it costs more")]);
   expect(lines.some((l) => /\b(?:6|12) credits?\b/.test(l.text))).toBe(false);
 });
 

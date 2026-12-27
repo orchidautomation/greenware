@@ -367,7 +367,7 @@ describe("what starts the play", () => {
   const plan = planOf(sound());
   const at = (over: Partial<BuiltStart>, declared?: { name: string; type: string }[]) => gate(plan, draftOf(sound()), undefined, [{ ...weekly(), ...over }], declared);
   const does = (g: Gate) => g.block.sections.find((s) => s.id === "does")!.lines.find((l) => l.text.startsWith("Starts by"))!;
-  const month = (g: Gate) => g.block.sections.find((s) => s.id === "cost")!.lines.find((l) => l.text.startsWith("Monthly"))!.text;
+  const month = (g: Gate) => g.block.sections.find((s) => s.id === "cost")!.lines.find((l) => l.text.startsWith("A month, once it is on: "))!.text;
   test("as planned: no mark, the plan's sentence beside it, and the plan's month", () => {
     const g = at({});
     quiet(g);
@@ -391,7 +391,7 @@ describe("what starts the play", () => {
     expect(month(g)).not.toMatch(/\b462\b|33 runs/);
   });
   test("a schedule that is known says what it means for the month", () => {
-    expect(month(at({ schedule: simple("hourly") }))).toBe("Monthly: the draft starts every hour and the plan counted on every week. If every start takes as many records as the plan counted on, that is about 77,616 credits a month, 168 times what you approved");
+    expect(month(at({ schedule: simple("hourly") }))).toBe("A month, once it is on: the draft starts every hour and the plan counted on every week. If every start takes as many records as the plan counted on, that is about 77,616 credits a month, 168 times what you approved");
     expect(month(at({ schedule: simple("hourly"), on: elsewhere }))).toContain("can't be told");
   });
   test.each(["every other Monday", "first Monday of the month", "every second Tuesday", "twice weekly", "three times daily", "monthly on the 1st and 15th", "weekly, but only in term time"])("a plan that says \"%s\" is never read as a pace, and no month is reckoned from it", (says) => {

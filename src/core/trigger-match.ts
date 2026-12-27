@@ -41,7 +41,7 @@ export interface StartMatch { pairs: StartPair[]; added: BuiltStart[]; dropped: 
 // How often
 
 // A month is its average, so "every month" and "every 30 days" stay two things.
-const HOURS = { minute: 1 / 60, hour: 1, day: 24, week: 168, month: 730, quarter: 2190, year: 8760 } as const;
+export const HOURS = { minute: 1 / 60, hour: 1, day: 24, week: 168, month: 730, quarter: 2190, year: 8760 } as const;
 const SIMPLE: Record<string, number> = { "fifteen-minutes": 0.25, hourly: HOURS.hour, daily: HOURS.day, weekly: HOURS.week, monthly: HOURS.month, quarterly: HOURS.quarter };
 const CUSTOM: Record<string, number> = { hours: HOURS.hour, days: HOURS.day, weeks: HOURS.week, months: HOURS.month };
 /** What a schedule may hold. With anything else in it, how often it runs isn't known. */
@@ -136,7 +136,7 @@ export function often(hours: number): string {
 // ---------------------------------------------------------------------------------------------------------------------
 // One trigger against the other
 
-const onSchedule = (type: string | null) => !!type && /scheduled$/.test(type);
+export const onSchedule = (type: string | null) => !!type && /scheduled$/.test(type);
 /** Triggers whose settings say what starts them, in a way Greenware doesn't compare: a search, a table, a form, a signal, a sequence. */
 const HAS_SOURCE = new Set(["action_source_scheduled", "clay_table", "ad_lead_form", "reps_sequence", "audience_signal"]);
 /** Triggers that hold nothing about who enters: somebody else sends or picks the records, or a clock ticks. */

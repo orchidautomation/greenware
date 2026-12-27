@@ -319,10 +319,11 @@ WHO   Once live, this acts outside Clay:
         says these only read or save in Clay; Build refuses any it can see sending.
       Clay has 3 records in audseg_closedwon45d (source), counted 2026-08-11 15:30 UTC; the plan
       expected ~40 seeds
-COST  About 40 credits a run and 480,000 a month, by the plan. An estimate: Greenware won't stop the
-      play if it costs more
-      Tests try one row first and stop at 500 metered credits for the whole play; the last run can
-      go over, by more if rows run together
+COST  Testing, once: up to 500 metered credits for all of this play's tests. Tests try one row first;
+      the last run can go over, by more if rows run together
+      One scheduled pass: about 110,466 credits: the plan's 480,000 a month, every week
+      A month, once it is on: about 480,000 credits a month and 40 a run, by the plan. An estimate:
+      Greenware won't stop the play if it costs more. A run: one run per member per scheduled pass
 COULD GO WRONG
   ! Question 1 recommends shared-mailbox, but step 12 of the plan is written for ceo-mailbox:
     Smartlead: add every buyer to the 4-email campaign "Q1 lookalikes", from the CEO's mailbox. Live
@@ -357,7 +358,7 @@ A `!` marks what you should weigh before a yes: what acts outside Clay or may, w
 | `DOES` | Your idea as you typed it, right above what the plan does: what starts it, and its steps by name. Compare the two: a part of your idea that got lost shows only there |
 | `ONCE LIVE` | Every step that sends or writes outside Clay, then every step that names an app, a message or an agent's tools and may, then every setting Publish changes after Gate B with its old and new value, the ones that can't be undone first. The last line names the other steps the plan leaves open, each with its own words under it; a step whose `Who gets it` cell says `nobody` isn't open, and stands under `WHO` with who said so |
 | `WHO` | How the plan stands to the client's approved profile, [who gets what each step sends](#who-gets-what-the-play-sends), each source and suppression list with its records in Clay beside what the plan expected, and fields that hold private data |
-| `COST` | The plan's figure, which is an estimate, and the limit on what tests may spend |
+| `COST` | [Three costs](#the-three-costs): testing, one scheduled pass, and a month once it is on. The last two are the plan's estimate |
 | `COULD GO WRONG` | Other warnings, then the to-dos that wait for you before go-live, with what won't work until each is done, then the client's other plays that could reach the same people |
 | `YOUR ANSWER` | What needs your yes, what a yes accepts by itself, each guess with what it decides, and the answers nobody typed |
 | `MORE` | What is only in the details, and the command that shows it |
@@ -890,8 +891,9 @@ Plan also checks the contract against the design before Gate A. A `cap:<id>` ass
 Read `spec.md`, `contract.json`, `plan.md` (the graph, its paid steps and the function reuse table), `workflow.mmd`, `prereqs.json` (including its `triggers`: each `name`, `need`, Clay `type` and the `recordOrigin` of its test rows; a plan without them is refused), `requirements.json` and `golive.md` if there is one. A `golive.md` trigger edit names the plan trigger when the plan declares two of the same type: `- trigger audience_segment "new-customers" batchProcessing: null → {"batchSize": 50}`. `gw show acme/lookalikes-01` prints the engine's own summary of what you are approving: the planner's guess at the cost, when it gives one, the one limit on what test runs may spend, and the fields, audiences and records approving creates in the workspace. Nothing is refused on a guess: Verify runs one row first, measures it, and sizes the rest from it, also when the plan fans out. Gate B shows what was measured. If the play creates a Clay signal (a News, JobPost or intent watch), its charges are billed per result or per record checked, apart from any run, and Clay shows no signal price until the signal exists, so the plan can't state one and the review says so on its own line instead of quoting a second figure:
 
 ```txt
-COST  About 2.5 credits a run and 250 a month, by the plan. An estimate: Greenware won't stop the play if it costs more
-      Tests try one row first and stop at 500 metered credits for the whole play; the last run can go over, by more if rows run together
+COST  Testing, once: up to 500 metered credits for all of this play's tests. Tests try one row first; the last run can go over, by more if rows run together
+      No scheduled pass: something else starts each run
+      A month, once it is on: about 250 credits a month and 2.5 a run, by the plan. An estimate: Greenware won't stop the play if it costs more. A run: one run per signal event and record
       ! signal: News, price per result unknown until the signal is created (Clay shows no signal price before then). It is not in the per-run cost, and the 500-credit ceiling doesn't meter it (the ceiling caps the play's workflow test runs); create the signal paused, read its price in Clay, then decide whether to resume it
 ```
 
@@ -1326,10 +1328,11 @@ COULD GO WRONG
     graph get: no CRM write, enrollment or send node in the draft
   Audit F1 suggestion (credits): Similarity fan-out is capped at 25 per seed; 15 may suffice for
   small segments. Its advice: Lower the cap if accept rates stay high
-COST  A run costs 14 credits (5 data + 9 action), the mean of 3 completed test runs
-      ! Monthly: about 2,968 credits for the 106 records it reaches now. The plan's own number, for
-        about 5: 140 credits a month at the plan's 10 runs a month
-      Tests used 42 of 500 credits
+COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
+      One scheduled pass: about 1,484 credits, for the 106 records it takes now. One record through
+      the workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs
+      ! A month, once it is on: about 6,448 credits, every week for the 106 records it reaches now.
+        The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month
 YOUR ANSWER
   Gate B needs this from you:
     Your yes to publishing with no client rules checked: none are written down (--ack-no-standards)
@@ -1343,11 +1346,11 @@ MORE  Only in the details: checks that passed; what goes live, setting by settin
 | `READ THIS FIRST` | A line of the spending record that can't be read, and a record that is missing or damaged (`snapshot.json`, `audience-counts.json`) with what can't be shown for it. Then [what differs from the plan you approved](#how-gate-b-compares-the-draft-with-the-plan): a start other than the planned one, every step nobody planned that sends, writes or can't be judged, every step that isn't as you approved it or has a number the plan doesn't name, and every planned step that wasn't built, with the plan's sentence and Build's reason as Build's own words. "You agreed to this" in that reason is still only what Build says: right under it stands what you typed at Gate A, or that you left no comment |
 | `VERDICT` | [How many checks were confirmed on real records](#what-each-check-was-confirmed-by), what the others rest on, whether a test run failed or can't be read, who got the rows that were tested, which checks failed or weren't proven, and the audit's answer |
 | `DOES` | Your idea as you typed it, right above what was built: what starts it beside what the plan says does, and its steps by name |
-| `WHEN YOU APPROVE, THIS GOES LIVE` | Every step that [stays off after publishing](#steps-that-stay-off-after-publishing), first. Then each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone. The ones that can't be come first, then what makes a run do or cost more. Then every step no test proves |
+| `WHEN YOU APPROVE, THIS GOES LIVE` | [What publishing starts](#what-publishing-starts), by the trigger's settings. Every step that [stays off after publishing](#steps-that-stay-off-after-publishing). Then each go-live edit with its field, its old and its new value, what it turns on and whether it can be undone. The ones that can't be come first, then what makes a run do or cost more. Then every step no test proves |
 | `THE REST OF THE DRAFT, AGAINST THE PLAN` | What each added step is and Build's reason for it, the saves to Clay's own Audiences, how many connections differ, and what Greenware compared with the plan and what it didn't. It has a `!` when Clay didn't show the settings of a step that should have been compared |
 | `WHO` | How many records it reaches now, beside what the plan expected, and [who gets what each step sends](#who-gets-what-the-play-sends), as built |
 | `COULD GO WRONG` | Each check that failed or isn't proven with all of its evidence, a passed check that speaks of no send beside a draft that sends, every audit finding, the to-dos still open, and the client's other plays that could reach the same people |
-| `COST` | The measured data and action credits per run, a monthly figure for the records it reaches now beside the plan's own ([only when the draft starts as planned](#what-starts-the-play)), what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), and a `!` when it's over a limit you set |
+| `COST` | [Three costs](#the-three-costs), now measured: what the tests have spent against the limit (and how much of that is assumed, because Clay hasn't shown it), one scheduled pass and what a run costs, and a month for the records it reaches now beside the plan's own ([only when the draft starts as planned](#what-starts-the-play)). A `!` when it's over a limit you set |
 | `YOUR ANSWER` | Each thing this gate needs besides your approval, with its flag |
 | `MORE` | What is only in the details, and the command that shows it |
 
@@ -1445,10 +1448,12 @@ The trigger decides who enters the play, and how often. Gate B shows the plan's 
 ```txt
 READ THIS FIRST
   ! Not as you approved it: what starts this play. Planned: every week. Built: every hour
-COST  A run costs 14 credits (5 data + 9 action), the mean of 3 completed test runs
-      ! Monthly: the draft starts every hour and the plan counted on every week. If every start takes
-        as many records as the plan counted on, that is about 23,520 credits a month, 168 times what
-        you approved
+COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
+      One scheduled pass: about 140 credits, for the 10 records it takes now. One record through the
+      workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs
+      ! A month, once it is on: the draft starts every hour and the plan counted on every week. If
+        every start takes as many records as the plan counted on, that is about 23,520 credits a
+        month, 168 times what you approved. For the 10 records it reaches now: about 102,200
 ```
 
 The plan's runs a month are used for the monthly cost only when the draft starts as planned. Otherwise the line says what the draft's own schedule means for it, as above, or that it can't be told. When the plan or the draft doesn't say what starts it, on what, or how often, `Starts by …` has a `!` and names the part Greenware can't tell. The day and the hour aren't compared: they stand in the line for you to read.
@@ -1580,9 +1585,11 @@ WHEN YOU APPROVE, THIS GOES LIVE
     workflow runs, and it feeds "Suppression check": calls clay_function:function:t_suppress/, which
     can reach outside Clay
 …
-COST  A run cost, at the tested setting, 14 credits (5 data + 9 action), the mean of 3 completed
-      test runs
-      Monthly: about 140 credits a month at the plan's 10 runs a month
+COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
+      One scheduled pass: about 140 credits, for the 10 people it takes now. One record through the
+      workflow, a run, costs, at the tested setting, 14 credits (5 data + 9 action), the mean of 3
+      completed test runs
+      A month, once it is on: about 4,258 credits, every day for the 10 people it reaches now
       ! Go-live changes how much it does: the limit of "Find similar companies" from 25 to 50; the
         schedule of the audience scheduled trigger to recurrence type simple, frequency daily, end
         date 2027-01-31, tested with none. The measured cost is for the tested setting. What it
@@ -1615,6 +1622,39 @@ gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 ```
 
 Plan rewrites `golive.md` as edits and the play comes back to Gate A. See [the troubleshooting entry](/reference/troubleshooting#a-play-past-gate-a-is-blocked-golivemd-cant-be-applied-as-written--no-stage-ran) for the full message.
+
+#### What publishing starts
+
+The first line under `WHEN YOU APPROVE, THIS GOES LIVE` says what the trigger's own settings start, with `golive.md`'s edits in. A play that has to wait is published with a start date in the future:
+
+```txt
+WHEN YOU APPROVE, THIS GOES LIVE
+  Publishing starts nothing, by its trigger's settings: the first run would be on 2099-01-05
+  (America/New_York) or later. What would start it earlier: changing that date in Clay and
+  publishing, or running it by hand. That is what the setting says; Greenware hasn't tested how
+  Clay treats a start date this far ahead
+```
+
+The last sentence stands there when the date is more than a year ahead. A to-do about turning the play on, such as "Set the start date", says the same: `nothing runs before 2099-01-05 (America/New_York), by the start date in its trigger's settings`.
+
+Any other play gets `Publishing turns it on: …` with what sets a run off. When the settings don't say when the first run would be, the line has a `!` and says that it may start at once.
+
+#### The three costs
+
+`COST` has the same three lines at both gates. At Gate B of a weekly play that takes 38 people:
+
+```txt
+COST  Testing, once: used 42 of 500 credits. The limit covers all of this play's tests
+      One scheduled pass: about 445 credits, for the 38 people it takes now. One record through the
+      workflow, a run, costs 11.7 credits (8 data + 3.7 action), the mean of 3 completed test runs
+      A month, once it is on: about 1,932 credits, every week for the 38 people it reaches now
+```
+
+- **Testing, once** is what this play's tests may spend (Gate A) or have spent (Gate B), against `maxCreditsPerPlay`.
+- **One scheduled pass** is every record the trigger takes each time it fires. A **run** is one record going through the workflow. A play that a webhook, a signal or a person starts has no pass, and the line says so.
+- **A month, once it is on** counts the passes of a month.
+
+What isn't known says `not known yet`, or `not known, because …`. Greenware doesn't make up a figure for it. When the plan counts a second source for free, such as the customers that qualify, `WHO` has it on a line of its own: `8 companies qualify, counted for free: Qualifying customers, another source of the plan; the plan expected 8`. When a plan's expected count is a sentence, Gate B shows its number, and the sentence is in the details.
 
 #### Steps that stay off after publishing
 

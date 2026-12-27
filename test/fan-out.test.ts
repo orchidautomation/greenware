@@ -58,7 +58,7 @@ test("Gate A shows the metered limit and never asks for a maximum", async () => 
   const play = await atGateA();
   const { gate, credits, next } = showJson(t.f, loadPlay(t.f, play));
   const summary = gate!.summary.join("\n");
-  expect(summary).toContain("Tests try one row first and stop at 500 metered credits for the whole play");
+  expect(summary).toContain("Testing, once: up to 500 metered credits for all of this play's tests. Tests try one row first");
   expect(summary).toContain("the last run can go over, by more if rows run together");
   expect(gate!.creditWarning).toBeNull();
   expect(JSON.stringify({ gate, next })).not.toContain("max-fanout");

@@ -103,7 +103,7 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain(line);
   // Simulated Clay's draft has no schedule, so the plan's runs a month aren't known to be its own.
-  expect(text).toContain("Monthly: what a month costs can't be told, because Greenware can't tell whether the draft starts as often, and for the same records, as the plan counted on");
+  expect(text).toContain("A month, once it is on: can't be told, because Greenware can't tell whether the draft starts as often, and for the same records, as the plan counted on");
   expect(text).not.toContain("credits a month at the plan's");
 
   // A cap a person set below what was measured is said at Gate B; it doesn't stop the play or ask for --accept-failed.
@@ -126,7 +126,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   const ref = await gateA();
   const play = loadPlay(t.f, ref);
   const json = showJson(t.f, play);
-  expect(json.gate?.summary.join("\n")).toContain("About 40 credits a run and 1,300 a month, by the plan");
+  expect(json.gate?.summary.join("\n")).toContain("A month, once it is on: about 1,300 credits a month and 40 a run, by the plan");
   expect(json.gate?.summary.join("\n")).toMatch(/creates, in the client's Clay workspace[\s\S]*\d+ fields?: \[GREENWARE\]/);
   for (const file of ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"]) {
     expect(json.gate?.review).toContain(file);

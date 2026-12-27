@@ -40,10 +40,10 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^Clay: twin \(simulated; (.*)\) · workspace (\S+) \((.*)\)$/, (m) => ["Simulated Clay", m[1]!, `workspace ${m[2]}`, m[3]!]],
   // The plan's runs a month only price a draft that is known to start as the plan does (test/plan-match.test.ts).
-  [/^cost: measured credits per run: (.*?)(?:; about (.*))?$/, (m) => [m[1]!, m[2] ? "Monthly" : ""]],
-  [/^spent in tests: (.*)$/, (m) => [`Tests used ${m[1]}`]],
-  [/^cost: ~(\d+)\/run · (\d+)\/month planned/, (m) => [`About ${Number(m[1]).toLocaleString("en-US")} credits a run and ${Number(m[2]).toLocaleString("en-US")} a month, by the plan`, "Greenware won't stop the play if it costs more"]],
-  [/^test limit: (\d+) metered credits/, (m) => [`Tests try one row first and stop at ${m[1]} metered credits for the whole play; the last run can go over, by more if rows run together`]],
+  [/^cost: measured credits per run: (.*?)(?:; about (.*))?$/, (m) => [m[1]!, m[2] ? "A month, once it is on" : ""]],
+  [/^spent in tests: (.*)$/, (m) => [`Testing, once: used ${m[1]}`]],
+  [/^cost: ~(\d+)\/run · (\d+)\/month planned/, (m) => [`A month, once it is on: about ${Number(m[2]).toLocaleString("en-US")} credits a month and ${Number(m[1]).toLocaleString("en-US")} a run, by the plan`, "Greenware won't stop the play if it costs more"]],
+  [/^test limit: (\d+) metered credits/, (m) => [`Testing, once: up to ${m[1]} metered credits for all of this play's tests`, "Tests try one row first; the last run can go over, by more if rows run together"]],
   [/^Approving publishes snapshot (\S+)/, (m) => [`Approving publishes snapshot ${m[1]}`, "Sequences that are still drafts are never launched"]],
   [/^Client standards: 0 apply/, () => ["no client rules checked", "--ack-no-standards"]],
   // A save to Clay's own Audiences is true of nearly every play: it is said apart, by name.
@@ -264,10 +264,10 @@ test("where go-live changes how much a run does, the cost says it is for the tes
   // Marked once, where the change stands, and said plainly again beside the cost.
   for (const name of ["small.A", "small.B"]) expect(live(at(name, "acts", LIMIT)).map((l) => [l.severity, l.text])).toEqual([["warn", live(cost(name, LIMIT))[0]!.text]]);
   expect(live(cost("small.A", LIMIT))).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. Tests run at the tested setting, so the cost they measure is for that one. What it costs at the live one isn't known` }]);
-  // 14 credits measured at 10, with the plan's 10 runs a month for 40 companies, of which Clay holds 3.
+  // 14 credits measured at 10, for the 3 records Clay holds, every week.
   const b = cost("small.B", LIMIT);
-  expect(b[0]!.text).toStartWith("A run cost, at the tested setting, 14 credits");
-  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 525 a month, if the cost follows that number` }]);
+  expect(b[1]!.text).toContain("One record through the workflow, a run, costs, at the tested setting, 14 credits");
+  expect(live(b)).toEqual([{ severity: "info", text: `Go-live changes how much it does: the limit of "Find companies" from 10 to 500. The measured cost is for the tested setting. At the live one expect up to about 700 credits a run and 9,150 a month, if the cost follows that number` }]);
   // Nothing says what a batch, a schedule, two limits together or no limit at all would cost.
   for (const lines of [[DAILY], ['- trigger audience_scheduled batchProcessing: {"batchSize":10} → {"batchSize":1000}'], [LIMIT, '- node "Find people" tools.0.inputMappingConfig.max_results.value: 3 → 30'], ['- node "Find companies" tools.0.inputMappingConfig.limit.value: 10 → null']]) {
     expect(live(cost("small.B", ...lines))[0]!.text).toEndWith("The measured cost is for the tested setting. What it costs at the live one isn't known");
@@ -441,9 +441,10 @@ test("Gate B says how many records it reaches now, and a month costs what that m
     x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 140 credits a month at the plan's 10 runs a month";
   });
   expect(b.sections.find((s) => s.id === "who")!.lines[0]).toEqual({ severity: "warn", text: 'It reaches 106 records now, in "New signups"; the plan expected ~5' });
-  expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 2)).toEqual([
-    { severity: "info", text: "A run costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
-    { severity: "warn", text: "Monthly: about 2,968 credits for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
+  expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 3)).toEqual([
+    { severity: "info", text: "Testing, once: used 42 of 500 credits. The limit covers all of this play's tests" },
+    { severity: "info", text: "One scheduled pass: about 1,484 credits, for the 106 records it takes now. One record through the workflow, a run, costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
+    { severity: "warn", text: "A month, once it is on: about 6,448 credits, every week for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
   ]);
 });
 

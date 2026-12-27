@@ -115,7 +115,7 @@ A2 is the one that matters. It asks a question you can't fake: if you had run th
 **The counts and the cost.** `gw show` prints both before you approve. In a practice run:
 
 - `Clay has 3 records in audseg_closedwon45d (source); the plan expected ~40 seeds`: the source audience is smaller than the plan assumed. With a real client, find out why before you approve.
-- `About 40 credits a run and 1,300 a month, by the plan. An estimate: …`: the price is the planner's guess, and nothing is refused on it. `Tests try one row first and stop at 500 metered credits`: the 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
+- `A month, once it is on: about 1,300 credits a month and 40 a run, by the plan. An estimate: …`: the price is the planner's guess, and nothing is refused on it. `One scheduled pass` is that month shared over its weekly passes. `Testing, once: up to 500 metered credits`: the 500 is `maxCreditsPerPlay`, the most the play's test runs may spend as Clay meters them. Verify runs one row first, and Gate B shows what a run really cost.
 
 Approve:
 

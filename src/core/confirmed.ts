@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
+import { firstRuns, publishStarts } from "./first-run.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -240,6 +241,9 @@ function turnsOn(f: Factory, play: PlayState): string | null {
   const triggers = v.triggers.map((t) => `${t.type}${t.audience ? ` on ${t.audience}` : ""}${t.schedule ? `, ${t.schedule}` : ""}`);
   const edits = v.edits.slice(0, 3).map((e) => cut(e, 160));
   if (!triggers.length && !edits.length) return null;
+  const runs = firstRuns(f, play) ?? [];
+  const off = runs.every((r) => r.starts === "hand" || r.starts === "later") ? publishStarts(runs) : null;
+  if (off) return `${off.text}.${edits.length ? ` Publishing changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}.` : ""}`;
   const starts = triggers.length ? `Publishing turns on ${triggers.length === 1 ? "its trigger" : `its ${triggers.length} triggers`} (${triggers.join("; ")})` : "Publishing";
   return `${starts}${edits.length ? `${triggers.length ? " and" : ""} changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}` : ""}.`;
 }

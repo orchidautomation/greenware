@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
+import { firstRuns, nothingBefore } from "./first-run.ts";
 import { loadApproval } from "./gates.ts";
 import { CONNECTIONS, holdsEveryRow, neededForGoLive, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "./play.ts";
@@ -73,7 +74,11 @@ const LOADS = /\b(?:load|import|upload|sync|fill|add|put|enrol|enroll|save)\b[^.
 /** Every open to-do does, unless the plan's data says it can wait. What the workflow needs to run can't. */
 const holdsPublish = (x: PersonTodo): boolean => x.required && (x.neededBy !== "after_launch" || !!neededForGoLive(x));
 
-function withoutText(x: PersonTodo, planned: string | undefined, everyRow: string | null): string {
+/** What a to-do that turns the workflow on says: a trigger, a schedule, a start date, or "turn … on". */
+const TURNS_ON = /\b(?:turn(?:s|ed|ing)?|switch(?:es|ed|ing)?)\b[^.;]*\bon\b|\bstart date\b|\bschedule\b|\btriggers?\b/i;
+
+/** `before`: the date before which no run starts, by the trigger's own settings. */
+function withoutText(x: PersonTodo, planned: string | undefined, everyRow: string | null, before: () => string | null): string {
   if (planned) return clause(planned);
   if (everyRow && clause(everyRow) !== clause(x.what)) return clause(everyRow);
   if (x.setting) return x.required ? `every row that needs ${x.setting.name} is held` : `the workflow runs without ${x.setting.name}`;
@@ -83,7 +88,8 @@ function withoutText(x: PersonTodo, planned: string | undefined, everyRow: strin
   if (/(^|[._-])webhook$/.test(x.key)) return "nothing reaches the workflow, so it never starts";
   if (x.neededBy === "verify") return "what it would prove stays unproven";
   if (LOADS.test(x.what)) return "whatever depends on those records has nothing to work on";
-  return "the plan doesn't say what depends on it";
+  const off = TURNS_ON.test(x.what) ? before() : null;
+  return off ? `nothing runs before ${off}, by the start date in its trigger's settings` : "the plan doesn't say what depends on it";
 }
 
 /** What a check was about: a replan can keep the key and ask for something else. */
@@ -130,6 +136,7 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
   const order = pipelineFor(deliverable).map((s) => s.id);
   const gateB = order.indexOf(stage) > order.indexOf("gate_b") ? loadApproval(f, play, "B") : null;
   const acked = new Set(gateB?.decision === "approved" ? gateB.acknowledgedTodos ?? [] : []);
+  const before = () => nothingBefore(firstRuns(f, play) ?? []);
   const owed = todos.map((x): OwedTodo => {
     const plan = planned.get(x.key);
     const everyRow = plan ? holdsEveryRow(plan) : null;
@@ -144,7 +151,7 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
       };
     }
     return {
-      key: x.key, what: clause(x.what), without: connected && !plan?.without?.what ? "nobody has confirmed what it asks beyond the connection" : withoutText(x, plan?.without?.what, everyRow), holds: holdsPublish(x), afterGoLive: x.neededBy === "after_launch", needsValue: !!x.setting && x.required,
+      key: x.key, what: clause(x.what), without: connected && !plan?.without?.what ? "nobody has confirmed what it asks beyond the connection" : withoutText(x, plan?.without?.what, everyRow, before), holds: holdsPublish(x), afterGoLive: x.neededBy === "after_launch", needsValue: !!x.setting && x.required,
       ...(checks.has(x.key) ? { check: checks.get(x.key)! } : {}), acknowledged: acked.has(x.key),
       command: `gw todo done ${refString(play)} ${x.key}${x.setting ? ' --value "<value>"' : ""}`,
     };

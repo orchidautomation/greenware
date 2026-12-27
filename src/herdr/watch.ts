@@ -20,7 +20,8 @@ import { FactoryError } from "../core/fsutil.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
-import { creditEstimate, creditsShort, spentCredits } from "../core/credits.ts";
+import { creditEstimate, spentCredits } from "../core/credits.ts";
+import { runCost } from "../core/run-cost.ts";
 import { gateBlock } from "../core/gate-block.ts";
 import { gateLines, gateRows } from "../cli/gate-view.ts";
 import { gateReviewFiles } from "../core/review.ts";
@@ -45,7 +46,7 @@ export function creditsToken(estimated: number | null | undefined, atLeast = fal
   return estimated === null || estimated === undefined ? "?" : `${atLeast ? "≥" : ""}${Math.round(estimated * 10) / 10}`;
 }
 
-/** perRun: the engine's per-run cost for a gate message (`creditsShort`), e.g. "~18/run (7 data + 11 action)". */
+/** perRun: the engine's per-run cost for a gate message (`runCost`), e.g. "~18/run (7 data + 11 action)". */
 export function attentionFor(play: PlayState, openCount: number, perRun?: string): Attention {
   if (play.attention) return { state: "blocked", message: play.attention };
   switch (play.status) {
@@ -235,7 +236,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
-  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced ? `cost ${creditsShort(priced)}` : "cost not measured yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, runCost(priced) ? `cost ${runCost(priced)}` : "cost not known yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
   top.push(...wrapHanging(facts, width).map((l) => `${c.dim}${l}${c.reset}`));
 
   const questions = loadQuestions(f, play);
@@ -421,7 +422,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     mail?.read(maestroMessage(f, said, open));
     const priced = creditEstimate(f, play);
     // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
-    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, priced ? creditsShort(priced) : undefined);
+    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, runCost(priced) ?? undefined);
     // Claude Code's sign-in and trust screens look idle to Herdr, and the maestro can't say anything before them.
     const att: Attention = mail?.held && mail.needsPerson && own.state !== "blocked" ? { state: "blocked", message: mail.held } : own;
     chrome?.tick(said, att, creditsToken(priced?.total, priced?.atLeast), n);

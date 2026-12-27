@@ -301,7 +301,7 @@ test("a play with no credit estimate anywhere passes Plan, both gates and its te
   expect(atB.gate.creditWarning).toBeNull();
   expect(atB.credits.measured.runs).toBeGreaterThan(0);
   expect(atB.credits.measured.perMonth).toBeNull(); // the plan gave no volume
-  expect(atB.gate.summary.join("\n")).toMatch(/A run costs [\d.]+ credits \([\d.]+ data \+ [\d.]+ action\)/);
+  expect(atB.gate.summary.join("\n")).toMatch(/a run, costs [\d.]+ credits \([\d.]+ data \+ [\d.]+ action\)/);
 }, 60_000);
 
 test("gw reject --to verify runs the named row again; publishing uncovered assertions takes its own reason", () => {

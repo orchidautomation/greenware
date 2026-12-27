@@ -21,6 +21,7 @@ import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
+import { signSnapshot } from "./twin-post-publish.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -246,4 +247,15 @@ test("the section in ops.md and the README is replaced, never repeated, and leav
   const once = withOwedSection("# Operations\n\ntext\n", owed);
   expect(withOwedSection(once, owed)).toBe(once);
   expect(withOwedSection(once, [])).toBe("# Operations\n\ntext\n");
+});
+
+test("a to-do that turns the play on says that nothing runs before the start date its trigger holds (ORCHID-799)", async () => {
+  const ref = await atGateB([{ key: "play.start", what: "Set the start date in Clay", neededBy: "launch" }, channel]);
+  const said = () => owedTodos(t.f, ref).filter((x) => ["play.start", "slack.channel"].includes(x.key)).map((x) => x.without);
+  const starts = (startDate: string) => signSnapshot(t.f, ref, (s) => Object.values(s.triggerSettings!).forEach((x) => (x.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "weekly", startDate, timezone: "UTC" } })));
+  const unsaid = "the plan doesn't say what depends on it";
+  starts("2099-01-05");
+  expect(said()).toEqual(["nothing runs before 2099-01-05 (UTC), by the start date in its trigger's settings", unsaid]);
+  starts("2020-01-05");
+  expect(said()).toEqual([unsaid, unsaid]);
 });

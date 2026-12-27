@@ -11,7 +11,8 @@ import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-o
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
 import { type ApprovalComment, decideGate, gateACommand, isGateApproved, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
-import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
+import { creditEstimate, othersLine, spentCredits } from "../core/credits.ts";
+import { runCost } from "../core/run-cost.ts";
 import { gateBlock } from "../core/gate-block.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
 import { laterLines, repsChangedLines } from "../core/review.ts";
@@ -704,7 +705,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
-  const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
+  const estimate = priced?.source === "draft" && runCost(priced) ? `${runCost(priced)} estimated` : runCost(priced) ?? "cost of a run not known yet";
   const spent = spentCredits(f, play);
   const others = othersLine(f, play);
   const stamp = builtByStamp(play);
