@@ -5,7 +5,7 @@ import catalog from "../src/clay/action-catalog.json";
 import { signRecord } from "../src/core/integrity.ts";
 import { changedSettings, recordTrigger } from "../src/core/trigger-record.ts";
 import { tempFactory } from "./helpers.ts";
-import { ALWAYS_HIDDEN, NEVER_HIDDEN, PEOPLE_HIDDEN, SHORT, TEXT_KEPT } from "./private-data-tables.ts";
+import { ALWAYS_HIDDEN, KEY, NEVER_HIDDEN, OTHER_NAMES, PEOPLE_HIDDEN, SECRET_NAMES, SHAPES, SHORT, TEXT_KEPT } from "./private-data-tables.ts";
 
 const said = (value: unknown) => JSON.stringify(value);
 
@@ -28,6 +28,25 @@ describe("what must never reach a model, in every shape it comes in (ORCHID-754)
     expect(stderr).toStartWith("Clay refused the call\nInvalid API key:\n  [hidden-by-greenware: ");
     expect(stderr).toEndWith("retry later");
   });
+});
+
+describe("every shape with every name", () => {
+  for (const [shape, make] of SHAPES) {
+    test(`${shape}: whatever is under a credential's name is hidden, and a generated value under any name`, () => {
+      const seen = (names: readonly string[], value: string) => names.filter((name) => {
+        const made = make(name, value);
+        return made !== null && said(hideClay(made)).includes(value);
+      });
+      for (const value of ["Winter-horses", "winter horses run", SHORT, KEY]) expect([value, seen(SECRET_NAMES, value)]).toEqual([value, []]);
+      expect(seen(OTHER_NAMES, KEY)).toEqual([]);
+    });
+    test(`${shape}: a name that only sounds like one hides nothing`, () => {
+      for (const name of OTHER_NAMES) {
+        const made = make(name, "North region");
+        if (made !== null) expect([name, hideClay(made)]).toEqual([name, made]);
+      }
+    });
+  }
 });
 
 describe("what comes through as it was written", () => {

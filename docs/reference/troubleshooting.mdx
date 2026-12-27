@@ -315,7 +315,7 @@ The first command finishes the move. The second stops both plays.
 - "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses), or `a list of companies`. The command stops tracking them and leaves them on disk.
 - "files hold a key git has or would commit": this comes first and lists every file. Revoke each key where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
 - "git would commit … with private data in": the same, for a file that isn't in git yet. The command adds a line for it to `.gitignore`.
-- "can name people or companies a play reaches or leaves out": a note. `plan.md` and `prereqs.json` hold the exact people you approved, and an older `gw` also wrote them in `setup.json`, `workspace.json`, `audiences.json` and `research.md`. Leave the files in git and keep the repository private.
+- "can name people or companies a play reaches or leaves out": a note. `plan.md`, `prereqs.json`, `spec.md`, `contract.json` and `golive.md` hold what you approved, exactly, and an older `gw` also wrote them in `setup.json`, `workspace.json`, `audiences.json` and `research.md`. Leave the files in git and keep the repository private.
 - "line 40 of .gitignore (build/) keeps each play's build/graph.json … out of git": a line of your own ignores every `build` folder, also the one with Greenware's record of what was built. Name the folder you mean, such as `/build/`.
 - "an event log in git was written before gw left private data out": `gw doctor --fix` takes emails, phone numbers, keys, file text and Clay inputs out of the log, says how many lines it changed and what it took out, and keeps every event, those added while it runs included. Commit the file afterwards. A running play is skipped; run it again when the play stops.
 
@@ -337,7 +337,7 @@ A trigger's key, private webhook address, header, email or phone number isn't th
 audiences.json counts who the source audience leaves out, and this machine doesn't have the names, so a plan written here could reach someone who opted out. Copy plays/acme/p-01/.greenware/audience-targets.json and .greenware/secret from the machine that ran Research, then gw retry acme/p-01. Or run Research again here: gw retry acme/p-01 --from research
 ```
 
-The play's research was done on another machine. Its committed files count the opt-outs, and the names stayed there. Spec and Plan don't start until this machine has them; the message has both ways to get them. The same line about `audience-recipes.json` is for a recipe of the client: `gw client refresh <client>` reads its filter from Clay again, then `gw retry <client>/<play>`.
+The play's research was done on another machine. Its committed files count the opt-outs, and the names stayed there. Spec and Plan don't start until this machine has them; the message has both ways to get them. The same line about `audience-recipes.json` is for a recipe of the client: `gw client refresh <client>` reads its filter from Clay again, then `gw retry <client>/<play>`. When the workspace has no Audiences any more, or the refresh doesn't bring the names back, `gw client audience forget <client> <key>` drops the recipe, and Plan works the cut out again.
 
 ### 'holds "[hidden-by-greenware: …]"' in a plan file
 

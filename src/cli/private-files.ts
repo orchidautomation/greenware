@@ -10,7 +10,7 @@ import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { hideClay, hideCredentials, hideEvent, hidePeople, hidePrivate } from "../core/private-data.ts";
+import { hideClay, hideCredentials, hideEvent, hideKeys, hidePeople, hidePrivate } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
@@ -49,7 +49,7 @@ const listed = (text: string, rule: RegExp) => {
  * The files that say which people a play reaches and leaves out. The plan has to hold them exactly, and an older gw
  * wrote them in the others too, so they are named for the person to know, and git keeps them.
  */
-const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|research\.md)|clients\/[^/]+\/(?:workspace|audience-recipes)\.json)$/;
+const CAN_NAME_PEOPLE = /^(?:plays\/[^/]+\/[^/]+\/(?:setup\.json|prereqs\.json|audiences\.json|plan\.md|spec\.md|contract\.json|golive\.md|research\.md)|clients\/[^/]+\/(?:workspace|audience-recipes)\.json)$/;
 
 /** A condition as research.md says it: `email NotEqual "…"`, `domain NotContain ["…","…"]`. */
 const SAID_CONDITION = /([\w.=]{1,120}) ((?:Not|DoesNot|Exclud)\w{0,40}) (\[[^[\]\n]{0,100000}\]|"(?:[^"\\\n]|\\.){0,2000}")/g;
@@ -77,18 +77,41 @@ function namesPeople(path: string, text: string): boolean {
   });
 }
 
+/** What Greenware, its stages and a person write about a client. Elsewhere a long generated value is as often a lock file's. */
+const OURS = /^(?:plays|clients)\//;
+/** The names Greenware's own records give a hash, and one hash, plain or keyed. */
+const HASH_FIELD = /(?:^mac|[a-z]Macs?|(?:^|[a-z_])[hH]ash(?:es)?)$/;
+const HASH = /^(?:keyed:)?[0-9a-f]{64}$/;
+
+/** A record without gw's own hashes, which are generated and open nothing: `triggerHashes`, `artifactHash`, `mac`. The same object when it has none. */
+function withoutHashes(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    const next = value.map(withoutHashes);
+    return next.every((v, i) => v === value[i]) ? value : next;
+  }
+  if (!value || typeof value !== "object") return value;
+  const all = (v: unknown): boolean => (typeof v === "string" ? HASH.test(v) : !!v && typeof v === "object" && Object.values(v).every(all));
+  const entries = Object.entries(value);
+  const next = entries.filter(([k, v]) => !(HASH_FIELD.test(k) && all(v))).map(([k, v]) => [k, withoutHashes(v)] as const);
+  return next.length === entries.length && next.every(([, v], i) => v === entries[i]![1]) ? value : Object.fromEntries(next);
+}
+
 /** What a file anywhere in the factory holds that git shouldn't have, or null. */
 function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "login" | "client data"> | null {
-  if (hideCredentials(text) !== text) return "a key";
+  let read = text;
+  let value: unknown;
   if (/\.json$/i.test(path)) {
     try {
-      const value: unknown = JSON.parse(text);
-      // A key with no shape of its own is known by the setting it stands in.
-      if (hideClay(value) !== value) return "a key";
+      const whole: unknown = JSON.parse(text);
+      value = OURS.test(path) ? withoutHashes(whole) : whole;
+      if (value !== whole) read = JSON.stringify(value);
     } catch {
-      // Not JSON after all: read as text, above and below.
+      // Not JSON after all: read as text.
     }
   }
+  if (hideCredentials(read) !== read || (OURS.test(path) && value === undefined && hideKeys(read) !== read)) return "a key";
+  // A key with no shape of its own is known by the setting it stands in.
+  if (value !== undefined && hideClay(value) !== value) return "a key";
   // The plan holds the people it was approved with, however many. research.md is prose: a list pasted there is a list.
   if (CAN_NAME_PEOPLE.test(path) && !path.endsWith("/research.md")) return null;
   if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";

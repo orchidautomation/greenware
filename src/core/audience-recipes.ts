@@ -109,9 +109,10 @@ export function recipesHere(f: Factory, clientId: string): ReadRecipes {
 }
 
 /** Why a plan can't be written from this client's recipes here: one counts people whose names this machine can't read. */
-export function lostRecipes(f: Factory, clientId: string): string | null {
+export function lostRecipes(f: Factory, clientId: string): { why: string; keys: string[]; live: boolean } | null {
   const lost = recipesHere(f, clientId).recipes.filter((r) => r.cutHash && r.status === "active").map((r) => r.key);
-  return lost.length ? `${RECIPES_FILE} counts who ${lost.join(" and ")} ${lost.length === 1 ? "leaves" : "leave"} out, and this machine doesn't have the names, so a plan written here could reach someone who opted out` : null;
+  const live = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"))?.audiencesAvailable !== false;
+  return lost.length ? { keys: lost, live, why: `${RECIPES_FILE} counts who ${lost.join(" and ")} ${lost.length === 1 ? "leaves" : "leave"} out, and this machine doesn't have the names, so a plan written here could reach someone who opted out` } : null;
 }
 
 const shownCut = (root: string, r: AudienceRecipe) => ({ filter: hideFilter(r.filter, root), dsl: r.dsl && hideQuery(r.dsl, root) });

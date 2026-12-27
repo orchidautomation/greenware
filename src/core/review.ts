@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
-import { type Factory, loadClient } from "./factory.ts";
+import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -24,9 +24,11 @@ import { casesCoverSignal, personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
-import { namedIn } from "./kept-filter.ts";
+import { audienceLines } from "./filter-words.ts";
+import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
+import { readWorkspaceFacts } from "./workspace.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
-import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -101,14 +103,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
   lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
-  // Whole, never cut: approving is what reaches these people, or leaves them out.
-  for (const a of prereqs.audiences) {
-    const { reached: on, leftOut: off } = namedIn(a.filter);
-    const role = a.role ?? a.key?.split(".")[1];
-    // Who is on a suppression audience is who the play leaves out, and who is held waits.
-    const said: Array<[string, string[]]> = role === "suppression" ? [["left out", on], ["not left out by it", off]] : role === "held" ? [["held, not reached", on], ["not held", off]] : [["reached", on], ["left out", off]];
-    for (const [what, who] of said) if (who.length) lines.push({ text: `    ${a.name}${role ? ` (${role})` : ""}, ${what}: ${who.join(", ")}` });
-  }
+  lines.push(...audienceReview(f, play, prereqs));
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   if (prereqs.existingTables.length) {
     lines.push({ text: "  uses existing tables; each use needs the person's own OK, named exactly in --allow-table:", tone: "warn" });
@@ -291,6 +286,36 @@ export function clayTarget(f: Factory, play: PlayState): string {
   const client = loadClient(f, play.client);
   const where = client.clayWorkspaceId ? `workspace ${client.clayWorkspaceId}${client.clayWorkspaceName ? ` ("${client.clayWorkspaceName}")` : ""}${client.clayWorkspaceConfirmed ? "" : " (not confirmed by a person)"}` : "no workspace pinned";
   return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
+}
+
+/**
+ * Whom each audience names, whole and never cut: approving is what reaches these people, or leaves them out. The plan's
+ * own audiences, the recipes it reuses, and any other saved audience its table cites by id.
+ */
+function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<ReturnType<typeof loadPrereqs>>): ReviewLine[] {
+  const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
+  const names = new Map(Object.values(facts?.fields ?? {}).flat().map((x) => [x.id, x.name]));
+  const say = (who: string, role: string | undefined, filter: unknown): ReviewLine[] => audienceLines(`${who}${role ? ` (${role})` : ""}`, role, filter, (id) => names.get(id)).map((text) => ({ text: `    ${text}` }));
+  const lines = prereqs.audiences.flatMap((a) => say(a.name, a.role ?? a.key?.split(".")[1], a.filter));
+  let reused: typeof prereqs.audiences = [];
+  try {
+    reused = recipeReviewEntries(f, play, prereqs);
+  } catch (e) {
+    lines.push({ text: `    ${(e as Error).message}`, tone: "bad" });
+  }
+  lines.push(...reused.flatMap((a) => say(`${a.name}, recipe ${a.key}`, a.role, a.filter)));
+  const plan = join(playDir(f, play), "plan.md");
+  const shown = new Set([...prereqs.audiences, ...reused].map((a) => a.id));
+  for (const row of existsSync(plan) ? audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows : []) {
+    for (const id of rowAudienceIds(row).filter((x) => !shown.has(x))) {
+      shown.add(id);
+      const live = Object.values(facts?.audiences ?? {}).flat().find((a) => a.id === id);
+      const role = row.role.toLowerCase();
+      if (live?.filter) lines.push(...say(`${live.name}, saved audience ${id}`, role, live.filter));
+      else lines.push({ text: `    ${live?.name ?? "saved audience"} ${id} (${role}): gw can't read whom it names here; run gw client refresh ${play.client}, or look in Clay`, tone: "warn" });
+    }
+  }
+  return lines;
 }
 
 /** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */

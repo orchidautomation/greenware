@@ -1,0 +1,105 @@
+/**
+ * A saved audience's filter in words, for the person who approves it (ORCHID-765). It says what the filter says and
+ * nothing about what follows from it, with one exception: a plain list of conditions that all have to hold. There,
+ * `email is not a` leaves a out whatever the others say, and a list that is only `email is a` is a.
+ */
+import { hidePeople, holdsMarker } from "./private-data.ts";
+
+type Node = Record<string, unknown>;
+const isNode = (v: unknown): v is Node => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** A field's name for a person, from the field ids Clay gives. */
+export type FieldName = (id: string) => string | undefined;
+
+const OPERATORS: Record<string, string> = {
+  Equal: "is", NotEqual: "is not", Contain: "contains", NotContain: "does not contain", ContainAny: "contains any of", NotContainAny: "contains none of", StartsWith: "starts with", EndsWith: "ends with",
+  Empty: "is empty", NotEmpty: "is not empty", True: "is true", False: "is false", GreaterThan: "is more than", GreaterThanOrEqual: "is at least", LessThan: "is less than", LessThanOrEqual: "is at most",
+  WithinLast: "is within the last", NotWithinLast: "is not within the last", WithinNext: "is within the next", NotWithinNext: "is not within the next", Before: "is before", After: "is after",
+  AnyItems: "has any where", NoItems: "has none where", AllItems: "has only ones where",
+};
+const said = (value: unknown): string => (Array.isArray(value) && value.length && value.every((v) => typeof v !== "object") ? value.map((v) => JSON.stringify(v)).join(", ") : JSON.stringify(value));
+/** The parts of a path that say where Clay keeps fields, not which one it is. */
+const PLACES = new Set(["contact_entity_field_values", "account_entity_field_values", "field"]);
+
+function fieldOf(n: Node): string | undefined {
+  const own = [n.key, n.field, n.fieldName, n.fieldId, n.column].find((v): v is string => typeof v === "string" && v.length > 0);
+  const path = Array.isArray(n.dataPath) ? n.dataPath.map(String).filter((p) => !PLACES.has(p)) : [];
+  return path.length > 1 ? path.join(".") : (own ?? path[0]);
+}
+
+const isGroup = (n: unknown): n is Node & { items: unknown[] } => isNode(n) && n.type === "GroupOp" && Array.isArray(n.items) && typeof n.combinationMode === "string" && /^(?:and|or)$/i.test(n.combinationMode);
+/** What a node may hold and still read as words; with anything else in it, it is shown as it is saved. */
+const ONLY = (n: Node, ...keys: string[]) => Object.keys(n).every((k) => ["type", "id", "entityType", ...keys].includes(k));
+
+/** One filter in words, whole, with its own and/or. */
+export function filterWords(filter: unknown, name: FieldName = () => undefined): string {
+  if (typeof filter === "string") {
+    const short = /^field:([^=]+)=([\s\S]*)$/.exec(filter);
+    return short ? `${short[1]} is ${JSON.stringify(short[2])}` : JSON.stringify(filter);
+  }
+  if (!isNode(filter)) return JSON.stringify(filter) ?? "nothing";
+  if (isGroup(filter) && ONLY(filter, "combinationMode", "items")) {
+    if (!filter.items.length) return "every record";
+    const or = /^or$/i.test(filter.combinationMode as string);
+    return filter.items.map((x) => (isGroup(x) && x.items.length > 1 && filter.items.length > 1 ? `(${filterWords(x, name)})` : filterWords(x, name))).join(or ? " or " : " and ");
+  }
+  const field = fieldOf(filter);
+  const operator = typeof filter.operator === "string" ? OPERATORS[filter.operator] : undefined;
+  if (field === undefined || operator === undefined || !ONLY(filter, "key", "field", "fieldName", "fieldId", "column", "dataPath", "operator", "value", "timeUnit", "condition")) return JSON.stringify(filter);
+  const called = name(field);
+  const value = filter.value === undefined ? "" : ` ${said(filter.value)}${typeof filter.timeUnit === "string" ? ` ${filter.timeUnit}${filter.value === 1 || filter.timeUnit.endsWith("s") ? "" : "s"}` : ""}`;
+  return `${called && called !== field ? `${called} [${field}]` : field} ${operator}${value}${filter.condition === undefined ? "" : ` (${filterWords(filter.condition, name)})`}`;
+}
+
+/** Fields that are who a record is. An owner's email is on many records, so it isn't one. */
+const WHO_IT_IS = /^(?:(?:work|business|primary|company|account|contact|full) )?(?:name|e ?mail|email address|domain|website|linkedin url|phone|phone number|company|account)$/;
+const ADDRESS = /^(?:https?:\/\/)?(?:[\p{L}\p{N}-]{1,63}\.){1,6}\p{L}{2,24}(?:[/?#]\S{0,400})?$/iu;
+const isPerson = (v: string) => hidePeople(v) !== v;
+/** Clay's own numbers for a record, which say nothing to a person. */
+const RECORD = /^(?:id|(?:record|entity|person|people|contact|company|account|owner|user)[ _]?(?:record[ _]?)?ids?)$/i;
+
+const plainName = (field: string) => field.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[_\s]+/g, " ").toLowerCase();
+const textsOf = (value: unknown): string[] | null => {
+  const list = Array.isArray(value) ? value : [value];
+  return list.length && list.every((v) => typeof v === "string" && v.length > 0) ? (list as string[]) : null;
+};
+
+/** Every line `gw show` prints about one audience: who it surely reaches or leaves out, then its conditions, whole. */
+export function audienceLines(who: string, role: string | undefined, filter: unknown, name: FieldName = () => undefined): string[] {
+  const lines: string[] = [];
+  let rest: unknown = filter;
+  if (isGroup(filter) && ONLY(filter, "combinationMode", "items") && /^and$/i.test(filter.combinationMode as string) && filter.items.every((x) => isNode(x) && x.type === "BinOp" && ONLY(x, "key", "dataPath", "operator", "value"))) {
+    const items = filter.items as Node[];
+    const sure = (n: Node, operator: "Equal" | "NotEqual" | "NotContain") => {
+      const field = fieldOf(n);
+      const values = textsOf(n.value);
+      if (n.operator !== operator || !field || !values || holdsMarker(JSON.stringify(values)) || !WHO_IT_IS.test(plainName(name(field) ?? field))) return null;
+      // `domain does not contain "acme"` leaves out more than acme.
+      return operator !== "NotContain" || values.every((v) => isPerson(v) || ADDRESS.test(v)) ? values : null;
+    };
+    if (role === "source") {
+      const out = items.map((n) => sure(n, "NotEqual") ?? sure(n, "NotContain"));
+      const left = [...new Set(out.flatMap((v) => v ?? []))];
+      if (left.length) lines.push(`${who}, left out: ${left.join(", ")}`);
+      rest = { ...filter, items: items.filter((_, i) => !out[i]) };
+    }
+    const only = items.length === 1 && (role === "source" || role === "suppression") ? sure(items[0]!, "Equal") : null;
+    if (only) return [`${who}, ${role === "source" ? "reached" : "left out"}: ${only.join(", ")}`];
+    if (lines.length && !(rest as { items: unknown[] }).items.length) return [...lines, `${who}: every other record`];
+  }
+  const words = filterWords(rest, name);
+  lines.push(`${who}: ${words}`);
+  if (holdsMarker(words)) lines.push(`${who}: gw can't name the values shown as [hidden-by-greenware: …], because they aren't on this machine`);
+  const numbers = recordNumbers(rest, name);
+  if (numbers.length) lines.push(`${who}: gw can't say who ${numbers.length === 1 ? "record" : "records"} ${numbers.join(", ")} ${numbers.length === 1 ? "is" : "are"}; look in Clay`);
+  return lines;
+}
+
+/** The records a filter names by number only. */
+function recordNumbers(node: unknown, name: FieldName): string[] {
+  if (Array.isArray(node)) return [...new Set(node.flatMap((x) => recordNumbers(x, name)))];
+  if (!isNode(node)) return [];
+  const field = fieldOf(node);
+  const own = field !== undefined && (RECORD.test(field) || RECORD.test(name(field) ?? "")) ? (Array.isArray(node.value) ? node.value : [node.value]).filter((v) => /^\d+$/.test(String(v))).map(String) : [];
+  return [...new Set([...own, ...recordNumbers(node.items ?? [], name), ...recordNumbers(node.condition ?? [], name)])];
+}
