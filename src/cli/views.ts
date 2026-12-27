@@ -76,6 +76,8 @@ function credits(f: Factory, play: PlayState) {
     action: e?.action ?? null,
     /** True when the graph fans out: the three estimates above are per-item floors. */
     atLeast: e?.atLeast ?? false,
+    /** The draft's snapshot.json can't be used, and why: the estimates above are unknown. */
+    ...(e?.problem ? { problem: e.problem } : {}),
     planned: planEstimate(f, play)?.perRun ?? null,
     perMonth: planEstimate(f, play)?.perMonth ?? null,
     /** Against the cap. `assumed` is the part of it Clay has not shown: a paused run, or one with no usable cost. */

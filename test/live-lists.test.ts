@@ -147,7 +147,7 @@ test("another play's signed snapshot says nothing about this play's lists", asyn
   expect(checkClient(f, "acme").plays.find((x) => x.play === "acme/lookalikes")!.items).toEqual([]);
   // Before snapshots named their play, the workflow tells them apart; the version tells apart two of the same play.
   signSnapshot(f, ref, (s) => void delete s.play);
-  expect(await resume(ref)).toMatchObject({ code: 1, out: expect.stringContaining(`published.json names ${wf}, but the signed snapshot names ${d.workflowId}`) });
+  expect(await resume(ref)).toMatchObject({ code: 1, out: expect.stringContaining(`its snapshot.json is of the workflow ${d.workflowId}, and its last Build made ${wf}`) });
   writeFileSync(mine, good);
   builtWithIt(ref);
   signSnapshot(f, ref, (s) => void (s.snapshotId = "snap_later"));

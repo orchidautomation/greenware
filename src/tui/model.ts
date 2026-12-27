@@ -11,6 +11,7 @@ import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
 import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
+import { readSnapshot } from "../core/snapshot.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
@@ -270,15 +271,8 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];
-      const snap = read(dir, "snapshot.json");
-      if (snap) {
-        try {
-          const s = JSON.parse(snap) as { workflowId: string; snapshotId: string };
-          lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: `${s.workflowId} @ ${s.snapshotId}` });
-        } catch {
-          /* mid-write */
-        }
-      }
+      const { snap, problem } = readSnapshot(f, play);
+      if (snap || problem) lines.push({ text: "" }, { text: "Draft under review", tone: "heading" }, { text: snap ? `${snap.workflowId} @ ${snap.snapshotId}` : `not known: ${problem}` });
       const plan = read(dir, "plan.md");
       const m = plan ? /^## Cost estimate\s*$([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(plan) : null;
       if (m) lines.push({ text: "" }, { text: "What the plan says drives cost", tone: "heading" }, markdownBlock(m[1]!, width));

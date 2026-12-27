@@ -197,10 +197,16 @@ export function unsavedStandardsLists(f: Factory, clientId: string, clientFolder
   if (audiences) return [];
   const file = join(clientFolder, "standards.md");
   if (!existsSync(file)) return [];
-  const named = new Set<string>();
-  for (const m of readFileSync(file, "utf8").matchAll(/(?:\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*|suppression\/)([a-z0-9][a-z0-9-]*)/gi)) named.add(m[1]!.toLowerCase());
   const saved = new Set(suppressionLists(f, clientId));
-  return [...named].filter((n) => NAME.test(n) && !saved.has(n)).sort();
+  return namedLists(readFileSync(file, "utf8")).filter((n) => !saved.has(n));
+}
+
+/** The suppression lists a text names, as `[GREENWARE] suppress: <name>` or (unless `step`) `suppression/<name>`. */
+export function namedLists(text: string, step = false): string[] {
+  const named = new Set<string>();
+  const found = step ? /\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*([a-z0-9][a-z0-9-]*)/gi : /(?:\[GREENWARE\]\s*suppress(?:ion)?\s*:\s*|suppression\/)([a-z0-9][a-z0-9-]*)/gi;
+  for (const m of text.matchAll(found)) named.add(m[1]!.toLowerCase());
+  return [...named].filter((n) => NAME.test(n)).sort();
 }
 
 /**

@@ -1596,7 +1596,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       let comment: ApprovalComment | undefined;
       let answers: AnswerRuling[] | undefined;
       try {
-        decideGate(f, ref, {
+        const { asPerson } = await import("./person.ts");
+        const decided = await asPerson((agreed) => decideGate(f, ref, {
+          agreed,
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
@@ -1621,7 +1623,8 @@ async function main(argv: string[], io: Io): Promise<number> {
           answered: (a) => void (answers = a),
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
-        });
+        }));
+        if (!decided) return 1;
       } catch (e) {
         return refused(f, io, ref, e);
       }

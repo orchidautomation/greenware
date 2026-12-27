@@ -1619,9 +1619,9 @@ An opt-out list changed since a play that would start again went live, so starti
 - **`no record says which version of … it holds`**: an older Greenware built it. Update it with the command.
 - **`couldn't be read`**: Clay didn't answer for a workflow that would run too. Try again in a minute.
 
-### "Opt-out lists not checked" (`gw resume`, `gw action`)
+### "Opt-out lists not checked" (`gw resume`, `gw action`, `gw approve`)
 
-Something that would start isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
+Something that would start, or that the draft you are approving calls, isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
 
 ### "a new filter changes who live plays reach" or "Live plays and workflows this audience starts or feeds" (`gw clay audiences update`)
 
@@ -1634,6 +1634,37 @@ A test run executes the draft's steps for real, and an opt-out list was saved ag
 ### "still holds the old one … No action was performed" (`gw action`)
 
 The schedule, routine, function, signal or audience filter would run a play built with an opt-out list you have saved again since. Start the play that updates it with the command in the message. There is no override. "nobody can tell which opt-out lists would be used" means Clay couldn't be read: try again in a minute.
+
+### "its snapshot.json is …, not its own" or "… and its last Build made …"
+
+`snapshot.json` is the engine's signed record of the draft a play built: which workflow, which version, and which opt-out lists it holds. This one is signed, but it belongs to another play, another workflow or an earlier version, so nothing reads it: Gate B can't be approved, and Verify, Audit, Publish and Document stop before they start. The message names the file and the way back:
+
+- At Gate B: `gw reject <client>/<play> --gate B --comment "build it again and record the draft"`.
+- At Publish: `gw reopen <client>/<play> --gate B --comment "build it again and record the draft"`.
+- In Build, Verify or Audit: `gw retry <client>/<play> --from build`.
+- Once it is published: put the play's own file back from a backup or git history. Or make a new version with the `gw idea` command in the message.
+
+Build then records the draft again, and needs no other change to pass.
+
+### "names the opt-out list …, and no step of the function holds it" (Build, Gate B, Publish)
+
+A function or routine play's `spec.md` or `contract.json` names a saved opt-out list as `suppression/<name>`, and the built function has no step that applies it. Build adds one: a code step inside the function's group, named `[GREENWARE] suppress: <name>`, that holds `clients/<client>/suppression/<name>.py` unchanged. `doesn't hold … as it is saved now` means the step is there with an earlier or edited list. If the function isn't meant to apply that list, reopen Gate A (`gw reopen <client>/<play> --gate A --comment "<why>"`) so the spec stops naming it.
+
+"was built before Build recorded a function's opt-out lists" means the play comes from an earlier Greenware, and its steps don't hold the lists as they are saved now. The command in the message sends it back to Build, which puts them in and records them, so this happens once.
+
+### "is published and recorded, but not registered as the routine"
+
+Clay had already made the function when an opt-out list it holds, or one a workflow it calls holds, changed. The function is in `published.json`; the routine that would let people and services start it isn't registered. Make a new version with the `gw idea` command in the message.
+
+### "it calls a workflow that would run on an old or unknown opt-out list" (Gate B, Publish)
+
+A step of this play's draft calls another play's workflow, directly or through one more, and that play still holds an opt-out list you have saved again since. Nothing was approved or published, and there is no override. Update the called play first with the `Fix it:` command, publish it, then send this one back to Build with the last command, so its step calls the new version.
+
+"couldn't read what this workflow calls" means Clay didn't answer: run the same command again in a minute.
+
+### "Nobody said yes to that at Gate B" (Publish)
+
+The draft calls a workflow Greenware can't check, and the Gate B approval doesn't name it: it was approved with an earlier Greenware, or the workflow changed since. Nothing was published. Reopen Gate B with the command in the message, then approve at your own terminal and answer the question.
 
 ### "unpublished; not confirmed that its live trigger can't start it" (`gw check`, `gw client suppression`)
 

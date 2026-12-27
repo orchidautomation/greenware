@@ -12,14 +12,16 @@ import { z } from "zod";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
+import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "./play.ts";
 import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { planSuppressionHashes } from "./suppression.ts";
 import { type LedgerCall, readLedger } from "./ledger.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
-import { functionEvidenceHash, snapshotOf } from "./snapshot.ts";
+import { publishCalls } from "./live-lists.ts";
+import { heldLists } from "./held-lists.ts";
+import { functionEvidenceHash, readSnapshot, snapshotOf } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
 import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceLine, draftTriggerId, graphDifferences, pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePathNode, uncoveredDifferences } from "./plan-graph.ts";
@@ -29,7 +31,7 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters } from "./freeze.ts";
+import { draftDrift, listDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
@@ -262,7 +264,8 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const freeze = readDraftFreeze(f, play, wf, "build");
   if (typeof freeze === "string") return [freeze];
   if (feedback?.buildPending && !rerecord) {
-    const before = snapshotOf(f, play);
+    // Not this play's own: Build writes it anew below, whatever the draft was before (needsFreezeRecord).
+    const before = readSnapshot(f, play).snap;
     // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
     // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
     const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
@@ -299,7 +302,15 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const goLive = goLiveBuildErrors((args) => checkRead(f, play, "build", args), wf, edits, new Map(Object.entries(planTriggers).map(([id, name]) => [name, id])));
     if (goLive.length) return goLive;
   }
-  const supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
+  let supHashes = play.deliverable === "workflow" ? planSuppressionHashes(f, play) : {};
+  if (members) {
+    const graph = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+    if (graph.exitCode !== 0) return [`could not read the built function to record which opt-out lists it holds: ${errorMessage(graph.stderr)}`];
+    const held = heldLists(f, play, graph.json, members);
+    if (held.errors.length) return held.errors;
+    supHashes = held.hashes;
+  }
+  const takenAt = nowIso();
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeSignedRecord(
@@ -315,13 +326,16 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       triggerSettings: freeze.triggerSettings,
       ...(planTriggers ? { planTriggers } : {}),
       workflowSettings: freeze.workflowSettings,
-      ...(Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
+      // A function's are recorded also when it holds none: Publish then knows Build looked.
+      ...(members || Object.keys(supHashes).length ? { suppressionHashes: supHashes } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
-      takenAt: nowIso(),
+      takenAt,
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),
   );
+  // The signed state names the draft too, so a snapshot.json of another workflow or an earlier Build is told apart.
+  savePlay(f, { ...loadPlay(f, play), builtDraft: { workflowId: wf, snapshotId: latest.id, takenAt } });
   const d = clay(f, play, "build", ["workflows", "diagram", wf]);
   const diagram = (d.json as { diagram?: string } | undefined)?.diagram;
   if (diagram) writeAtomic(join(dir, "workflow.built.mmd"), `${diagram}\n`);
@@ -574,6 +588,16 @@ const FunctionReceipt = z.object({ operation: z.literal("published"), workflow: 
 const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string().optional(), requestId: z.string().regex(/^aar_[A-Za-z0-9]+$/).optional(), receipt: FunctionReceipt.optional() });
 type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string };
 
+const functionJournal = (f: Factory, play: PlayRef) => join(f.root, ".greenware", "function-publish", play.client, `${play.id}.json`);
+
+/** True once an earlier run sent the conversion to Clay and got an answer: a receipt, or an approval to wait for. */
+function functionSubmitted(f: Factory, play: PlayRef): boolean {
+  const journal = functionJournal(f, play);
+  if (!existsSync(journal)) return false;
+  const { receipt, requestId } = readJson(journal, FunctionSubmission);
+  return !!(receipt || requestId);
+}
+
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
   const target = snap.functionTarget;
@@ -582,7 +606,7 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
       target.play !== refString(play) || functionEvidenceHash(dir) !== target.tested.artifactsHash) {
     return { ok: false, error: "The approved function build and verification must match the engine's tested group, workspace and mode; re-verify before publishing" };
   }
-  const journal = join(f.root, ".greenware", "function-publish", play.client, play.id + ".json");
+  const journal = functionJournal(f, play);
   let submission: z.infer<typeof FunctionSubmission> = { review: approval.artifactHash, approvedAt: approval.at };
   if (existsSync(journal)) {
     const prior = readJson(journal, FunctionSubmission);
@@ -684,6 +708,10 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   const id = `workflow:${published.functionId}`;
   let read = clay(f, play, "publish", ["routines", "get", id]);
   if (read.exitCode === 6) {
+    const next = `gw idea ${play.client} "change ${refString(play)}: rebuild it with the current opt-out lists"`;
+    const calls = publishCalls(f, play, published.functionId, [], next, loadApproval(f, play, "B")?.uncheckedCalls);
+    const old = [...listDrift(f, play, "publish", snap, published.functionId), ...(calls ? [calls] : [])];
+    if (old.length) return { ok: false, error: `Function ${published.functionId} is published and recorded, but not registered as the routine ${id}: ${old.join("; ")}. A new version puts it right: ${next}` };
     const created = clayx(["routines", "create", "workflow", published.functionId, "--name", routine.name, ...(routine.description ? ["--description", routine.description] : [])], {
       factory: f, client: loadClient(f, play.client), stage: "publish", play, mode: f.config.clay, engineSubmission: true,
     });
@@ -741,8 +769,13 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const snap = snapshotOf(f, play);
   if (!snap) return { ok: false, error: "snapshot.json is missing or was not written by the engine" };
   if (buildsFunction(play.deliverable)) {
-    const drift = draftDrift(f, play, "publish", snap);
+    // Once the conversion is submitted, Clay may have made the function: it is read back and recorded whatever its lists
+    // hold. A routine is still not registered on an old one.
+    const submitted = functionSubmitted(f, play);
+    const drift = draftDrift(f, play, "publish", snap, !submitted);
     if (drift.length) return { ok: false, error: driftError(drift) };
+    const calls = submitted ? null : publishCalls(f, play, snap.workflowId, [], rebuildCommand(f, play, "publish", "call the updated workflow"), loadApproval(f, play, "B")?.uncheckedCalls);
+    if (calls) return { ok: false, error: `${calls}. Nothing was published` };
     const published = publishFunction(f, play, snap);
     const result = published.ok && play.deliverable === "routine" ? registerRoutine(f, play, snap) : published;
     if (result.ok) writeNativeOps(f, play);
@@ -807,6 +840,9 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     const latest = (snaps.json as { data?: Array<{ id: string }> } | undefined)?.data?.[0]?.id;
     return snaps.exitCode !== 0 || latest !== snap.snapshotId ? `the draft changed after Gate B (approved ${snap.snapshotId}, latest ${latest ?? "unknown"}); gw reopen --gate B, then re-verify and re-approve` : null;
   };
+  // Before anything is sent, and after a publish that already happened was recorded.
+  const calls = publishCalls(f, play, snap.workflowId, edits, rebuildCommand(f, play, "publish", "call the updated workflow"), approval?.uncheckedCalls);
+  if (calls) return { ok: false, error: `${calls}. Nothing was published` };
   let publishing = snap.snapshotId;
   if (!edits.length) {
     const why = tested();

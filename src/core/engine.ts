@@ -51,6 +51,7 @@ import {
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
@@ -626,7 +627,8 @@ function audienceAtGateB(f: Factory, play: PlayState): string {
 }
 
 function gateBMessage(f: Factory, play: PlayState): string {
-  const snap = snapshotOf(f, play);
+  const { snap, problem } = readSnapshot(f, play);
+  if (problem) return `Gate B can't be approved: ${snapshotMismatch(f, play, problem)}`;
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
   const { accepted, earlier, neither } = failedRulings(f, play, coverage.failedIds);
@@ -1148,6 +1150,9 @@ function testDataset(f: Factory, play: PlayState): { id: string; origin?: string
   return (graph?.summary?.triggers ?? []).flatMap((t) => (t.id ? (read(["workflows", "test-data", "list", workflowId, "--trigger", t.id]) as { data?: { id: string; origin?: string; inputs?: unknown }[] } | undefined)?.data ?? [] : []));
 }
 
+/** The stages that work on the draft Build recorded in snapshot.json. */
+const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish", "document"]);
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = loadPlay(f, ref);
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
@@ -1187,6 +1192,11 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       appendEvent(f, ref, "note", { buildBlocked: { todo: missing.key, agentRan: false } }, "build");
       return setStatus(f, play, "blocked", missing.message);
     }
+  }
+  if (AFTER_BUILD.has(play.stage)) {
+    // Every one of these reads the draft Build recorded: another play's, or another version's, is never read for it.
+    const { problem } = readSnapshot(f, play);
+    if (problem) return setStatus(f, play, "blocked", snapshotMismatch(f, play, problem));
   }
   if (def.system) {
     run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
@@ -1773,7 +1783,7 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
 
 /** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
 function stuckOnRetest(f: Factory, play: PlayState): boolean {
-  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && snapshotOf(f, play) !== null;
+  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
 }
 
 /** Clarify has asked its questions and none is open any more. */

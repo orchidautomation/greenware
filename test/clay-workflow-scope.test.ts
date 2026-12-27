@@ -179,7 +179,7 @@ test("signed ownership works without a registry entry, but copied and tampered r
   writeFileSync(join(dir, "build.json"), readFileSync(join(dir, "build.json"), "utf8").replace(foreign, "wf_tampered"));
   writeFileSync(join(dir, "snapshot.json"), "{");
   expect(clayx(update, o).stderr).toContain("workflow_scope_denied");
-  write("snapshot.json", { play: refString(play), workflowId: foreign });
+  write("snapshot.json", { play: refString(play), workflowId: foreign, snapshotId: "wfs_1", takenAt: play.createdAt, estimatedCredits: null });
   expect(clayx(update, o).exitCode).toBe(0);
 });
 

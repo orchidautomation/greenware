@@ -10,8 +10,9 @@ import { nodeFacts, stepsBefore } from "./golive.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import type { SnapshotRecord } from "./schemas.ts";
 import { loadSetup } from "./setup.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { suppressionListDrift } from "./suppression.ts";
+import { heldLists } from "./held-lists.ts";
 
 /**
  * The reviewed draft stays frozen from Gate A to Publish. Live Clay takes no snapshot for a settings-only
@@ -107,10 +108,29 @@ function workflowDrift(recorded: Settings, live: Settings): string[] {
   return changed.length ? [`the workflow's settings changed after Build: ${changed.map((key) => `${key} ${short(recorded[key])} → ${short(live[key])}`).join(", ")}`] : [];
 }
 
+/** The command that sends a built play back to Build from where it is: Gate B, or Publish. */
+export function rebuildCommand(f: Factory, ref: PlayRef, stage: "publish" | "human", comment: string): string {
+  const play = loadPlay(f, ref);
+  // Only a workflow's rejection takes --to; any other goes back to Build by itself.
+  return stage === "publish" ? `gw reopen ${refString(play)} --gate B --comment "${comment}"` : `gw reject ${refString(play)} --gate B${play.deliverable === "workflow" ? " --to build" : ""} --comment "${comment}"`;
+}
+
 /** The one way out for a play whose records predate the draft freeze: Build runs once more and records them. */
-function recordCommand(f: Factory, ref: PlayRef, stage: "publish" | "human"): string {
-  const play = refString(loadPlay(f, ref));
-  return stage === "publish" ? `gw reopen ${play} --gate B --comment "record the draft freeze"` : `gw reject ${play} --gate B --to build --comment "record the draft freeze"`;
+const recordCommand = (f: Factory, ref: PlayRef, stage: "publish" | "human") => rebuildCommand(f, ref, stage, "record the draft freeze");
+
+/**
+ * Opt-out lists the draft holds in another version than the one saved now, each with the way back. A function built
+ * before Build recorded its lists has them read from Clay instead: the same as saved is fine, anything else goes back to
+ * Build, which records them. `made`: the workflow Clay made of the function, read in place of the draft it left.
+ */
+export function listDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap: SnapshotRecord, made?: string): string[] {
+  if (snap.suppressionHashes || !snap.functionTarget) {
+    return suppressionListDrift(f, ref, snap.suppressionHashes).map((name) => `suppression list "${name}" changed after Build (the draft still holds the earlier list)${made ? "" : `; Build puts the updated list in: ${rebuildCommand(f, ref, stage, `rebuild with updated ${name} suppression list`)}`}`);
+  }
+  const graph = reader(f, ref, stage)(["workflows", "graph", "get", made ?? snap.workflowId, "--mode", "full"]);
+  if (graph.exitCode !== 0) return [`cannot read which opt-out lists this function holds, which its Build didn't record (graph get exit ${graph.exitCode}); try again once Clay answers`];
+  const { errors } = heldLists(f, ref, graph.json, made ? undefined : snap.functionTarget.nodeIds);
+  return errors.length ? [`${errors.join("; ")}${made ? "" : `. This play was built before Build recorded a function's opt-out lists; Build puts them in and records them: ${rebuildCommand(f, ref, stage, "rebuild with the current opt-out lists")}`}`] : [];
 }
 
 /** How a drifted Gate A cut is named, so callers can tell a person's restore from a draft change that needs Build. */
@@ -147,12 +167,10 @@ export function audienceFilterDrift(f: Factory, ref: PlayRef, stage: "publish" |
 }
 
 /** Everything about the reviewed draft that a snapshot id can't show: the Gate A cuts and the trigger settings recorded at Build. */
-export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref)): string[] {
+export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human", snap = snapshotOf(f, ref), lists = true): string[] {
   if (!snap) return ["snapshot.json is missing or was not written by the engine"];
   const errors = audienceFilterDrift(f, ref, stage);
-  for (const name of suppressionListDrift(f, ref, snap.suppressionHashes)) {
-    errors.push(`suppression list "${name}" changed after Build (the draft still holds the earlier list); reject to Build to rebuild with the updated list: gw reject ${refString(ref)} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
-  }
+  if (lists) errors.push(...listDrift(f, ref, stage, snap));
   if (!snap.triggerSettings || !snap.workflowSettings) return [...errors, `snapshot.json records no trigger or workflow settings (it predates the draft freeze); Build records them on its next run: ${recordCommand(f, ref, stage)}`];
   const live = readDraftFreeze(f, ref, snap.workflowId, stage);
   if (typeof live === "string") return [...errors, live];
@@ -164,7 +182,8 @@ export function draftDrift(f: Factory, ref: PlayRef, stage: "publish" | "human",
  * fix, so it needs no draft change to pass.
  */
 export function needsFreezeRecord(f: Factory, ref: PlayRef): boolean {
-  const snap = snapshotOf(f, ref);
+  // One that isn't this play's draft is recorded again too.
+  const { snap } = readSnapshot(f, ref);
   const setup = loadSetup(f, ref);
   return !snap?.triggerSettings || !snap.workflowSettings || Object.keys(setup?.audiences ?? {}).some((key) => setup!.audienceFilters[key] === undefined);
 }

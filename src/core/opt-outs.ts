@@ -7,6 +7,8 @@ import { type LivePlay, livePlays, targetOf } from "./live-plays.ts";
 import { sharedMap, startsNow } from "./live-starts.ts";
 import { provenPause } from "./pause-record.ts";
 import type { SnapshotRecord } from "./schemas.ts";
+import { specLists } from "./held-lists.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { playSnapshot } from "./snapshot.ts";
 import { planSuppressionHashes, suppressionListDrift, suppressionListHash, suppressionListSince } from "./suppression.ts";
 
@@ -48,7 +50,7 @@ export function oldLists(f: Factory, client?: string): OldList[] {
     if (!live) return []; // gw check names a play whose publish record can't be read
     const { snap } = playSnapshot(f, live.play, live.kind === "workflow" ? live.workflowId : undefined);
     const lists = suppressionListDrift(f, live.play, snap?.suppressionHashes);
-    const unknown = snap?.suppressionHashes ? [] : Object.keys(planSuppressionHashes(f, live.play));
+    const unknown = snap?.suppressionHashes ? [] : buildsFunction(live.play.deliverable) ? specLists(f, live.play) : Object.keys(planSuppressionHashes(f, live.play));
     return lists.length || unknown.length ? [{ live, ref: live.ref, lists, unknown, sends: sends(snap) }] : [];
   });
 }

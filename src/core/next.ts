@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
@@ -113,13 +114,7 @@ function verifiedReport(f: Factory, play: PlayState): boolean {
   }
 }
 
-function snapshotId(f: Factory, play: PlayState): string {
-  try {
-    return snapshotOf(f, play)?.snapshotId ?? "?";
-  } catch {
-    return "?";
-  }
-}
+const snapshotId = (f: Factory, play: PlayState): string => readSnapshot(f, play).snap?.snapshotId ?? "?";
 
 /** Steps that go on to call Clay, so an expired login stops them. */
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
@@ -238,6 +233,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           replan: true,
           reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
           review: gateReviewFiles(f, play, replan.gate),
+        };
+      }
+      const notOwn = gate === "B" ? readSnapshot(f, play).problem : undefined;
+      if (notOwn) {
+        return {
+          action: "reject_gate",
+          command: `gw reject ${ref} --gate B --comment "build it again and record the draft"`,
+          needsHuman: true,
+          reason: `Gate B can't be approved: ${notOwn}. Rejecting sends the play back to Build, which records its own draft again`,
+          review: gateReviewFiles(f, play, "B"),
         };
       }
       if (play.deliverable !== "workflow") {

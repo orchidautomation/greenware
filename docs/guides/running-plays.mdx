@@ -852,6 +852,23 @@ Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01:
 
 followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when any holdout assertion did not verify (with or without a Gate A waiver), whatever the share; `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
+#### Workflows the draft calls
+
+A draft can call other workflows, and those contact people with the opt-out lists they were built with. So approving Gate B reads what the draft calls, and what those call, and checks each one's lists like this play's own:
+
+- **A play that holds the lists as they are saved now** passes without a question.
+- **A play on an old list** refuses the approval. The message names it, with the command that updates it. There is no override.
+- **A workflow Greenware can't check**, such as one somebody made in Clay, is named, and you decide:
+
+```text
+Opt-out lists not checked: "Their enrichment" (wf_9k2) wasn't made by a play here.
+Did you check those opt-out lists yourself, and publish a workflow that calls them? [y/N] ›
+```
+
+Enter approves nothing. The question is asked only at a terminal (or in the gates popup), so an agent or a script can't answer it: run `gw approve` yourself. Your yes is part of the signed approval. Publish checks again just before it sends anything, and stops if a list changed in between or Clay can't be read.
+
+Clay table functions (`t_…`) aren't plays, so Greenware doesn't ask about them: if one contacts people, check its table in Clay.
+
 ### Changing a published workflow
 
 A new play never replaces a published workflow. It builds a second workflow and cannot edit the first, and Greenware has no unpublish command (the Clay CLI has none), so until you unpublish the old one in Clay, both run on the same trigger: double credits and duplicate CRM writes. So at Gate B, Greenware lists the client's other published workflows that share this play's name (ignoring case and a trailing `v2`) or its trigger source (the same saved segment, signal or Find leads query):

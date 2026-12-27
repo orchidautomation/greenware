@@ -10,6 +10,7 @@ import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "..
 import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
+import { PersonNeeded } from "../core/live-lists.ts";
 import { isHeld } from "../core/hold.ts";
 import { describeSibling, liveSiblingsAtGateB } from "../core/live-workflows.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
@@ -317,6 +318,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             if (choice === "set-aside") return decide({ ...d, comment: joinWords(...e.parts.settled, setAside(e.parts.left.join("\n"))), asIs: [...stood, setAside(e.parts.left.join("\n"))] });
             if (choice === "reject") return d.decision === "rejected" ? decide({ ...d, approveReplan: false }) : sendBack(e.words);
             return leave();
+          }
+          if (e instanceof PersonNeeded && d.agreed === undefined) {
+            for (const line of e.lines) say(line);
+            for (const q of e.questions) if (!isYes(await r.question(`${q} [y/N] › `))) return leave();
+            return decide({ ...d, agreed: e.shown });
           }
           say(`Nothing decided: ${e.message}`, red);
           refused = true;

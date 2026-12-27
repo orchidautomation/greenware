@@ -32,12 +32,13 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { draftDrift, onlyCutDrift } from "./freeze.ts";
+import { draftDrift, onlyCutDrift, rebuildCommand } from "./freeze.ts";
+import { approveCalls } from "./live-lists.ts";
 import { goLiveEdits } from "./golive.ts";
 import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
 import { CUT_COUNTS, type CutCount, cutLine, emptyCuts, loadCutCounts, missingAudiences, previewCuts } from "./cuts.ts";
 import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { readSnapshot, snapshotMismatch, snapshotOf } from "./snapshot.ts";
 import { refuseSecrets, type Vouched } from "./secrets.ts";
 
 /** Artifacts a gate approval is bound to. Changing any of them after approval voids it. */
@@ -295,6 +296,8 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
           : `Copy the original .greenware/secret in (see above), then gw retry ${where}`
       }`;
     }
+    const { problem } = readSnapshot(f, ref);
+    if (problem) return snapshotMismatch(f, ref, problem);
   }
   const setup = workflowA ? setupProblem(f, ref) : null;
   if (setup) return `${setup}, so the engine ignores it and Gate A no longer counts. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then gw retry ${where}`}`;
@@ -362,6 +365,8 @@ export interface GateDecision {
   acceptFailed?: string;
   /** Gate B approval only: workflow ids the person knows stay published next to this play's. */
   ackLive?: string[];
+  /** Gate B approval only: `PersonNeeded.shown`, once a person at a terminal said yes to the opt-out lists nobody could check. */
+  agreed?: string;
   /** Gate B workflow approval only: acknowledge publishing with zero applied client standards (ORCHID-439). */
   ackNoStandards?: boolean;
   /** Set by a standing `--approve` ruling: the ruling is already in feedback/, so it isn't written there again. */
@@ -1410,6 +1415,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (state.deliverable === "workflow") fieldMapWaiver = fieldMapConsent(f, ref, artifactHash, d.waiveFieldMap);
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, { updateAudiences: d.updateAudiences, report: d.report }));
   }
+  // First: every check below reads the draft from snapshot.json, so one that isn't this play's is the reason to give.
+  if (d.gate === "B" && d.decision === "approved") snapshotOf(f, ref);
   if (d.gate === "B" && d.decision === "approved" && state.unruled?.length) {
     // A gw accept --fix rules only on what it names: a needs-a-human finding it left is a person's to rule on before anything publishes.
     const them = state.unruled.length === 1 ? "it" : "them";
@@ -1463,6 +1470,15 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       );
     }
   }
+  // Last, because it may ask: every other reason not to approve has been given by now.
+  let uncheckedCalls: Approval["uncheckedCalls"];
+  if (d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
+    const edits = state.deliverable === "workflow" ? goLiveEdits(f, ref) : [];
+    const snap = snapshotOf(f, ref);
+    if (!snap) throw new FactoryError("Gate B: snapshot.json is missing or was not written by the engine");
+    const open = approveCalls(f, ref, snap.workflowId, typeof edits === "string" ? [] : edits, rebuildCommand(f, ref, "human", "call the updated workflow"), d.agreed);
+    if (open.length) uncheckedCalls = open;
+  }
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
@@ -1477,6 +1493,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),
     acknowledgedLive,
+    uncheckedCalls,
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
@@ -1490,7 +1507,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), uncheckedCalls: approval.uncheckedCalls?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.

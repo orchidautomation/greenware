@@ -21,7 +21,8 @@ import { needsSignalEvents } from "./verify-evidence.ts";
 import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
 import { casesCoverSignal, personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
-import { snapshotOf } from "./snapshot.ts";
+import { rebuildCommand } from "./freeze.ts";
+import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
@@ -457,7 +458,8 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   if (verification.problem) problems.push(verification.problem);
   if (contract.problem) problems.push(contract.problem);
   if (audit.problem && "deliverable" in ref && ref.deliverable === "workflow") problems.push(audit.problem);
-  const snap = snapshotOf(f, ref);
+  const { snap, problem: notOwn } = readSnapshot(f, ref);
+  if (notOwn) problems.push(snapshotMismatch(f, ref, notOwn));
   const publishes = snap?.snapshotId ?? null;
   const play = "deliverable" in ref ? ref : null;
   const assertions: GateBAssertion[] = (verification.value?.verdicts ?? []).map((v) => {
@@ -486,7 +488,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
   }
   if (audiences?.error) problems.push(`could not read the trigger's audience from Clay when the play reached Gate B (${audiences.error})`);
   for (const name of suppressionListDrift(f, ref, snap?.suppressionHashes)) {
-    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with gw reject ${ref.client}/${ref.id} --gate B --to build --comment "rebuild with updated ${name} suppression list"`);
+    problems.push(`suppression list "${name}" changed after Build (this draft still holds the earlier list): rebuild with ${rebuildCommand(f, ref, "human", `rebuild with updated ${name} suppression list`)}`);
   }
   const supplied = play ? signalEventRowIds(f, play.client, `${play.client}/${play.id}`, f.config.clay) : new Set<string>();
   const signalEventRows = [...new Set((verification.value?.runs ?? []).map((x) => x.rowId))].filter((id) => supplied.has(id));

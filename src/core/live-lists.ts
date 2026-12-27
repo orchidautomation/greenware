@@ -4,10 +4,13 @@ import { actionTarget, workflowOwner } from "../clay/actions.ts";
 import { classify } from "../clay/classes.ts";
 import { argParts } from "../clay/clayx.ts";
 import { type Factory, FactoryError } from "./factory.ts";
+import { bareId, calledFunctions } from "./function-contracts.ts";
 import { sha256 } from "./fsutil.ts";
+import type { GoLiveEdit } from "./golive.ts";
 import { canonical } from "./integrity.ts";
 import { isUnread, livePlays, targetOf } from "./live-plays.ts";
 import { type LiveMap, mentions, pages, reachedFrom, readMapSync, Reads, says, startedBy, strings } from "./live-starts.ts";
+import { heldLists } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { listPlays, listPlaysWithProblems, playDir, type PlayRef, refString } from "./play.ts";
 import { quoted } from "./printable.ts";
@@ -19,7 +22,8 @@ import { planSuppressionHashes, suppressionListDrift } from "./suppression.ts";
 /**
  * The one check that nothing starts on an old opt-out list (ORCHID-762). Everything in gw that starts a workflow by
  * something other than Publish asks it: `gw resume`, every `gw action` (startsAfter says what each one can start), and
- * a new filter for a saved audience a live play uses. It looks at every workflow that would run, not only the play
+ * a new filter for a saved audience a live play uses. Gate B and Publish ask it about the workflows a draft calls
+ * (draftCalls). It looks at every workflow that would run, not only the play
  * named: what a schedule's instructions name, and what each of those calls. Publish has its own check, bound to Gate B
  * (gates.ts, freeze.ts), and so have a play's test runs (clayx).
  */
@@ -78,8 +82,8 @@ function claims(f: Factory, client: string): Claims {
   return { byId, lost: lostPlays(f, client) };
 }
 
-/** Why a play may not start on the lists saved now, or null. */
-export function listBlock(f: Factory, play: PlayState, workflowId: string): Block | null {
+/** Why a play may not start on the lists saved now, or null. `steps`: its live versions, as read from Clay. */
+export function listBlock(f: Factory, play: PlayState, workflowId: string, steps: readonly unknown[] = []): Block | null {
   const ref = refString(play);
   const rebuild = `gw idea ${play.client} ${quoted(`change ${ref}: rebuild it with the current opt-out lists`)}`;
   try {
@@ -88,6 +92,11 @@ export function listBlock(f: Factory, play: PlayState, workflowId: string): Bloc
     const old = suppressionListDrift(f, play, snap?.suppressionHashes);
     if (old.length) return { ref, why: `${old.length === 1 ? "an opt-out list" : "opt-out lists"} changed since it went live (${old.map((x) => `"${x}"`).join(", ")}), and it still holds the old one: starting it contacts people on the new list`, next: updateListCommand(play.client, ref, old[0]!) };
     if (snap?.suppressionHashes) return null;
+    // Built before Build recorded a function's lists: its live steps are compared with what is saved.
+    if (buildsFunction(play.deliverable)) {
+      const why = steps.length ? [...new Set(steps.flatMap((g) => heldLists(f, play, g).errors))].join("; ") : "no record says which opt-out lists it holds, and Clay didn't show its live steps";
+      return why ? { ref, why, next: rebuild } : null;
+    }
     const lists = Object.keys(planSuppressionHashes(f, play));
     if (lists.length) return { ref, why: `no record says which version of ${lists.map((x) => `"${x}"`).join(", ")} it holds`, next: updateListCommand(play.client, ref, lists[0]!) };
     return existsSync(join(playDir(f, play), "plan.md")) ? null : { ref, why: "its plan.md is missing, so nobody can tell which opt-out lists it uses", next: rebuild };
@@ -167,7 +176,7 @@ export class ListGuard {
         unchecked.set(id, { id, why: this.whose(id) });
       }
       for (const play of plays) {
-        const block = listBlock(this.f, play, id);
+        const block = listBlock(this.f, play, id, this.map.graphs.get(id));
         if (!block) continue;
         // Nothing updates a retired play, so one that is off too must not hold up a workflow that only calls it.
         const off = play.status === "retired" && this.map.whole && !this.map.live.some((w) => w.id === id);
@@ -390,4 +399,54 @@ export function checkedAudienceUpdate(f: Factory, client: string, args: string[]
     ...(lines.length ? ["Change who they reach?"] : []),
     ...(lines.length > 1 ? ["Did you check those opt-out lists yourself?"] : []),
   ], args, agreed);
+}
+
+/**
+ * The workflows a draft calls, checked as if it started them: the lists each one's play holds, and what those call in
+ * turn. A workflow's id is a whole value in the draft, wherever Clay keeps it, or in what a go-live edit puts there. A
+ * table function (`t_…`) isn't a play, holds no list of its own, and isn't asked about. Throws when Clay can't be read.
+ */
+export function draftCalls(f: Factory, play: PlayRef, who: string, workflowId: string, edits: readonly GoLiveEdit[] = []): ListCheck {
+  const s = new Reads(f, play, who);
+  const graph = s.clay.read(["workflows", "graph", "get", workflowId, "--mode", "full"]);
+  const called = calledFunctions(graph).filter((c) => c.kind === "workflow_function").map((c) => c.id);
+  const named = [...strings(graph), ...strings(edits.map((e) => e.to))].map(bareId).filter((x) => /^wf_[A-Za-z0-9_-]+$/.test(x));
+  const ids = new Set([...called, ...named].filter((id) => id !== workflowId));
+  if (!ids.size) return { blocked: [], unchecked: [] };
+  const map = readMapSync(s);
+  const guard = new ListGuard(f, play.client, map);
+  const run = guard.reach(ids);
+  if (s.unread.length) throw new FactoryError(s.unread[0]!);
+  return guard.check(run);
+}
+
+/** Why a draft that calls other workflows may not go live now, or what nobody could check. `back`: how the play gets a new version of a call. */
+function callsProblem(f: Factory, play: PlayRef, who: string, workflowId: string, edits: readonly GoLiveEdit[], back: string): { why?: string; unchecked: Unchecked[] } {
+  let calls: ListCheck;
+  try {
+    calls = draftCalls(f, play, who, workflowId, edits);
+  } catch (e) {
+    return { why: visible(`couldn't read what this workflow calls, so nobody can tell which opt-out lists would be used: ${(e as Error).message}. Try again once Clay answers`), unchecked: [] };
+  }
+  if (!calls.blocked.length) return { unchecked: calls.unchecked };
+  return { why: visible(`it calls a workflow that would run on an old or unknown opt-out list. ${calls.blocked.map((x) => `${x.ref}: ${x.why}${x.next ? `. Fix it: ${x.next}` : ""}`).join("; ")}. Once that is live, Build makes this one call it: ${back}`), unchecked: calls.unchecked };
+}
+
+/**
+ * Gate B: refuses while something the draft calls holds an old opt-out list, with no override, and asks a person at a
+ * terminal about each one nobody here can check. Returns what they said yes to, for the signed approval.
+ */
+export function approveCalls(f: Factory, play: PlayRef, workflowId: string, edits: readonly GoLiveEdit[], back: string, agreed?: string): Unchecked[] {
+  const { why, unchecked } = callsProblem(f, play, "gw approve", workflowId, edits, back);
+  if (why) throw new StartRefused(`Gate B: ${why}. Nothing was approved.`);
+  ask(notChecked(unchecked), unchecked.length ? ["Did you check those opt-out lists yourself, and publish a workflow that calls them?"] : [], unchecked, agreed);
+  return unchecked;
+}
+
+/** Publish: the same check again, just before anything is sent. What nobody could check must be what Gate B's approval names. */
+export function publishCalls(f: Factory, play: PlayRef, workflowId: string, edits: readonly GoLiveEdit[], back: string, approved: readonly { id: string }[] = []): string | null {
+  const { why, unchecked } = callsProblem(f, play, "gw run", workflowId, edits, back);
+  if (why) return why;
+  const open = unchecked.filter((x) => !approved.some((a) => a.id === x.id));
+  return open.length ? visible(`${notChecked(open).join(" ")} Nobody said yes to that at Gate B. Approve it again there, at a terminal: ${back}`) : null;
 }

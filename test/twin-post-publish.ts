@@ -104,9 +104,9 @@ export function schedule(f: Factory, workflowId: string, periodUnit: string, val
   for (const play of listPlays(f)) if (snapshotOf(f, play)?.workflowId === workflowId) signSnapshot(f, play, (s) => Object.values(s.triggerSettings!).forEach((t) => (t.scheduleConfig = scheduleConfig)));
 }
 
-/** Change what Build recorded and Gate B approved, signed as the engine signs it. */
+/** Change what Build recorded and Gate B approved, signed as the engine signs it. Read as it stands, whoever's it is. */
 export function signSnapshot(f: Factory, ref: PlayRef, fn: (s: SnapshotRecord) => void): void {
-  const { mac: _mac, ...snap } = snapshotOf(f, ref)!;
+  const { mac: _mac, ...snap } = JSON.parse(readFileSync(join(playDir(f, ref), "snapshot.json"), "utf8")) as SnapshotRecord & { mac?: string };
   fn(snap);
   writeFileSync(join(playDir(f, ref), "snapshot.json"), JSON.stringify(signRecord(f.root, snap)));
 }
@@ -180,8 +180,9 @@ export function clonePlay(f: Factory, of: PlayRef, id: string, after = 1000): { 
   const ref = { client: of.client, id };
   const from = JSON.parse(readFileSync(join(playDir(f, of), "published.json"), "utf8")) as { workflowId: string; publishedAt: string };
   cpSync(playDir(f, of), playDir(f, ref), { recursive: true });
-  savePlay(f, { ...loadPlay(f, of), id });
   const workflowId = `wf_${id}`;
+  const play = loadPlay(f, of);
+  savePlay(f, { ...play, id, ...(play.builtDraft ? { builtDraft: { ...play.builtDraft, workflowId } } : {}) });
   editTwin(f, (s) => {
     const w = structuredClone(s.workflows[from.workflowId]!);
     const renamed = JSON.parse(JSON.stringify({ ...w, id: workflowId, name: `${w.name} ${id}` }).replaceAll("trg_twin", `trg_${id}`)) as FullWorkflow;
