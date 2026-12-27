@@ -951,7 +951,7 @@ Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a reco
 - `contract.json: a workflow's decisions go in prereqs.json`: a workflow's questions are asked from `prereqs.json` only, so the ones in `contract.json` would never reach you.
 - `option id … must be a short name for what it does`: a person can answer with an option's name, so it can't be a word they'd type as their own answer, such as `yes`, `no`, `hold` or `later`.
 
-`prereqs.json: risks[0]: …` is about the plan's list of what could stop Build or leave you with nothing. Each needs `effect` (`build_stops`, `nothing_sent` or `nothing_found`), `what` and `youCan`. If Gate A says `The plan names a risk that can't be read`, read `## Risks` in `plan.md` before you approve.
+`prereqs.json: risks[0]: …` is about the plan's list of what could stop Build or leave you with nothing. Each needs `effect` (`build_stops`, `nothing_sent` or `nothing_found`), `what` and `youCan`. `"risks" is missing` means the planner has to say so either way: a list, or `[]` when there is none. A play planned by an older `gw` may have no `risks` at all. Gate A then says `This plan doesn't say whether Build may stop, …`: read `## Risks` in `plan.md`, and you can still approve. If Gate A says `The plan names a risk that can't be read`, read `## Risks` in `plan.md` before you approve.
 
 A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. Text under a heading such as `## Decisions` or `## Rulings` that only states what was settled is fine. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
 
@@ -1179,7 +1179,7 @@ It refuses a difference of two or more (`DSL count X differs from AST count Y`),
 
 ### "Gate A won't change a saved audience without your consent"
 
-The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. Either approve again with the `--update-audience <id>` it names, which changes that audience's filter as you approve ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)), or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
+The plan reuses a saved audience whose filter differs from the one you reviewed. The message shows the difference and `saved X → reviewed Y` records, and nothing was changed or created. Either run the command it prints, with `--update-audience <id>`, which changes that audience's filter as you approve ([changing a saved audience](/guides/running-plays#changing-a-saved-audience)), or reject Gate A and ask for a new audience name. A stage can't pass the flag (`--update-audience changes a saved audience in the client's Clay: it requires a person at the terminal, outside a play stage`), and it applies only to approving a workflow at Gate A.
 
 ### "--update-audience …: the plan of … names no saved audience with that id"
 
@@ -1615,7 +1615,29 @@ The approval file was damaged (a full disk, a killed process, a bad merge), so t
 gw: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. Review it again with gw show acme/lookalikes-01, then approve with the hash it prints.
 ```
 
-`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. Nothing was approved. Run `gw show` again, read the new review, and approve with the new hash. Approving without `--expect` approves whatever is on disk.
+`gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. At Gate A the message goes on with the list as it is now and the command that approves it. At Gate B, run `gw show` again, read the new review, and approve with the new hash.
+
+`Gate A has no record of showing you its list with the hash …` means the hash is right, but the record of what `gw show` printed is gone or was edited. The message prints the list again; read it and run its command.
+
+### "Gate A has something to show you before you say yes"
+
+```txt
+gw: Gate A has something to show you before you say yes, so nothing was approved. Approving starts Build right away:
+Approving also accepts:
+  no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
+If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
+To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
+```
+
+You approved without the hash of a review, and a yes covers something: missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold "<reason>"`; the other lines need a person who has read them.
+
+### "Someone changed the saved audience … in Clay after you were shown it"
+
+The filter in Clay isn't the one Gate A's list showed, so it was left as it is and nothing was approved. The message shows the difference as it is now. Ask who changed it, then run the command it prints to replace the filter with the plan's, or reject Gate A and ask for a new audience name. `Clay didn't show the saved filter … right before it was to be replaced` means Clay couldn't be read at that moment: approve again.
+
+### "Not approved yet: what approving does goes on below what you see"
+
+On the board, `approve` counts once the end of the list has been on screen. Press `↓` or PgDn to its end and type `approve` again. The Herdr popup works the same way: Enter shows the next part. When the window is too small to show the list at all, make it larger, or read it with `gw show <client>/<play>` and run the command it ends with.
 
 ### "Gate A needs your yes to one more thing"
 

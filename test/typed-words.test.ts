@@ -18,7 +18,7 @@ import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -774,7 +774,9 @@ test("a cut that becomes empty as the plan expected is a person's yes, never a s
   expect(() => approve(true)).toThrow("an audience cut has become empty since you were shown the counts");
   expect(loadApproval(t.f, REF, "A")).toBeNull();
   recordedCounts(40);
-  approve();
+  // The count moved, so the refusal shows the list as it is now; the yes is to that list.
+  expect(() => approve()).toThrow("--expect");
+  approveShown(t.f, REF, { waiveGold: "Twin demo has no holdouts" });
   expect(loadApproval(t.f, REF, "A")!.acceptedByYes).toMatchObject([{ kind: "empty_cut" }]);
 });
 

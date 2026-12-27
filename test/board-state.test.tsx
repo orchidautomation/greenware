@@ -11,7 +11,7 @@ import { statusCell } from "../src/cli/views.ts";
 import { checkCachePath } from "../src/core/check.ts";
 import { advance, stopPlay } from "../src/core/engine.ts";
 import { addClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Herdr } from "../src/herdr/cli.ts";
@@ -128,7 +128,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(text(lines)).toMatch(/credits/i);
     expect(text(lines)).toMatch(/^Approving builds on \d+ assumed answers\.$/m);
     expect(text(lines)).toContain("Press a to approve (you type approve to confirm), x to reject with a comment.");
-    expect(last(lines)).toBe("next: gw approve acme/la-01 --gate A");
+    expect(last(lines)).toBe(`next: gw approve acme/la-01 --gate A --expect ${reviewGate(t.f, ref, "A").hash}`);
   });
 
   test("building: nothing needed from you, the stage and its time, the checklist and credits, recent activity", async () => {
@@ -153,7 +153,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
     expect(lines[0]!.text).toBe("⛨ Gate B: review what was built and verified, then approve or reject.");
     expect(text(lines)).toContain("Verification (verification.json)");
     expect(text(lines)).toMatch(/passed/);
-    expect(last(lines)).toBe("next: gw approve acme/la-01 --gate B");
+    expect(last(lines)).toBe(`next: gw approve acme/la-01 --gate B --expect ${reviewGate(t.f, ref, "B").hash}`);
   });
 
   test("stopped: one plain sentence in red, where the full reason is, r to retry, and the fix command", async () => {
@@ -209,7 +209,8 @@ test("the board renders within 100×30: the Now panel's state and its next line 
   expect(frame).toContain(" Now ");
   expect(frame).toContain("Gate A: review the plan");
   expect(frame).toContain("acme/la-01");
-  expect(frame).toMatchSnapshot();
+  // The hash of what was shown is this run's own.
+  expect(frame.replace(/(?<=[│ ])[0-9a-f]{8,}(?=[ │])/g, (hash) => "#".repeat(hash.length))).toMatchSnapshot();
 });
 
 test("the inbox view's Now doesn't repeat the questions at left; the board view's Now still lists them (ORCHID-302)", async () => {

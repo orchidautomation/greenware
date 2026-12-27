@@ -415,7 +415,9 @@ describe("a saved audience someone else changes", () => {
   test("and one Clay doesn't show right before the write is not replaced", async () => {
     const yes = await changes();
     afterFirstRead((n) => (n > 1 ? { stdout: "", stderr: '{"error":{"code":"internal","message":"try again"}}', exitCode: 1 } : undefined));
-    expect(refusal(() => approve(yes))).toContain("nothing was approved");
+    const said = refusal(() => approve(yes));
+    expect(said).toContain("Clay didn't show the saved filter");
+    expect(said).toContain("nothing was approved");
     expect([saved(), loadApproval(t.f, REF, "A")]).toEqual([200, null]);
   });
 
