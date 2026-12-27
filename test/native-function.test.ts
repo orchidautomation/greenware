@@ -456,5 +456,19 @@ test("a function member whose latest node test failed isn't tested, though an ea
   const refused = await runCurrentStage(t.f, ref, { runner: tests("acme.com", 5) });
   expect(refused.stage).toBe("verify");
   expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: its latest node test on this draft failed/);
+  // The failed test is on the second page of the snapshot's runs.
+  const b = json(ref, "build.json");
+  const crowded: Runner = { name: "many tests", async runStage(ctx) {
+    const done = await tests("acme.com", 5).runStage(ctx);
+    // A hundred newer runs of the draft that never reach the member, written as simulated Clay keeps them.
+    const at = join(t.f.root, ".greenware/twin/state.json");
+    const state = JSON.parse(readFileSync(at, "utf8"));
+    const last = Object.values(state.runs as Record<string, { workflowId: string }>).filter((r) => r.workflowId === b.workflowId).at(-1)!;
+    for (let i = 0; i < 100; i++) state.runs[`wfr_later${i}`] = { ...last, id: `wfr_later${i}`, startedAt: new Date(Date.now() + i).toISOString() };
+    writeFileSync(at, JSON.stringify(state));
+    return done;
+  } };
+  expect((await runCurrentStage(t.f, ref, { runner: crowded })).attempts.at(-1)!.errors.join(" ")).toContain("its latest node test on this draft failed");
+  resetForRetry(t.f, ref);
   expect((await runCurrentStage(t.f, ref, { runner: tests(5, "acme.com") })).stage).toBe("gate_b");
 }, 60_000);

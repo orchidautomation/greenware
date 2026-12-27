@@ -11,7 +11,7 @@ import { loadStandards } from "./standards.ts";
 import { shortlistWriteSwitches } from "./standard-constraints.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { z } from "zod";
-import { type Factory, loadClient } from "./factory.ts";
+import { type Factory, loadClient, FactoryError } from "./factory.ts";
 import { nowIso, readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { gateApprovalProblem, isGateApproved, loadApproval } from "./gates.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
@@ -30,7 +30,7 @@ import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, Rout
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, nodeTestError, provenNodes, recordRealRows, rowlessPassErrors, type RunNode, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls } from "./verify-evidence.ts";
+import { draftTriggerTypes, isCommand, nodeTestError, provenNodes, recordRealRows, rowlessPassErrors, type RunNode, runsOnSnapshot, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
@@ -414,18 +414,19 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const nodeTests = rowless ? checked.filter((e) => isCommand(e, "workflows", "nodes", "test") && e.args.includes(wf)) : [];
   if (!receipts.length && !nodeTests.length) return ["No successful test-data run of this function draft through gw clay during Verify"];
   const list = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--status", "completed", "--snapshot-id", snap.snapshotId]);
-  const Runs = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) });
-  const completed = Runs.safeParse(list.json);
+  const completed = z.object({ data: z.array(z.object({ runId: z.string(), status: z.string(), workflow: z.object({ id: z.string() }), workflowSnapshot: z.object({ id: z.string() }) })) }).safeParse(list.json);
   if (list.exitCode || !completed.success) return ["Could not read completed Clay runs with their workflow and snapshot IDs"];
   const validRuns = new Set(completed.data.data.filter((r) => r.status === "completed" && r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId));
   const nodesOf = (runId: string) => (clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]).json as { nodes?: RunNode[] } | undefined)?.nodes ?? [];
   // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
   let ended: string[] = [];
   if (nodeTests.length && f.config.clay === "twin") {
-    const every = checkRead(f, play, "verify", ["workflows", "runs", "list", wf, "--snapshot-id", snap.snapshotId, "--limit", "100"]);
-    const runs = Runs.safeParse(every.json);
-    if (every.exitCode || !runs.success) return ["Could not read the Clay runs on the reviewed snapshot"];
-    ended = runs.data.data.filter((r) => r.workflow.id === wf && r.workflowSnapshot.id === snap.snapshotId).map((r) => r.runId);
+    try {
+      ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+    } catch (e) {
+      if (e instanceof ClayUnavailableError || !(e instanceof FactoryError)) throw e;
+      return [e.message];
+    }
   }
   /** The members whose latest node test proves nothing, and why. */
   const badTests = new Map(target.nodeIds.filter((id) => nodeTests.some((e) => e.args.includes(id))).flatMap((id) => {

@@ -12,7 +12,7 @@ const HOST = "https?:\\/\\/(?:login|test)\\.salesforce\\.com";
 const MENTION = /(?:login|test)\.salesforce\.com/i;
 /** Only the address, as a base that a path is added to. */
 const BASE = new RegExp(`^\\s*${HOST}\\/?\\s*$`, "i");
-/** A path the sign-in host does answer: tokens, identity and sign-in itself. */
+/** Paths the sign-in host does answer: tokens, identity and sign-in itself. */
 const ANSWERS = "(?:services|id|secur|setup|saml|packaging|\\?|\\.well-known|login)";
 const RECORD_PATH = new RegExp(`^\\/(?!${ANSWERS})`, "i");
 /** The address with a record's path already on it: what follows is a value, or Lightning's own path. */
@@ -163,6 +163,30 @@ function takesAnother(s: readonly Token[], name: string, known: Known): boolean 
     ((is(value[i - 1], "[") && i > 1 && !is(value[i - 2], "context")) || (is(value[i - 1], "(") && is(value[i - 2], "get") && !is(value[i - 4], "context"))));
 }
 
+/** Whether a statement puts a path the sign-in host answers after the address: `base + "/services/oauth2/token"`. */
+function signsIn(s: readonly Token[], known: Known): boolean {
+  const answers = new RegExp(`^\\/?${ANSWERS}`, "i");
+  return s.some((t, i) => {
+    if (t.format) for (const m of t.text.matchAll(/\{([^{}]+)\}/g)) if (answers.test(t.text.slice(m.index + m[0].length)) && givesAddress(m[1]!, known)) return true;
+    const end = addressAt(s, i, known);
+    if (end === null) return false;
+    const at = past(s, end);
+    const path = s[at + 1];
+    return is(s[at], "+", ",") && path?.kind === "string" && (path.text === "/" ? servicesNext(s, at + 2) : answers.test(path.text));
+  });
+}
+
+/**
+ * Whether the address in `name`, given on `line`, only signs in: it is used for that, no record's link is made of it, and
+ * then the name takes the answer's own address. Given another value with no sign-in between, a link can still get this one.
+ */
+function onlySignsIn(list: readonly Token[][], line: number, name: string, known: Known): boolean {
+  const later = list.slice(line + 1);
+  const next = later.findIndex((s) => takesAnother(s, name, known));
+  const own = { names: new Set([name]), inputs: new Set<string>() };
+  return next >= 0 && later.slice(0, next + 1).some((s) => signsIn(s, own)) && !later.slice(0, next + 1).some((s) => makesLink(s, own));
+}
+
 interface Read { link: boolean; outputs: Set<string> }
 
 /** What a code step does with the sign-in address: whether it makes a record's link of it, and which outputs pass it on. */
@@ -201,8 +225,7 @@ function readCode(code: string, inputs: ReadonlySet<string>): Read {
         const mark = s[from - 1];
         const target = s[from - 2];
         if (is(mark, "=", ":=") && target?.kind === "name") {
-          // Signed in there, then given the org's own address: which one a link gets isn't certain.
-          if (!list.slice(line + 1).some((later) => takesAnother(later, target.text, known))) names.add(target.text);
+          if (!onlySignsIn(list, line, target.text, known)) names.add(target.text);
         }
         else if (is(mark, "=") && is(target, "]") && s[from - 3]?.kind === "string") outputs.add(s[from - 3]!.text);
         else if (is(mark, ":") && target?.kind === "string") outputs.add(target.text);

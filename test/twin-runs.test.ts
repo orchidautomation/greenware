@@ -383,6 +383,13 @@ test("a step real Clay would fail says so on the step that calls it: through fun
       expect({ list, name: n.nodeName, marked: n.clayWouldFail !== undefined, note: n.simulatorNote }).toEqual({ list, name: n.nodeName, marked, note: expect.stringContaining("REAL CLAY WOULD FAIL THIS STEP") });
     }
   }
+  // What it hands on is what real Clay would: the items that are left, in order.
+  const d3 = draft({ triggerType: "manual", inputSchema: inputs({ list: { type: "array" } }) });
+  const kept = d3.node({ ...some, code: some.code.replace('== "a"', '!= "b"'), listFailureMode: "ignore_errors", listEntriesRef: { sourceNodeId: d3.start, path: "$.list" }, incomingEdges: [{ sourceNode: d3.start }] });
+  const counted = d3.node({ nodeType: "code", name: "Count", code: 'def handler(context):\n    return {"n": len(context.get_input("all"))}\n', inputSchema: inputs({ all: pin(kept, "$.results", "array") }), outputSchema: { n: "number" }, incomingEdges: [{ sourceNode: kept }] });
+  const [three] = run(d3.wf, [{ inputs: { list: ["a", "b", "c"] } }]) as [string];
+  expect(steps(d3.wf, three, "--node-id", kept, "--parent-only")[0]).toMatchObject({ status: "completed", stepOutputs: { results: [{ v: "x" }, { v: "x" }] }, mapReduceStats: { totalEntries: 3, successCount: 2, failedCount: 1 }, statusDetail: expect.stringMatching(/REAL CLAY WOULD FAIL THIS STEP.*1 of 3 items failed and were left out/) });
+  expect(steps(d3.wf, three, "--node-id", counted)[0]!.stepOutputs).toEqual({ n: 2 });
   // Nothing is marked where real Clay would run it too.
   const d = draft(takes);
   d.node({ nodeType: "code", name: "Fine", code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" }, incomingEdges: [{ sourceNode: d.start }] });

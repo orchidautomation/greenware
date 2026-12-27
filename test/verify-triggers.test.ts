@@ -188,7 +188,7 @@ test("no rows, rows through another trigger, another node or a trigger the plan 
 }, 60_000);
 
 /** Three real rows through "Enrich", "Score" and a check beside them; A1 passes on `cite`. `enrich` is the first step's code and outputs. */
-async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "node test" = "rows", again?: object | ((test: (...flags: string[]) => void, sourceRun: () => string) => void)) {
+async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "node test" = "rows", again?: object | ((test: (...flags: string[]) => string, sourceRun: () => string) => void)) {
   const { f, ref } = draft("audience_scheduled");
   const o = { factory: f, client: loadClient(f, "acme"), play: ref, mode: "twin" as const };
   const ok = (stage: "build" | "verify", ...args: string[]) => {
@@ -212,7 +212,7 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
     const r = ok("verify", "workflows", "test-data", "run", wf, "--trigger", trigger.id, "--rows", some.join(","));
     return r.runs?.map((x: any) => ({ runId: x.workflowRunId, rowId: x.rowId })) ?? r.data.map((x: any) => ({ runId: x.run.id, rowId: x.row.id }));
   }) : [];
-  const test = (...flags: string[]) => void ok("verify", "workflows", "nodes", "test", wf, ids[cite], ...flags);
+  const test = (...flags: string[]) => ok("verify", "workflows", "nodes", "test", wf, ids[cite], ...flags).runId as string;
   if (typeof again === "function") again(test, () => {
     const r = ok("verify", "workflows", "test-data", "run", wf, "--trigger", trigger.id, "--rows", rows[0]!);
     return r.runs?.[0].workflowRunId ?? r.data[0].run.id;
@@ -253,6 +253,13 @@ test("a node test that starts from a run real Clay would not have finished prove
   expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", run()))).toContain(bad);
   expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", run(), "--from-here"))).toContain(bad);
   expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", run(), "--inputs", '{"v":"x"}'))).toBe("");
+  // That test's own run holds the step alone, with the same value and none of the steps it came from.
+  const again = await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", test("--source-run", test("--source-run", run()))));
+  expect(again).toContain(bad);
+  expect(again.split("it reads a source run").length - 1).toBe(1);
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", test("--source-run", run()), "--from-here"))).toContain(bad);
+  expect(await stepPass("Score", BLIND, "node test", (test, run) => test("--source-run", test("--source-run", run()), "--inputs", '{"v":"x"}'))).toBe("");
+  expect(await stepPass("Score", SOUND, "node test", (test, run) => test("--source-run", test("--source-run", run())))).toBe("");
 }, 60_000);
 
 test("a node test that failed last is no proof, whatever an earlier one said (ORCHID-782)", async () => {

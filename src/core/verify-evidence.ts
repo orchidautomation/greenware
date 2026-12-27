@@ -178,7 +178,8 @@ export function needsSignalEvents(f: Factory, play: PlayState): boolean {
 }
 
 /** Every run of the workflow on one snapshot, from `runs list --snapshot-id`: live `runs get` names no snapshot, so this is the only proof a cited run tested that draft. */
-function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
+/** Every run on a snapshot, however it ended, newest first. */
+export function runsOnSnapshot(f: Factory, play: PlayState, workflowId: string, snapshotId: string): Set<string> {
   const ids = new Set<string>();
   let cursor: string | undefined;
   do {
