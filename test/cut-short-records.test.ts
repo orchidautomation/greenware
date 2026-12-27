@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runDoctor } from "../src/cli/doctor.ts";
 import { soundStep } from "../src/cli/views.ts";
 import { loadResources } from "../src/clay/resources.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
@@ -13,7 +14,7 @@ import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { decideGate, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { playDamage } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadPrereqs, loadSetup } from "../src/core/setup.ts";
 import type { PlayState } from "../src/core/schemas.ts";
@@ -52,7 +53,12 @@ beforeAll(async () => {
   keep("gateB");
   t.cleanup();
 });
-afterEach(() => t?.cleanup());
+const home = process.env.GW_HOME;
+afterEach(() => {
+  if (home === undefined) delete process.env.GW_HOME;
+  else process.env.GW_HOME = home;
+  t?.cleanup();
+});
 afterAll(() => {
   for (const dir of Object.values(saved)) rmSync(dir, { recursive: true, force: true });
 });
@@ -214,6 +220,7 @@ async function paste(line: string) {
 
 for (const [from_, state, way] of [
   ["gateA", { stage: "plan", status: "ready" }, "gw run acme/la-01"],
+  ["gateA", { stage: "clarify", status: "waiting_human" }, "gw run acme/la-01"],
   ["gateA", { stage: "gate_a", status: "blocked" }, "gw retry acme/la-01 --from plan"],
   ["approved", {}, 'gw stop acme/la-01 --comment "a file of the plan is damaged" && gw reopen acme/la-01 --gate A --comment "write the damaged file again"'],
   ["approved", { status: "running" }, 'gw stop acme/la-01 --force --comment "a file of the plan is damaged" && gw reopen acme/la-01 --gate A --comment "write the damaged file again"'],
@@ -231,17 +238,77 @@ for (const [from_, state, way] of [
   });
 }
 
-test("a cut-short prereqs.json of a published play: git is the way back, and no command that gw refuses is named", async () => {
-  from("gateB");
-  const d = { gate: "B", decision: "approved", acceptUnverified: "The sample client has no holdout data", ackNoStandards: true, asIs: true } as const;
-  decideShown(t.f, ref, d);
-  await advance(t.f, ref, { runner });
-  expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
+/** A play whose workflow is live, stopped at Document. */
+async function published(state: Partial<PlayState> = { stage: "document", status: "blocked" }) {
+  if (!saved.done) {
+    from("gateB");
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The sample client has no holdout data", ackNoStandards: true, asIs: true });
+    await advance(t.f, ref, { runner });
+    expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
+    keep("done");
+    t.cleanup();
+  }
+  from("done");
+  savePlay(t.f, { ...loadPlay(t.f, ref), ...state });
+}
+const copy = () => at(".greenware/approved/A.json");
+const putBack = () => readEvents(t.f, ref).flatMap((e) => (e.data.putBack ? [e.data.putBack as { files: string[]; kept: string[] }] : []));
+const BY_GIT = "Restore it from git or a backup, then gw retry acme/la-01. acme/la-01 is already published, so gw doesn't plan it again. With neither, leave the play as it is: its workflow stays in Clay as published, and only the play's write-up is missing";
+
+for (const [file, damage] of [["prereqs.json", cut], ["prereqs.json", (path: string) => rmSync(path)], ["contract.json", cut], ["plan.md", cut]] as const) {
+  test(`${file} of a published play is ${damage === cut ? "cut short" : "gone"} and git has no copy: gw retry puts back what Gate A approved and finishes the play`, async () => {
+    await published();
+    const whole = readFileSync(at(file), "utf8");
+    damage(at(file));
+    if (file === "prereqs.json" && damage === cut) {
+      expect(() => loadPrereqs(playDir(t.f, ref))).toThrow("To put back the copy kept when Gate A was approved: gw retry acme/la-01. If it stops here again, restore the file from git or a backup first. acme/la-01 is already published, so gw doesn't plan it again");
+    }
+    const broken = damage === cut ? readFileSync(at(file), "utf8") : null;
+    const { code, said } = await paste("gw retry acme/la-01");
+    expect(code).toBe(0);
+    expect(said).toContain(`Put back ${file} as Gate A approved it, from the copy kept then.${broken === null ? "" : " What was there is in .greenware/approved/replaced/"}`);
+    expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
+    // With the verdicts Verify wrote into the contract since.
+    expect(readFileSync(at(file), "utf8")).toBe(whole);
+    const [put, ...more] = putBack();
+    expect([put!.files, more]).toEqual([[file], []]);
+    expect(put!.kept.map((x) => readFileSync(at(x), "utf8"))).toEqual(broken === null ? [] : [broken]);
+  });
+}
+
+test("the copy of what Gate A approved is used only when it is exactly that, and only for a published play", async () => {
+  for (const spoil of [
+    () => writeFileSync(copy(), readFileSync(copy(), "utf8").replace("lookalike", "another")),
+    () => cut(copy()),
+    () => rmSync(copy()),
+    // An approval nobody signed.
+    () => writeFileSync(at("approvals/A.json"), readFileSync(at("approvals/A.json"), "utf8").replace('"by": "', '"by": "x')),
+  ]) {
+    await published();
+    spoil();
+    cut(at("prereqs.json"));
+    const left = readFileSync(at("prereqs.json"), "utf8");
+    await paste("gw retry acme/la-01");
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "document", status: "blocked" });
+    expect([readFileSync(at("prereqs.json"), "utf8"), putBack()]).toEqual([left, []]);
+    t.cleanup();
+  }
+  // Before Publish an edited plan is the person's to approve again, never undone.
+  from("approved");
+  writeFileSync(at("plan.md"), `${readFileSync(at("plan.md"), "utf8")}\nEdited.\n`);
+  expect((await advance(t.f, ref, { runner, maxSteps: 1 })).status).toBe("blocked");
+  expect(readFileSync(at("plan.md"), "utf8")).toEndWith("Edited.\n");
+  expect(putBack()).toEqual([]);
+});
+
+test("a cut-short prereqs.json of a published play without a copy: git or a backup is the way back, and no command that gw refuses is named", async () => {
+  await published({});
+  rmSync(copy());
   const whole = readFileSync(at("prereqs.json"), "utf8");
   cut(at("prereqs.json"));
   expect(printed({})).toBe("Restore it from git. acme/la-01 is finished, so gw doesn't plan it again");
   expect(() => reopenGate(t.f, ref, { gate: "A", comment: "write the damaged file again" })).toThrow("This play is finished");
-  expect(printed({ stage: "document", status: "blocked" })).toBe("Restore it from git, then gw retry acme/la-01. acme/la-01 is already published, so gw doesn't plan it again");
+  expect(printed({ stage: "document", status: "blocked" })).toBe(BY_GIT);
   // Retried without the file, it stops, and gw reopen isn't the step: it refuses a published play.
   const { said } = await paste("gw retry acme/la-01");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "document", status: "blocked" });
@@ -249,10 +316,24 @@ test("a cut-short prereqs.json of a published play: git is the way back, and no 
   expect(step().reason).toContain("the play is already published");
   expect(step().reason).toContain("restore the changed file from git, then retry");
   expect(said).not.toContain("gw reopen");
-  expect((await paste("gw show acme/la-01")).said.replace(/\s+/g, " ")).toContain("Restore it from git, then gw retry acme/la-01.");
+  expect((await paste("gw show acme/la-01")).said.replace(/\s+/g, " ")).toContain(BY_GIT);
   writeFileSync(at("prereqs.json"), whole);
   expect((await paste("gw retry acme/la-01")).code).toBe(0);
   expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
+});
+
+test("gw doctor never says to move a play out of plays/ once its workflow may be live", async () => {
+  const fix = () => { process.env.GW_HOME = t.f.root; return runDoctor().find((c) => c.name === "play acme/la-01")?.fix; };
+  await published({});
+  writeFileSync(at("state.json"), "{");
+  expect(fix()).toBe("restore plays/acme/la-01/state.json from git or a backup, then run gw doctor again. Leave plays/acme/la-01 where it is: its workflow may be live, and gw knows of it only from there");
+  // Approved at Gate B: the publish may have been sent.
+  rmSync(at("published.json"));
+  expect(fix()).toContain("its workflow may be live");
+  t.cleanup();
+  from("gateB");
+  writeFileSync(at("state.json"), "{");
+  expect(fix()).toBe("restore plays/acme/la-01/state.json from git, or move plays/acme/la-01 out of plays/, then run gw doctor again");
 });
 
 test("a cut-short approval before Build never counts: the user approves again, or restores the file", async () => {

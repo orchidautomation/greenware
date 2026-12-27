@@ -6,6 +6,7 @@ import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPen
 import { carryOut, saidOfNamed } from "../clay/answers.ts";
 import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
+import { hasApprovedCopy } from "./approved-files.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
@@ -63,7 +64,11 @@ function againFrom(dir: string): string {
   // A published play is never planned again: that would only build a second workflow (gw reopen refuses it).
   const over = status === "done" ? "finished" : status === "retired" ? "retired" : null;
   if (over || stage === "document" || existsSync(join(dir, "published.json"))) {
-    return `Restore it from git${over ? "" : `, then gw retry ${ref}`}. ${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+    const why = `${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+    if (over) return `Restore it from git. ${why}`;
+    return hasApprovedCopy(dir, "prereqs.json")
+      ? `To put back the copy kept when Gate A was approved: gw retry ${ref}. If it stops here again, restore the file from git or a backup first. ${why}`
+      : `Restore it from git or a backup, then gw retry ${ref}. ${why}. With neither, leave the play as it is: its workflow stays in Clay as published, and only the play's write-up is missing`;
   }
   const again = '--comment "write the damaged file again"';
   // What gw retry and gw reopen take is a play that has stopped.
@@ -73,7 +78,8 @@ function againFrom(dir: string): string {
     : stage === "gate_a" ? `${stop}gw retry ${ref} --from plan`
     : ["build", "verify", "audit", "gate_b", "publish"].includes(String(stage)) ? `${stop}gw reopen ${ref} --gate A ${again}`
     : status === "running" ? `${stop}gw retry ${ref}`
-    : `gw ${status === "ready" ? "run" : "retry"} ${ref}`;
+    // One that waits for answers to its questions hasn't stopped, so there is nothing to retry.
+    : `gw ${status === "ready" || status === "waiting_human" ? "run" : "retry"} ${ref}`;
   return `Restore it from git, or have it written again: ${way}`;
 }
 

@@ -1,8 +1,8 @@
 import { answersInTheWay, type AnyCall, carryOut, changedSince, contradicted, type Late, lateLine, takenFor, unconfirmed } from "../clay/answers.ts";
-import { checkUse, clayReads, lookAtPending, pendingCreate, whatItCreates } from "../clay/clayx.ts";
+import { askedFor, checkUse, clayReads, lookAtPending, pendingCreate, whatItCreates } from "../clay/clayx.ts";
 import { confirmable, type Found, foundLine, whyNot } from "../clay/made-by.ts";
 import { callName, isRegistered, lookFor, madeBy, recordedBy, saidCalls, type SaidCall, settledAs, type Shown, stillThere, unreadWords } from "../clay/said.ts";
-import { addResource, type FactoryResource, forgetMadeBy, loadResources } from "../clay/resources.ts";
+import { addResource, type FactoryResource, forgetMadeBy, loadResources, updateResources } from "../clay/resources.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isPublishCall, type LedgerCall, type LedgerResolution, type LedgerStart, readLedger, type ResolutionOutcome, resolveInterruptedCall } from "./ledger.ts";
 import { stageDef } from "./pipeline.ts";
@@ -113,6 +113,8 @@ function mayAnswerAgain(f: Factory, clientId: string, callId: string, outcome: R
     const said = c!.resolution;
     return said?.outcome === "happened" ? { by: said, shows: [taken.id], words: `Greenware had taken the ${taken.kind} ${taken.id} for it` } : null;
   }
+  // gw was killed while Clay made it, so it never asked about this one. What the person names is checked like any other (recordAnswer).
+  if (use && c && cutOff(f, clientId, c)) return c.resolution ? { by: c.resolution, shows: [], words: "Greenware didn't know which one it made" } : null;
   if (!first) {
     if (use && c && !builds(c) && whatItCreates(c.args)) throw new FactoryError(`Greenware no longer looks for what call ${callId} made: when it looked, Clay showed nothing of that name, and it uses only what the play made after that. So it doesn't use ${use}. If ${use} is what the call made, record where it is: gw client resolve-call ${clientId} ${callId} happened --note "<where it is in Clay>". Then change it in Clay yourself if it shouldn't run. Nothing was recorded.`);
     if (use) throw new FactoryError(`--use confirms one that Greenware has shown you, so record that it happened first, without it: gw client resolve-call ${clientId} ${callId} happened`);
@@ -145,6 +147,12 @@ function asked(f: Factory, clientId: string, callId: string) {
   const c = callOf(f, clientId, callId);
   if (c && builds(c)) return undefined;
   return pendingCreate(asPerson(f, clientId), callId);
+}
+/** What a create asked for that was cut off with gw itself: only its started line is on record, so no entry was left to ask about. */
+export function cutOff(f: Factory, clientId: string, c: AnyCall): FactoryResource | undefined {
+  if (!("phase" in c) || !c.play || c.mode !== f.config.clay || builds(c)) return undefined;
+  const made = askedFor({ ...asPerson(f, clientId), stage: c.stage as "gate_a", play: parseRef(c.play) }, c.args, { call: c.callId, since: c.ts });
+  return made ? { ...made, id: `pending:${c.callId}`, createdAt: c.ts, pending: true } : undefined;
 }
 const AGENTS = ["build", "verify"];
 /** Build's own workflows and audiences: what they made is shown as the person answers, and settled when the stage starts. */
@@ -207,12 +215,14 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
   const late = carryOut(f, client);
   const known = callOf(f, clientId, callId);
   const prior = known?.resolution;
-  if (known && prior && sameAnswer(prior, outcome, o)) {
+  const found = takenFor(f, client, callId);
+  const cut = known && !found && o.use ? cutOff(f, clientId, known) : undefined;
+  // One that was cut off is on record only once gw has registered it, which a run that was cut off didn't get to.
+  if (known && prior && !cut && sameAnswer(prior, outcome, o)) {
     const again = answeredAlready(f, clientId, { ...known, callId, resolution: prior }, late, o.use);
     if (again) return again;
   }
   if (known && prior?.outcome === "did-not-happen" && outcome === "happened" && !isPublishCall(known)) throw new FactoryError(finalNo(f, clientId, known, prior, o.use));
-  const found = takenFor(f, client, callId);
   const other = found && (outcome === "did-not-happen" || (o.use !== undefined && o.use !== found.resource.id));
   if (known && found && other && !builds(known)) {
     const { kind, id, name } = found.resource;
@@ -224,7 +234,7 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
   // An answer that can no longer be followed is refused, never recorded and then ignored.
   const refused = known && taken && other ? tooLate(f, clientId, known, taken) : null;
   if (refused) throw new FactoryError(refused);
-  const pending = asked(f, clientId, callId) ?? (known && taken && !builds(known) ? { ...taken, call: callId } : undefined);
+  const pending = asked(f, clientId, callId) ?? (known && taken && !builds(known) ? { ...taken, call: callId } : undefined) ?? cut;
   // Looked up before anything is recorded: a wrong id would hand gw something of the person's own.
   const confirmed = pending && o.use ? checkUse(asPerson(f, clientId), pending, o.use) : undefined;
   if (confirmed && "refused" in confirmed) throw new FactoryError(`${confirmed.refused} Nothing was recorded.${confirmed.not ? ` If the create made nothing: gw client resolve-call ${clientId} ${callId} did-not-happen` : ""}`);
@@ -239,6 +249,11 @@ export function recordAnswer(f: Factory, clientId: string, callId: string, outco
   const kept = taken && outcome === "happened" && !o.use && known && !builds(known) ? taken : undefined;
   const call = resolveInterruptedCall(f, clientId, callId, outcome, { ...o, ...(second ? { clayShows: second.shows } : {}), ...(uses ? { showed: uses.id } : kept ? { showed: kept.id } : {}), ...(not && (outcome === "did-not-happen" || not.length) ? { not } : {}) });
   try {
+    if (cut && confirmed) {
+      const { pending: _pending, call: _call, ...rest } = cut;
+      // Beside another create of that name that is still open: this one's answer doesn't settle it.
+      updateResources(f, client, (all) => [...all.filter((r) => r.pending || r.kind !== cut.kind || r.id !== confirmed.found.id), { ...rest, id: confirmed.found.id, fromCall: callId, takenAt: new Date().toISOString() }]);
+    }
     carryOut(f, client);
   } catch (e) {
     if (!(e instanceof FactoryError)) throw e;

@@ -64,6 +64,7 @@ import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { readyFlag } from "./ready-reason.ts";
+import { putBackApproved } from "./approved-files.ts";
 import { acceptanceIds, isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
@@ -1464,6 +1465,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
+  putBackApproved(f, play);
   const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return play.askAgain ? backToGateB(f, play, play.askAgain) : openGate(f, play);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
@@ -1940,6 +1942,7 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
   try {
     const stopped = loadPlay(f, ref);
     const reset = resetHeld(f, ref, from, inspected, opts);
+    putBackApproved(f, reset); // here too, so that gw retry can say so
     return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
   } finally {
     lease.release();

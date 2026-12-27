@@ -1,5 +1,6 @@
 import { checkAdvice, ownWords, refuseAdvice } from "./advice.ts";
 import { writeSignedRecord } from "./artifacts.ts";
+import { keepApproved } from "./approved-files.ts";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -109,8 +110,8 @@ export interface GateFingerprint {
   files: Record<string, string>;
 }
 
-export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): GateFingerprint {
-  const dir = playDir(f, ref);
+/** `dir`: where the play's files are read, for a set of them that isn't in its folder yet (approved-files.ts). */
+export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, dir = playDir(f, ref)): GateFingerprint {
   const { deliverable, planAsks } = loadPlay(f, ref);
   const files: Record<string, string> = {};
   const parts = gateArtifacts(deliverable, gate).flatMap((entry) => {
@@ -186,8 +187,8 @@ function fieldMapChanges(f: Factory, ref: PlayRef): { changed: string[]; problem
   return { changed: [...new Set([...before.keys(), ...after.keys()])].filter((c) => before.get(c) !== after.get(c)).sort(), problem: null };
 }
 
-export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false): string {
-  return gateFingerprint(f, ref, gate, rejecting).hash;
+export function gateHash(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, dir?: string): string {
+  return gateFingerprint(f, ref, gate, rejecting, dir).hash;
 }
 
 /**
@@ -369,7 +370,7 @@ export function gateChangesSince(f: Factory, ref: PlayRef, gate: "A" | "B", expe
 }
 
 /** The approved meaning of a contract: assertion definitions without verdict fields, and the decisions put to the person. */
-function contractDefinitions(text: string): string {
+export function contractDefinitions(text: string): string {
   try {
     const raw = JSON.parse(text);
     const c = Contract.parse(raw);
@@ -2826,6 +2827,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Before the approval, so Build never starts on a list without them, and so the approval says what the gate shows with them. If it then fails, what the person said about their reps still holds.
     repsSaid?.save().forEach((line) => d.report?.(line));
     approval = recorded();
+    if (d.gate === "A" && d.decision === "approved") keepApproved(f, state, artifactHash);
     writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
   } catch (e) {
     // The update and the decision land together or neither does.
