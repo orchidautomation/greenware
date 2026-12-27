@@ -309,28 +309,41 @@ test("a stop cut short at any of its writes leaves no approval to go on with, an
   }
 }, 60_000);
 
-test("an approval is finished only under the client decisions the play goes by", async () => {
+test("a client decision added, changed or gone since an approval sends an interrupted one back to its gate, with the keys", async () => {
   const at = await points;
-  /** The play killed right after the yes, with the client's rep list and a decision nothing in the play names. */
-  const approved = async (gate: "A" | "B") => {
-    const f = copy(at[gate === "A" ? "gateA" : "gateB"]);
-    decide(f, "acme", { key: "routing.reps", value: "Dana Whitfield, Lee Moreno", by: "sam" });
-    decide(f, "acme", { key: "reporting.channel", value: "#zz-weekly-numbers", by: "sam" });
-    writeFileSync(join(playDir(f, ref), "breakdown.md"), `${readFileSync(join(playDir(f, ref), "breakdown.md"), "utf8")}\nReps in turn: Dana Whitfield, then Lee Moreno.\n`);
-    await killedAt(f, ref, `approvals/${gate}.json`, () => decideGate(f, ref, gate === "A" ? A : B));
-    expect(loadApproval(f, ref, gate)?.decision).toBe("approved");
-    return f;
-  };
+  const log = (f: Factory) => join(f.root, "clients", "acme", "decisions.jsonl");
+  const cases: [string, (f: Factory) => unknown, string][] = [
+    ["a new exclusion", (f) => decide(f, "acme", { key: "contacts.do_not_contact", value: "northwind.example, globex.example: legal says never contact", by: "sam" }), "the client decision contacts.do_not_contact"],
+    ["a name added to one", (f) => decide(f, "acme", { key: "accounts.never_contact", value: "initech.example, globex.example", by: "sam" }), "the client decision accounts.never_contact"],
+    ["other reps", (f) => decide(f, "acme", { key: "routing.reps", value: "Kim Osei, Ana Ruiz", by: "sam" }), "the client decision routing.reps"],
+    ["another size", (f) => decide(f, "acme", { key: "icp.employees", value: "50-500", by: "sam" }), "the client decision icp.employees"],
+    ["one gone, one new", (f) => (writeFileSync(log(f), readFileSync(log(f), "utf8").split("\n").filter((l) => !l.includes("icp.employees")).join("\n")), decide(f, "acme", { key: "zz.unrelated", value: "x1", by: "sam" })), "the client decision icp.employees; the client decision zz.unrelated"],
+  ];
   for (const gate of ["A", "B"] as const) {
-    const changed = await approved(gate);
-    decide(changed, "acme", { key: "routing.reps", value: "Dana Whitfield, Kim Osei", by: "sam" });
-    const back = await advance(changed, ref, { runner, maxSteps: 0 });
-    expect([back.stage, back.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
-    expect(back.statusMessage).toContain("Changed: the client decision routing.reps.");
-    const unrelated = await approved(gate);
-    decide(unrelated, "acme", { key: "reporting.channel", value: "#zz-monthly-numbers", by: "sam" });
-    expect((await advance(unrelated, ref, { runner, maxSteps: 0 })).stage).toBe(gate === "A" ? "build" : "publish");
+    const base = copy(at[gate === "A" ? "gateA" : "gateB"]);
+    for (const [key, value] of [["accounts.never_contact", "initech.example"], ["routing.reps", "Dana Whitfield, Lee Moreno"], ["icp.employees", "200-2000"]] as const) decide(base, "acme", { key, value, by: "sam" });
+    await killedAt(base, ref, `approvals/${gate}.json`, () => decideGate(base, ref, gate === "A" ? A : B));
+    for (const [what, change, names] of cases) {
+      const f = copy(base.root);
+      change(f);
+      const back = await advance(f, ref, { runner, maxSteps: 0 });
+      expect([what, back.stage, back.status]).toEqual([what, gate === "A" ? "gate_a" : "gate_b", "gate"]);
+      expect(back.statusMessage).toContain(`Changed: ${names}.`);
+    }
+    // Nothing decided since: the same approval goes on.
+    expect((await advance(base, ref, { runner, maxSteps: 0 })).stage).toBe(gate === "A" ? "build" : "publish");
   }
+}, 60_000);
+
+test("a play v0.20.1 left at Publish whose stop was cut short is reopened, never retried for good", async () => {
+  const f = copy((await points).publish);
+  savePlay(f, { ...loadPlay(f, ref), status: "gate" });
+  await killedAt(f, ref, "approvals/B.json", () => stopPlay(f, ref, { comment: NO }));
+  const stuck = await advance(f, ref, { runner });
+  expect([stuck.stage, stuck.status, existsSync(join(playDir(f, ref), "published.json"))]).toEqual(["publish", "blocked", false]);
+  expect(nextStep(f, stuck).command).toStartWith("gw reopen acme/p-01 --gate B --comment ");
+  reopenGate(f, ref, { gate: "B", comment: "check it again before anything is sent" });
+  expect([loadPlay(f, ref).stage, loadPlay(f, ref).status]).toEqual(["build", "ready"]);
 }, 60_000);
 
 test("an approval that no longer applies keeps the person's words and enters the history", async () => {
@@ -384,7 +397,9 @@ test("stopping a play v0.20.1 left half approved puts it back at the gate, and i
   savePlay(f, { ...loadPlay(f, ref), status: "gate" });
   await stopPlay(f, ref, { comment: NO });
   resetForRetry(f, ref);
+  expect(loadPlay(f, ref).statusMessage).toStartWith("Gate A: the approval on record ended when the play was stopped");
   const back = await advance(f, ref, { runner, maxSteps: 0 });
+  expect(back.statusMessage).not.toContain("approved");
   expect([back.stage, back.status, isGateApproved(f, ref, "A")]).toEqual(["gate_a", "gate", false]);
 
   const g = copy((await points).gateB);

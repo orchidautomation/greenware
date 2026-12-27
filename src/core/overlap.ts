@@ -8,7 +8,7 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { clayx } from "../clay/clayx.ts";
+import { type ClayCallResult, clayx } from "../clay/clayx.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeJson } from "./fsutil.ts";
 import { canonical, hasFactorySecret } from "./integrity.ts";
@@ -77,15 +77,16 @@ function otherPlays(f: Factory, ref: PlayRef): Any[] {
   ].filter((x) => x.ref.id !== ref.id);
 }
 
-/** The workflow a play built. `unsure`: it built one, and the record of which can't be read. */
-function builtBy(f: Factory, ref: PlayRef): { id: string | null; unsure: boolean } {
-  const id = snapshotOf(f, ref)?.workflowId ?? null;
-  return { id, unsure: !id && ["snapshot.json", "published.json"].some((name) => existsSync(join(playDir(f, ref), name))) };
+/** The workflow a play built. `unsure`: it built one, or may have, and the record of which is damaged or gone. */
+function builtBy(f: Factory, x: Any): { id: string | null; unsure: boolean } {
+  const id = snapshotOf(f, x.ref)?.workflowId ?? null;
+  const past = x.play?.stage === "publish" || x.play?.stage === "document";
+  return { id, unsure: !id && (Boolean(x.broken) || past || ["snapshot.json", "published.json"].some((name) => existsSync(join(playDir(f, x.ref), name)))) };
 }
 
 /** The play of this client that built a workflow, or null. */
 function playOf(f: Factory, play: PlayRef, workflowId: string): string | null {
-  const found = otherPlays(f, play).find((x) => builtBy(f, x.ref).id === workflowId);
+  const found = otherPlays(f, play).find((x) => builtBy(f, x).id === workflowId);
   return found ? refString(found.ref) : null;
 }
 
@@ -95,12 +96,12 @@ function playOf(f: Factory, play: PlayRef, workflowId: string): string | null {
  * itself is named, unless every live workflow is known to be another play's.
  */
 export function besideLive(f: Factory, ref: PlayRef, live: string[]): Map<string, "audience" | "unreadable"> {
-  const mine = reachOf(f, ref);
-  const others = otherPlays(f, ref).map((x) => ({ ...x, ...builtBy(f, x.ref) }));
+  const mine = reachOf(f, { ref });
+  const others = otherPlays(f, ref).map((x) => ({ ...x, ...builtBy(f, x) }));
   const unowned = live.some((id) => !others.some((x) => x.id === id));
   return new Map(others.flatMap((x): [string, "audience" | "unreadable"][] => {
     if (x.id ? !live.includes(x.id) : !(x.unsure && unowned)) return [];
-    const theirs = reachOf(f, x.ref);
+    const theirs = reachOf(f, x);
     const why = x.broken || mine.lost || theirs.lost ? "unreadable" : sameSource(mine, theirs).length ? "audience" : null;
     return why ? [[x.id ?? refString(x.ref), why]] : [];
   }));
@@ -187,17 +188,19 @@ function sourcesOf(f: Factory, ref: PlayRef, prereqs: Prereqs): Source[] {
   return found;
 }
 
-function reachOf(f: Factory, ref: PlayRef): Reach {
+function reachOf(f: Factory, x: Any): Reach {
+  const { ref } = x;
   const dir = playDir(f, ref);
   let prereqs: Prereqs | null = null;
   let unknown: string | undefined;
   let lost: string | undefined;
   try {
     prereqs = loadPrereqs(dir);
-    if (!prereqs) {
-      unknown = "it has no plan yet";
-      const built = builtBy(f, ref);
-      if (built.id || built.unsure) lost = "its prereqs.json is missing";
+    if (!prereqs) unknown = "it has no plan yet";
+    const gone = prereqs ? "plan.md" : "prereqs.json";
+    if (!existsSync(join(dir, gone))) {
+      const built = builtBy(f, x);
+      if (built.id || built.unsure) lost = `its ${gone} is missing`;
     }
   } catch {
     lost = "its prereqs.json can't be read";
@@ -261,24 +264,28 @@ function countsOf(f: Factory, ref: PlayRef): Counts {
   }
 }
 
+/** What says which records an audience holds. Gate A gives one it creates an id, which changes none of them. */
+const contentKeys = (s: Source): string[] => (s.keys.some((k) => /^(?:filter|query):/.test(k)) ? s.keys.filter((k) => !k.startsWith("id:")) : [...s.keys]);
+
 const countKey = (f: Factory, client: string, a: Reach, b: Reach) =>
-  sha256([f.config.clay, loadClient(f, client).clayWorkspaceId ?? "", ...[a, b].map((r) => canonical(r.sources.map((s) => [...s.keys].sort()).sort())).sort()]);
+  sha256([f.config.clay, loadClient(f, client).clayWorkspaceId ?? "", ...[a, b].map((r) => canonical(r.sources.map((s) => contentKeys(s).sort()).sort())).sort()]);
 
 /** At one gate, at most this many Clay reads go into counting: the person waits for them. */
 const MAX_READS = 30;
 
 type Cut = { entity: Entity; filter?: unknown; query?: string };
 type Shared = Omit<Count, "of" | "at">;
+/** One free Clay read. */
+type Read = (args: string[]) => ClayCallResult;
 
 /**
  * Counts the records this play's audiences share with each of the others'. Free reads, made as a person's. All the
  * others are asked about in one read, and only a group that shares something is split, so thirty plays of which one
- * overlaps take about ten reads. A play it had no reads left for is missing from the answer. Never throws.
+ * overlaps take about ten reads. A play it had no reads left for is missing from the answer.
  */
-function countShared(f: Factory, play: PlayState, mine: Reach, others: { of: string; reach: Reach }[]): Map<string, Shared> {
-  const options = { factory: f, client: loadClient(f, play.client), stage: "human" as const, play, mode: f.config.clay };
+function countShared(call: Read, mine: Reach, others: { of: string; reach: Reach }[]): Map<string, Shared> {
   let reads = 0;
-  const ask = (args: string[]) => (reads++, clayx(args, options));
+  const ask = (args: string[]) => (reads++, call(args));
   const saved = new Map<string, Cut | null>();
   const read = (id: string) => {
     if (!saved.has(id)) {
@@ -355,6 +362,8 @@ function countShared(f: Factory, play: PlayState, mine: Reach, others: { of: str
 interface Beside extends Any {
   /** Its workflow, when the play is finished or damaged: it runs next to this one. */
   live?: string;
+  /** It may have a live workflow, and which one can't be read. */
+  maybe?: true;
   sources: Source[];
   destinations: string[];
   /** The records in both, or why there is no number. */
@@ -369,21 +378,26 @@ interface Beside extends Any {
 function besides(f: Factory, play: PlayState): { mine: Reach; others: Beside[] } | null {
   // Only a workflow contacts anyone: a segment, a function and a search leave that to the play that uses them.
   if (play.deliverable !== "workflow") return null;
-  const mine = reachOf(f, play);
+  const mine = reachOf(f, { ref: play, play });
   const own = countsOf(f, play);
-  const others = otherPlays(f, play).flatMap((p): Beside[] => {
+  const all = otherPlays(f, play);
+  const owned = new Set([{ ref: play, play }, ...all].map((x) => builtBy(f, x).id));
+  // Unless every live workflow is known to be another play's.
+  const unowned = own.live?.some((id) => !owned.has(id)) ?? true;
+  const others = all.flatMap((p): Beside[] => {
     const over = p.play?.status === "done" || p.play?.status === "retired";
-    const built = over || p.broken ? builtBy(f, p.ref) : null;
+    const built = over || p.broken ? builtBy(f, p) : null;
     // A finished play still contacts people while its workflow is published. Clay says whether it is; before it was asked, a done one counts as live.
     const live = built?.id && (own.live ? own.live.includes(built.id) : p.play?.status === "done") ? built.id : null;
-    if (over && !live && !built?.unsure) return [];
-    const reach: Reach = p.broken ? { sources: [], destinations: [], unknown: p.broken, lost: p.broken } : reachOf(f, p.ref);
+    const maybe = Boolean(built?.unsure) && unowned;
+    if (over && !live && !maybe) return [];
+    const reach: Reach = p.broken ? { sources: [], destinations: [], unknown: p.broken, lost: p.broken } : reachOf(f, p);
     const of = countKey(f, play.client, mine, reach);
     const kept = [own.counts[p.ref.id], countsOf(f, p.ref).counts[play.id]].filter((c) => c !== undefined);
     const count = kept.filter((c) => c.of === of).sort((a, b) => b.at.localeCompare(a.at))[0];
     const uncounted = mine.unknown?.replace(/^its/, "this play's").replace(/^it /, "this play ") ?? reach.unknown ?? count?.why
       ?? (kept.length ? "one of the two plans changed since they were counted" : own.left?.includes(p.ref.id) ? `a gate makes at most ${MAX_READS} Clay reads for this, and starts with this play next time` : "they haven't been counted yet");
-    const x: Omit<Beside, "hidden"> = { ...p, ...(reach.lost ? { broken: reach.lost } : {}), reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((y) => y.key === d.key)).map((d) => d.label), ...(live ? { live } : {}), ...(!reach.lost && count?.shared !== undefined ? { count } : { uncounted }) };
+    const x: Omit<Beside, "hidden"> = { ...p, ...(reach.lost ? { broken: reach.lost } : {}), reach, of, sources: sameSource(mine, reach), destinations: mine.destinations.filter((d) => reach.destinations.some((y) => y.key === d.key)).map((d) => d.label), ...(live ? { live } : {}), ...(maybe ? { maybe } : {}), ...(!reach.lost && count?.shared !== undefined ? { count } : { uncounted }) };
     return [{ ...x, hidden: p.play?.status === "stopped" && !overlaps(x) && x.count !== undefined && own.at !== undefined && x.count.at >= own.at }];
   });
   const rank = (x: Beside) => (x.count?.shared ? 0 : overlaps(x) ? 1 : x.count ? 3 : 2);
@@ -395,10 +409,10 @@ const overlaps = (x: Pick<Beside, "sources" | "destinations" | "count">): boolea
 const inBoth = (c: Count): string => `${c.atLeast ? "at least " : ""}${c.shared!.toLocaleString("en-US")} record${c.shared === 1 ? "" : "s"} in both`;
 
 /** The client's published workflows, or undefined when Clay can't list them. */
-function liveNow(f: Factory, play: PlayState): string[] | undefined {
+function liveNow(call: Read): string[] | undefined {
   const live: string[] = [];
   for (let cursor: string | undefined, page = 0; ; page++) {
-    const r = clayx(["workflows", "list", ...(cursor ? ["--cursor", cursor] : [])], { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay });
+    const r = call(["workflows", "list", ...(cursor ? ["--cursor", cursor] : [])]);
     const got = r.exitCode === 0 && isObject(r.json) && Array.isArray(r.json.data) ? r.json : null;
     if (!got || page === 100) return undefined;
     for (const w of got.data as unknown[]) if (isObject(w) && typeof w.id === "string" && w.publishedSnapshotId) live.push(w.id);
@@ -408,27 +422,31 @@ function liveNow(f: Factory, play: PlayState): string[] | undefined {
 }
 
 /**
- * Run when the play reaches a gate: counts the records it shares with each of the client's other plays, for the gate to
- * show, and returns the plays that overlap for the gate's status message ("" when none is known to). A count stands until
- * one of the plans changes or it is made again; the plays without one are counted first. Never throws.
+ * Counts the records the play shares with each of the client's other plays, for its gate to show, and returns those that
+ * overlap. A count stands until one of the plans changes or it is made again; the plays without one are counted first.
  */
+export function countOthers(f: Factory, play: PlayState, call: Read): Beside[] {
+  const before = countsOf(f, play);
+  const built = otherPlays(f, play).some((x) => (x.broken || x.play?.status === "done" || x.play?.status === "retired") && Object.values(builtBy(f, x)).some(Boolean));
+  const live = built ? liveNow(call) : undefined;
+  writeJson(countsFile(f, play), { ...before, live });
+  const found = besides(f, play);
+  if (!found?.others.length) return [];
+  // Every one of them, also those the gate has no line for: what they share may have grown since.
+  const known = found.mine.unknown ? [] : found.others.filter((x) => !x.reach.unknown);
+  // Uncounted before counted, the ones that share nothing yet known before the rest, then the oldest count.
+  const order = [...known].sort((a, b) => Number(Boolean(a.count)) - Number(Boolean(b.count)) || Number(overlaps(a)) - Number(overlaps(b)) || (a.count?.at ?? "").localeCompare(b.count?.at ?? ""));
+  const shared = countShared(call, found.mine, [...new Map(order.map((x) => [x.of, { of: x.of, reach: x.reach }])).values()]);
+  const at = nowIso();
+  const counts = { ...before.counts, ...Object.fromEntries(known.flatMap((x) => (shared.has(x.of) ? [[x.ref.id, { of: x.of, at, ...shared.get(x.of)! }]] : []))) };
+  writeJson(countsFile(f, play), { counts, at, left: known.filter((x) => !shared.has(x.of)).map((x) => x.ref.id), live });
+  return besides(f, play)!.others.filter(overlaps);
+}
+
+/** Run when the play reaches a gate: countOthers, as the gate's status message says it ("" when none is known to overlap). Never throws. */
 export function overlapNote(f: Factory, play: PlayState): string {
   try {
-    const before = countsOf(f, play);
-    const built = otherPlays(f, play).some((x) => (x.broken || x.play?.status === "done" || x.play?.status === "retired") && builtBy(f, x.ref).id);
-    const live = built ? liveNow(f, play) : undefined;
-    writeJson(countsFile(f, play), { ...before, live });
-    const found = besides(f, play);
-    if (!found?.others.length) return "";
-    // Every one of them, also those the gate has no line for: what they share may have grown since.
-    const known = found.mine.unknown ? [] : found.others.filter((x) => !x.reach.unknown);
-    // Uncounted before counted, the ones that share nothing yet known before the rest, then the oldest count.
-    const order = [...known].sort((a, b) => Number(Boolean(a.count)) - Number(Boolean(b.count)) || Number(overlaps(a)) - Number(overlaps(b)) || (a.count?.at ?? "").localeCompare(b.count?.at ?? ""));
-    const shared = countShared(f, play, found.mine, [...new Map(order.map((x) => [x.of, { of: x.of, reach: x.reach }])).values()]);
-    const at = nowIso();
-    const counts = { ...before.counts, ...Object.fromEntries(known.flatMap((x) => (shared.has(x.of) ? [[x.ref.id, { of: x.of, at, ...shared.get(x.of)! }]] : []))) };
-    writeJson(countsFile(f, play), { counts, at, left: known.filter((x) => !shared.has(x.of)).map((x) => x.ref.id), live });
-    const now = besides(f, play)!.others.filter(overlaps);
+    const now = countOthers(f, play, (args) => clayx(args, { factory: f, client: loadClient(f, play.client), stage: "human", play, mode: f.config.clay }));
     if (!now.length) return "";
     const named = now.slice(0, 3).map((x) => {
       const about = [x.live ? "live" : "", x.count ? inBoth(x.count) : ""].filter(Boolean);
@@ -447,7 +465,7 @@ const MAX_OVERLAPS = 20;
 const named = (xs: Beside[], name: (x: Beside) => string = (x) => refString(x.ref)) => `${xs.slice(0, 30).map(name).join(", ")}${xs.length > 30 ? ` and ${xs.length - 30} more` : ""}`;
 
 /** Where a play is: what tells the person whether it contacts anyone now. */
-const where = (x: Beside): string => (x.live ? `live: ${x.live}` : x.play ? `${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}` : "damaged");
+const where = (x: Beside): string => (x.live ? `live: ${x.live}` : `${x.play ? `${stageDef(x.play.stage, x.play.deliverable).title}, ${x.play.status.replace("_", " ")}` : "damaged"}${x.maybe ? ", may be live" : ""}`);
 const labels = (x: Beside): string => x.sources.map((s) => s.label).join(", ");
 const going = (x: Beside): string => (x.destinations.length ? `same destination ${x.destinations.map((d) => `"${d}"`).join(", ")}` : "");
 const minute = (at: string): string => at.slice(0, 16).replace("T", " ");
@@ -503,7 +521,11 @@ export function overlapLines(f: Factory, play: PlayState): ReviewLine[] {
   ];
 }
 
-/** What the list says, without what changes by itself (when it was counted, how far each play is). */
-export function overlapFacts(f: Factory, play: PlayState): unknown {
-  return (besides(f, play)?.others ?? []).map((x) => [x.ref.id, x.live ?? null, x.sources.map((s) => s.label), x.destinations, x.count ? [x.count.shared, Boolean(x.count.atLeast)] : x.uncounted]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+/** What the list says, without what changes by itself (when it was counted, how far each play is), and each number apart. */
+export function overlapFacts(f: Factory, play: PlayState): { plays: unknown; shared: Record<string, string> } {
+  const others = besides(f, play)?.others ?? [];
+  return {
+    plays: others.map((x) => [x.ref.id, x.live ?? x.maybe ?? null, x.sources.map((y) => y.label), x.destinations, x.broken ?? null]).sort((a, b) => String(a[0]).localeCompare(String(b[0]))),
+    shared: Object.fromEntries(others.map((x) => [`records shared with ${refString(x.ref)}`, x.count ? inBoth(x.count).replace(/ in both$/, "") : "not known"])),
+  };
 }

@@ -210,6 +210,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
       ["state.json", null, "its state.json is damaged or missing", live],
       ["prereqs.json", "{ not json", "its prereqs.json can't be read", live],
       ["prereqs.json", null, "its prereqs.json is missing", live],
+      ["plan.md", null, "its plan.md is missing", live],
     ];
     for (const [file, text, why, id] of cases) {
       const root = `${gateB}-copy`;
@@ -246,7 +247,47 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
         rmSync(root, { recursive: true, force: true });
       }
     }
-    // Which workflow it built can't be read either: the play itself is what the person names.
+    // Which workflow it built is gone with the files that say so: the play itself is what the person names.
+    for (const damage of [
+      (dir: string) => ["snapshot.json", "published.json"].forEach((file) => rmSync(join(dir, file))),
+      (dir: string) => ["state.json", "snapshot.json", "published.json"].forEach((file) => rmSync(join(dir, file))),
+      (dir: string) => (["snapshot.json", "published.json"].forEach((file) => rmSync(join(dir, file))), rmSync(join(dir, "prereqs.json"))),
+    ]) {
+      const root = `${gateB}-gone`;
+      cpSync(gateB, root, { recursive: true });
+      try {
+        const g = loadFactory(root);
+        damage(playDir(g, one));
+        overlapNote(g, loadPlay(g, two));
+        expect(lineOf(g, two, one)).toMatch(/^  acme\/p-01 \((?:Document, done|damaged), may be live\): /);
+        expect(() => decideGate(g, two, B)).toThrow("the workflow of acme/p-01 (");
+        decideGate(g, two, { ...B, ackLive: ["acme/p-01"] });
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    }
+    // One id given and another missing: the refusal ends in the whole command.
+    const state = JSON.parse(readFileSync(twin(f), "utf8"));
+    state.workflows.wf_other = { ...state.workflows[live], id: "wf_other", name: "Closed-won lookalikes" };
+    const both = `${gateB}-both`;
+    cpSync(gateB, both, { recursive: true });
+    try {
+      const g = loadFactory(both);
+      writeFileSync(twin(g), JSON.stringify(state));
+      const refused = (ackLive?: string[]) => {
+        try {
+          decideGate(g, two, { ...B, ackLive });
+        } catch (e) {
+          return (e as Error).message;
+        }
+        return "";
+      };
+      expect(refused()).not.toContain("The whole command");
+      expect(refused([live])).toMatch(new RegExp(`The whole command: gw approve acme/p-02 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards(?: --ack-live (?:${live}|wf_other)){2} --expect [0-9a-f]{64}$`));
+    } finally {
+      rmSync(both, { recursive: true, force: true });
+    }
+    // Or can't be read.
     writeFileSync(join(playDir(f, one), "state.json"), "{ not json");
     writeFileSync(join(playDir(f, one), "snapshot.json"), "{ not json");
     expect(() => decideGate(f, two, B)).toThrow("the workflow of acme/p-01 (not compared: a file of one of the two plays is damaged)");
@@ -256,6 +297,47 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
     rmSync(gateB, { recursive: true, force: true });
   }
 }, 120_000);
+
+test("an interrupted approval is finished only while its source audience and the records in both are the numbers it was given on", async () => {
+  const f = await twoAtGateA();
+  const more = () => RECORDS.companies.push({ ...RECORDS.companies[0]!, id: 199 });
+  const atB = async () => (decideGate(f, one, A), advance(f, one, { runner }));
+  for (const [gate, words] of [["A", A], ["B", B]] as const) {
+    const waiting = gate === "A" ? loadPlay(f, one) : await atB();
+    expect(waiting.status).toBe("gate");
+    decideGate(f, one, words);
+    savePlay(f, waiting);
+    more();
+    try {
+      const back = await advance(f, one, { runner, maxSteps: 0 });
+      expect([back.stage, back.status]).toEqual([gate === "A" ? "gate_a" : "gate_b", "gate"]);
+      expect(back.statusMessage).toContain("records in source audience audseg_closedwon45d: 3 records → 4 records; records shared with acme/p-02: 3 records → 4 records");
+      expect(lineOf(f, one, two)).toContain("4 records in both");
+      // Decided again on the new numbers, and cut short again: it goes on.
+      decideGate(f, one, words);
+      savePlay(f, waiting);
+      expect((await advance(f, one, { runner, maxSteps: 0 })).stage).toBe(gate === "A" ? "build" : "publish");
+    } finally {
+      RECORDS.companies.pop();
+    }
+    if (gate === "A") savePlay(f, waiting);
+  }
+}, 60_000);
+
+test("a play that creates its own audience at Gate A keeps its number of shared records, so its interrupted approval goes on", async () => {
+  const f = await twoAtGateA();
+  // A second source, which approving Gate A creates in Clay.
+  const plan = join(playDir(f, one), "plan.md");
+  writeFileSync(plan, readFileSync(plan, "utf8").replace(/^\| output \|/m, "| source | [GREENWARE] US | audience.source.us | new | 2 | no candidate fits: this play adds every company in the US |\n| output |"));
+  const item = { type: "BinOp", key: "country", dataPath: ["account_entity_field_values", "field", "country"], operator: "Equal", value: "United States", entityType: "ACCOUNT" };
+  edit(f, one, (p) => p.audiences.push({ entityType: "companies", name: "[GREENWARE] US", description: "US", role: "source", key: "audience.source.us", expectedCount: "2", query: "count from companies where country = 'United States'", filter: { type: "GroupOp", combinationMode: "And", items: [item] } }));
+  overlapNote(f, loadPlay(f, one));
+  const waiting = loadPlay(f, one);
+  decideGate(f, one, A);
+  expect(lineOf(f, one, two)).toContain("3 records in both source audiences");
+  savePlay(f, waiting);
+  expect((await advance(f, one, { runner, maxSteps: 0 })).stage).toBe("build");
+}, 60_000);
 
 test("a paused play that shared nobody is counted again at the next gate", async () => {
   t = await factoryAtGateA();

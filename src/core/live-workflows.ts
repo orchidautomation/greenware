@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { clayx } from "../clay/clayx.ts";
+import { ClayUnavailableError, clayx, isClayUnavailableExit } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { besideLive } from "./overlap.ts";
@@ -60,7 +60,9 @@ export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string, other
   const read = (args: string[]) => {
     const r = clayx(args, o);
     if (r.exitCode !== 0) {
-      throw new FactoryError(`Cannot check the client's other published workflows: \`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 200)}. ${otherwise}`);
+      const why = `\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 200)}. ${otherwise}`;
+      if (isClayUnavailableExit(r.exitCode)) throw new ClayUnavailableError(`Clay is unavailable, so the client's other published workflows can't be checked: ${why}`);
+      throw new FactoryError(`Cannot check the client's other published workflows: ${why}`);
     }
     return r.json;
   };

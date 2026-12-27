@@ -109,15 +109,17 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
     try {
       const back = await advance(t.f, ref, { runner: scripted, maxSteps: 0 });
       expect([back.stage, back.status]).toEqual(["gate_b", "gate"]);
-      expect(back.statusMessage).toContain("Changed: the audience counts");
+      expect(back.statusMessage).toContain("runs on: 3 records → 4 records");
       expect(showText(ref)).toContain("(audseg_closedwon45d) · 4 records");
-      // Clay away while it is counted: the approval still stands, and is finished on a later run.
+      // Clay away while it is counted: publishing is next, so the approval ends and the person is asked again.
       decideGate(t.f, ref, yes);
       savePlay(t.f, play);
       injectFault(t.f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
-      expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).statusMessage).toContain("it still stands, and gw run acme/lookalikes-01 tries again");
-      expect(loadApproval(t.f, ref, "B")?.decision).toBe("approved");
+      expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).statusMessage).toContain("it no longer applies: Clay is unavailable, so what the gate showed can't be checked: clay audiences records search-count failed (exit 5)");
+      expect(loadApproval(t.f, ref, "B")?.voided).toBeDefined();
       clearFaults(t.f.root);
+      decideGate(t.f, ref, yes);
+      savePlay(t.f, play);
       expect((await advance(t.f, ref, { runner: scripted, maxSteps: 0 })).stage).toBe("publish");
     } finally {
       RECORDS.companies.pop();

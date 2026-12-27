@@ -4,7 +4,7 @@ import { buildFixableFindings, fixableFindings, noBuildLoopLeft, snapshotOf, sto
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
 import { isNumberName } from "./open-decisions.ts";
-import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos, keptWaiver, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos, keptWaiver, loadApproval, missingGold, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -471,6 +471,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           reason: `the draft no longer matches what was reviewed (${cut(msg, 200)}); a retry repeats the same failure, so the user reopens Gate B: Build restores or re-records it, Verify and Audit run again, and they approve again`,
           review: existing(f, play, GATE_B_FILES),
         };
+      }
+      // The Gate B approval is gone (a stop of a play v0.20.1 left half-way ended it): a retry finds it ended again.
+      if (play.status === "blocked" && play.stage === "publish" && loadApproval(f, play, "B")?.decision === "rejected") {
+        return { action: "reopen", command: `gw reopen ${ref} --gate B --comment "<what to re-check>"`, needsHuman: true, reason: "no Gate B approval stands for this play, so nothing publishes and a retry stops here again: the user reopens Gate B, and Build, Verify and Audit lead back to it", review: existing(f, play, GATE_B_FILES) };
       }
       // Another machine's publish lock (overlap.ts): the person needs the whole path to delete it.
       const lock = play.status === "blocked" && play.stage === "publish" ? /has been publishing since .*, delete (\S+\.lock), then gw retry/.exec(msg)?.[1] : undefined;

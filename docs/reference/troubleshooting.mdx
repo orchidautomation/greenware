@@ -1816,11 +1816,13 @@ Another terminal, popup or agent answered that question or decided that play whi
 Greenware was stopped before it applied your approval, and it no longer applies: Gate A changed since you reviewed it: expected 7c46…, now 9d12…. Changed: plan.md. …
 ```
 
-Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, the audience counts, a decision recorded with `gw client decide` that the play goes by, or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
+Your approval was saved, `gw` stopped before the play moved, and the gate no longer shows what you approved, or one of its checks fails now. The message names what changed: a file, a question, a limit in `factory.yaml`, a number of records (with what it was and what it is), a decision recorded, changed or removed with `gw client decide` (with its key), or the client's other plays. The approval isn't used, and the message repeats what you said with it. `an earlier gw recorded it` means an older version kept no record of what the gate showed. Read the review again with `gw show <client>/<play>`, then approve or reject. See [If gw stops partway](/guides/running-plays#if-gw-stops-partway).
 
 ### "Clay was unavailable while applying your approval"
 
-Your approval is saved and still stands, but Clay didn't answer while `gw` was finishing it. Nothing goes on by itself: run `gw run <client>/<play>` once Clay is back.
+Your Gate A approval is saved and still stands, but Clay didn't answer while `gw` was finishing it. Nothing goes on by itself: run `gw run <client>/<play>` once Clay is back.
+
+At Gate B, where publishing comes next, the approval ends instead: `it no longer applies: Clay is unavailable, so …`. Nothing was published. Once Clay is back, look at the gate again with `gw show <client>/<play>` and approve again.
 
 ### A gate says "records in both: not known", or "could not compare this play"
 
@@ -1828,7 +1830,11 @@ Greenware couldn't tell how many records two of the client's plays share, so tre
 
 ### "not compared: a file of one of the two plays is damaged"
 
-A play of this client is live, or may be, and its `state.json` or `prereqs.json` (or this play's) can't be read, so nobody can tell whether both reach the same people. `gw show` names the play and the file. Restore the file from git (`gw doctor` lists damaged `state.json` files), then approve again. If you know the two may run side by side, approve with the `--ack-live` the message prints: a workflow id, or `<client>/<play>` when the damage hides which workflow that play built. If Publish says `… may be live, and the Gate B approval doesn't name it`, the file was damaged after you approved: nothing was published, and the play is back at Gate B.
+A play of this client is live, or may be, and its `state.json`, `prereqs.json` or `plan.md` (or this play's), or the record of the workflow it built, is damaged or missing, so nobody can tell whether both reach the same people. `gw show` names the play and the file. Restore the file from git (`gw doctor` lists damaged `state.json` files), then approve again. If you know the two may run side by side, approve with the `--ack-live` the message prints: a workflow id, or `<client>/<play>` when the damage hides which workflow that play built. If Publish says `… may be live, and the Gate B approval doesn't name it`, the file was damaged after you approved: nothing was published, and the play is back at Gate B.
+
+### "Publish: Gate B was rejected; review and approve it"
+
+No Gate B approval stands for this play, for example because you stopped it before `gw` had applied the approval. Nothing was published, and `gw retry` stops at the same place. Run the `gw reopen <client>/<play> --gate B` that `gw show` suggests: Build, Verify and Audit lead back to Gate B.
 
 ### "--from … would undo an approved gate"
 
