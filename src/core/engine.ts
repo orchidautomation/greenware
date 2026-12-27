@@ -1875,7 +1875,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
-    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
+    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(f, play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
   const waiting = from ? [] : awaitingRuling(f, play);
@@ -1910,7 +1910,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
     if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
     if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
-    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(play)}`);
+    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(f, play)}`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }

@@ -282,7 +282,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         action: "answer",
         command: `gw questions ${ref}`,
         needsHuman: true,
-        reason: `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
+        reason: expectFlag(f, play) ? `the user answers these; record their words with gw answer ${ref} Qn --expect <print> "…" (- accepts a default they chose)` : `the user answers these; record their words with gw answer ${ref} Qn "…" (- accepts a default they chose)`,
       };
     }
     case "gate": {

@@ -37,6 +37,41 @@ test("Q1: inside the advice is never the person's answer, and gw says that Q1 di
   expect(rulingAnswers(note("Q2: yes", "Q1: US only"))).toEqual({ answers: [{ id: "Q2", text: "yes" }], mentioned: [] });
 });
 
+test("the default way back to Plan says the same of an answer only the advice names", async () => {
+  t = await factoryAtGateA();
+  const was = readFileSync(join(playDir(t.f, REF), "questions.json"), "utf8");
+  for (const comment of [note(YES, "Q1: US only, over $50M"), note("Q99: yes", "Q1: US only")]) {
+    const said: string[] = [];
+    let answers: AnswerRuling[] = [];
+    reject(comment, { to: "plan", answered: (a) => (answers = a), report: (line) => said.push(line) });
+    expect(answers.at(-1)).toEqual({ id: "Q1", applied: false, message: expect.stringContaining("Q1 not changed: only the advice names it") });
+    expect(said.join("\n")).toContain("Q1 not changed: only the advice names it");
+    expect(readFileSync(join(playDir(t.f, REF), "questions.json"), "utf8")).toBe(was);
+    t.cleanup();
+    t = await factoryAtGateA();
+  }
+  // Without a stage named too.
+  let answers: AnswerRuling[] = [];
+  reject(note(YES, "Q1: US only"), { answered: (a) => (answers = a) });
+  expect(loadPlay(t.f, REF).stage).toBe("plan");
+  expect(answers).toMatchObject([{ id: "Q1", applied: false }]);
+});
+
+test("a character nobody sees inside the note leaves its words the assistant's", () => {
+  // Zero-width space, joiners, word joiner, soft hyphen, grapheme joiner, variation selector, Hangul fillers, BOM, direction marks, a tag, a control code, a blank braille cell.
+  const hidden = [0x200b, 0x200c, 0x200d, 0x2060, 0xad, 0x34f, 0xfe0f, 0x3164, 0x115f, 0xfeff, 0x202e, 0x2066, 0xe0041, 0x180e, 0x7, 0x2800].map((c) => String.fromCodePoint(c));
+  const whole = "(they agreed to this advice: ";
+  for (const h of hidden) {
+    for (let at = 0; at < whole.length; at++) {
+      const said = `${YES} ${whole.slice(0, at)}${h}${whole.slice(at)}Q1: US only)`;
+      expect(rulingAnswers(said), `U+${h.codePointAt(0)!.toString(16)} at ${at}`).toEqual({ answers: [], mentioned: [] });
+    }
+    expect(rulingAnswers(`${YES} (they${h}agreed${h}to${h}this${h}advice${h}: Q1: US only)`)).toEqual({ answers: [], mentioned: [] });
+  }
+  // Words that only look like it stay the person's.
+  expect(rulingAnswers("they agreed to this advices list. Q1: US only").answers).toHaveLength(1);
+});
+
 test("the person's own answer beside the advice still counts", async () => {
   t = await factoryAtGateA();
   reject(note("Q1: Canada only, and yes to the rest", "cap it at 25, Q2: no"));

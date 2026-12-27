@@ -1017,7 +1017,7 @@ test("review 8: the command printed for a play before Gate A has every answer, e
   t = tempFactory({ gold: true });
   await atClarify();
   setStatus(t.f, { ...loadPlay(t.f, REF), stage: "spec" } as PlayState, "blocked", "blocked");
-  const printed = changeCommand(loadPlay(t.f, REF), "Q1: EMEA only; Q2: --standing", { answers: true });
+  const printed = changeCommand(t.f, loadPlay(t.f, REF), "Q1: EMEA only; Q2: --standing", { answers: true });
   expect(printed).toEndWith(`gw answer ${NAME} Q1 -- "EMEA only" && gw answer ${NAME} Q2 -- "--standing" && gw retry ${NAME} --from research`);
   stopPlay(t.f, REF, { comment: "changing the plan" });
   expect(cli("answer", NAME, "Q1", "--", "EMEA only").code).toBe(0);

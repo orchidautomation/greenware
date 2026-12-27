@@ -174,11 +174,11 @@ Decide
       password, and it isn't one; a known key is always refused. An answer to a
       question that changed since gw last showed it is refused, with the new
       question and the --expect that answers it. Once the play's idea was read
-      again, --defaults needs --expect too: gw questions prints it. A
+      again, every answer needs --expect: gw questions prints it. A
       dash-leading answer goes after --:
       gw answer <ref> Q2 -- '-5 only'
   gw answer <client>/<play> reading '<what it should be>'
-        [--not-a-secret] [--no-run | --detach] [--json]
+        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, in the
       background, so the deliverable, blueprint and destinations are recomputed.
@@ -1640,8 +1640,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
-        io.print(dim(`  or take every default: gw answer ${r} --defaults${expectFlag(f, ref)}`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
+        io.print(dim(`  or take every default: gw answer ${r} --defaults${expectFlag(f, ref, q)}`));
+        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"${expectFlag(f, ref, q)}` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));
@@ -1672,7 +1672,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
+            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref), expect === undefined ? undefined : { print: expect, named: true });
             said = done(`Recorded your correction of how the agent read ${name}`);
             kept = { correction: p.text().trim() };
             then = "Decompose reads the idea again with it, in the background. Clarify may then ask other questions: read them before you answer any.";

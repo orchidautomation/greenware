@@ -242,11 +242,11 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 ### "Q1 changed since you last saw it"
 
-Clarify asked something else under that number since `gw` last showed you the questions, usually because you corrected how the idea was read. Nothing was recorded. The message has the question as it reads now and the command that answers it; `gw questions <client>/<play>` shows them all, and after that a plain `gw answer` works again. "Your comment answers Q1, which changed since you last saw it" (`gw reject`, `gw reopen`) means the same.
+Clarify asked something else under that number since `gw` last showed you the questions, usually because you corrected how the idea was read. Nothing was recorded. The message has the question as it reads now and the command that answers it; `gw questions <client>/<play>` shows them all, with the print to answer them with. "Your comment answers Q1, which changed since you last saw it" (`gw reject`, `gw reopen`) means the same.
 
 "Q1 is a question you haven't been shown" and "Your comment answers Q1, which you haven't been shown yet" mean that `gw` never put that question in front of you on this computer, for example because you answered it from a script or started the play on another one. A comment at a gate is refused for that only when the idea was read again, because only then can a question have been replaced. Read `gw questions <client>/<play>` and send your answer again.
 
-"This play's idea was read again since its questions were first asked, and gw can't tell which ones you read" comes from `gw answer --defaults`, or from `Q1: …` in a comment at Gate A. Another window may have shown the new questions, so `gw` can't tell that you saw them. Nothing was saved. Read the questions in the message, then run the command it ends with: it is yours again, with `--expect` and the print of those questions. "This play's questions changed since you read them" means that the print you sent is of older ones.
+"This play's idea was read again since its questions were first asked, and gw can't tell which ones you read" (or "which Q1 you read") comes from any answer without `--expect`: `gw answer`, `--defaults`, or `Q1: …` in a comment at Gate A. Another window may have shown the new questions, so `gw` can't tell that you saw them. Nothing was saved. Read the questions in the message, then run the command it ends with: it has `--expect` and the print of those questions. Write your answer in place of `<your answer>`: `gw` doesn't repeat what you typed, because it may have been for the old question. "This play's questions changed since you read them" means that the print you sent is of older ones.
 
 ### "holds advice they agreed to, and that is the assistant's words, not theirs"
 

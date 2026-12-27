@@ -40,6 +40,9 @@ async function reread(show = true): Promise<PlayRef> {
 
 /** The questions as they now read, as a window that just read them names them. */
 const readNow = (ref: PlayRef) => ({ print: questionsPrint(loadQuestions(t.f, ref)), named: true });
+/** One question as it now reads, as a window that just read it names it. */
+const readOne = (ref: PlayRef, id: string) => ({ expect: questionPrint(question(ref, id)) });
+const CANT_TELL = (id: string) => `This play's idea was read again since its questions were first asked, and gw can't tell which ${id} you read, so nothing was recorded. ${id} now asks: `;
 
 const env = (more: Record<string, string> = {}) => ({ ...process.env, GW_HOME: t.f.root, GW_RUNNER: "scripted", GW_SCENARIO: "reread", GW_CLAY: "twin", ...more }) as Record<string, string>;
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
@@ -65,9 +68,11 @@ test("a correction chained with answers saves no answer, whatever the shell does
   }
   expect(answers(ref)).toEqual(["Is this reading of your idea right (what it does, what starts it, where results go)? => It should email people, not make tasks"]);
 
-  // Once they are read, they can be answered.
+  // Once they are read, they can be answered, with the print that stands beside them: another window may still show the old ones.
   expect(shell("gw questions acme/m").out).toContain("Which contacts must never be emailed?");
-  expect(shell("gw answer acme/m Q1 'Anyone at Globex' --no-run").code).toBe(0);
+  expect(shell("gw answer acme/m Q1 'Anyone at Globex' --no-run").err).toContain(CANT_TELL("Q1"));
+  expect(question(ref, "Q1").status).toBe("open");
+  expect(shell(`gw answer acme/m Q1 'Anyone at Globex' --no-run --expect ${readNow(ref).print}`).code).toBe(0);
   expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
 });
 
@@ -100,13 +105,14 @@ test("a changed question is refused with what it asks now, and the printed comma
   expect(shell(`gw answer acme/m Q2 'No' --expect 0000000000`).err).toContain("Q2 changed since you last saw it");
 });
 
-test("an unchanged question takes its answer after a correction, and a play whose questions gw never showed works as before", async () => {
+test("an unchanged question takes its answer after a correction once it is said which was read, and a play whose questions gw never showed works as before", async () => {
   const ref = await asked();
   const before = question(ref, "Q2");
   correctReading(t.f, ref, "It runs daily, not weekly");
   await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") });
   expect(question(ref, "Q2").question).toBe(before.question);
-  answerQuestion(t.f, ref, "Q2", "Yes, add them");
+  expect(() => answerQuestion(t.f, ref, "Q2", "Yes, add them")).toThrow(CANT_TELL("Q2"));
+  answerQuestion(t.f, ref, "Q2", "Yes, add them", readOne(ref, "Q2"));
   expect(question(ref, "Q2").answer).toBe("Yes, add them");
   t.cleanup();
   const other = await asked(false);
@@ -172,7 +178,7 @@ test("gw retry --from decompose or clarify reads the idea again: no answer or de
       expect(() => answerQuestion(t.f, ref, "Q2", "Yes, email them all")).toThrow(show ? "Q2 changed since you last saw it" : "Q2 is a question you haven't been shown");
       expect(() => acceptAllDefaults(t.f, ref)).toThrow(show ? "changed since you last saw the questions, so no default was taken" : "You haven't been shown Q1, Q2");
       markShown(t.f, ref, all(ref));
-      answerQuestion(t.f, ref, "Q2", "No, never");
+      answerQuestion(t.f, ref, "Q2", "No, never", readOne(ref, "Q2"));
       expect(question(ref, "Q2").answer).toBe("No, never");
       t.cleanup();
     }
@@ -189,7 +195,7 @@ test("without shown.json (deleted, or picked up on another computer) a play read
   expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("Q1 is a question you haven't been shown, so nothing was recorded. Q1 asks: Which contacts must never be emailed?");
   expect(() => acceptAllDefaults(t.f, ref)).toThrow("You haven't been shown Q1, Q2, Q3, so no default was taken");
   markShown(t.f, ref, all(ref));
-  answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
+  answerQuestion(t.f, ref, "Q1", "Anyone at Globex", readOne(ref, "Q1"));
   expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
 });
 
@@ -201,7 +207,7 @@ test("a play whose Clarify ran on another computer isn't held by this one's olde
   await advance(t.f, ref, { runner });
   writeFileSync(shownFile(ref), reading);
   markShown(t.f, ref, all(ref));
-  answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
+  answerQuestion(t.f, ref, "Q1", "Anyone at Globex", readOne(ref, "Q1"));
   expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
 });
 
@@ -219,7 +225,7 @@ test("a gate comment on a question gw never showed is refused only once the idea
 
   const ref = await reread();
   markShown(t.f, ref, all(ref));
-  answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
+  answerQuestion(t.f, ref, "Q1", "Anyone at Globex", readOne(ref, "Q1"));
   acceptAllDefaults(t.f, ref, readNow(ref));
   await advance(t.f, ref, { runner });
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
@@ -245,7 +251,7 @@ test("a play stopped before its idea was read again: gw reject prints the way on
     expect(said.err).not.toContain("--from research");
     // What it prints, one after the other.
     expect(shell("gw retry acme/m --detach && gw wait acme/m --timeout 50 && gw questions acme/m").code).toBe(0);
-    expect(shell("gw answer acme/m Q1 'Anyone at Globex' --no-run").code).toBe(0);
+    expect(shell(`gw answer acme/m Q1 'Anyone at Globex' --no-run --expect ${readNow(ref).print}`).code).toBe(0);
     expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
     t.cleanup();
   }
@@ -273,7 +279,7 @@ test("a correction that makes the play a saved segment, which asks nothing, leav
     if (gone) rmSync(shownFile(ref));
     let said = "";
     try {
-      answerQuestion(t.f, ref, "Q1", "US only");
+      answerQuestion(t.f, ref, "Q1", "US only", readOne(ref, "Q1"));
     } catch (e) {
       said = (e as Error).message;
     }
@@ -290,7 +296,7 @@ test("a rejection to read the idea again that was cut short leaves the gate as i
   expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
   for (const gone of [false, true]) {
     if (gone) rmSync(shownFile(ref), { force: true });
-    expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("gw reject acme/m --gate A --to research");
+    expect(() => answerQuestion(t.f, ref, "Q1", "US only", readOne(ref, "Q1"))).toThrow(`gw reject acme/m --gate A --to research --expect ${readNow(ref).print} --comment "Q1: US only"`);
   }
   markShown(t.f, ref, all(ref));
   decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: US only", readFrom: readNow(ref) });

@@ -72,13 +72,13 @@ test("gw questions and gw show print the command and the print that take the def
   expect(old.err).toContain("This play's questions changed since you read them, so no default was taken");
   // Answering one question changes no other, so the print still holds.
   const before = print();
-  expect(shell("gw answer acme/m Q1 'Anyone at Globex' --no-run").code).toBe(0);
+  expect(shell(`gw answer acme/m Q1 'Anyone at Globex' --no-run --expect ${before}`).code).toBe(0);
   expect(print()).toBe(before);
   expect(shell(`gw answer acme/m --defaults --expect ${before} --no-run`).code).toBe(0);
   expect(all()[0]!.answer).toBe("Anyone at Globex");
 });
 
-test("Q lines in a gate comment from that window save nothing, once, and the printed command holds every typed word", async () => {
+test("Q lines in a gate comment from that window save nothing, and the printed command asks for them again", async () => {
   await reread();
   expect(shell(`gw answer acme/m --defaults --expect ${print()} --no-run`).code).toBe(0);
   await advance(t.f, REF, { runner });
@@ -88,10 +88,13 @@ test("Q lines in a gate comment from that window save nothing, once, and the pri
   expect(stale.err).toContain(`so nothing was recorded. Q1 now asks: ${was[0]!.question}`);
   expect(all()).toEqual(was);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_a", status: "gate" });
-  // The loose words go first: after "Q1:" they would read as part of its answer.
-  expect(printed(stale.err)).toBe(`gw reject acme/m --gate A --to research --no-run --comment 'And keep it short; Q1: US only, over $50M' --expect ${print()}`);
-  expect(shell(printed(stale.err)).code).toBe(0);
-  expect(all()[0]!.answer).toBe("US only, over $50M");
+  // What was typed for the old Q1 is never put in a command. The loose words go first: after "Q1:" they would read as part of its answer.
+  expect(printed(stale.err)).toBe(`gw reject acme/m --gate A --to research --no-run --comment "And keep it short; Q1: <your answer>" --expect ${print()}`);
+  // As it stands it answers nothing.
+  expect(shell(printed(stale.err)).err).toContain("nothing was recorded");
+  expect(all()).toEqual(was);
+  expect(shell(printed(stale.err).replace("<your answer>", "globex.com")).code).toBe(0);
+  expect(all()[0]!.answer).toBe("globex.com");
   expect(loadPlay(t.f, REF).stage).toBe("research");
 });
 
@@ -106,8 +109,8 @@ test("gw reopen asks for the print too, and a comment without answers never need
   const stale = shell("gw reopen acme/m --gate A --comment 'Q1: US only' --no-run");
   expect(stale.err).toContain("Your comment answers Q1, but this play's idea was read again");
   expect(loadPlay(t.f, REF).status).toBe("stopped");
-  expect(shell(printed(stale.err)).code).toBe(0);
-  expect(all()[0]!.answer).toBe("US only");
+  expect(shell(printed(stale.err).replace("<your answer>", "globex.com")).code).toBe(0);
+  expect(all()[0]!.answer).toBe("globex.com");
 });
 
 test("--expect on a rejection is the questions' print: a gate hash, or one at Gate B, is refused as a usage error", async () => {

@@ -7,12 +7,14 @@ import { isKnown, STAYS_IN_CLAY, stepsNow } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { type DraftSteps, draftSteps } from "./gate-steps.ts";
 import { literal } from "./golive.ts";
+import { buildsFunction } from "./pipeline.ts";
 import { parsePlanNodeTable } from "./plan-graph.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { oneLine, visible } from "./reasons.ts";
 import type { PlayState } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { type PlanNode, primitiveNodes } from "./standard-constraints.ts";
+import { declaredWriteSwitches, type PlanNode, primitiveNodes } from "./standard-constraints.ts";
+import { section } from "./validate.ts";
 
 /**
  * What each step that writes or sends does, as one plain sentence a person can be read as it stands (ORCHID-764). At
@@ -55,13 +57,12 @@ const fieldName = (name: string) => name.replace(/^\[GREENWARE\]\s*/i, "").repla
 /** The play's own status, and not the receipt every play of the client overwrites. */
 const isStatus = (name: string) => /:\s+Status$/i.test(name);
 
-/** What a step saves in Clay's Audiences, from its own settings. */
-function savedBy(node: Raw, fields: ReadonlyMap<string, string>): string {
-  const tool = list(node.tools).find((t) => writesAudiences(str(t.actionPackageId), str(t.actionKey)));
-  const config = isRecord(tool?.inputMappingConfig) ? tool.inputMappingConfig : {};
+/** What one of a step's tools saves in Clay's Audiences, from its own settings. */
+function savedWith(tool: Raw, fields: ReadonlyMap<string, string>): string {
+  const config = isRecord(tool.inputMappingConfig) ? tool.inputMappingConfig : {};
   const entity = str(literal(config.entityType)).toLowerCase();
   const record = /^(account|compan)/.test(entity) ? "company" : /^(contact|people|person)/.test(entity) ? "person" : "record";
-  if (/activity$/.test(str(tool?.actionKey))) return `Adds an activity to the ${record} in Clay's Audiences`;
+  if (/activity$/.test(str(tool.actionKey))) return `Adds an activity to the ${record} in Clay's Audiences`;
   const ids = Object.keys(config).filter((k) => /^recordFields\|/.test(k) && k !== "recordFields|selectedRecordFields").map((k) => k.slice("recordFields|".length));
   const named = ids.map((id) => ({ name: fields.get(id) ?? id, value: literal(config[`recordFields|${id}`]) }));
   const status = named.find((x) => isStatus(x.name) && typeof x.value === "string");
@@ -70,6 +71,14 @@ function savedBy(node: Raw, fields: ReadonlyMap<string, string>): string {
   if (marks) return `Marks the ${record} as ${marks}${rest.length ? `, and saves ${and(rest)} on it` : ""}`;
   return rest.length ? `Saves ${and(rest)} on the ${record} in Clay's Audiences` : `Saves the ${record} in Clay's Audiences`;
 }
+
+const lower = (s: string) => s.replace(/^[A-Z](?![A-Z])/, (c) => c.toLowerCase());
+const upper = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
+/** draft-reach.ts's words for what a step does, whole, without how gw counts it or what a person may do about it. */
+const inWords = (why: string): string =>
+  oneLine(why).replace(/, so it counts as a write/g, "").replace(/\. If it only reads, say so with .*?(?=\. |, and |$)/g, "").replace(/creates a rep task/g, "creates a task for the rep").replace(/[.\s]+$/, "");
+/** Several things one step does, as sentences: the first says it, each other one says that the step does that too. */
+const each = (does: readonly string[]): string => [...new Set(does)].map((x, i) => (i ? `It also ${lower(x)}` : upper(x))).join(". ");
 
 /** What the draft shown at Gate B writes: its own settings, and what gw read in Clay for that review. */
 function builtWrites(f: Factory, play: PlayState, opened?: DraftSteps): WriteSaid[] {
@@ -84,24 +93,30 @@ function builtWrites(f: Factory, play: PlayState, opened?: DraftSteps): WriteSai
   }
   const names = new Map(Object.entries(fields).map(([name, id]) => [id, name]));
   const nodes = new Map(list(graph.nodes).map((n) => [str(n.id), n]));
+  const seen = opened ?? draftSteps(f, play);
+  /** Whether Clay showed the draft just now: only then is it known what stays off, and what a call behind a step does. */
+  const fresh = !!opened && !opened.unread && !opened.notRead;
+  const shown = new Map(seen.steps.filter((s) => s.why && !s.gone).map((s) => [s.id, s]));
   // Only what the draft itself shows is judged here. What a function or an agent does was read in Clay for the review.
   const own = stepsNow(graph, { switches: [], readOnly: [], client: play.client, play: play.id, twin: f.config.clay === "twin", read: () => undefined });
   const out = own.flatMap(({ id, name, writes }): { id: string; step: string; does: string }[] => {
     const known = writes.filter(isKnown);
     if (!known.length) return [];
-    const does = known.every((w) => STAYS_IN_CLAY.has(w.kind)) ? savedBy(nodes.get(id)!, names) : and([...new Set(known.filter((w) => !STAYS_IN_CLAY.has(w.kind)).map((w) => outward(w.why)))]);
-    return [{ id, step: name, does }];
+    const saves = known.some((w) => STAYS_IN_CLAY.has(w.kind)) ? list(nodes.get(id)?.tools).filter((t) => writesAudiences(str(t.actionPackageId), str(t.actionKey))).map((t) => savedWith(t, names)) : [];
+    const does = each([...saves, ...known.filter((w) => !STAYS_IN_CLAY.has(w.kind)).map((w) => inWords(w.why))]);
+    // What gw can't judge is told beside it. A call this reading of the file couldn't follow is told as Clay showed it, if it did.
+    const doubts = writes.filter((w) => !isKnown(w) && !w.failed).map((w) => inWords(w.bare ?? w.why));
+    const live = shown.get(id);
+    if (writes.some((w) => w.failed)) doubts.push(...(live ? (live.audiences ? [] : [inWords(live.why!)]) : fresh ? [] : ["calls something Greenware couldn't read just now"]));
+    return [{ id, step: name, does: doubts.length ? `${does}. It may do more: it ${[...new Set(doubts)].join(", and ")}` : does }];
   });
   const told = new Set(out.map((x) => x.id));
-  const seen = opened ?? draftSteps(f, play);
-  const others = seen.steps.filter((s) => s.why && !s.gone && !told.has(s.id)).map((s) => ({ id: s.id, step: s.name, does: outward(s.why!) }));
-  // Read out as it stands, "Creates a task for the rep" would promise what a step that stays off never does.
+  const others = [...shown.values()].filter((s) => !told.has(s.id)).map((s) => ({ id: s.id, step: s.name, does: upper(inWords(s.why!)) }));
+  // Read out as it stands, "Creates a task for the rep" would promise what a step that stays off never does. A function's steps run when something calls it.
   const off = new Set((seen.off ?? []).filter((s) => !s.inside).map((s) => s.id));
-  return [...out, ...others].map(({ id, step, does }) => said(step, off.has(id) ? `${does}, but not after publishing: this step stays off` : does));
+  const after = (id: string) => (seen.function ? "" : !fresh ? ". Whether it runs after publishing isn't known: Greenware couldn't read the draft just now" : off.has(id) ? ", but not after publishing: this step stays off" : "");
+  return [...out, ...others].map(({ id, step, does }) => said(step, `${does}${after(id)}`));
 }
-
-/** draft-reach.ts's words for what a step does, as a sentence of its own, without what to do about it. */
-const outward = (why: string): string => (why === "creates a rep task" ? TASK : why === "sends a message" ? MESSAGE : oneLine(why).split(/\. |, so it counts as a write/)[0]!.replace(/^./, (c) => c.toUpperCase()));
 
 /** Whether two names are the same step in other words: `Rep task to seed AE` and `Rep task: seed AE`. */
 const COMMON = new Set(["rep", "task", "to", "the", "write", "update", "audiences", "audience", "message", "tool", "clay"]);
@@ -111,7 +126,7 @@ const sameStep = (a: string, b: string) => {
   return [...wordsIn(a)].some((w) => of.has(w));
 };
 
-type Kind = "audiences" | "task" | "message" | "outside";
+type Kind = "audiences" | "task" | "message" | "outside" | "web" | "function";
 /** The action a tool step names, when it writes: `clay_action pkg_salesforce / create-task`. */
 function actionIn(text: string): { key: string; kind: Kind } | null {
   for (const [quoted] of oneLine(text).matchAll(/`[^`]+`/g)) {
@@ -127,8 +142,35 @@ function actionIn(text: string): { key: string; kind: Kind } | null {
 }
 /** The name a numbered step gives itself, after its type and what is in brackets there: ``Tool (…): `Create AE task`; …``. */
 const nameOf = (item: PlanNode): string | undefined => /`([^`$]+)`/.exec(oneLine(item.text).replace(/\([^)]*\)/g, ""))?.[1];
+const WRITE_VERB = "(?:writes?|saves?|stores?|sends?|posts?|emails|messages|notif(?:y|ies)|updates?|upserts?|syncs|push(?:es)?|enrolls?|deletes?|logs?|creates? (?:an? |the |one )?(?:[\\w-]+ )?(?:task|record|lead|contact|account|deal|opportunity|ticket|note|message|event|row))";
+const WRITES = new RegExp(`\\b${WRITE_VERB}\\b`, "i");
+/** What a text says is not written: "no external writes", "doesn't write or send", "posts nothing". Only that is left out, so what the same sentence does say still counts. */
+const DENIED = new RegExp(`(?:\\b(?:no|not|never|without|nor|cannot)|n't)(?:\\s+[\\w-]+){0,2}?\\s+${WRITE_VERB}\\b(?:(?:,|\\s+(?:or|and|nor))+\\s+${WRITE_VERB}\\b)*|\\b${WRITE_VERB}\\s+(?:nothing|no)\\b`, "gi");
+/** The sentences of a text that say it writes or sends. Names, paths and addresses in backticks say nothing by themselves. */
+const saysWrites = (text: string): string[] =>
+  oneLine(text).split(/(?<=[.;!?])\s+|\s+\|\s+/).filter((x) => !/^\W*(?:inputs?|outputs?)\s*:/i.test(x) && WRITES.test(x.replace(/`[^`]*`/g, "").replace(DENIED, ""))).map((x) => x.replace(/[`*]/g, "").replace(/[.;|\s]+$/, ""));
+
+/** The web address a planned step calls: where, and whether the plan says that the call only reads. Null for any other step. */
+function webCall(item: PlanNode): { to: string; does: "sends" | "deletes" | "unsaid" } | null {
+  if (["trigger", "conditional", "code", "delay", "audiences", "message", "rep_task", "function_call"].includes(nodeKind(item.text))) return null;
+  const text = oneLine(item.text);
+  const address = /\bhttps?:\/\/[^\s`"')]+/i.exec(text)?.[0];
+  const method = /\b(POST|PUT|PATCH|DELETE)\b/.exec(text)?.[1];
+  if (!/(?:^|[^a-z0-9])https?(?:$|[^a-z0-9:])/i.test(text) && !(address && (method || saysWrites(text).length)) && !(method && /\b(?:web address|webhook|endpoint|url|api)\b/i.test(text))) return null;
+  const host = /^https?:\/\/([^/?#{}]+)/i.exec(address ?? "")?.[1]?.replace(/^.*@/, "");
+  const to = host ? `the web address ${host}` : "a web address";
+  if (method) return { to, does: method === "DELETE" ? "deletes" : "sends" };
+  if (/\bGET\b/.test(text)) return null;
+  return { to, does: saysWrites(text).length ? "sends" : "unsaid" };
+}
+
+/** Whether a planned step calls a function. */
+const callsFunction = (text: string): boolean => nodeKind(text) === "function_call" || (nodeKind(text) === "tool" && /\bclay_function\b/.test(text.split(";")[0]!));
+
 function kindOf(item: PlanNode): Kind | null {
   const kind = nodeKind(item.text);
+  if (callsFunction(item.text)) return "function";
+  if (webCall(item)) return "web";
   if (kind === "audiences") return /^\W*look up/i.test(item.text) ? null : "audiences";
   return kind === "rep_task" ? "task" : kind === "message" ? "message" : kind === "tool" ? (actionIn(item.text)?.kind ?? null) : null;
 }
@@ -147,7 +189,28 @@ function plannedWrites(f: Factory, play: PlayRef): WriteSaid[] {
   const only = kinds.length === 1 ? (kinds[0] === "companies" ? "company" : "person") : "record";
   const items = primitiveNodes(plan);
   const taken = new Set<PlanNode>();
-  const does = (kind: Kind, name: string, item?: PlanNode): WriteSaid => {
+  const reuse = plan.split("\n").filter((line) => /^\s*\|/.test(line));
+  const switches = new Set(declaredWriteSwitches(dir).map((w) => w.function));
+  /** What the plan says a function writes or sends, by its step and its row under "Function reuse", or null when it says nothing of that. */
+  const functionSaid = (name: string, item?: PlanNode): string | null => {
+    const text = `${name}\n${item?.text ?? ""}`;
+    const called = (item && nameOf(item)) ?? name;
+    const rows = reuse.filter((row) => row.split("|").some((cell) => cell.replace(/[`*]/g, "").trim().toLowerCase() === called.toLowerCase()) && /\|[^|]*\s[^|]*\|/.test(row));
+    // The step's own name and type aren't the plan's word on what it does.
+    const own = [...saysWrites((item?.text ?? "").split(/[;.]\s/).slice(1).join(". ")), ...rows.flatMap(saysWrites)];
+    if (own.length) return `Calls a function that writes or sends. The plan says: ${[...new Set(own)].join("; ")}`;
+    if ([...switches].some((id) => text.includes(id)) || WRITE_WORDS.test(called.toLowerCase().replace(/[^a-z0-9]+/g, "-"))) return "Calls a function that writes or sends";
+    return null;
+  };
+  const does = (kind: Kind, name: string, item?: PlanNode): WriteSaid | null => {
+    if (kind === "function") {
+      const says = functionSaid(name, item);
+      return says === null ? null : said(name, says);
+    }
+    if (kind === "web") {
+      const { to, does: how } = webCall(item!)!;
+      return said(name, how === "sends" ? `Sends data to ${to}` : how === "deletes" ? `Deletes something at ${to}` : `Calls ${to}, and the plan doesn't say whether it only reads`);
+    }
     if (kind === "task") return said(name, TASK);
     if (kind === "message") return said(name, MESSAGE);
     const text = item?.text ?? "";
@@ -160,24 +223,36 @@ function plannedWrites(f: Factory, play: PlayRef): WriteSaid[] {
     return said(name, `Saves to the ${record} in Clay's Audiences${own ? `. The plan says: ${own}` : ""}`);
   };
   const out: WriteSaid[] = [];
+  const tell = (x: WriteSaid | null) => void (x && out.push(x));
   const kindsTold = new Map<Kind, string[]>();
   for (const { name, type } of parsePlanNodeTable(plan)?.nodes ?? []) {
     // A step before it may name it too, as where it goes on.
     const item = items.find((x) => nameOf(x)?.toLowerCase() === name.toLowerCase()) ?? items.find((x) => nodeKind(x.text) !== "conditional" && x.text.toLowerCase().includes(name.toLowerCase()));
-    const kind = /rep task/i.test(type ?? "") ? "task" : /^message/i.test(type ?? "") ? "message" : ((item && kindOf(item)) ?? (/^(?:(?:write|update)(?: to)? )?audiences?:/i.test(name) ? "audiences" : null));
+    const kind = /rep task/i.test(type ?? "") ? "task" : /^message/i.test(type ?? "") ? "message" : ((item && kindOf(item)) ?? (/^(?:(?:write|update)(?: to)? )?audiences?:/i.test(name) ? "audiences" : /subworkflow|function/i.test(type ?? "") ? "function" : null));
     if (!kind) continue;
     if (item) taken.add(item);
     kindsTold.set(kind, [...(kindsTold.get(kind) ?? []), name]);
-    out.push(does(kind, name, item));
+    tell(does(kind, name, item));
   }
   for (const item of items) {
     const kind = taken.has(item) ? null : kindOf(item);
     if (!kind || (kindsTold.get(kind) ?? []).some((name) => sameStep(name, item.text))) continue;
-    out.push(does(kind, oneLine(nameOf(item) ?? item.text.split(/[.;:]\s/)[0]!).slice(0, 80), item));
+    tell(does(kind, oneLine(nameOf(item) ?? item.text.split(/[.;:]\s/)[0]!).slice(0, 80), item));
   }
   return out;
 }
 
+/** What a function or a routine will write, by its spec: it has no plan to name its steps, so the spec's own sentences stand for them. */
+function specWrites(f: Factory, play: PlayRef): WriteSaid[] {
+  const spec = join(playDir(f, play), "spec.md");
+  if (!existsSync(spec)) return [];
+  const text = readFileSync(spec, "utf8");
+  const told = ["## Goal", "## Scope"].flatMap((h) => section(text, h).split("\n").flatMap(saysWrites));
+  return [...new Set(told)].map((x) => said("the function", `Writes or sends. The spec says: ${x}`));
+}
+
 /** Every step that writes or sends, for the gate the play is at, each as one sentence ready to be read out. */
-export const writesSaid = (f: Factory, play: PlayState, gate: "A" | "B", opened?: DraftSteps): WriteSaid[] =>
-  play.deliverable !== "workflow" ? [] : gate === "A" ? plannedWrites(f, play) : builtWrites(f, play, opened);
+export function writesSaid(f: Factory, play: PlayState, gate: "A" | "B", opened?: DraftSteps): WriteSaid[] {
+  if (buildsFunction(play.deliverable)) return gate === "A" ? specWrites(f, play) : builtWrites(f, play, opened);
+  return play.deliverable !== "workflow" ? [] : gate === "A" ? plannedWrites(f, play) : builtWrites(f, play, opened);
+}

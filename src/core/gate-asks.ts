@@ -14,7 +14,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks, RISKS_UNSAID, risksSaid } from "./plan-risks.ts";
 import { type PlayRef, playDir } from "./play.ts";
 import { NO_REPS, nothingHandedOff } from "./play-reps.ts";
-import { changeCommand } from "./questions.ts";
+import { changeCommand, loadQuestions, questionsPrint } from "./questions.ts";
 import { oneLine, visible } from "./reasons.ts";
 import { todoText } from "./review.ts";
 import type { AcceptedByYes, Covered, PlayState } from "./schemas.ts";
@@ -147,7 +147,7 @@ export function gateAList(f: Factory, play: PlayState): GateAList {
   // One that Build needs is asked for by name, so it isn't said twice.
   const waits = nothingHandedOff(f, play).filter((x) => !named.has(x.key));
   const kept = settledInClarify(playDir(f, play), play.deliverable);
-  const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true }) } : null;
+  const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(f, play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true, from: { print: questionsPrint(loadQuestions(f, play)) } }) } : null;
   const dir = playDir(f, play);
   return {
     ...(play.deliverable === "workflow" ? { risks: planRisks(dir).map(visible), risksSaid: risksSaid(dir) } : { risks: [] }),

@@ -911,7 +911,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });
-    const notes = liveNotes(play, found ?? neverOnAtPublish(f, play));
+    const notes = liveNotes(f, play, found ?? neverOnAtPublish(f, play));
     const publishedLine = recovered
       ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
       : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;

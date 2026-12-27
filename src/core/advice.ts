@@ -5,7 +5,10 @@ import { FactoryError } from "./factory.ts";
  * (they agreed to this advice: add a task for the AE)`. What is in it are the assistant's words. Only a rejection carries
  * it, because only a rejection asks for a change; nothing in it answers a question, gives a reason or approves anything.
  */
-const NOTE = /\(?\s*they\s+agreed\s+to\s+this\s+advice\b\s*[:：–—-]?/iu;
+/** Characters nobody sees: one of them inside the note must not turn the assistant's words into the person's. */
+const UNSEEN = "(?:[\\p{Default_Ignorable_Code_Point}\\p{Cf}\\u2800]|(?!\\s)\\p{Cc})";
+const GAP = "[\\s\\p{Default_Ignorable_Code_Point}\\p{Cf}\\p{Cc}\\u2800]";
+const NOTE = new RegExp(`\\(?${GAP}*${["they", "agreed", "to", "this", "advice"].map((w) => [...w].join(`${UNSEEN}*`)).join(`${GAP}+`)}(?!(?!${UNSEEN})[\\p{L}\\p{N}_])${GAP}*[:：–—-]?`, "iu");
 
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
