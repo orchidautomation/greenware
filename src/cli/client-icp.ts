@@ -21,15 +21,26 @@ function corrections(given: readonly string[]): Record<string, string> {
   return out;
 }
 
-const READ = { sure: "✓", asked: "?", nameless: "!", refused: "!" } as const;
-/** The client's words, clause by clause, so a yes is to all of them. */
-function showClauses(d: IcpDecision): void {
-  if (!d.clauses.length) return;
+/** The client's own lines, whole: the question about the ones nobody has settled, or what the agent made of each. */
+function showLines(d: IcpDecision): void {
+  const headed = (heading: string | null, lines: readonly string[]) => {
+    if (heading) say(`${heading}:`, "  ", dim);
+    for (const x of lines) say(x, heading ? "    " : "  ");
+  };
+  if (d.question) {
+    console.log("");
+    console.log(bold(d.question.asks));
+    for (const x of d.question.lines) headed(x.heading, x.lines);
+    console.log("To answer, and see what that saves:");
+    console.log(`  ${d.question.command}`);
+  }
+  if (!d.lines.length) return;
   console.log("");
-  console.log(bold("How the client's words were read"));
-  for (const c of d.clauses) wrapHanging(printable(`"${c.quote}": ${c.says}`), termWidth() - 2).forEach((line, i) => console.log(`${i ? " " : READ[c.is]} ${line}`));
-  const marks = new Set(d.clauses.map((c) => READ[c.is]));
-  say(`✓ gw reads the same${marks.has("?") ? "; ? only the onboarding agent could read it" : ""}${marks.has("!") ? "; ! no play can follow it yet" : ""}.`, "", dim);
+  say("How the onboarding agent read the client's lines. gw can't confirm it, so compare each:", "", bold);
+  for (const x of d.lines) {
+    headed(x.heading, [x.line]);
+    for (const y of x.says) say(`→ ${y}`, x.heading ? "      " : "    ");
+  }
 }
 
 const MARKS = { confirmed: "✓", proposed: "?", gap: "–" } as const;
@@ -63,7 +74,7 @@ function showDecision(d: IcpDecision): void {
   if (d.targets) say(`${d.accept || d.state === "confirmed" ? "Plays target" : "Read so far"}: ${d.targets}.`);
   say(`Never: ${d.never}.`);
   showWords(d);
-  showClauses(d);
+  showLines(d);
   if (d.checks.length) {
     console.log("");
     console.log(bold("Check first"));
@@ -79,7 +90,7 @@ function showDecision(d: IcpDecision): void {
 /** Every count behind the decision. */
 function showDetails(f: Factory, cid: string, s: SheetSection, read: string[]): void {
   console.log("");
-  for (const x of s.facts.filter((y) => !/^(?:check|clause)_/.test(y.key))) {
+  for (const x of s.facts.filter((y) => !/^(?:check_|line_|question$)/.test(y.key))) {
     const [first, ...rest] = wrapHanging(printable(x.says), termWidth() - 2);
     console.log(`${MARKS[x.state]} ${bold(first!)}`);
     for (const line of rest) console.log(`  ${bold(line)}`);
@@ -110,7 +121,7 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
   // Types can hold commas and spaces, so one is quoted for the shell as it is.
   if (d.nameTypes) console.log(`To name the new-business deal types (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}):  gw client icp ${cid} --accept --expect ${d.hash} --set ${shellArg(`deal_type=${d.nameTypes[0]!}`)}`);
   const counts = d.state !== "confirmed" && !details;
-  if (d.state !== "confirmed" && !d.restated && !d.nameTypes) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
+  if (d.state !== "confirmed" && !d.restated && !d.nameTypes && !d.question) console.log(`${d.accept || d.options.length ? "To correct a part and see what that saves" : "To give the profile yourself"}:  gw client icp ${cid} --set ${d.accept || d.options.length ? "size=50-1,000" : shellArg("rule=50-1,000 employees in the United States")}`);
   console.log(dim(counts ? "Every count behind this:" : "To read the deals again:"));
   console.log(nextCommand(counts ? `gw client icp ${cid} --details` : `gw client icp ${cid} --refresh`));
 }
@@ -123,6 +134,7 @@ function showPreview(cid: string, p: Preview, set: Record<string, string>): void
   say(`${p.count.toLocaleString("en-US")} ${p.count === 1 ? "company in Clay matches" : "companies in Clay match"} it. Its share of the past wins is counted at the next reading.`, "  ", dim);
   say(`Plays target: ${p.targets}. Never: ${p.never}.`, "  ");
   showWords(p, "  ");
+  if (p.unsaid.length) say(`Neither a target nor ruled out, though the client's lines name ${p.unsaid.length === 1 ? "it" : "them"}: ${p.unsaid.map((x) => `"${x}"`).join(", ")}.`, "  ", yellow);
   if (p.words.length && set.also === undefined) say(`To change what is kept in words, give all of it again with --set also="…".`, "  ", dim);
   console.log("");
   console.log(`To save exactly this:  gw client icp ${cid} --accept --expect ${p.hash} ${Object.entries(set).map(([k, v]) => `--set ${shellArg(`${k}=${v}`)}`).join(" ")}`);

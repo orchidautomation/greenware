@@ -101,7 +101,7 @@ export function readingErrors(workDir: string, b: ReadingBrief): string[] {
   if ("problems" in x) return x.problems;
   const { text } = x.text;
   const problems = quoteProblems(text, x.reading.clauses, b.industries);
-  return problems.length ? problems : readTogether(text, x.reading.clauses, b.industries)!.clauses.filter((c) => c.is === "refused").map((c) => `"${c.quote}" (${c.means}): ${c.why}`);
+  return problems.length ? problems : readTogether(text, x.reading.clauses, b.industries)!.problems;
 }
 
 /** Keeps a reading whose quotes add up to the client's words. Says what became of it, and whether it is one of the client's own words. */
@@ -112,7 +112,7 @@ export function keepReading(f: Factory, clientId: string, workDir: string, b: Re
   const problems = "problems" in x ? x.problems : [...(secretIn({ ...x.text, how: "" }) ? ["the words it reads look like they hold a password or key"] : []), ...quoteProblems(x.text.text, x.reading.clauses, b.industries)];
   if ("problems" in x || problems.length) return no(`The agent's reading of the customer profile isn't used (${problems.slice(0, 3).join("; ")}), so gw reads the words alone.`);
   keepAgentReading(f, clientId, x.text, x.reading);
-  const clauses = readTogether(x.text.text, x.reading.clauses, b.industries)!.clauses;
-  const stuck = clauses.filter((c) => c.is === "refused" || c.is === "nameless").length;
-  return { says: `Read the customer profile in ${x.text.source}: ${clauses.length} ${clauses.length === 1 ? "clause" : "clauses"}${stuck ? `, ${stuck} of them for a person to say` : ""}. See it: gw client icp ${clientId}`, ofClient: b.stated !== null };
+  const { lines, doubt, nameless } = readTogether(x.text.text, x.reading.clauses, b.industries)!;
+  const open = doubt.length || nameless.length;
+  return { says: `Read the customer profile in ${x.text.source}: ${open ? "some of it is a question for you" : lines.length ? `compare ${lines.length === 1 ? "one line" : `${lines.length} lines`} with the client's words before you approve` : "every line of it is plain, so there is nothing to compare"}. See it: gw client icp ${clientId}`, ofClient: b.stated !== null };
 }

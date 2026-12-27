@@ -1635,19 +1635,19 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 Nothing is wrong. A correction is shown before it is saved. Copy the command under `To save exactly this`.
 
-### `gw client icp`: "gw couldn't tell what … rules in or out"
+### `gw client icp`: "Which of these are targets, and which never?"
 
-The quoted words name something gw can't match, or put a word it doesn't know beside a market ("Canada is a stretch", "HVAC and construction contractors in the US"). They may be a limit, so gw targets nothing in them, and marks nothing `(recommended)` or `(suggested)` until they are settled. They are kept in the rule for every play to read. Say what you mean: `gw client icp <id> --set countries="United States, Canada"`, or reword the conditions with `--set also="never Canada"`.
+Something in those lines could say no, or is a word gw doesn't know: "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which market it is about, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` for no limit:
 
-A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a count, not advice. The command under it shows the profile with that market in it, and saves nothing yet.
+```bash
+gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
+```
 
-### `gw client icp`: "The onboarding agent read … clauses that gw can't confirm"
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market in each bullet, then run `gw client icp <id> --refresh`.
 
-Nothing is wrong. Those clauses are marked `?` in the list above: the research agent understood words gw doesn't know. Check that each line says what the client means. Your yes approves them with the rest, and the deals then decide what is recommended. If one is wrong, correct the part it sets with `--set`, or state the profile in plainer words with `gw client standard <id> icp.company.default --rule "…"`.
+### `gw client icp`: "How the onboarding agent read the client's lines"
 
-### `gw client icp`: "The onboarding agent and gw read … differently"
-
-The line is marked `!`. The agent read the clause as something its words can't mean, and the line says why: `it says no, so it can't be a target`, `it names Canada, which the reading leaves out`, `other words of the profile say the opposite`. gw recommends nothing until you say what the clause means: `gw client icp <id> --set countries="United States"`, or whichever part it is about.
+Nothing is wrong. The research agent read lines gw can't be sure of. Each is shown whole, with what the agent made of it. Check that it is what the client means; your yes approves them all. If one is wrong, correct the part it sets with `--set`. `only in words` names what no play filters by.
 
 ### `gw client icp`: "No company in Clay has an industry by the name in …"
 
@@ -1659,13 +1659,11 @@ The client wants an industry, a country or a size that no company in its Clay go
 
 ### `gw client research`: "The agent's reading of the customer profile isn't used"
 
-The agent's `icp-reading.json` doesn't add up to the client's words, even after one more try: a quote isn't in the profile word for word, or a clause has no quote. The line names the first problems. The rest of the research stands, and `gw client icp` reads the profile alone, as strictly as it always does. Run `gw client research <id>` again for a new reading. `The customer profile wasn't read` gives its reason in the same line: a person approved the profile already, or it looks like it holds a password.
+The agent's `icp-reading.json` can't be used, even after one more try: it quotes words that aren't in the profile word for word, or it isn't the JSON gw asked for. The line names the first problems. The rest of the research stands, and `gw client icp` asks you about the lines it can't read alone. When the quotes are right and a part doesn't hold (a "no" beside a target that the reading doesn't account for), research says `some of it is a question for you` and the page asks about those lines. Run `gw client research <id>` again for a new reading. `The customer profile wasn't read` gives its reason in the same line: a person approved the profile already, or it looks like it holds a password.
 
 ### `gw client icp`: "Not saved: nothing here can be approved as it stands"
 
-gw couldn't read which sizes, countries or industries the client means, or it shows options and recommends none. In the first case approving would quietly target all of them, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second, copy the command of the option you want.
-
-A line that says gw doesn't know what "Tier 3" says is the same for a heading, a label or a table column. Rename it to something plain (`Target`, `Not a fit`) where the profile is stated, then `gw client icp <id> --refresh`.
+The client's lines aren't settled, gw found no such size, country or industry in Clay, or it shows options and recommends none. In the first two, approving would quietly target everything, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the third (`Choose one of the options`), copy the command of the option you want.
 
 ### `gw client icp`: "What was stated can't be kept as it is"
 
