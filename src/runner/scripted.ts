@@ -80,9 +80,6 @@ export class ScriptedRunner implements Runner {
       const live = [...new Set(ops.split("## Still live; unpublish in Clay")[1]?.match(/\bwf_[A-Za-z0-9]+/g) ?? [])];
       const text = readFileSync(readme, "utf8").replaceAll("<workflow>", published.workflowId ?? "<workflow>").replaceAll("<client>", ctx.play.client);
       writeFileSync(readme, text.replace("<still-live>", live.length ? ` Still live, so a person unpublishes in Clay: ${live.join(", ")}.` : ""));
-      // What a play costs differs with each run of it, so the brief copies ops.md's own lines, as an agent would.
-      const maker = join(ctx.dir, "deliverables", "briefs", "decision-maker.md");
-      if (existsSync(maker)) writeFileSync(maker, readFileSync(maker, "utf8").replace("<cost>", () => /^- What it costs once live:\n((?:  - .*\n)+)/m.exec(ops)?.[1]!.replace(/^  /gm, "").trimEnd() ?? "Not known: ops.md doesn't say."));
     }
     ctx.onEvent?.("agent.result", { ok: true, scripted: true });
     return { ok: true, sessionId: `scripted-${ctx.stage}-${ctx.attempt}` };

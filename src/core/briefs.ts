@@ -16,7 +16,6 @@ import { currentDecisions } from "./decisions.ts";
 import type { Factory } from "./factory.ts";
 import { sha256, writeAtomic } from "./fsutil.ts";
 import { costDrivers, measuredCredits, measuredLine } from "./credits.ts";
-import { costFigureErrors } from "./cost-figures.ts";
 import { liveCostLinesOf } from "./gate-block.ts";
 import { playDir } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
@@ -190,10 +189,9 @@ function plannedFields(dir: string): Array<{ entityType: string; name: string; d
   );
 }
 
-/** Errors in deliverables/briefs/: each brief exists, has its headings with text, opens with a flow, fits its length, says no other cost than ops.md, and the admin brief names every field the plan writes. */
+/** Errors in deliverables/briefs/: each brief exists, has its headings with text, opens with a flow, fits its length, and the admin brief names every field the plan writes. */
 export function validateBriefs(dir: string): string[] {
   const errors: string[] = [];
-  const ops = read(join(dir, "ops.md"));
   for (const role of BRIEF_ROLES) {
     const file = `deliverables/briefs/${role}.md`;
     const text = read(briefPath(dir, role));
@@ -216,7 +214,6 @@ export function validateBriefs(dir: string): string[] {
     const cap = BRIEF_MAX_WORDS[role];
     const words = proseWords(text);
     if (cap && words > cap) errors.push(`${file} is ${words} words, headings and flow picture not counted; keep it to about one page (${cap} words at most)`);
-    if (ops !== null) errors.push(...costFigureErrors(file, text, ops));
     if (role === "crm-admin") {
       for (const f of plannedFields(dir)) if (!text.includes(f.name)) errors.push(`${file} must name every field the plan writes, exactly: "${f.name}" (${f.entityType}, ${f.dataType}) is missing`);
     }

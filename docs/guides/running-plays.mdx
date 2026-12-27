@@ -2946,8 +2946,6 @@ gw brief acme/lookalikes-01 --for decision-maker
 gw brief acme/lookalikes-01 --for crm-admin --refresh   # rewrite it from the current inputs
 ```
 
-An agent writes the briefs, so Greenware checks what they say of the cost before Document passes. Every figure in credits must be one that `ops.md` has, for the same thing, with its `at least`; and where `ops.md` says that a cost isn't known, the decision maker's brief has to say so too. A brief that doesn't goes back to the agent with [the reason](/reference/troubleshooting#document-fails-opsmd-has-no-such-figure-or-another-cost-in-a-brief).
-
 Each brief records what it was written from: the published snapshot, the plan, and the client's standards and decisions. When any of them changes, `gw brief` says the brief is stale and what changed, and the inbox lists it as `stale`. In Claude Code, ask "explain this play to their CRM admin" or "draw the data flow"; for a play that isn't published yet, the guide skill draws it from `plan.md` and says so.
 
 ## Export results

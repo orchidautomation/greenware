@@ -3463,22 +3463,6 @@ Gate B says "could not read the trigger's audience from Clay" when the read fail
 
 Before Document writes the operator docs, the engine reads the published workflow's triggers and their audiences from Clay, so the docs describe what runs rather than what the plan said. The read failed (Clay unreachable, or a read refused). Nothing was written. Once Clay answers, `gw retry <client>/<play>`.
 
-### Document fails: "ops.md has no such figure", or another cost in a brief
-
-```txt
-deliverables/briefs/decision-maker.md: "About 14 to 16 credits a deal, and 1,300 credits a month" says 1,300 credits, and ops.md has no such figure. It has "A month, once it is on: about 2,433 to 2,781 credits, …". Give a cost as ops.md has it, with its "at least" or "not known", or leave it out
-```
-
-An agent writes the briefs and they go to the client, so Greenware holds every cost in them against `ops.md`, which it wrote itself at publish. The message quotes the sentence and says what is wrong:
-
-- `ops.md has no such figure`: often the plan's guess, or a figure somebody worked out.
-- `ops.md doesn't give that for a month` (or for one record, or one scheduled pass): the right figure for the wrong thing.
-- `ops.md says "at least" there, because it can cost more`, or `has a higher figure beside that one`: the brief makes it look cheaper than it may be.
-- `ops.md says that what a month costs isn't known`, or `"## Cost" doesn't say that what a month costs isn't known`: the brief has to say so.
-- `gives credits in words`, or `gives a cost in money`: nobody can compare those with `ops.md`.
-
-The agent gets one more try with the message. If that fails too, correct the sentence in the brief yourself (a line copied from `ops.md` always passes), then `gw retry <client>/<play>`. The client's own budget or limit may stand there, when the sentence calls it a budget, a limit or a cap.
-
 ### Document fails: "README.md must describe the audience the workflow runs on"
 
 The README doesn't name the live audience the engine read into `audience-live.json`. It must contain each audience's name, id, member count written as `<count> records`, and its `filterText` as is (spacing may differ). Document retries once with the error; if it lands in `manual`, the usual cause is a README written from `plan.md` after the audience was renamed or re-cut in Clay. Retry with `gw retry <client>/<play>`.
