@@ -15,7 +15,7 @@ import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { inspectRun, openAttempt, type RunInspection } from "../core/lease.ts";
-import { boundTo, type Next, nextStep } from "../core/next.ts";
+import { boundTo, type Next, nextStep, showFirst } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
@@ -367,9 +367,11 @@ const DECIDE: ReadonlySet<string> = new Set(["approve_gate", "reject_gate", "rul
 
 /**
  * The step a person takes, as a command and a short hint, or null when nothing is left to run. `board`
- * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command.
+ * points decisions at `gw show` (read first, then decide); `show` gives the decision's own command, but an approval only
+ * with the hash of what was shown; `review` is under the review itself, where every command stands.
  */
-export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "show"): { command: string; hint?: string } | null {
+export function humanNext(play: PlayState, step: Next, view: "board" | "show" | "review" = "show"): { command: string; hint?: string } | null {
+  const n = view === "review" ? step : showFirst(step);
   if (!n.command) return null;
   const ref = refString(play);
   // Never the bare gw run: a person says which client first, and gw show has both commands.

@@ -163,12 +163,13 @@ gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequenc
 gw board                                       # or gw status
 ```
 
-In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line and `gw board`, and approve the gates with these two lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
+In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw client gold` line and `gw board`, and approve the gates with these lines instead. The practice factory has no holdout and no client standards, and the flags say you know that:
 
 <!-- walkthrough: practice-gates -->
 
 ```bash
 gw approve acme/lookalikes-01 --gate A --waive-gold "practice run"
+gw show acme/lookalikes-01
 gw approve acme/lookalikes-01 --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 

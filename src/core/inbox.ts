@@ -20,7 +20,7 @@ import { cutShort, inspectRun } from "./lease.ts";
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep } from "./next.ts";
+import { nextStep, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
@@ -95,7 +95,7 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
 function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
-  const step = nextStep(f, play);
+  const step = showFirst(nextStep(f, play));
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
   switch (play.status) {

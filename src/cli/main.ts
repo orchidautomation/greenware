@@ -204,7 +204,8 @@ Decide
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
       what changed, if the files moved since or (B) Clay shows other steps.
-      Without it, B counts the last review somebody opened
+      Without it, B counts the last review somebody opened, and refuses once,
+      showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
@@ -651,14 +652,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const replan = gateReplan(f, play);
   // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
   const gateA = play.stage === "gate_a" ? gateReview(f, ref, "A") : null;
-  const found = boundTo(forReader(nextStep(f, play, run)), gateA?.hash);
+  const gateB = play.stage === "gate_b" ? gateReview(f, ref, "B") : null;
+  const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
   const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
-  let reviewed: string | undefined;
-  /** An approval of Gate B names the review printed here: without its hash it is about whichever was opened last. */
-  const withHash = (command: string) => (reviewed && command.startsWith("gw approve ") ? `${command} --expect ${reviewed}` : command);
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
@@ -737,13 +736,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (play.stage === "gate_b") {
     say(`\n${bold("gate B")} ${dim(`approved: ${isGateApproved(f, ref, "B")}`)}`);
-    const review = gateReview(f, ref, "B");
-    if (review) {
-      reviewed = review.hash;
-      say(dim(`gate B hash ${reviewed}`));
-      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)} --expect ${reviewed}`));
+    if (gateB) {
+      say(dim(`gate B hash ${gateB.hash}`));
+      if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
     }
-    for (const l of gateReviewLines(f, play, "B", review)) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
@@ -761,11 +758,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${withHash(forPerson(a.command))}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
-  const step = humanNext(play, next, "show");
-  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext({ ...step, command: withHash(step.command) }, width)}`);
+  const step = humanNext(play, next, "review");
+  if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   return 0;
 }
 

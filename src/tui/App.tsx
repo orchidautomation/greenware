@@ -396,7 +396,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       } catch (e) {
         error = e;
         // The whole new list doesn't fit a notice: the confirm step shows it, from its start.
-        throw e instanceof ListChanged ? new Error(`${e.why} Nothing was approved. Press a again to read what Gate ${m.gate} needs now.`) : e;
+        throw e instanceof ListChanged ? new Error(`${e.why} ${/nothing was approved/i.test(e.why) ? "" : "Nothing was approved. "}Press a again to read what Gate ${m.gate} needs now.`) : e;
       }
       props.actions.kick({ client, id });
     }, `Approved Gate ${m.gate} for ${m.ref}`);
