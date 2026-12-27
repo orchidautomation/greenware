@@ -68,7 +68,7 @@ function opensAtGoLive({ graph, facts, edits }: Awaited<ReturnType<typeof toGate
 }
 
 async function toDocument(ref: ReturnType<typeof createPlay>) {
-  done(ref, Object.fromEntries(["audiences.customer_sync", "audiences.owner_fields", "form.sample", "gold.routing_truth", "salesforce.tenant", "form.webhook"].map((k) => [k, "done"])));
+  for (const key of ["audiences.customer_sync", "audiences.owner_fields", "form.sample", "gold.routing_truth", "salesforce.tenant", "form.webhook"]) recordPersonTodoDone(t.f, ref, key, { by: "dana" });
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
   expect(await advance(t.f, ref, { runner: scripted, maxSteps: 20 })).toMatchObject({ stage: "document", status: "done" });
 }

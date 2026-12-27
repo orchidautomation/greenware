@@ -263,8 +263,8 @@ Decide
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
       reads them. A person's word: refused inside a play stage. Then gw retry.
-      --no-value: it asks for a value, and there is none to give (you did it in
-      Clay yourself)
+      --no-value: there is none to give (you did it in Clay yourself), or no
+      step has to hold the one on record
   gw todo recreate <client>/<play> <key> [--detach] [--json]
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build

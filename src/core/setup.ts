@@ -502,13 +502,16 @@ export function recordPersonTodoDone(f: Factory, ref: PlayRef, key: string, opts
   const todo = loadSetup(f, ref) ? personTodos(f, ref).find((x) => x.key === key) : undefined;
   // Asked once, never taken in silence: a value nobody gave would be missing from the workflow without a word.
   const again = `gw todo done ${refString(ref)} ${key}`;
-  if (todo && opts.value == null && !opts.noValue && bringsOf(todo) === "unsaid") {
+  // Closed with an answer already: the same command again is that answer, not a new question.
+  const before = loadSetup(f, ref)?.external.find((x) => x.key === key);
+  const answered = todo?.done && opts.value == null && !opts.noValue && !!before && (before.value !== null || !!before.noValue);
+  if (todo && !answered && opts.value == null && !opts.noValue && bringsOf(todo) === "unsaid") {
     throw new FactoryError(`${key}: is there a value to give? It asks: "${oneLineOf(todo.what)}". Nothing was recorded. With the value: ${again} ${ANSWER}. If there is none, because you did it in Clay yourself: ${again} --no-value. ${SECRET_PLACE[0]!.toUpperCase()}${SECRET_PLACE.slice(1)}`);
   }
   if (todo && opts.value != null && bringsOf(todo) === "secret") {
     throw new FactoryError(`${key} asks for a secret, and gw keeps none: ${SECRET_PLACE}. Nothing was recorded. Once it is in Clay: ${again}`);
   }
-  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue });
+  return recordTodoDone(f, ref, key, { value: opts.value, by: opts.by ?? process.env.USER ?? "human", vouched: opts.vouched, noValue: opts.noValue || (answered && !!before.noValue) });
 }
 
 const DATA_PATH: Record<"people" | "companies", { path: string; entity: string }> = {

@@ -25,6 +25,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { StageContext } from "../src/runner/types.ts";
 import { loadBoard } from "../src/tui/model.ts";
 import { approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { olderPlan } from "./settings-play.ts";
 
 setDefaultTimeout(60_000);
 const ref: PlayRef = { client: "acme", id: "old" };
@@ -53,7 +54,6 @@ async function atGateA(opts: { golive?: boolean; external?: object[] } = {}) {
       const r = await super.runStage(ctx);
       if (ctx.stage !== "plan") return r;
       if (opts.golive === false) rmSync(join(ctx.dir, "golive.md"), { force: true });
-      if (opts.external) writeFileSync(join(ctx.dir, "prereqs.json"), JSON.stringify({ ...JSON.parse(readFileSync(join(ctx.dir, "prereqs.json"), "utf8")), external: opts.external }));
       return r;
     }
   })("lookalikes");
@@ -61,6 +61,8 @@ async function atGateA(opts: { golive?: boolean; external?: object[] } = {}) {
   await advance(t.f, ref, { runner });
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
+  // Today's plan says what each to-do brings back; that one didn't.
+  if (opts.external) olderPlan(playDir(t.f, ref), opts.external);
   under("0.20.1");
   expect(now()).toMatchObject({ stage: "gate_a", status: "gate" });
 }
@@ -140,7 +142,7 @@ const WITHOUT = 'gw reopen acme/old --gate B --comment "publish without slack.ch
 describe("approved at Gate B with a to-do for launch still open", () => {
   test("Publish waits, names only commands that work there, and publishes once the to-do is done", async () => {
     await approvedWith(channel);
-    expect(recheck()).toEqual([{ ref: "acme/old", where: "ready at Publish", summary: "still needs you before it publishes", command: "gw todo done acme/old slack.channel", todo: true, checks: [expect.stringContaining("slack.channel (Create the Slack channel the summary goes to; gw can't tell whether it asks for a value")] }]);
+    expect(recheck()).toEqual([{ ref: "acme/old", where: "ready at Publish", summary: "still needs you before it publishes", command: "gw todo done acme/old slack.channel", todo: true, checks: [expect.stringContaining("slack.channel (Create the Slack channel the summary goes to; the plan doesn't say whether it brings a value back")] }]);
     for (const _ of [1, 2]) {
       const said = await stop();
       expect(said).toContain("gw todo done acme/old slack.channel. Then gw retry acme/old. To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: " + WITHOUT);
@@ -151,7 +153,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
       resetForRetry(t.f, ref); // a retry stops there again, and says the same
     }
     await stop();
-    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" });
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(nextStep(t.f, now()).command).toBe("gw retry acme/old");
     expect(recheck()).toEqual([]);
     resetForRetry(t.f, ref);
@@ -169,7 +171,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect(pane).toContain("Publish waits for you: one thing only you can supply");
     expect(pane).not.toContain("Nothing needed");
     expect(listInbox(t.f)).toMatchObject([{ kind: "waiting", play: "acme/old", next: "gw todo done acme/old slack.channel", title: expect.stringContaining("Publish: one thing only you can supply is still missing") }]);
-    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" });
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     expect(nowLines(t.f, now())[0]!.text).toBe("Publish is next. Nothing needed from you.");
     expect(listInbox(t.f)).toEqual([]);
   });
@@ -196,7 +198,7 @@ describe("approved at Gate B with a to-do for launch still open", () => {
   test("a version an older gw put live is recorded, not held up by the to-do, and no view says it isn't live", async () => {
     await approvedWith(channel);
     const [approved, open] = [now(), readFileSync(path("setup.json"), "utf8")];
-    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" });
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     await go();
     expect(now().status).toBe("done");
     // As v0.20.1 left it when its read of the live version failed: live, not recorded, and the to-do never asked about.
@@ -258,7 +260,7 @@ describe("every stop at Publish", () => {
   ];
   test("the next step is a way on that its text names", async () => {
     await approvedWith(channel);
-    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana" });
+    recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", noValue: true });
     for (const [message, command] of STOPS) {
       const play = savePlay(t.f, { ...now(), stage: "publish", status: "blocked", statusMessage: message });
       expect(nextStep(t.f, play).command, message).toBe(command);

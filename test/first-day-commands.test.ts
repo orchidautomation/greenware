@@ -33,6 +33,7 @@ const PROSE = [
   // Sentences about what gw read in a client's stated profile.
   "gw can't",
   "gw couldn't tell",
+  "gw couldn't read the draft",
   "gw doesn't know",
   "gw reads no size",
 ];

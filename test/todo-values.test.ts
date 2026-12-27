@@ -85,6 +85,9 @@ describe("closing a to-do", () => {
       record(`todo.n${i}`, i % 2 ? { noValue: true } : { value: `C00${i}ABC` });
     });
     expect(ASKED.map((_, i) => [entry(`todo.n${i}`).value, entry(`todo.n${i}`).noValue])).toEqual(ASKED.map((_, i) => (i % 2 ? [null, true] : [`C00${i}ABC`, undefined])));
+    // The bare command again is the same answer, not the question again.
+    for (const i of [0, 1]) record(`todo.n${i}`);
+    expect([entry("todo.n0"), entry("todo.n1")]).toMatchObject([{ value: "C000ABC" }, { value: null, noValue: true }]);
     // A secret: no --value is offered or taken, and the refusal doesn't repeat it.
     const line = owedTodos(t.f, ref).find((x) => x.key === "todo.key")!;
     expect([line.command, line.brings]).toEqual(["gw todo done acme/p todo.key", "secret"]);

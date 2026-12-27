@@ -55,7 +55,7 @@ function replanned(ref: PlayRef, change: (todo: Raw) => void = () => {}): void {
 }
 
 const owner = { key: "owner.email", what: "The fallback owner's email", neededBy: "launch", setting: { name: "owner_email", where: "HubSpot > Settings > Users", kind: "text" } };
-const connect = { key: "crm.connect", what: "Connect Attio and confirm it is the production workspace", neededBy: "launch", reason: "connection_missing", connection: "attio" };
+const connect = { key: "crm.connect", what: "Connect Attio and confirm it is the production workspace", neededBy: "launch", reason: "connection_missing", connection: "attio", brings: "nothing" };
 
 describe("a value a person recorded", () => {
   const recorded = async (todo: Raw, value: string | null) => {

@@ -489,7 +489,9 @@ $ gw todo done acme/owed owner.fallback --value 005XX000001Sv6AAA
 $ gw reject acme/owed --gate B --to build --comment 'use the values I supplied'
 ```
 
-The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Record a to-do that has no value (a page you published) without `--value`. A to-do can also ask for a value only in its words, as in plans from older releases ("Give the Salesforce User Id …"). Its command is then printed with `--value '<your answer>'`, and without one nothing is recorded; `--no-value` says there is none to give. A value you record after Build isn't in the draft, and Gate B says so ([what to do](/reference/troubleshooting#the-draft-doesnt-hold--it-was-recorded--after-the-draft-was-built)). Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
+The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Greenware finds each value you gave in the draft's own steps. One it can't find there, or that you recorded after Build, stops at Gate B, which says so ([what to do](/reference/troubleshooting#gate-b-or-publish-the-draft-doesnt-show-a-value-you-gave)).
+
+The plan says for each to-do whether you give something back: a value, nothing, or a password, key or token. Greenware keeps none of the last kind, so that goes into a connection in Clay. Plans from older releases don't say it. For those, `gw todo done` asks once, with the to-do's words, and `--value '<your answer>'` or `--no-value` answers it. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
 ### What still needs you at Gate B
 
@@ -502,7 +504,7 @@ Still needs you: 2 things, and they hold the publish
     once it's done: gw todo done acme/p slack.connect
     to publish without it, approve with --ack-todo slack.connect
   slack.channel: Create the #ae-lookalikes Slack channel
-    until then: the plan doesn't say what depends on it. gw can't tell whether it asks for a value: if it does, add --value '<your answer>'
+    until then: the plan doesn't say what depends on it
     once it's done: gw todo done acme/p slack.channel
     to publish without it, approve with --ack-todo slack.channel
   signal.moves.resume (after go-live): Resume the job-change signal
@@ -515,6 +517,8 @@ Every open to-do **holds the publish**, unless the plan marked it for after go-l
 ```bash
 gw approve acme/p --gate B --accept-unverified 'No gold history' --ack-todo slack.connect --ack-todo slack.channel
 ```
+
+While a value is missing, or the draft doesn't show one you gave, nothing can be approved yet. `gw status` then says `needs review_channel from you first` or `needs one more build first` instead of `review and decide`, `gw recheck` lists the play, and `next` is the command that comes first.
 
 When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
 

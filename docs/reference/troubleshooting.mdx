@@ -1158,6 +1158,14 @@ prereqs.json: to-do slack.connect says neededBy "after_launch", but the workflow
 
 This is refused when the plan's own fields say the workflow needs it to run: a required `setting`, a `connection` or a `reason`. Greenware never judges the to-do's words. Gate A and Gate B show every one of these as `after go-live`, so you can see one that belongs earlier and send the plan back.
 
+### Plan fails: "doesn't say what the person gives back"
+
+```txt
+prereqs.json: to-do slack.channel doesn't say what the person gives back. …
+```
+
+Every to-do in a new plan declares it: a `setting` for a value the workflow needs, `"brings": "nothing"`, or `"brings": "secret"` for a password, key or token. The planner sees the error and tries once more. If Plan lands in `manual`, `gw retry <client>/<play>`. A plan approved before this rule isn't checked for it.
+
 ### Plan fails: "says neededBy \"build\", but …"
 
 ```txt
@@ -1204,7 +1212,7 @@ A value or to-do due before go-live isn't recorded, or a value was recorded afte
 Gate B was approved, and something the live workflow needs from you is still open, or changed since. An older `gw` didn't ask about it at Gate B. Nothing was published, and Greenware never takes that approval as a yes to publishing without it:
 
 ```txt
-Publish: one thing only you can supply is still missing: slack.channel (Create the Slack channel the summary goes to; gw can't tell whether it asks for a value: if it does, add --value '<your answer>'): gw todo done acme/lookalikes-01 slack.channel. Then gw retry acme/lookalikes-01.
+Publish: one thing only you can supply is still missing: slack.channel (Create the Slack channel the summary goes to): gw todo done acme/lookalikes-01 slack.channel. Then gw retry acme/lookalikes-01.
 To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: gw reopen acme/lookalikes-01 --gate B --comment "publish without slack.channel". gw published nothing now
 ```
 
@@ -1216,25 +1224,45 @@ To publish without slack.channel instead, go back to Gate B and approve there wi
 
 When an earlier publish was already sent, `gw retry` reads Clay first: a version that is live is recorded and the play finishes, with the to-do still listed under what needs you.
 
-### "… asks for a value … Nothing was recorded"
+### "… is there a value to give? … Nothing was recorded"
 
-The to-do's words ask for an id, a name or an address, and `gw todo done` came without one, so Greenware asks for it once:
+The play's plan is from an older release, which didn't say whether a to-do brings a value back. Greenware doesn't guess it from the words, so it asks you once:
 
 ```txt
 $ gw todo done acme/lookalikes-01 owner.fallback
-gw: owner.fallback asks for a value: "Give the Salesforce User Id that gets leads with no owner". Nothing was recorded. With the value: gw todo done acme/lookalikes-01 owner.fallback --value '<your answer>'. If you did it in Clay yourself and there is nothing to give: gw todo done acme/lookalikes-01 owner.fallback --no-value
+gw: owner.fallback: is there a value to give? It asks: "Confirm the Salesforce User Id that gets leads with no owner". Nothing was recorded. With the value: gw todo done acme/lookalikes-01 owner.fallback --value '<your answer>'. If there is none, because you did it in Clay yourself: gw todo done acme/lookalikes-01 owner.fallback --no-value. A password, key or token goes into a connection in Clay, never to gw or into chat
 ```
 
-When Greenware can't tell whether a to-do needs a value, it records it, says so and repeats the to-do's words. If it does need one, run the command again with `--value`.
+A to-do closed with an older `gw`, which didn't ask, shows `was recorded done without a value, and nobody was asked whether there is one` at Gate B. It stops nothing. Run one of the two commands it prints and the line goes away.
 
-### "The draft doesn't hold …: it was recorded … after the draft was built"
+### "… asks for a secret, and gw keeps none"
 
-You recorded a value after Build had finished, so the draft at Gate B was made without it. Approving is refused, and Publish stops, until one of these is done:
+The to-do is about a password, a key or a token. Add it to a connection in Clay (**Settings > Connections**), then run `gw todo done <client>/<play> <key>` without `--value`. Nothing was recorded, and the refusal doesn't repeat what you typed.
+
+### "--value has no value"
+
+A flag follows `--value` where the value belongs, as in `--value --no-value`. Give the value, or only `--no-value`. Nothing was recorded.
+
+### Gate B or Publish: the draft doesn't show a value you gave
+
+Greenware looks for each value you gave in the steps of the draft. `doesn't hold` means that you recorded it after the draft was built. `can't see` means that the draft should have it, and no step holds it the way you gave it:
+
+```txt
+gw can't see owner.fallback in the draft: no step holds "005XX000001Sv6AAA" as you gave it
+```
+
+Approving is refused, and Publish stops, until one of these is done:
 
 - **Put it in:** run the `gw reject … --gate B --to build` command shown (`gw reopen … --gate B` once Gate B is approved). Build puts the value in and Verify tests that draft.
-- **The workflow doesn't need it,** because you did it in Clay yourself: `gw todo done <client>/<play> <key> --no-value`, then go on.
+- **A step holds it in another form,** such as a link made from the id, or the workflow doesn't need it: `gw todo done <client>/<play> <key> --no-value`, then go on. The value stays on record.
 
-A value recorded after the publish isn't in the live workflow either. `gw show` says so, with the command that starts a play to change it.
+A plain word ("Sales") or a short number is never taken as found, because a step can hold it for another reason. Look at the draft yourself, then use the second way.
+
+A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, `gw check <client>` reads the live workflow first.
+
+### "gw couldn't read the draft … whether it holds …"
+
+Clay didn't answer while Greenware looked for the values you gave, so nothing was approved or published. Run the same command again once Clay answers.
 
 ### "Greenware couldn't check Clay for a … connection"
 
