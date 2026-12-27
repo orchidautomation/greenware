@@ -8,7 +8,7 @@ import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
 import { fieldConditions, fieldFilter, fieldFilterErrors } from "./field-filter.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { nowIso, readJson, sha256 } from "./fsutil.ts";
+import { nowIso, readFile, readJson, sha256 } from "./fsutil.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { keepFilter, keptAt } from "./kept-filter.ts";
 import { inspectRun, withPlayLease } from "./lease.ts";
@@ -34,7 +34,31 @@ import { planExistingAudienceIds, tablePlanErrors } from "./validate.ts";
 
 export function loadPrereqs(dir: string): Prereqs | null {
   const p = join(dir, "prereqs.json");
-  return existsSync(p) ? readJson(p, Prereqs, "Replan with a canonical DSL query and AST for each saved cut, then approve again.") : null;
+  return existsSync(p) ? readJson(p, Prereqs, isJson(readFile(p)) ? "Replan with a canonical DSL query and AST for each saved cut, then approve again." : againFrom(dir)) : null;
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** How to get a cut-short file of the plan back: from git, or by planning again, with the command the play's stage takes. */
+function againFrom(dir: string): string {
+  let state: { client?: unknown; id?: unknown; stage?: unknown } = {};
+  try {
+    state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as typeof state;
+  } catch {}
+  const ref = `${String(state.client)}/${String(state.id)}`;
+  const again = '--comment "write the damaged file again"';
+  const way = state.stage === "gate_a" ? `gw reject ${ref} --gate A --to plan ${again}`
+    : state.stage === "gate_b" ? `gw reject ${ref} --gate B --to plan ${again}`
+    : ["build", "verify", "audit", "publish", "document"].includes(String(state.stage)) ? `gw reopen ${ref} --gate A ${again}`
+    : `gw retry ${ref}`;
+  return `Restore it from git, or have it written again: ${way}`;
 }
 
 /**
@@ -240,12 +264,14 @@ export function goLiveProblem(f: Factory, ref: PlayRef, snapshotAt: string, afte
   return `${parts.join(". Also, ")}. ${open.length ? `Then ${way}` : `${way[0]!.toUpperCase()}${way.slice(1)}`}`;
 }
 
-/** The engine-signed setup record for a play; an unsigned or edited one is ignored. */
+/** The engine-signed setup record for a play; an unsigned, edited or cut-short one is ignored, and Gate A stops counting (setupProblem says why). */
 export function loadSetup(f: Factory, ref: PlayRef): SetupRecord | null {
   const p = join(playDir(f, ref), "setup.json");
   if (!existsSync(p)) return null;
-  const raw = JSON.parse(readFileSync(p, "utf8")) as Record<string, unknown>;
-  return verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
+  const text = readFile(p);
+  if (!isJson(text)) return null;
+  const raw = JSON.parse(text) as Record<string, unknown>;
+  return raw && verifyRecord(f.root, raw) ? SetupRecord.parse(raw) : null;
 }
 
 /**
@@ -257,13 +283,16 @@ export function setupProblem(f: Factory, ref: PlayRef): string | null {
   return existsSync(p) ? setupTextProblem(f, readFileSync(p, "utf8")) : null;
 }
 
+/** How `setupProblem` starts for a setup.json that isn't JSON; next.ts names the way on. */
+export const NOT_JSON = "setup.json isn't valid JSON";
+
 /** `setupProblem` for setup.json's text as read: a writer checks the very bytes it is about to re-sign. */
 function setupTextProblem(f: Factory, text: string): string | null {
   let raw: unknown;
   try {
     raw = JSON.parse(text);
   } catch {
-    return `setup.json isn't valid JSON (edited by hand?)`;
+    return `${NOT_JSON} (cut short, or edited by hand?)`;
   }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return `setup.json isn't a setup record (edited by hand?)`;
   if (!verifyRecord(f.root, raw as Record<string, unknown>)) return unverifiedRecordProblem(f.root, "setup.json");
@@ -302,7 +331,7 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
   }
   const text = readFileSync(p, "utf8");
   const problem = setupTextProblem(f, text);
-  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where) : `Copy the original .greenware/secret in (see above), then run the command again.`}`);
+  if (problem) throw new FactoryError(`${problem}, so the engine ignores it and nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(where, problem) : `Copy the original .greenware/secret in (see above), then run the command again.`}`);
   const raw = JSON.parse(text) as Record<string, unknown> & { external: Array<Record<string, unknown>> };
   const setup = SetupRecord.parse(raw);
   const entry = setup.external.find((x) => x.key === key);
@@ -352,16 +381,18 @@ export function recordTodoDone(f: Factory, ref: PlayRef, key: string, opts: { va
 /** Forget what setup.json records for a signal's to-do, so the engine creates the signal again (recreateSignal, which holds the play's lease). */
 export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
   const problem = setupProblem(f, ref);
-  if (problem) throw new FactoryError(`${problem}, so nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(refString(ref)) : "Copy the original .greenware/secret in, then run the command again."}`);
+  if (problem) throw new FactoryError(`${problem}, so nothing can be recorded in it. ${hasFactorySecret(f.root) ? SETUP_REPAIR(refString(ref), problem) : "Copy the original .greenware/secret in, then run the command again."}`);
   const setup = loadSetup(f, ref);
   if (!setup) return;
   const external = setup.external.map((x) => (x.key === key ? { key: x.key, what: x.what, neededBy: x.neededBy, status: "pending" as const, value: null } : x));
   writeSignedRecord(f, join(playDir(f, ref), "setup.json"), "setup.json", { ...setup, external } as unknown as Record<string, unknown>);
 }
 
-/** How to recover a setup.json whose signature fails. */
-export const SETUP_REPAIR = (where: string) =>
-  `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
+/** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said. */
+export const SETUP_REPAIR = (where: string, problem: string) =>
+  problem.startsWith(NOT_JSON)
+    ? `Restore it from git, then gw retry ${where}. Without a copy, approve Gate A again: that finds what was made and writes the file again.`
+    : `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
 
 /**
  * `gw todo done`: a person at the terminal records their to-do done. Refused inside a play stage (an agent never
@@ -496,6 +527,8 @@ function otherPlaysUsing(f: Factory, ref: PlayRef, id: string): string[] {
   const using = playDirs(f, ref.client).filter((other) => {
     if (!existsSync(join(playDir(f, other), "setup.json"))) return false;
     const setup = loadSetup(f, other);
+    // One cut short could name this audience too: a filter another play runs on is never changed on a guess.
+    if (!setup && !isJson(readFile(join(playDir(f, other), "setup.json")))) throw new FactoryError(`${join(playDir(f, other), "setup.json")} isn't valid JSON, so gw can't tell whether ${refString(other)} uses this audience too. Restore it from git, then approve again.`);
     return !!setup && [...Object.values(setup.audiences), ...setup.existingAudiences].includes(id);
   }).map(refString);
   return [...new Set([...(made ? [made] : []), ...using])].filter((p) => p !== refString(ref)).sort();

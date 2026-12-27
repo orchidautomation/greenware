@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clientDir, type Factory } from "../core/factory.ts";
-import { FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
+import { badFileError, FactoryError, nowIso, writeJson } from "../core/fsutil.ts";
 import { verifyRecord } from "../core/integrity.ts";
 import { acquireLease, clearingHint, holderName, newRunId } from "../core/lease.ts";
 import { playDir, type PlayRef, refString } from "../core/play.ts";
@@ -47,7 +47,14 @@ export function resourcesPath(f: Factory, clientId: string): string {
 /** Every resource the factory created for this client. Migrates the S8 `audiences.json` on first read. */
 export function loadResources(f: Factory, client: ClientConfig): FactoryResource[] {
   const p = resourcesPath(f, client.id);
-  if (existsSync(p)) return (JSON.parse(readFileSync(p, "utf8")) as { resources?: FactoryResource[] }).resources ?? [];
+  if (existsSync(p)) {
+    try {
+      return (JSON.parse(readFileSync(p, "utf8")) as { resources?: FactoryResource[] }).resources ?? [];
+    } catch (e) {
+      // Not "or move it aside": without it gw no longer knows what it made in this workspace, so it would change and clean up nothing of it.
+      throw badFileError(p, e, "Restore it from git");
+    }
+  }
   const legacy = join(clientDir(f, client.id), "audiences.json");
   if (!existsSync(legacy)) return [];
   const old = (JSON.parse(readFileSync(legacy, "utf8")) as { audiences?: Array<Omit<FactoryResource, "kind">> }).audiences ?? [];

@@ -67,6 +67,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/signing secret \(\.greenware\/secret\) can't be read/, "the-factorys-signing-secret-greenwaresecret-cant-be-read"],
   [/signing secret \(\.greenware\/secret\) is missing/, "the-factorys-signing-secret-greenwaresecret-is-missing"],
   [/may have been accepted by Clay/, "publish-says-may-have-been-accepted-by-clay"],
+  [/setup\.json isn't valid JSON/, "setupjson-isnt-valid-json"],
+  [/Verify needs an engine-signed snapshot/, "verify-needs-an-engine-signed-snapshot"],
   [/signature doesn't verify|failed signature verification/, "setupjson-failed-signature-verification-edited-by-hand"],
   [/\.greenware\/secret/, "your-factory-in-git"],
   [/no build loop left|build loops without passing verify/, "a-play-stopped-with-n-build-loops-without-passing-verify"],

@@ -1225,7 +1225,7 @@ The call starts more rows than fit. Before a first run of the draft has complete
 What the play has spent isn't known yet, so nothing new starts. The message says which:
 
 - a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry. One that only waits (`waiting`, for a person's step or a long delay) stops holding after 10 minutes with nothing changed, and counts as an assumed cost; `retryAfterSeconds` says when;
-- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them. The wait lasts that long whatever else is listed;
+- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them. The wait lasts that long whatever else is listed. When it stops a stage, `next:` starts with the time left (`wait 240 seconds (until 14:05): …`): run the `gw retry` it shows after that;
 - not all of the play's runs could be read from Clay in time: retry, and it goes on from where it stopped.
 
 ### `budget_unbounded` (exit 79)
@@ -1835,6 +1835,8 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - "… only its idea was saved": `gw idea` was stopped before the play was written, so git has nothing to restore. Run `gw idea <client>` with the same words, which are in the play's `idea.md`. It finishes that play and doesn't start a second one.
+- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment "write the damaged file again"`.
+- A client's `resources.json` is cut short: only git can bring it back. It is the list of what gw made in the client's Clay workspace, so gw changes and cleans up nothing there until it reads again. Don't delete it: gw would then take what it made for someone else's.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
 - A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
 - The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
@@ -2258,7 +2260,7 @@ Your rejection or reopening went through, but this question's answer didn't chan
 
 ### "approvals/A.json is empty, cut short or not JSON"
 
-The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the `gw reopen` command it prints and approve again. Other plays aren't affected.
+The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the command `next:` prints and approve again: `gw reopen`, or, when the play waits at Gate B and it is `A.json`, `gw reject … --gate B --to plan`. Other plays aren't affected.
 
 ### "Gate A changed since you reviewed it"
 
@@ -2407,6 +2409,25 @@ gw todo done acme/news-lookalikes-01 <key> --value "<value>", never a hand edit.
 Someone (often an assistant following old instructions) edited `setup.json`, which the engine signs. The engine ignores a file whose signature fails, so the Gate A approval that depends on it no longer counts, and nothing after Gate A runs. Your spec, contract and plan didn't change. Put back exactly what was changed (`git diff` shows it if the factory is in git; the signature covers the content, so restoring the values is enough), then `gw retry`. If the edit was recording a to-do, record it with `gw todo done` once the file is back. If you can't undo it, `gw reopen <client>/<play> --gate A --comment '...'` and approve Gate A again, which rewrites `setup.json`. `gw todo done` refuses to record into a file in this state, so it never signs a hand edit.
 
 The same words name any engine-signed file: `approvals/A.json failed signature verification (edited by hand?)` or `approvals/B.json …` (a gate decision; undo the edit, or reopen that gate and decide again), and `snapshot.json …` at Publish (undo it, or reopen Gate B so Build records it again).
+
+### "setup.json isn't valid JSON"
+
+```txt
+acme/news-lookalikes-01 is blocked at Build: setup.json, Gate A's record of what it made, is cut short, so Gate A no longer counts
+next: … → gw reopen acme/news-lookalikes-01 --gate A --comment "approve again, setup.json was damaged"
+  or gw retry acme/news-lookalikes-01
+     (after the file is restored from git)
+```
+
+The file was damaged after it was written (a disk error, a bad merge, a hand edit), so the engine ignores it and Gate A no longer counts. The best way back is git, because the file also holds what you recorded with `gw todo done`: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`.
+
+Without a copy, run the command `next:` shows and approve Gate A again. gw finds the fields and audiences it already made, creates nothing twice, and writes the file again. Then record your to-dos again. At Gate B the command is `gw reject <client>/<play> --gate B --to plan --comment "…"`, and the play is approved at Gate A, built and checked again.
+
+"`…/setup.json isn't valid JSON, so gw can't tell whether <client>/<play> uses this audience too`" is about another play of the same client: approving would change a saved audience's filter, and that play may run on it. Nothing was approved. Restore that play's file from git, then approve again.
+
+### "Verify needs an engine-signed snapshot"
+
+`snapshot.json`, Build's signed record of the draft, is missing, cut short or changed, so there is nothing to test the draft against. Run `gw retry <client>/<play> --from build`, which `next:` shows: Build records it again, then Verify and Audit run.
 
 ### "gw todo done" refusals
 
