@@ -311,7 +311,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref, snap } = await approvedByOldGw();
       const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
       expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-      expect(play.statusMessage).toMatch(/^Publish: gw published nothing now\. golive\.md line 1 sets the run mode to "production".* That is "[^"]+"/);
+      expect(play.statusMessage).toMatch(/^Publish: golive\.md line 1 sets the run mode to "production".* That is "[^"]+".*\. gw published nothing now\. /);
       expect(play.statusMessage).toEndWith(`Have it planned again: ${REOPEN}`);
       expect(publishedId(ref, snap.workflowId)).toBeNull();
       expect(goLiveCalls()).toEqual([]);
@@ -327,7 +327,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       };
       const play = await advance(t.f, ref, { runner: scripted, maxSteps: 1 });
       expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-      expect(play.statusMessage).toContain("Clay didn't show the draft, so gw can't tell which steps those are. Clay shows no version live. gw retry acme/lookalikes-01 reads it again");
+      expect(play.statusMessage).toContain("Clay didn't show the draft, so gw can't tell which steps those are. gw published nothing now. Clay shows no version live. gw retry acme/lookalikes-01 reads it again");
       expect(play.statusMessage).toEndWith(REOPEN);
       expect(nextStep(t.f, play).command).toBe("gw retry acme/lookalikes-01");
       expect(goLiveCalls()).toEqual([]);
@@ -343,7 +343,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref, snap } = await approvedByOldGw(golive);
       const play = await next(ref);
       expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-      expect(play.statusMessage).toBe(`Publish: gw published nothing now. ${SHUT}. Clay shows no version live. Have it planned again: ${REOPEN}`);
+      expect(play.statusMessage).toBe(`Publish: ${SHUT}. gw published nothing now. Clay shows no version live. Have it planned again: ${REOPEN}`);
       expect(nextStep(t.f, play).command).toBe(REOPEN);
       expect(publishedId(ref, snap.workflowId)).toBeNull();
       expect(goLiveCalls()).toEqual([]);
@@ -531,7 +531,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       clayx(["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", "greenware lookalikes-01"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "publish", play: ref, mode: "twin" });
       const play = await next(ref);
       expect(play).toMatchObject({ stage: "publish", status: "blocked" });
-      expect(play.statusMessage).toStartWith(`Publish: gw published nothing now, because Gate B's approval doesn't cover this: ${off("live_sends", "off", "on").atGate} A publish sent at `);
+      expect(play.statusMessage).toStartWith(`Publish: Gate B's approval doesn't cover this: ${off("live_sends", "off", "on").atGate} gw published nothing now. A publish sent at `);
       expect(isGateApproved(t.f, ref, "B")).toBe(true);
     }, 60_000);
 
@@ -551,7 +551,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const { ref, snap } = await approvedByOldGw(PRODUCTION);
       expect(new ClayTwin(t.f.root).exec(["workflows", "publish", snap.workflowId, "--no-launch-sequences"], t.f.root)!.exitCode).toBe(0);
       const play = await next(ref);
-      expect(play.statusMessage).toStartWith("Publish: gw published nothing now. ");
+      expect(play.statusMessage).toContain(". gw published nothing now. ");
       expect(play.statusMessage).toContain(`. Clay shows ${snap.workflowId} live at snapshot ${snap.snapshotId}, the draft as it was tested, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run. Have it planned again: `);
       expect(play.statusMessage).not.toContain("no version live");
     }, 60_000);
@@ -562,7 +562,7 @@ describe("the run mode goes live as the value its check asks for (ORCHID-744)", 
       const sent = clayx(["workflows", "publish", snap.workflowId, "--no-launch-sequences", "--name", "greenware lookalikes-01"], { factory: t.f, client: loadClient(t.f, "acme"), stage: "publish", play: ref, mode: "twin" });
       expect(sent.exitCode).toBe(81);
       const play = await next(ref);
-      expect(play.statusMessage).toStartWith("Publish: gw published nothing now. ");
+      expect(play.statusMessage).toContain(". gw published nothing now. ");
       expect(play.statusMessage).toMatch(/A publish sent at .+, so it may still go live\. Look at .+ in Clay\./);
       expect(play.statusMessage!.match(/may still go live/g)).toHaveLength(1);
       expect(play.statusMessage).not.toContain("no version live");

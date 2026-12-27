@@ -1390,7 +1390,7 @@ You have nothing to do while Plan retries. If a play planned on an older Greenwa
 The run mode, or a check that asks for `live`, keeps a step that writes or sends off, and nothing opens it at go-live. The workflow would run and that step never would. Greenware reads this from the draft in Clay, whatever `golive.md` says. Build is told first and tries once more, so you only meet this on a play an older Greenware built. Approving Gate B is refused, and a play that an older Greenware already took past Gate B stops at Publish:
 
 ```text
-Publish: gw published nothing now. "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live"
+Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live"
 ```
 
 Run the command it ends with. Plan then writes the missing `golive.md` edit, and you approve again.
@@ -1409,7 +1409,7 @@ Your Gate B approval records the steps you were shown as staying off. Publish fo
 
 Read the line and decide again: `gw show <client>/<play>`, then approve. If the step should run from the start, reject to Plan and say so.
 
-When the message starts with `Publish: gw published nothing now, because Gate B's approval doesn't cover this`, something has to be settled first: a version is live or may still go live, or `golive.md`'s edits couldn't be taken out of the draft. Do what it says, then `gw retry <client>/<play>` takes the play back to Gate B.
+When the message starts with `Publish: Gate B's approval doesn't cover this`, something has to be settled first: a version is live or may still go live, or `golive.md`'s edits couldn't be taken out of the draft. Do what it says, then `gw retry <client>/<play>` takes the play back to Gate B.
 
 ### Publish: "Clay didn't show the draft, so gw can't tell which steps would stay off"
 

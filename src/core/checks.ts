@@ -983,15 +983,15 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const known = () => elsewhere() ?? "Clay shows no version live";
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   found = neverOnAtPublish(f, play);
-  if ("shut" in found) return { ok: false, final: true, error: `gw published nothing now. ${found.shut.why}. ${known()}. ${neverOnReopen(play)}` };
-  if ("unread" in found) return { ok: false, passing: found.passing, error: `gw published nothing now. ${found.unread}. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
+  if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
+  if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
   // What stays off is the person's to decide, and they decided on what Gate B showed them.
   const unseen = offUnseen(found, approval?.staysOff);
   if (unseen) {
     const live = elsewhere();
-    if (live) return { ok: false, error: `gw published nothing now, because Gate B's approval doesn't cover this: ${unseen} ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
+    if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
     const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
-    if (why) return { ok: false, error: `gw published nothing now, because Gate B's approval doesn't cover this: ${unseen} golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
+    if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
     return { ok: false, error: unseen, askAgain: unseen };
   }
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
