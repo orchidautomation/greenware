@@ -324,6 +324,14 @@ function takes(f: Factory, sheet: ClientSheet, words: string, o: { parts?: reado
   }
 }
 
+/** A refused answer about the size in double quotes, where gw takes it like that: the person's way to insist on their exact words. */
+function insisted(f: Factory, sheet: ClientSheet, words: string, o: Parameters<typeof takes>[3]): string | null {
+  if (!sizeAsked(sheet, SIZE_LINE) || !isLine(words, SIZE_LINE) || takes(f, sheet, words, o)) return null;
+  const from = words.search(/[=:]/) + 1;
+  const line = `${words.slice(0, from)}"${words.slice(from).trim()}"`;
+  return takes(f, sheet, line, o) ? line : null;
+}
+
 export interface Approval {
   /** `kept`: the corrections that go on, in full words. `dropped`: answers to a question that reads differently now, or no longer has them. */
   outcome: Exclude<SheetOutcome, { kind: "reread" | "changed" }> | (Extract<SheetOutcome, { kind: "changed" }> & { kept: string[]; dropped: string[] }) | { kind: "reread"; sheet: ClientSheet; saved: string[]; changed: SheetChange[]; kept: string[]; dropped: string[]; asksAgain: string[] };
@@ -351,7 +359,9 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   } catch (e) {
     if (e instanceof UnansweredError) throw new UnansweredError(`Nothing was approved: ${e.message}\n${beside()}Put your answer in the command:\nnext: ${again(before, toFix(), a.expect)}`);
     if (!(e instanceof FactoryError) || e instanceof SecretError || !a.corrections.length) throw e;
-    throw new FactoryError(`Nothing was saved: ${e.message.replace(/\.?$/, ".")}\n${beside()}Your words, to fix and send again:\nnext: ${again(before, toFix(), a.expect)}`);
+    const exact = a.corrections.map((x) => insisted(f, before, x, a) ?? x);
+    const insist = exact.some((x, i) => x !== a.corrections[i]) && takes(f, before, exact.at(-1)!, { ...a, others: exact.slice(0, -1) }) ? `With your exact words as the rule:\n  ${again(before, exact, a.expect)}\n` : "";
+    throw new FactoryError(`Nothing was saved: ${e.message.replace(/\.?$/, ".")}\n${beside()}${insist}Your words, to fix and send again:\nnext: ${again(before, toFix(), a.expect)}`);
   }
   if (outcome.kind === "approved") return { outcome, lines: approvedLines(f, outcome, width, before), next: `gw idea ${client} "<the ask, in the client's words>"` };
   if (outcome.kind === "reread") {
@@ -481,14 +491,21 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
     const open = left();
     const warn = (text: string) => wrap(`Not taken: ${text}`, width).map((l) => yellow(l));
     const lines: string[] = [];
+    let exact: string | null = null;
     for (const { key, ask } of n ? numbered(n) : open) {
       const said = n ?? (!words.includes("=") && shownBack(words, 200) === words ? plainAnswer(key, ask, words) : null);
       const line = `${key}=${said}`;
-      if (said !== null && lines.length < 3 && takes(f, sheet, line, { parts, others: corrections.filter((c) => lineOf(c) !== lineOf(line)) })) lines.push(line);
+      const beside = { parts, others: corrections.filter((c) => lineOf(c) !== lineOf(line)) };
+      if (said === null) continue;
+      if (takes(f, sheet, line, beside)) lines.push(line);
+      else exact ??= insisted(f, sheet, line, beside);
     }
-    if (lines.length) return [...warn(`gw can't tell which line that is for. Type it with the line's name${lines.length > 1 ? ", one of these" : ""}:`), ...lines.map((l) => `  ${l}`)];
+    const insist = exact ? [...wrap("To save your exact words as the rule anyway:", width), `  ${exact}`] : [];
+    // Every line that takes the words is named: the one they are for may be the fourth.
+    const more = lines.slice(3).map((l) => l.slice(0, l.indexOf("=")));
+    if (lines.length) return [...warn(`gw can't tell which line that is for. Type it with the line's name${lines.length > 1 ? ", one of these" : ""}:`), ...lines.slice(0, 3).map((l) => `  ${l}`), ...(more.length ? wrap(`${count(more.length, "more line")} ${more.length === 1 ? "takes" : "take"} it too: ${more.join(", ")}. If it is for ${more.length === 1 ? "that one" : "one of those"}, type it the same way: ${more[0]}=<your answer>`, width) : []), ...insist];
     if (!open.length) return warn("no question is open. To fix a line, start with its name: <line>=<what is right>");
-    return [...warn(`that answers no open question. ${open.length === 1 ? "It asks" : "They ask"}:`), ...askedLines(open.slice(0, 3), width, open.length === 1), ...(open.length > 3 ? [`  and ${open.length - 3} more, on the page above`] : [])];
+    return [...warn(`that answers no open question. ${open.length === 1 ? "It asks" : "They ask"}:`), ...askedLines(open.slice(0, 3), width, open.length === 1), ...(open.length > 3 ? wrap(`and ${open.length - 3} more, on the page above: ${open.slice(3).map((x) => x.key).join(", ")}. To answer one, start with its name: ${open[3]!.key}=<your answer>`, width) : []), ...insist];
   };
   /** What was typed makes gw read the client again, so a question on this page needn't be answered first. */
   let rereads = false;

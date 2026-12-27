@@ -151,7 +151,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
   };
 
   test("every line gw suggests is taken when it is typed as printed, and stray words are never a rule, whatever is open", async () => {
-    const typed = ["help", "research", "1", "option 2", "9", RILEY, "300-900", "HVAC companies with 300-900 employees", "no idea"];
+    const typed = ["help", "research", "1", "option 2", "9", RILEY, "300-900", "HVAC companies with 300-900 employees", "no idea", "ask Dana, 200-2000 employees"];
     const suggested = new Set<string>();
     for (const [size, rep, rule] of [[1, 1, 1], [1, 1, 0], [1, 0, 1], [1, 0, 0], [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0]].map((x) => x.map(Boolean))) {
       fresh({ size, rep, rule });
@@ -172,7 +172,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     }
     // While the prompt names a question, a bare number is its answer: what is asked back is which line the others are for.
     expect([...suggested].map((x) => x.replace(/=Research: .*/, "=Research: …")).sort()).toEqual([
-      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}=HVAC companies with 300-900 employees`, `${SIZE}=research`,
+      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}=HVAC companies with 300-900 employees`, `${SIZE}="ask Dana, 200-2000 employees"`, `${SIZE}=research`,
       "rules.customer.definition=1", "rules.customer.definition=Research: …",
     ].sort());
   });
@@ -201,6 +201,32 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     fresh({ size: true });
     const { hash } = buildSheet(g, "initech");
     for (const words of ["help", RILEY, "300-900"]) expect(approve(g, "initech", { expect: hash, corrections: [`${SIZE}=${words}`] })).rejects.toThrow(`next: gw client approve initech --expect ${hash} --correct "${SIZE}=<1 or 2>"`);
+  });
+
+  test("a sentence that asks or doubts is no rule until it is in double quotes, and gw prints that line", async () => {
+    const DOUBT = "ask Dana, 200-2000 employees";
+    const saved = () => loadStandards(g, "initech").find((x) => x.key === "icp.company.default")?.rule;
+    // The one open question: asked again, and the words in quotes are taken as they are.
+    fresh({ size: true });
+    const one = await prompt([DOUBT, `"${DOUBT}"`, ""]);
+    expect(one.said).toMatch(/Not taken: .*reads as a question or a doubt.*Which company size is right\?.*put them in double quotes/);
+    expect([one.done, one.said.includes(`now: ${DOUBT}`), saved()]).toEqual([true, true, DOUBT]);
+    // Beside others gw prints the line whole.
+    fresh({ size: true, rep: true });
+    const two = await prompt([DOUBT, null]);
+    expect([two.lines, two.said.includes("Which company size is right?")]).toEqual([[`${SIZE}="${DOUBT}"`], true]);
+    const typed = await prompt([two.lines[0]!, ""]);
+    expect([typed.refused, typed.done, saved()]).toEqual([false, true, DOUBT]);
+    // A command: nothing is saved, and the printed one with the quotes works in a shell.
+    fresh({ size: true });
+    const { hash } = buildSheet(g, "initech");
+    const said = await approve(g, "initech", { expect: hash, corrections: [`${SIZE}=${DOUBT}`] }).then(() => "", (e: Error) => e.message);
+    expect([saved(), said]).toEqual([undefined, expect.stringContaining(`next: gw client approve initech --expect ${hash} --correct "${SIZE}=<1 or 2>"`)]);
+    const command = /With your exact words as the rule:\n {2}gw (.*)/.exec(said)![1]!;
+    const args = Bun.spawnSync(["bash", "-c", `printf '%s\\0' ${command}`]).stdout.toString().split("\0").slice(0, -1);
+    expect(args.at(-1)).toBe(`${SIZE}="${DOUBT}"`);
+    await approve(g, "initech", { expect: hash, corrections: [args.at(-1)!] });
+    expect(saved()).toBe(DOUBT);
   });
 
   test("no email address reaches a client's standards: not typed, not from Clay, not proposed", async () => {
@@ -346,6 +372,17 @@ describe("the prompt under a client's page", () => {
     expect(none.said + two.said).not.toContain("--correct");
   });
 
+  test("with more than three open, the lines past the third are named too, and one of them takes the words", async () => {
+    const page = ["a", "b", "c", "d", "e"].map((k) => who(k));
+    const r = await setup(page, ["Pat Osei, active", "fields.d=Pat Osei, active", ""]);
+    expect(r.said).toContain("fields.a=Pat Osei, active fields.b=Pat Osei, active fields.c=Pat Osei, active 2 more lines take it too: fields.d, fields.e. If it is for one of those, type it the same way: fields.d=<your answer>");
+    expect([r.done, r.got]).toEqual([true, { d: "Pat Osei, active" }]);
+    expect((await setup(page.slice(0, 4), ["Pat Osei, active", null])).said).toContain("1 more line takes it too: fields.d. If it is for that one, type it the same way: fields.d=<your answer>");
+    expect((await setup(page.slice(0, 3), ["Pat Osei, active", null])).said).not.toContain("more line");
+    // Words no line takes: the questions again, with the names of those that aren't repeated.
+    expect((await setup(page, ["that one = won", null])).said).toContain("and 2 more, on the page above: fields.d, fields.e. To answer one, start with its name: fields.d=<your answer>");
+  });
+
   test("the page counts what waits for the person first, once, and says that the rest needs nothing", () => {
     const t = tempFactory();
     try {
@@ -406,6 +443,15 @@ describe("two sources for one size", () => {
     for (const typed of ["2", "2)", "research", "the research", "use research's size"]) expect([typed, answer(typed)]).toEqual([typed, { rule: RESEARCH, clays: false }]);
     for (const typed of ["help", "3", "yes", "both", RILEY, "Riley Novak", "not Clay", "Clay or research", "research's 200-2,000", "Clay 50-1,000", "mid-market", "I don't know", "HVAC", "HVAC 7", "not 200-2,000 employees", "?"]) expect([typed, answer(typed)]).toEqual([typed, null]);
     for (const typed of ["Market research firms with 50-200 employees", "Companies in Canada with 200-2,000 employees"]) expect([typed, answer(typed)]).toEqual([typed, { rule: typed, clays: false }]);
+    for (const typed of ["not sure, maybe 200-2000 employees?", "ask Dana, 200-2000 employees", "neither, 100-500 employees", "HVAC companies with 300-900 employees?", "I don’t know, HVAC with 300-900 employees", "both, 100-500 employees", "none of these, 100-500 employees", "Dana says 200-2000 employees", "could be 200-2000 employees, need to check"]) {
+      expect([typed, answer(typed)]).toEqual([typed, { unsettled: true }]);
+      expect([typed, answer(`"${typed}"`)]).toEqual([typed, { rule: typed, clays: false }]);
+    }
+    expect(answer('ask "Dana", 200-2000 employees')).toEqual({ unsettled: true });
+    expect(answer('"ask "Dana", 200-2000 employees"')).toEqual({ rule: 'ask "Dana", 200-2000 employees', clays: false });
+    for (const typed of ["200-2,000 employees?", "Clay?", "maybe Clay's", "maybe?", '"help"', '"not sure"']) expect([typed, answer(typed)]).toEqual([typed, null]);
+    expect(answer('"200-2,000 employees?"')).toEqual({ rule: CLAY, clays: true });
+    for (const typed of ["Task management companies with 300-900 employees, not retail", "Either HVAC or plumbing companies with 300-900 employees", '"Growing" firms with 300-900 employees in "tech"']) expect([typed, answer(typed)]).toEqual([typed, { rule: typed, clays: false }]);
     expect(answer("HVAC companies with 300-900 employees")).toEqual({ rule: "HVAC companies with 300-900 employees", clays: false });
   });
 });
