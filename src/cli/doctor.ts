@@ -1,6 +1,7 @@
 import { damageFrom, gateReplan, type PlayDamage, replanSummary } from "../core/gate-replan.ts";
 import { commented } from "../core/comments.ts";
 import { damagedPlays } from "../core/inbox.ts";
+import { lostPlays } from "../core/live-lists.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { repositoryAround } from "./update.ts";
 import { openAgain, putBack } from "./file-fix.ts";
@@ -371,6 +372,20 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   };
 }
 
+/** A play that published something, and whose record of it can't be used: nobody can tell what it runs in Clay. */
+function publishRecordChecks(f: Factory, named: ReadonlySet<string>): Check[] {
+  return listClients(f).flatMap((client) => {
+    try {
+      return lostPlays(f, client).filter((x) => !named.has(x.ref)).map((x) => ({
+        name: `play ${x.ref}`, ok: false, detail: x.why,
+        fix: `restore plays/${x.ref}/published.json from git or a backup, then: gw check ${client}`,
+      }));
+    } catch {
+      return []; // the client's own check says why its files can't be read
+    }
+  });
+}
+
 /** A client one of whose files can't be read. The other clients are still checked. */
 function unreadableClientCheck(f: Factory, id: string, e: unknown): Check {
   const damage = damageFrom(f, { client: id, id }, e);
@@ -621,7 +636,9 @@ export function runDoctor(bun = bunCheck()): Check[] {
   const { unverified } = listPlaysWithProblems(f);
   // A play folder gw can't read is a failure, not a blank: `gw status` warns about it, and doctor must not
   // print an all-clear over work it skipped.
-  for (const d of damagedPlays(f)) checks.push(damagedPlayCheck(f, d));
+  const damaged = damagedPlays(f);
+  for (const d of damaged) checks.push(damagedPlayCheck(f, d));
+  checks.push(...publishRecordChecks(f, new Set(damaged.map((d) => d.ref))));
   if (!secretCheck && unverified.length) {
     const shown = unverified.slice(0, 3).map((x) => refString(x.ref)).join(", ");
     checks.push({

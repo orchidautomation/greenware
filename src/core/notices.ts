@@ -18,7 +18,7 @@ import { gateReplan } from "./gate-replan.ts";
 import { isHeld } from "./hold.ts";
 import { checkProblems, checkWaits } from "./check.ts";
 import { type InboxItem, listInbox, LIVE_KINDS, playDamage } from "./inbox.ts";
-import { leaseExpiry, readLease } from "./lease.ts";
+import { cutShort, leaseExpiry, readLease } from "./lease.ts";
 import { nextStep } from "./next.ts";
 import { type Channel, type Destination, destinations, type Machine, type Notice, thisMachine } from "./notice-channels.ts";
 import { stageDef } from "./pipeline.ts";
@@ -86,7 +86,7 @@ function needOf(f: Factory, play: PlayState): Said {
       return stops(`${title} stopped partway: the gw process that ran it is gone.`, `gw retry ${ref}`);
     case "ready": {
       const step = nextStep(f, play);
-      return stops(`${title} was interrupted, and nothing is running it.`, step.action === "run" ? `gw run ${ref}` : ((step.action === "open_tab" || step.action === "login") && step.command) || show);
+      return stops(`${title} ${cutShort(f, play) ? "was interrupted" : "hasn't started"}, and nothing is running it.`, step.action === "run" ? `gw run ${ref}` : ((step.action === "open_tab" || step.action === "login") && step.command) || show);
     }
     default:
       // Its command is gw's own (loginCommand), and the play goes on once the person has signed in.

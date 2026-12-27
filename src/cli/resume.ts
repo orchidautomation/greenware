@@ -9,12 +9,12 @@ import { join } from "node:path";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { playDamage } from "../core/inbox.ts";
-import { knownPid, PlayBusyError } from "../core/lease.ts";
+import { inspectRun, knownPid, PlayBusyError } from "../core/lease.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, refString } from "../core/play.ts";
 import { refuseInStage } from "../core/questions.ts";
 import { type ResumeItem, survey } from "../core/resume.ts";
-import { stillInTurn } from "../core/wait-out.ts";
+import { pendingWait, stillInTurn, waiterAlive } from "../core/wait-out.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { type Io, landing, leaveWaiting, type Result, runHere, startGw } from "./drive.ts";
 
@@ -64,6 +64,7 @@ export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promis
   }
   // The others didn't sit out the wait of one that has to: that is left to the background, as in `gw run`.
   for (const x of dead) leaveWaiting(f, x.play);
+  for (const x of left) waitedOut(f, x);
   for (const x of left) say(`left ${where(x)}: ${x.why}`);
   for (const x of damaged) say(`damaged ${refString(x.ref)}: ${x.why}`);
   if (io.json) {
@@ -75,6 +76,25 @@ export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promis
     });
   }
   return code;
+}
+
+/**
+ * A play that waits by itself goes on only while a process sits its wait out. When that one is gone (a reboot, a kill), a
+ * new one takes over, as after `gw run`; when none could be started, the line says what to run.
+ */
+function waitedOut(f: Factory, x: ResumeItem): void {
+  const alone = (play = loadPlay(f, x.play)) => {
+    const w = pendingWait(play);
+    return w !== undefined && w.kind !== "login" && !waiterAlive(w) && !usingHerdr(f) && inspectRun(f, play).state !== "live";
+  };
+  if (playDamage(f, x.play) || !alone()) return;
+  let problem = "";
+  try {
+    if (leaveWaiting(f, x.play)) x.why = `${x.why.replace(/\.$/, "")}. The process that sat the wait out was gone, so another one does now`;
+  } catch (e) {
+    problem = ` (${e instanceof Error ? e.message : String(e)})`;
+  }
+  if (alone()) x.why = `${(x.play.statusMessage ?? "it waits").replace(/\.$/, "")}. No process sits that wait out, and none could be started${problem}. Once it is over: gw run ${refString(x.play)}`;
 }
 
 async function goOn(f: Factory, x: ResumeItem): Promise<Result> {

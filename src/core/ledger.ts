@@ -49,6 +49,18 @@ export interface JudgedStep {
   was: "inside" | "saves" | "leaves";
 }
 
+/** Hashes under the factory's secret, salted with the call's id (src/clay/said.ts). Nothing of the content can be read from them. */
+export interface SentCall {
+  /** Which secret made them. */
+  key: string;
+  /** The whole call, as it was sent. */
+  call: string;
+  /** What it leaves in Clay: a step's name, each test row. */
+  left?: string[];
+  /** Each workflow and audience the call names anywhere. An older gw's line has none. */
+  ids?: string[];
+}
+
 export interface LedgerCall {
   ts: string;
   play: string | null;
@@ -87,6 +99,8 @@ export interface LedgerCall {
   clayRows?: string[];
   /** Of a call that changes test rows, or creates a workflow or an audience: when its started line was written. Read from that line, never written here. */
   began?: string;
+  /** From its started line too. Absent from an older gw, and without the factory's secret. */
+  sent?: SentCall;
   /** The approval request Clay held a signal-event add on, and a digest of each event it holds. */
   heldSignalAdd?: string;
   heldSignalInputs?: string[];
@@ -119,6 +133,7 @@ export interface LedgerStart {
   deadline: string;
   starts?: { leaves?: LeavingStep[]; judged?: JudgedStep[] };
   rowsChecked?: true;
+  sent?: SentCall;
 }
 
 export type ResolutionOutcome = "happened" | "did-not-happen";
@@ -133,6 +148,14 @@ export interface LedgerResolution {
   note?: string;
   /** Greenware read the version live that this publish was sent for, so it isn't a person's word. */
   seenLive?: true;
+  /** A later answer, which counts instead of the one before: the ids Clay showed right before it (src/clay/said.ts). */
+  clayShows?: string[];
+  /** What a create made, named by its exact id once the person had been shown it. */
+  use?: string;
+  /** The one gw said it will use when the answer was given. It uses no other without asking. */
+  showed?: string;
+  /** When the call was first answered, on an answer that took the place of that one. Read from the earlier line, never written here. */
+  firstAt?: string;
 }
 
 export interface ResolvedCall extends LedgerStart {
@@ -166,6 +189,9 @@ const resolutionSchema = z.object({
   by: z.string().min(1),
   note: z.string().optional(),
   seenLive: z.literal(true).optional(),
+  clayShows: z.array(z.string()).optional(),
+  use: z.string().optional(),
+  showed: z.string().optional(),
 });
 
 export interface Ledger {
@@ -205,6 +231,7 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
   const corrections = new Map<string, LedgerResolution>();
+  const again = new Map<string, LedgerResolution>();
   const unread: number[] = [];
   const entries: unknown[] = [...lost];
   for (const [at, line] of text.split("\n").entries()) {
@@ -230,12 +257,15 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
       if (!r.success) continue;
       const first = resolutions.get(r.data.callId);
       if (!first) resolutions.set(r.data.callId, r.data);
+      // Written only right after a read of Clay that didn't bear the first answer out, so the last one counts.
+      else if (r.data.clayShows) again.set(r.data.callId, { ...r.data, firstAt: first.ts });
       else if (corrects(first, r.data.outcome) && !corrections.has(r.data.callId)) corrections.set(r.data.callId, r.data);
       continue;
     }
     if (typeof e.callId === "string") answered.add(e.callId);
     const began = Array.isArray(e.args) && e.callId && ["workflows test-data add", "workflows create", "audiences create"].some((x) => e.args!.join(" ").startsWith(x)) ? started.get(e.callId)?.ts : undefined;
-    calls.push((began ? { ...e, began } : e) as LedgerCall);
+    const sent = e.callId ? started.get(e.callId)?.sent : undefined;
+    calls.push((began || sent ? { ...e, ...(began ? { began } : {}), ...(sent ? { sent } : {}) } : e) as LedgerCall);
   }
   const interrupted: LedgerStart[] = [];
   const inFlight: LedgerStart[] = [];
@@ -244,13 +274,13 @@ export function ledgerOf(text: string, now = Date.now(), lost: readonly unknown[
     if (answered.has(id)) continue;
     const live = !onThisHost(s) || mayStillRun(s);
     const running = live && Date.parse(s.deadline) > now;
-    const resolution = (isPublishCall(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
+    const resolution = again.get(id) ?? (isPublishCall(s) ? corrections.get(id) : undefined) ?? resolutions.get(id);
     if (running) inFlight.push(s);
     else if (resolution) resolved.push({ ...s, resolution });
     else interrupted.push(s);
   }
   for (const c of calls) {
-    const resolution = c.callId ? ((isPublishCall(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
+    const resolution = c.callId ? (again.get(c.callId) ?? (isPublishCall(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
     if (resolution && resolvable(c)) c.resolution = resolution;
   }
   return { calls, interrupted, inFlight, resolved, unread };
@@ -272,7 +302,7 @@ export function resolveInterruptedCall(
   clientId: string,
   callId: string,
   outcome: ResolutionOutcome,
-  o: { by: string; note?: string; now?: number; seenLive?: true; vouched?: Vouched },
+  o: { by: string; note?: string; now?: number; seenLive?: true; vouched?: Vouched; clayShows?: string[]; use?: string; showed?: string },
 ): (LedgerStart | LedgerCall) & { resolution: LedgerResolution } {
   // Only a person's words are checked: gw's own note names the snapshot it read.
   if (!o.seenLive) refuseSecrets(o.note, "--note", o.vouched);
@@ -281,7 +311,7 @@ export function resolveInterruptedCall(
   const answered = ledger.calls.find((c) => c.callId === callId);
   const settled = ledger.resolved.find((c) => c.callId === callId);
   const r = settled?.resolution ?? answered?.resolution;
-  if (r && !(corrects(r, outcome) && isPublishCall((settled ?? answered)!))) {
+  if (r && !(o.clayShows && r.outcome === "happened") && !(corrects(r, outcome) && isPublishCall((settled ?? answered)!))) {
     throw new FactoryError(`Call ${callId} was already recorded as ${r.outcome} by ${r.by} at ${r.ts}. An answer is final.`);
   }
   if (ledger.inFlight.some((c) => c.callId === callId)) throw new FactoryError(`Call ${callId} is still running, so it can't be resolved yet. Wait for it to finish or hit its deadline.`);
@@ -292,7 +322,7 @@ export function resolveInterruptedCall(
   const seen = outcome === "did-not-happen" && ref && existsSync(playDir(f, ref)) ? [...readMeter(f, ref, call.mode).runs.values()].filter((r) => r.found === callId).map((r) => r.runId) : [];
   if (seen.length) throw new FactoryError(`Clay lists ${seen.length} run${seen.length === 1 ? "" : "s"} that call ${callId} may have started (${seen.slice(0, 5).join(", ")}${seen.length > 5 ? ", …" : ""}), so it can't be recorded as did-not-happen. If they are someone else's, raise maxCreditsPerPlay by what they cost; then record the call as happened.`);
   const note = o.note?.trim();
-  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}), ...(o.seenLive ? { seenLive: true } : {}) };
+  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}), ...(o.seenLive ? { seenLive: true } : {}), ...(o.use ? { use: o.use } : {}), ...(o.showed ? { showed: o.showed } : {}), ...(r && o.clayShows ? { clayShows: o.clayShows } : {}) };
   appendJsonl(ledgerPath(f, clientId), resolution);
   if (ref && existsSync(playDir(f, ref))) keepSpent(f, ref);
   return { ...call, resolution };

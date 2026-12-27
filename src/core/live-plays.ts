@@ -3,9 +3,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Factory } from "./factory.ts";
 import { buildsFunction } from "./pipeline.ts";
-import { listPlays, playDir, refString } from "./play.ts";
+import { listPlays, type PlayRef, playDir, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
-import { playSnapshot } from "./snapshot.ts";
+import { playSnapshot, signedSnapshot } from "./snapshot.ts";
 
 /**
  * Every play Greenware put live, whatever its status now: one that stopped in Document, or was reopened, still runs in
@@ -50,11 +50,23 @@ export const targetOf = (x: LivePlay | UnreadLivePlay): LivePlay | null => (isUn
  */
 function signedTarget(f: Factory, play: PlayState): string | null {
   if (!buildsFunction(play.deliverable)) return playSnapshot(f, play).snap?.workflowId ?? null;
+  return receiptWorkflow(f, play);
+}
+
+/** The workflow Clay made of a function play, by the receipt Publish keeps. */
+function receiptWorkflow(f: Factory, ref: PlayRef): string | null {
   try {
-    return Receipt.parse(JSON.parse(readFileSync(join(f.root, ".greenware", "function-publish", play.client, `${play.id}.json`), "utf8"))).receipt.workflow.id;
+    return Receipt.parse(JSON.parse(readFileSync(join(f.root, ".greenware", "function-publish", ref.client, `${ref.id}.json`), "utf8"))).receipt.workflow.id;
   } catch {
     return null;
   }
+}
+
+/** Every workflow the signed records name as this play's, also when its state.json or published.json can't be read. */
+export function signedWorkflows(f: Factory, ref: PlayRef): string[] {
+  const snap = signedSnapshot(f, ref);
+  const own = snap?.play === undefined || snap.play === refString(ref) ? snap?.workflowId : undefined;
+  return [...new Set([receiptWorkflow(f, ref) ?? own].filter((x) => x !== undefined))];
 }
 
 /** A play that got past Publish: it has something live, or had. */
