@@ -207,22 +207,24 @@ export interface ScopeOf {
   of: Condition;
   /** Records that meet it are left out: it sits behind a `not`. */
   negated: boolean;
+  /** The `and`s and `or`s around an `exists`, the nearest first: several of them may say together what each says in part. */
+  within: Array<{ of: Condition; negated: boolean }>;
 }
 
 /** The query itself and the body of every `exists`: each is one record that has one value in a field. */
 export function scopes(cut: Cut): ScopeOf[] {
   const out: ScopeOf[] = [];
-  const walk = (c: Condition, negated: boolean): void => {
-    if (c.kind === "and" || c.kind === "or") for (const x of c.of) walk(x, negated);
-    if (c.kind === "not") walk(c.of, !negated);
+  const walk = (c: Condition, negated: boolean, within: ScopeOf["within"]): void => {
+    if (c.kind === "and" || c.kind === "or") for (const x of c.of) walk(x, negated, [{ of: c, negated }, ...within]);
+    if (c.kind === "not") walk(c.of, !negated, within);
     if (c.kind === "exists" && c.of) {
-      out.push({ entity: c.entity, of: c.of, negated });
-      walk(c.of, negated);
+      out.push({ entity: c.entity, of: c.of, negated, within });
+      walk(c.of, negated, []);
     }
   };
   if (cut.where) {
-    out.push({ entity: cut.entity, of: cut.where, negated: false });
-    walk(cut.where, false);
+    out.push({ entity: cut.entity, of: cut.where, negated: false, within: [] });
+    walk(cut.where, false, []);
   }
   return out;
 }
@@ -234,36 +236,59 @@ export function tests(c: Condition, negated = false): Array<{ test: Test; negate
   return c.kind === "exists" ? [] : [{ test: c, negated }];
 }
 
+/** The same with every `exists` inside it read too, each condition with whose fields it names. */
+export function testsThrough(c: Condition, entity: Scope, negated = false): Array<{ test: Test; negated: boolean; entity: Scope }> {
+  if (c.kind === "and" || c.kind === "or") return c.of.flatMap((x) => testsThrough(x, entity, negated));
+  if (c.kind === "not") return testsThrough(c.of, entity, !negated);
+  if (c.kind === "exists") return c.of ? testsThrough(c.of, c.entity, negated) : [];
+  return [{ test: c, negated, entity }];
+}
+
 /** What a condition can come out as for one value of the field, with everything else free: `t` it can hold, `f` it can fail. */
 export interface Outcome {
   t: boolean;
   f: boolean;
 }
 
+/** A yes/no field and how it reads on the record: null is blank. */
+export type FlagState = Field & { on: boolean | null };
+
+/** The field with nothing in it. */
+export const BLANK: unique symbol = Symbol("nothing in the field");
+/** A stored value, null for any value nobody named, or BLANK. */
+export type Held = string | null | typeof BLANK;
+
 /**
- * `value`: a stored value, or null for any value nobody named. `flag`: a yes/no field and what it is on the record, as if
- * that were known too. `through`: also read the `exists` tests on the field's own records, as if there were only one. */
-export function outcome(c: Condition, scope: Scope, field: Field, value: string | null, through = false, flag?: Field & { on: boolean }): Outcome {
+ * `flags`: yes/no fields whose state on the record is known too. `through`: also read the `exists` tests on the field's
+ * own records, as if there were only one.
+ */
+export function outcome(c: Condition, scope: Scope, field: Field, value: Held, through = false, flags: readonly FlagState[] = []): Outcome {
   const FREE = { t: true, f: true };
   const sure = (t: boolean): Outcome => ({ t, f: !t });
   switch (c.kind) {
     case "and":
     case "or": {
-      const of = c.of.map((x) => outcome(x, scope, field, value, through, flag));
+      const of = c.of.map((x) => outcome(x, scope, field, value, through, flags));
       return c.kind === "and" ? { t: of.every((x) => x.t), f: of.some((x) => x.f) } : { t: of.some((x) => x.t), f: of.every((x) => x.f) };
     }
     case "not": {
-      const x = outcome(c.of, scope, field, value, through, flag);
+      const x = outcome(c.of, scope, field, value, through, flags);
       return { t: x.f, f: x.t };
     }
     case "exists":
-      return through && c.of && c.entity === field.entityType ? outcome(c.of, c.entity, field, value, through, flag) : FREE;
+      return through && c.of && c.entity === field.entityType ? outcome(c.of, c.entity, field, value, through, flags) : FREE;
     case "in":
-      return isField(c.path, scope, field) ? sure(value !== null && c.values.includes(value)) : FREE;
-    case "flag":
-      return flag && isField(c.path, scope, flag) ? sure(c.on === flag.on) : FREE;
-    case "null":
-      return isField(c.path, scope, field) ? sure(false) : FREE;
+      return isField(c.path, scope, field) ? sure(typeof value === "string" && c.values.includes(value)) : FREE;
+    case "flag": {
+      const flag = flags.find((x) => isField(c.path, scope, x));
+      // Clay doesn't say whether a blank is "false", so only "true" is certain not to match one.
+      return !flag || (flag.on === null && !c.on) ? FREE : sure(c.on === flag.on);
+    }
+    case "null": {
+      if (isField(c.path, scope, field)) return sure(value === BLANK);
+      const flag = flags.find((x) => isField(c.path, scope, x));
+      return flag ? sure(flag.on === null) : FREE;
+    }
     default:
       return FREE;
   }

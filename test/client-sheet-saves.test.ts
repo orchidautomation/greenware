@@ -5,13 +5,14 @@
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { inspect as nodeInspect } from "node:util";
 import { approve, reviewSheet, sheetLines, showSheet } from "../src/cli/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../src/core/client-facts.ts";
-import { factsHash } from "../src/core/client-facts.ts";
+import { factsHash, MADE_FROM } from "../src/core/client-facts.ts";
 import { clientParts } from "../src/core/client-parts.ts";
-import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, refreshSheet } from "../src/core/client-sheet.ts";
+import { approvalCutShort, approveSheet, buildSheet, clientFactsMarkdown, collectSheet, previewSheet, refreshSheet } from "../src/core/client-sheet.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { loadMeanings } from "../src/core/field-meanings.ts";
+import { loadMeanings, meaningsSnapshot } from "../src/core/field-meanings.ts";
 import { loadFieldMap } from "../src/core/fields.ts";
 import { onboardClient } from "../src/core/onboard.ts";
 import { loadStandards, setStandard } from "../src/core/standards.ts";
@@ -85,6 +86,61 @@ describe("a stage is won, lost or open, never two of them", () => {
     await clay([{ ...WON, won: 0 }, LOST, { value: "Signed", count: 7, closed: 7 }]);
     for (const key of ["closed_won", "closed_lost"]) expect(fact(`fields.${key}`)!.says).not.toContain("Signed");
     expect(fact("fields.closed_won")!.evidence).toContain('"Signed" (7)');
+  });
+
+  // Nine stages: the smallest is one no line of the short page has room for.
+  const NINE = [{ ...WON, won: 0 }, LOST, ...["Demo", "Legal", "Trial", "Scoping", "Security", "Pricing"].map((value, i) => ({ value, count: 20 - i })), { value: "Signed", count: 9, closed: 9 }];
+  const page = () => sheetLines(sheet(), 80).join(" ").replace(/\s+/g, " ");
+  test("such a stage is a question on the page, with its deals, and one yes settles it", async () => {
+    await clay(NINE);
+    expect(page()).toContain('"Signed" (9 deals) is closed, and nothing says whether those deals were won or lost. How do they count?');
+    yes();
+    expect(values()).toMatchObject({ closed_won: ["Closed Won"], closed_lost: ["Closed Lost"], closed_unclear: ["Signed"] });
+    expect(fact("fields.closed_unclear")).toMatchObject({ state: "confirmed", says: '"Signed" is closed, and nothing says whether those deals were won or lost: they count as neither.' });
+    expect(fact("fields.closed_unclear")!.ask).toBeUndefined();
+    // One more deal there asks nothing again, and a second stage like it does.
+    await clay([...NINE.slice(0, -1), { value: "Signed", count: 10, closed: 10 }]);
+    expect(sheet().approved!.current).toBe(true);
+    await clay([...NINE, { value: "Paid", count: 2, closed: 2 }]);
+    expect(fact("fields.closed_unclear")!.ask!.question).toContain('"Paid" (2 deals) is closed');
+    yes("closed_unclear=2");
+    expect(values()).toMatchObject({ closed_won: ["Closed Won", "Paid"], closed_unclear: ["Signed"] });
+  });
+  test("its answer is a number, or the stage named in the line it belongs to", async () => {
+    await clay([...NINE, { value: "Paid", count: 2, closed: 2 }]);
+    expect(page()).toContain('"Signed" (9 deals) and "Paid" (2 deals) are closed');
+    const done = yes("closed_unclear=2");
+    expect(values()).toMatchObject({ closed_won: ["Closed Won", "Signed", "Paid"], closed_lost: ["Closed Lost"] });
+    expect(values().closed_unclear).toBeUndefined();
+    expect(done).toMatchObject({ kind: "approved", moved: expect.arrayContaining([expect.objectContaining({ key: "fields.closed_won" })]) });
+    expect(fact("fields.closed_unclear")).toBeUndefined();
+  });
+  test("a stage named as won is no longer asked about", async () => {
+    await clay([...NINE, { value: "Paid", count: 2, closed: 2 }]);
+    yes("closed_won=Closed Won, Signed", "closed_lost=Closed Lost, Paid");
+    expect(values()).toMatchObject({ closed_won: ["Closed Won", "Signed"], closed_lost: ["Closed Lost", "Paid"] });
+    expect(values().closed_unclear).toBeUndefined();
+    expect(fact("fields.closed_unclear")).toBeUndefined();
+  });
+
+  test("a play is given the counts of the latest reading beside the approved meaning", async () => {
+    await clay([WON, LOST, DEMO]);
+    yes();
+    expect(meaningsSnapshot(t.f, "acme", "9999")!.meanings.closed_won!.counted).toBeUndefined();
+    await Bun.sleep(5);
+    await clay([WON, LOST, { ...DEMO, won: 6 }]);
+    const { closed_won: m } = meaningsSnapshot(t.f, "acme", "9999")!.meanings;
+    expect(m!.seen.find((v) => v.value === "Demo")!.wonYes).toBe(0);
+    expect(m!.counted!.seen.find((v) => v.value === "Demo")!.wonYes).toBe(6);
+  });
+
+  test("a stage taken out of a line that had a question is reported too", async () => {
+    await clay([WON, { value: "Won - Pending", count: 9, won: 4, closed: 9 }, LOST, DEMO]);
+    expect(fact("fields.closed_won")!.ask).toBeDefined();
+    const pending = (o: ReturnType<typeof yes>) => (o.kind === "approved" ? o.moved.filter((c) => c.key === "fields.closed_won") : null);
+    expect(pending(previewSheet(t.f, "acme", { expect: sheet().hash, corrections: ["closed_lost=Closed Lost"] }))).toEqual([]);
+    expect(pending(yes("open_deal=Demo, Won - Pending"))).toMatchObject([{ after: 'Closed-won means the deal field "Stage" is "Closed Won".' }]);
+    expect(values()).toMatchObject({ closed_won: ["Closed Won"], open_deal: ["Won - Pending", "Demo"] });
   });
 
   test("a correction that moves a stage takes it out of the other meaning, and says so", async () => {
@@ -206,6 +262,15 @@ test("an approval that was killed partway says so on the next page, until one go
   expect(existsSync(file("sheet-approvals.jsonl"))).toBe(false);
   const said = () => sheetLines(sheet(), 80).join(" ").replace(/\s+/g, " ");
   expect(said()).toContain("An approval by dana was cut short");
+  // Where a person looks before starting a play says it too.
+  const gw = (...args: string[]) => { const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { cwd: t.f.root, env: { ...process.env, GW_RUNNER: "scripted", GW_CLAY: "twin" } }); return `${r.stdout}${r.stderr}`.replace(/\s+/g, " "); };
+  expect(gw("client", "status", "acme")).toContain("An approval by dana was cut short");
+  expect(JSON.parse(gw("client", "status", "acme", "--json")).approvalCutShort).toMatchObject({ by: "dana" });
+  expect(gw("idea", "acme", "Find lookalikes of last quarter's wins", "--no-run")).toContain("An approval by dana was cut short");
+  // One that is refused later settles nothing.
+  const refuses: ClientPart[] = [...clientParts(), { id: "reps", collect: async () => [], section: () => ({ id: "reps", title: "Reps", facts: [{ key: "size", says: "Any", evidence: "", state: "proposed", asOf: "2026-12-01" }], hash: "1" }), accept: () => { throw new Error("no"); } }];
+  expect(() => approveSheet(t.f, "acme", { parts: refuses, expect: sheet(refuses).hash, by: "sam" })).toThrow("no");
+  expect(approvalCutShort(t.f, "acme")).toMatchObject({ by: "dana" });
   yes();
   expect(said()).not.toContain("cut short");
 });
@@ -220,6 +285,15 @@ test("a saved field name can't add a line or a heading to what plays read, and a
   expect(now).not.toContain('"the rest"');
   expect(JSON.stringify(sheet())).not.toContain('Lost\\" or');
   expect(fact("fields.closed_won")!.evidence).toContain("2 hold text that isn't shown or used");
+});
+
+test("printing a sheet never shows the data behind it, and a yes still has it", async () => {
+  propose("Never contact pat@bigco.example or their team");
+  const { sections } = sheet();
+  expect(sections.map((s) => s[MADE_FROM])).not.toContain(undefined);
+  for (const printed of [Bun.inspect(sections, { depth: 20 }), nodeInspect(sections, { depth: null }), JSON.stringify(sections), nodeInspect(sections.map((s) => ({ ...s })), { depth: null })]) expect(printed).not.toContain("pat@bigco");
+  yes();
+  expect(loadStandards(t.f, "acme")[0]!.rule).toContain("pat@bigco.example");
 });
 
 test("a do-not-contact field of numbers leaves a line saying its values aren't known", async () => {

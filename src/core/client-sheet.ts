@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
-import { type ClientPart, factsHash, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
 import { contactDetails } from "./contact-details.ts";
@@ -90,6 +90,11 @@ function saveNotes(f: Factory, clientId: string, change: (n: Notes) => Notes): v
 const Approving = z.object({ at: z.string(), by: z.string(), process: z.object({ pid: z.number(), host: z.string(), bootId: z.string(), start: z.string().nullable() }) });
 const approvingPath = (f: Factory, clientId: string) => join(f.root, ".greenware", "client-sheets", `${clientId}.approving.json`);
 
+/** The approval that was cut short, when none has gone through since: for the commands that show a client without its page. */
+export const approvalCutShort = (f: Factory, clientId: string): ClientSheet["interrupted"] =>
+  existsSync(approvingPath(f, clientId)) ? interruptedApproval(f, clientId, sheetApprovals(f, clientId).at(-1)?.at) : null;
+export const cutShortSays = (x: NonNullable<ClientSheet["interrupted"]>): string => `An approval by ${x.by} was cut short on ${x.at.slice(0, 10)}: some of the client's sheet may be saved, and it isn't on record.`;
+
 function interruptedApproval(f: Factory, clientId: string, logged: string | undefined): ClientSheet["interrupted"] {
   try {
     const { at, by, process } = Approving.parse(JSON.parse(readFileSync(approvingPath(f, clientId), "utf8")));
@@ -144,7 +149,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     try {
       section = part.section(f, clientId);
       // One line each: what a person reads is what is logged, and what a stage reads later.
-      if (section) section = { ...section, facts: section.facts.map((x) => ({ ...x, says: oneLine(x.says), evidence: oneLine(x.evidence), ...(x.rest ? { rest: oneLine(x.rest) } : {}) })) };
+      if (section) section = reworded(section, { facts: section.facts.map((x) => ({ ...x, says: oneLine(x.says), evidence: oneLine(x.evidence), ...(x.rest ? { rest: oneLine(x.rest) } : {}) })) });
     } catch (e) {
       broken = oneLine((e as Error).message);
     }
@@ -171,7 +176,7 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
       }
       return [{ ...line, state: "confirmed" as const }];
     });
-    if (facts.length) sections[rules] = { ...sections[rules]!, facts, hash: factsHash(facts) };
+    if (facts.length) sections[rules] = reworded(sections[rules]!, { facts, hash: factsHash(facts) });
     else sections.splice(rules, 1);
   }
   const last = sheetApprovals(f, clientId).at(-1);
@@ -329,6 +334,16 @@ export function previewSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
   }
 }
 
+/** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
+function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | null {
+  try {
+    const o = previewSheet(f, clientId, { ...a, corrections: [] });
+    return o.kind === "approved" ? new Map(o.sheet.sections.flatMap((s) => s.facts.map((x) => [`${s.id}.${x.key}`, x.says] as const))) : null;
+  } catch {
+    return null; // then every line that reads differently is reported
+  }
+}
+
 export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("approving a client sheet needs a person at the terminal, outside a play stage.");
   const parts = a.parts ?? clientParts();
@@ -358,8 +373,13 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
       const shown = sheet.sections.find((s) => s.id === part.id)!;
       part.accept(f, clientId, { ...Object.fromEntries(own.map((c) => [c.key, c.text])), ...(part.expects ? { expect: shown.hash } : {}) }, by, shown);
     };
+    const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
+    const answered = corrections.size && [...asked].some((key) => !corrections.has(key)) ? plainYes(f, clientId, a) : null;
     const again = parts.filter((p) => said.some((c) => c.section === p.id && p.rereads?.includes(c.key)));
     const proposals = loadProposed(f, clientId);
+    // An earlier one that was cut short stays on record until one goes through: this one may be refused.
+    const cutShort = sheet.interrupted ? readFileSync(approvingPath(f, clientId), "utf8") : null;
+    let done = false;
     writeJson(approvingPath(f, clientId), { at: nowIso(), by, process: { pid: process.pid, host: hostName(), bootId: bootId(), start: procStartTime(process.pid) } });
     try {
       if (again.length) {
@@ -383,11 +403,11 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
       };
       appendJsonl(join(dir, APPROVALS_FILE), approval);
       confirmSaved(clientId, APPROVALS_FILE, "the approval", approval, sheetApprovals(f, clientId).at(-1));
-      const asked = new Set(sheet.sections.flatMap((s) => s.facts.flatMap((x) => (x.ask ? [`${s.id}.${x.key}`] : []))));
+      done = true;
       const changed = changesSince(sheet.sections, after.sections);
       const corrected = changed.filter((c) => corrections.has(c.key));
-      // An answered question reads differently because it was answered. Anything else moved because of a correction.
-      const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && !asked.has(c.key) && c.before !== c.after) : [];
+      // A line with a question reads differently because the yes answered it. It moved when it doesn't read as that answer alone leaves it.
+      const moved = corrections.size ? changed.filter((c) => !corrections.has(c.key) && c.before !== c.after && !(asked.has(c.key) && answered?.get(c.key) === c.after)) : [];
       return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened() };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
@@ -396,7 +416,8 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
       for (const [name, text] of before) if (!existsSync(join(dir, name))) writeAtomic(join(dir, name), text);
       throw e;
     } finally {
-      rmSync(approvingPath(f, clientId), { force: true });
+      if (cutShort && !done) writeAtomic(approvingPath(f, clientId), cutShort);
+      else rmSync(approvingPath(f, clientId), { force: true });
     }
   });
 }
