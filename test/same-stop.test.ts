@@ -1,9 +1,11 @@
 /** A `gw retry` or `gw reopen` that ends in the stop it started from says so and leads with something else, and refuses nothing (ORCHID-744). */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { resolveInterruptedCall } from "../src/core/ledger.ts";
 import { type Next, nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -94,6 +96,53 @@ test("a to-do the stop asks for, once recorded done, makes the next retry a new 
   // Build isn't held up by it any more: it fails on something else, which is new too.
   expect(await again()).toBeUndefined();
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "manual" });
+});
+
+/** A call to Clay that never got an answer, from a gw that is gone. */
+function lostCall(id: string) {
+  const ts = new Date(Date.now() - 60_000).toISOString();
+  appendFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), `${JSON.stringify({ phase: "started", callId: id, ts, play: "acme/other", stage: "build", mode: "twin", args: ["workflows", "create"], class: "write", pid: 2 ** 30, host: hostname(), deadline: ts })}\n`);
+}
+
+test("a stage that quotes a call recorded long ago doesn't hide that it stops the same way again; one recorded since then counts", async () => {
+  const sample = new ScriptedRunner("lookalikes");
+  let quoted = "old";
+  const runner: Runner = {
+    name: "quotes a call",
+    runStage: async (ctx) => {
+      const r = await sample.runStage(ctx);
+      if (ctx.stage === "research") {
+        for (const file of ["research.md", "requirements.json"]) rmSync(join(ctx.dir, file), { force: true });
+        writeFileSync(join(ctx.dir, "blocked.json"), JSON.stringify({ blocked: true, kind: "permission", blockedReason: "An earlier call never got an answer.", personAction: `Run gw client resolve-call acme ${quoted} did-not-happen` }));
+      }
+      return r;
+    },
+  };
+  process.env.GW_TWIN_WORKSPACE = "seeded";
+  t = tempFactory();
+  const ref = createPlay(t.f, "acme", "an idea", { id: "p" });
+  lostCall("old");
+  resolveInterruptedCall(t.f, "acme", "old", "did-not-happen", { by: "pat" });
+  await advance(t.f, ref, { runner });
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  const counted = () => SAME.exec(next(ref).reason)?.[1];
+  const retry = async () => {
+    resetForRetry(t.f, ref);
+    await advance(t.f, ref, { runner });
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "research", status: "blocked", statusMessage: expect.stringContaining(`resolve-call acme ${quoted} did-not-happen`) });
+    return counted();
+  };
+  expect([counted(), await retry(), await retry(), await retry()]).toEqual([undefined, "2", "3", "4"]);
+
+  // One that nobody has answered yet.
+  quoted = "new";
+  lostCall("new");
+  expect([await retry(), await retry()]).toEqual([undefined, "2"]);
+  resolveInterruptedCall(t.f, "acme", "new", "did-not-happen", { by: "pat", now: Date.now() - 3_600_000 }); // on a machine whose clock is behind
+  savePlay(t.f, { ...loadPlay(t.f, ref), herdr: { tabId: "opened since" } });
+  expect(counted()).toBeUndefined();
+  expect(await retry()).toBe("3");
 });
 
 test("a reopening that leads back to the same Build stop asks for other words than the ones gw wrote", async () => {
