@@ -7,6 +7,7 @@ import { writeAtomic } from "./fsutil.ts";
 import { workspaceDoubt } from "./onboard.ts";
 import { workspaceFileProblem } from "./workspace.ts";
 import { listPlays } from "./play.ts";
+import { onlyProfileWaits } from "./icp.ts";
 import { loadStandards } from "./standards.ts";
 import { unsavedStandardsLists } from "./suppression.ts";
 
@@ -185,6 +186,8 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     alternatives: proposedFunctions ? [`gw client functions ${clientId} --discard-proposal`, `gw client functions ${clientId}`] : undefined,
   });
   const standards = loadStandards(f, clientId);
+  // Only the customer profile still waits: accepting the proposals leaves it there, because it is a question (icp.ts).
+  const profileWaits = has("standards.proposed.json") && onlyProfileWaits(f, clientId);
   const missingCore = CORE_STANDARDS.filter((k) => !standards.some((s) => s.key === k));
   add({
     key: "standards",
@@ -192,12 +195,14 @@ export function clientReadiness(f: Factory, clientId: string): { ready: boolean;
     title: "Client standards (always-on rules: customers, who to exclude, personas, ICP)",
     required: true,
     state: has("standards.proposed.json") ? "pending" : missingCore.length ? "missing" : "done",
-    detail: has("standards.proposed.json")
-      ? "onboarding proposed standards; review and accept them"
-      : missingCore.length
-        ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
-        : `${standards.length} set`,
-    next: has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
+    detail: profileWaits
+      ? "who the client sells to is a question for you"
+      : has("standards.proposed.json")
+        ? "onboarding proposed standards; review and accept them"
+        : missingCore.length
+          ? `${standards.length} set; missing core: ${missingCore.join(", ")}`
+          : `${standards.length} set`,
+    next: profileWaits ? `gw client icp ${clientId}` : has("standards.proposed.json") ? `gw client standards ${clientId} --accept` : missingCore.length ? (first ?? `gw client standard ${clientId} ${missingCore[0]} --rule "…"`) : undefined,
   });
   const goldenFor = ["customer.definition", "reach.company.exclude"].filter((k) => !standards.find((s) => s.key === k)?.golden.length);
   add({

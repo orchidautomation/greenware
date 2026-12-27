@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  bare, barsIn, type Block, covers, denies, doubtfulSign, type Got, isAboutBuyers, isBare, isFiller, isListHeading, isMarket, type Item, kept, leaveOut, type Line, Masked, namesSomething, NEGATION, ONLY, type Part, PARTS, parsedBlocks, readBlock, type Settled, sizesOf, type Stated, together, tokens, wordsOf as keptWords,
+  bare, barsIn, type Block, covers, denies, doubtfulSign, type Got, isAboutBuyers, isBare, isFiller, isListHeading, isMarket, type Item, kept, leaveOut, type Line, Masked, namesSomething, NEGATION, ONLY, ONLY_EXAMPLES, type Part, PARTS, parsedBlocks, readBlock, sentencesIn, type Settled, sizesOf, type Stated, together, tokens, wordsOf as keptWords,
 } from "./icp-read.ts";
 import { andList, countryKey, crmLabel, isCountry, type Labels, orList, parseSize, type SizeRange, sizeWords, valueKey } from "./icp-rule.ts";
 
@@ -8,7 +8,9 @@ import { andList, countryKey, crmLabel, isCountry, type Labels, orList, parseSiz
  * The onboarding agent's reading of the client's own words, checked (ORCHID-745). An agent understands what no word list
  * can ("DTC brands", "running ServiceTitan"), and can be wrong with confidence. So it only proposes, and only for the
  * blocks gw can't read by itself (icp-read.ts): what a quote targets, and what it rules out. gw refuses a proposal that
- * leaves a "no" unexplained anywhere in the block. A person sees every line of the client's whole, with its heading, what
+ * leaves a "no" unexplained anywhere in the block, and takes a limit only from a sentence it understands whole: "music,
+ * entertainment and firms that run events" says nothing about who is out when Clay has no name for the last. Such a
+ * sentence stays the person's question, quoted whole. A person sees every line of the client's whole, with its heading, what
  * was made of it and what was left out; a target whose line says more than gw can read is set apart, to check first.
  */
 
@@ -41,8 +43,6 @@ export interface AgentStated extends Stated {
   settled: Settled[];
   /** Every line that is settled, each whole. */
   lines: ReadLine[];
-  /** What it targets that the client's data has no name for. */
-  nameless: Array<{ quote: string; about: Part[] }>;
   /** Why some of it is still a question, for the agent to mend. */
   problems: string[];
 }
@@ -150,7 +150,7 @@ function unexplained(line: Line, its: readonly Placed[], industries: readonly st
 }
 
 /** Whether words say more than which markets they name: "Commercial HVAC contractors" is more than Construction. */
-const saysMore = (text: string, industries: readonly string[]) => tokens(new Masked(text, industries).text).some((w) => !isFiller(w));
+const saysMore = (text: string, industries: readonly string[]) => tokens(new Masked(text, industries).text).some((w) => /[\p{L}\p{N}]/u.test(w) && !isFiller(w));
 const quoted = (xs: readonly string[]) => [...new Set(xs)].map((x) => `"${x}"`).join(", ");
 const headingOver = (b: Block, l: Line): string | null => [...(b.heading === null || b.heading === bare(l.text) ? [] : [b.heading]), ...l.under.map(bare)].join(" > ") || null;
 
@@ -214,8 +214,81 @@ function checked(b: Block, made: readonly Made[], industries: readonly string[])
   return made.map((x) => ({ ...x.line, check: checkOf.get(x) ?? null }));
 }
 
+/** Whether a quote lists something gw reads beside something no value of the reading explains: "dental clinics and construction firms", as Construction. Cut up to judge it, never to show it. */
+function halfRead(p: Placed, industries: readonly string[]): boolean {
+  const m = new Masked(p.quote, industries);
+  const pieces = m.text.split(/[,;/&]|\b(?:and|or)\b/i);
+  const read = m.items.flatMap((i) => i.values);
+  const own = [...p.countries, ...p.industries].some((v) => !read.includes(v));
+  return !own && pieces.some((x) => m.in(x).some(isMarket)) && pieces.some((x) => !m.in(x).length && saysMore(x, industries));
+}
+interface Sentence {
+  line: Line;
+  from: number;
+  to: number;
+  text: string;
+}
+/**
+ * The sentences of a block that are read together or not at all: one that runs over several lines, and the bullets of
+ * one list, unless each says what it is about ("Size: 50-500").
+ */
+function togetherIn(b: Block): Sentence[][] {
+  const units: Sentence[][] = [];
+  const lists = new Map<string, Sentence[]>();
+  const isRow = (text: string) => /^\s*\|/.test(text);
+  for (const [i, line] of b.lines.entries()) {
+    const own = sentencesIn(line.text).map(([from, to]): Sentence => ({ line, from, to, text: line.text.slice(from, to).trim() }));
+    const before = b.lines[i - 1];
+    const labelled = /^[^:]{1,40}:/.test(bare(line.text));
+    const list = isBullet(line.text) && !labelled ? line.under.join("\n") : null;
+    const runsOn = before && !isBullet(line.text) && !isRow(line.text) && !isRow(before.text) && !labelled && !/[.!?:]["”')\]]*\s*$/.test(before.text);
+    const unit = list !== null ? lists.get(list) : runsOn ? units.at(-1) : undefined;
+    for (const [k, x] of own.entries()) {
+      if (k || !unit) units.push([x]);
+      else unit.push(x);
+      if (!k && list !== null && !unit) lists.set(list, units.at(-1)!);
+    }
+  }
+  return units;
+}
+
+/** What a block's sentences leave open: the ones a target was taken from that nobody understands whole, and the ones nothing was taken from. */
+interface Open {
+  unread: Array<{ sentence: Sentence; its: Placed[] }>;
+  loose: Sentence[];
+}
+function openIn(b: Block, its: readonly Placed[], industries: readonly string[]): Open {
+  const open: Open = { unread: [], loose: [] };
+  const own = (text: string) => b.lines.some((l) => bare(l.text) === bare(text) && its.some((p) => p.line === l));
+  /** A heading is the start of what stands under it: "Strong fits", then "Music". */
+  const headed = (l: Line) => {
+    const over = [...b.over.slice(-1), ...l.under].filter((x) => bare(x) !== bare(l.text) && !own(x)).map(bare);
+    return over.some((x) => saysMore(x, industries)) || b.over.some((x) => ONLY_EXAMPLES.test(x));
+  };
+  for (const unit of togetherIn(b)) {
+    const read = unit.map((sentence) => {
+      const own = its.filter((p) => p.line === sentence.line && p.from < sentence.to && p.to > sentence.from).sort((x, y) => x.from - y.from);
+      let left = sentence.line.text.slice(sentence.from, sentence.to);
+      for (const p of [...own].reverse()) left = `${left.slice(0, Math.max(0, p.from - sentence.from))} ; ${left.slice(Math.max(0, p.to - sentence.from))}`;
+      const targets = own.filter((p) => p.e.means === "target");
+      // Whatever a "no" says is out is settled by it, and whom to reach there is no market.
+      const loose = new Masked(left, industries).items.filter((i) => !its.some((p) => p.e.means === "never" && valuesOf(i, p)));
+      const said = !own.some((p) => p.e.means === "never") || targets.length > 0 || loose.some(isMarket);
+      const more = !(isAboutBuyers(sentence.text, industries) && !sentence.line.under.length) && said && (saysMore(left, industries) || loose.length > 0);
+      return { sentence, own, targets, more, vague: targets.some((p) => !kinds(p) || ONLY_EXAMPLES.test(p.quote) || halfRead(p, industries) || headed(p.line)) };
+    });
+    const wants = read.some((x) => x.targets.length);
+    if (wants && read.some((x) => x.more || x.vague)) open.unread.push(...read.filter((x) => x.targets.length || x.more).map((x) => ({ sentence: x.sentence, its: x.targets })));
+    else if (!wants) open.loose.push(...read.filter((x) => x.more).map((x) => x.sentence));
+  }
+  return open;
+}
+const rulesSomethingOut = (x: Settled): boolean => x.vague || x.countries.length + x.industries.length + x.sizes.length + Object.keys(x.only).length > 0;
+/** The sentences as a block of their own, for the one question about them. */
+const asked = (b: Block, sentences: readonly Sentence[]): Block => ({ ...b, is: "doubt", lines: sentences.map((x) => ({ text: x.text, under: x.line.under })) });
+
 /** One block as the agent reads it: what it gives, and each line with what was made of it; or why it stays a question. */
-function readWith(b: Block, its: readonly Placed[], industries: readonly string[], labels: Labels): { got: Got; lines: ReadLine[]; nameless: AgentStated["nameless"] } | { problems: string[] } {
+function readWith(b: Block, its: readonly Placed[], industries: readonly string[], labels: Labels): { got: Got; lines: ReadLine[]; open: Open } | { problems: string[] } {
   const problems = its.flatMap((p) => {
     const why = refusal(p, industries);
     return why ? [`"${short(p.quote)}" (${p.e.means}): ${why}`] : [];
@@ -227,11 +300,13 @@ function readWith(b: Block, its: readonly Placed[], industries: readonly string[
   if (problems.length) return { problems };
 
   const got: Got = { items: [], also: [], settled: [] };
-  const nameless: AgentStated["nameless"] = [];
+  const open: Open = b.is === "never" ? { unread: [], loose: [] } : openIn(b, its, industries);
+  const taken = its.filter((p) => !open.unread.some((x) => x.its.includes(p)));
   const names = (keys: readonly string[]) => keys.map((k) => labels[k] ?? k);
   const read = b.is === "never" ? b.lines.filter((l) => its.some((p) => p.line === l)) : b.lines;
   const made = read.map((l): Made => {
-    const own = its.filter((p) => p.line === l).sort((x, y) => x.from - y.from);
+    const own = taken.filter((p) => p.line === l).sort((x, y) => x.from - y.from);
+    const ask = open.unread.filter((x) => x.sentence.line === l).map((x) => x.sentence);
     const says: string[] = [];
     const targets: string[] = [];
     const nevers: Array<{ p: Placed; words: string; whole: boolean; pointed: boolean }> = [];
@@ -241,9 +316,8 @@ function readWith(b: Block, its: readonly Placed[], industries: readonly string[
       const values = [...(p.size ? [sizeWords(p.size)] : []), ...names(p.countries), ...names(p.industries)];
       const m = new Masked(p.quote, industries);
       if (p.e.means === "target") {
-        if (!kinds(p)) nameless.push({ quote: p.quote, about: p.e.about });
-        says.push(values.length ? `target: ${andList(values)}, from "${p.quote}"` : `target: "${p.quote}", which no company in Clay is named after`);
-        targets.push(...(values.length ? values : [`"${p.quote}"`]));
+        says.push(`target: ${andList(values)}, from "${p.quote}"`);
+        targets.push(...values);
         if (p.size) got.items.push({ kind: "size", raw: p.quote, size: p.size, values: [] });
         if (p.countries.length) got.items.push({ kind: "countries", raw: p.quote, values: p.countries });
         if (p.industries.length) got.items.push({ kind: "industries", raw: p.quote, values: p.industries });
@@ -253,7 +327,7 @@ function readWith(b: Block, its: readonly Placed[], industries: readonly string[
           if (p.industries.length) only.industries = [...(only.industries ?? []), ...p.industries];
           says.push(`never: any other ${orList([...(p.size ? ["size"] : []), ...(p.countries.length ? ["country"] : []), ...(p.industries.length ? ["industry"] : [])])}`);
         }
-        if (!kinds(p) || saysMore(p.quote.replace(ONLY, " "), industries)) wordy.push(p.quote);
+        if (saysMore(p.quote.replace(ONLY, " "), industries)) wordy.push(p.quote);
         continue;
       }
       // Values rule out by themselves only when they are all the words name: "freight brokers under 20 people" says nothing against small companies.
@@ -262,16 +336,20 @@ function readWith(b: Block, its: readonly Placed[], industries: readonly string[
       nevers.push({ p, whole, pointed, words: pointed ? `exclude ${andList(values)}` : b.is === "never" || denies(p.quote) ? leaveOut(kept(p.quote)) : `Not a fit: ${kept(p.quote)}` });
       says.push(whole ? `never: ${andList(values)}, from "${p.quote}"` : `never, in words only, because no filter checks it: "${p.quote}"`);
     }
-    // Whatever nobody used is named, a market first.
-    let left = l.text;
-    for (const p of [...own].reverse()) left = `${left.slice(0, p.from)};${left.slice(p.to)}`;
+    // Whatever nobody used is named, a market first. A sentence that is asked about is in the question, whole.
+    const blank = (text: string, x: { from: number; to: number }, by: string) => `${text.slice(0, x.from)}${by.padEnd(x.to - x.from)}${text.slice(x.to)}`;
+    const rest = ask.reduce((text, x) => blank(text, x, ""), l.text);
+    const left = own.reduce((text, p) => blank(text, p, ask.some((x) => p.from < x.to && p.to > x.from) ? "" : ";"), rest);
     const missed = [...new Set([...own.filter((p) => p.e.means === "target").map((p) => p.quote), left].flatMap((x) => new Masked(x, industries).items.filter(isMarket)).filter((i) => !its.some((p) => valuesOf(i, p))).map((i) => i.raw))];
     if (missed.length) says.push(`left out: ${quoted(missed)}, no target and not ruled out`);
-    const loose = [...wordy, ...bare(left).split(/[;|]/).map(kept).filter((x) => saysMore(x, industries) || new Masked(x, industries).items.length)];
-    const [words] = keptWords(b, [l]);
+    const more = (x: string) => saysMore(x, industries) || new Masked(x, industries).items.length > 0;
+    // Each sentence whole: a piece of one, cut out of a list, means something else.
+    const loose = sentencesIn(l.text).filter(([from, to]) => more(left.slice(from, to))).map(([from, to]) => kept(bare(l.text.slice(from, to))));
+    const [words] = keptWords(b, [{ ...l, text: rest }]);
     // A line that says more than what was taken from it is kept whole: a piece of it could mean something else.
-    const whole = (loose.length > 0 || Object.keys(only).length > 0) && words !== undefined;
-    if (loose.length) says.push(own.length ? `in words only: ${quoted(loose)}` : "left out, and kept in words only");
+    const whole = (loose.length + wordy.length > 0 || Object.keys(only).length > 0) && words !== undefined;
+    if (loose.length) says.push(own.length || ask.length ? `in words only: ${quoted(loose)}` : "left out, and kept in words only");
+    if (ask.length) says.push(`asked about, because not all of it can be read: ${quoted(ask.map((x) => bare(x.text)))}`);
     if (whole) {
       const inIt = nevers.filter((n) => !n.pointed && (b.is === "never" || denies(n.p.quote)));
       const line = b.is === "never" ? leaveOut(kept(bare(l.text))) : words;
@@ -295,8 +373,10 @@ function readWith(b: Block, its: readonly Placed[], industries: readonly string[
   });
   // Under "Never", what the agent said nothing of is kept as gw reads it.
   if (b.is === "never") got.also.push(...readBlock({ ...b, lines: b.lines.filter((l) => !read.includes(l)) }, industries).also);
-  const shown = b.is === "never" ? made.map((x) => x.line) : checked(b, made, industries);
-  return { got, nameless, lines: b.is === "never" ? b.lines.flatMap((l) => shown[read.indexOf(l)] ?? linesAlone([{ ...b, lines: [l] }], industries)) : shown };
+  // A line that is all question is under the question, and nowhere else.
+  const asks = (x: Made) => !x.targets.length && !x.nevers.length && open.unread.some((y) => y.sentence.line === x.l) && x.line.says.length === 1;
+  const shown = b.is === "never" ? made.map((x) => x.line) : checked(b, made.filter((x) => !asks(x)), industries);
+  return { got, open, lines: b.is === "never" ? b.lines.flatMap((l) => shown[read.indexOf(l)] ?? linesAlone([{ ...b, lines: [l] }], industries)) : shown };
 }
 
 /**
@@ -307,9 +387,10 @@ export function readTogether(text: string, entries: readonly Entry[], industries
   const { blocks, also } = parsedBlocks(text, industries);
   const { placed, problems } = place(blocks, entries);
   if (problems.length) return null;
-  const read = blocks.map((b): { b: Block; got: Got | null; lines: ReadLine[]; nameless: AgentStated["nameless"]; problems: string[] } => {
+  const none: Open = { unread: [], loose: [] };
+  const read = blocks.map((b): { b: Block; got: Got | null; lines: ReadLine[]; open: Open; problems: string[] } => {
     const its = placed.filter((p) => p.block === b);
-    const alone = (wrong: string[] = []) => ({ b, got: b.is === "doubt" ? null : readBlock(b, industries), lines: linesAlone([b], industries), nameless: [], problems: wrong });
+    const alone = (wrong: string[] = []) => ({ b, got: b.is === "doubt" ? null : readBlock(b, industries), lines: linesAlone([b], industries), open: none, problems: wrong });
     if (b.is === "doubt" || (b.is === "never" && its.length)) {
       const r = readWith(b, its, industries, labels);
       return "problems" in r ? alone(r.problems) : { b, ...r, problems: [] };
@@ -321,7 +402,8 @@ export function readTogether(text: string, entries: readonly Entry[], industries
 
   // Nothing both wanted and ruled out, and one size: where the words say two things, a person says which.
   const good = read.flatMap((r) => r.got ?? []);
-  const items = good.flatMap((g) => g.items);
+  const asks = read.flatMap((r) => (r.got ? r.open.unread.flatMap((x) => x.its) : []));
+  const items = [...good.flatMap((g) => g.items), ...asks.flatMap((p): Item[] => [...(p.size ? [{ kind: "size" as const, raw: p.quote, size: p.size, values: [] }] : []), { kind: "countries", raw: p.quote, values: [...p.countries, ...p.industries] }])];
   const bars = barsIn([...good.flatMap((g) => g.also), ...also], industries, good.flatMap((g) => g.settled));
   const sizes = sizesOf(items);
   const clash = [...new Set(items.filter((i) => !i.list).flatMap((i) => i.values))].filter((v) => bars.countries.includes(v) || bars.industries.includes(v));
@@ -332,12 +414,24 @@ export function readTogether(text: string, entries: readonly Entry[], industries
   ];
   // A "no" may point at another block, so where every block is in doubt they are settled together or not at all.
   const all = torn.length > 0 || (read.some((r) => !r.got) && blocks.every((b) => b.is === "doubt"));
-  const settledBy = all ? [] : read.filter((r) => r.got);
-  const doubt = all ? blocks : read.flatMap((r) => (r.got ? [] : [r.b]));
+  const kept = all ? [] : read.filter((r) => r.got);
+  // No limit came of any of it: then the client's lines are one question, whole, and never a profile without limits.
+  const nothing = !all && !kept.some((r) => r.got!.items.length) && kept.length === read.length;
+  const back = (r: (typeof read)[number]) => nothing && r.open.loose.length + r.open.unread.length > 0 && !r.got!.settled.some((x) => rulesSomethingOut(x));
+  const settledBy = kept.filter((r) => !back(r));
+  const partly = settledBy.flatMap((r) => ((xs) => (xs.length ? [asked(r.b, xs)] : []))([...r.open.unread.map((x) => x.sentence), ...(nothing ? r.open.loose : [])]));
+  const doubt = [...(all ? blocks : read.filter((r) => !r.got || back(r)).map((r) => r.b)), ...partly];
   const stated = together([...settledBy.map((r) => r.got!), { items: [], also, settled: [] }], doubt, industries);
-  const nameless = settledBy.flatMap((r) => r.nameless);
-  for (const n of nameless) for (const p of n.about) if (!stated.rule[p]) stated.unread[p] ??= `Clay's companies have no name for "${n.quote}"`;
-  return { ...stated, lines: settledBy.flatMap((r) => r.lines), nameless, problems: [...read.flatMap((r) => r.problems), ...torn] };
+  // What such a sentence wants has no name here, so a limit another line gives would leave it out.
+  for (const p of settledBy.flatMap((r) => r.open.unread.flatMap((x) => x.its))) {
+    const has = { size: p.size !== null && stated.rule.size !== null && same(p.size, stated.rule.size), countries: p.countries.every((x) => stated.rule.countries?.includes(x)), industries: p.industries.every((x) => stated.rule.industries?.includes(x)) };
+    const wants = { size: p.size !== null, countries: p.countries.length > 0, industries: p.industries.length > 0 };
+    for (const part of PARTS) if (wants[part] ? !has[part] : !kinds(p) && p.e.about.includes(part)) {
+      stated.rule[part] = null;
+      stated.unread[part] = "not all of the sentence about it can be read";
+    }
+  }
+  return { ...stated, lines: settledBy.flatMap((r) => r.lines), problems: [...read.flatMap((r) => r.problems), ...torn] };
 }
 
 /** What stops a reading from being used at all, for the agent to mend. */

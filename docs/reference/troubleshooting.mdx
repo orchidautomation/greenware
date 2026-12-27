@@ -1637,7 +1637,7 @@ Nothing is wrong. A correction is shown before it is saved. Copy the command und
 
 ### `gw client icp`: "Which of these are targets, and which never?"
 
-Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which of the markets are wanted, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌, "strong fits include music companies", or a list with something in it that no company in Clay is named after. gw can't tell which of the markets are wanted, or whether they are all of them, so it targets none and recommends nothing. A plain yes approves `not known yet`. Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
 ```bash
 gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
@@ -1645,17 +1645,29 @@ gw client icp acme --set size=20-200 --set countries="United States" --set indus
 
 It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
 
+### `gw client icp`: "is what it stated who it sells to?"
+
+Few or none of the companies the client won in the last 12 months fit the profile it states. The page says how many do, and which industries, countries and sizes the wins are in. If the client means it (it is moving to a new market), run the command for `Target what was stated`. If the profile is old or was only an example, give the real one with the command under `To say who it sells to`. If nobody knows, approve `Not known yet`.
+
+### "The customer profile is not known yet"
+
+Somebody approved that with `gw client icp`. The `icp.company.default` standard says so, plays ask whom to target, and Gate A has no profile to compare a play with, so read whom it targets yourself. Run `gw client icp <id>` and answer the question to end it.
+
+### `gw client standards`: "icp.company.default isn't adopted"
+
+Who the client sells to is still a question, and research's proposal would answer it with a guess. The other standards were adopted; this one goes on waiting. Run `gw client icp <id>` and answer there.
+
+### `gw client icp`: "Those are Salesforce record type ids"
+
+The CRM keeps the kind of each deal as an id, 15 or 18 characters that start with `012`, and Clay doesn't have the names. They are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Give the id that means new business: `gw client icp <id> --accept --expect <hash> --set deal_type=<record type id>`.
+
 ### `gw client icp`: "How the onboarding agent read the client's lines"
 
 Nothing is wrong. The research agent read lines gw can't be sure of. Each is shown whole, with what the agent made of it. Check that it is what the client means; your yes approves them all. If one is wrong, correct the part it sets with `--set`. `in words only` names what no play filters by, and `left out, and kept in words only` is a line with no target and no "never" in it.
 
 ### `gw client icp`: "… is a target only because the agent read this line so"
 
-The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us through 2024 and we have since handed it to a reseller" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
-
-### `gw client icp`: "No company in Clay has an industry by the name in …"
-
-The client wants an industry, a country or a size that no company in its Clay goes by, or that goes by another name there. gw never picks one that is only close. Give Clay's name for it (`gw client icp <id> --details` lists the ones its wins are in): `gw client icp <id> --set industries="Medical Practice"`, or `any`.
+The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us before a reseller took it over" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
 
 ### `gw client icp`: "The onboarding agent read the client's words again since this reading"
 
@@ -1667,7 +1679,7 @@ The agent's `icp-reading.json` can't be used, even after one more try: it quotes
 
 ### `gw client icp`: "Not saved: nothing here can be approved as it stands"
 
-The client's lines aren't settled, gw found no such size, country or industry in Clay, or it shows options and recommends none. In the first two, approving would quietly target everything, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the third (`Choose one of the options`), copy the command of the option you want.
+The client's lines aren't settled, or gw shows options and recommends none. In the first, approving a part of them would quietly target everything else, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second (`Choose one of the options`), copy the command of the option you want.
 
 ### `gw client icp`: "What was stated can't be kept as it is"
 

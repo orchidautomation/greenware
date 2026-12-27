@@ -115,7 +115,7 @@ test("a standard changed by hand after the approval ends it, drops the filter co
   expect(approvalEnded(f, "acme")).toContain("sam changed the icp.company.default standard's rule (v3, ");
   expect(() => yes(f)).toThrow('the profile stated for acme changed since you read it.\nYou read: "200-2,000 employees"\nNow the icp.company.default standard (v3) says: "1,000+ employees"');
   await collect(f);
-  expect(fact(f, "rule").ask!.options.at(-1)).toContain("Keep what was stated. Plays target: 1,000 or more employees");
+  expect(fact(f, "rule").ask!.options.at(-1)).toContain("Target what was stated. Plays target: 1,000 or more employees");
   // The same rule with another filter is another profile too.
   yes(f, { rule: "stated" });
   setStandard(f, "acme", { key: ICP_STANDARD, rule: standard(f)!.rule, implementation: "Filter: employees >= 1", by: "sam" });
@@ -675,9 +675,9 @@ test("lines in doubt are one question, answered in one command, and never saved 
   await collect(f);
   const d = icpDecision(f, "acme")!;
   const command = 'gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"';
-  expect([d.title, d.options, d.accept, d.targets]).toEqual(["Acme: what does its stated profile limit?", [], null, "any size; any country; any industry"]);
+  expect([d.title, d.options, d.notKnown!.by, d.targets]).toEqual(["Acme: what does its stated profile limit?", [], null, "any size; any country; any industry"]);
   expect(d.question).toMatchObject({ lines: [{ heading: null, lines: text.split("\n") }], asks: "Which of these are targets, and which never?", command });
-  for (const given of [{}, { rule: "stated" }] as Record<string, string>[]) expect(() => yes(f, given)).toThrow(`"any" where there is no limit and "none" where nothing is ruled out: ${command}`);
+  for (const given of [{ also: "none" }, { rule: "stated" }] as Record<string, string>[]) expect(() => yes(f, given)).toThrow(`"any" where there is no limit and "none" where nothing is ruled out: ${command}`);
   // What an answer leaves open is asked for by name.
   const set = { size: "200-2,000", countries: "United States", industries: "field services" };
   expect(() => previewCorrections(f, "acme", { size: "200-2,000", never: "Canada" })).toThrow('gw client icp acme --set countries="<names>" --set industries="<names>"');
@@ -709,8 +709,8 @@ test("a doubtful block beside limits that are plain still stops the page, and as
   await collect(f);
   const d = icpDecision(f, "acme")!;
   // The plain limits are read, and the widening these wins suggest waits for the answer.
-  expect([d.targets, d.options, d.accept, d.question]).toEqual(["200–2,000 employees; United States; Field Services", [], null, { lines: [{ heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set never="<what is ruled out>"' }]);
-  expect(() => yes(f)).toThrow("Which are targets, and which never?");
+  expect([d.targets, d.options, d.notKnown!.by, d.question]).toEqual(["200–2,000 employees; United States; Field Services", [], null, { lines: [{ heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set never="<what is ruled out>"' }]);
+  expect(() => yes(f, { rule: "stated" })).toThrow("Which are targets, and which never?");
   yes(f, { never: "Family shops" });
   expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: ["Graveyard: Family shops", "exclude Family shops"] });
 });

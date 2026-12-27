@@ -4,8 +4,10 @@ import { ALSO_PREFIX, COUNTRY_FORMS, exclusionSizes, industryForm, LIMITS_WIN, o
  * How gw reads a customer profile a client states in its own words (ORCHID-745). Code can't read free text safely: a "no"
  * can stand anywhere near the market it means, and "we are based in Canada" wants nothing there. So gw reads a market as a
  * target by itself only when its whole block, all that is between two headings, is a bare list of markets and sizes: no
- * word that relates them to anything, and no sign that could deny, limit or doubt. What is under a heading like "Never" is all ruled out. Any other block is in doubt as a whole: it gives no
- * target, and its lines are shown in full with one question, for a person or the onboarding agent (icp-reading.ts).
+ * word that relates them to anything, and no sign that could deny, limit or doubt. What is under a heading like "Never"
+ * is all ruled out. Any other block is in doubt as a whole: it gives no target, and its lines are shown in full with one
+ * question, for a person or the onboarding agent (icp-reading.ts). An example is no limit: "include", "such as" or "etc"
+ * says that there are others, so it is in none of the lists below that a plain line may use.
  */
 
 export const PARTS = ["size", "countries", "industries"] as const;
@@ -59,17 +61,21 @@ export interface Item {
 const set = (words: string) => new Set(words.split(" "));
 /** All a bare list may hold beside its markets and sizes: what they are called, and what joins them. */
 const LISTING = set(
-  "a all an and any approximately around attribute attributes both business businesses companies company countries country criteria criterion either employee employees etc firm firms firmographic firmographics fte ftes geo geographic geographies geography geos headcount industries industry or organisation organisations organization organizations people region regions revenue revenues sector sectors size sized sizes staff the turnover value values vertical verticals",
+  "a all an and any approximately around attribute attributes both business businesses companies company countries country criteria criterion either employee employees firm firms firmographic firmographics fte ftes geo geographic geographies geography geos headcount industries industry or organisation organisations organization organizations people region regions revenue revenues sector sectors size sized sizes staff the turnover value values vertical verticals",
 );
 /** What the heading of such a list may add. "Company profile" and "Customers" are about the client. */
-const WANTED = set("core customer customers fit fits good icp icps ideal inclusion inclusions include includes market markets primary profile profiles prospect prospects segment segments target targeted targeting targets");
+const WANTED = set("core customer customers fit good icp icps ideal inclusion inclusions market markets primary profile profiles prospect prospects segment segments target targeted targeting targets");
 const ABOUT_CLIENT = /^(?!.*\b(?:ideal|target\w*|icps?)\b)(?=.*\b(?:customers|profiles?|fits?)\b)(?!.*\b(?:customer profiles?|good fits?)\b)/i;
 /** A heading of these words alone may be about the client as well: "Company", "Staff", "Core business". */
 const MAY_BE_CLIENT = set("a all an any the core primary business businesses companies company customer customers employee employees firm firms fte ftes organisation organisations organization organizations people staff");
 /** Words that say nothing of which companies a line is about, so a line made of them is kept nowhere. They relate a market to something, so none may stand in a list. */
 const FILLER = set(
-  "a about all also an and any approximately are around as at based be being best billing business businesses by client clients companies company countries country customer customers each either employee employees etc firm firms fit focus focused focuses focusing for from fte ftes full geography good have having headcount headquartered hq icp ideal ideally in include included includes including industries industry is it its key like located location mainly market markets mostly of on operating or organisation organisations organization organizations our people perfect primarily primary profile prospect prospects region regions roughly sector sectors sell selling sells serve serves serving size sized sizes staff such target targeting targets that the their them these they this time to typically usually vertical verticals want we which who whose with within work working works across between those",
+  "a about all also an and any approximately are around as at based be being best billing business businesses by client clients companies company countries country customer customers each either employee employees firm firms fit focus focused focuses focusing for from fte ftes full geography good have having headcount headquartered hq icp ideal in industries industry is it its key located location market markets of on operating or organisation organisations organization organizations our people perfect primary profile prospect prospects region regions roughly sector sectors sell selling sells serve serves serving size sized sizes staff target targeting targets that the their them these they this time to vertical verticals want we which who whose with within work working works across between those",
 );
+/** They name no market either, and say that what they stand by isn't all of it. */
+const NOT_ALL = set("etc ideally include included includes including like mainly mostly primarily such typically usually");
+/** The same inside a quote of the onboarding agent's, which vouches for its other words. */
+export const ONLY_EXAMPLES = /\b(?:includ(?:es?|ed|ing)|such as|like|etc|e\.?g|(?:for|as an) (?:example|instance)|especially|particularly)\b/i;
 /** Labels and headings of an ordinary profile. */
 const LABELS = set("account accounts attribute attributes characteristics core criteria criterion definition description details firmographic firmographics geo geographic geographies geos headquarters inclusion inclusions locations overview requirements revenue segment segments stated summary territories territory value values");
 const SIZE_NAMES = set("smb smbs sme smes small midsize midsized mid medium large larger enterprise enterprises");
@@ -94,7 +100,7 @@ const REACH = set("signal signals trigger triggers tech technology technographic
 export const isFiller = (w: string): boolean => FILLER.has(w) || LABELS.has(w) || LISTING.has(w);
 export const unreadWords = (line: string): number => tokens(line).filter((w) => !isFiller(w)).length;
 /** Words that name no market and no "no". */
-export const isKnownWord = (w: string): boolean => FILLER.has(w) || LABELS.has(w) || SIZE_NAMES.has(w) || NARROWING.has(w) || PERSONA.has(w);
+export const isKnownWord = (w: string): boolean => FILLER.has(w) || NOT_ALL.has(w) || LABELS.has(w) || SIZE_NAMES.has(w) || NARROWING.has(w) || PERSONA.has(w);
 /** Words around a "no" that name nothing themselves: "we don't sell to these", "is not a good fit". */
 const POINTING = set("allowed anymore anyone anything approach been candidate candidates consider considered contact currently do does ever fits here interested just longer look now one ones please presently pursue reach relevant right should so suitable supported the there today under us very was were will would must can may out scope");
 
@@ -178,6 +184,12 @@ const NO_TO = /^(?:we\s+)?(?:exclud(?:e|es|ing)|never|no|not|avoid|skip|(?:do no
 function ruledOut(said: string, industries: readonly string[]): Bars {
   const bars: Bars = { countries: [], industries: [], sizes: [], only: {}, unsettled: [] };
   const unsettled = { ...bars, unsettled: [said] };
+  const alone = withoutOnly(said, industries);
+  if (alone) {
+    const of = (kind: Kind) => [...new Set(alone.items.filter((i) => i.kind === kind).flatMap((i) => i.values))];
+    const [countries, named] = [of("countries"), of("industries")];
+    return { ...bars, only: { ...(alone.items.some((i) => i.kind === "size") ? { size: true as const } : {}), ...(countries.length ? { countries } : {}), ...(named.length ? { industries: named } : {}) } };
+  }
   const m = new Masked(said, industries);
   if (!denies(m.text) && !doubtfulSign(m.text)) return m.items.some(isMarket) && tokens(m.text).some((w) => !isKnownWord(w)) ? unsettled : bars;
   const no = NO_TO.exec(m.text);
@@ -187,7 +199,7 @@ function ruledOut(said: string, industries: readonly string[]): Bars {
   const sizes = m.items.some(isMarket) ? [] : exclusionSizes(m.words(rest));
   const items = m.items.filter(isMarket);
   if (sizes.length) return { ...bars, sizes };
-  if (items.some((i) => i.kind === "region" || i.kind !== items[0]!.kind) || tokens(rest).some((w) => !FILLER.has(w))) return unsettled;
+  if (items.some((i) => i.kind === "region" || i.kind !== items[0]!.kind) || tokens(rest).some((w) => !FILLER.has(w) && !NOT_ALL.has(w))) return unsettled;
   return {
     ...bars, countries: items.filter((i) => i.kind === "countries").flatMap((i) => i.values), sizes: items.flatMap((i) => i.size ?? []),
     // "Exclude software" also means the CRM's "Computer Software".
@@ -207,6 +219,13 @@ export function barsIn(words: readonly string[], industries: readonly string[], 
     for (const p of ["countries", "industries"] as const) if (x.only[p]) only[p] = [...(only[p] ?? []), ...x.only[p]];
   }
   return { countries: all.flatMap((x) => x.countries), industries: all.flatMap((x) => x.industries), sizes: all.flatMap((x) => x.sizes), only, unsettled: [...new Set(all.flatMap((x) => x.unsettled))] };
+}
+/** Where a sentence ends. The point of an abbreviation ends none, and neither does a comma or a semicolon. */
+const SENTENCE_END = /(?<!(?:^|[\s(.])(?:[a-z]|inc|incl|excl|ex|ltd|co|corp|vs|etc|approx|min|max|est|govt|mfg|e\.g|i\.e))[.!?]+["”')\]]*(?=\s+\S)/gi;
+/** Where each sentence of a line stands. */
+export function sentencesIn(line: string): Array<[from: number, to: number]> {
+  const ends = [...line.matchAll(SENTENCE_END)].map((m) => m.index + m[0].length);
+  return [...ends, line.length].map((to, i): [number, number] => [ends[i - 1] ?? 0, to]).filter(([from, to]) => line.slice(from, to).trim());
 }
 /** The clauses of a free text (how a rule is applied) that rule something out. An abbreviation's point ends none. */
 export const exclusionsIn = (text: string): string[] => text.split(/\n|;|(?<!\b(?:[a-z]|inc|incl|excl|ex|ltd|co|corp|vs|etc|approx|min|max|est|govt|mfg|e\.g|i\.e))\.(?=\s|$)/i).map(kept).filter(denies);
@@ -278,6 +297,13 @@ function isPlain(text: string, m: Masked): boolean {
   }
   return true;
 }
+/** "US only", "Only US companies with 200 to 2,000 employees": what a line lists when its one "only" is all it adds. Null for any other. */
+function withoutOnly(text: string, industries: readonly string[]): Masked | null {
+  const rest = text.replace(/^(?:only|exclusively|solely|strictly)\s+(?=\S)|[\s,(]+(?:only|exclusively)[).]*$/i, "");
+  if (rest === text) return null;
+  const m = new Masked(rest, industries);
+  return m.items.some(isMarket) && isPlain(rest, m) ? m : null;
+}
 /** Whether a line, or the heading over one, says nothing beside its markets and sizes. */
 export const isBare = (line: string, industries: readonly string[]): boolean => {
   const words = wordsIn(line);
@@ -343,7 +369,11 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
       if (modes.includes("unknown") || (o.loose !== null && each.some((x) => has(x) || no(x)))) return "doubt";
       if (modes.includes("never")) return each.some((x) => x.words === null || (has(x) && no(x)) || WANTS.test(x.raw)) ? "doubt" : "never";
       if (modes.includes("reach")) return each.some((x) => has(x) || (no(x) && !namesSomething(x.raw, industries))) ? "doubt" : "reach";
-      return each.every((x) => x.words !== null && isPlain(x.words, x.m)) && sizesOf(each.flatMap((x) => x.m.items)).length < 2 ? "plain" : "doubt";
+      // "US only" is a limit where no other line names a country: beside "Canada", nobody can tell.
+      const alone = each.map((x) => (x.words === null ? null : withoutOnly(x.words, industries)));
+      const others = (i: number) => each.flatMap((x, j) => (j === i ? [] : (alone[j] ?? x.m).items.map((y) => y.kind)));
+      const clear = alone.every((m, i) => !m || !m.items.some((y) => others(i).includes(y.kind)));
+      return clear && each.every((x, i) => x.words !== null && (alone[i] || isPlain(x.words, x.m))) && sizesOf(each.flatMap((x, i) => (alone[i] ?? x.m).items)).length < 2 ? "plain" : "doubt";
     };
     const block: Block = { heading, over, lines: o.lines, is: is() };
     // So is one in a block that names no market: "We no longer sell to these."
@@ -386,8 +416,8 @@ export function readBlock(b: Block, industries: readonly string[]): Got {
     return { items: [], also, settled: [] };
   }
   const items = b.lines.flatMap((l) => new Masked(wordsIn(l.text)!, industries).items);
-  // No filter holds revenue.
-  return { items, also: b.lines.filter((l) => new Masked(l.text, industries).items.some((i) => i.kind === "money")).map((l) => kept(bare(l.text))), settled: [] };
+  // No filter holds revenue, or an "only".
+  return { items, also: b.lines.filter((l) => withoutOnly(wordsIn(l.text)!, industries) || new Masked(l.text, industries).items.some((i) => i.kind === "money")).map((l) => kept(bare(l.text))), settled: [] };
 }
 
 /** One profile from what its blocks gave. A block in doubt leaves the parts it may be about open. */

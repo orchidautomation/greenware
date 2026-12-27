@@ -200,7 +200,8 @@ test("one shape of \"no\" is read by itself, and any other stays unsettled", () 
   expect(bars("not in the US")).toMatchObject({ countries: [US], unsettled: [] });
   expect(bars("exclude construction and retail")).toMatchObject({ industries: [CO, RE], unsettled: [] });
   expect(bars("exclude our customers and competitors", "must run Salesforce", "VP Operations", "$10M+ revenue").unsettled).toEqual([]);
-  for (const x of ["exclude healthcare", "exclude construction and schools", "no agencies", "never union contractors", "Canada is a stretch", "with retail partners", "never outside the US", "US only", "Canada: none"]) expect([x, bars(x)]).toEqual([x, { countries: [], industries: [], sizes: [], only: {}, unsettled: [x] }]);
+  expect(bars("US only")).toEqual({ countries: [], industries: [], sizes: [], only: { countries: [US] }, unsettled: [] });
+  for (const x of ["exclude healthcare", "exclude construction and schools", "no agencies", "never union contractors", "Canada is a stretch", "with retail partners", "never outside the US", "Canada: none"]) expect([x, bars(x)]).toEqual([x, { countries: [], industries: [], sizes: [], only: {}, unsettled: [x] }]);
   // The same answer however often it is asked.
   for (let i = 0; i < 3; i++) expect(bars("exclude our customers").unsettled).toEqual([]);
 });

@@ -124,6 +124,8 @@ export interface Profile {
   limits: string;
   /** Industries and countries it rules out. */
   never: string[];
+  /** The sentence a person is still asked about, because part of it is nothing the client's data can say. */
+  asks?: string;
 }
 /** The ten ordinary profiles of the independent review. gw's own reader needed help with nine of them. */
 export const TEN: Profile[] = [
@@ -132,12 +134,14 @@ export const TEN: Profile[] = [
     clay: ["Computer Software", "Internet", "Construction"],
     clauses: [target("B2B SaaS companies", { industries: ["Computer Software"] }), target("in North America", { countries: ["United States", "Canada"] }), target("with 50-500 employees", { size: "50-500" })],
     limits: "50-500 | United States,Canada | computer software", never: [],
+    // Without any other limit in it, all of it is asked about.
+    asks: "B2B SaaS companies in North America with 50-500 employees, Series A to C, selling into mid-market. Buyers: VP Sales, RevOps.",
   },
   {
     text: "Commercial HVAC and construction contractors in the US, 20-200 employees, running ServiceTitan. No residential-only shops.",
     clay: ["Construction", "Consumer Services"],
     clauses: [target("Commercial HVAC and construction contractors", { industries: ["Construction"] }), target("in the US", { countries: ["United States"] }), target("20-200 employees", { size: "20-200" }), never("No residential-only shops.")],
-    limits: "20-200 | United States | construction", never: [],
+    limits: "20-200 | United States | construction", never: [], asks: "Commercial HVAC and construction contractors in the US, 20-200 employees, running ServiceTitan.",
   },
   {
     text: "Mid-market manufacturers (200-2,000 employees) in the US and Canada. Must have an in-house IT team. Exclude government and non-profits.",
@@ -155,12 +159,12 @@ export const TEN: Profile[] = [
     text: "DTC ecommerce and retail brands doing $5M-$50M in revenue on Shopify Plus, US and UK. Not a fit: dropshippers, marketplaces.",
     clay: ["Retail", "Consumer Goods", "Internet"],
     clauses: [target("DTC ecommerce and retail brands", { industries: ["Retail", "Consumer Goods"] }), target("US and UK", { countries: ["US", "United Kingdom"] }), never("Not a fit: dropshippers, marketplaces.", { about: ["industries"] })],
-    limits: " | United States,United Kingdom | consumer goods,retail", never: [],
+    limits: " | United States,United Kingdom | consumer goods,retail", never: [], asks: "DTC ecommerce and retail brands doing $5M-$50M in revenue on Shopify Plus, US and UK.",
   },
   {
     text: "Medical practices and multi-site clinics, 100-1,000 employees, United States. We don't sell to hospitals.",
     clay: ["Medical Practice", "Hospital & Health Care"],
-    clauses: [target("Medical practices and multi-site clinics", { industries: ["Medical Practice"] }), target("100-1,000 employees", { size: "100-1,000" }), target("United States", { countries: ["United States"] }), never("We don't sell to hospitals.", { industries: ["Hospital & Health Care"] })],
+    clauses: [target("Medical practices", { industries: ["Medical Practice"] }), target("multi-site clinics", { industries: ["Medical Practice"] }), target("100-1,000 employees", { size: "100-1,000" }), target("United States", { countries: ["United States"] }), never("We don't sell to hospitals.", { industries: ["Hospital & Health Care"] })],
     limits: "100-1000 | United States | medical practice", never: ["hospital & health care"],
   },
   {

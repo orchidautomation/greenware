@@ -221,7 +221,7 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Run it before `gw client standards acme --accept`: accepting puts research's rewording of the profile in force, and the reading of the client's own words is then no longer used.
+A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from the client's own words (a `CLAUDE.md` you edited, or Clay's business context) when research read them, else from research's proposed standard, `CLAUDE.md` or Clay. Run it before `gw client standards acme --accept`: while the profile is a question for you, that command adopts every other standard and leaves research's rewording of the profile waiting.
 
 ```bash
 gw client icp acme
@@ -274,6 +274,8 @@ The wins open the decision; you make it. Copy the command under the option you w
 gw client icp acme --accept --expect <hash> --set deal_type="New Logo, Outbound"
 ```
 
+In a Salesforce CRM the types can be ids such as `0123x000000QaBcAAK`. Those are record types. Their names are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Answer with the id that means new business (`--set deal_type=0123x000000QaBcAAK`; the first 15 characters are enough).
+
 To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
 
 ```bash
@@ -298,6 +300,32 @@ Not saved yet. With your corrections, every play would follow:
 To save exactly this:  gw client icp acme --accept --expect a7144341dfd9 --set size=50-1,000
 ```
 
+#### When few of the past wins fit
+
+A stated profile that fits fewer than one in five of the past wins may be old, wrong or a plan. Only a person knows, so gw never offers it for a plain yes. It asks, with the facts beside it:
+
+```txt
+Acme: is what it stated who it sells to? Few of its past wins fit.
+
+Stated in Clay's business context: Entertainment or Music. 1 of its 91 past wins
+(1%) fit.
+Counted: 91 won and 45 lost companies in the last 12 months. The wins, most
+first: industries Software (60), Retail (30), Music (1); countries United States
+(61), Canada (30); employees 51–200 (61), 201–500 (30).
+
+1. Not known yet (what a plain yes approves)
+   Plays target: nothing by a customer profile, until somebody says who the
+   client sells to.
+   Every play asks whom to target instead.
+
+2. Target what was stated
+   Plays target: any size; any country; Entertainment or Music (6 companies in
+   Clay).
+   1 of its 91 past wins (1%) fit.
+```
+
+A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, every play asks whom to target, and what the client rules out stays ruled out. The question stays open: answer it whenever you know, with `--set rule=stated` if the client means it, or with the sizes, countries and industries it does sell to.
+
 #### How the client's words are read
 
 Code can't read free text safely: a "no" can stand anywhere near the market it means, and "we are based in Canada" wants nothing there. So gw reads a market as a target by itself only when the whole block around it is a bare list of markets and sizes. A block is everything between two headings, or the whole text when there are none. A profile written like this needs nothing from you:
@@ -311,6 +339,10 @@ Code can't read free text safely: a "no" can stand anywhere near the market it m
 ## Never
 - Retail
 ```
+
+"US only" and "Only US companies with 200 to 2,000 employees" are read too, as long as no other line names the same thing.
+
+An example is not a limit. "Strong fits include music companies, revenue teams and firms that run events" says who some of the customers are, and nothing about who is out. A list with one item gw can't read says nothing either: with "retail, software and field teams", nobody can tell whom plays should skip. So a limit is taken only from a sentence that is understood whole, and gw asks about the others in full, one question for all of them.
 
 What stands under a heading like `Never`, `Exclude` or `Not a fit` is all ruled out. Any other block ("We sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, ❌) is in doubt as a whole. So is one under a heading that could be about the client itself, such as `Company` or `Staff`: write `Target companies` instead. gw targets nothing in it, recommends nothing, and shows the client's lines in full with one question:
 
@@ -326,9 +358,9 @@ and see what that saves:
   gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"
 ```
 
-Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there.
+Fill in each part. gw shows the profile that makes and names every market in the lines that you left out, then saves it with the command printed there. Don't know yet? The page also has a command that approves "not known yet".
 
-Most of the time you don't have to type it, because the research agent has proposed how to read those lines. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
+Often you don't have to type it, because the research agent has proposed how to read those lines. gw takes its targets only from sentences the agent could read whole: "running ServiceTitan" above is nothing Clay's companies hold, so that sentence stays your question. Without it, the agent's reading stands. Each target whose line says more than gw can read then stands just above the yes, beside that whole line:
 
 ```txt
 Plays target: 20–200 employees; United States; Construction.
@@ -339,14 +371,14 @@ shops.
 
 Check first
 - Construction, United States and 20–200 employees are targets only because the
-  agent read this line so: "Commercial HVAC and construction contractors in the
-  US, 20-200 employees, running ServiceTitan. No residential-only shops". It
-  took this for a "never": "No residential-only shops".
+  agent read this line so: "Commercial construction contractors in the US,
+  20-200 employees. No residential-only shops". It took this for a "never": "No
+  residential-only shops".
 
 To approve:  gw client icp acme --accept --expect 61d01a38264d
 ```
 
-Read those lines first: an agent can take "Canada was a push for us through 2024 and we have since handed it to a reseller" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.
+Read those lines first: an agent can take "Canada was a push for us before a reseller took it over" for a target, and only you can tell. The client's other lines are above them, each with what was made of it or `left out, and kept in words only`, so nothing the client said goes missing. `the agent found nothing ruled out` after `Never:` means just that: look for a "no" it missed.
 
 One yes approves them all, and gw doesn't ask again. To change something, correct the part it sets (`--set industries="Construction, Consumer Services"`). A change the deals suggest is shown beside them and never marked `(recommended)`, because the counts rest on a reading only the agent could make: you pick one of the two options.
 
