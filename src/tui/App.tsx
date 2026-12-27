@@ -322,19 +322,22 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setNotice(`Not opened. ${problem || `${m.ref} changed just now: press a again.`}`);
     }),
   );
-  /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. */
-  const act = (fn: (report: (line: string) => void) => void, ok: string) => {
+  /** Run a person's decision. `ok` says what happened; the lines `fn` reports, and a refusal, stay on screen to be read. Returns whether it went through. */
+  const act = (fn: (report: (line: string) => void) => void, ok: string): boolean => {
     const lines: string[] = [];
+    let done = false;
     try {
       fn((line) => lines.push(line));
       say(ok);
       setNotice(lines.join("\n"));
+      done = true;
     } catch (e) {
       const message = (e as Error).message;
       say(`✗ ${message}`);
       setNotice(message);
     }
     refresh();
+    return done;
   };
 
   /** Answer a question the person is looking at, unless someone else answered it since the list was read: never replace their answer. */
@@ -352,12 +355,17 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     if (recorded) questions.advance(before, `${ref} ${qid}`);
   };
 
+  /** What was typed for a rejection that was refused, by play and gate: the next `x` there opens with it. */
+  const unsent = new Map<string, string>();
   const reject = (ref: string, gate: "A" | "B", comment: string, to?: string) => {
     const [client, id] = ref.split("/") as [string, string];
-    act((report) => {
+    const done = act((report) => {
       decideGate(f, { client, id }, { gate, decision: "rejected", comment, to, report });
       props.actions.kick({ client, id });
     }, `Rejected at Gate ${gate}`);
+    if (done) return void unsent.delete(`${ref} ${gate}`);
+    unsent.set(`${ref} ${gate}`, comment);
+    setNotice(`${notice()}\nYour words are kept: press x on ${ref} to change them and send them again.`);
   };
 
   /** Keep words that aren't a yes on screen, with the choice. Words typed before them stay too, so none is dropped without a word. */
@@ -570,7 +578,10 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       setReadAll(false);
       return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, consents: now.list ? withConsents(now.list.asks) : {} });
     }
-    if (k === "x" && gate && row.play.status === "gate") return ask({ kind: "reject", ref: row.ref, gate, to: replan ? replanTo(row.play, replan) : undefined });
+    if (k === "x" && gate && row.play.status === "gate") {
+      setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
+      return ask({ kind: "reject", ref: row.ref, gate, to: replan ? replanTo(row.play, replan) : undefined });
+    }
     if (k === "r" && (row.dead || row.play.status === "blocked" || row.play.status === "manual")) return act(() => props.actions.retry(row.play), `Retrying ${row.ref}`);
   });
 

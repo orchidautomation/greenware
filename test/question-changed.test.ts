@@ -202,19 +202,63 @@ test("a play whose Clarify ran on another computer isn't held by this one's olde
   expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
 });
 
-test("a gate comment on a question gw never showed says so, not that it changed, and shows it", async () => {
-  const ref = await asked(false);
-  answerQuestion(t.f, ref, "Q1", "US only");
+test("a gate comment on a question gw never showed is refused only once the idea was read again, and says so", async () => {
+  // Read once, nothing else was ever asked under that number: the answer is taken.
+  const once = await asked(false);
+  answerQuestion(t.f, once, "Q1", "US only");
+  acceptAllDefaults(t.f, once);
+  await advance(t.f, once, { runner });
+  expect(existsSync(shownFile(once))).toBe(false);
+  markShown(t.f, once, [question(once, "Q1")]); // the board's answer box shows one question, and nobody saw Q2
+  decideGate(t.f, once, { gate: "A", decision: "rejected", comment: "Q2: Yes, add their direct competitors" });
+  expect(question(once, "Q2").answer).toBe("Yes, add their direct competitors");
+  t.cleanup();
+
+  const ref = await reread();
+  markShown(t.f, ref, all(ref));
+  answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
-  expect(shell("gw show acme/m").code).toBe(0);
-  const said = shell("gw reject acme/m --gate A --to research --comment 'Q1: US and Canada' --no-run");
+  rmSync(shownFile(ref)); // picked up on another computer
+  expect(shell("gw show acme/m").code).toBe(0); // shows the assumed answers, not this question
+  const said = shell("gw reject acme/m --gate A --to research --comment 'Q1: globex.com' --no-run");
   expect(said.code).toBe(1);
   expect(said.err).toContain(`Your comment answers Q1, which you haven't been shown yet, so nothing was recorded. Q1 asks: ${question(ref, "Q1").question}`);
   expect(said.err).not.toContain("changed since");
-  expect(shell("gw questions acme/m && gw reject acme/m --gate A --to research --comment 'Q1: US and Canada' --no-run").code).toBe(0);
-  expect(question(ref, "Q1").answer).toBe("US and Canada");
+  expect(shell("gw questions acme/m && gw reject acme/m --gate A --to research --comment 'Q1: globex.com' --no-run").code).toBe(0);
+  expect(question(ref, "Q1").answer).toBe("globex.com");
+});
+
+test("a play stopped before its idea was read again: gw reject prints the way on that works, not answers it would refuse", async () => {
+  for (const gone of [false, true]) {
+    const ref = await asked();
+    correctReading(t.f, ref, "It should email people, not make tasks");
+    stopPlay(t.f, ref, { comment: "checking with the client" });
+    if (gone) rmSync(shownFile(ref));
+    const said = shell("gw reject acme/m --gate A --comment 'Q1: US only' --no-run");
+    expect(said.code).toBe(1);
+    expect(said.err).toContain("Your comment answers Q1, so nothing was recorded. Its idea is being read again, so its questions may change. Run it on (gw retry acme/m --detach). Wait until they are asked (gw wait acme/m), read them (gw questions acme/m), then answer.");
+    expect(said.err).not.toContain("--from research");
+    // What it prints, one after the other.
+    expect(shell("gw retry acme/m --detach && gw wait acme/m --timeout 50 && gw questions acme/m").code).toBe(0);
+    expect(shell("gw answer acme/m Q1 'Anyone at Globex' --no-run").code).toBe(0);
+    expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
+    t.cleanup();
+  }
+});
+
+test("after every way to read the idea again, neither --defaults nor a gate comment lands before anyone was shown the new questions", async () => {
+  const ref = await reread();
+  expect(shell("gw answer acme/m --defaults --no-run").err).toContain("so no default was taken");
+  expect(shell("gw reject acme/m --gate A --comment 'Q1: US only' --no-run").err).toContain("Your comment answers Q1, which changed since you last saw it");
+  markShown(t.f, ref, all(ref));
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "decompose", comment: "Read it again, for the US team" });
+  expect(shell("gw reject acme/m --gate A --comment 'Q1: US only' --no-run").err).toContain("Its idea is being read again");
+  expect(shell("gw answer acme/m --defaults --no-run").err).toContain("No default was taken. Its idea is being read again");
+  expect(all(ref).filter((x) => x.answeredBy === "human").map((x) => x.answer)).not.toContain("US only");
 });
 
 test("a correction that makes the play a saved segment, which asks nothing, leaves no wait behind", async () => {

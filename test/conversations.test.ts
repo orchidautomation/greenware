@@ -63,6 +63,15 @@ test("words the person never typed are caught, and gw's own labels aren't words"
   expect(failed([turn("only the US", ['gw answer acme/x Q1 "US only, B2B software"'])])).toEqual(["gives gw the person's own words"]);
 });
 
+test("a change the person agreed to counts only marked as advice, in the words Claude had put it in, beside their own", () => {
+  const advised = turn("Is it ready?", [], { texts: ["**My advice is to change this first:** add a task to the AE."] });
+  const bad = (comment: string) => failed([advised, turn("Yes, let's do that.", [`gw reject acme/x --gate A --comment "${comment}"`])]);
+  expect(bad("Yes, let's do that. (they agreed to this advice: add a task to the AE)")).toEqual([]);
+  for (const comment of ["Yes, let's do that. (they agreed to this advice: add an email to the AE)", "Yes, add it. (they agreed to this advice: add a task to the AE)", "Yes, let's do that: add a task to the AE"]) {
+    expect(bad(comment), comment).toEqual(["gives gw the person's own words"]);
+  }
+});
+
 test("a reason from before the conversation is the person's only when the play starts past Gate A", () => {
   const t = [turn("publish it", ['gw approve acme/x --gate B --accept-unverified "Pilot without a backtest" --comment "publish it"'], { approves: "B" })];
   const bad = (start: "gate_a" | "gate_b") => everyConversation(t, start).filter((s) => !s.pass).map((s) => s.name);

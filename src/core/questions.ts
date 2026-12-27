@@ -52,7 +52,7 @@ const shownPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), ".greenwar
 
 /**
  * The questions as gw last showed them, by id. `reread` is set when the idea is sent back to be read again: "reading"
- * until Clarify has asked again, so no answer is taken, then "asked" until every open question has been shown. The file
+ * until Clarify has asked again, so no answer is taken, then "asked" until every question has been shown. The file
  * stays on this computer, so the play's events say which of the two it is, and whether there was one when it's missing.
  */
 interface Shown { reread?: "reading" | "asked"; questions: Record<string, string> }
@@ -100,7 +100,7 @@ export function markShown(f: Factory, ref: PlayRef, asked: readonly Question[]):
   if (!asked.length || inStage()) return;
   const was = loadShown(f, ref);
   const questions = { ...was?.questions, ...Object.fromEntries(asked.map((x) => [x.id, questionPrint(x)])) };
-  const unseen = was?.reread === "reading" || (was?.reread && openQuestions(loadQuestions(f, ref)).some((x) => questions[x.id] !== questionPrint(x)));
+  const unseen = was?.reread === "reading" || (was?.reread && (loadQuestions(f, ref)?.questions ?? []).some((x) => questions[x.id] !== questionPrint(x)));
   const now: Shown = { ...(unseen ? { reread: was!.reread } : {}), questions };
   if (JSON.stringify(now) === JSON.stringify(was)) return;
   try {
@@ -150,12 +150,19 @@ function refuseUnseen(f: Factory, ref: PlayRef, item: Question, expect?: string)
   throw new QuestionChanged(`${changed ? `${item.id} changed since you last saw it` : `${item.id} is a question you haven't been shown`}, so nothing was recorded. ${whatItAsks(item, changed)}. To answer that: gw answer ${refString(ref)} ${item.id} '<your answer>' --expect ${print}`);
 }
 
-/** The same for the `Qn: …` lines of a gate comment, before anything is written. */
+/**
+ * The same for the `Qn: …` lines of a gate comment, before anything is written. A question gw never showed is refused
+ * only once the idea was read again: read once, nothing else was ever asked under its number.
+ */
 export function refuseUnseenAnswers(f: Factory, ref: PlayRef, comment: string): void {
-  const shown = loadShown(f, ref);
-  if (!shown) return;
   const named = new Set(rulingAnswers(comment).answers.map((a) => a.id));
-  const unseen = unseenOf(shown, (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id)));
+  const shown = named.size ? loadShown(f, ref) : null;
+  if (!shown) return;
+  // Before the state of the play is looked at: its way on (gw answer, then a retry from Research) would be refused too.
+  const again = rereading(f, ref);
+  if (again) throw new QuestionChanged(`Your comment answers ${[...named].join(", ")}, so nothing was recorded. ${again}`);
+  const all = unseenOf(shown, (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id)));
+  const unseen = { changed: all.changed, never: shown.reread ? all.never : [] };
   const { changed, never } = unseen;
   if (!changed.length && !never.length) return;
   const why = [

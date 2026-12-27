@@ -1,9 +1,10 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { writeFileSync } from "node:fs";
 import { testRender } from "@opentui/solid";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { acceptAllDefaults, loadQuestions, questionsPath } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { detailLines, graphAscii, loadBoard } from "../src/tui/model.ts";
@@ -142,3 +143,56 @@ test("one key never approves: a wrong word or escape leaves the gate open, and t
   const lines = detailLines(t.f, loadPlay(t.f, p), "Review").map((l) => l.text).join("\n");
   expect(lines).toContain("Audit (audit.json)");
 }, 30_000);
+
+test("the board keeps what was typed for a rejection gw refused: the next x opens with it", async () => {
+  t = tempFactory({ gold: true });
+  const p = createPlay(t.f, "acme", "lookalikes off closed-won", { id: "lookalikes-01" });
+  await advance(t.f, p, { runner });
+  const s = await render();
+  const type = async (text: string) => {
+    await s.mockInput.typeText(text);
+    await s.renderOnce();
+    s.mockInput.pressEnter();
+  };
+  // Q1 in the answer box, Q2's default with d: the board never opened Q2.
+  s.mockInput.pressKey("2");
+  await untilRendered(s, () => s.captureCharFrame().includes("Which hard ICP filters"));
+  s.mockInput.pressEnter();
+  await untilRendered(s, () => s.captureCharFrame().includes("enter = default"));
+  await type("US only");
+  await untilRendered(s, () => s.captureCharFrame().includes("Answered Q1"));
+  s.mockInput.pressKey("d");
+  await untilRendered(s, () => loadPlay(t.f, p).status === "ready");
+  await advance(t.f, p, { runner });
+  s.mockInput.pressKey("1");
+  await untilRendered(s, () => s.captureCharFrame().includes("1 at a gate"));
+
+  const open = async () => {
+    s.mockInput.pressKey("x");
+    return untilRendered(s, () => s.captureCharFrame().includes("what should change?"));
+  };
+  // Any refusal: here a comment that says nothing to change.
+  await open();
+  await type("looks good");
+  expect(await untilRendered(s, () => s.captureCharFrame().includes("Your words are kept"))).toContain("press x on acme/lookalikes-01");
+  expect(loadPlay(t.f, p).status).toBe("gate");
+  expect(await open()).toContain("looks good");
+  for (let i = 0; i < "looks good".length; i++) s.mockInput.pressBackspace();
+  // And one from a file that moved: Q1 asks something else by now.
+  const q = loadQuestions(t.f, p)!;
+  const asked = q.questions[0]!.question;
+  q.questions[0]!.question = "Which domains must never be emailed?";
+  writeFileSync(questionsPath(t.f, p), JSON.stringify(q));
+  await type("Q1: US and Canada");
+  await untilRendered(s, () => s.captureCharFrame().includes("Your words are kept"));
+  expect(await open()).toContain("Q1: US and Canada");
+  s.mockInput.pressEscape();
+  await untilRendered(s, () => !s.captureCharFrame().includes("what should change?"));
+  q.questions[0]!.question = asked;
+  writeFileSync(questionsPath(t.f, p), JSON.stringify(q));
+  // Left with esc, they are still there. Q2, which gw never showed, takes its answer: the idea was read once.
+  expect(await open()).toContain("Q1: US and Canada");
+  await type("; Q2: Yes, add their direct competitors");
+  await untilRendered(s, () => s.captureCharFrame().includes("Rejected at Gate A"));
+  expect(loadQuestions(t.f, p)!.questions.slice(0, 2).map((x) => x.answer)).toEqual(["US and Canada", "Yes, add their direct competitors"]);
+});
