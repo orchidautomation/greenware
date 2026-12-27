@@ -392,6 +392,36 @@ When the plan itself says Build may stop, or that nothing may be sent or found, 
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
 The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
+### Opt-outs on a person's other records
+
+One person can be on two records in Audiences, and may have opted out on only one of them. So both gates have one line about it for every play that may draft, send or enroll. At Gate A it always warns, because a plan has no built steps to read:
+
+```txt
+Opt-outs: at most the person's own record is checked, so someone who opted out on another record with the same email can still be contacted. A plan can't show more than that: Gate B reads the built steps.
+```
+
+At Gate B it says one of two things. The first appears only when Greenware can prove it from the built draft: a lookup of every people record with the email, a judging step whose code is Greenware's own word for word, and no way past it to a step that could reach anybody, with an address nothing checked or without the check. It names the opt-out fields that are read, so look whether those are yours:
+
+```txt
+Opt-outs: every record with the same email is checked (audf_opt_out). Someone who opted out on any of them is skipped, and so is anyone the lookup fails for.
+```
+
+In every other case it warns and says why. What Greenware can't tell counts as not checked:
+
+```txt
+Opt-outs: at most the person's own record is checked, so someone who opted out on another record with the same email can still be contacted. Why Greenware can't say more: no step looks up every record with the same email.
+```
+
+The line never stops an approval. If the play should check every record, reject it to Plan and say so: Plan knows the steps. On a real workspace it warns even with those steps in place, because Greenware has no recording yet of how many records Clay's own lookup returns. Look then at what Verify wrote about someone who opted out on another record: it tests such a person when your data has one, and says so when it has none. The line can also appear for a play that only scores people with an agent, since Greenware can't tell what an agent's text is for.
+
+A plan can also list an audience of opt-outs and then use it nowhere. Both gates name one:
+
+```txt
+The plan lists Email opt-outs (audseg_84cojy) as a suppression, and no built step or trigger uses it. Unless something else leaves the same people out, they can still be contacted.
+```
+
+Something else can, for example a source audience whose own filter already leaves them out. If nothing does, reject the play and name the audience.
+
 ### Other plays that could reach the same people
 
 Two plays built for one client can end up contacting the same people. So both gates list the client's other workflow plays that are unfinished, paused or live, the ones that overlap with this one first:

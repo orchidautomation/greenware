@@ -104,6 +104,7 @@ Check, in this order:
 3. **`prereqs.json` names a `[GREENWARE] champions-01: HELD LIST` audience** with `field:[GREENWARE] champions-01: Status=held:kill_switch_off`, on the play's own status field (exact equality; not all holds; another play can't overwrite it). The engine creates it when you approve Gate A and records its id in the signed `setup.json`.
 4. **No release trigger in this publish.** Releasing held rows is a second trigger on the HELD LIST, added as a follow-up change when you turn the switch ON.
 5. **A `golive.md`**, if test runs write differently (test output stays in run outputs; the live ledger is unchanged). Each edit is one line, for example `- node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"`. The tested draft keeps the test values; Gate B shows "Will go live as" with each edit, and Publish applies them after approval and reads them back.
+6. **Opt-outs are looked up by email, on every record.** A champion can be on a second record they opted out on. The plan looks up every record with the address, after the step that finds the new work email, and drafts only when none of them has opted out. Gate A always warns about this, and Gate B says whether the built steps prove it ([Opt-outs on a person's other records](/guides/running-plays#opt-outs-on-a-persons-other-records)).
 
 **The cost** isn't a figure yet. The plan lists the paid steps, what drives each, and the volume. Spend is bounded by construction, not a counter node: a batch size and a schedule. Verify measures what a person costs, one row first. In one live build an 8-step paid path came to about 22 credits a person (13.9 data, the rest actions), so a batch of 6 a week stays near 600 a month and a batch of 25 doesn't. Because `budget.credits` above sets a cap, the contract carries `cost:600/month`: Gate B compares the measured figure with it and warns you when it's over. It never stops the play.
 
@@ -114,6 +115,7 @@ Check, in this order:
 | Suppression and dedupe come before any paid node, on every path | deterministic (graph) |
 | `std:customer.definition`: company 2077 comes out excluded as a customer | golden record |
 | `std:reach.company.exclude`: company 5531 comes out excluded | golden record |
+| Someone who opted out on another record with the same email gets no draft | deterministic (a real pair, when the data has one) |
 | Zero duplicate person × new-account rows | deterministic (ledger) |
 | Every exit emits a receipt; production updates the composite status and run id | deterministic |
 | Test runs record mode `test` in run outputs and leave live status and cooldown unchanged | deterministic |

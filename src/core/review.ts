@@ -415,7 +415,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
   const opening = confirmedOpening(f, play).length;
   const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
-  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...optOutRecordLines(f, play, gate), ...unusedSuppressionLines(f, play, gate), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutRecordLines(f, play, gate), ...unusedSuppressionLines(f, play, gate), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */

@@ -274,6 +274,9 @@ describe("both gates print the Clay mode and the workspace (deferred from M3)", 
     await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(first("B")).toContain("Clay: twin");
     expect(first("B")).toContain("workspace ws_demo");
+    // Build signs what the built steps show about opt-outs, and Gate B says it (ORCHID-792).
+    expect(snapshotOf(t.f, ref)!.optOutRecords).toEqual({ checked: false, fields: [], why: "no step looks up every record with the same email" });
+    expect(gateReviewLines(t.f, loadPlay(t.f, ref), "B").filter((l) => l.text.startsWith("Opt-outs: "))).toEqual([{ text: expect.stringContaining("at most the person's own record is checked"), tone: "warn" }]);
     t.f.config.clay = "live";
     expect(first("B")).toContain("Clay: live");
     expect(first("B")).toContain("real workspace");

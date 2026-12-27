@@ -91,7 +91,7 @@ const same = (a: From, b: From) => a.id === b.id && a.path === b.path;
 /** A value taken from another step, under every name the step holds it by; `from` is null when the draft doesn't say which step gives it. */
 interface Taken { names: string[]; from: From | null }
 
-const pinned = (v: unknown): From | null => (isRecord(v) && typeof v.sourceNodeId === "string" && v.sourceNodeId ? { id: v.sourceNodeId, path: str(v.sourcePath).replace(/^\$\.?/, "") } : null);
+const pinned = (v: unknown): From | null => (isRecord(v) && typeof v.sourceNodeId === "string" && v.sourceNodeId ? { id: v.sourceNodeId, path: str(v.sourcePath ?? v.path).replace(/^\$\.?/, "") } : null);
 /** The names a text asks Clay to fill in. `ai:` is a text the step writes itself. */
 const asked = (text: string) => [...text.matchAll(/\{\{\s*([^{}]+?)\s*\}\}/g)].map((m) => m[1]!).filter((x) => !x.startsWith("ai:"));
 const properties = (n: Raw): Raw => (isRecord(n.inputSchema) && isRecord(n.inputSchema.properties) ? n.inputSchema.properties : {});
@@ -114,7 +114,12 @@ function takes(n: Raw): Taken[] {
     const from = pinned(v);
     if (from) out.push({ names: [key], from });
     // Inside a mapping, `type` and `value` say nothing of what the input is.
-    for (const [k, x] of Object.entries(v)) if (!/Edges$|^(?:code|outputSchema)$/.test(k)) walk(x, /^(?:expression|value|sourceBindings|candidates)$/.test(k) ? key : k);
+    const bound = isRecord(v.sourceBindings) ? v.sourceBindings : {};
+    out.push(...Object.entries(bound).map(([name, at]) => ({ names: [key, name], from: pinned(at) })));
+    for (const [k, x] of Object.entries(v)) {
+      if (k === "sourceBindings" || (k === "expression" && asked(str(x)).length && asked(str(x)).every((name) => Object.hasOwn(bound, name)))) continue;
+      if (!/Edges$|^(?:code|outputSchema)$/.test(k)) walk(x, /^(?:expression|value|candidates)$/.test(k) ? key : k);
+    }
   };
   for (const [k, v] of Object.entries(n)) if (!/Edges$|^(?:code|outputSchema|inputSchema|name)$/.test(k)) walk(v, k);
   return out;
@@ -289,9 +294,11 @@ export function planReaches(planText: string): boolean {
   if (!steps.length) return true;
   return steps.some(({ text }) => {
     if (/\b(?:claygent|agent|message|rep task|clay_function|subworkflow|http|use-ai)\b/i.test(text)) return true;
-    const actions = [...text.matchAll(/(?<![\w-])[a-z0-9]+(?:-[a-z0-9]+)+(?![\w-])/g)].map((m) => m[0]).flatMap((key) => packagesWith(key, true).map((p) => `clay_action:${p}/${key}`));
-    if (actions.length) return !nodeReach("tool", actions).inside;
-    return !/\b(?:code|conditional|delay|merge|trigger|write to audiences)\b/i.test(text);
+    if (/\bwrite to audiences\b/i.test(text)) return false;
+    const keys = [...text.matchAll(/(?<![\w-])[a-z0-9]+(?:-[a-z0-9]+)+(?![\w-])/g)].map((m) => m[0]);
+    const actions = keys.flatMap((key) => packagesWith(key, true).map((p) => `clay_action:${p}/${key}`));
+    if (actions.length && !nodeReach("tool", actions).inside) return true;
+    return /\b(?:tool|clay_action|waterfall)\b/i.test(text) ? !actions.length : !/\b(?:code|conditional|delay|merge|trigger)\b/i.test(text);
   });
 }
 

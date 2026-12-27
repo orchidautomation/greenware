@@ -142,6 +142,8 @@ test("the gate says every record is checked only when the built steps prove it",
   expect(why(but(g.check, (n) => { n.code = n.code.replace("EMAIL_FOUND = False", "EMAIL_FOUND = True"); }))).toContain("no step checks the one on the person's own record");
   expect(why(but(g.check, nothing, [step("Enroll", "subworkflow_call", g.draft, { subworkflowId: "wf_other" })]))).toContain("calls a function");
   expect(why(recordsCheck(null))).toBe("the draft's steps can't be read");
+  const bound = send(g.draft, { message: undefined, tools: [{ toolType: "clay_action", actionPackageId: "p", actionKey: "send-email", inputMappingConfig: { to: { type: "reference", expression: "{{x}}", sourceBindings: { x: { sourceNodeId: g.start, sourcePath: "$.other" } } } } }] });
+  expect(why(but(g.check, nothing, [bound]))).toContain("may use an email from the trigger");
   // Steps after it that use the address it cleared, or only pass it on, are fine.
   const payload = step("Payload", "code", g.draft, { code: "x", inputSchema: inputs({ to: pin(g.check, "$.email"), body: pin(g.draft, "$.body") }) });
   expect(why(but(g.check, nothing, [payload, send("Payload", { inputSchema: inputs({ to: pin("Payload", "$.to") }), message: { to: "{{to}}", body: "Hi" } })]))).toBe("checked");
@@ -177,7 +179,7 @@ Check person runs first.
 const STARTS = "Opt-outs: at most the person's own record is checked, so someone who opted out on another record with the same email can still be contacted.";
 
 test("both gates carry the line, a warning until the built steps prove more, and name an opt-out audience nothing uses", () => {
-  const play = createPlay(t.f, "acme", "Reach out to champions who changed jobs", "p");
+  const play = createPlay(t.f, "acme", "Reach out to champions who changed jobs", { id: "p" });
   const dir = playDir(t.f, play);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "plan.md"), PLAN);
@@ -215,7 +217,7 @@ test("both gates carry the line, a warning until the built steps prove more, and
 
 test("a plan has the line unless every step of it surely reaches nobody, and a suppression counts as used by its id once built", () => {
   const steps = (...x: string[]) => planReaches(`## Primitives\n${x.map((s, i) => `${i + 1}. ${s}`).join("\n")}\n`);
-  expect([steps("Code: Send emails", "Tool (clay_action): `lookup-audiences-record`", "Write to Audiences: status"), steps("Tool (clay_action): `salesforce-create-task`"), steps("Message: hello"), steps("Tool: something new"), planReaches("")]).toEqual([false, true, true, true, true]);
+  expect([steps("Code: Send emails", "Tool (clay_action): `lookup-audiences-record`", "Write to Audiences: status"), steps("Tool (clay_action): `salesforce-create-task`"), steps("Message: hello"), steps("Tool: send it on a trigger"), steps("Tool: something new"), planReaches("")]).toEqual([false, true, true, true, true, true]);
   const named = (text: string, by: "name" | "id") => unusedSuppressions(PLAN, {}, text, by);
   expect([named("Email opt-outs", "name"), named("Email opt-outs", "id"), named('{"segmentId":"audseg_84cojy"}', "id")]).toEqual([[], ["Email opt-outs (audseg_84cojy)"], []]);
   // A new audience is known by the id Gate A gave it, and a list or the run's own payload is no audience.
