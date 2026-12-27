@@ -51,7 +51,7 @@ import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
-import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
+import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -1179,17 +1179,16 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
-        const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
           // The other plays don't sit its waits out: one is left to the background below.
-          const play = await runHere(f, x, { onWait: "return", ...(pendingWait(x) !== undefined || x.status === "running" ? { mayGoOn: stillGoesOn(f) } : {}) });
+          const play = await runHere(f, x, { onWait: "return", mayGoOn: stillInTurn(f, x) });
           const r = landing(f, { command: "run", ref: x, play, from: playState(x), t0 });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         } catch (e) {
-          // Another process took it up first: nothing is wrong.
-          if (e instanceof PlayBusyError && unasked) continue;
+          // Another process has it: nothing is wrong. Between two of its stages a play looks ready, so it may have been listed as one.
+          if (e instanceof PlayBusyError) continue;
           failed(x, e);
         }
       }

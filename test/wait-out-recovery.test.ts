@@ -5,13 +5,13 @@ import { waitFor } from "../src/cli/drive.ts";
 import { advance, recoverInterrupted, resetForRetry } from "../src/core/engine.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
-import { hostName, inspectRun, leasePath } from "../src/core/lease.ts";
+import { acquireLease, hostName, inspectRun, leasePath } from "../src/core/lease.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { PlayWait } from "../src/core/schemas.ts";
-import { goesOnByItself, stillGoesOn } from "../src/core/wait-out.ts";
+import { goesOnByItself, stillGoesOn, stillInTurn } from "../src/core/wait-out.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideShown, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
@@ -250,6 +250,69 @@ test("a driver that saw a wait end checks again once it holds the play: what ano
     expect(await go()).toEqual(as);
   }
   expect(ran).toBe(0);
+});
+
+test("a play another gw holds between two of its stages looks ready: gw run leaves it alone without an error, and gw run with its name says it is busy", () => {
+  t = tempFactory();
+  const ref = newPlay("p1");
+  const lease = acquireLease(t.f, ref, "r-other");
+  if ("busy" in lease) throw new Error("the play is held already");
+  try {
+    expect(loadPlay(t.f, ref).status).toBe("ready");
+    const all = gw("run", "--json");
+    expect([all.code, all.err]).toEqual([0, ""]);
+    expect(JSON.parse(all.out).results).toEqual([]);
+    expect(gw("run", "acme/p1", "--json").code).toBe(4);
+    expect(started(ref, "decompose")).toBe(0);
+  } finally {
+    lease.release();
+  }
+});
+
+test("a play listed as ready or as cut off that another gw ran into a wait meanwhile is tried once that is over, not in its turn", async () => {
+  t = tempFactory();
+  const ref = newPlay("p1");
+  let ran = 0;
+  const runner = { name: "scripted" as const, runStage: async () => (ran++, { ok: true }) };
+  const ready = loadPlay(t.f, ref);
+  dead(ref);
+  for (const listed of [ready, loadPlay(t.f, ref)]) {
+    const as = savePlay(t.f, { ...ready, wait: waiting({ until: new Date(Date.now() + 2 * MIN).toISOString() }) });
+    expect(await advance(t.f, ref, { runner, mayGoOn: stillInTurn(t.f, listed) })).toEqual(loadPlay(t.f, ref));
+    expect(loadPlay(t.f, ref).wait).toEqual(as.wait);
+  }
+  expect(ran).toBe(0);
+  savePlay(t.f, { ...ready, wait: waiting() });
+  await advance(t.f, ref, { runner, maxSteps: 1, mayGoOn: stillInTurn(t.f, ready) });
+  expect(ran).toBe(1);
+});
+
+test.each(["run", "resume"])("gw %s goes through its list one by one, and leaves a play that came to wait since the list was made", (command) => {
+  t = tempFactory();
+  const refs = [newPlay("p1"), newPlay("p2")];
+  for (const ref of refs) dead(ref);
+  // While the first one's stage runs, another gw has the other play fail on something that passes with time.
+  const meanwhile = join(t.f.root, "meanwhile.ts");
+  writeFileSync(meanwhile, `import { loadFactory } from "${SRC}/core/factory.ts";
+import { loadPlay, savePlay } from "${SRC}/core/play.ts";
+import { ScriptedRunner } from "${SRC}/runner/scripted.ts";
+const runStage = ScriptedRunner.prototype.runStage;
+let first = true;
+ScriptedRunner.prototype.runStage = function (ctx) {
+  if (first) {
+    first = false;
+    const f = loadFactory(${JSON.stringify(t.f.root)});
+    const other = { client: "acme", id: ctx.play.id === "p1" ? "p2" : "p1" };
+    savePlay(f, { ...loadPlay(f, other), status: "ready", attempts: [], wait: ${JSON.stringify(waiting({ until: new Date(Date.now() + 30 * MIN).toISOString(), by: alive() }))} });
+  }
+  return runStage.call(this, ctx);
+};
+`);
+  const r = Bun.spawnSync([process.execPath, "--preload", meanwhile, join(SRC, "cli", "main.ts"), command, "--json"], { env: env() });
+  expect([r.exitCode, r.stderr.toString()]).toEqual([0, expect.any(String)]);
+  expect(refs.map((ref) => started(ref, "decompose")).sort()).toEqual([0, 1]);
+  const waits = refs.map((ref) => loadPlay(t.f, ref)).filter((p) => p.wait?.until);
+  expect(waits).toMatchObject([{ status: "ready", stage: "decompose", wait: { tries: 1 } }]);
 });
 
 test("a gw killed right after it planned a wait leaves nothing that looks like a run cut short", () => {

@@ -218,6 +218,14 @@ export const stillGoesOn = (f: Factory) => (play: PlayState): boolean => {
 };
 
 /**
+ * The same for a driver that goes through a list of plays (`gw run` without a name, `gw resume`): minutes may pass before
+ * a play's turn comes, and another gw may have run it into a wait meanwhile. Trying it then would spend a try, and an
+ * agent run, on what isn't back yet. A play listed for another reason that waits for nothing goes on as it is found.
+ */
+export const stillInTurn = (f: Factory, listed: PlayState) => (play: PlayState): boolean =>
+  pendingWait(listed) || listed.status === "running" || pendingWait(play) ? stillGoesOn(f)(play) : true;
+
+/**
  * Read factory.yaml and the client again before a play goes on: the wait may have lasted days, and a credit limit lowered
  * meanwhile holds for the next try. Throws, naming the file, when one can't be read.
  */
