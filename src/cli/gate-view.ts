@@ -45,3 +45,9 @@ export function problemRow(block: GateBlock, width: number): string | null {
 /** The rows of a screen this wide, each with its tone. */
 export const gateRows = (lines: readonly GateLine[], width: number): { text: string; tone?: ReviewLine["tone"] }[] =>
   lines.flatMap((l) => rowsOf([{ ...l, style: undefined }], width).map((text) => ({ text, tone: l.tone })));
+
+/** All that stays beside a prompt that approves, a row each: what is newer than the plan and which test runs failed, then `problemRow`. */
+export function problemRows(block: GateBlock, width: number): string[] {
+  const first = problemRow(block, width);
+  return [...(block.beside?.length ? [truncate(`! ${block.beside.join("; ")}`, width)] : []), ...(first ? [first] : [])];
+}

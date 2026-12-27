@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Confirmed, confirmedChecks, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits } from "./credits.ts";
-import { type Factory, loadClient } from "./factory.ts";
+import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadApproval } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -30,10 +30,13 @@ import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
 import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
+import { audienceLines, namesNobody } from "./filter-words.ts";
+import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
+import { readWorkspaceFacts } from "./workspace.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
-import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
 import { leftSinceBuild, repsChangedLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -106,6 +109,8 @@ export interface GateACreates {
   problem: ReviewLine[];
   /** Fields, audiences and records. */
   creates: ReviewLine[];
+  /** Whom each audience names. */
+  names: ReviewLine[];
   signals: ReviewLine[];
   /** Signals of an earlier plan that are still in Clay. */
   leftover: ReviewLine[];
@@ -122,7 +127,7 @@ export interface GateACreates {
 
 /** Gate A: what approving creates in the client's Clay workspace, from prereqs.json. */
 export function gateACreates(f: Factory, play: PlayState): GateACreates {
-  const out: GateACreates = { problem: [], creates: [], signals: [], leftover: [], reopened: [], done: [], moved: [], later: [], rows: [], ended: [], declarations: [] };
+  const out: GateACreates = { problem: [], creates: [], names: [], signals: [], leftover: [], reopened: [], done: [], moved: [], later: [], rows: [], ended: [], declarations: [] };
   if (play.deliverable !== "workflow") return out;
   let prereqs: ReturnType<typeof loadPrereqs>;
   try {
@@ -139,6 +144,7 @@ export function gateACreates(f: Factory, play: PlayState): GateACreates {
   out.creates.push({ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" });
   out.creates.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
   out.creates.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
+  out.names.push(...audienceReview(f, play, prereqs));
   if (prereqs.records.length) out.creates.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   // What needs the person's yes (tables, duplicate fields, to-dos Build needs) is the list's (gate-asks.ts). Later to-dos
   // are listed here, so nothing a person owes comes as a surprise.
@@ -323,6 +329,36 @@ export function clayTarget(f: Factory, play: PlayState): string {
   const client = loadClient(f, play.client);
   const where = client.clayWorkspaceId ? `workspace ${client.clayWorkspaceId}${client.clayWorkspaceName ? ` ("${client.clayWorkspaceName}")` : ""}${client.clayWorkspaceConfirmed ? "" : " (not confirmed by a person)"}` : "no workspace pinned";
   return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
+}
+
+/**
+ * Whom each audience names, whole and never cut: approving is what reaches these people, or leaves them out. The plan's
+ * own audiences, the recipes it reuses, and any other saved audience its table cites by id.
+ */
+function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<ReturnType<typeof loadPrereqs>>): ReviewLine[] {
+  const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
+  const names = new Map(Object.values(facts?.fields ?? {}).flat().map((x) => [x.id, x.name]));
+  const say = (who: string, role: string | undefined, filter: unknown): ReviewLine[] => (namesNobody(filter) ? [] : audienceLines(`${who}${role ? ` (${role})` : ""}`, role, filter, (id) => names.get(id)).map((text) => ({ text: `    ${text}`, ...(text.includes(": gw can't ") ? { tone: "warn" as const } : {}) })));
+  const lines = prereqs.audiences.flatMap((a) => say(a.name, a.role ?? a.key?.split(".")[1], a.filter));
+  let reused: typeof prereqs.audiences = [];
+  try {
+    reused = recipeReviewEntries(f, play, prereqs);
+  } catch (e) {
+    lines.push({ text: `    ${(e as Error).message}`, tone: "bad" });
+  }
+  lines.push(...reused.flatMap((a) => say(`${a.name}, recipe ${a.key}`, a.role, a.filter)));
+  const plan = join(playDir(f, play), "plan.md");
+  const shown = new Set([...prereqs.audiences, ...reused].map((a) => a.id));
+  for (const row of existsSync(plan) ? audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows : []) {
+    for (const id of rowAudienceIds(row).filter((x) => !shown.has(x))) {
+      shown.add(id);
+      const live = Object.values(facts?.audiences ?? {}).flat().find((a) => a.id === id);
+      const role = row.role.toLowerCase();
+      if (live?.filter) lines.push(...say(`${live.name}, saved audience ${id}`, role, live.filter));
+      else lines.push({ text: `    ${live?.name ?? "saved audience"} ${id} (${role}): gw can't read whom it names here; run gw client refresh ${play.client}, or look in Clay`, tone: "warn" });
+    }
+  }
+  return lines;
 }
 
 /** Saved suppression lists the client has on disk that this no-Audiences plan didn't include (ORCHID-249). */
@@ -550,7 +586,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const audiences = recorded?.at === "gate_b" ? recorded : null;
   if (goLive && audiences) {
     goLive.triggers = goLive.triggers.map((t) => {
-      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map(audienceLine);
+      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map((a) => audienceLine(a, audiences.checkedAt));
       return live.length ? { ...t, live } : t;
     });
   }

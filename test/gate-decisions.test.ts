@@ -16,7 +16,7 @@ import { gateReviewLines, laterLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;
@@ -63,7 +63,7 @@ const say = (comment?: string, asIs?: true) => decideGate(t!.f, REF, { gate: "A"
 const SHOWN_BACK = "Nothing was approved yet: Build would be told exactly this, in your words";
 function refusal(fn: () => unknown): string {
   try {
-    fn();
+    readBy(fn);
   } catch (e) {
     expect(loadPlay(t!.f, REF).stage).toBe("gate_a");
     return (e as Error).message;

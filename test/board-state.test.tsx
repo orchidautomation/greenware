@@ -224,7 +224,8 @@ test.each([30, 130])("the board renders within 100×%i: the Now panel's state sh
   expect(frame).toContain("Gate A: review the plan");
   expect(frame).toContain("acme/la-01");
   // The hash of what was shown is this run's own.
-  expect(frame.replace(/(?<=[│ ])[0-9a-f]{8,}(?=[ │])/g, (hash) => "#".repeat(hash.length))).toMatchSnapshot();
+  // Neither the hash nor when Clay was asked is the same in two runs.
+  expect(frame.replace(/(?<=[│ ])[0-9a-f]{8,}(?=[ │])/g, (hash) => "#".repeat(hash.length)).replace(/\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)/g, "YYYY-MM-DD hh:mm")).toMatchSnapshot();
 });
 
 test("the inbox view's Now doesn't repeat the questions at left; the board view's Now still lists them (ORCHID-302)", async () => {

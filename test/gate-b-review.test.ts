@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ClayTwin, twinCatalog } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { decideGate, gateReview, loadApproval, openReview, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -16,7 +16,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 
@@ -119,7 +119,7 @@ const approve = (hash?: string) => decideGate(t.f, ref, { gate: "B", decision: "
 /** The refusal, or "approved". */
 const outcome = (hash?: string): string => {
   try {
-    approve(hash);
+    readBy(() => approve(hash));
   } catch (e) {
     expect(loadApproval(t.f, ref, "B")).toBeNull();
     expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
@@ -294,6 +294,16 @@ test("without a hash the approval is about the last review somebody opened: a pa
   expect(outcome()).toBe("approved");
 });
 
+test("what is kept is the review that was printed, not the draft as it is by then: a step that changed in between is asked about", () => {
+  const opened = openReview(t.f, ref, "B");
+  column("slack-send-message");
+  opened.printed();
+  const said = outcome();
+  expect(said).toStartWith(LAST);
+  expect(said).toContain(`"Suppression check" wasn't there: calls the table function t_suppress, ${POST} (slack-send-message)`);
+  expect(outcome()).toBe("approved");
+});
+
 test("without a hash and with nobody ever shown a review: refused once, with what changed since the play reached Gate B, and also when nothing was kept", () => {
   column("slack-send-message");
   expect(outcome()).toStartWith(`Gate B: nothing was approved, because you haven't been shown this review yet. Since the play reached Gate B:\n- "Suppression check" wasn't there: `);
@@ -385,7 +395,7 @@ test("a Clay that needs a moment: a read that fails three times in a row is aske
 
 test("an approval without a hash says which review it covered and when that was opened, and the record keeps it", () => {
   const said: string[] = [];
-  const plain = (hash?: string) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, expectedArtifactHash: hash, report: (l) => void said.push(l) });
+  const plain = (hash?: string) => readBy(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true, expectedArtifactHash: hash, report: (l) => void said.push(l) }));
   setSystemTime(new Date("2027-01-02T03:04:05Z"));
   const { hash } = read();
   setSystemTime(new Date("2027-01-02T05:00:00Z"));

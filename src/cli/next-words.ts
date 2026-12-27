@@ -32,8 +32,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: ask the user whether they have that signal in Clay\. If not, /, ": look in Clay for that signal. If you don't have it, "],
   [/^if they have one: /, "if you have one: "],
   [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
-  [/^tell the user this before anything else, word for word: "(.*?)" Then /, "$1 Then: "],
-  [/(^|\. Then: )tell the user what still needs them, because /, "$1what still needs you, because "],
+  [/^tell the user what still needs them, because /, "what still needs you, because "],
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
   [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
   [/^only if the user says to publish without /, "only to publish without "],
@@ -62,6 +61,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/\. Only the user can decide it, in Clay: once they have, retry goes on/, ". Only you can decide it, in Clay: once you have, retry goes on"],
   [/: the user fixes that in Clay first, then retry publishes/, ": fix that in Clay first, then retry publishes"],
   [/, and the user is asked at Gate B again/, ", and you're asked at Gate B again"],
+  [/and a retry stops here again: the user reopens Gate B, and /, "and a retry stops here again: reopen Gate B, and "],
+  [/: once the user knows it no longer runs, they delete (\S+), then retry publishes/, ": once you know it no longer runs, delete $1, then retry publishes"],
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
   [/: ask which client it is for before running it$/, ": settle which client it is for"],
   [/^a person stopped it /, "it was stopped "],
@@ -79,12 +80,21 @@ const COMMANDS: readonly [RegExp, string][] = [
 
 const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);
 
+/** Gate B's opening line, which next.ts writes as a JSON string because Clay's own words are in it. */
+const OPENING = /^tell the user this before anything else, word for word: ("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*") Then /;
+
+/** Those words are shown as they are; only what next.ts says after them is reworded. */
+function reasonFor(reason: string): string {
+  const opening = OPENING.exec(reason);
+  return opening ? `${JSON.parse(opening[1]!) as string} Then: ${reword(reason.slice(opening[0].length), REASONS)}` : reword(reason, REASONS);
+}
+
 /** A step as the person at the terminal reads it. Rewording twice changes nothing. */
 export function forReader(n: Next): Next {
   return {
     ...n,
     command: n.command === null ? null : reword(n.command, COMMANDS),
-    reason: reword(n.reason, REASONS),
+    reason: reasonFor(n.reason),
     ...(n.alternatives ? { alternatives: n.alternatives.map(forReader) } : {}),
   };
 }

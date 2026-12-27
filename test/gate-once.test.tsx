@@ -25,7 +25,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
 import { withClientFields } from "./field-facts.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -144,7 +144,7 @@ const ACCEPTS = ["no gold data: A2", "new fields, over this factory's limit of 5
 
 const refusal = (run: () => unknown): string => {
   try {
-    run();
+    readBy(run);
   } catch (e) {
     return (e as Error).message;
   }

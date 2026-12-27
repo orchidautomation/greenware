@@ -23,7 +23,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
 import { detailLines } from "../src/tui/model.ts";
-import { approveShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -45,7 +45,7 @@ const list = () => gateAList(t.f, now());
 const approve = (d: Partial<GateDecision> = {}) => decideGate(t.f, REF, { gate: "A", decision: "approved", ...d });
 const refusal = (run: () => unknown): string => {
   try {
-    run();
+    readBy(run);
   } catch (e) {
     return (e as Error).message;
   }

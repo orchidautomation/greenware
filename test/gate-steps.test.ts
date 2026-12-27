@@ -12,7 +12,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { gateBLines, gateBReport, gateReviewLines } from "../src/core/review.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** The steps a person has to look at, at Gate B and in ops.md (ORCHID-752), on the sample play from idea to Document. */
 // A whole play, from idea to Document: about 40 seconds on a free machine.
@@ -80,7 +80,7 @@ const opened = (ref: Play) => {
   expect(reviewGate(t.f, ref, "B").hash).toMatch(/^[0-9a-f]{64}$/);
   return stepLines(ref);
 };
-const approve = (ref: Play) => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+const approve = (ref: Play) => readBy(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true }));
 /** Opens the review, then approves it. */
 const approveSeen = (ref: Play) => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
 /** Publishes and documents an approved play, and gives ops.md. */

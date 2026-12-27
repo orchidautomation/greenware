@@ -9,11 +9,13 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
-import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
+import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
 import { blockLines, type GateBlock, gateBlock, gateWarnings } from "../core/gate-block.ts";
+import { type PlanAudience, planAudiencesSinceGateA } from "../core/plan-audiences.ts";
 import { gateBReport, gateReviewFiles } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
@@ -169,16 +171,20 @@ function replanJson(f: Factory, play: PlayState) {
 }
 
 /** `gw show --json`. */
-export function showJson(f: Factory, state: PlayState) {
+const waitingReview = (f: Factory, play: PlayState): GateReview | null => {
+  const { gate } = stageDef(play.stage);
+  return gate ? tryReview(f, play, gate) : null;
+};
+
+/** `now`: the gate's review, for a caller that prints this and says when it did. */
+export function showJson(f: Factory, state: PlayState, now: GateReview | null = waitingReview(f, state)) {
   const play = playNow(f, state);
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; block: GateBlock; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
-  let now: ReturnType<typeof gateReview> = null;
+  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; block: GateBlock; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   if (gate) {
-    const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
-    now = gateReview(f, play, gate);
+    const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
     const block = gateBlock(f, play, gate, now);
     gateJson = {
       id: gate,
@@ -189,6 +195,8 @@ export function showJson(f: Factory, state: PlayState) {
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
       block,
+      decidedSincePlan: decidedSincePlan(f, play, gate),
+      ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
       summary: blockLines(block).map((l) => l.text),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       warnings: [...gateWarnings(block), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],

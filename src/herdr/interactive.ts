@@ -7,19 +7,20 @@ import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { saysNoPastResults } from "../core/no-data.ts";
-import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateReview, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
+import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { gateReviewFiles, plainText } from "../core/review.ts";
 import { gateBlock, inShort } from "../core/gate-block.ts";
-import { gateLines, painted, problemRow } from "../cli/gate-view.ts";
+import { gateLines, painted, problemRows } from "../cli/gate-view.ts";
 import { isHeld } from "../core/hold.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
 import { withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
 import { AnswerLeftOpen, answerQuestion, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
@@ -532,18 +533,17 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       // never saw, so a decision is taken only against the artifacts shown here.
       const files = reviewedHash(f, play, gate);
       // The approval is bound to more than the files: to Gate A's list, and to Gate B's steps as Clay shows them now. Both are the ones printed below.
-      const opened = gateReview(f, play, gate);
+      const opened = tryReview(f, play, gate);
       const block = gateBlock(f, play, gate, opened);
       const details: Drawn = () => rowsAsRead(gateLines(block, "details").map(painted), termWidth());
       /** What stays beside a prompt that approves. */
       const about: Drawn = () => {
         const { says, costs, does } = inShort(block);
-        const problem = problemRow(block, termWidth());
         const of = (text: string, style: (s: string) => string) => wrapReflow(text, termWidth(), 2).map(style);
         return [
           ...of(`Gate ${gate} · ${refString(play)} · ${truncate(plainText(loadClient(f, play.client).name), 40)}`, bold),
           ...[says, ...costs, does].filter((x) => x !== null).map((x) => truncate(x, termWidth())),
-          ...(problem ? [bold(problem)] : []),
+          ...problemRows(block, termWidth()).map((x) => bold(x)),
         ];
       };
       /** Words of this play that a person said hold no secret: they go into the decision that way. */
@@ -610,6 +610,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
             return given ? decide({ ...d, ...given }, before) : undefined;
           }
           say(`Nothing decided: ${e.message}`, red);
+          refusalPrinted(e);
           const words = [d.comment, d.waiveGold, d.acceptFailed, d.acceptUnverified].filter((x) => x).join("; ");
           if (words && !(e instanceof SecretError)) say(`Your words: "${oneLine(words)}"`, dim);
           refused = true;
@@ -671,6 +672,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       if (opened) show(`gate hash ${opened.hash} · the approval is bound to exactly this review`, dim);
       show(`d: every check, setting and id · the files, in ${dir}: ${gateReviewFiles(f, play, gate).join(", ")}`, dim);
       seen = await readAll(lines);
+      if (seen) opened?.printed();
       // Paged through once, and there to page through again beside the prompt.
       review?.push(...lines.map((l): Drawn => () => rowsAsRead([l], termWidth())));
       if (replan) {

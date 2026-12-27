@@ -9,7 +9,7 @@ import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
-import { type ApprovalComment, decideGate, gateACommand, gateReview, isGateApproved } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, gateACommand, isGateApproved, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateBlock } from "../core/gate-block.ts";
@@ -26,6 +26,7 @@ import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, takesDefault } from "../core/questions.ts";
@@ -52,7 +53,7 @@ import { type KnownArgs, sameWordsAgain } from "./shell.ts";
 import { gateMissing, refuseSplitRef } from "./slips.ts";
 import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
-import { printRaw } from "./raw-output.ts";
+import { printLine, printRaw, wasRead } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
 import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
@@ -221,9 +222,9 @@ Decide
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
       the stage: A decompose|research|spec|plan (native routes: decompose|spec),
-      B plan|build|verify (workflows). At A, "Qn: <answer>" lines in the comment
-      replace the assumed answers they name. --rows <ids> (B, to build or
-      verify): test rows Verify must re-run, checked against the draft's test
+      B spec|plan|build|verify (workflows). At A, "Qn: <answer>" lines in the
+      comment replace the assumed answers they name. --rows <ids> (B, to build
+      or verify): test rows Verify must re-run, checked against the draft's test
       dataset; ids typed in the comment are only words. --approve (workflow A)
       takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
       only, never a prose ruling or a validation retry. Any other line is
@@ -458,7 +459,9 @@ Clay
         -- <clay command and arguments>
       run a gated Clay action as a person
       a supported action, in the play's pinned workspace, on resources that play
-      owns (--acknowledge-unowned <id> for an id no play owns); new signals
+      owns (--acknowledge-unowned <id> for an id no play owns). One that could
+      start a play is checked against its opt-out lists, and what can't be
+      checked is asked at the terminal: no flag answers it. New signals
       start paused and new schedules are paused right after creation. The action
       is recorded in your name
   gw retire <client>/<play> [--confirm]
@@ -672,7 +675,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   if (io.json) {
     const assumed = assumedAnswers(loadQuestions(f, play));
-    io.emit(showJson(f, play));
+    const gate = stageDef(play.stage).gate;
+    const opened = gate ? tryReview(f, ref, gate) : null;
+    io.emit(showJson(f, play, opened));
+    if (wasRead(1)) opened?.printed();
     markShown(f, ref, assumed);
     return 0;
   }
@@ -688,7 +694,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   /** At a gate, what is decided on comes first and alone; `--details` adds the rest. */
   const full = !gate || details;
   // Read once: what is printed below, its hash and the command that approves it all come from this.
-  const opened = gate ? gateReview(f, ref, gate) : null;
+  const opened = gate ? tryReview(f, ref, gate) : null;
   const found = boundTo(forReader(nextStep(f, play, run)), opened?.hash);
   const next = !replan && opened?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, opened.list.asks, opened.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
@@ -793,6 +799,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   if (full && next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "review");
   if (step) say(`${!full || detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  // Last: only a review that was printed to its end counts as shown.
+  if (wasRead(1)) opened?.printed();
   return 0;
 }
 
@@ -847,7 +855,7 @@ function makeIo(argv: string[]): Io {
   const options = rest.includes("--") ? rest.slice(0, rest.indexOf("--")) : rest;
   // version/update print their own JSON; gw clay passes its arguments to Clay untouched.
   const json = cmd !== undefined && !["clay", "version", "update", "upgrade"].includes(cmd) && options.includes("--json");
-  const out = console.log.bind(console);
+  const out = (line: string) => printLine(1, line);
   if (json) console.log = console.error.bind(console);
   return { json, print: (line) => out(line), emit: (obj) => out(JSON.stringify(obj)) };
 }
@@ -873,9 +881,10 @@ async function main(argv: string[], io: Io): Promise<number> {
   // `gw clay [--client <id>] …` passes the rest through untouched. Which client, stage and play it runs as
   // comes from GW_PLAY/GW_STAGE/GW_CLIENT or --client; an ambiguous factory is refused, never guessed.
   if (cmd === "clay") {
-    const r = gwClay(rest);
-    printRaw(r);
-    return r.exitCode;
+    const { asPerson } = await import("./person.ts");
+    const r = await asPerson((agreed) => gwClay(rest, agreed));
+    if (r) printRaw(r);
+    return r?.exitCode ?? 1;
   }
   if (cmd === "clay-read") {
     const separator = rest.indexOf("--");
@@ -1709,9 +1718,11 @@ async function main(argv: string[], io: Io): Promise<number> {
         throw new UsageError("Use gw action <client>/<play> --confirm -- <clay command and arguments>");
       }
       const { runPersonAction } = await import("../core/actions.ts");
-      const r = runPersonAction(f, existingPlay(f, need(p.positional[0], "play")), args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned") });
-      printRaw(shownAnswer(r));
-      return r.exitCode;
+      const { asPerson } = await import("./person.ts");
+      const ref = existingPlay(f, need(p.positional[0], "play"));
+      const r = await asPerson((agreed) => runPersonAction(f, ref, args, p.bool("confirm"), { acknowledgeUnowned: p.list("acknowledge-unowned"), agreed, say: (l) => console.error(l) }));
+      if (r) printRaw(shownAnswer(r));
+      return r?.exitCode ?? 1;
     }
     case "approve":
     case "reject": {
@@ -2849,12 +2860,14 @@ function reportError(e: unknown, io: Io): number {
     const [line, ...rest] = usageErrorLines(HELP, c.message, argv, subcommands, knownClients);
     console.error([`gw: ${line}`, ...rest, `docs: ${docs}`].join("\n"));
   } else {
-    console.error(`gw: ${c.message}`);
+    printLine(2, `gw: ${c.message}`);
     // --json keeps stderr's one `gw:` line and carries the same URL in the object instead.
     if (!io.json) console.error(`docs: ${docs}`);
   }
   if (c.code === "internal" && process.env.GW_DEBUG) console.error((e as Error)?.stack);
   if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details, docs } });
+  // With --json the whole refusal is in the object on stdout too.
+  if (wasRead(2) || (io.json && wasRead(1))) refusalPrinted(e);
   return c.exit;
 }
 

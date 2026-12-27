@@ -72,8 +72,9 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││    GREENWARE] Play Status receipt and the run receipt. │
 │                                        ││    Keep the r …                                        │
 │                                        ││WHO                                                     │
-│                                        ││  Clay has 3 records in audseg_closedwon45d (source);   │
-│                                        ││  the plan expected ~40 seeds                           │
+│                                        ││  Clay has 3 records in audseg_closedwon45d (source),   │
+│                                        ││  counted YYYY-MM-DD hh:mm UTC; the plan expected ~40   │
+│                                        ││  seeds                                                 │
 │                                        ││COST                                                    │
 │                                        ││  About 40 credits a run and 1,300 a month, by the plan.│
 │                                        ││  An estimate: Greenware won't stop the play if it costs│
@@ -125,7 +126,6 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │
 │                                        ││########################################################│
 │                                        ││########                                                │
-│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

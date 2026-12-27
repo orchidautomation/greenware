@@ -657,18 +657,25 @@ export interface Covered { hash?: string; at?: string }
 /** The hash of a review: what Gate B binds in files, and what Clay showed of the steps. */
 const reviewHash = (files: string, r: Reading) => sha256([files, "draft steps", r.fingerprint]);
 
-/** A person opens a review of Gate B: Clay is read now, and the hash covers exactly the list to show with it. Null when the play has no steps to list, and then `files` is the hash. */
-export function openSteps(f: Factory, play: PlayState, files: string): { hash: string; list: DraftSteps } | null {
+/** A person opens a review of Gate B: Clay is read now, and the hash covers exactly the list to show with it. `printed` keeps it as shown. Null when the play has no steps to list, and then `files` is the hash. */
+export function openSteps(f: Factory, play: PlayState, files: string): { hash: string; list: DraftSteps; printed: () => void } | null {
   const r = readNow(f, play);
   if (!r) return null;
   const hash = reviewHash(files, r);
-  shown(f, play, r, hash);
-  return { hash, list: r.list };
+  return { hash, list: r.list, printed: reading(f, play, r, hash) };
 }
 /** The hash of the review of Gate B a person opened last, or undefined when nobody opened one of this draft. */
 export const lastReviewHash = (f: Factory, play: PlayState): string | undefined => kept(f, play)?.reviews[0]?.hash;
-function shown(f: Factory, play: PlayState, r: Reading, hash: string): void {
-  keep(f, play, r, { reviews: [reviewOf(r, hash), ...(kept(f, play)?.reviews ?? []).filter((x) => x.hash !== hash)].slice(0, KEEP) });
+/** Keeps this reading for every pane, as nothing a person has seen yet. What it returns keeps it as a review they were shown: that reading as it was, and only while it is still of the play's draft. */
+function reading(f: Factory, play: PlayState, r: Reading, hash: string): () => void {
+  const draft = draftOf(f, play)?.snapshotId;
+  const review = reviewOf(r, hash);
+  keep(f, play, r, {});
+  return () => {
+    if (draftOf(f, play)?.snapshotId !== draft) return;
+    const now = kept(f, play);
+    keep(f, play, { ...r, list: now?.list ?? r.list }, { reviews: [review, ...(now?.reviews ?? []).filter((x) => x.hash !== hash)].slice(0, KEEP) });
+  };
 }
 
 /** What is different about the steps between two readings, one line for each. */
@@ -704,12 +711,12 @@ function differences(then: Review, now: Reading): string[] {
 
 /**
  * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
- * that review counts. Without one it is the last review a person opened. A refusal is itself a new review: what
- * changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review that counted.
+ * that review counts. Without one it is the last review a person opened. A refusal is itself a new review, once it is
+ * `printed`: what changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review that counted.
  * `first`: nobody was ever shown one, so nothing can be approved yet, and `changed` is what is different since the play
  * reached the gate.
  */
-export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { first: boolean; changed: string[]; list: DraftSteps; hash: string } | null {
+export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { first: boolean; changed: string[]; list: DraftSteps; hash: string; printed: () => void } | null {
   const now = readNow(f, play);
   if (!now) return null;
   const before = kept(f, play);
@@ -719,11 +726,11 @@ export function comparedSteps(f: Factory, play: PlayState, files: string, expect
     keep(f, play, now, {});
     return { covers: { ...(saw ? { at: saw.at } : {}), ...(expected !== undefined ? { hash: expected } : saw?.hash ? { hash: saw.hash } : {}) } };
   }
-  shown(f, play, now, hash);
+  const printed = reading(f, play, now, hash);
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
   const changed = basis ? differences(basis, now) : [];
   const first = expected === undefined && !saw;
-  return { first, changed: changed.length || first ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash };
+  return { first, changed: changed.length || first ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash, printed };
 }
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

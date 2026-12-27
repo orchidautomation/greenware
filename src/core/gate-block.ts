@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { confirmedOpening, otherwiseConfirmed, type Proof, WEAK } from "./confirmed.ts";
+import { confirmedInShort, confirmedOpening, NOTHING, otherwiseConfirmed, type Proof, WEAK } from "./confirmed.ts";
 import { costCaps, costCapWarnings, creditEstimate, creditLines, creditsShort, measuredCredits, measuredLine, othersLine, planEstimate, planVolume, spentLine } from "./credits.ts";
-import { type CutCount, cutLine, readCutCounts } from "./cuts.ts";
+import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
+import { decidedSincePlan, sincePlanLines } from "./decided.ts";
 import { settledReuse } from "./declarations.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { engineSignalLines } from "./engine-signals.ts";
@@ -10,7 +11,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { optionLabel } from "./gate-decisions.ts";
 import { builtSteps, type DraftSteps, draftStepLines, staysOffLines, stepLine } from "./gate-steps.ts";
-import { acceptanceWhy, holdoutsCoveredByDecision, openDecisions, ownNumbers, pendingRulings, type OpenDecision, notCheckedLine, wasReviewed } from "./gates.ts";
+import { acceptanceWhy, holdoutsCoveredByDecision, listedAfterGateA, openDecisions, ownNumbers, pendingRulings, type OpenDecision, notCheckedLine, wasReviewed } from "./gates.ts";
 import { GOLIVE_FILE, goLiveEdits, type GoLiveView, goLiveLines, goLiveTriggers, loadGoLive, signedTriggerNames, triggerAudience } from "./golive.ts";
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
 import { rowAudienceIds } from "./audience-recipes.ts";
@@ -24,6 +25,7 @@ import { ledgerNotes } from "./ledger-notes.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { nodeKind, parsePlanNodeTable, planRows, stepKey } from "./plan-graph.ts";
+import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
 import { type BuiltStep, type BuiltSteps, matchSteps, type PlannedStep, plannedSteps, reasonsIn, type StepMatch, weightOf } from "./plan-match.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { playDir, refString, type Reading } from "./play.ts";
@@ -91,6 +93,8 @@ export interface GateBlock {
   details: GateSection[];
   /** What a yes does, short enough to stand beside a prompt, its weight first. */
   yes?: string;
+  /** What must still be on screen beside a prompt, each a few words: what is newer than the plan, then the test runs that failed. The sections have it whole. */
+  beside?: string[];
 }
 
 const HEAVY: Severity[] = ["bad", "warn", "good", "info", "dim"];
@@ -144,6 +148,8 @@ const firstReading = (r: Reading | null | undefined): GateSection[] =>
 /** Which part of the record is missing or damaged, and what can't be shown without it. */
 const unshown = (x: { missing?: string[] }): BlockLine[] => (x.missing ?? []).map((l) => line(l, "warn"));
 
+const besides = (short: readonly string[] = []): { beside?: string[] } => (short.length ? { beside: short.map(plainLine) } : {});
+
 const said = (l: BlockLine): BlockLine => ({ ...l, say: true });
 
 /** Points at everything that is only in the details, so nothing is there without a word here. */
@@ -165,6 +171,8 @@ export interface GateAFacts {
   others?: ReviewLine[];
   /** What moved under the play since its plan or its last gate, one line each with its own tone: first of what could go wrong. */
   moved?: ReviewLine[];
+  /** The same in a few words, for beside a prompt. */
+  movedShort?: string[];
   /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
   /** Records that are missing or damaged, and what can't be shown for it. */
@@ -179,6 +187,8 @@ export interface GateAFacts {
   runs: string | null;
   sends: PlanSends | null;
   counts: CutCount[];
+  /** When Clay gave them: a play can wait at the gate for days. */
+  countedAt?: string;
   cost: { perRun: number; perMonth: number; volume: number | null; cap: number | null; signals: string[] } | { perRun: null; volume: number | null; cap: number | null; signals: string[] };
   privateFields: string[];
   goLive: GoLiveChanges;
@@ -236,9 +246,9 @@ function far(n: number, expected: string): boolean {
 const offBy = (c: CutCount) => c.dsl !== null && far(c.dsl, c.expected);
 
 const troubled = (c: CutCount) => !!c.error || !!c.missing || (c.origin === "new" && c.dsl !== c.ast);
-const countLine = (c: CutCount): BlockLine =>
+const countLine = (c: CutCount, at?: string): BlockLine =>
   troubled(c) ? line(cutLine(c), "warn")
-  : line(`Clay has ${plural(c.dsl ?? 0, "record").replace(/^\d+/, number(c.dsl ?? 0))} in ${c.name} (${c.role})${c.expected ? `; the plan expected ${c.expected}` : ""}`, offBy(c) ? "warn" : "info");
+  : line(`Clay has ${plural(c.dsl ?? 0, "record").replace(/^\d+/, number(c.dsl ?? 0))} in ${c.name} (${c.role})${at ? `, counted ${at}` : ""}${c.expected ? `; the plan expected ${c.expected}` : ""}`, offBy(c) ? "warn" : "info");
 
 function whereLine(w: GateAFacts["where"]): BlockLine {
   const named = w.workspace ? `workspace ${w.workspace}${w.name ? ` ("${w.name}")` : ""}${w.confirmed ? "" : ", not confirmed by a person"}` : "no workspace pinned";
@@ -371,6 +381,8 @@ function otherPlays(x: { others?: ReviewLine[] }): BlockLine[] {
   const head = x.others?.find((l) => l.tone === "heading");
   return over.length ? [...(head ? [line(head.text)] : []), ...over.map((l) => line(l.text.trim(), "warn", head ? 1 : 0))] : [];
 }
+/** What is newer than the plan: a mark for each thing, and what to do about it under it. */
+const newer = (x: { moved?: ReviewLine[] }): BlockLine[] => taken(x.moved ?? []).map((l) => (l.indent ? said({ ...l, severity: "info" }) : l));
 const allOthers = (x: { others?: ReviewLine[] }): GateSection[] => section("others", "The client's other plays, unfinished or live", (x.others ?? []).filter((l) => l.tone !== "heading").map((l) => line(l.text.trim(), l.tone === "dim" ? "dim" : "info")));
 
 const unreadLedger = (x: { ledger?: string[] }): BlockLine[] => (x.ledger ?? []).map((l) => line(l, "bad"));
@@ -403,7 +415,7 @@ function blockA(x: GateAFacts): GateBlock {
       ...allOthers(x),
       ...section("creates", "What approving creates", taken(g.creates.creates)),
       ...section("signals", "Signals", [...taken(g.creates.signals), ...taken(g.signalEvents)]),
-      ...section("counts", "Every count read in Clay", x.counts.map((c) => line(cutLine(c)))),
+      ...section("counts", "Every count read in Clay", [...(x.countedAt ? [line(`Counted ${x.countedAt}`)] : []), ...x.counts.map((c) => line(cutLine(c)))]),
       ...section("assumptions", "What Research inferred, and nobody confirmed", x.inferred.map((y) => line(`${stop(y.need)}: ${stop(y.taken)}`))),
       ...section("answers", g.answers?.heading.replace(/:$/, "") ?? "", calm.flatMap((a) => taken(a, -1))),
       ...section("golive", "What changes at go-live, as golive.md writes it", x.goLive.changes.map((c) => line(c.raw))),
@@ -429,12 +441,13 @@ function blockA(x: GateAFacts): GateBlock {
       ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(acts?.lines ?? []), ...changesAtA(x.goLive, x.sends), ...(acts?.open ?? [])]),
       ...section("who", "WHO", [
         ...(g.departs ? [line(g.departs, "warn")] : []),
-        ...x.counts.filter(inFront).map(countLine),
+        ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
+        ...taken(g.creates.names, -2),
         ...taken(g.reps),
       ]),
       ...section("cost", "COST", costAtA(x.cost, plainly(costAtLive(x.goLive.changes, "not yet")))),
-      ...section("risks", "COULD GO WRONG", [...taken(x.moved ?? []), ...loudFirst([
+      ...section("risks", "COULD GO WRONG", [...newer(x), ...loudFirst([
         ...clashes(x.decisions, steps),
         ...(list?.risksSaid === "none" ? [line(NAMES_NO_RISK)] : named ? [] : g.risks.map((r) => line(r, "warn"))),
         ...flagged.flatMap((a) => taken(a, -1)).map((l) => ({ ...l, text: l.text.trim().replace(/^(Q\d+) you: /, "Check what became of your answer to $1: ") })),
@@ -450,6 +463,7 @@ function blockA(x: GateAFacts): GateBlock {
     ],
     details,
     ...(creates ? { yes: plainLine(creates) } : {}),
+    ...besides(x.movedShort),
   };
 }
 
@@ -463,6 +477,11 @@ export interface GateBFacts {
   ledger?: string[];
   others?: ReviewLine[];
   moved?: ReviewLine[];
+  movedShort?: string[];
+  /** The plan's audiences that hold what they did at Gate A. The approval keeps these numbers, so they are on every screen. */
+  held?: ReviewLine[];
+  /** Why this can't be published as it was planned, and the command that plans it again. */
+  replan?: string | null;
   /** People who said no and whom the plan doesn't leave out, one line each with its own tone: among the first lines at both gates. */
   notLeftOut?: ReviewLine[];
   missing?: string[];
@@ -680,6 +699,7 @@ function whoAtB(x: GateBFacts): BlockLine[] {
       ? line(`Clay gave no count for ${p.name}, so how many records it reaches isn't known`, "warn")
       : line(`${p.last ? `Clay held ${records(p.now)} when it was last counted, in ${p.name}` : `It reaches ${records(p.now)} now, in ${p.name}`}${p.expected ? `; the plan expected ${p.expected}` : ""}`, far(p.now, p.expected) || !p.now ? "warn" : "info")),
     ...(x.report.goLive?.triggers ?? []).flatMap((t) => (t.live ?? []).map((l) => line(l))),
+    ...taken(x.held ?? []),
   ];
 }
 
@@ -963,19 +983,21 @@ function blockB(x: GateBFacts): GateBlock {
     title: plainLine(`Gate B · ${x.ref}`),
     where: x.where ? whereLine(x.where) : line("", "dim"),
     sections: [
-      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...unshown(x), ...against.first]),
+      ...section("first", "READ THIS FIRST", [...unreadLedger(x), ...unshown(x), ...(x.replan ? [line(x.replan, "bad")] : []), ...against.first]),
       ...section("verdict", "VERDICT", verdict(x)),
       ...section("does", "DOES", doesAtB(x)),
       ...section("acts", "WHEN YOU APPROVE, THIS GOES LIVE", live ? actsAtB(x, against.above, against.match) : []),
       ...section("rest", "THE REST OF THE DRAFT, AGAINST THE PLAN", against.rest),
       ...section("who", "WHO", whoAtB(x)),
-      ...section("risks", "COULD GO WRONG", [...taken(x.moved ?? []), ...risksAtB(x, questioned), ...otherPlays(x)]),
+      ...section("risks", "COULD GO WRONG", [...newer(x), ...risksAtB(x, questioned), ...otherPlays(x)]),
       ...section("cost", "COST", costAtB(x)),
       ...section("answer", "YOUR ANSWER", answersAtB(r, x.owed.some((l) => /approve with --ack-todo/.test(l.text)), x.siblings ?? [])),
       ...more(x.ref, details),
     ],
     details,
     ...(yes ? { yes: plainLine(yes) } : {}),
+    // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
+    ...besides([...(x.movedShort ?? []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
   };
 }
 
@@ -1031,15 +1053,18 @@ function planShape(dir: string): PlanShape | null {
   return { starts, steps: (parsePlanNodeTable(plan)?.nodes ?? []).filter((x) => !/trigger/i.test(x.type ?? "")).map((x) => oneLine(x.name)) };
 }
 
-/** What the plan's source audiences hold now: the ones its triggers run on as read when the play got to Gate B, else the plan's own cuts. */
+/** What the plan's source audiences hold now, by Gate B's count of them, else as read for the trigger that runs on them, else as last counted. */
 function peopleOf(dir: string, counts: readonly CutCount[]): NonNullable<GateBFacts["people"]> {
   const sources = counts.filter((c) => c.role === "source");
+  const again = loadCounts(dir)?.again;
+  /** Gate B's own count of the plan's audience, the one its approval keeps. */
+  const counted = (c: CutCount | undefined) => (c && again && !again.failed && !c.error ? c.dsl : null);
   const live = recordedAudiences(dir);
   const run = live?.at === "gate_b" ? live.audiences : [];
-  if (!run.length) return sources.map((c) => ({ name: c.name, now: c.error ? null : c.dsl, expected: c.expected, last: true as const }));
+  if (!run.length) return sources.map((c) => ({ name: c.name, now: c.error ? null : c.dsl, expected: c.expected, ...(counted(c) === null ? { last: true as const } : {}) }));
   return [...new Map(run.map((a) => [a.audienceId, a])).values()].map((a) => {
     const cut = sources.find((c) => c.name === a.audienceId || c.name === a.plan?.name || c.name === a.name) ?? (run.length === 1 && sources.length === 1 ? sources[0] : undefined);
-    return { name: a.name === null ? a.audienceId : `"${a.name}"`, now: a.count, expected: cut?.expected ?? "" };
+    return { name: a.name === null ? a.audienceId : `"${a.name}"`, now: counted(cut) ?? a.count, expected: cut?.expected ?? "" };
   });
 }
 
@@ -1117,15 +1142,34 @@ function partOf(dir: string, file: string, heading: string, title: string): { ti
   return lines.length ? [{ title, lines }] : [];
 }
 
+/** What is newer than the plan in a few words each: `sincePlanLines` has them whole. */
+function movedShort(f: Factory, play: PlayState, gate: "A" | "B"): string[] {
+  const { decisions } = decidedSincePlan(f, play, gate);
+  const keys = (only: boolean) => decisions.filter((d) => !!d.contractOnly === only).map((d) => d.key);
+  const decided = (k: string[]) => `the client's ${k.length === 1 ? "decision" : "decisions"} ${k.join(", ")}`;
+  const [late, unsure] = [keys(false), keys(true)];
+  const audiences = gate === "B" ? planAudiencesSinceGateA(f, play) : [];
+  return [
+    ...(late.length ? [`not in this play: ${decided(late)}, which the plan was made without`] : []),
+    ...(unsure.length ? [`maybe not in the contract: ${decided(unsure)}, new since Spec started`] : []),
+    ...audiences.filter((x) => x.moved && x.atGateA !== null).map(audienceText),
+    ...(audiences.some((x) => !x.counted) ? [`${audiences.some((x) => x.counted) ? "some of the plan's audiences" : "the plan's audiences"} aren't counted since Gate A`] : []),
+  ];
+}
+
 /** What the review a screen prints was opened with (reviewGate): Gate A's list and Gate B's steps, read once with its hash. */
-/** `others`: false leaves out the client's other plays, which change without this one. */
+/** `others`: false leaves out what changes without this play: the client's other plays, its decisions, and the records its audiences hold (shown.ts keeps those by name). */
 export interface Opened { list?: GateAList | null; steps?: DraftSteps; others?: boolean }
 
 export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?: Opened | null): GateFacts {
   const dir = playDir(f, play);
   const ref = refString(play);
-  const others = opened?.others === false ? [] : overlapLines(f, play);
+  const all = opened?.others !== false;
+  const others = all ? overlapLines(f, play) : [];
+  const moved = all ? { moved: sincePlanLines(f, play, gate), movedShort: movedShort(f, play, gate) } : {};
   if (gate === "B") {
+    // Approved at Gate A by an older gw, and refused at Gate B: said before what was built.
+    const replan = listedAfterGateA(f, play);
     const plan = readPlanSends(f, play);
     const estimated = creditEstimate(f, play);
     const cuts = readCutCounts(dir);
@@ -1139,10 +1183,10 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       ...(play.deliverable === "workflow" && snap && !snap.planGraph ? ["snapshot.json holds no comparison of the draft with the plan, so this can't show what Build added or left out"] : []),
       ...(play.deliverable === "workflow" && snap && !planned ? ["Greenware can't read the steps of the plan you approved (plan.md), so it can't say which of the draft's steps you approved, or what is missing. Compare the draft with the plan yourself"] : []),
       ...(play.deliverable === "workflow" && snap && planned && !built ? ["Greenware can't read which steps the draft has, so it can't compare them with the plan you approved"] : []),
-      ...(play.deliverable === "workflow" && cuts.problem ? [cuts.problem] : []),
+      ...(all && play.deliverable === "workflow" && cuts.problem ? [cuts.problem] : []),
     ];
     return {
-      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, missing, idea: play.idea, reading: currentReading(f, play), people: play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
+      gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, held: all ? heldAudienceLines(f, play) : [], replan: replan ? `Can't be published as planned: the plan compares with a list. To plan it again: ${replan.command}` : null, missing, idea: play.idea, reading: currentReading(f, play), people: all && play.deliverable === "workflow" ? peopleOf(dir, cuts.cuts) : [], isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), opening: confirmedOpening(f, play), goLive: goLiveOf(f, play), measured: measuredCredits(f, play), ...(plan ? { planned, built, ...(snap ? { starts: startsFacts(f, play, planOf(dir) ?? "") } : {}) } : {}),
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? creditsShort(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       overCap: costCapWarnings(f, play), monthCaps: costCaps(f, play).filter((c) => c.per === "month").map(({ id, credits }) => ({ id, credits })),
@@ -1150,7 +1194,8 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       owed: owedLines(f, play), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
-  const cuts = play.deliverable === "workflow" ? readCutCounts(dir) : { cuts: [], problem: null };
+  const cuts = all && play.deliverable === "workflow" ? readCutCounts(dir) : { cuts: [], problem: null };
+  const countedAt = cuts.cuts.length ? loadCounts(dir)?.at : undefined;
   let list: GateAFacts["list"];
   let decisions: OpenDecision[] = [];
   try {
@@ -1178,8 +1223,8 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     // gateACreates says that prereqs.json can't be read
   }
   return {
-    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
-    sends: readPlanSends(f, play), counts: cuts.cuts,
+    gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
+    sends: readPlanSends(f, play), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(f, play), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
     privateFields: fields.filter((x) => PRIVATE.test(x)),

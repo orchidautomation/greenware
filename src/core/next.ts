@@ -8,7 +8,7 @@ import { type GateAList, gateAList } from "./gate-asks.ts";
 import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { neverOnCommand } from "./gate-steps.ts";
-import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -214,6 +214,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   // A kill between a decision's record and the play's move left it half-way (pick-up.ts).
   const pick = pickUpStep(f, play, run);
   if (pick) return pick;
+
+  // A list in the plan stops the play before each stage, so a retry would stop in the same place.
+  const listed = play.status === "blocked" || play.status === "manual" ? listedAfterGateA(f, play) : null;
+  if (listed) {
+    return {
+      action: "reopen",
+      command: listed.command,
+      needsHuman: true,
+      reason: "the plan compares with a list under an operator Clay's help doesn't give one, so whom it leaves out isn't known and no stage runs: the user reopens Gate A so Plan writes one condition per value, then approves again",
+      review: existing(f, play, ["prereqs.json", "plan.md"]),
+    };
+  }
 
   // A golive.md planned as notes (before v0.15.0) stops the play before any stage runs; only a new plan fixes it.
   if ((play.status === "blocked" || play.status === "manual") && goLiveNeedsReplan(f, play)) {
@@ -446,7 +458,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
       const free = owed.filter((x) => !x.needsValue);
       const settled = [...settledIds(f, play)];
-      const openingNote = opening ? `tell the user this before anything else, word for word: "${opening}" Then ` : "";
+      // The line may quote Clay, so it is written escaped, and next-words.ts reads it back for a person.
+      const escaped = JSON.stringify(opening).slice(1, -1);
+      const openingNote = opening ? `tell the user this before anything else, word for word: "${escaped}" Then ` : "";
       const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : "";
       const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
       const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;

@@ -164,6 +164,7 @@ case "$1 $2 $3" in
   "audiences list --entity-type") echo '${scenario === "wrong existing filter" ? '{"data":[{"name":"[GREENWARE] Deal cut","id":"audseg_other"}]}' : '{"data":[]}'}';;
   "audiences get audseg_other") echo '{"filter":{"type":"GroupOp","combinationMode":"Or","items":[]}}';;
   "audiences fields list") echo '{"data":[]}';;
+  "workflows list"*|"functions list"*|"schedules list"*|"signals list"*|"workflows triggers"*) echo '{"data":[]}';;
   "audiences records search-ids") echo '{"data":[103,108]}';;
   "audiences records search-count")
     if [[ "$4" = --entity-type ]]; then

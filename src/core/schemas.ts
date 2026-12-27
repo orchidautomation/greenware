@@ -68,6 +68,8 @@ export const StageAttempt = z.object({
   stage: StageId,
   attempt: z.number().int().positive(),
   startedAt: z.string(),
+  /** When the attempt that wrote the files began, on one that only checked them again after Clay was away. */
+  wroteFrom: z.string().optional(),
   /** Where the ledger ended when it began. Older plays lack it. */
   ledger: LedgerMark.optional(),
   endedAt: z.string().optional(),
@@ -285,7 +287,9 @@ export const PlayState = z.object({
   began: z.object({ stage: StageId, ledger: LedgerMark }).optional(),
   /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
   died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
-  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
+  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional(), /** The client's decisions when it was given: it covers no later one. */ decided: z.record(z.string(), z.string()).optional() }).optional(),
+  /** The client's decisions, by key, as they were when Spec and Plan last started to write their files (decided.ts). Older plays lack them. */
+  decidedThen: z.object({ spec: z.record(z.string(), z.string()).optional(), plan: z.record(z.string(), z.string()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   spend: z
@@ -915,10 +919,14 @@ export const Verification = z.object({
    * Written by the engine from every test run it has a receipt for on this draft, cited by Verify or not: the step where the
    * most rows failed (empty when Clay named none), and `failed` when more failed elsewhere. `kind: other`: not real records.
    * `others`: the other test rows, when real records failed. `first`: no row got past the first step, so none was tested.
+   * `passedLater`: how many of `rows` completed every step they failed at, in a run that finished after their last failure;
+   * `morePassedLater`, of the ones that failed elsewhere. `notReached`: how many of `rows` had later runs, none of which reached `step`.
    */
   stopped: z.object({
     step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
-    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(), others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive() }).optional(),
+    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(),
+    passedLater: z.number().int().positive().optional(), notReached: z.number().int().positive().optional(), morePassedLater: z.number().int().positive().optional(),
+    others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive(), passedLater: z.number().int().positive().optional() }).optional(),
   }).optional().catch(undefined),
   /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
   runsUnread: z.number().int().positive().optional().catch(undefined),
@@ -954,7 +962,7 @@ export const Covered = z.object({
   settled: z.array(z.string()),
   accepts: z.array(AcceptedByYes),
   kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
-  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string() })),
+  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string(), reach: z.string().optional() })),
 });
 export type Covered = z.infer<typeof Covered>;
 
