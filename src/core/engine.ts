@@ -65,6 +65,7 @@ import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { readyFlag } from "./ready-reason.ts";
+import { putBackApproved } from "./approved-files.ts";
 import { acceptanceIds, isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, earlierPublishes, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
@@ -1281,6 +1282,8 @@ export interface RunStageOptions {
   clock?: Pick<Clock, "now">;
   /** For a driver nobody told to go on (wait-out.ts): `advance` asks it once it holds the lease, and leaves the play alone on false. */
   mayGoOn?: (play: PlayState) => boolean;
+  /** Told what the run changed in the play's own files before its stage started. */
+  say?: (line: string) => void;
 }
 
 const clockNow = (opts: RunStageOptions): number => (opts.clock ?? systemClock).now();
@@ -1466,6 +1469,9 @@ const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish",
 
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = tryNow(f, loadPlay(f, ref));
+  // Before anything reads the plan: a damaged file would be taken for an old or a changed one.
+  const stuck = putBackApproved(f, play, opts.say);
+  if (stuck) return setStatus(f, play, "blocked", stuck);
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
@@ -1953,8 +1959,25 @@ export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: Re
   const lease = takeLease(f, ref, newRunId());
   try {
     const stopped = loadPlay(f, ref);
+    putBackOrStop(f, stopped); // here too, so that gw retry can say so
     const reset = resetHeld(f, ref, from, inspected, opts);
     return stopped.status === "blocked" || stopped.status === "manual" ? savePlay(f, { ...reset, ...startedAgain(stopped, "gw retry") }) : reset;
+  } finally {
+    lease.release();
+  }
+}
+
+function putBackOrStop(f: Factory, play: PlayState): void {
+  const stuck = putBackApproved(f, play);
+  if (stuck) throw new FactoryError(`${refString(play)}: ${stuck}`);
+}
+
+/** For a retry that only runs a cut-off play on: its approved files are put back first, so that gw retry can say so. A run that has the play does it itself. */
+export function putBackFirst(f: Factory, ref: PlayRef): void {
+  const lease = acquireLease(f, ref, newRunId());
+  if ("busy" in lease) return;
+  try {
+    putBackOrStop(f, loadPlay(f, ref));
   } finally {
     lease.release();
   }

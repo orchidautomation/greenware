@@ -21,6 +21,7 @@ import { lastRound } from "./questions.ts";
 import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
+import { declaredOutputs, readmeColumns } from "./result-columns.ts";
 import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
@@ -206,6 +207,23 @@ const MANUAL_TABLE_IMPORT = /^Existing Clay table (t_[A-Za-z0-9]+) \(manual impo
 export const RESULTS_EXPORT = "Run export: deliverables/results.csv";
 /** The node whose output the run export reads. */
 export const RESULT_NODE = "[GREENWARE] result";
+
+/** The README of a play that exports its results says which columns the file has: `gw export` writes one per field the result step returns. */
+function resultColumnErrors(dir: string, readme: string): string[] {
+  const build = BuildRecord.safeParse(readOptionalJson(join(dir, "build.json")));
+  const node = build.success ? build.data.nodes.find((n) => n.name === RESULT_NODE) : undefined;
+  if (!node) return [];
+  const declared = declaredOutputs(dir, node.id);
+  const named = readmeColumns(readme);
+  const quoted = (columns: string[]) => columns.map((c) => `\`${c}\``).join(", ");
+  const line = `Columns of \`deliverables/results.csv\`: ${quoted(declared.length ? declared : ["<column>", "<column>"])}`;
+  if (!named?.length) return [`deliverables/README.md: "## Runbook" must say what is in the results file, on one line of its own: ${line}. Name what the "${RESULT_NODE}" step returns, not what the plan promised`];
+  const left = declared.filter((c) => !named.includes(c));
+  // Promised to the client, and in no row of the file.
+  const extra = declared.length ? named.filter((c) => !declared.includes(c)) : [];
+  const wrong = [...(left.length ? [`leaves out ${quoted(left)}, which the "${RESULT_NODE}" step returns`] : []), ...(extra.length ? [`names ${quoted(extra)}, which the "${RESULT_NODE}" step doesn't return`] : [])];
+  return wrong.length ? [`deliverables/README.md: the line "Columns of \`deliverables/results.csv\`:" ${wrong.join(", and ")}. It should read: ${line}`] : [];
+}
 
 function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
   for (const d of destinations) {
@@ -1261,6 +1279,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const published = readOptionalJson(join(dir, "published.json"));
       const workflowId = typeof published?.workflowId === "string" ? published.workflowId : null;
       if (workflowId && !runbook.includes(workflowId)) errors.push(`deliverables/README.md: "## Runbook" must name this workflow's ID (${workflowId}, from published.json), not a placeholder`);
+      errors.push(...resultColumnErrors(dir, readme));
       const prereqs = readOptionalJson(join(dir, "prereqs.json"));
       for (const use of Array.isArray(prereqs?.existingTables) ? prereqs.existingTables : []) {
         const id = typeof use === "string" && use.startsWith("destination:") ? use.slice("destination:".length) : null;

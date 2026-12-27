@@ -63,9 +63,13 @@ async function toGateB(afterBuild?: (ref: PlayRef, audienceId: string) => void, 
   const build = (ctx: StageContext) => {
     if (pointed) return;
     pointed = true;
-    const graph = call(ctx.play, "human", ["workflows", "graph", "get", JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId, "--mode", "full"]).json as { summary: { triggers: { id: string }[] } };
+    const graph = call(ctx.play, "human", ["workflows", "graph", "get", JSON.parse(readFileSync(join(ctx.dir, "build.json"), "utf8")).workflowId, "--mode", "full"]).json as { summary: { workflowId: string; triggers: { id: string }[] } };
     const r = call(ctx.play, "build", ["workflows", "triggers", "update", graph.summary.triggers[0]!.id, "--input", JSON.stringify({ segmentId: runsOn ?? audienceId })]);
     expect(r.exitCode).toBe(0);
+    // Nobody is in these cuts yet, and a trigger's test rows come from the audience it runs on: Verify's come by record id.
+    const rows = RECORDS.companies.slice(0, 3).map(({ id }) => ({ recordId: id }));
+    const added = call(ctx.play, "build", ["workflows", "test-data", "add", graph.summary.workflowId, "--trigger", graph.summary.triggers[0]!.id, "--rows", JSON.stringify(rows)]);
+    expect(added).toMatchObject({ exitCode: 0 });
     afterBuild?.(ctx.play, audienceId);
   };
   const play = await advance(t.f, ref, { runner: runner({ build }), maxSteps: 20 });

@@ -87,22 +87,25 @@ export function confirmGuide(f: Factory, play: PlayState): string {
   return lines.length ? `\n\n## How each check can be confirmed\n\n${lines.join("\n")}\n` : "";
 }
 
-/** A node of `runs get --nodes`. `clayWouldFail` is simulated Clay's own: why real Clay would fail this step, which it completed. */
-export interface RunNode { nodeId?: string; nodeName?: string; status?: string; clayWouldFail?: string; errors?: unknown }
+/** A node of `runs get --nodes`. `clayWouldFail` is simulated Clay's own: why real Clay would fail this step, which it completed. So is `unprovenSave`: why a save that completed proves nothing. */
+export interface RunNode { nodeId?: string; nodeName?: string; status?: string; clayWouldFail?: string; unprovenSave?: string; errors?: unknown }
 
 /**
  * The nodes of a run that prove something, and those that only simulated Clay got to: the first step real Clay would fail,
- * and every one listed after it, since a run lists its steps in the order it takes them and a failed step ends it.
+ * and every one listed after it, since a run lists its steps in the order it takes them and a failed step ends it. A
+ * save that changed nothing, or that Clay's help leaves open, proves nothing either; the steps after it ran all the same.
  */
 export function provenNodes<N extends RunNode>(nodes: readonly N[]): { proven: N[]; unproven: Map<string, string> } {
-  const completed = nodes.filter((n) => n.status === "completed");
+  const all = nodes.filter((n) => n.status === "completed");
+  const completed = all.filter((n) => n.unprovenSave === undefined);
+  const empty = all.flatMap((n) => (n.unprovenSave !== undefined && n.nodeId ? [[n.nodeId, `"${n.nodeName ?? n.nodeId}" completed, but ${n.unprovenSave}`] as const] : []));
   const at = nodes.findIndex((n) => n.clayWouldFail !== undefined);
-  if (at < 0) return { proven: completed, unproven: new Map() };
+  if (at < 0) return { proven: completed, unproven: new Map(empty) };
   const stop = nodes[at]!;
   const beyond = nodes.slice(at).filter((n) => n.status === "completed" && n.nodeId);
   return {
     proven: completed.filter((n) => nodes.indexOf(n) < at),
-    unproven: new Map(beyond.map((n) => [n.nodeId!, `only simulated Clay completed "${stop.nodeName ?? stop.nodeId}"${n === stop ? "" : ", an earlier step"}. ${stop.clayWouldFail}`])),
+    unproven: new Map([...empty, ...beyond.map((n) => [n.nodeId!, `only simulated Clay completed "${stop.nodeName ?? stop.nodeId}"${n === stop ? "" : ", an earlier step"}. ${stop.clayWouldFail}`] as const)]),
   };
 }
 
@@ -128,7 +131,7 @@ export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<st
     const n = read(runId).find((x) => x.nodeId === nodeId && ["completed", "failed"].includes(x.status ?? ""));
     // Its error can hold a row's own values, so it is named by its run and never repeated.
     if (n?.status === "failed") return `its latest node test on this draft failed (gw clay workflows runs get ${runId} --nodes says why), so an earlier one that passed no longer counts`;
-    if (n) return n.clayWouldFail === undefined ? undefined : `only simulated Clay completed its node test. ${n.clayWouldFail}`;
+    if (n) return n.clayWouldFail !== undefined ? `only simulated Clay completed its node test. ${n.clayWouldFail}` : n.unprovenSave !== undefined ? `its latest node test on this draft completed, but ${n.unprovenSave}` : undefined;
   }
   if (meant.size) return "the only tests of it on this draft are ones it was meant to stop in, and no test shows it working";
   return undefined;
@@ -654,7 +657,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
       continue;
     }
     const tested = rowless ? [verdict.nodeId ?? ""] : pathIds.map((ids) => ids.find((id) => !rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls).length) ?? ids[0] ?? "");
-    // Only simulated Clay completes a step real Clay would fail, so such a test proves nothing.
+    // Only simulated Clay completes a step real Clay would fail, and says when a save changed nothing, so such a test proves nothing.
     const badTests = check === "node-test" ? new Set(tested.flatMap((id) => { const why = unprovenNodeTest(f, id, onTested, (runId) => runNodes(f, play, runId), stops.byStep.get(id)); return why ? [nodeTestError(assertion.id, why)] : []; })) : [];
     const testErrors = [...badTests, ...offPath, ...new Set(tested.flatMap((id) => rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls)))];
     if (testErrors.length) errors.push(...testErrors, ...(rowless ? [] : rowErrors ?? []));
