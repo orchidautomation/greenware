@@ -16,7 +16,7 @@ import { runCost } from "../core/run-cost.ts";
 import { gateBlock } from "../core/gate-block.ts";
 import { takeOffNeeded } from "../core/play-reps.ts";
 import { laterLines, repsChangedLines } from "../core/review.ts";
-import { printable } from "../core/printable.ts";
+import { printable, quoted } from "../core/printable.ts";
 import { creditLimit } from "../core/meter.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
@@ -44,12 +44,13 @@ import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
 import { damageFrom, gateReplan, inFlightReplans, type PlayDamage, uncheckedReplan } from "../core/gate-replan.ts";
-import { SETUP_WITHOUT_COPY } from "../core/setup.ts";
+import { loadSetup, setupProblem, SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
 import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
+import { CHECK_LIVE, liveNowLines } from "./live-now.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientArg, ideaCommand } from "./idea-input.ts";
 import { gateLines, painted } from "./gate-view.ts";
@@ -713,6 +714,16 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 /** "does: finds lookalikes" as a label and its value. */
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
+/** A retired play's setup.json no longer stops anything, so `playDamage` leaves it out, but `gw show` reads it. */
+function setupDamage(f: Factory, play: PlayState): PlayDamage | null {
+  try {
+    loadSetup(f, play);
+    return null;
+  } catch (e) {
+    return damageFrom(f, play, e);
+  }
+}
+
 /** `gw show` for a play whose setup.json can't be read: what its other files still say, what is damaged, and the way on. */
 function showWithoutSetup(f: Factory, io: Io, play: PlayState, damage: PlayDamage): number {
   if (io.json) {
@@ -738,7 +749,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   const saved = loadPlay(f, ref);
   const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
-  const damage = playDamage(f, play);
+  const damage = playDamage(f, play) ?? setupDamage(f, play);
   if (damage?.file?.endsWith("/setup.json")) return showWithoutSetup(f, io, play, damage);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   takeOffNeeded(f, play);
@@ -797,6 +808,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     for (const l of settleLines(held)) say(`  ${l}`);
     return 0;
   }
+  // No run stops on it any more, so nothing else would say that what the file holds isn't counted.
+  const edited = play.status === "done" || play.status === "retired" ? setupProblem(f, play) : null;
+  if (edited) say(`\n${yellow(block(`${edited}, so gw ignores it and the to-dos recorded in it: restore it from git or undo the edit.`, ""))}`);
   const orphaned = unreferencedBuildEvidence(f, ref);
   if (full && orphaned.length) say(`\n${dim(`note: unreferenced files in build/ or evidence/: ${orphaned.map(oneLine).join(", ")}`)}`);
   const interrupted = interruptedWarning(play.client, interruptedClayCalls(f, play));
@@ -847,6 +861,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     for (const l of owed) say(block(l.text, l.tone === "heading" ? "" : "  "));
     if (play.status === "done") for (const c of next.results ?? []) say(`\n${resultsLine(c, true)}`);
   }
+  const live = liveNowLines(f, play, width);
+  if (live.length) say(`\n${live.join("\n")}`);
   if (play.stage !== "gate_b") for (const l of repsChangedLines(f, play)) say(`\n${yellow(block(l.text, ""))}`);
   // The detail: the engine's full words (status, validator errors, why this next step), for reading, not scanning.
   const detail: string[] = [];
@@ -866,7 +882,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     say(dim(block(`every check, setting and id: gw show ${refString(ref)} --details · the files: ${playDir(f, play)}`, "")));
   } else if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (full && next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
-  const step = humanNext(play, next, "review");
+  const step = humanNext(play, next, "review") ?? (live.length && play.status === "done" ? { command: `gw check ${play.client}`, hint: CHECK_LIVE } : null);
   if (step) say(`${!full || detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   if (ways.length) for (const l of waysLines(ways, width)) say(l);
   // Last: only a review that was printed to its end counts as shown.
@@ -2696,12 +2712,18 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
       );
     const golden = (key: string) => `gw client standard ${cid} ${key} --rule "…" --golden "companies:<record id>=<expected>"`;
     if (p.bool("accept")) {
+      const { openSizes } = await import("../core/client-rules.ts");
+      const sizes = openSizes(f, cid);
       const adopted = acceptProposedStandards(f, cid, undefined, vouchedWords(p, argv.slice(2), { subject: cid, others: [] }));
       const { approvedProfile, ICP_STANDARD } = await import("../core/icp.ts");
       const kept = !adopted.some((x) => x.key === ICP_STANDARD) && approvedProfile(f, cid) !== null;
       console.log(`${green("✓")} Adopted ${adopted.length} ${adopted.length === 1 ? "standard" : "standards"} for ${cid}.`);
       if (kept) console.log(`  ${ICP_STANDARD} stays the customer profile you approved. To change it: gw client icp ${cid}`);
       if (adopted.length) console.log(`\n${standardsTable(adopted)}\n`);
+      if (sizes) {
+        for (const l of wrap(`Two company sizes: ${sizes.says} This took research's. To take the one in Clay instead:`, termWidth())) console.log(yellow(l));
+        console.log(`  gw client standard ${cid} ${ICP_STANDARD} --rule ${quoted(sizes.clay)}${adopted.find((x) => x.key === ICP_STANDARD)?.implementation ? ' --impl "<how to apply it>"' : ""}\n`);
+      }
       console.log(nextCommand(golden(adopted.find((x) => !x.golden.length)?.key ?? "<key>")));
       return 0;
     }

@@ -423,12 +423,12 @@ test("a saved field name can't add a line or a heading to what plays read, and a
 });
 
 test("printing a sheet never shows the data behind it, and a yes still has it", async () => {
-  propose("Never contact pat@bigco.example or their team");
+  propose("Never contact +1 415 555 0134 or their team");
   const { sections } = sheet();
   expect(sections.map((s) => s[MADE_FROM])).not.toContain(undefined);
-  for (const printed of [Bun.inspect(sections, { depth: 20 }), nodeInspect(sections, { depth: null }), JSON.stringify(sections), nodeInspect(sections.map((s) => ({ ...s })), { depth: null })]) expect(printed).not.toContain("pat@bigco");
+  for (const printed of [Bun.inspect(sections, { depth: 20 }), nodeInspect(sections, { depth: null }), JSON.stringify(sections), nodeInspect(sections.map((s) => ({ ...s })), { depth: null })]) expect(printed).not.toContain("555 0134");
   yes();
-  expect(loadStandards(t.f, "acme")[0]!.rule).toContain("pat@bigco.example");
+  expect(loadStandards(t.f, "acme")[0]!.rule).toContain("+1 415 555 0134");
 });
 
 test("a do-not-contact field of numbers leaves a line saying its values aren't known", async () => {
@@ -443,12 +443,12 @@ test("a do-not-contact field of numbers leaves a line saying its values aren't k
 });
 
 test("keeping a rule is no correction, and a rule changed only where the page hides an address is one", async () => {
-  setStandard(t.f, "acme", { key: "reach.company.exclude", rule: "Never contact pat@bigco.example or their team" });
-  propose("Never contact sam@bigco.example or their team");
+  setStandard(t.f, "acme", { key: "reach.company.exclude", rule: "Never contact +1 415 555 0134 or their team" });
+  propose("Never contact +1 415 555 0199 or their team");
   await showSheet(t.f, "acme");
   const kept = yes("reach.company.exclude=1");
   expect(kept).toMatchObject({ kind: "approved", corrected: [], same: ["rules.reach.company.exclude"] });
-  propose("Never contact sam@bigco.example or their team");
+  propose("Never contact +1 415 555 0199 or their team");
   expect(yes("reach.company.exclude=2")).toMatchObject({ corrected: [{ key: "rules.reach.company.exclude" }], same: [] });
-  expect(loadStandards(t.f, "acme")[0]!.rule).toContain("sam@");
+  expect(loadStandards(t.f, "acme")[0]!.rule).toContain("0199");
 });

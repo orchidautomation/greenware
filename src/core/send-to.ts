@@ -616,6 +616,7 @@ function lineOf({ step, says, field, task, but, built }: Known): SendLine {
     ...(gets?.kind === "nobody" ? ["Greenware can't tell whether it only reads."] : []),
     ...(built?.blind && gets?.kind !== "nobody" ? [BLIND[built.blind]] : []),
     ...(built?.owner && says && !changes ? ["Not checked against your rep list."] : []),
+    ...(changes ? ["Check in Clay who that is: the confirmed list holds CRM owners."] : []),
     ...(built?.also ? [`It also holds ${built.also.join(", ")}: check whether they get it too.`] : []),
   ];
   // Said without a warning: a subject or a body that changes by row is what most messages have.
