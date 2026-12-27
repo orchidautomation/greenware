@@ -289,7 +289,9 @@ Goes ahead without past results, in your words: "We have no checked list of past
 
 Greenware takes a few plain sentences this way: "We have no past results", "We don't have any past results", "No historical data yet", each with or without "yes", "approve" or "go ahead". Your sentence is kept as you typed it, and Gate B shows `Not checked against past results, because "We have no checked list of past results" (A2)` for the checks that had no data. It is a yes to the missing data only: a risk or anything else on the list that you weren't shown is still shown first, and the command it prints keeps your sentence.
 
-Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and ends in the command that goes ahead without the data.
+Anything else ("go ahead without it", "we can't share this", "I don't want this") approves nothing, because it could be about something else or an objection. The message says what to type, and has the command that goes ahead without the data. Your words are the reason in it. When they ask something, or say no or wait ("don't skip it"), it has a blank to fill in instead. The message ends in `gw reject`, unless your words clearly say to go on.
+
+In the popup or on the board you can also type `approve` after other words, such as "Skip it, it's only a pilot". They are then set aside and aren't your reason, and Gate B shows them: `Not checked against past results: Gate A was approved with no reason given. Written there: "Skip it, it's only a pilot" (A2)`.
 
 If something is missing, nothing is approved, and one message names all of it:
 
@@ -1567,7 +1569,7 @@ gw resume            # go on with every play whose run died, one after another
 gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. A play that still waits, and whose background process went down with the machine, gets a new one. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume

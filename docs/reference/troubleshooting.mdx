@@ -15,7 +15,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | --- | --- | --- |
 | `1` | The command failed or was refused. The message says why: find it in the next table. | [`plan_upgrade_required`](#quota_exceeded-or-plan_upgrade_required-exit-1) |
 | `2` | A command, flag or setting is mistyped. | [a mistyped command or flag](#a-mistyped-command-or-flag), [`GW_CLAY must be one of live, twin`](#gw_clay-must-be-one-of-live-twin-exit-2) |
-| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway) |
+| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway), [a process no longer answers](#a-process-has-a-play-and-no-longer-answers) |
 | `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
 | `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
 | `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
@@ -1866,6 +1866,22 @@ One of that play's files, or one of its client's, can't be read. The line stays 
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw status`, `gw board` and an open `gw watch` say `interrupted · <stage> stopped partway` within a second or two, and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage and within 24 hours; `gw retry <client>/<play>` does it now, and [`gw resume`](/reference/cli#gw-resume) does it for every play whose run died. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
+### A process has a play and no longer answers
+
+```txt
+gw: acme/lookalikes-01: pid 48213 on studio has it and no longer answers: its last sign of life was at 2026-12-27T09:14:02.118Z. Nothing goes on while it has the play. To end it and go on: gw stop acme/lookalikes-01 --force --comment "<why>", then gw retry acme/lookalikes-01
+```
+
+A `gw` process holds the play, is still there, and has stopped working: it was suspended with Ctrl-Z, or it hangs. No other `gw` takes the play from it, so nothing goes on. `gw run` without a play exits `3` for it, and `gw inbox` lists it. If you suspended it, `fg` in that terminal lets it go on. Otherwise run the two commands. When the process is on another computer, run them there; the message names it.
+
+"Is dated …, ahead of this computer's clock" means that a clock was changed since. Check the time on both computers first.
+
+A process that works is never named: gw watches it for up to 45 seconds, longer than it takes to give a sign of life, also right after the computer slept.
+
+### "a process gw can't name (… can't be read)"
+
+The play's lock file is there and `gw` can't read it, so it can't tell which process has the play. Usually another user on this computer started it: run `gw` as that user, or make the file readable. While the file is still being written, the play counts as running. Once nothing has written it for 11 minutes, `gw run` says "Make that file readable" and exits `3`. Remove the file only when no `gw` runs that play (`ps aux | grep gw`).
+
 ### `gw resume` left a play
 
 It goes on only with runs that died, and prints why it left each other play:
@@ -1873,7 +1889,8 @@ It goes on only with runs that died, and prints why it left each other play:
 - "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown.
 - "waits for your decision at Gate …" or "waits for you": it needs an answer, not a run. `gw show <client>/<play>` has the command.
 - "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back.
-- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now.
+- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now. "The process that sat the wait out was gone, so another one does now" means `gw resume` just started one.
+- "Waiting until …. No process sits that wait out, and none could be started": it won't go on by itself. Fix the reason in brackets, or run the `gw run` command it names once that time has passed.
 - "ready, and no run of it died": nobody started it, or it was left for you to start. `gw run <client>/<play>`.
 - "damaged …": its `state.json` can't be read, or its signature doesn't verify. Restore the file from git, or move the play's folder aside; the command exits `1` until then.
 - "… stopped partway at …. That is more than 24 hours ago": it isn't started again by itself. `gw retry <client>/<play>`.
@@ -2301,10 +2318,10 @@ gw: Nothing was approved: "We can't share this" isn't a plain yes, and approving
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 This plan would check itself against a list of past results (A2), and none is on file. If you have none, say so: type "We have no past results". …
-If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…
+If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
 ```
 
-The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the last command: it keeps your words as the reason. If you meant something else, send the plan back with the `gw reject` command in the message.
+The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: it keeps your words as the reason. When your words ask something, or say no or wait, it has `<why there are none>` for you to fill in, because Gate B quotes the reason as yours. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
 
 ### "Gate A needs gold data"
 

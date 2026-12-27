@@ -127,7 +127,7 @@ acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
 - `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in (`gw status` exits `1` when a play is damaged), so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
-- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged). With a play named, they exit `4` when another process holds it; `gw run` without one leaves that play alone, exits `0`, and lists it in `alreadyRunning` instead of `results`.
+- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged). With a play named, they exit `4` when another process holds it; `gw run` without one leaves that play alone, exits `0`, and lists it in `alreadyRunning` instead of `results`. When that process no longer answers, `gw run` exits `3` and lists the play in `notAnswering`.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
 ## The inbox digest
@@ -189,6 +189,7 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
 | A play says `interrupted · … stopped partway` (`status: running`, `run.state: stale` in `--json`) | The run was killed (reboot, killed job) | Nothing: the next `gw run` goes on with it. `gw resume` does it now for every such play, `gw retry <client>/<play>` for one |
+| `… has it and no longer answers` in the log, and `gw run` exits 3 | The process that has the play is suspended or hung | Run the `gw stop … --force` it prints, then `gw retry` ([details](/reference/troubleshooting#a-process-has-a-play-and-no-longer-answers)) |
 | `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
 | `the factory's signing secret (.greenware/secret) is missing` | A fresh clone of the factory repo | Copy the original secret in, or run from the factory's own machine |
 | `state.json was modified outside the engine (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |

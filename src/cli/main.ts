@@ -17,7 +17,8 @@ import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { holderName, inspectRun, knownPid } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid, looksSilent } from "../core/lease.ts";
+import type { SilentRun } from "../core/silent.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
@@ -808,6 +809,16 @@ function unreferencedBuildEvidence(f: Factory, ref: PlayRef): string[] {
 
 const playState = (p: PlayState) => ({ stage: p.stage, status: p.status });
 
+/** Said on stderr before a wait that a person or a script would otherwise wonder about. */
+const sayWatching = (x: SilentRun[], ms: number): void =>
+  console.error(`Checking whether ${[...new Set(x.map((r) => holderName(r.lease)))].join(" and ")} still answer${x.length === 1 ? "s" : ""} (up to ${Math.ceil(ms / 1000)} s): ${x.map((r) => refString(r.ref)).join(", ")}`);
+
+/** For the inbox: looks at every play whose process has said nothing for too long, so the list has those that don't answer. */
+async function watchForSilent(f: Factory, client?: string): Promise<void> {
+  const { silentCandidates, watchSilent } = await import("../core/silent.ts");
+  await watchSilent(f, silentCandidates(f, client), sayWatching);
+}
+
 /** Severity for `gw run` over several plays: a failure, then a play needing a fix, then busy, then fine. */
 function worse(a: number, b: number): number {
   const rank = (c: number) => (c === 1 ? 3 : c === 3 ? 2 : c === 4 ? 1 : c === 0 ? 0 : 3);
@@ -1129,6 +1140,16 @@ async function main(argv: string[], io: Io): Promise<number> {
         const due = new Set(listPlays(f).filter((x) => statuses.includes(x.status)).map(refString));
         return damaged.filter((d) => due.has(d.ref)).map((d) => ({ command: "run", ref: d.ref, ok: false, error: { code: "refused", message: `it is damaged: ${d.problem}` } }));
       };
+      /**
+       * The plays among these whose process has them and doesn't answer: said, and exit 3, or a scheduled gw run would end
+       * well every time while the play stands still. Last, because it may take a moment to be sure.
+       */
+      const silent = async (refs: PlayRef[]) => {
+        const { silentMessage, stopCommand, watchSilent } = await import("../core/silent.ts");
+        const found = await watchSilent(f, refs, sayWatching);
+        for (const x of found) console.error(`gw: ${refString(x.ref)}: ${silentMessage(x)}`);
+        return found.map((x) => ({ ref: refString(x.ref), lease: { ...x.lease, pid: knownPid(x.lease.pid) }, message: silentMessage(x), next: x.lease.unread ? null : stopCommand(x.ref) }));
+      };
       const sayHeld = () => {
         if (io.json) return;
         for (const h of held) io.print(heldLine(h));
@@ -1149,8 +1170,9 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, r.code);
         }
         sayHeld();
-        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
-        return code;
+        const notAnswering = p.positional[0] ? [] : await silent(active);
+        if (io.json) io.emit(p.positional[0] && results[0] ? results[0] : { command: "run", results, held, ...(notAnswering.length ? { notAnswering } : {}), ...(damaged.length ? { damaged } : {}) });
+        return notAnswering.length ? worse(code, 3) : code;
       }
       if (p.positional[0]) {
         const ref = refArg(p.positional[0], f);
@@ -1167,16 +1189,21 @@ async function main(argv: string[], io: Io): Promise<number> {
       const plays = listPlays(f).filter(sound);
       const ready = plays.filter((x) => goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x)));
       /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
-      const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
-      const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
-        if (!io.json) io.print(`${refString(x)} is already being run by ${holderName(lease)}, so this gw run leaves it alone.`);
-        alreadyRunning.push({ ref: refString(x), lease: { ...lease, pid: knownPid(lease.pid) } });
+      const inHand: { ref: PlayRef; lease: PlayBusyError["lease"]; said: boolean }[] = [];
+      const sayLeft = (x: (typeof inHand)[number]) => {
+        if (!io.json && !x.said) io.print(`${refString(x.ref)} is already being run by ${holderName(x.lease)}, so this gw run leaves it alone.`);
+        x.said = true;
+      };
+      const leave = (ref: PlayRef, lease: PlayBusyError["lease"]) => {
+        const x = { ref, lease, said: false };
+        inHand.push(x);
+        if (!looksSilent(lease)) sayLeft(x); // else once it is known whether that process still answers
       };
       for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
         const run = inspectRun(f, x);
         if (run.state === "live" && run.lease) leave(x, run.lease);
       }
-      if (!ready.length && !alreadyRunning.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      if (!ready.length && !inHand.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
@@ -1216,8 +1243,12 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(damaged.length ? { damaged } : {}) });
-      return code;
+      const notAnswering = await silent(inHand.map((x) => x.ref));
+      const others = inHand.filter((x) => !notAnswering.some((n) => n.ref === refString(x.ref)));
+      others.forEach(sayLeft);
+      const alreadyRunning = others.map(({ ref, lease }) => ({ ref: refString(ref), lease: { ...lease, pid: knownPid(lease.pid) } }));
+      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(notAnswering.length ? { notAnswering } : {}), ...(damaged.length ? { damaged } : {}) });
+      return notAnswering.length ? worse(code, 3) : code;
     }
     case "wait": {
       const ref = existingPlay(f, need(p.positional[0], "play"));
@@ -1259,6 +1290,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (p.bool("all") || p.bool("line")) throw new UsageError("--notify sends notices and lists nothing, so it goes without --all and --line");
         const { notifyWaiting } = await import("../core/notices.ts");
         const { failedLine, notifyLines } = await import("./notify-view.ts");
+        await watchForSilent(f, client);
         const report = await notifyWaiting(f, { client });
         if (io.json) io.emit({ command: "inbox notify", ok: !report.failed.length, ...report });
         else for (const l of notifyLines(f, report)) io.print(l);
@@ -1268,6 +1300,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
         return report.failed.length ? 1 : 0;
       }
+      // Not for the one line Herdr's tab bar asks for all the time: that goes by what was found before.
+      if (!p.bool("line")) await watchForSilent(f, client);
       const items = listInbox(f, { client, includeHidden: p.bool("all") });
       if (p.bool("line")) {
         const line = inboxLine(items.filter((x) => !x.ack));

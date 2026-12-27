@@ -485,7 +485,7 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
 }
 
 function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
-  refreshHeld();
+  refreshHeld(timeoutMs);
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {

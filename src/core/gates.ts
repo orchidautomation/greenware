@@ -24,7 +24,7 @@ import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeComman
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, wordsSetAside, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
 import { gateReviewLines } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
@@ -36,7 +36,7 @@ import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
-import { isNoReason, saysNoPastResults } from "./no-data.ts";
+import { isNoReason, saysNoPastResults, saysToGoOn } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
@@ -634,7 +634,9 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const waivedHoldoutIds = standing ? [] : notPassedWaived;
   // A failed verdict is a result.
   const notCheckedIds = notPassedWaived.filter((id) => verdictFor(id)?.status !== "failed");
-  const notChecked = gateA?.waiveGold && notCheckedIds.length ? { ids: notCheckedIds, because: gateA.waiveGold } : null;
+  // Approved on their plain yes: words they typed first and set aside, or let stand, are no reason, and Gate B still shows them.
+  const wrote = gateA?.waiveGold || !gateA?.acceptedByYes?.some((x) => x.kind === "gold") ? "" : wroteBeside(gateA.comment);
+  const notChecked: NotChecked | null = !notCheckedIds.length ? null : gateA?.waiveGold ? { ids: notCheckedIds, because: gateA.waiveGold } : wrote ? { ids: notCheckedIds, wrote } : null;
   // ORCHID-244: any holdout that did not verify (even when gold was supplied at Gate A, e.g. thin gold) still
   // needs a person's reason on record before publishing. Failed holdouts are already gated by --accept-failed.
   const unverifiedHoldouts = holdouts
@@ -658,8 +660,16 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   };
 }
 
+/** Checks that had no data, with the person's reason for that, or what else they wrote at Gate A when they gave none. */
+export type NotChecked = { ids: readonly string[] } & ({ because: string } | { wrote: string });
+
 /** What Gate B says of checks a person went ahead without at Gate A, in the words they gave. */
-export const notCheckedLine = ({ ids, because }: { ids: readonly string[]; because: string }): string => `Not checked against past results, because "${oneLine(because)}" (${ids.join(", ")})`;
+export const notCheckedLine = (x: NotChecked): string =>
+  `Not checked against past results${"because" in x ? `, because "${oneLine(x.because)}"` : `: Gate A was approved with no reason given. Written there: "${oneLine(x.wrote)}"`} (${x.ids.join(", ")})`;
+
+/** What a Gate A comment says beside a yes and the answers to its decisions, words set aside included. */
+const wroteBeside = (comment: string | undefined): string =>
+  linesOf(comment ?? "").map((line) => wordsSetAside(line) ?? line).filter((line) => !isGateYes(line, "A") && !takesRecommendations(line) && !numberedAs(line)).join("; ");
 
 /**
  * Which of the client's standards apply to this workflow's plan (ORCHID-439). Publishing with zero applied
@@ -1396,8 +1406,10 @@ function wordsWithout(f: Factory, state: PlayState, words: string): { without: s
 
 /**
  * A refusal of the words beside a reason for missing past results keeps that reason. Where none was given, the refusal
- * says what to type and ends in the command that goes ahead without that data, so whatever a person wrote about it, one
- * more step takes them on. Their own words are the reason in it, unless they ask something, or say no or wait.
+ * says what to type and prints the command that goes ahead without that data, so whatever a person wrote about it, one
+ * more step takes them on. Their own words are the reason in it. Where they ask something, or say no or wait, it has a
+ * blank: gw never puts a reason in their mouth, because Gate B would quote it as theirs. An agent may run whatever comes
+ * last, so that is the command that sends the plan back, unless their words clearly say to go on.
  */
 function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string, without: string[], flags: ApprovalFlags): WordsRefused {
   const ids = withoutGold(f, state);
@@ -1413,11 +1425,17 @@ function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string
   const reason = isNoReason(said) || about.some((x) => isNoReason(x) || asksToWait(x)) || isBareAcknowledgement(said) || isPlaceholder(said) ? null : said;
   const open = openDecisions(f, state).filter((d) => e.parts.open.includes(d.name));
   const comment = [...e.parts.settled, ...open.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].join("\n");
-  const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_PAST_RESULTS }, comment || undefined, flags.asIs === true);
-  return new WordsRefused(why, `${commands} ${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them"}: ${go}`, e.words, e.canStand, parts, e.isReason);
+  const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_REASON }, comment || undefined, flags.asIs === true);
+  const goesAhead = `${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them, with your reason filled in"}: ${go}`;
+  if (saysToGoOn(said)) return new WordsRefused(why, `${commands} ${goesAhead}`, e.words, e.canStand, parts, e.isReason);
+  const back = /(?:^| )(To send it back(?: with your words)?: gw reject [\s\S]*)$/.exec(commands);
+  const rest = back ? commands.slice(0, back.index) : commands;
+  return new WordsRefused(why, `${rest ? `${rest} ` : ""}${goesAhead}. ${back?.[1] ?? `To send it back: ${rejectCommand(state, "A", e.words, flags)}.`}`, e.words, e.canStand, parts, e.isReason);
 }
 
 const NO_PAST_RESULTS = "We have no past results";
+/** For the person to fill in: gw refuses it as typed (isPlaceholder). */
+const NO_REASON = "<why there are none>";
 const aboutGold = (ids: readonly string[]): string => `This plan would check itself against a list of past results (${ids.join(", ")}), and none is on file. If you have none, say so: type "${NO_PAST_RESULTS}".`;
 const goldMeans = (ids: readonly string[]): string => `the past results to check the play against (${ids.join(", ")}) → it goes ahead without them, and Gate B says why`;
 
@@ -1431,7 +1449,7 @@ function refuseNoGoldReason(f: Factory, state: PlayState, d: GateDecision, flags
   const ids = withoutGold(f, state);
   throw new WordsRefused(
     `Nothing was approved: --waive-gold "${oneLine(reason)}" ${not === "question" ? "asks something" : "says no, or to wait"}, and approving ${approvingDoes(state, "A")}. ${ids.length ? aboutGold(ids) : ""}${all.also}`.trim(),
-    `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: "<why there are none>" }, d.comment, d.asIs === true)}. To send it back: ${rejectCommand(state, "A", "", flags)}.`,
+    `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: NO_REASON }, d.comment, d.asIs === true)}. To send it back: ${rejectCommand(state, "A", "", flags)}.`,
     reason,
     true,
     undefined,
