@@ -49,7 +49,8 @@ test("a retry that fails with the same errors: the errors come first, and a retr
     await advance(t.f, ref, { runner });
     const again = next(ref);
     expect([SAME.exec(again.reason)?.[1], again.command, again.needsHuman]).toEqual([times, "gw logs acme/p --errors", true]);
-    expect(again.reason).toContain("gw retry ended in");
+    // No command is named: signing in to Clay starts a play again too, and nobody typed gw retry then.
+    expect(again.reason).toStartWith("This play ended in the same stop");
     expect(again.reason).toContain("research.md is missing the heading");
     expect(others(again)).toEqual(["gw retry acme/p", 'gw stop acme/p --comment "<why>"']);
   }
@@ -74,7 +75,7 @@ test("a stop that names what to do first keeps its command, and says it was the 
   expect([again.command, SAME.exec(again.reason)?.[1]]).toEqual([first.command, "2"]);
   // What it asks for is the headline; that it was the same stop comes after.
   expect(again.reason).toStartWith(first.reason.replace(/\.$/, ""));
-  expect(others(again)).toEqual(others(first));
+  expect(others(again)).toEqual([...others(first)!, 'gw stop acme/p --comment "<why>"']);
 });
 
 test("a to-do the stop asks for, once recorded done, makes the next retry a new one", async () => {
@@ -124,7 +125,7 @@ test("a reopening that leads back to the same Build stop asks for other words th
   await advance(t.f, ref, { runner });
   const again = next(ref);
   expect([SAME.exec(again.reason)?.[1], again.command]).toEqual(["2", "gw logs acme/p --errors"]);
-  expect(again.reason).toStartWith("gw reopen ended in");
+  expect(again.reason).toStartWith("This play ended in the same stop");
   // gw retry is refused at this stop, so it isn't offered.
   expect(() => resetForRetry(t.f, ref)).toThrow("retrying it changes nothing");
   expect(others(again)).toEqual([REOPEN, first.command, 'gw stop acme/p --comment "<why>"']);

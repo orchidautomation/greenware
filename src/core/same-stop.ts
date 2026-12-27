@@ -45,7 +45,7 @@ export function startedAgain(before: PlayState, by: StartedBy): Pick<PlayState, 
   const others = (before.startedAgain ?? []).filter((x) => x.stage !== before.stage);
   const attempt = before.attempts.at(-1);
   const passed = attempt?.stage === before.stage && PASSED.has(attempt.outcome);
-  return { startedAgain: [...others, { stage: before.stage, key, by, times: again ? again.times + 1 : 1, ...(passed ? { passed } : {}), ...(by === "gw reopen" || again?.reopened ? { reopened: true } : {}) }] };
+  return { startedAgain: [...others, { stage: before.stage, key, times: again ? again.times + 1 : 1, ...(passed ? { passed } : {}), ...(by === "gw reopen" || again?.reopened ? { reopened: true } : {}) }] };
 }
 
 /**
@@ -61,11 +61,11 @@ function onRecord(f: Factory, play: PlayState): boolean {
   return [...calls, ...resolved].some((c) => c.callId === call && c.resolution?.outcome === "did-not-happen");
 }
 
-/** How often in a row the play has stopped here the same way, what started it last, and whether a reopening was among them; null the first time. */
-export function sameStop(play: PlayState): { by: StartedBy; times: number; reopened: boolean } | null {
+/** How often in a row the play has stopped here the same way, and whether it was reopened in between; null the first time. */
+export function sameStop(play: PlayState): { times: number; reopened: boolean } | null {
   const key = stopKey(play);
   const last = key ? play.startedAgain?.find((x) => x.stage === play.stage && x.key === key) : undefined;
-  return last ? { by: last.by, times: last.times + 1, reopened: last.reopened ?? false } : null;
+  return last ? { times: last.times + 1, reopened: last.reopened ?? false } : null;
 }
 
 const COMMENT = / --comment (?:'[^']*'|"[^"<]*")/;
@@ -93,7 +93,8 @@ export function notAgain(f: Factory, play: PlayState, n: Next): Next {
   const same = n.command ? sameStop(play) : null;
   if (!same || onRecord(f, play)) return n;
   const ref = refString(play);
-  const said = `${same.by} ended in the same stop as last time (${same.times} times now)`;
+  // Which command started it isn't said: gw client login and gw todo recreate start a play again through gw retry's code.
+  const said = `This play ended in the same stop as last time (${same.times} times now)`;
   const likely = "so the same again will most likely end here too";
   const logs = { action: "logs" as const, command: `gw logs ${ref} --errors`, needsHuman: true };
   const others = (n.alternatives ?? []).filter((a) => a.action !== "logs");
@@ -110,7 +111,6 @@ export function notAgain(f: Factory, play: PlayState, n: Next): Next {
     const again: Next = { action: "retry", command: n.command, needsHuman: true, reason: "to try once more, best after a change in what the stage reads" };
     return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [again, ...others, ...(planMayHelp(play) ? [reopening(play, "A")] : []), stop] };
   }
-  // The stop names what it needs (a to-do, a login, a limit): that comes first, and its commands stay as they are. Ending
-  // the play isn't offered: at Publish, a version sent earlier may still go live.
-  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first` };
+  // The stop names what it needs (a to-do, a login, a limit): that comes first, and its commands stay.
+  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first`, alternatives: [...(n.alternatives ?? []), stop] };
 }
