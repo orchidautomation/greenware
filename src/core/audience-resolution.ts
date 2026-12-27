@@ -387,7 +387,7 @@ export function validateAudienceResolution(dir: string, facts: WorkspaceFacts | 
   try {
     const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
-    res = { roles: rawRoles(dir, parsed.data.roles) };
+    res = { ...parsed.data, roles: rawRoles(dir, parsed.data.roles) };
   } catch {
     return [`${AUDIENCES_FILE} isn't valid JSON`];
   }
@@ -650,7 +650,7 @@ export function takeBackAudienceResolution(dir: string, facts: WorkspaceFacts | 
   let kept: AudienceResolution;
   try {
     kept = AudienceResolutionSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-    kept = { roles: rawRoles(dir, kept.roles) };
+    kept = { ...kept, roles: rawRoles(dir, kept.roles) };
   } catch {
     return; // never completed: all of it is the agent's
   }
@@ -704,7 +704,7 @@ export function completeAudienceResolution(dir: string, facts: WorkspaceFacts | 
   const parsed = AudienceResolutionSchema.safeParse({ roles, ...reasons });
   if (!parsed.success) return parsed.error.issues.map((i) => `${AUDIENCES_FILE}: ${i.path.join(".") || "root"}: ${i.message}`);
 
-  const after = `${JSON.stringify({ roles: shownRoles(dir, parsed.data.roles) }, null, 2)}\n`;
+  const after = `${JSON.stringify({ ...parsed.data, roles: shownRoles(dir, parsed.data.roles) }, null, 2)}\n`;
   if (after !== before) rewriteKeepingDate(path, after);
   if (research === "regular") {
     const file = join(dir, "research.md");

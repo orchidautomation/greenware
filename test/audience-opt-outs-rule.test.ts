@@ -213,13 +213,17 @@ for (const [kindName, kind] of Object.entries(KINDS) as Array<[string, Kind]>) {
           if (gone.length) expect(bad[gate][0]!.text).toContain(number);
         }
         if (gone.length) expect(texts.page).toMatch(new RegExp(`^acme's audience map: [^?✓]*\\? Never contact: ${number}`));
+        // A person said that the list is an opt-out, whatever Clay does to it since.
+        expect(texts.page).not.toMatch(/"Do not contact" \([^)]*\), which a person said isn't one/);
         const misses = (id: string) => was.some((x) => !byPlay(clay, f, id).includes(x));
         const behind = playsWithoutOptOuts(f, "acme");
         const own = kind.listed && !("old" in kind) ? ([["p-own-live", behind.published], ["p-own-built", behind.pastGateA]] as const) : [];
         for (const [id, list] of [["p-live", behind.published], ["p-built", behind.pastGateA], ...own] as const) {
           // Its filter was written before the change: it leaves out everybody still, or it is named.
           expect([id, list.includes(`acme/${id}`)]).toEqual([id, misses(id)]);
-          for (const where of ["page", "A", "B"] as const) if (misses(id) && !(where === "B" && id === "p-built")) expect([where, texts[where]]).toEqual([where, expect.stringContaining(`acme/${id}`)]);
+          // In the very line that says who dropped out, where somebody did; a gate also lists the client's other plays, which says nothing of this.
+          const named = (gate: "A" | "B") => (gone.length ? bad[gate] : gates[gate].filter((l) => l.text.startsWith("Audience map:"))).map((l) => l.text).join("\n");
+          if (misses(id)) for (const [where, text] of [["page", texts.page], ["A", named("A")], ...(id === "p-built" ? [] : [["B", named("B")]])]) expect([where, text]).toEqual([where, expect.stringContaining(`acme/${id}`)]);
         }
         if (misses("p-built")) expect(texts.B).toMatch(/Clay refuses a filter this plan leaves people out by|this plan doesn't leave out never contact/);
 

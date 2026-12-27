@@ -934,6 +934,27 @@ describe("no reading of Clay lets anybody back in without saying so first", () =
     expect(first(f)).toStartWith("9 people you agreed to leave out no longer are");
   });
 
+  test("what Clay refused stays dropped, and said, while Clay can't be asked again", async () => {
+    const { f, clay } = await agreed(subscribed("text"));
+    clay.edit((w) => { w.refuses = ["sub"]; w.unlisted = ["sub"]; });
+    await recheckAudienceMap(f, "acme", {});
+    const { filter } = never(f).cut!;
+    expect(JSON.stringify(filter)).not.toContain('"sub"');
+    clay.edit((w) => { w.fails = ["search-count --entity-type people --filter"]; });
+    await recheckAudienceMap(f, "acme", {});
+    expect(never(f).cut!.filter).toEqual(filter);
+    expect(first(f)).toContain("you agreed to leave out no longer");
+    expect(audienceMapWarnings(map(f)).join(" ")).toMatch(/couldn't check whether Clay still takes what was agreed/i);
+  });
+
+  test("an answer refuses a list that Clay refuses to ask for", async () => {
+    const { f, clay } = await agreed(subscribed("text"));
+    clay.edit((w) => { w.audiences.push(aud("vip", "Speakers", and(person("nosuch", "True")), "people")); });
+    await recheckAudienceMap(f, "acme", {});
+    expect(never(f).cut!.count).toBe(14);
+    expect(() => accept(f, { never_contact: "also Speakers" })).toThrow("Clay refuses its filter now");
+  });
+
   test("a list over a window that moves says nothing when people age out of it, and does when Clay refuses it", async () => {
     const w = messyWorkspace({ audiences: [aud("un", "Unsubscribed lately", and({ ...person("audf_last", "WithinLast", 30), timeUnit: "day" }), "people")] });
     const { f, clay } = await read(w);
@@ -1274,7 +1295,7 @@ test("a field that couldn't be read to its end is a quiet line where a plan is a
 describe("Clay that can't be read", () => {
   test("the people fields: the map says so, a yes doesn't cover them, and who is marked there is found once they can be read", async () => {
     const w = messyWorkspace();
-    w.fields.people = [{ id: "email", name: "Email", dataType: "text" }, { id: "audf_un", name: "Mail status", dataType: "text" }];
+    w.fields.people = [{ id: "email", name: "Email", dataType: "text" }, { id: "audf_dnc", name: "Do Not Contact", dataType: "boolean" }, { id: "audf_un", name: "Mail status", dataType: "text" }];
     for (const r of w.records.people) r.fields.audf_un = r.id <= 10 ? "Unsubscribed" : "Active";
     const { f, clay } = await read({ ...w, fails: ["audiences fields list --entity-type people"] });
     expect(lines(f).find((x) => x.key === "never_contact.unread")!.says).toStartWith("Couldn't be read, so no answer settles it yet: the people fields.");
