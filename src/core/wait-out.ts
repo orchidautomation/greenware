@@ -6,7 +6,7 @@ import { loginExpired } from "./cuts.ts";
 import { type Factory, factoryAt, loadClient } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { type LedgerCall, type LedgerStart, resolveCallCommand } from "./ledger.ts";
-import { ledgerSince } from "./ledger-mark.ts";
+import { ledgerSince, markLedger } from "./ledger-mark.ts";
 import { acquireLease, bootId, hostName, inspectRun, newRunId, openAttempt, procStartTime, type RunInspection, sameProcess } from "./lease.ts";
 import type { Passing } from "./passing.ts";
 import { stageDef } from "./pipeline.ts";
@@ -329,16 +329,19 @@ function heldPublish(f: Factory, play: PlayState, from: LedgerMark | undefined):
 /** Why this play may not go on by itself: a call since `from` with no known result, or a publish Clay holds. */
 function unsettled(f: Factory, play: PlayState, from: LedgerMark | undefined, startsOver: boolean): string | null {
   const c = unknownWrite(f, play, from, startsOver);
-  if (c === "ledger") return `gw can't tell which Clay calls it made, because clients/${play.client}/ledger.jsonl was replaced, cut short or can't be read since, or an older gw began it. Nothing is sent again by itself. Look in Clay for what it may have left there, then gw retry ${refString(play)}`;
+  if (c === "ledger") return `Greenware can't tell which Clay calls it made, because clients/${play.client}/ledger.jsonl was replaced, cut short or can't be read since, or an older gw began it. Nothing is sent again by itself. Look in Clay for what it may have left there, then gw retry ${refString(play)}`;
   if (heldPublish(f, play, from)) return `Clay holds the publish for approval, so nothing is sent again by itself. Approve or decline it in Clay, then gw retry ${refString(play)}`;
   return c && unknownWords(play, c, "phase" in c);
 }
 
-/** Where the ledger ended when the play's current work began: its last attempt or, for Publish, which has none, its last start. */
-export function workBegan(play: PlayState): LedgerMark | undefined {
+/**
+ * Where the ledger ended when the play's current work began: its last attempt or, for Publish, which has none, its last
+ * start. An attempt is on record before its agent starts, so a stage with none made no call: its place is the end.
+ */
+export function workBegan(f: Factory, play: PlayState): LedgerMark | undefined {
   if (stageDef(play.stage).system) return play.began?.stage === play.stage ? play.began.ledger : undefined;
   const last = play.attempts.at(-1);
-  return last?.stage === play.stage ? last.ledger : undefined;
+  return last?.stage === play.stage ? last.ledger : markLedger(f, play.client);
 }
 
 /** Whether the play's agent started test runs since `from`: an agent that starts over may run them again. Ones with no clear answer are unknownWrite's. */
@@ -415,7 +418,7 @@ export function afterDeath(f: Factory, closed: PlayState, from: LedgerMark | und
 }
 
 /** Whether a play stopped here for a person: its wait ran out, its run died twice, or a call to Clay has no known result. */
-export const gaveUp = (play: PlayState): boolean => play.status === "blocked" && / stopped waiting: | was cut off |` may or may not have reached Clay, | Clay holds the publish for approval, |gw can't tell which Clay calls it made, /.test(play.statusMessage ?? "");
+export const gaveUp = (play: PlayState): boolean => play.status === "blocked" && / stopped waiting: | was cut off |` may or may not have reached Clay, | Clay holds the publish for approval, |Greenware can't tell which Clay calls it made, /.test(play.statusMessage ?? "");
 
 /** The plays of a client whose stage waits for its Clay login. */
 export const awaitsClayLogin = (play: PlayState, clientId: string): boolean => play.client === clientId && loginWait(play)?.source === "clay";

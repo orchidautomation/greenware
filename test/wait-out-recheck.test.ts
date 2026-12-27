@@ -100,7 +100,7 @@ describe("which calls a run made is read from where the ledger ended, never from
       const { agents, play } = await buildThatDrops(() => writeFileSync(ledgerPath(t.f, "acme"), change(readFileSync(ledgerPath(t.f, "acme"), "utf8"))));
       expect(agents).toBe(1);
       expect(play).toMatchObject({ stage: "build", status: "blocked" });
-      expect(play.statusMessage).toContain("gw can't tell which Clay calls it made");
+      expect(play.statusMessage).toContain("Greenware can't tell which Clay calls it made");
       expect(play.statusMessage).toContain("gw retry acme/p-01");
     });
   }
@@ -114,7 +114,7 @@ describe("which calls a run made is read from where the ledger ended, never from
     const play = await advance(t.f, ref, { mayGoOn: stillGoesOn(t.f), runner: { name: "scripted", runStage: async () => (ran++, dropped) } });
     expect(ran).toBe(0);
     expect(play.status).toBe("blocked");
-    expect(play.statusMessage).toContain("gw can't tell which Clay calls it made");
+    expect(play.statusMessage).toContain("Greenware can't tell which Clay calls it made");
   });
 
   test("only what comes after the mark is the run's", () => {

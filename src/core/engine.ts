@@ -436,7 +436,7 @@ function recoverIfRunning(f: Factory, play: PlayState, before?: RunInspection): 
 /** recoverIfRunning for a driver nobody told to go on: a run that keeps dying in one stage stops for a person (wait-out.ts). */
 function carryOnIfDead(f: Factory, play: PlayState, before?: RunInspection): PlayState {
   if (play.status !== "running") return play;
-  return afterDeath(f, recoverIfRunning(f, play, before), workBegan(play));
+  return afterDeath(f, recoverIfRunning(f, play, before), workBegan(f, play));
 }
 
 /**
@@ -457,7 +457,7 @@ export function recoverInterrupted(f: Factory, ref: PlayRef, reason?: string): P
     const play = loadPlay(f, ref);
     if (play.status !== "running") return play;
     const why = staleReason(play, run);
-    return afterDeath(f, closeInterrupted(f, play, reason ? `${reason} (${why})` : why, true), workBegan(play));
+    return afterDeath(f, closeInterrupted(f, play, reason ? `${reason} (${why})` : why, true), workBegan(f, play));
   } finally {
     lease.release();
   }

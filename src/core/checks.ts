@@ -803,7 +803,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   // It isn't live. A publish gw was killed in may still wait in Clay for approval, and no Clay command lists those.
   const { interrupted, inFlight } = readLedger(f, play.client);
   const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
-  if (unanswered) return { ok: false, final: true, error: `gw was cut off while it asked Clay to publish ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
+  if (unanswered) return { ok: false, final: true, error: `Greenware was cut off while it asked Clay to publish ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);
