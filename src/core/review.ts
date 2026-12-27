@@ -306,7 +306,7 @@ function questionLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
-  const ledger = ledgerNotes(f, play.client).map((text): ReviewLine => ({ text, tone: "bad" }));
+  const ledger = ledgerNotes(f, play).map((text): ReviewLine => ({ text, tone: "bad" }));
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {

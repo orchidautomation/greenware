@@ -24,6 +24,8 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, typ
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { playDamage } from "./inbox.ts";
 import { readLedger } from "./ledger.ts";
+import { ledgerNotes } from "./ledger-notes.ts";
+import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
@@ -188,6 +190,7 @@ function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
 /** Record the gate as it stands for the surface that shows it, and return the hash it printed (null when it can't be taken). */
 export function recordGatePreview(f: Factory, ref: PlayRef, gate: "A" | "B"): string | null {
   try {
+    keepSpent(f, ref); // what this review counts is on record from here on
     const fp = gateFingerprint(f, ref, gate);
     const kept = previews(f, ref, gate).filter((x) => x.hash !== fp.hash);
     writeJson(previewPath(f, ref, gate), { previews: [{ hash: fp.hash, files: fp.files, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });
@@ -1262,7 +1265,13 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const instead = d.decision === "rejected" || state.status === "done" ? ` ${changeCommand(state, d.comment?.trim() || undefined, { answers: rulingAnswers(d.comment ?? "").answers.length > 0 })}` : "";
     throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.${instead}`);
   }
-  if (d.decision === "approved") refuseDamaged(f, state, d.gate);
+  let ledger: string[] = [];
+  if (d.decision === "approved") {
+    refuseDamaged(f, state, d.gate);
+    ledger = ledgerNotes(f, state);
+    for (const note of ledger) d.report?.(note); // for one approved without looking at the gate
+    keepSpent(f, ref);
+  }
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }
@@ -1502,7 +1511,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
+  appendEvent(f, ref, "gate.decided", { gate: d.gate, decision: d.decision, comment: d.comment, ledger: ledger.length ? ledger : undefined, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined, waiveGold: approval.waiveGold, holdoutsDecision: approval.holdoutsDecision, acceptUnverified: approval.acceptUnverified, acceptFailed: approval.acceptFailed, acknowledgedLive: approval.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: approval.acknowledgedNoStandards, acknowledgedTodos: approval.acknowledgedTodos }, gateStage);
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
   // recorded once Gate B approves the verified draft, never at Gate A on an unverified plan.
   // Precedent is a convenience for later plays: its failure never undoes or strands the approval above.
@@ -1678,7 +1687,7 @@ function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unc
   }
   if (state.deliverable !== "workflow") return null;
   const approvedAt = loadApproval(f, state, "B")?.at ?? "";
-  const ledger = readLedger(f, state.client);
+  const ledger = readLedger(f, state.client, undefined, lostLines(f, state));
   const mine = (c: { ts: string; play?: string | null; stage: string; mode?: string; args: string[] }) =>
     c.play === refString(state) && c.stage === "publish" && (c.mode ?? f.config.clay) === f.config.clay && c.ts >= approvedAt && (/^workflows publish( |$)/.test(c.args.join(" ")) || /^approvals approve( |$)/.test(c.args.join(" ")));
   const answered = ledger.calls.some((c) => mine(c) && !definitelyNotAccepted({ exitCode: c.exitCode, denied: c.denied ?? undefined }));

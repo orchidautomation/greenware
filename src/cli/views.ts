@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
+import { lostLines } from "../core/spent-record.ts";
 import { isGateApproved, pendingRulings, recordGatePreview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
@@ -214,7 +215,7 @@ export function showJson(f: Factory, play: PlayState) {
 
 /** This play's Clay calls that started and never answered (ORCHID-239): Clay may have done the work and spent credits. */
 export function interruptedClayCalls(f: Factory, play: PlayState): LedgerStart[] {
-  return readLedger(f, play.client).interrupted.filter((s) => s.play === refString(play));
+  return readLedger(f, play.client, undefined, lostLines(f, play)).interrupted.filter((s) => s.play === refString(play));
 }
 
 /** The warning `gw show` prints for them, or null. */

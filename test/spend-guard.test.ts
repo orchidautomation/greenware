@@ -131,8 +131,12 @@ function live(stage: "verify" | "build" | "document" = "verify") {
   return { o, play, at, set, setAll, answer, named, row, call, lost, calls, spent, workflow, trigger, graph, clay: (...args: string[]) => clayx(args, o) };
 }
 
+/** Leaves the ledger as the only account of what was spent: the plays' own signed copies would put back what a test takes out of it. */
+const ledgerAlone = () => rmSync(join(t.f.root, ".greenware", "spent"), { recursive: true, force: true });
+
 /** Moves everything in the ledger, and the runs Clay holds, `seconds` into the past. */
 function later(seconds: number): void {
+  ledgerAlone();
   const path = ledgerPath(t.f, "acme");
   if (existsSync(path)) writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"(ts|deadline)":"([^"]+)"/g, (_, key: string, ts: string) => `"${key}":"${new Date(Date.parse(ts) - seconds * 1000).toISOString()}"`)
     .replaceAll(/"(createdAt|through|newest)":(\d+)/g, (_, key: string, ms: string) => `"${key}":${Number(ms) - seconds * 1000}`));
@@ -1164,6 +1168,7 @@ describe("fourth review", () => {
     for (let cut = calls[0]! + 1; cut <= lines.length; cut++) {
       // Killed after this many lines, partway through the next one.
       writeFileSync(path, `${lines.slice(0, cut).join("\n")}\n${(lines[cut] ?? "").slice(0, 40)}`);
+      ledgerAlone();
       fits(d);
       const { total } = d.spent();
       expect([cut, total >= (cut > calls[1]! ? 145 : 25), total <= 145]).toEqual([cut, true, true]);

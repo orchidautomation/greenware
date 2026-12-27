@@ -343,7 +343,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
       const allowTables = gate === "A" && play.deliverable === "workflow" ? loadPrereqs(dir)?.existingTables ?? [] : [];
       if (play.deliverable !== "workflow") {
-        if (gate === "A") for (const l of ledgerNotes(f, play.client)) say(l, bold);
+        if (gate === "A") for (const l of ledgerNotes(f, play)) say(l, bold);
         say(plainText(play.statusMessage ?? ""));
         say(plainText(clayTarget(f, play)));
         if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B")) say(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);

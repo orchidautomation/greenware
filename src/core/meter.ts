@@ -5,6 +5,7 @@ import { edgesContent, nodeContent } from "./graph-diff.ts";
 import { canonical } from "./integrity.ts";
 import { ledgerPath } from "./ledger.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
+import { keepSpent, wholeLines } from "./spent-record.ts";
 import type { PlayState } from "./schemas.ts";
 
 /**
@@ -172,7 +173,7 @@ export function costShape(graph: unknown, workflowId: string, triggers: readonly
 /** Milliseconds since a ledger time. One over a minute ahead means the clock was set back since: any wait from it is over. */
 export const since = (ts: number): number => (ts - Date.now() > 60_000 ? Infinity : Date.now() - ts);
 
-interface MeterLine {
+export interface MeterLine {
   phase?: string;
   callId?: unknown;
   play?: unknown;
@@ -206,7 +207,7 @@ const QUIET_MS = 2_000;
  * a git checkout or a restored backup can keep a file's size and modification time, so the lines are kept only for a file
  * that has been quiet for a moment, and while it has the same change time, which no tool can set.
  */
-function meterLines(path: string): MeterLine[] {
+export function meterLines(path: string): MeterLine[] {
   if (!existsSync(path)) {
     requireReadable(path); // a link whose file is gone is no empty ledger
     return [];
@@ -218,7 +219,7 @@ function meterLines(path: string): MeterLine[] {
   if (hit?.file === file) return hit.lines;
   const lines: MeterLine[] = [];
   for (const text of readFileSync(path, "utf8").split("\n")) {
-    if (!text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
+    if (!text.includes('"callId":') && !text.includes('"starts":') && !text.includes('"started":') && !text.includes('"phase":"metered"') && !text.includes('"phase":"resolved"') && !text.includes('"class":"spend"')) continue;
     try {
       const line: unknown = JSON.parse(text);
       if (line && typeof line === "object") lines.push(line as MeterLine);
@@ -282,13 +283,17 @@ function merged(prior: MeteredRun | undefined, next: Omit<RunReading, "runId" | 
   return { ...taken, cost: higher, read: { from: Math.min(from, prior.read.from), to: Math.max(to, prior.read.to) } };
 }
 
-export function readMeter(f: Factory, ref: PlayRef, mode: string): PlayMeter {
+/**
+ * What is known of the play's runs: from the ledger, and from the play's own signed copy (src/core/spent-record.ts) where
+ * the ledger has lost some of it. `ledgerOnly` leaves the copy out, to say what the ledger alone holds.
+ */
+export function readMeter(f: Factory, ref: PlayRef, mode: string, { ledgerOnly = false } = {}): PlayMeter {
   const play = refString(ref);
   const state = loadPlay(f, ref);
   const runs = new Map<string, MeteredRun>();
   const calls = new Map<string, Call>();
   const listed = new Map<string, RunsListed>();
-  const lines = meterLines(ledgerPath(f, ref.client));
+  const lines = ledgerOnly ? meterLines(ledgerPath(f, ref.client)) : wholeLines(f, state);
   // What an earlier play of the same name spent isn't this one's. By position, so a clock set back later hides nothing.
   const born = Date.parse(state.createdAt);
   const first = born > Date.now() ? 0 : lines.findIndex((l) => Date.parse(String(l.ts)) >= born);
@@ -394,7 +399,9 @@ export function recordRuns(f: Factory, ref: PlayRef, mode: string, asked: number
     return news ? [{ id, workflowId, ...run }] : [];
   });
   const further = listed && canonical(listed) !== canonical(known.listed.get(listed.workflowId) ?? { workflowId: listed.workflowId });
-  if (runs.length || further) appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: new Date(now).toISOString(), took: Math.max(0, now - asked), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  if (!runs.length && !further) return;
+  appendJsonl(ledgerPath(f, ref.client), { phase: "metered", ts: new Date(now).toISOString(), took: Math.max(0, now - asked), play: refString(ref), mode, args: [], runs, ...(further ? { listed } : {}) });
+  keepSpent(f, ref);
 }
 
 /** Still going, or just started: it can spend more by itself. */

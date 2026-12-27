@@ -10,7 +10,8 @@ import { copyFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, lostClients, PACKAGE_ROOT } from "../core/factory.ts";
-import { unreadLines } from "../core/ledger-notes.ts";
+import { shortLedger, unreadLines } from "../core/ledger-notes.ts";
+import { lostLines, lostOfClient, spentRecordUnsigned } from "../core/spent-record.ts";
 import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
@@ -18,7 +19,7 @@ import { isPlayScopedEntry, readAnswers } from "../core/requirements.ts";
 import { hasFactorySecret, MISSING_SECRET_HINT } from "../core/integrity.ts";
 import { workspaceDoubt } from "../core/onboard.ts";
 import { printable } from "../core/printable.ts";
-import { listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
+import { listPlays, listPlaysWithProblems, playDir, playDirs, refString } from "../core/play.ts";
 import { workspaceFileProblem } from "../core/workspace.ts";
 import { loadPrereqs, loadSetup } from "../core/setup.ts";
 import { Herdr } from "../herdr/cli.ts";
@@ -409,6 +410,23 @@ export function sharedWorkspaceCheck(f: Factory, id: string): Check | null {
   };
 }
 
+/** A play whose own signed record holds more than the ledger does. A note: gw goes on with what the record says. */
+export function shortLedgerChecks(f: Factory, id: string): Check[] {
+  return listPlays(f, id).flatMap((play) => {
+    const short = shortLedger(f, play);
+    return short ? [{
+      name: `client ${id} ledger`,
+      ok: null,
+      detail: short,
+      fix: spentRecordUnsigned(f, play)
+        ? `put .greenware/spent/${refString(play)}.json back from a backup, or compare the play's spend with its runs in Clay`
+        : lostLines(f, play).length
+          ? `an older, emptied or new clients/${id}/ledger.jsonl is in the place of the one gw wrote: put the newest copy back if you have one. gw counts what the play's record says either way`
+          : `put a backup of clients/${id}/ledger.jsonl back if you have one; else read what the play's runs cost in Clay before you approve anything`,
+    }] : [];
+  });
+}
+
 /** Lines of the ledger that hold no record. A note: one is left by a `gw` killed as it wrote, and nothing may be lost by it. */
 export function unreadLedgerCheck(f: Factory, id: string): Check | null {
   const unread = unreadLines(f, id);
@@ -426,7 +444,7 @@ export function unreadLedgerCheck(f: Factory, id: string): Check | null {
  * and Clay may have done the work and spent credits. A note, not a failure: the record stays in the ledger.
  */
 export function interruptedCallsCheck(f: Factory, id: string): Check | null {
-  const { interrupted } = readLedger(f, id);
+  const { interrupted } = readLedger(f, id, undefined, lostOfClient(f, id));
   if (!interrupted.length) return null;
   const last = interrupted.at(-1)!;
   const n = interrupted.length;
@@ -625,6 +643,7 @@ export function runDoctor(bun = bunCheck()): Check[] {
     // The same check stops its next play from starting; here it is found before someone tries.
     const doubt = workspaceDoubt(c);
     if (doubt) checks.push({ name: `client ${id} workspace`, ok: false, detail: `${c.clayWorkspaceId} may not be ${printable(c.name)}'s, and nobody has confirmed it: ${printable(doubt)}`, fix: `gw client login ${id}` });
+    checks.push(...shortLedgerChecks(f, id));
     const unread = unreadLedgerCheck(f, id);
     if (unread) checks.push(unread);
     const interrupted = interruptedCallsCheck(f, id);
