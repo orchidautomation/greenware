@@ -126,7 +126,8 @@ export function nextFor(play: PlayState, step: Next, width = termWidth()): strin
 /**
  * The rest of the engine's status message after its first clause (requirements, gold data still missing, a
  * credit warning), dimmed and wrapped so nothing a person decides on is hidden; warnings are red.
- * The full text stays in `gw show`.
+ * Past `max` parts the rest is counted, except a part that names a flag: the decision needs it, so it is
+ * always here. The full text stays in `gw show`.
  */
 export function detailLines(play: PlayState, width = termWidth(), max = 5): string[] {
   const parts: string[] = [];
@@ -136,8 +137,9 @@ export function detailLines(play: PlayState, width = termWidth(), max = 5): stri
     else parts.push(piece);
   }
   // Wrapped, not cut: these can carry the exact flag or file the decision needs.
-  const lines = parts.slice(0, max).flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
-  if (parts.length > max) lines.push(dim(`  · ${parts.length - max} more: gw show ${refString(play)}`));
+  const kept = parts.filter((x, i) => i < max || /(^|\s)--[a-z]/.test(x));
+  const lines = kept.flatMap((x) => wrapReflow(`  · ${x}`, width, 2).map((l) => (/^warning\b/i.test(x) ? red(l) : dim(l))));
+  if (parts.length > kept.length) lines.push(dim(`  · ${parts.length - kept.length} more: gw show ${refString(play)}`));
   return lines;
 }
 

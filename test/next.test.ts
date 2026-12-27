@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { nextFor } from "../src/cli/decide.ts";
+import { detailLines, nextFor } from "../src/cli/decide.ts";
 import { boundTo, nextStep, renderNext, showFirst } from "../src/core/next.ts";
 import { reportHash } from "../src/core/verify-evidence.ts";
 import { createPlay, loadPlay, playDir, savePlay, setStatus } from "../src/core/play.ts";
@@ -220,4 +220,11 @@ test("where the gate's review isn't shown, the next step is gw show: an approval
   expect(seen.command).toEndWith(" --expect abc");
   expect(showFirst(seen)).toEqual(seen);
   expect(showFirst({ ...reject })).toEqual(reject);
+});
+
+test("a long gate message is shortened, but never by a line that names a flag the decision needs (ORCHID-799)", () => {
+  const facts = [1, 2, 3, 4].map((n) => `fact ${n} about the tests`);
+  const p = play("gate_b", "gate", ["Gate B: nothing confirmed", ...facts, "still live next to this one: approve with --ack-live wf_1", "one more fact"].join(" · "));
+  const lines = detailLines(p, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim());
+  expect(lines).toEqual([...facts.slice(0, 3).map((x) => `· ${x}`), "· still live next to this one: approve with --ack-live wf_1", `· 2 more: gw show acme/${p.id}`]);
 });
