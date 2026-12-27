@@ -277,7 +277,9 @@ export async function eventAtEveryCall(kind: Kind, event: "edit" | "publish" | "
     w.watching = true;
     await w.run();
     w.watching = false;
-    w.changedAfter = compared !== undefined && at > w.calls.map((c) => compared.test(c)).lastIndexOf(true);
+    const last = compared ? w.calls.map((c) => compared.test(c)).lastIndexOf(true) : -1;
+    // Without that read nothing was compared, so whatever is on record has to hold.
+    w.changedAfter = last >= 0 && at > last;
     if (at === calls.length) w[event]();
     const where = `${event} before call ${at} (${calls[at] ?? "none"})`;
     w.checkRecord();
