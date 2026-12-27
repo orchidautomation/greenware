@@ -116,6 +116,18 @@ describe("what an older gw wrote in a play's files", () => {
     }
     expect(ignoreLinesCheck(t.f)!.detail).toBe("a file has a value that looks generated: check whether it's a key: plays/acme/p-01/research.md");
     expect(ignoreLinesCheck(t.f)!.fix).toStartWith("open the file and look at its long mixed values");
+    // As long as a hash, it is one unless a service or an API is named beside it. Neither is a key for certain.
+    for (const hex of ["9f8b2c3d4e5f60718293a4b5c6d7e8f901234567", "9f8b2c3d4e5f60718293a4b5c6d7e8f99f8b2c3d4e5f60718293a4b5c6d7e8f9"]) {
+      for (const [line, noted] of [[`Clearbit: ${hex}`, true], [`${hex} is for the Smartlead account`, true], [`the API one is ${hex}`, true], [`GitHub commit ${hex}`, false], [`Clay snapshot ${hex}`, false], [`make it clear: ${hex}`, false], [`built from ${hex}`, false]] as const) {
+        write("plays/acme/p-01/research.md", `# Research\n\n${line}\n`);
+        const check = ignoreLinesCheck(t.f);
+        expect([line, check?.ok ?? null, check?.detail.includes("looks generated") ?? false]).toEqual([line, null, noted]);
+      }
+    }
+    // A UUID under a service's bare name may be its key or an id there.
+    write("plays/acme/p-01/research.md", "# Research\n");
+    write("clients/acme/crm.json", JSON.stringify({ Lusha: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }));
+    expect([ignoreLinesCheck(t.f)!.ok, ignoreLinesCheck(t.f)!.detail]).toEqual([null, "a file has a value that looks generated: check whether it's a key: clients/acme/crm.json"]);
     write("plays/acme/p-01/research.md", `The Lusha API key is ${IDS[4]}\n`);
     expect(ignoreLinesCheck(t.f)!.ok).toBe(false);
     expect(ignoreLinesCheck(t.f)!.fix).toStartWith("revoke the key");

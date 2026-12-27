@@ -1656,7 +1656,7 @@ const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z
  * `maybe`: Clay was sent the publish and didn't clearly refuse it. `unconfirmed`: a function conversion with no answer,
  * whose way on is the person looking in Clay and reopening Gate B with what it shows.
  */
-function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
+export function publishSent(f: Factory, state: PlayState): "published" | "maybe" | "unconfirmed" | null {
   if (state.stage === "document" || existsSync(join(playDir(f, state), "published.json"))) return "published";
   if (state.stage !== "publish") return null;
   const journal = join(f.root, ".greenware", "function-publish", state.client, `${state.id}.json`);

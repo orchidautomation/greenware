@@ -314,7 +314,7 @@ The first command finishes the move. The second stops both plays.
 - "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
 - "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses), or `a list of companies`. The command stops tracking them and leaves them on disk.
 - "files hold a key git has or would commit": this comes first and lists every file. Revoke each key where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
-- "a value that looks generated: check whether it's a key": a note. Nothing beside the value says it is a key, and a sheet's, a base's or a list's id looks the same. Open the file: an id can stay. If one is a key, revoke it where it was made and put a new one in Clay.
+- "a value that looks generated: check whether it's a key": a note. Nothing beside the value says it is a key, and a sheet's, a base's or a list's id looks the same. Open the file: an id can stay. If one is a key, revoke it where it was made and put a new one in Clay. A 40- or 64-character hash is listed only when a service or "API" is named right beside it.
 - "git would commit … with private data in": the same, for a file that isn't in git yet. The command adds a line for it to `.gitignore`.
 - "can name people or companies a play reaches or leaves out": a note. `plan.md`, `prereqs.json`, `spec.md`, `contract.json` and `golive.md` hold what you approved, exactly, and an older `gw` also wrote them in `setup.json`, `workspace.json`, `audiences.json` and `research.md`. Leave the files in git and keep the repository private.
 - "line 40 of .gitignore (build/) keeps each play's build/graph.json … out of git": a line of your own ignores every `build` folder, also the one with Greenware's record of what was built. Name the folder you mean, such as `/build/`.
@@ -345,6 +345,20 @@ The play's research was done on another machine. Its committed files count the o
 ### 'holds "[hidden-by-greenware: …]"' in a plan file
 
 A file of the plan has a placeholder where a value belongs. Nothing was created or built. At Plan, the next attempt is told to write the value itself. At Gate A, reject and say in the comment which value is missing. At Build, the plan was approved by an earlier `gw`: run the `gw reopen` command in the message, and name the values in its comment.
+
+### "compares … with a list under …" in `prereqs.json`
+
+```txt
+prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqual. Clay's documentation describes a list only for ContainAny, so this condition may match nobody or everybody. Write one condition per value, joined with and, for "none of these", beside the group's other conditions: {"type":"BinOp","key":"email","operator":"NotEqual","value":"stop@globex.example"}, {"type":"BinOp","key":"email","operator":"NotEqual","value":"never@initech.example"}
+```
+
+An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead.
+
+- **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
+- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
+- **After Gate A,** for a plan an older `gw` approved: Build, Verify and Publish stop with `gw reopen <client>/<play> --gate A --comment "…"`. Run it, then review the new plan. If the older plan already created the audience in Clay, the new plan makes a new one.
+
+A saved audience the plan only reuses isn't refused. `gw show` prints its list and says it can't tell whom that reaches or leaves out.
 
 ### "can't review recipe …: its filter lists opt-outs … isn't on this machine"
 

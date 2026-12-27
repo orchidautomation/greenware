@@ -215,6 +215,7 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
       }
       // Hidden for its looks alone, it may be a sheet's id: the refusal says so, and how to give it.
       const id = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ zone: KEY }))], o);
+      expect(clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ Lusha: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }))], o).stderr).toContain("may be a key or an id");
       expect(id.exitCode).toBe(EXIT_DENIED);
       expect(id.stderr).toContain("may be a key or an id");
       expect(id.stderr).toContain("clients/acme/CLAUDE.md");
