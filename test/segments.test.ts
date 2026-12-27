@@ -6,6 +6,8 @@ import { prepareStageContext } from "../src/core/context.ts";
 import { creditLines } from "../src/core/credits.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
+import { gateReplan } from "../src/core/gate-replan.ts";
+import { decideGate } from "../src/core/gates.ts";
 import { keyedHash } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -165,6 +167,24 @@ test("missing contract, unscoped name, unsupported entity, DSL, wrong bounds, an
   }
   rmSync(join(dir, "segment.json"));
   expect(validateSegmentContract(dir)).toHaveLength(1);
+});
+
+test("a list in the segment's filter is refused once per condition, and names nobody; Gate A doesn't save it", () => {
+  const not = (value: unknown) => ({ type: "BinOp", key: "domain", dataPath: ["domain"], operator: "NotEqual", value });
+  const filter = { type: "GroupOp", combinationMode: "And", items: [not(["globex.example", "initech.example"]), not("globex.example; initech.example"), not("globex.example")] };
+  writeJson(join(dir, "segment.json"), { ...contract, filter });
+  const errors = validateSegmentContract(dir);
+  expect(errors).toHaveLength(2);
+  for (const e of errors) expect(e).toStartWith("segment.json: the filter compares domain with a list under NotEqual");
+  expect(errors.join()).not.toMatch(/globex|initech/);
+  // As a gw that let a list through left it: counted, and waiting at Gate A.
+  writeJson(join(dir, "segment-count.json"), {});
+  gate();
+  expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow('gw reject acme/approved-companies --gate A --comment "write one condition per value, or use ContainAny"');
+  expect(existsSync(join(dir, "segment-saved.json"))).toBe(false);
+  expect(gateReplan(t.f, loadPlay(t.f, ref))).toMatchObject({ gate: "A", command: expect.stringContaining("gw reject") });
+  decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "write one condition per value, or use ContainAny" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "spec", status: "ready" });
 });
 
 test("a DSL/AST count or sample mismatch fails the count, and blocks the Gate A save before anything is listed or created", () => {

@@ -26,8 +26,9 @@ import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
-import { audienceResolutionInputs, validateStage } from "./validate.ts";
-import { completeAudienceResolution, takeBackAudienceResolution, validateAudienceResolution } from "./audience-resolution.ts";
+import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
+import { lostRecipes } from "./audience-recipes.ts";
+import { AUDIENCES_FILE, completeAudienceResolution, TARGETS_FILE, takeBackAudienceResolution, validateAudienceResolution, wholeTargets } from "./audience-resolution.ts";
 import {
   acquireLease,
   attemptChild,
@@ -60,7 +61,7 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, re
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
-import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
+import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, notCheckedLine, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
@@ -768,7 +769,8 @@ function audienceAtGateB(f: Factory, play: PlayState): string {
   }
 }
 
-function gateBMessage(f: Factory, play: PlayState): string {
+/** What a play says when it arrives at Gate B. Kept with the play. */
+export function gateBMessage(f: Factory, play: PlayState): string {
   const snap = snapshotOf(f, play);
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
@@ -788,13 +790,14 @@ function gateBMessage(f: Factory, play: PlayState): string {
   const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
+  const listed = listedAfterGateA(f, play) ? " · the plan compares with a list, which Publish refuses: reject to Plan (gw show has the command)" : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
   // The first thing a person reads: what was confirmed on real records, and if nothing was, why not (ORCHID-782).
   const confirmed = confirmedLines(f, play);
   // One item, not two: a view shows only the first few, and what approving requires comes after it.
   const notChecked = coverage.notChecked ? notCheckedLine(coverage.notChecked).replace(/^N/, "n") : "";
   const waived = coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} had no gold data at Gate A${notChecked && `: ${notChecked}`}` : notChecked && ` · ${notChecked}`;
-  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: ${confirmed.map((l) => `${l} · `).join("")}approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${listed}${goLive}${unverified && !confirmed.length ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${waived}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -1287,6 +1290,28 @@ function holdOldGoLive(f: Factory, play: PlayState): PlayState | null {
   return setStatus(f, play, "blocked", goLiveReplanMessage(play, problem, { held: true }));
 }
 
+/** Why this stage can't run here: what it has to act on is a mark, not the value. */
+async function valuesLeftOut(f: Factory, play: PlayState): Promise<string | null> {
+  const ref = refString(play);
+  const dir = playDir(f, play);
+  if (play.stage === "spec" || play.stage === "plan") {
+    const { missing } = wholeTargets(dir);
+    if (missing) return `${missing}. Copy plays/${ref}/.greenware/${TARGETS_FILE} and .greenware/secret from the machine that ran Research, then gw retry ${ref}. Or run Research again here: gw retry ${ref} --from research`;
+    await ensureWorkspaceFacts(f, play.client);
+    const lost = lostRecipes(f, play.client);
+    if (lost) {
+      const forget = lost.keys.map((key) => `gw client audience forget ${play.client} ${key}`).join(", then ");
+      return `${lost.why}. ${lost.live ? `Read them from Clay: gw client refresh ${play.client}, then gw retry ${ref}. If that doesn't bring them back, drop the recipe` : `Clay can't give them either: ${play.client}'s workspace has no Audiences now. Copy .greenware/filters/ from the machine that recorded it, or drop the recipe`}: ${forget}, then gw retry ${ref}`;
+    }
+  }
+  const marked = play.stage === "build" ? markedPlanErrors(dir).map((e) => e.split(" ")[0]) : [];
+  return marked.length ? `${marked.join(", ")} ${marked.length === 1 ? "holds" : "hold"} "[hidden-by-greenware: …]" where Build needs the value itself. Plan again: gw reopen ${ref} --gate A --comment "<the values the marks stand for>"` : null;
+}
+
+/** Where a stage reads whom the play's audiences leave out: the committed files only count them. */
+const wholeTargetsPrompt = (dir: string, stage: StageId) =>
+  stage === "research" || !wholeTargets(dir).whole ? "" : `\n\n## Who the audiences leave out\n\n\`${AUDIENCES_FILE}\` and \`research.md\` are committed, so where a filter names people or companies they say \`[hidden-by-greenware: …]\` and a count. The whole filters are in \`.greenware/context/research/${AUDIENCES_FILE}\`. When you write or build an audience, use those values exactly, every one of them. A placeholder is never a value: a plan that holds one is refused.\n`;
+
 /** What the engine knows about this play that a stage needs beside its prompt: owed settings, test rows, settled rulings. */
 /** What a play that went back to Plan by itself needs of every plan after it. */
 function replannedPrompt(play: PlayState): string {
@@ -1423,6 +1448,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const pin = clayPinProblem();
     if (pin) return setStatus(f, play, "blocked", `${def.title} blocked (environment): ${pin}`);
   }
+  // Approved by a gw that let a list through: whom the audience leaves out isn't known, so nothing is built, tested or
+  // published with it. A play whose publish was already sent to Clay finishes, since its plan can't be reopened.
+  const listed = listedAfterGateA(f, play);
+  if (listed) return setStatus(f, play, "blocked", listed.message);
   // The signals Gate A approved are created paused by the engine before Build's agent runs (and only then): a signal
   // that isn't confirmed paused and recorded stops the play here, with what the person does, and Build doesn't run.
   if (play.stage === "build" && play.deliverable === "workflow") {
@@ -1453,6 +1482,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     };
     return play.deliverable === "workflow" ? publishInTurn(f, play, { signal: run.signal, held: () => run.lease.held() }, system) : system();
   }
+
+  // No agent plans or builds from a value Greenware left out: it could write to someone who opted out.
+  const unread = await valuesLeftOut(f, play);
+  if (unread) return setStatus(f, play, "blocked", unread);
 
   const recheck = takeRecheck(f, play);
   if (play.stage === "verify" && play.deliverable === "workflow" && !recheck) {
@@ -1547,7 +1580,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   // Read before the copy its agent reads, so a decision that lands in between is named at the gate, never missed.
   const decided = decidedAtStart(f, play, recheck !== undefined);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
-  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + oldRows;
+  const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + wholeTargetsPrompt(playDir(f, play), play.stage) + oldRows;
   const promptHash = sha256([prompt]);
   {
     const cur = ownedPlay(f, ref, run, key);
