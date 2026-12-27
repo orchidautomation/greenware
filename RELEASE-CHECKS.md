@@ -70,21 +70,9 @@ It makes three workflows and one saved audience, all named `[GREENWARE CHECK] â€
 
 If the workspace holds any other workflow, it asks once more before writing. If C is cut off, run it again: it removes what is left first. The checks run in the order above. C1, C2 and C5 need Clay to ask for approval, which it does unless your approval tier was loosened.
 
-## By hand: a Slack step with nobody to send to (#369)
-
-**The question:** when a Slack message step's required recipient is empty, does it stop and send nothing? The script doesn't try it: if the answer is no, somebody has already got the message.
-
-**What to look at**, only in a Slack workspace where you are the only member, connected to the test workspace in Clay:
-
-1. In a draft, add one Slack direct message step (`slack-send-message-to-dm`). Set the recipient type to email, take the recipient from an input, and write "test, ignore" as the text. Don't publish it.
-2. Look at the price Clay shows for the step. It isn't part of the 6 credits above.
-3. Test the step once with that input empty. **Yes** is a failed step that names the missing recipient, and no new message anywhere in Slack, your own messages included.
-4. Delete the draft.
-
-**If the answer is no**, or you skip this: take `slack-send-message-to-dm recipient` out of `STOPS_EMPTY` in `src/core/send-to.ts` (#369). Build then wants a condition in front of the step, as it does for email, and the question no longer matters.
-
 ## Left out, and why
 
 - **An agent can do it without you:** planning with a real model and Gate A in everyday words (#346, #368); the network off for two minutes (#360).
+- **The answer no longer matters:** whether a Slack step with an empty recipient sends nothing; Build will require a condition before a Slack step to a person, as it does for Salesforce and HubSpot (#369).
 - **Something else catches it:** the shape of a CRM lookup inside a workflow (#369); Verify fails before anything goes live.
 - **It wouldn't change what we ship:** `gw resume` after a reboot by cron (#354); pausing the other trigger kinds (#361).
