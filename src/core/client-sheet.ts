@@ -137,7 +137,7 @@ export async function collectSheet(f: Factory, clientId: string, opts: { parts?:
 
 /** A part names what it couldn't read ("the deals fields"), or says it in a sentence of its own. */
 const unreadWhy = (problems: readonly string[]): string => {
-  const [told, named] = [problems.filter((x) => /\b(?:couldn't|can't|didn't|refused)\b/.test(x)), problems.filter((x) => !/\b(?:couldn't|can't|didn't|refused)\b/.test(x))];
+  const [told, named] = [problems.filter((x) => /^\p{Lu}/u.test(x)), problems.filter((x) => !/^\p{Lu}/u.test(x))];
   return [...(named.length ? [`couldn't read ${named.join("; ")}`] : []), ...told].join("; ");
 };
 

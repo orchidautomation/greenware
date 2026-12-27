@@ -2423,6 +2423,16 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 `gw client approve` takes the code of the page you read. Something on it reads differently now (a refresh moved a count, a rule somebody set, a file edited by hand), so your yes would have covered a line you never saw. The command prints each change as `was` and `now`, and ends with the same command for the page as it is, your corrections included: read the changes, then run it. "isn't the code of …'s sheet as it stands" is the same refusal for a page this factory has no record of showing; the current page is printed under it. "Nothing was approved again" means somebody already said yes to the sheet; send a correction with the new code if you still want one.
 
+### "Nothing is saved yet. Your words would save this"
+
+A correction to the client sheet leaves something open: how many companies a new size or country matches, or whether a rep still works there. The lines under it are what gw would save. If they are right, run the command it ends with, as it is; its code says yes to exactly those lines. If not, change the words and send them with the page's code. `this isn't what you read` means that the reading differs from the one the code was printed for: read the new one.
+
+"Its reps changed while this was being approved" and the like mean that somebody saved that part between your page and your yes. Nothing was saved: read the page again.
+
+### "Not saved: which deals are new business is a line of the client sheet"
+
+The customer profile no longer has a `deal_type` to set. Correct `fields.new_business` with `gw client approve`, and the profile's counts follow. "These counts are by other deal types than the sheet now calls new business" is the same thing seen from the profile: run `gw client refresh <client>`, then approve.
+
 ### "Nothing was saved: the sheet has no line …" or "… holds no value …"
 
 A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) couldn't be taken, so none was. The message says what is wrong and ends with your words in the command to fix and send again:

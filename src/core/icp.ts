@@ -1123,7 +1123,10 @@ const optionText = (o: Option) => `${o.label}. Plays target: ${o.targets}. ${o.c
 
 function section(f: Factory, clientId: string): SheetSection | null {
   const v = viewOf(f, clientId);
-  return v && madeFrom({ id: "icp", title: "Ideal customer profile", facts: factsOf(f, clientId, v), hash: viewHash(f, clientId, v) }, v);
+  // The profile's own line has every limit in it: what is known about each is the breakdown behind it.
+  const behind = new Set<string>([...PARTS, "deal_type"]);
+  const facts = v ? factsOf(f, clientId, v).map((x) => (v.rule && behind.has(x.key) && x.state !== "gap" ? { ...x, detail: true } : x)) : [];
+  return v && madeFrom({ id: "icp", title: "Ideal customer profile", facts, hash: viewHash(f, clientId, v) }, v);
 }
 
 function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {

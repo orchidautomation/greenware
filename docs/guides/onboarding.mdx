@@ -161,7 +161,7 @@ Resolve the **(confirm)** items in `CLAUDE.md` before the first play. Clarify an
 
 ## 4. Read the client sheet and approve it
 
-Research ends with one page: who must never be contacted, the rules plays follow, and what the client's own fields mean. `gw client sheet acme` shows it again. On the scripted twin:
+Research ends with one page: the client's ideal customer beside its own wins, who must never be contacted, its sales reps, the rules plays follow, and what its own fields mean. `gw client sheet acme` shows it again. On the scripted twin:
 
 ```txt
 $ gw client sheet acme
@@ -212,7 +212,24 @@ gw client approve acme --expect 2825dc05a296 \
   --correct "rules.persona.default=Heads of field service at companies with 50 or more technicians"
 ```
 
-What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes.
+Some words don't say everything they would save: a company size that Clay has to count, or a rep without "active" or "left". gw then shows what they would save and approves nothing, until you run the command it ends with:
+
+```txt
+$ gw client approve acme --expect 2825dc05a296 --correct "icp.size=50-1,000"
+Nothing is saved yet. Your words would save this:
+
+  icp.size
+    Every play would follow: Companies with 50–1,000 employees.
+    270 companies in Clay match it. Its share of the past wins is counted at the
+    next reading.
+    Plays target: 50–1,000 employees; any country; any industry. Never: nothing
+    is ruled out.
+
+If that is right, this approves the whole sheet with it:
+next: gw client approve acme --expect 0ca250446914 --correct "icp.size=50-1,000"
+```
+
+What you type is saved as you typed it, and a line you keep isn't touched. gw refuses an email address or a phone number in a correction, except on a rep's own line: the reps' names and addresses are on the page and in `reps/`, which git ignores, and the approval's record says only that the line was approved. When a rule already in force, or one research proposed, holds one, the page shows a note in its place and `standards.json` keeps it: a [suppression list](#suppression-lists) is a better home. A password or key is never shown or saved: a correction that looks like it holds one is refused, and a proposed rule that does stays off the page's yes, with the line saying how to settle it. In guided setup (`gw start`) each correction is checked as you type it, and you see what will be saved before you say yes.
 
 The code ties your yes to the page you read, counts included, and nothing is saved that wasn't on it. The page always ends with its code, also once it is approved, so you can correct one line later the same way. If an approval is cut short (the computer goes off), the next page says so, and so do `gw client status` and `gw idea`, until one goes through. If anything on it changed since, gw prints the change, approves nothing, and ends with the same command for the new page, your words in it. Every play started afterwards uses the corrected lines. Plays already running keep the field meanings they started with, but a changed rule or mapped field makes Gate A ask again for a play that is at it or past it, and gw names those plays with the command each one needs. Correcting which field holds customers or do-not-contact changes which values were read, so gw saves that one correction, reads the client again and shows you the new page.
 
@@ -337,7 +354,7 @@ The plan's `## Standards` row for each one must quote the value or node that sat
 
 ### Check the customer profile against the wins
 
-A client's stated customer profile is often older than its sales. `gw client icp` counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
+A client's stated customer profile is often older than its sales. The client sheet shows it beside the wins, and approving the sheet approves it. `gw client icp` is the same check on its own, for one that needs a closer look or changes later. It counts the companies the client won and lost in the last 12 months and sets them beside what it says. It reads the profile from `icp.company.default`, else from `CLAUDE.md` or Clay's business context.
 
 ```bash
 gw client icp acme
@@ -384,10 +401,10 @@ The wins open the decision; you make it. Copy the command under the option you w
 
 - **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
 - **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
-- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, look at the new counts, then approve with the hash printed there:
+- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
 
 ```bash
-gw client icp acme --accept --expect <hash> --set deal_type="New Logo, Outbound"
+gw client approve acme --expect <code> --correct "fields.new_business=New Logo, Outbound"
 ```
 
 To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
@@ -625,8 +642,8 @@ Each fact about a client is written in one file. Everything else that shows it i
 | Which of the client's fields holds a concept (tier, owner, customer flag) | `fields.yaml` | `gw client approve --correct "fields.<concept>=…"`, `gw client decide <id> fields.<concept>` |
 | Which values mean closed-won, closed-lost, new business, a customer, do not contact | `field-meanings.json` | `gw client approve --correct "fields.closed_won=…"` |
 | What a person approved, when, and their words | `sheet-approvals.jsonl` | `gw client approve` adds a line |
-| The approved customer profile, with its filter, count and date | `icp.json` | `gw client icp <id>`, then the `--accept` command it prints |
-| The client's sales reps | `reps/` | `gw client reps` |
+| The approved customer profile, with its filter, count and date | `icp.json` | `gw client approve --correct "icp.size=…"`, or `gw client icp <id>` and the `--accept` command it prints |
+| The client's sales reps | `reps/` | `gw client approve --correct "reps.<owner id>=…"`, `gw client reps` |
 | What a person says only reads | `read-only-functions.json` | `gw client read-only` |
 | Saved audiences, record counts, field ids and types | `workspace.json` | `gw client refresh`; gw only, never by hand |
 | The audience cuts approved plays ran on | `audience-recipes.json` | Gate B; `gw client audience forget` |

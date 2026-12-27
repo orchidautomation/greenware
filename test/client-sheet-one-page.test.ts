@@ -1,0 +1,201 @@
+/**
+ * ORCHID-763: the ideal customer profile and the reps on the one page a person approves. Nothing is saved that wasn't
+ * shown, a correction's reading is shown first, and the preview needs no Clay login.
+ */
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { approve, reviewSheet, sheetLines } from "../src/cli/client-sheet.ts";
+import { type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact } from "../src/core/client-facts.ts";
+import { clientParts } from "../src/core/client-parts.ts";
+import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, previewSheet } from "../src/core/client-sheet.ts";
+import { clientDir } from "../src/core/factory.ts";
+import { loadMeanings } from "../src/core/field-meanings.ts";
+import { approvedProfile, ICP_STANDARD } from "../src/core/icp.ts";
+import { loadReps, readRep, saveReps } from "../src/core/reps.ts";
+import { loadStandards, setStandard } from "../src/core/standards.ts";
+import { type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeCrm, type Scenario } from "./icp-clay.ts";
+
+setDefaultTimeout(60_000);
+const RILEY = "005SIM000000001AAA";
+const bin = process.env.GW_CLAY_BIN;
+let t: TempFactory;
+let log = "";
+beforeEach(() => { t = tempFactory(); });
+afterEach(() => {
+  t.cleanup();
+  if (bin === undefined) delete process.env.GW_CLAY_BIN; else process.env.GW_CLAY_BIN = bin;
+});
+
+/** A live client whose Clay answers only with the login in the client's own folder, as the real CLI does. */
+async function live(s: Scenario["name"], stated = "200-2,000 employees"): Promise<void> {
+  t.f.config.clay = "live";
+  const crm = fakeCrm(t.f.root, { name: s });
+  log = crm.log;
+  const guarded = join(t.f.root, "clay-with-login");
+  writeFileSync(guarded, `#!/bin/sh\n[ "$1" = --version ] || [ -f "$CLAY_CONFIG_HOME/login" ] || { echo '{"error":{"code":"auth_required","message":"log in first"}}' >&2; exit 3; }\nexec ${JSON.stringify(crm.bin)} "$@"\n`);
+  chmodSync(guarded, 0o755);
+  process.env.GW_CLAY_BIN = guarded;
+  mkdirSync(file(".clay"), { recursive: true });
+  writeFileSync(file(".clay/login"), "a login");
+  setStandard(t.f, "acme", { key: ICP_STANDARD, rule: stated });
+  await collectSheet(t.f, "acme");
+}
+const calls = () => readFileSync(log, "utf8").split("\n").length;
+const file = (name: string) => join(clientDir(t.f, "acme"), name);
+const sheet = (parts?: readonly ClientPart[]) => buildSheet(t.f, "acme", parts);
+const fact = (full: string) => sheet().sections.flatMap((s) => s.facts.map((x) => ({ ...x, full: `${s.id}.${x.key}` }))).find((x) => x.full === full);
+const yes = (corrections: string[] = [], expectCode = sheet().hash, parts?: readonly ClientPart[]) => approveSheet(t.f, "acme", { expect: expectCode, corrections, by: "dana", ...(parts ? { parts } : {}) });
+const flat = (lines: string[]) => lines.join(" ").replace(/\s+/g, " ");
+const reps = () => loadReps(t.f, "acme").reps.map(({ name, email, status }) => [name, email, status]);
+const riley = () => saveReps(t.f, "acme", [readRep(RILEY, "Riley Novak, riley@acme.example")], "sam");
+
+describe("the ideal customer profile", () => {
+  test("is a section of the page, and one yes saves the profile that was shown", async () => {
+    await live("smaller");
+    expect(sheet().sections.map((s) => s.id)).toContain("icp");
+    // Its one home: the rules don't show the same standard a second time.
+    expect(fact(`rules.${ICP_STANDARD}`)).toBeUndefined();
+    const page = flat(sheetLines(sheet(), 80));
+    expect(page).toContain("should plays also target 51–199 employees?");
+    expect(page).toContain("Plays target: 51–2,000 employees");
+    expect(yes()).toMatchObject({ kind: "approved" });
+    expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 51, max: 2000 });
+    expect(clientFactsMarkdown(t.f, "acme", "9999")).toContain("51–2,000 employees");
+  });
+
+  test("a correction is read back with its count, and only the code printed with it saves it", async () => {
+    await live("smaller");
+    const page = sheet().hash;
+    const first = await approve(t.f, "acme", { expect: page, corrections: ["icp.size=50-1,000"], width: 80 });
+    expect(first.outcome).toMatchObject({ kind: "read", again: false });
+    expect(flat(first.lines)).toContain("Nothing is saved yet. Your words would save this:");
+    expect(flat(first.lines)).toContain("companies in Clay match it");
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+    const code = /--expect (\w+)/.exec(first.next)![1]!;
+    expect(code).not.toBe(page);
+    // The page's own code again, or that code with other words, says yes to nothing.
+    expect(yes(["icp.size=50-1,000"], page)).toMatchObject({ kind: "read" });
+    expect(yes(["icp.size=60-1,000"], code)).toMatchObject({ kind: "read", again: true });
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+    // The same words are answered from what was read: nothing is asked of Clay to show them twice.
+    const before = calls();
+    expect(yes(["icp.size=50-1,000"], page)).toMatchObject({ kind: "read", hash: code });
+    expect(calls()).toBe(before);
+    expect(yes(["icp.size=50-1,000"], code)).toMatchObject({ kind: "approved" });
+    expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 50, max: 1000 });
+  });
+
+  test("setup shows that reading before it asks for Enter", async () => {
+    await live("smaller");
+    const said: string[] = [];
+    const asked: string[] = [];
+    const answers = ["icp.size=50-1,000", ""];
+    expect(await reviewSheet(t.f, "acme", async (q) => { asked.push(flat(said)); void q; return answers.shift() ?? null; }, (l) => said.push(l))).toBe(true);
+    expect(asked[0]).not.toContain("Your words would save this:");
+    expect(asked[1]).toContain("Your words would save this:");
+    expect(approvedProfile(t.f, "acme")!.rule.size).toEqual({ min: 50, max: 1000 });
+  });
+
+  test("which deal types are new business is corrected once, in the field meanings, and the profile is counted again", async () => {
+    await live("opaqueTypes");
+    expect(fact("icp.deal_type")!.evidence).toContain("correct the line fields.new_business");
+    const o = await approve(t.f, "acme", { expect: sheet().hash, corrections: ["fields.new_business=0125g000000AbCd"], width: 80 });
+    expect(o.outcome.kind).toBe("reread");
+    expect(loadMeanings(t.f, "acme")!.new_business!.values).toEqual(["0125g000000AbCd"]);
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+    expect(fact("icp.deal_type")!.says).toBe("New business is counted apart from renewals and expansions.");
+    for (const name of readdirSync(clientDir(t.f, "acme")).filter((x) => x.startsWith("icp"))) expect(readFileSync(file(name), "utf8")).not.toContain("0125g000000AbCd");
+  });
+});
+
+describe("the reps", () => {
+  beforeEach(() => { process.env.GW_TWIN_WORKSPACE = "empty"; riley(); });
+  afterEach(() => { delete process.env.GW_TWIN_WORKSPACE; });
+
+  test("are a section, and words that leave something open are read back first", () => {
+    expect(fact(`reps.${RILEY}`)!.says).toContain("Riley Novak");
+    const loose = [`reps.${RILEY}=Pat Osei, pat@acme.example`];
+    const o = yes(loose);
+    expect(o).toMatchObject({ kind: "read", reads: [{ keys: [`reps.${RILEY}`], lines: [expect.stringContaining("Pat Osei, pat@acme.example, active")] }], corrections: [`reps.${RILEY}=Pat Osei, pat@acme.example, active`] });
+    expect(reps()).toEqual([["Riley Novak", "riley@acme.example", "active"]]);
+    if (o.kind !== "read") throw new Error("not read back");
+    expect(yes(o.corrections, o.hash)).toMatchObject({ kind: "approved" });
+    expect(reps()).toEqual([["Pat Osei", "pat@acme.example", "active"]]);
+  });
+
+  test("their names and addresses are on the page, and in no file a person commits", () => {
+    expect(yes([`reps.${RILEY}=Pat Osei, pat@acme.example, active`]).kind).toBe("approved");
+    const written = [readFileSync(file("sheet-approvals.jsonl"), "utf8"), clientFactsMarkdown(t.f, "acme", "9999")!];
+    for (const text of written) expect(text).not.toMatch(/Riley|Pat Osei|acme\.example, active|pat@/);
+    // Nothing changed since, and a change is still noticed.
+    expect(sheet().approved!.current).toBe(true);
+    riley();
+    expect(sheet().approved!.current).toBe(false);
+    // Anybody's address is still refused on every other line.
+    setStandard(t.f, "acme", { key: "customer.definition", rule: "Active" });
+    expect(() => yes(["customer.definition=ask pat@buyer.example"])).toThrow("somebody's contact detail");
+  });
+
+  test("a list that changed after the page was read isn't approved", () => {
+    const { hash } = sheet();
+    saveReps(t.f, "acme", [readRep(RILEY, "Lee Park, lee@acme.example")], "sam");
+    expect(yes([], hash).kind).toBe("changed");
+    // Between the check and the part's own turn, too.
+    const meddler: ClientPart = { id: "rules", collect: async () => [], section: () => { const facts: SheetFact[] = [{ key: "x", says: "Any", evidence: "", state: "proposed", asOf: "2026-12-01" }]; return { id: "rules", title: "Rules", facts, hash: factsHash(facts) }; }, accept: () => riley() };
+    const parts = [meddler, ...clientParts().filter((p) => p.id === "reps")];
+    expect(() => yes([], sheet(parts).hash, parts)).toThrow("changed while this was being approved");
+  });
+
+  test("an approval a later part refuses puts the list back", () => {
+    const refuses: ClientPart = { id: "audiences", collect: async () => [], section: () => { const facts: SheetFact[] = [{ key: "a", says: "Any", evidence: "", state: "proposed", asOf: "2026-12-01" }]; return { id: "audiences", title: "Audiences", facts, hash: factsHash(facts) }; }, accept: () => { throw new Error("no"); } };
+    const parts = [...clientParts().filter((p) => p.id === "reps"), refuses];
+    expect(() => yes([`reps.${RILEY}=Pat Osei, pat@acme.example, active`], sheet(parts).hash, parts)).toThrow("no");
+    expect(reps()).toEqual([["Riley Novak", "riley@acme.example", "active"]]);
+  });
+});
+
+describe("the preview", () => {
+  test("works on a live client without its Clay login, asks Clay nothing, and never holds the login or a key", async () => {
+    await live("smaller");
+    riley();
+    const seen: string[] = [];
+    /** A section whose yes reads Clay again, as the audiences do; in a preview it goes by what the page read. */
+    const facts: SheetFact[] = [{ key: "won", says: "Won accounts: 100", evidence: "", state: "proposed", asOf: "2026-12-01" }];
+    const reads: ClientPart = {
+      id: "audiences",
+      collect: async () => [],
+      section: () => madeFrom({ id: "audiences", title: "Audiences", facts, hash: factsHash(facts) }, { count: 100 }),
+      accept: (f, client, _c, _by, shown, preview) => {
+        const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? [e.name, ...walk(join(dir, e.name))] : [e.name]));
+        if (preview) seen.push(...walk(f.root), `count ${(shown![MADE_FROM] as { count: number }).count}`);
+        else if (!existsSync(join(clientDir(f, client), ".clay", "login"))) throw new Error("log in first");
+      },
+    };
+    const parts = [...clientParts().slice(0, 3), reads, ...clientParts().slice(3)];
+    const { hash } = sheet(parts);
+    const before = calls();
+    const o = previewSheet(t.f, "acme", { expect: hash, parts });
+    expect(o.kind).toBe("approved");
+    expect(calls()).toBe(before);
+    expect(seen).toContain("count 100");
+    expect(seen).toContain("reps.json");
+    expect(seen.filter((x) => x === ".clay" || x === "login" || /key|secret/i.test(x))).toEqual([]);
+    // Nothing of the client's was touched, and the copy is gone.
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+    expect(readdirSync(join(t.f.root, ".greenware")).filter((x) => x.startsWith("preview-"))).toEqual([]);
+    // With a correction that Clay has to count: read with the client's own login first, then previewed without it.
+    expect(previewSheet(t.f, "acme", { expect: hash, corrections: ["icp.size=50-1,000"], parts })).toMatchObject({ kind: "approved", corrected: expect.arrayContaining([expect.objectContaining({ key: "icp.size" })]) });
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+  });
+});
+
+test("a section with only gaps doesn't stop the yes to the rest", async () => {
+  await live("few", "founders we like");
+  setStandard(t.f, "acme", { key: "customer.definition", rule: "Active" });
+  const before = loadStandards(t.f, "acme").find((s) => s.key === ICP_STANDARD)!.version;
+  if (fact("icp.rule")!.state !== "gap") throw new Error("the scenario has a profile to approve");
+  expect(yes().kind).toBe("approved");
+  expect(loadStandards(t.f, "acme").find((s) => s.key === ICP_STANDARD)!.version).toBe(before);
+});

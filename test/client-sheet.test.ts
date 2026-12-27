@@ -140,8 +140,8 @@ describe("approving", () => {
     const parts = [icp(), broken, unreadable];
     await collectSheet(t.f, "acme", { parts });
     const sheet = buildSheet(t.f, "acme", parts);
-    expect(sheet.gaps).toEqual([{ id: "audiences", title: "What its audiences mean", why: "couldn't read Clay timed out" }, { id: "reps", title: "Its reps", why: "reps.json line 3 isn't JSON" }]);
-    expect(sheetLines(sheet, 80).join("\n")).toContain("Not known\n  What its audiences mean: couldn't read Clay timed out");
+    expect(sheet.gaps).toEqual([{ id: "audiences", title: "What its audiences mean", why: "Clay timed out" }, { id: "reps", title: "Its reps", why: "reps.json line 3 isn't JSON" }]);
+    expect(sheetLines(sheet, 80).join("\n")).toContain("Not known\n  What its audiences mean: Clay timed out");
     expect(approveSheet(t.f, "acme", { parts, expect: sheet.hash })).toMatchObject({ kind: "approved" });
     expect(broken.accepted).toEqual([]);
   });
