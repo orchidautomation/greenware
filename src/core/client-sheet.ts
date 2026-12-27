@@ -1,6 +1,7 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
+import { clearOldCopies, onCopy } from "./client-copy.ts";
 import { type ClientPart, factsHash, MADE_FROM, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
@@ -9,7 +10,7 @@ import { constraintFingerprint } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { conceptSays, isMeaning, meaningsSnapshot } from "./field-meanings.ts";
 import { fieldMapFingerprint, loadFieldMap } from "./fields.ts";
-import { appendJsonl, closest, nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { appendJsonl, closest, nowIso, removeFile, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical, fingerprintOf, withKeyOf } from "./integrity.ts";
 import { bootId, hostName, procStartTime, sameProcess } from "./lease.ts";
 import { listPlays, refString } from "./play.ts";
@@ -123,6 +124,7 @@ function wellRead(f: Factory, clientId: string, part: ClientPart): boolean {
  */
 export async function collectSheet(f: Factory, clientId: string, opts: { parts?: readonly ClientPart[]; onlyMissing?: boolean } = {}): Promise<void> {
   const client = loadClient(f, clientId);
+  clearOldCopies(f);
   for (const part of opts.parts ?? clientParts()) {
     if (opts.onlyMissing && wellRead(f, clientId, part)) continue;
     let problems: string[];
@@ -311,7 +313,8 @@ const NOT_ROLLED_BACK = new Set(["ledger.jsonl", "resources.json", "workspace.js
 /** Folders a part writes, one level deep. */
 const PART_FOLDERS = ["reps"];
 function filesOf(dir: string): Map<string, string> {
-  const files = (folder: string) => (existsSync(join(dir, folder)) ? readdirSync(join(dir, folder), { withFileTypes: true }) : []).flatMap((e) => (e.isFile() && !NOT_ROLLED_BACK.has(e.name) ? [join(folder, e.name)] : []));
+  const isFile = (path: string, e: Dirent) => e.isFile() || (e.isSymbolicLink() && !!statSync(path, { throwIfNoEntry: false })?.isFile());
+  const files = (folder: string) => (existsSync(join(dir, folder)) ? readdirSync(join(dir, folder), { withFileTypes: true }) : []).flatMap((e) => (isFile(join(dir, folder, e.name), e) && !NOT_ROLLED_BACK.has(e.name) ? [join(folder, e.name)] : []));
   return new Map(["", ...PART_FOLDERS].flatMap(files).map((name) => [name, readFileSync(join(dir, name), "utf8")]));
 }
 
@@ -398,29 +401,16 @@ export function readCorrections(f: Factory, clientId: string, typed: readonly st
 
 /**
  * What approving with these corrections would save, or the error it would stop on. It runs the whole approval on a copy
- * of the client's folder, so a person can be shown the result before the yes and nothing of theirs is touched. The copy
- * has no Clay login and asks Clay nothing: whatever a correction needs from Clay is read first, here, with the client's own.
+ * of the client's folder (client-copy.ts), so a person can be shown the result before the yes and nothing of theirs is touched.
+ * The copy has no Clay login and asks Clay nothing: whatever a correction needs from Clay is read first, here, with the client's own.
  */
 export function previewSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
   if (a.corrections?.length) {
     const read = readCorrections(f, clientId, a.corrections, a.parts, a.vouched);
     a = { ...a, corrections: read.corrections, expect: a.expect === buildSheet(f, clientId, a.parts).hash ? read.hash : a.expect };
   }
-  const scratch = join(f.root, ".greenware");
-  mkdirSync(scratch, { recursive: true });
-  const root = mkdtempSync(join(scratch, "preview-"));
-  try {
-    const from = clientDir(f, clientId);
-    // Never a hidden entry: the client's Clay login is one.
-    cpSync(from, join(root, "clients", clientId), { recursive: true, filter: (path) => path === from || !basename(path).startsWith(".") });
-    // `workspace`: the filters workspace.json keeps out of git (ORCHID-765), so a preview reads what the approval will.
-    for (const part of ["client-readings", "client-sheets", "workspace"]) {
-      for (const name of [clientId, `${clientId}.json`]) if (existsSync(join(scratch, part, name))) cpSync(join(scratch, part, name), join(root, ".greenware", part, name), { recursive: true });
-    }
-    return withKeyOf(f.root, root, () => approve({ ...f, root }, clientId, a, true));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  // `workspace`: the filters workspace.json keeps out of git (ORCHID-765), so a preview reads what the approval will.
+  return onCopy(f, clientId, ["client-readings", "client-sheets", "workspace"], (copy) => withKeyOf(f.root, copy.root, () => approve(copy, clientId, a, true)));
 }
 
 /** Before anything else: words that look like a password or key are never kept, shown back or compared. */
@@ -527,7 +517,7 @@ function approve(f: Factory, clientId: string, a: Yes, preview: boolean): SheetO
       return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened() };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
-      for (const [name, text] of filesOf(dir)) if (!before.has(name)) rmSync(join(dir, name));
+      for (const [name, text] of filesOf(dir)) if (!before.has(name)) removeFile(join(dir, name));
         else if (before.get(name) !== text) writeAtomic(join(dir, name), before.get(name)!);
       for (const [name, text] of before) if (!existsSync(join(dir, name))) writeAtomic(join(dir, name), text);
       throw e;

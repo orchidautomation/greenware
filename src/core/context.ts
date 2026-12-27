@@ -56,11 +56,12 @@ function realOrSelf(p: string): string {
  * snapshot's copy points there; the client's own file is left alone.
  */
 function writeClientFacts(f: Factory, play: PlayState, client: string): void {
+  // Also without a sheet: the field map alone says which field holds a customer.
+  const meanings = meaningsSnapshot(f, play.client, play.createdAt);
+  if (meanings) writeJson(join(client, MEANINGS_FILE), meanings);
   const facts = clientFactsMarkdown(f, play.client, play.createdAt);
   if (!facts) return;
   writeFileSync(join(client, CLIENT_FACTS_FILE), facts);
-  const meanings = meaningsSnapshot(f, play.client, play.createdAt);
-  if (meanings) writeJson(join(client, MEANINGS_FILE), meanings);
   const context = join(client, "CLAUDE.md");
   const note = `> A person reviewed this client's facts. Read \`${CLIENT_FACTS_FILE}\` next to this file first: it wins wherever this file says something else.\n\n`;
   writeFileSync(context, note + (existsSync(context) ? readFileSync(context, "utf8") : ""));

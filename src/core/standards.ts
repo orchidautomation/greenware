@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { appendJsonl, nowIso, readFile, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
+import { appendJsonl, nowIso, readFile, removeFile, writeAtomic, writeJson, zodIssues } from "./fsutil.ts";
 import { oneLine } from "./reasons.ts";
 import { ruleExamples } from "./rule-examples.ts";
 import { findSecrets, refuseSecrets, type Vouched } from "./secrets.ts";
@@ -261,7 +261,7 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
     const { approvedProfile, ICP_STANDARD } = require("./icp.ts") as typeof import("./icp.ts");
     const keep = approvedProfile(f, clientId) ? ICP_STANDARD : null;
     const out = proposed.standards.filter((s) => s.key !== keep).map((s) => setStandard(f, clientId, { ...s, uses: impliedUses(f, clientId, s.implementation), by, vouched }));
-    rmSync(p);
+    removeFile(p);
     return out;
   });
 }

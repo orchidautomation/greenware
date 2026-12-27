@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { accessSync, appendFileSync, closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, sep } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { z } from "zod";
 import { printable } from "./printable.ts";
@@ -87,8 +87,45 @@ export function requireReadable(path: string): void {
   accessSync(path, constants.R_OK);
 }
 
+let onlyIn: string | null = null;
+
+/** Runs `work` with every write through this module refused unless its file is really inside `folder`, whatever links lead to it. */
+export function writesOnlyIn<T>(folder: string, work: () => T): T {
+  const before = onlyIn;
+  onlyIn = realpathSync(folder);
+  try {
+    return work();
+  } finally {
+    onlyIn = before;
+  }
+}
+
+/** Where a path really is, as far as it exists. Null: a link on the way points to nothing, so writing would make a file nobody can place. */
+function placeOf(path: string): string | null {
+  try {
+    return realpathSync(path);
+  } catch {
+    if (lstatSync(path, { throwIfNoEntry: false })) return null;
+    const folder = placeOf(dirname(path));
+    return folder === null ? null : join(folder, basename(path));
+  }
+}
+
+function requireInside(path: string): void {
+  if (onlyIn === null) return;
+  const at = placeOf(path);
+  if (at === null || !at.startsWith(onlyIn + sep)) throw new FactoryError(`Not saved: ${path} is outside the copy this was being worked out on. Nothing was written.`);
+}
+
+/** Remove a file. */
+export function removeFile(path: string): void {
+  requireInside(path);
+  rmSync(path);
+}
+
 /** Write a file atomically (temp file + rename) so watchers never see a half-written file. */
 export function writeAtomic(path: string, content: string, mode?: number): void {
+  requireInside(path);
   mkdirSync(dirname(path), { recursive: true });
   const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, content, mode === undefined ? undefined : { mode });
@@ -134,6 +171,7 @@ export function writeYaml(path: string, value: unknown): void {
 }
 
 export function appendJsonl(path: string, value: unknown): void {
+  requireInside(path);
   mkdirSync(dirname(path), { recursive: true });
   // A line cut short by a killed process must not swallow the next record: start a fresh line.
   const line = `${endsMidLine(path) ? "\n" : ""}${JSON.stringify(value)}\n`;

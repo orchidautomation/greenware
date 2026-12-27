@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { z } from "zod";
 import { type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clayText, namesSomebody, ruleShown } from "./client-text.ts";
 import { currentDecisions, decide, isConstraintKey, parseConstraintValue } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
-import { readFile, sha256, writeJson } from "./fsutil.ts";
+import { readFile, removeFile, sha256, writeJson } from "./fsutil.ts";
 import { findSecrets } from "./secrets.ts";
 import { approvedFacts } from "./sheet-approvals.ts";
 import { impliedUses, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, switchLine, withClientLock } from "./standards.ts";
@@ -189,7 +189,7 @@ export function dropProposed(f: Factory, clientId: string, keys: readonly string
   if (!keys.length || !existsSync(p)) return;
   const left = loadProposed(f, clientId).filter((s) => !keys.includes(s.key) || !shown.some((x) => Bun.deepEquals(x, s)));
   if (left.length) writeJson(p, { standards: left });
-  else rmSync(p);
+  else removeFile(p);
 }
 
 function refuseStandIn(key: string, text: string): void {

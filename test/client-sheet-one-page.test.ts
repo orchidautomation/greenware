@@ -3,7 +3,8 @@
  * shown, a correction's reading is shown first, and the preview needs no Clay login.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { approve, reviewSheet, sheetLines } from "../src/cli/client-sheet.ts";
 import { type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact } from "../src/core/client-facts.ts";
@@ -189,6 +190,32 @@ describe("the preview", () => {
     expect(previewSheet(t.f, "acme", { expect: hash, corrections: ["icp.size=50-1,000"], parts })).toMatchObject({ kind: "approved", corrected: expect.arrayContaining([expect.objectContaining({ key: "icp.size" })]) });
     expect(approvedProfile(t.f, "acme")).toBeNull();
   });
+});
+
+test("a correction and then no saves nothing, with the client's folder, the approvals or the reps kept elsewhere", async () => {
+  const elsewhere = mkdtempSync(join(tmpdir(), "gw-elsewhere-"));
+  // All but the records of what was read from Clay.
+  const texts = (dir: string) => Object.fromEntries(readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile() && !["ledger.jsonl", "icp.proposed.json"].includes(e.name)).map((e) => [join(e.parentPath, e.name), readFileSync(join(e.parentPath, e.name), "utf8")]));
+  try {
+    riley();
+    writeFileSync(file("sheet-approvals.jsonl"), "");
+    for (const name of ["sheet-approvals.jsonl", "reps"]) { renameSync(file(name), join(elsewhere, name)); symlinkSync(join(elsewhere, name), file(name)); }
+    renameSync(clientDir(t.f, "acme"), join(elsewhere, "acme"));
+    symlinkSync(join(elsewhere, "acme"), clientDir(t.f, "acme"));
+    await live("smaller");
+    const before = texts(elsewhere);
+    for (const words of ["icp.size=50-1,000", `reps.${RILEY}=Pat Osei, pat@acme.example`]) {
+      const answers = [words, "n"];
+      const said: string[] = [];
+      expect(await reviewSheet(t.f, "acme", async () => answers.shift() ?? null, (l) => said.push(l))).toBe(false);
+      expect(flat(said)).toContain("Your words would save this:");
+      expect(texts(elsewhere)).toEqual(before);
+    }
+    expect(approvedProfile(t.f, "acme")).toBeNull();
+    expect(reps()).toEqual([["Riley Novak", "riley@acme.example", "active"]]);
+  } finally {
+    rmSync(elsewhere, { recursive: true, force: true });
+  }
 });
 
 test("a section with only gaps doesn't stop the yes to the rest", async () => {
