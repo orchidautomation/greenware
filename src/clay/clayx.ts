@@ -18,7 +18,7 @@ import { currentApproval, isGateApproved } from "../core/gates.ts";
 import { acquireLease, clearingHint, hostName, identityFields, newRunId } from "../core/lease.ts";
 import { functionEvidenceHash, snapshotOf } from "../core/snapshot.ts";
 import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
-import { type HeldCall as HeldReceipt, heldCall, isHeldTest } from "./held.ts";
+import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import { answered } from "../core/read-only-functions.ts";
 import { agentTestRows, typedByAgent } from "../core/row-source.ts";
@@ -722,6 +722,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   const heldTest = functionTest && r.exitCode === 1 ? heldApproval(r.stderr) : undefined;
   // Only a line that keeps the call's arguments can say later what the request holds.
   const heldRequest = r.exitCode !== 0 && !o.personConfirmed && !r.classified.help ? heldApproval(r.stderr) : undefined;
+  const heldInputs = heldRequest ? typedInputNames(args) : undefined;
   const signal = human ? signalRowEvidence(o, args, r, human) : {};
   const code = r.exitCode === 0 ? undefined : errorOf(r.stderr).code;
   const passing = clayPassing(r);
@@ -747,7 +748,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
     ...(heldTest ? { heldTestId: heldTest } : {}),
     ...(callId && r.exitCode !== 0 && !definitelyNotAccepted(r) ? { unanswered: mayStillLand(r) } : {}),
     ...(o.stage === "publish" && r.exitCode === 0 && r.classified.path.join(" ") === "approvals approve" && refusedOnApproval((r.json as { result?: unknown } | undefined)?.result) ? { refused: true } : {}),
-    ...(heldRequest ? { heldRequest } : {}),
+    ...(heldRequest ? { heldRequest, ...(heldInputs ? { heldInputs } : {}) } : {}),
     ...signal,
   };
   // A signal add that Clay accepted but whose rows can't be identified would otherwise fail silently at Verify.
@@ -1336,7 +1337,8 @@ function heldTestOf(action: string, shown: Record<string, unknown>, mine: HeldRe
   if (!mine) return { action, input: shown, unrecorded: true };
   const object = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined);
   // Typed inputs are judged by their names. Any that can't be read here may change what an AI step does.
-  const own = mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
+  // The ledger keeps only their names, which is all that is judged.
+  const own = mine.inputNames ? Object.fromEntries(mine.inputNames.map((name) => [name, true])) : mine.inputs === undefined ? undefined : object(parseJson(mine.inputs));
   // One Clay shows as null is one it doesn't show, here too.
   const told = shown.inputs ?? undefined;
   const inputs = mine.typed ? (own && (told === undefined || object(told)) ? { ...own, ...object(told) } : "not known") : told;

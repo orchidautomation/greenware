@@ -336,8 +336,6 @@ const Review = z.object({
   /** The hash that review showed. None for the reading made when the play reached the gate. */
   hash: z.string().optional(),
   fingerprint: z.string(), parts: z.array(Part), unread: z.array(z.string()),
-  /** Nothing in it is news a person has to be shown first: every part was read, and nothing began to send since it was tested. */
-  plain: z.boolean().optional(),
 });
 type Review = z.infer<typeof Review>;
 /** The play's last reading and the reviews made of it, newest first. Signed: no stage can say that a person saw something. */
@@ -374,7 +372,7 @@ function readNow(f: Factory, play: PlayState): Reading | null {
   const r = readSteps(f, play, snap.workflowId, before?.list ?? null, before?.arrival?.parts ?? null, before?.runs ?? {});
   return { ...r, list: { ...r.list, ...(buildsFunction(play.deliverable) ? { function: true } : {}) }, fingerprint: fingerprintOf(r.parts, r.unread) };
 }
-const reviewOf = (r: Reading, hash?: string): Review => ({ at: nowIso(), ...(hash ? { hash } : {}), fingerprint: r.fingerprint, parts: r.parts, unread: r.unread, ...(r.unread.length || r.list.unread || r.list.steps.some((s) => s.began) ? {} : { plain: true }) });
+const reviewOf = (r: Reading, hash?: string): Review => ({ at: nowIso(), ...(hash ? { hash } : {}), fingerprint: r.fingerprint, parts: r.parts, unread: r.unread });
 
 /** Reads the finished draft when the play reaches Gate B, for every pane that shows it until a person opens a review. */
 export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
@@ -387,7 +385,7 @@ export function noteDraftSteps(f: Factory, play: PlayState): DraftSteps {
 /** The list as it was last read, for a pane that only shows it. It never reads Clay. */
 export const draftSteps = (f: Factory, play: PlayState): DraftSteps => kept(f, play)?.list ?? (play.stage === "gate_b" && play.status === "gate" && draftOf(f, play)?.workflowId ? { ...NO_STEPS, notRead: true } : NO_STEPS);
 
-/** The review an approval covers: its hash, and when it was shown. Without a hash it is the reading the play reached Gate B with. */
+/** The review an approval covers: its hash, and when it was shown. */
 export interface Covered { hash?: string; at?: string }
 
 /** The hash of a review: what Gate B binds in files, and what Clay showed of the steps. */
@@ -440,26 +438,26 @@ function differences(then: Review, now: Reading): string[] {
 
 /**
  * Whether Gate B can be approved on what Clay shows now. `expected` is the hash of the review the person read, and only
- * that review counts. Without one it is the last review a person opened, or, when nobody opened one, the reading the
- * play reached the gate with, unless that one held something a person has to be shown first. A refusal is itself a new
- * review: what changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review
- * that counted, empty when an older gw kept none and there is no step to show.
+ * that review counts. Without one it is the last review a person opened. A refusal is itself a new review: what
+ * changed, the whole list, and the hash that approves it. When it can be approved, `covers` is the review that counted.
+ * `first`: nobody was ever shown one, so nothing can be approved yet, and `changed` is what is different since the play
+ * reached the gate.
  */
-export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { changed: string[]; list: DraftSteps; hash: string } | null {
+export function comparedSteps(f: Factory, play: PlayState, files: string, expected?: string): { covers: Covered } | { first: boolean; changed: string[]; list: DraftSteps; hash: string } | null {
   const now = readNow(f, play);
   if (!now) return null;
   const before = kept(f, play);
   const hash = reviewHash(files, now);
-  const met = before?.arrival?.plain ? before.arrival : undefined;
-  const saw = expected === undefined ? before?.reviews[0] ?? met : before?.reviews.find((x) => x.hash === expected);
-  if (expected === undefined ? saw?.fingerprint === now.fingerprint || (!saw && !before?.arrival && !now.parts.length && !now.unread.length) : hash === expected) {
+  const saw = expected === undefined ? before?.reviews[0] : before?.reviews.find((x) => x.hash === expected);
+  if (expected === undefined ? saw?.fingerprint === now.fingerprint : hash === expected) {
     keep(f, play, now, {});
     return { covers: { ...(saw ? { at: saw.at } : {}), ...(expected !== undefined ? { hash: expected } : saw?.hash ? { hash: saw.hash } : {}) } };
   }
   shown(f, play, now, hash);
   const basis = saw ?? (expected === undefined ? before?.arrival : undefined);
   const changed = basis ? differences(basis, now) : [];
-  return { changed: changed.length ? changed : [expected === undefined ? "nobody has been shown these steps yet" : "Greenware has no record of a review with that hash"], list: now.list, hash };
+  const first = expected === undefined && !saw;
+  return { first, changed: changed.length || first ? changed : [saw ? "something about these steps has changed" : "Greenware has no record of a review with that hash"], list: now.list, hash };
 }
 
 const some = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

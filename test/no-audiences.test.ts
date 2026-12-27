@@ -16,7 +16,7 @@ import { planDescribesData, validateStage } from "../src/core/validate.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { fakeClayBin, type TempFactory, tempFactory, wsFacts, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -137,7 +137,7 @@ test("a play on a twin workspace without Audiences runs idea → done: CSV sourc
   decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin fixture without holdouts" });
   play = await advance(t.f, ref, { runner });
   expect(play.stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   play = await advance(t.f, ref, { runner });
   expect(play.status).toBe("done");
   const dir = playDir(t.f, ref);
@@ -420,11 +420,11 @@ test("ORCHID-248: changing a suppression list after Build flags Gate B, blocks a
   const reviewB = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(reviewB).toContain('suppression list "customers" changed after Build');
   expect(reviewB).toContain("gw reject acme/sup-drift --gate B --to build");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(/suppression list "customers" changed after Build/);
   // Restore the original list -> Gate B can be approved, and changing the list afterward voids isGateApproved(..., "B").
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(isGateApproved(t.f, ref, "B")).toBe(true);
   writeFileSync(join(t.f.root, "customers.csv"), "domain\nacme.com\nnorthbeam.io\nlatecustomer.io\n");
   saveSuppressionList(t.f, "acme", readSuppressionCsv("customers", join(t.f.root, "customers.csv")));

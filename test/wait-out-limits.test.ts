@@ -20,7 +20,7 @@ import { runWatch } from "../src/herdr/watch.ts";
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: what a play that goes on by itself may never do: pay twice, pass a limit set meanwhile, use up agent runs
 // on an outage, or start long after anyone expects it.
@@ -77,7 +77,7 @@ async function atBuild(): Promise<PlayRef> {
 async function atGateB(): Promise<PlayRef> {
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner: scripted() })).stage).toBe("gate_b");
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
   return ref;
 }
 

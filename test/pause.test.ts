@@ -44,7 +44,7 @@ beforeEach(() => {
 afterAll(() => copies.forEach((x) => rmSync(x, { recursive: true, force: true })));
 
 const status = (id: string) => Object.values(twinState(f).workflows).flatMap((w) => [...w.triggers, ...(w.publishedGraphs[w.publishedSnapshotId ?? ""]?.triggers ?? [])]).find((t) => t.id === id)?.status;
-const sent = () => readFileSync(join(clientDir(f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args?: string[]; class?: string; denied?: string | null; confirmedBy?: string; exitCode?: number }).filter((l) => l.args?.join(" ").includes('"status":') && l.exitCode !== undefined);
+const sent = () => readFileSync(join(clientDir(f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { args?: string[]; class?: string; denied?: string | null; confirmedBy?: string; exitCode?: number }).filter((l) => l.args?.slice(0, 3).join(" ") === "workflows triggers update" && l.exitCode !== undefined);
 const o = () => ({ factory: f, client: loadClient(f, "acme"), stage: "human" as const, mode: "twin" as const, play: ref });
 const text = (lines: string[]) => lines.join("\n");
 /** A Clay schedule this login made. `play`: the play the registry says made it. */
@@ -336,7 +336,7 @@ test("resume starts only what the pause stopped: a trigger someone had paused st
 test("resume shows what changed since the pause, step by step", async () => {
   await pausePlay(f, ref);
   republishWith(f, wf, (g) => {
-    g.nodes[0]!.tools = [];
+    g.nodes.find((n) => n.name === "Find similar companies")!.tools = [];
     g.triggers[0]!.settings.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "hourly" } };
   });
   const p = await previewResume(f, ref);
@@ -657,6 +657,6 @@ test("gw resume starts nothing without a person's yes at a terminal", async () =
   expect(await run({ yes: false, tty: false })).toMatchObject({ code: 1, out: expect.stringContaining("a person says yes to this at a terminal") });
   for (const answer of ["", "n", null]) expect((await run({ yes: false, tty: true, answer })).code).toBe(1);
   expect(status(trigger)).toBe("paused");
-  expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes.") });
+  expect(await run({ yes: false, tty: true, answer: "y" })).toMatchObject({ code: 0, out: expect.stringContaining("✓ Resumed acme/lookalikes, so it is sending again.") });
   expect(status(trigger)).toBe("live");
 });

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { adviseOnCredits } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, keptTables, keptTodos, keptWaiver, loadApproval } from "./gates.ts";
+import { chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, loadApproval } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -12,7 +12,7 @@ import { loadQuestions } from "./questions.ts";
 import { meaningLines } from "./field-meaning-checks.ts";
 import { humanAnswered } from "./requirements.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
-import { loadPrereqs, pendingBuildTodos, personTodos, reopenedTodos } from "./setup.ts";
+import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
 import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
@@ -362,17 +362,8 @@ export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
   return later.length ? [{ text: "You chose these at Gate A for after go-live. This version doesn't do them:", tone: "heading" }, ...later.map((text): ReviewLine => ({ text: `  ${text}` }))] : [];
 }
 
-/** Gate A of a play that went back to Plan by itself: why the person sees it again, and what they needn't say again. */
-export function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
-  if (!play.replanned?.unseen) return [];
-  const waiver = keptWaiver(f, play);
-  const kept = [
-    ...(waiver ? [`no gold data (your reason: ${oneLine(waiver)})`] : []),
-    ...keptTodos(play, pendingBuildTodos(f, play)).map((k) => `you have seen the to-do ${k}`),
-    ...keptTables(f, play).map((u) => `the table use ${u}`),
-  ];
-  return [{ text: play.replanned.why, tone: "warn" }, ...(kept.length ? [{ text: `Kept from your earlier approval: ${kept.join("; ")}` }] : [])];
-}
+/** Gate A of a play that went back to Plan by itself: why the person sees it again. What was kept of their earlier approval is on the list. */
+export const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unseen ? [{ text: play.replanned.why, tone: "warn" }] : []);
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {

@@ -9,7 +9,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { STAGE_DISALLOWED_TOOLS } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-308 (#160): `gw accept --fix` sends a Build-fixable finding back without ruling on the needs-a-human ones,
 // and a needs-a-human finding it doesn't name stays unruled until a person rules on it.
@@ -104,7 +104,7 @@ describe("gw accept --fix with a Build-fixable finding beside needs-a-human ones
 
     // Gate B refuses approval while any finding is unruled (a guard beside the stop), and records nothing.
     savePlay(t.f, { ...loadPlay(t.f, ref), unruled: [{ finding: "F3", stage: "audit", findingText: "[style] pick the sender name", snapshotId: null }] });
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" })).toThrow(
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts" })).toThrow(
       /Gate B: Audit F3: \[style\] pick the sender name has no ruling: a gw accept --fix named other findings.*gw reject acme\/lookalikes-01 --gate B --to verify/,
     );
     expect(existsSync(approvalPath(t.f, ref, "B"))).toBe(false);

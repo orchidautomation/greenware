@@ -21,7 +21,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;
@@ -137,7 +137,7 @@ test("a decision that keeps a Clarify answer isn't asked again: Gate A shows it 
   }
   expect(nextStep(t!.f, loadPlay(t!.f, REF)).reason).toContain(settled[0]!);
   // One answer is all it takes, and Build is told what they said in Clarify.
-  decideGate(t!.f, REF, { gate: "A", decision: "approved", comment: "1: as recommended" });
+  approveShown(t!.f, REF, { comment: "1: as recommended" });
   expect(settledItems(t!.f, loadPlay(t!.f, REF)).find((x) => x.id === "decision.who-gets-it")?.what).toContain(`you answered Q1 in Clarify: "The AE who owns the won deal it resembles.`);
 });
 
@@ -241,7 +241,7 @@ test("a risk that can't be read is still named at Gate A, and fails Plan", () =>
   expect(planRisks(dir)).toEqual(["The plan names a risk that can't be read (prereqs.json risks[0])"]);
   expect(riskErrors(dir)[0]).toMatch(/^prereqs\.json: risks\[0\]: effect: must be one of build_stops, nothing_sent, nothing_found; youCan: .* Example: \{"effect":"build_stops"/);
   expect(planRisks(folder({ risks: "Build may stop" }))).toHaveLength(1);
-  expect([planRisks(folder({})), riskErrors(folder({ risks: [RISK] }))]).toEqual([[], []]);
+  expect([planRisks(folder({ risks: [] })), riskErrors(folder({ risks: [] })), riskErrors(folder({ risks: [RISK] }))]).toEqual([[], [], []]);
 });
 
 test("a standing --approve covers neither a risk nor a claim to have been answered: only the person can check them", async () => {

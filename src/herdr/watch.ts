@@ -18,8 +18,9 @@ import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions,
 import type { PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
 import { creditEstimate, creditsShort, spentCredits } from "../core/credits.ts";
-import { pendingRulings } from "../core/gates.ts";
-import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { gateBlock } from "../core/gate-block.ts";
+import { gateLines, gateRows } from "../cli/gate-view.ts";
+import { gateReviewFiles } from "../core/review.ts";
 import { buildFixableFindings, noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
@@ -297,10 +298,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     const g = stageDef(play.stage).gate!;
     const tones = { heading: c.bold, dim: c.dim, good: c.green, bad: c.red, warn: c.yellow } as const;
     const r = ["", `${c.bold}Gate ${g}${c.reset} ${c.dim}${truncate(`review ${gateReviewFiles(f, play, g).join(", ")}`, width - 8)}${c.reset}`];
-    for (const l of gateReviewLines(f, play, g)) r.push(`${l.tone ? tones[l.tone] : ""}${one(l.text, "  ")}${l.tone ? c.reset : ""}`);
-    const pending = g === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] as Array<{ key: string; need: string }> };
-    if (pending.needsRuling) r.push(`  ${c.yellow}The planner needs your ruling${c.reset} ${c.dim}(needs-ruling.md)${c.reset}`);
-    for (const b of pending.blocked) r.push(`  ${c.red}✗${c.reset} ${truncate(`${b.key}: ${b.need}`, width - 4)}`);
+    // The block's title is this section's.
+    for (const l of gateRows(gateLines(gateBlock(f, play, g)).slice(1), width - 2)) r.push(`${l.tone ? tones[l.tone] : ""}  ${l.text}${l.tone ? c.reset : ""}`);
     // Approving builds on the assumed answers: say how many, and how to change one, without listing them.
     if (assumed.length && change) r.push(...wrap(`${assumedCount} · change one:`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`), `    ${change}`);
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });

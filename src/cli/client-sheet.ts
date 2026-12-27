@@ -1,6 +1,7 @@
 import { type ClientSheet, collectSheet, approveSheet, buildSheet, parseCorrections, previewSheet, recordShown, type SheetChange, type SheetGap, type SheetOutcome } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
+import { gateBStandardsProblem } from "../core/gates.ts";
 import { loadPlay } from "../core/play.ts";
 import { nextStep } from "../core/next.ts";
 import { quoted } from "../core/printable.ts";
@@ -155,7 +156,7 @@ function asksAgainLines(f: Factory, plays: readonly string[], width: number): st
   const step = (play: string) => {
     const [client, id] = play.split("/") as [string, string];
     const state = loadPlay(f, { client, id });
-    return state.stage === "gate_a" ? nextStep(f, state).command : `gw reopen ${play} --gate A --comment "<what changed>"`;
+    return state.stage === "gate_a" ? nextStep(f, state).command : (state.stage === "gate_b" && gateBStandardsProblem(f, state, state)?.command) || `gw reopen ${play} --gate A --comment "<what changed>"`;
   };
   return ["", ...wrap(`! A rule or a mapped field changed, so Gate A asks again for ${plays.join(", ")}. Other running plays go on as they were.`, width).map((l) => yellow(l)), ...plays.map((p) => `  ${step(p)}`)];
 }

@@ -16,7 +16,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { standardsIn } from "../src/core/standards.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** Audience filters that list opt-outs: a person sees them at Gate A, gw compares them whole, and no committed file has them (ORCHID-765). */
 setDefaultTimeout(120_000);
@@ -105,7 +105,7 @@ describe("a recipe whose cut lists opt-outs", () => {
     t = await factoryAtGateA();
     decideGate(t.f, ref, { gate: "A", decision: "approved" });
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
     // The next play waits at Gate A with a plan that cites the recipe.
     const two = createPlay(t.f, "acme", "lookalikes off last 45 days of closed-won", { id: "p-02" });
     await advance(t.f, two, { runner: scripted });

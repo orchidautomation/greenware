@@ -70,7 +70,9 @@ for (const [dataType, value, conditions] of SENT) {
     approve(ref);
     const setup = loadSetup(t.f, ref)!;
     const id = setup.fields["[GREENWARE] short: Approved"]!;
-    expect(JSON.stringify(setup.audienceFilters[list])).toBe(JSON.stringify({ type: "GroupOp", combinationMode: "And", items: conditions.map((c) => leaf(id, c)) }));
+    // Clay's own copy: the play's committed record leaves a person's address out.
+    expect(JSON.stringify(inClay("audiences", "get", setup.audiences[list]!).filter)).toBe(JSON.stringify({ type: "GroupOp", combinationMode: "And", items: conditions.map((c) => leaf(id, c)) }));
+    expect(JSON.stringify(setup.audienceFilters[list]).includes("ann@")).toBe(false);
     expect(setup.audienceCounts[list]).toBe(0);
   });
 }

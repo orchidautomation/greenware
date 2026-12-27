@@ -1101,8 +1101,8 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
     if (!r.ok && !r.draft && !r.unclear) {
       play = { ...loadPlay(f, ref), ...(r.waits ? { refusalWaits: r.waits } : {}) };
       // One that may have reached Clay, or that running again wouldn't continue, stops with the message that says what to do.
-      // So does a refusal about access: a person changes that in Clay, and trying again would only publish the same draft.
-      const passing = r.final || r.waits?.about === "access" || unknownWrite(f, play, since) ? null : r.passing ?? clayTrouble(f, play, since);
+      // So does one after Clay refused the draft: what is left then can be a person's to settle, and gw retry goes on from the refusal.
+      const passing = r.final || play.refusalWaits || unknownWrite(f, play, since) ? null : r.passing ?? clayTrouble(f, play, since);
       return passing ? waitOrStop(f, play, { passing, message: `Publish: ${r.error}`, now, since, ran: false }) : setStatus(f, play, "blocked", `Publish: ${r.error}`);
     }
     if (play.refusalWaits) savePlay(f, { ...loadPlay(f, ref), refusalWaits: undefined });

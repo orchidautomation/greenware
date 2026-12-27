@@ -17,7 +17,7 @@ import { AGENT_WAITS_MS, type Clock, goesOnByItself, unknownWrite, pendingWait }
 import { HeadlessRunner } from "../src/runner/headless.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-761: a failure that passes with time makes the play wait and try again by itself.
 setDefaultTimeout(60_000);
@@ -443,17 +443,17 @@ describe("Publish", () => {
     const ref = await atBuild();
     const play = await advance(t.f, ref, { runner: scripted() });
     expect(play.stage).toBe("gate_b");
-    decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
     return ref;
   };
   const publishes = () => readFileSync(ledgerPath(t.f, "acme"), "utf8").split("\n").filter((l) => l.includes('"publish","') && l.includes('"exitCode"') && JSON.parse(l).args.slice(0, 2).join(" ") === "workflows publish").length;
 
-  test("a publish Clay made but never answered waits, reads the workflow, and is never sent twice", async () => {
+  test("a publish Clay made but never answered is read from the workflow at once, and is never sent twice", async () => {
     const ref = await toGateB();
     injectFault(t.f.root, { command: "workflows publish", kind: "error", exitCode: 5, code: "network_error", times: 1, commit: true });
     const clock = fakeClock();
     const play = await runHere(t.f, ref, { runner: scripted(), clock, say: () => {} });
-    expect(clock.waits).toEqual([MIN]);
+    expect(clock.waits).toEqual([]);
     expect(play.status).toBe("done");
     expect(publishes()).toBe(1);
     expect(JSON.parse(readFileSync(join(playDir(t.f, ref), "published.json"), "utf8")).recoveredAfterInterruption).toBe(true);

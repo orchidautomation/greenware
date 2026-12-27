@@ -15,7 +15,7 @@ import { gateReviewLines } from "../core/review.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
 import { graphFit } from "./graph.ts";
 import { fitTables } from "./markdown.ts";
-import { type NowOptions, nowLines, stoppedBanner } from "./now.ts";
+import { gateDetail, type NowOptions, nowLines, stoppedBanner } from "./now.ts";
 import { localClock, localDay, localDayKey, zoneName } from "./time.ts";
 
 /** The board's view model: plain data derived from play files. Components only render this. */
@@ -264,7 +264,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Review": {
       const g = play.status === "gate" ? stageDef(play.stage).gate : null;
       if (!g) return [{ text: "Nothing to review: this play is not waiting at a gate.", tone: "dim" }];
-      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g)];
+      return [{ text: `Gate ${g}: what you are approving (the engine's records, not the agents' prose)`, tone: "heading" }, ...gateReviewLines(f, play, g).map(gateDetail)];
     }
     case "Log": {
       // Local time, the same clock as Now, with a heading naming the day and zone whenever the day changes,

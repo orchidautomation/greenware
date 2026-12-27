@@ -8,11 +8,9 @@ import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
-import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, gateACommand, isGateApproved, openGateReview, pendingRulings } from "../core/gates.ts";
+import { type ApprovalComment, decideGate, gateACommand, gateReview, isGateApproved } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
-import { readinessWarning } from "../core/readiness.ts";
 import { gateBlock } from "../core/gate-block.ts";
 import { laterLines, repsChangedLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
@@ -20,7 +18,7 @@ import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
-import { nextStep } from "../core/next.ts";
+import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
@@ -39,10 +37,11 @@ import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
 import { docsFor } from "./docs-links.ts";
-import { bold, dim, fields, green, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
+import { bold, dim, fields, nextLine, red, termWidth, wrap, wrapHanging, yellow } from "./format.ts";
 import { done, landedText, refused, rulingLines, stoppedLine } from "./decide.ts";
 import { clientArg, ideaCommand } from "./idea-input.ts";
-import { gateRows } from "./gate-view.ts";
+import { gateLines, painted } from "./gate-view.ts";
+import { rowsOf } from "./read-to-end.ts";
 import { forReader } from "./next-words.ts";
 import { proposedStandardsLines } from "./proposed-standards.ts";
 import { type KnownArgs, sameWordsAgain } from "./shell.ts";
@@ -652,13 +651,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   const block = (text: string, indent = "  ") => wrap(oneLine(text), width, indent).join("\n");
   const run = inspectRun(f, play);
   const replan = gateReplan(f, play);
-  const found = forReader(nextStep(f, play, run));
   // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
-  const gateAHash = play.stage === "gate_a" ? openGateReview(f, ref, "A").hash : null;
   const gate = stageDef(play.stage).gate;
   /** At a gate, what is decided on comes first and alone; `--details` adds the rest. */
   const full = !gate || details;
-  const next = !replan && found.gate && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, found.gate.asks, gateAHash) } : found;
+  // Read once: what is printed below, its hash and the command that approves it all come from this.
+  const opened = gate ? gateReview(f, ref, gate) : null;
+  const found = boundTo(forReader(nextStep(f, play, run)), gate === "A" ? opened?.hash : null);
+  const next = !replan && opened?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, opened.list.asks, opened.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
@@ -727,11 +727,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   if (stopped.length) say("");
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (gate) {
-    const { hash, steps } = gate === "A" ? { hash: gateAHash, steps: undefined } : openGateReview(f, ref, "B");
-    if (gate === "B" && hash) reviewed = hash;
-    const paint = { heading: bold, warn: yellow, bad: red, good: green, dim };
-    say("");
-    for (const l of gateRows(gateBlock(f, play, gate, steps), width, details ? "all" : "decide")) say(l.tone ? paint[l.tone](l.text) : l.text);
+    const hash = opened?.hash;
+    if (gate === "B") reviewed = hash;
+    if (full || interrupted || replan || open.length || stopped.length) say("");
+    for (const row of rowsOf(gateLines(gateBlock(f, play, gate, opened), details ? "all" : "decide").map(painted), width)) say(row);
     say("");
     if (isGateApproved(f, ref, gate)) say(`gate ${gate} approved: true`);
     if (hash) say(dim(`gate ${gate} hash ${hash}`));
