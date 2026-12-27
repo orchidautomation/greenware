@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
+import { goesOnUnasked } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
@@ -440,7 +441,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       });
     }
     const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
-    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
+    if (mayAdvance && driving && ((goesOnUnasked(f, play) && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
       if (goesOn && pendingWait(play)) {
         // The wait may have lasted days: what the person set meanwhile holds for this try.
         try {

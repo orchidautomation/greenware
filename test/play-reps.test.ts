@@ -11,7 +11,7 @@ import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
 import { approvalWords, approveWith, decideGate, holdRulings, holdWords, loadApproval, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
-import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { askForReps, noteHandoffs, nothingHandedOff, nothingReachedARep, readRepAnswer, repsUnread, someHeld, repsChangedLine, repsDecision, repsGraphErrors, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
@@ -20,7 +20,7 @@ import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repO
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { approveShown, cutShort, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
@@ -556,4 +556,23 @@ test("a blueprint takes no rep's name, and another client's stage never sees the
   mkdirSync(theirs, { recursive: true });
   expect(existsSync(join(mine, "reps", "reps.py"))).toBe(true);
   expect(everything(theirs)).not.toContain(EMAIL);
+});
+
+test("an approval that named the reps and that gw was killed in is finished: they are on the list, and it says only that", async () => {
+  const { play, given, resumed } = await cutShort(t.f, REF, () => approve(`1: Riley Novak, ${EMAIL}, active`));
+  expect(given.comment).toBe("1: use-the-list");
+  expect(resumed).toEqual(given);
+  expect(play).toMatchObject({ stage: "build", status: "ready" });
+  expect(repOf(loadReps(t.f, "acme").reps, RILEY)).toMatchObject({ name: "Riley Novak", email: EMAIL });
+  expect(everything()).not.toContain(EMAIL);
+});
+
+test("a rep list that changed since the approval sends it back to the gate", async () => {
+  const before = loadPlay(t.f, REF);
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  savePlay(t.f, before);
+  saveReps(t.f, "acme", [readRep(RILEY, "Pat Osei, pat@acme.example, active")], "dana");
+  const play = await advance(t.f, REF, { maxSteps: 0 });
+  expect(play).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(play.statusMessage).toContain("the client's rep list");
 });
