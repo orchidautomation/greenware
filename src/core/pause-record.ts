@@ -119,14 +119,18 @@ export function setPauseAside(f: Factory, ref: PlayRef): string {
   return to;
 }
 
-/** Every other pause of the client's plays, for a start two paused plays share. */
-export function otherPauses(f: Factory, ref: PlayRef): Array<{ ref: PlayRef; record: PauseRecord }> {
+/** Every other pause of the client's plays, for a start two paused plays share. `problem`: its record can't be used, so only its workflow says what it shares. */
+export function otherPauses(f: Factory, ref: PlayRef): Array<{ ref: PlayRef; record: PauseRecord | null; problem?: string }> {
   const dir = pauseDir(f, ref.client);
   if (!existsSync(dir)) return [];
-  return readdirSync(dir).filter((x) => x.endsWith(".json") && x !== `${ref.id}.json`).flatMap((x) => {
+  return readdirSync(dir).filter((x) => x.endsWith(".json") && x !== `${ref.id}.json`).flatMap((x): Array<{ ref: PlayRef; record: PauseRecord | null; problem?: string }> => {
     const other = { client: ref.client, id: x.slice(0, -5) };
-    const record = loadPause(f, other);
-    return record ? [{ ref: other, record }] : [];
+    try {
+      const record = loadPause(f, other);
+      return record ? [{ ref: other, record }] : [];
+    } catch (e) {
+      return [{ ref: other, record: null, problem: (e as Error).message }];
+    }
   });
 }
 

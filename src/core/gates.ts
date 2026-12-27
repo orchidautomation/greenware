@@ -38,7 +38,7 @@ import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
 import { isNoReason, saysNoPastResults } from "./no-data.ts";
-import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
+import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, reachMark, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
@@ -2429,7 +2429,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (state.deliverable === "workflow") ({ fieldBudgetWaiver, tableConsent, undoAudienceUpdates } = applySetup(f, ref, artifactHash, d.waiveFieldBudget, requested, {
       updateAudiences: d.updateAudiences, report: d.report,
       ...(d.byRuling ? {} : { shownFields: shownFields(f, state) }),
-      wasShown: (c) => Boolean(shown?.audiences.some((x) => x.id === c.id && x.saved === filterMark(c.saved) && x.reviewed === filterMark(c.reviewed))),
+      wasShown: (c) => {
+        const was = shown?.audiences.find((x) => x.id === c.id && x.saved === filterMark(c.saved) && x.reviewed === filterMark(c.reviewed));
+        return was ? was.reach === reachMark(c.reach) || "reach" : false;
+      },
       showInstead: (now) => {
         noteAudienceChanges(f, state, now);
         return approveCommand(state, "A", { ...flags, expectedArtifactHash: reviewInRefusal(f, state, "A").hash, updateAudiences: [...new Set([...(d.updateAudiences ?? []), ...now.map((c) => c.id)])] }, typed, d.asIs === true);

@@ -448,7 +448,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const owed = owedTodos(f, play).filter((x) => x.holds);
       const settled = [...settledIds(f, play)];
       const results = exportCommands(f, play);
-      const openingNote = opening ? `tell the user this before anything else, word for word: "${opening}" Then ` : "";
+      // The line may quote Clay, so it is written escaped, and next-words.ts reads it back for a person.
+      const escaped = JSON.stringify(opening).slice(1, -1);
+      const openingNote = opening ? `tell the user this before anything else, word for word: "${escaped}" Then ` : "";
       const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : "";
       const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
       return {

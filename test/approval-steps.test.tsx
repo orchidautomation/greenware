@@ -253,6 +253,25 @@ describe("each thing an approval needs is asked for on its own, and only its wor
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe(REASON);
   });
 
+  test("typing accept records exactly the checks the step names, on the board", async () => {
+    const ready = "Accepted without confirmation on real records: A2";
+    const onBoard = await gateB();
+    const b = await board();
+    await b.key("a");
+    const asked = await b.say("approve");
+    expect(asked).toContain(`Typing accept records: "${ready}"`);
+    for (const x of ["Accept.", "no standards"]) await b.say(x);
+    expect(loadApproval(t.f, onBoard, "B")).toMatchObject({ acceptUnverified: ready, acknowledgedNoStandards: true });
+    expect(loadApproval(t.f, onBoard, "B")).not.toHaveProperty("asIs", true);
+  });
+
+  test("and in the popup", async () => {
+    const ref = await gateB();
+    const out = await popup(["approve", "accept", "no standards"]);
+    expect(out).toContain('Typing accept records: "Accepted without confirmation on real records: A2"');
+    expect(loadApproval(t.f, ref, "B")).toMatchObject({ acceptUnverified: "Accepted without confirmation on real records: A2" });
+  });
+
   test("as is keeps the reason, word for word", async () => {
     const ref = await gateB();
     const b = await board();

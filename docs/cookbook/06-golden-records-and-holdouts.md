@@ -135,7 +135,8 @@ real records were tested.
     mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
   · approve publishing wf_twin1 at snapshot snap_twin27
   · holdout A2 had no gold data at Gate A
-  · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
+  · --accept-unverified "Accepted without confirmation on real records: A2" and --ack-no-standards
+    (no client standards apply) required
 ```
 
 The second flag is there because this client has no standards. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.

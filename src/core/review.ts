@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { type Confirmed, confirmedChecks, confirmedCounts, confirmedLines, confirmedOpening, type Proof, type Weak } from "./confirmed.ts";
+import { type Confirmed, confirmedChecks, confirmedCounts, confirmedInShort, confirmedLines, confirmedOpening, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
@@ -454,6 +454,7 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     const over = costCapWarnings(f, play).map((x) => x.split(":")[0]!);
     if (over.length) warnings.push(`over a cost cap: ${over.slice(0, 4).join(", ")}${over.length > 4 ? ` and ${over.length - 4} more` : ""}`);
     if (missed) warnings.push(`${missed} of ${r.assertions.length} checks didn't pass${r.counts.failed ? ` (${r.counts.failed} failed)` : ""}`);
+    if (r.confirmed) warnings.push(...confirmedInShort(r.confirmed));
     if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
     if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
     const audiences = planAudiencesSinceGateA(f, play);

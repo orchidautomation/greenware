@@ -470,11 +470,18 @@ Still needs you: 2 things, and they hold the publish
     once it's done: gw todo done acme/p signal.moves.resume
 ```
 
-Every open to-do **holds the publish**, unless the plan marked it for after go-live (`neededBy` `after_launch`, such as resuming the signal that starts the workflow) or as optional. Both gates show the first kind as `after go-live`. Read those: if one has to be settled before the workflow goes live, send the plan back. Do it and approve, or say in the same command that you publish without it:
+Every open to-do **holds the publish**, unless the plan marked it for after go-live (`neededBy` `after_launch`, such as resuming the signal that starts the workflow) or as optional. Both gates show the first kind as `after go-live`. Read those: if one has to be settled before the workflow goes live, send the plan back. `gw show` ends with both ways on, each a whole command with what it leads to. Greenware recommends neither:
 
-```bash
-gw approve acme/p --gate B --accept-unverified 'No gold history' --ack-todo slack.connect --ack-todo slack.channel
+```txt
+next: two ways, and which one is your choice
+  - do slack.connect and slack.channel first; once they are done, this records them done and publishes
+    gw todo done acme/p slack.connect && gw todo done acme/p slack.channel && gw approve acme/p --gate B --accept-unverified "Accepted without confirmation on real records: A2" --expect f3a4d924…
+  - publish now, without slack.connect and slack.channel; until they are done: slack.connect: no step that uses slack
+    works. Clay has no slack connection; slack.channel: the plan doesn't say what depends on it
+    gw approve acme/p --gate B --accept-unverified "Accepted without confirmation on real records: A2" --ack-todo slack.connect --ack-todo slack.channel --expect f3a4d924…
 ```
+
+An approval that has neither is refused, and publishes nothing. A to-do that needs a value from you isn't offered this way: nothing publishes until you supply it and Build has put it in.
 
 When Clay didn't answer, the line says so: `Greenware couldn't check Clay for a hubspot connection (app-accounts list failed, exit 1)`.
 
@@ -849,7 +856,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
   comment: Bob in finance wants a copy
 ```
 
-**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. Give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
+**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. The reason in the command Gate B prints isn't read this way: it only names the checks you accept, so it works as printed. Otherwise give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 
@@ -1054,7 +1061,7 @@ When a query is certain to fail in Salesforce, Plan fails on it and the planner 
 ```txt
 Guess: nothing confirms for this client's Salesforce StageName 'Won' (Find accounts to work). If it differs, nothing is left out, so records meant to be excluded, such as customers, stay on the list. Nor does anything confirm RecordType.DeveloperName 'New_Business' (Find won deals). If it differs, the lookup finds nothing or fails, and if a later step leaves out what it finds, nothing is left out: check it with whoever runs their Salesforce
 Not checked in the plan's Salesforce queries: the query of Find accounts, which the plan doesn't write out
-Values put into a Salesforce query: nothing says {{company}} (Find leads) is escaped, so an apostrophe or a backslash in it can break the query or change what it finds
+Values put into a Salesforce query: the steps under "## Primitives" in plan.md, the only place Greenware looks, don't say in words it recognises that {{company}} (Find leads) is escaped. If it isn't, an apostrophe or a backslash in it can break the query or change what it finds
 ```
 
 The first guess is a value the query leaves records out by, and those always come first. Settle it before you approve: if it is wrong, no step fails, and the play works customers as if they were prospects.
@@ -1121,7 +1128,8 @@ real records were tested.
     mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
   · approve publishing wf_twin1 at snapshot snap_twin27
   · holdout A2 had no gold data at Gate A
-  · --accept-unverified "<reason>" and --ack-no-standards (no client standards apply) required
+  · --accept-unverified "Accepted without confirmation on real records: A2" and --ack-no-standards
+    (no client standards apply) required
 ```
 
 ### What each check was confirmed by
@@ -1140,7 +1148,7 @@ Gate B's first line says how many of the contract's checks were confirmed on rea
 | by reading the workflow | the draft itself shows it, like the order of two steps |
 | not confirmed, failed | nothing showed it, or it didn't hold |
 
-When a test row failed anywhere on this draft, the next line says so, on every one of those screens. Greenware reads every test run its own ledger names, so it counts a failed one whether or not Verify's report mentions it, and whether or not the same record passed later. A run it can't read is counted too:
+When a test row failed anywhere on this draft, the next line says so, on every one of those screens. Greenware reads every test run its own ledger names, so it counts a failed one whether or not Verify's report mentions it, and whether or not the same record passed later. A test on simulated Clay never counts for a play that is now on live Clay. A run it can't read is counted too:
 
 ```txt
 3 of 3 checks were confirmed on real records.
@@ -1148,7 +1156,24 @@ It stopped at "Rank": 1 of the 3 real records that were run failed there (no own
 test runs on this draft, so it can't say how they ended.
 ```
 
-An error that looks like it holds a key or a password is neither saved nor shown.
+When you fix what stopped the records and have them tested again, the failures stay counted, and the line says which records passed since:
+
+```txt
+3 of 3 checks were confirmed on real records.
+It stopped at "Rank": all 3 real records that were run failed there (no owner). 2 of them passed in a later run; 1
+has not passed since.
+```
+
+`Passed in a later run` means that a run which finished later completed the step the record had failed at. When the later run took another way, the line says so instead, because that shows nothing of the step:
+
+```txt
+It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). In a later run it didn't
+reach "Rank".
+```
+
+A record that has not passed since, or didn't reach the step, is still an open problem: look at it before you publish.
+
+An error that looks like it holds a key or a password is neither saved nor shown, and control characters in an error are taken out.
 
 When nothing was confirmed on real records, that is the first thing you read, then what stopped it, what else was confirmed and what publishing turns on:
 
@@ -1162,11 +1187,13 @@ Publishing turns on its trigger (audience_scheduled on closed-won-45d (seg_1), e
 "Live run?" rulesConditionalConfig.rules.0.condition.items.0.value: "off" → "live".
 ```
 
-A check that nothing confirmed, or only a step test, rows nobody can show are the client's own, or something Greenware couldn't read, needs your reason to publish, whatever the check says and however many others were confirmed. One `--accept-unverified '<reason>'` covers all of them: Gate B lists them by name, and the approve command it prints already has the flag:
+A check that nothing confirmed, or only a step test, rows nobody can show are the client's own, or something Greenware couldn't read, needs a reason on record to publish, whatever the check says and however many others were confirmed. One reason covers all of them. The approve command Gate B prints already has it, and it states exactly what you accept:
 
 ```txt
-3/10 assertions unverified (A2, A6, A7); A9, A10 are confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "<reason>"
+3/10 assertions unverified (A2, A6, A7); A9, A10 are confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "Accepted without confirmation on real records: A2, A6, A7, A9, A10"
 ```
+
+The command works as printed, and only while those are the open checks. If the list changed since, it is refused and you're shown the new one ([troubleshooting](/reference/troubleshooting)). To say why in your own words, put them in its place: `--accept-unverified 'We check the first run by hand'`.
 
 What to do next is in [troubleshooting](/reference/troubleshooting#gate-b-nothing-was-confirmed-on-real-records).
 
@@ -1180,19 +1207,19 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
-On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
+On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "Accepted without confirmation on real records: A2", or your own reason, to publish: one reason covers it.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards`. The `next:` lines of `gw show` always print the flags this gate needs with their values, and `--expect` with the hash of the review it just printed. When the choice is yours, they print each way on whole ([below](#what-still-needs-you-at-gate-b) for open to-dos).
 
 ### What an approval can ask for
 
-Some gates need more than `approve`: a holdout nobody verified, a client with no standards, a to-do still open. On the command line each is a flag, and a refused approval names it. The board and the gates popup ask instead, after you type `approve`: one thing at a time, what it means in plain words, and the word or the reason to type. Nothing is filled in for you. A blank, `yes`, or any other word leaves the gate open and approves nothing.
+Some gates need more than `approve`: a holdout nobody verified, a client with no standards, a to-do still open. On the command line each is a flag, and a refused approval names it. The board and the gates popup ask instead, after you type `approve`: one thing at a time, what it means in plain words, and the word or the reason to type. For checks nothing confirmed, or that failed, `accept` records exactly which ones, as the screen shows, and any other reason is recorded in your words. Nothing is filled in for you. A blank, `yes`, or any other word leaves the gate open and approves nothing.
 
 At Gate A the review lists everything your approval says yes to (to-dos Build needs, tables it uses, fields it duplicates or adds past the limit, checks with no gold data), and `approve` answers all of it at once. Only what the list couldn't show is asked for after that.
 
 | Gate | It asks when | You type | The flag |
 | --- | --- | --- | --- |
 | A | approving changes a saved audience's filter, and the review didn't list it | `update` | `--update-audience` |
-| B | an assertion failed | a reason | `--accept-failed` |
-| B | an assertion or a holdout wasn't verified | a reason | `--accept-unverified` |
+| B | an assertion failed | `accept`, or your own reason | `--accept-failed` |
+| B | an assertion or a holdout wasn't verified | `accept`, or your own reason | `--accept-unverified` |
 | B | a published workflow has the same name or the same trigger | `keep` | `--ack-live` |
 | B | no client standard applies | `no standards` | `--ack-no-standards` |
 | B | a to-do is still open | `without` | `--ack-todo` |
@@ -1201,8 +1228,9 @@ For example, at Gate B in the popup, stopping at the last step:
 
 ```txt
 type approve · [r]eject · [s]kip › approve
-Not verified: A2.
-Reason to publish with A2 unverified (blank = wait) › Twin demo has no holdouts
+Not confirmed on real records: A2.
+Typing accept records: "Accepted without confirmation on real records: A2".
+To publish with A2 unverified, type accept, or your own reason (blank = wait) › accept
 acme has no standards (who counts as a customer, who never to contact), so nothing checked the
   workflow against any. To add one first: gw client standard acme
 Type no standards to publish without them (blank = wait) › no standards
@@ -1496,7 +1524,7 @@ A new play never replaces a published workflow. It builds a second workflow and 
 Gate B: approve publishing wf_twin34 … · still live next to this one: wf_twin1 "Closed-won lookalikes" (same name and audience). Unpublish in Clay, or approve with --ack-live wf_twin1
 ```
 
-Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet, `gw pause` stops it, but it stays published, so Gate B still names it. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one. Where the damage also hides which workflow a play built, the message names the play, and `--ack-live <client>/<play>` accepts it. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
+Unpublish the old workflow in Clay, then approve. If you can't unpublish it yet, `gw pause` stops it, but it stays published, so Gate B still names it. If you deliberately keep both live, approve with `--ack-live <workflow id>` for each one: `gw show` prints that command, and the one for when the old workflow is unpublished, side by side. Where the damage also hides which workflow a play built, the message names the play, and `--ack-live <client>/<play>` accepts it. The acknowledgement is part of the signed decision, and `ops.md` lists the workflow under "Still live; unpublish in Clay". If Gate B cannot read the client's workflows, it refuses to approve rather than assume none are live.
 
 Publish makes the same check again just before it publishes, and one client's workflows publish one at a time. If you approved two plays before either was live, the first publishes and the second goes back to Gate B, naming the first:
 
@@ -1661,7 +1689,7 @@ real records were tested.
     mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live".
   · approve publishing wf_twin1 at snapshot snap_twin32
   · holdout A2 had no gold data at Gate A
-  · --accept-unverified "<reason>" required
+  · --accept-unverified "Accepted without confirmation on real records: A2" required
   · 2 findings accepted by a person
 ```
 
@@ -1804,13 +1832,15 @@ gw wait acme/lookalikes-01 --timeout 540     # blocks until the play stops movin
 Every read and every command that moves a play takes `--json` and prints one line of JSON on stdout (progress stays on stderr). Commands that move a play exit `3` when it lands `blocked` or `manual` and `0` when it's healthy (moving, at questions or a gate, done); see [exit codes](/reference/cli#exit-codes). The reads (`gw status`, `gw show`, `gw questions`, `gw logs`) exit `0` whatever state the play is in, so branch on the JSON instead:
 
 ```bash
-gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command)"'
+gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command // "gw show " + .ref)"'
 ```
 
 ```txt
-acme/manual-01	gate	gw approve acme/manual-01 --gate B --accept-unverified "<the user's reason>" …
+acme/manual-01	gate	gw approve acme/manual-01 --gate B --accept-unverified "Accepted without confirmation on real records: A2" …
 acme/tam-01	waiting_human	gw questions acme/tam-01
 ```
+
+`next.command` is `null` when Gate B leaves you a choice (open to-dos, or another workflow that would stay live), so the line points at `gw show`, which prints each way on.
 
 [Headless in cron and CI](/cookbook/headless-cron-and-ci#your-own-loop) has a complete loop built on this.
 
@@ -2184,6 +2214,12 @@ Plays that end in a `[GREENWARE] result` node (every play on a workspace without
 ```bash
 gw export acme/lookalikes-csv                       # → deliverables/results.csv
 gw export acme/lookalikes-csv --status completed    # only completed runs
+```
+
+For such a play Gate B prints this command, so you know how you'll get the results before you publish, and so do `gw show` and the message a finished play ends with:
+
+```txt
+To get its results as a CSV, for the runs finished so far: gw export acme/lookalikes-csv
 ```
 
 A play that writes its results elsewhere (an audience, a CRM), like the sample `acme/lookalikes-01`, says so, points at `deliverables/README.md` and exits `1`:

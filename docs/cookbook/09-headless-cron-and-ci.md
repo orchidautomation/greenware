@@ -113,19 +113,20 @@ case ${PIPESTATUS[0]} in
   *) echo "gw run failed"; exit 1 ;;
 esac
 # 2. What needs a person: the next step only a person can take. Print it, never run it.
-gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command)"'
+gw status --json | jq -r '.[] | select(.next.needsHuman) | "\(.ref)\t\(.status)\t\(.next.command // "gw show " + .ref)"'
 ```
 
 ```text
 acme/tam-01	clarify	waiting_human
 acme/fresh-01	clarify	waiting_human
-acme/lookalikes-01	gate	gw approve acme/lookalikes-01 --gate B --accept-unverified "<the user's reason>" --ack-no-standards
+acme/lookalikes-01	gate	gw approve acme/lookalikes-01 --gate B --accept-unverified "Accepted without confirmation on real records: A2" --ack-no-standards
 acme/champ-01	waiting_human	gw questions acme/champ-01
 acme/probe	stopped	gw retry acme/probe
 acme/tam-01	waiting_human	gw questions acme/tam-01
 acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
+- `next.command` is `null` when Gate B leaves you a choice, such as an open to-do to do first or go without: the loop then points at `gw show`, which prints each way on.
 - `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in (`gw status` exits `1` when a play is damaged), so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
 - `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged). With a play named, they exit `4` when another process holds it; `gw run` without one leaves that play alone, exits `0`, and lists it in `alreadyRunning` instead of `results`.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.

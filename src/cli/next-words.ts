@@ -32,8 +32,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: ask the user whether they have that signal in Clay\. If not, /, ": look in Clay for that signal. If you don't have it, "],
   [/^if they have one: /, "if you have one: "],
   [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
-  [/^tell the user this before anything else, word for word: "(.*?)" Then /, "$1 Then: "],
-  [/(^|\. Then: )tell the user what still needs them, because /, "$1what still needs you, because "],
+  [/^tell the user what still needs them, because /, "what still needs you, because "],
   [/, and which one is the user's choice: gw recommends neither$/, ", and which one is your choice: gw recommends neither"],
   [/: the user gives the value of each, and then Build/, ": give the value of each, and then Build"],
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
@@ -81,12 +80,21 @@ const COMMANDS: readonly [RegExp, string][] = [
 
 const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);
 
+/** Gate B's opening line, which next.ts writes as a JSON string because Clay's own words are in it. */
+const OPENING = /^tell the user this before anything else, word for word: ("(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*") Then /;
+
+/** Those words are shown as they are; only what next.ts says after them is reworded. */
+function reasonFor(reason: string): string {
+  const opening = OPENING.exec(reason);
+  return opening ? `${JSON.parse(opening[1]!) as string} Then: ${reword(reason.slice(opening[0].length), REASONS)}` : reword(reason, REASONS);
+}
+
 /** A step as the person at the terminal reads it. Rewording twice changes nothing. */
 export function forReader(n: Next): Next {
   return {
     ...n,
     command: n.command === null ? null : reword(n.command, COMMANDS),
-    reason: reword(n.reason, REASONS),
+    reason: reasonFor(n.reason),
     ...(n.alternatives ? { alternatives: n.alternatives.map(forReader) } : {}),
   };
 }

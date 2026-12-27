@@ -191,7 +191,7 @@ test("--waive-gold takes any reason, and no question, wait or no", async () => {
   for (const words of ["what list?", "why do you need it", "wait", "not yet", "no", "don't go ahead without it", "hold off until we have it"]) {
     const e = refusal({ waiveGold: words });
     expect(e).toStartWith(`Nothing was approved: --waive-gold "${words}"`);
-    expect(e).toContain('--waive-gold "<why there are none>"');
+    expect(e).toContain('--waive-gold "We have no past results"');
   }
   expect(refusal({ waiveGold: "ok" })).toContain("needs more than an acknowledgement");
   for (const words of ["No past closed-won list to hand", "Not exported yet, Dana has it until Monday", "Only 3 deals so far", "Go ahead without it", "We have no checked list of past results"]) expect([words, isNoReason(words)]).toEqual([words, null]);
