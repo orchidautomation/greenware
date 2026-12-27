@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { nowIso } from "../core/fsutil.ts";
+import { playDamage } from "../core/inbox.ts";
 import { knownPid, PlayBusyError } from "../core/lease.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, refString } from "../core/play.ts";
@@ -33,13 +34,14 @@ export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promis
   if (detach && dead.length && !usingHerdr(f)) {
     background = await inBackground(f);
     dead.forEach((x, i) => {
-      say(`${i ? "queued" : "resuming"} ${where(x)}: ${x.why}${i ? "; it stays as it is until the ones before it have run" : ""}`);
+      say(`${i ? "queued" : playDamage(f, x.play) ? "looking at" : "resuming"} ${where(x)}: ${x.why}${i ? "; it stays as it is until the ones before it have run" : ""}`);
       resumed.push({ command: "resume", ref: refString(x.play), ok: true, queued: i > 0, why: x.why });
     });
     say(`one at a time in the background${background.pid ? ` (pid ${background.pid})` : ""}; follow it in ${background.log}`);
   } else {
     for (const x of dead) {
-      say(`resuming ${where(x)}: ${x.why}`);
+      const damage = playDamage(f, x.play);
+      say(damage ? `not resumed ${where(x)}: it can't be read (${damage.problem})` : `resuming ${where(x)}: ${x.why}`);
       try {
         const r = await goOn(f, x);
         if (!io.json) for (const l of r.text) io.print(l);
@@ -76,6 +78,8 @@ export async function resumeCommand(f: Factory, io: Io, detach: boolean): Promis
 
 async function goOn(f: Factory, x: ResumeItem): Promise<Result> {
   const l = { command: "resume", ref: x.play, from: { stage: x.play.stage, status: x.play.status }, t0: nowIso() };
+  // As in carryOn: a damaged play isn't started, or it would stop at its first Clay call with an attempt spent.
+  if (playDamage(f, x.play)) return landing(f, { ...l, play: x.play });
   // Under Herdr the play's viewer pane recovers the dead run and drives it.
   if (usingHerdr(f)) openPlay(f, x.play);
   return landing(f, { ...l, play: usingHerdr(f) ? loadPlay(f, x.play) : await runHere(f, x.play, { onWait: "return" }) });
@@ -86,7 +90,7 @@ async function inBackground(f: Factory): Promise<{ pid: number | null; log: stri
   const log = join(f.root, ".greenware", "logs", "resume.log");
   const child = startGw(f, ["resume"], log);
   // A short run can be over already, with the exit code of a play that needs a fix: what it said tells whether it started.
-  const began = () => readFileSync(log, "utf8").split("\n== ").at(-1)!.includes("\nresuming ");
+  const began = () => /\n(?:resuming|not resumed) /.test(readFileSync(log, "utf8").split("\n== ").at(-1)!);
   const failed = await new Promise<string | null>((done) => {
     child.on("error", (e) => done(e.message));
     child.on("exit", (code, signal) => done(code === 0 || began() ? null : `it exited ${code ?? signal}`));
