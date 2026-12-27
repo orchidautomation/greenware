@@ -573,6 +573,8 @@ const withoutGold = (gold: readonly string[]): string => `no gold data (${gold.j
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
+  // The stage passed: what it stopped on before is settled, so the same error another day is a new stop.
+  play = { ...play, startedAgain: play.startedAgain?.filter((x) => x.stage !== play.stage) };
   if (!next) {
     refreshOwedDocs(f, play);
     noteMadeInOps(f, play);

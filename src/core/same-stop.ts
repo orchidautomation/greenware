@@ -1,11 +1,12 @@
 import type { Next } from "./next.ts";
-import { type PlayRef, refString } from "./play.ts";
+import { refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
  * the play remembers, for each stage, what it had stopped on when it was started again. When the next stop there is the
  * same one, the next step says so and leads with something else. Nothing is refused: the same command is still offered.
+ * A stage that passes is forgotten (moveOn), so only stops with no success in between count as the same.
  */
 export type StartedBy = "gw retry" | "gw reopen";
 
@@ -36,37 +37,46 @@ export function sameStop(play: PlayState): { by: StartedBy; times: number } | nu
   return last ? { by: last.by, times: last.times + 1 } : null;
 }
 
-/** The stages a new plan can change the outcome of: Gate A is behind them, and nothing is published yet. */
-const PLANNED: ReadonlySet<StageId> = new Set(["build", "verify", "audit"]);
 const COMMENT = / --comment (?:'[^']*'|"[^"<]*")/;
+/** The files Gate A approved the plan by, or the plan itself, in an error of a check. */
+const ABOUT_PLAN = /\b(?:plan\.md|prereqs\.json|golive\.md|the (?:approved )?plan)\b/;
 
-const newWords = (ref: PlayRef, gate: string) => `gw reopen ${refString(ref)} --gate ${gate} --comment "<what to do differently this time>"`;
+/** Reopening a gate, in the person's words: the last way on, because it gives up an approval and what was built and tested on it. */
+function reopening(play: PlayState, gate: "A" | "B"): Next {
+  const again = gate === "B" ? "Build" : play.deliverable === "workflow" ? "Plan, Build" : "Spec, Build";
+  return {
+    action: "reopen",
+    command: `gw reopen ${refString(play)} --gate ${gate} --comment "<what to do differently this time>"`,
+    needsHuman: true,
+    reason: `This ends your Gate ${gate} approval: ${again} and the tests run again, and you approve again.`,
+  };
+}
 
-/** The step of a play that stopped the same way again: it says so, and leads with something other than the command that led back here. */
+/** Whether another plan could change this failed stage's outcome: at Build always, at Verify and Audit only when an error is about the plan. */
+const planMayHelp = (play: PlayState): boolean =>
+  play.stage === "build" || ((play.stage === "verify" || play.stage === "audit") && (play.attempts.at(-1)?.errors ?? []).some((e) => ABOUT_PLAN.test(e)));
+
+/** The step of a play that stopped the same way again: it says so, and leads with the errors instead of the command that led back here. */
 export function notAgain(play: PlayState, n: Next): Next {
   const same = n.command ? sameStop(play) : null;
   if (!same) return n;
   const ref = refString(play);
-  const said = `${same.by} ended in the same stop as last time (${same.times} times now), so the same again will most likely end here too`;
-  const stop = { action: "stop" as const, command: `gw stop ${ref} --comment "<why>"`, needsHuman: true, reason: "to leave it here; gw retry resumes it" };
+  const said = `${same.by} ended in the same stop as last time (${same.times} times now)`;
+  const likely = "so the same again will most likely end here too";
+  const logs = { action: "logs" as const, command: `gw logs ${ref} --errors`, needsHuman: true };
   const others = (n.alternatives ?? []).filter((a) => a.action !== "logs");
-  const logs = { action: "logs" as const, command: `gw logs ${ref} --errors`, needsHuman: false, reason: "every error so far" };
-  // A reopening with words gw wrote: the same words get the same plan.
+  const stop: Next = { action: "stop", command: `gw stop ${ref} --comment "<why>"`, needsHuman: true, reason: "to leave it here; gw retry resumes it" };
+  // A reopening with words gw wrote: the same words get the same plan. Where a retry is refused, the step has none to offer.
   if (n.action === "reopen" && COMMENT.test(n.command!)) {
-    const gate = / --gate ([AB])\b/.exec(n.command!)?.[1] ?? "A";
-    return { ...n, needsHuman: true, command: newWords(play, gate), reason: `${said}. Say in your own words what should be different. ${n.reason}`, alternatives: [logs, { action: "reopen", command: n.command, needsHuman: true, reason: "to try the same words again" }, ...others, stop] };
+    const reopen = reopening(play, / --gate B\b/.test(n.command!) ? "B" : "A");
+    const asBefore: Next = { ...reopen, command: n.command, reason: "the same, with the words gw wrote for it" };
+    return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [...others, reopen, asBefore, stop] };
   }
   // A stage whose output fails its checks: another run on the same inputs is what was just tried.
   if (n.command === `gw retry ${ref}` && play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
-    const again = { action: "retry" as const, command: n.command, needsHuman: true, reason: "to try once more anyway, best after a change in what the stage reads" };
-    const planned = PLANNED.has(play.stage);
-    return {
-      ...n,
-      ...(planned ? { action: "reopen" as const, command: newWords(play, "A") } : logs),
-      needsHuman: true,
-      reason: `${said}. ${planned ? "Reopen Gate A and say what the plan should do differently, or fix what the errors come from: " : ""}${n.reason}`,
-      alternatives: [...(planned ? [logs] : []), again, ...others, stop],
-    };
+    const again: Next = { action: "retry", command: n.command, needsHuman: true, reason: "to try once more, best after a change in what the stage reads" };
+    return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [again, ...others, ...(planMayHelp(play) ? [reopening(play, "A")] : []), stop] };
   }
-  return { ...n, needsHuman: true, reason: `${said}, unless what it needs is done first. ${n.reason}`, alternatives: [...(n.alternatives ?? []), stop] };
+  // The stop names what it needs (a to-do, a login, a limit): that comes first, and its command stays.
+  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first`, alternatives: [...(n.alternatives ?? []), stop] };
 }

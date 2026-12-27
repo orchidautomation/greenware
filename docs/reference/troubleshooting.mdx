@@ -2163,7 +2163,7 @@ The cause is rarely the agent's output. Read every error with `gw logs <client>/
 
 ### "ended in the same stop as last time (2 times now)"
 
-You ran `gw retry` or `gw reopen`, and the play stopped again exactly where it had stopped before, for the same reason. Nothing it depends on changed in between, so the same command would most likely end there once more. The next step leads with something else:
+You ran `gw retry` or `gw reopen`, and the stop reads the same as last time: the same stage, with the same errors or the same message. gw can't tell what you changed in between, only that it made no difference to this stop. The next step leads with the errors:
 
 ```text
 next: gw retry ended in the same stop as last time (2 times now), so the same again will most likely
@@ -2173,16 +2173,16 @@ next: gw retry ended in the same stop as last time (2 times now), so the same ag
       retry
   → gw logs acme/lookalikes-01 --errors
   or gw retry acme/lookalikes-01
-     (to try once more anyway, best after a change in what the stage reads)
+     (to try once more, best after a change in what the stage reads)
   or gw stop acme/lookalikes-01 --comment "<why>"
      (to leave it here; gw retry resumes it)
 ```
 
-- **Before Gate A,** read the errors, then change what they come from: the client's files or settings, or an earlier stage (`gw retry <client>/<play> --from <stage>`).
-- **At Build, Verify or Audit,** when the output keeps failing its checks: `gw reopen <client>/<play> --gate A --comment '<what to do differently this time>'`. When gw had written the comment itself, put it in your own words, because the same words get the same plan.
-- **When the stop asks for something first** (a to-do, a login, an unpublish in Clay), the command stays the same: do that first.
+- **Read the errors,** change what they come from (the client's files or settings), then `gw retry`. Before Gate A, an earlier stage can run again too: `gw retry <client>/<play> --from <stage>`.
+- **The last way, once Gate A is approved:** `gw reopen <client>/<play> --gate A --comment '<what to do differently this time>'`. This ends your Gate A approval: Plan, Build and the tests run again, and you approve again. gw offers it at Build, and at Verify and Audit only when an error is about the plan. Where gw had written the comment for you, write your own: the same words lead to the same plan.
+- **When the stop asks for something first** (a to-do, a login, an unpublish in Clay) or names a limit, it says that first, and the command stays the same.
 
-Nothing is refused. The command you ran is still listed under `or`, and it works. The count starts again when the play stops for another reason.
+Nothing is refused: the command you ran is still listed under `or`. The count starts again once the stage passes, or stops for another reason.
 
 ### A play is `blocked` with "The contract names no pathNode"
 
