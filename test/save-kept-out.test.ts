@@ -361,5 +361,5 @@ cases.unshift(["from the first save to the last: the files gw's own texts quote 
 
 const [part, parts] = (process.env.GW_KEPT_OUT ?? "").split("/").map(Number);
 const only = process.env.GW_KEPT_OUT_ONLY;
-const chosen = cases.filter(([name], i) => (only ? name.includes(only) : process.env.GW_KEPT_OUT === "all" ? true : parts ? i % parts === part! - 1 : i % 11 === 3));
+const chosen = cases.filter(([name], i) => (only ? name.includes(only) : process.env.GW_KEPT_OUT === "all" ? true : parts ? i % parts === part! - 1 : i === 0 || i % 14 === 3));
 test.each(chosen)("%s", (_, run) => run());
