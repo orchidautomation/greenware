@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { playScopedPrecedentChecks } from "../src/cli/doctor.ts";
 import { acceptFindings, advance, stopPlay } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { isBareAcknowledgement, requireSubstance } from "../src/core/reasons.ts";
@@ -18,7 +18,7 @@ import { currentAnswers, isClientLevelKey, isPlayScopedEntry, readAnswers, recor
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

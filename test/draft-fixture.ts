@@ -4,13 +4,12 @@ import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { StageId } from "../src/core/schemas.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 export type Row = { id: string; origin: string; createdAt: string; inputs: Record<string, unknown> };
 export const refused = (r: { stderr: string }) => (JSON.parse(r.stderr) as { error: { code: string; message: string; details?: { hint?: string } } }).error;

@@ -242,7 +242,7 @@ Does the address belong there, and in git with the play? [y/N] › y
 ✓ Rejected Gate A for acme/lookalikes-01: back to Plan with your comment
 ```
 
-Without a terminal, `--as-is` is that yes. For a rep, answer no and put them on the list with `gw client reps`. A comment without an address is kept as you typed it. [All of the rule](/reference/cli#an-email-address-in-your-words).
+Only you can answer that, in your own terminal, in the popup or on the board: no flag does. For a rep, answer no and put them on the list with `gw client reps`. A comment without an address is kept as you typed it. [All of the rule](/reference/cli#an-email-address-in-your-words).
 
 ### When the list changes later
 

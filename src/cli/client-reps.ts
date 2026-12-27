@@ -1,3 +1,4 @@
+import { unreadSays } from "../core/client-facts.ts";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
 import { type AffectedPlay, candidatesLine, changedReps, choiceSays, currentRepsHash, dealsOf, doubtOf, fieldSpec, handsTo, heldReps, loadReps, namelessLine, NOT_A_PERSON, openChoice, ownerKey, ownsOf, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, shareSays, unknownOwners, untilChosen, whyFrom } from "../core/reps.ts";
@@ -59,7 +60,7 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
   if (unsaid.length) throw new FactoryError(`${readsAs(unsaid)}. Nothing was saved yet. If that is right: gw client reps ${clientId}${acceptCommand}${said.map((x) => ` --rep ${quoteArg(`${x.ownerId} = ${repWords(x)}`)}`).join("")}`);
   const reads = !!o.ownerFrom || o.refresh || (!before.found && !said.length);
   if (reads) o.say?.(`Reading in Clay who owns ${clientId}'s records (free). With many owners this can take a few minutes…`);
-  const problems = reads ? await repsPart.collect(f, client, o.ownerFrom ? { choose: { field: o.ownerFrom, by: o.by } } : {}) : [];
+  const problems = reads ? (await repsPart.collect(f, client, o.ownerFrom ? { choose: { field: o.ownerFrom, by: o.by } } : {})).map(unreadSays) : [];
   const named = new Set(said.map((s) => ownerKey(s.ownerId)));
   const all = [...(o.accept ? proposedReps(before).filter((p) => !named.has(ownerKey(p.ownerId))) : []), ...said];
   // What this very command read first was never shown, so it settles nothing: it is printed below, and asked.

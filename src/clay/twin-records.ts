@@ -88,9 +88,12 @@ export interface TwinWorld {
   calls: Call[];
   signals: SignalEvent[];
   /**
-   * Refuse a condition whose answer turns on whether Clay counts a blank as different (`matching`). ASSUMED in the small
-   * workspace, whose recordings were made so: a blank is not equal to anything, so it meets `!=`, `not in` and `not`.
-   * Conditions on deals, and NotWithinLast and NotWithinNext, are answered this way in every workspace.
+   * Refuse a condition whose answer turns on whether Clay counts a blank as different, where that isn't known (`matching`).
+   * Known from live Clay (CLI 1.39.0, ORCHID-798): on a text field a query's `!=`, `not_in (…)`, `not (… in (…))` and
+   * `not … in (…)` all count the blank ones, and on a yes/no field a stored no and a blank are one. Everything else (a
+   * dropdown, a number, `contains`, a saved filter's NotEqual) isn't checked. ASSUMED there in the small workspace, whose
+   * recordings were made so: a blank meets the negative condition. Conditions on deals, and NotWithinLast and
+   * NotWithinNext, are refused in every workspace.
    */
   strictBlanks?: true;
   /** The simulated CRM's tables, where the workspace has its own (twin-crm.ts holds the small one's). */
@@ -141,7 +144,7 @@ export class UnmodelledScope extends Error {}
 
 /** Null where a blank leaves the answer open, which only happens while `openBlanks` is set. */
 type Test = (r: TwinRecord) => boolean | null;
-type Token = { kind: "string" | "number" | "op" | "word"; text: string };
+type Token = { kind: "string" | "number" | "op" | "word"; text: string; at: number };
 
 /** A workspace's own field definitions of an entity, by id, with their data type (`audiences fields list`). */
 export type FieldTypes = ReadonlyMap<string, string>;
@@ -165,7 +168,7 @@ let DEAL_SCOPE = dealScope(SMALL.dealFields);
 /** The fields an entity's search may name: those its records hold, and those the workspace defines; for people, their company's too. */
 function scopeOf(entity: EntityType, fieldsOf: FieldsOf): Scope {
   const held = RECORDS[entity].flatMap((r) => Object.entries(r.fields));
-  const types: FieldTypes = new Map([...held.map(([k, v]) => [k, typeof v === "number" ? "number" : "text"] as const), ...fieldsOf(entity)]);
+  const types: FieldTypes = new Map([...held.map(([k, v]) => [k, typeof v === "number" ? "number" : typeof v === "boolean" ? "boolean" : "text"] as const), ...fieldsOf(entity)]);
   return entity === "people" ? { label: entity, types, account: scopeOf("companies", fieldsOf) } : { label: entity, types };
 }
 
@@ -225,8 +228,8 @@ function settle(parts: readonly Test[], r: TwinRecord, by: boolean): boolean | n
 }
 
 /**
- * The records a condition matches. Whether Clay counts a blank as different from a value is not recorded, so where
- * `unlessBlank` applies this answers both ways, and refuses where they differ.
+ * The records a condition matches. Where it is not known whether Clay counts a blank as different from a value
+ * (`unlessBlank`), this answers both ways, and refuses where they differ.
  */
 function matching(records: readonly TwinRecord[], test: Test, subject: string): number[] {
   const ids = records.filter((r) => test(r)).map((r) => r.id);
@@ -248,7 +251,7 @@ function matching(records: readonly TwinRecord[], test: Test, subject: string): 
   const inFilter = of === "deal"
     ? `put NotEmpty beside the condition in its And group to leave them out. To keep them, put Empty beside it in an Or group. If that And group has other deal conditions, make it an Or of two And groups instead: those conditions with ${field} Empty, and those conditions with this one`
     : "put NotEmpty beside the condition in its And group to leave them out, or Empty beside it in an Or group to keep them";
-  throw new UnmodelledScope(`a negative condition on a blank value: ${[...fields.keys()].map((f) => `"${f}"`).join(" and ")} ${fields.size > 1 ? "are" : "is"} blank on some records, which changes the answer for ${open} ${subject}, and whether Clay counts a blank as different is not recorded. Say which you want${fields.size > 1 ? ", for each" : ""}. In a query, (${field} is_null or …) keeps the blanks and (${field} is_not_null and …) leaves them out${of === "deal" && subject !== "deals" ? ", inside the same exists(…)" : ""}.${subject === "deals" ? "" : ` In a filter, ${inFilter}`}`);
+  throw new UnmodelledScope(`a negative condition on a blank value: ${[...fields.keys()].map((f) => `"${f}"`).join(" and ")} ${fields.size > 1 ? "are" : "is"} blank on some records, which changes the answer for ${open} ${subject}, and whether Clay counts a blank as different there is not recorded. Say which you want${fields.size > 1 ? ", for each" : ""}. In a query, (${field} is_null or …) keeps the blanks and (${field} is_not_null and …) leaves them out${of === "deal" && subject !== "deals" ? ", inside the same exists(…)" : ""}.${subject === "deals" ? "" : ` In a filter, ${inFilter}`}`);
 }
 
 const JS_TYPES: Record<string, string> = { text: "string", url: "string", email: "string", number: "number", boolean: "boolean" };
@@ -272,6 +275,8 @@ function assertComparable(field: string, type: string | undefined, values: reado
 const instant = (v: Value): number | null => (blank(v) ? null : Date.parse(String(v)));
 const lower = (v: unknown) => String(v ?? "").toLowerCase();
 const blank = (v: Value) => v === null || v === "";
+/** A yes/no field as every search of Clay's reads it: a stored false and a blank are the same answer (seen in live Clay, ORCHID-798). */
+const isOn = (v: Value) => v === true;
 
 /** The operators a deal condition can use. The DSL and the saved-filter AST both compile to these, so a pair can't disagree. */
 type DealOp = "eq" | "ne" | "lt" | "le" | "gt" | "ge" | "contains" | "not_contains" | "starts_with" | "ends_with" | "in" | "not_in" | "empty" | "not_empty" | "within" | "not_within";
@@ -295,10 +300,10 @@ function dealTest(id: string, op: DealOp, wanted: unknown, spelled: string, spel
   if (odd !== undefined) throw new UnmodelledScope(`comparing the ${type} deal field "${id}" with ${JSON.stringify(odd)}. ${instead(id, type, odd)}`);
   const get = (r: TwinRecord): Value => {
     const v = r.fields[id] ?? null;
-    return type === "date" && v !== null ? Date.parse(String(v)) : v;
+    return type === "date" && v !== null ? Date.parse(String(v)) : type === "boolean" ? isOn(v) : v;
   };
-  if (op === "empty") return (r) => blank(get(r));
-  if (op === "not_empty") return (r) => !blank(get(r));
+  if (op === "empty") return (r) => (type === "boolean" ? !isOn(get(r)) : blank(get(r)));
+  if (op === "not_empty") return (r) => (type === "boolean" ? isOn(get(r)) : !blank(get(r)));
   const holds = (v: Exclude<Value, null>): boolean => {
     switch (op) {
       case "eq": return v === wanted;
@@ -317,10 +322,11 @@ function dealTest(id: string, op: DealOp, wanted: unknown, spelled: string, spel
       case "not_within": return !(Number(v) >= values[0] && Number(v) <= values[1]);
     }
   };
-  return unlessBlank(id, get, (r) => {
+  const test: Test = (r) => {
     const v = get(r);
     return blank(v) ? NEGATIVE.has(op) : holds(v!);
-  }, { of: "deal" });
+  };
+  return spellings === DSL_DEAL_OPS && BLANK_IS_ANOTHER.has(spelled) && type === "text" ? test : unlessBlank(id, get, test, { of: "deal" });
 }
 
 /**
@@ -355,7 +361,12 @@ function companyHasDeal(test: Test): Test {
 
 const activities = () => world.calls.map((c) => ({ id: c.id, companyId: c.companyId, fields: { activity_type: c.activity_type, activity_timestamp: c.activity_timestamp } as TwinRecord["fields"] }));
 
-const KEYWORDS = new Set(["and", "or", "not", "in", "is_null", "is_not_null", "contains", "starts_with", "ends_with", "true", "false", "null"]);
+/**
+ * The comparisons of a text field that live Clay was seen to answer for a blank one: it equals nothing, so it meets the
+ * negative ones. ASSUMED: `not field = "x"` counts as `field != "x"` does.
+ */
+const BLANK_IS_ANOTHER = new Set(["=", "!=", "<>", "in", "not_in"]);
+const KEYWORDS = new Set(["and", "or", "not", "in", "not_in", "is_null", "is_not_null", "contains", "starts_with", "ends_with", "true", "false", "null"]);
 const TOKEN = /\s*(?:("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')|(-?\d+(?:\.\d+)?)|(<=|>=|<>|!=|=|<|>|\(|\)|,|-|\+)|([A-Za-z_][\w.]*))/y;
 
 function tokenize(text: string): Token[] {
@@ -366,19 +377,28 @@ function tokenize(text: string): Token[] {
     const m = TOKEN.exec(text);
     if (!m) throw new InvalidScope(`unexpected text near "${text.slice(pos).trim().slice(0, 20)}"`);
     pos = TOKEN.lastIndex;
-    if (m[1] !== undefined) out.push({ kind: "string", text: m[1].slice(1, -1) });
-    else if (m[2] !== undefined) out.push({ kind: "number", text: m[2] });
-    else if (m[3] !== undefined) out.push({ kind: "op", text: m[3] });
-    else out.push({ kind: "word", text: m[4]! });
+    const at = pos - m[0].trimStart().length;
+    if (m[1] !== undefined) out.push({ kind: "string", text: m[1].slice(1, -1), at });
+    else if (m[2] !== undefined) out.push({ kind: "number", text: m[2], at });
+    else if (m[3] !== undefined) out.push({ kind: "op", text: m[3], at });
+    else out.push({ kind: "word", text: m[4]!, at });
   }
   return out;
 }
 
 type Operand = { field: string; ofAccount?: boolean } | { value: Value } | { date: number };
-const DSL_DEAL_OPS: Record<string, DealOp> = { "=": "eq", "!=": "ne", "<>": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", contains: "contains", starts_with: "starts_with", ends_with: "ends_with", in: "in", "not in": "not_in", is_null: "empty", is_not_null: "not_empty" };
+const DSL_DEAL_OPS: Record<string, DealOp> = { "=": "eq", "!=": "ne", "<>": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge", contains: "contains", starts_with: "starts_with", ends_with: "ends_with", in: "in", not_in: "not_in", is_null: "empty", is_not_null: "not_empty" };
 
-/** The predicate after `where`, evaluated over one record. Supports comparisons, in, null tests, contains, a company's `opportunities.exists(…)`, and/or/not. */
-function compileWhere(text: string, root: Scope): Test {
+/** What live Clay answers to `field not in (…)`: exit 2, validation_error, with these words. `query` is the whole of it. */
+const PARSE_ERROR = "Search DSL parse error: ";
+export const isParseError = (e: InvalidScope): boolean => e.message.startsWith(PARSE_ERROR);
+function gotNot(query: string, at: number): InvalidScope {
+  const before = query.slice(0, at).split("\n");
+  return new InvalidScope(`${PARSE_ERROR}Expected comparison operator but got NOT (at line ${before.length}, col ${before.at(-1)!.length + 1})`);
+}
+
+/** The predicate after `where`, which starts at `from` in the query, evaluated over one record. Supports comparisons, in, null tests, contains, a company's `opportunities.exists(…)`, and/or/not. */
+function compileWhere(query: string, from: number, text: string, root: Scope): Test {
   const tokens = tokenize(text);
   let at = 0;
   let scope = root;
@@ -445,10 +465,7 @@ function compileWhere(text: string, root: Scope): Test {
     if (!t) throw new InvalidScope("a comparison needs an operator");
     const op = t.text.toLowerCase();
     if (op === "is_empty" || op === "is_not_empty") throw new UnmodelledScope(`the "${op}" operator (the null tests recorded for Clay's DSL are is_null and is_not_null)`);
-    if (op === "not" && word("in")) {
-      at++;
-      return "not in";
-    }
+    if (op === "not") throw gotNot(query, from + t.at);
     return op;
   };
 
@@ -498,20 +515,26 @@ function compileWhere(text: string, root: Scope): Test {
     const read = (o: Operand) => (record: TwinRecord & { company?: TwinRecord }): Value => {
       if (!("field" in o)) return "date" in o ? o.date : o.value;
       const r = o.ofAccount ? record.company! : record;
-      return o.field === "id" ? r.id || null : (r.fields[o.field] ?? null);
+      const v = o.field === "id" ? r.id || null : (r.fields[o.field] ?? null);
+      return typeOf(o) === "boolean" ? isOn(v) : v;
     };
+    const typeOf = (o: Operand) => ("field" in o ? (o.ofAccount ? scope.account! : scope).types.get(o.field) : undefined);
     const l = operand();
     const left = read(l);
     const op = operator();
-    if (op === "is_null") return (r) => left(r) === null;
-    if (op === "is_not_null") return (r) => left(r) !== null;
-    const typeOf = (o: Operand) => ("field" in o ? (o.ofAccount ? scope.account! : scope).types.get(o.field) : undefined);
+    if (op === "is_null" || op === "is_not_null") {
+      const nothing = typeOf(l) === "boolean" ? false : null;
+      return (r) => (left(r) === nothing) === (op === "is_null");
+    }
+    /** Clay was seen to answer this comparison for a blank, so nothing about it is open. */
+    const known = (o: Operand, other?: Operand) => typeOf(o) === "text" && BLANK_IS_ANOTHER.has(op) && !(other && "field" in other);
     const nameOf = (o: Operand) => ("field" in o ? `${o.ofAccount ? "account." : ""}${o.field}` : "");
-    if (op === "in" || op === "not in") {
+    if (op === "in" || op === "not_in") {
       const values = list();
       if (!("field" in l)) throw new UnmodelledScope(`"${op}" on anything but a field. Put the field first, as in country ${op} ("Canada")`);
       assertComparable(nameOf(l), typeOf(l), values);
-      return unlessBlank(nameOf(l), left, op === "in" ? (r) => values.includes(left(r)) : (r) => !values.includes(left(r)));
+      const listed: Test = (r) => values.includes(left(r)) === (op === "in");
+      return known(l) ? listed : unlessBlank(nameOf(l), left, listed);
     }
     const rightOperand = operand();
     if (scope.label === "opportunities" && "field" in rightOperand && !rightOperand.ofAccount) throw new UnmodelledScope("comparing a deal field with another field. Compare it with a value");
@@ -529,9 +552,10 @@ function compileWhere(text: string, root: Scope): Test {
       if ("field" in b && [typeOf(a), typeOf(b)].includes("date")) throw new UnmodelledScope("comparing a date field with another field. Compare it with today() - interval N day");
       if ("value" in b && (typeOf(a) === "date" || !["contains", "starts_with", "ends_with"].includes(op))) assertComparable(nameOf(a), typeOf(a), [b.value]);
     }
-    const compare = compared(op, left, right);
     // Comparing with a literal null asks about blanks, and says so.
-    if ("value" in rightOperand && rightOperand.value === null) return compare;
+    if ("value" in rightOperand && rightOperand.value === null) return compared(op, left, () => (typeOf(l) === "boolean" ? false : null));
+    const compare = compared(op, left, right);
+    if (known(l, rightOperand)) return compare;
     const either = "field" in rightOperand ? unlessBlank(nameOf(rightOperand), right, compare) : compare;
     return "field" in l ? unlessBlank(nameOf(l), left, either) : either;
   };
@@ -622,7 +646,8 @@ export function runQuery(query: string, fieldsOf: FieldsOf = () => NO_FIELDS): {
   if (/^\s*$/.test(rest)) return { entity, ids: records.map((r) => r.id) };
   const where = /^\s*where\b([\s\S]*)$/i.exec(rest);
   if (!where) throw new UnmodelledScope("anything but a where clause after the entity. Write count from companies where …");
-  return { entity, ids: matching(records, compileWhere(where[1]!, scope), entity) };
+  const from = query.length - m[2]!.length + rest.length - where[1]!.length;
+  return { entity, ids: matching(records, compileWhere(query, from, where[1]!, scope), entity) };
 }
 
 const NODE_TYPES = ["GroupOp", "BinOp", "ColOp", "AggOp"];
@@ -743,8 +768,11 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
   }
   const key = ownField(n, entity);
   assertField(scope, key);
-  const value = (r: TwinRecord): Value => (key === "id" ? r.id : (r.fields[key] ?? null));
-  const target = n.value;
+  const flag = scope.types.get(key) === "boolean";
+  const value = (r: TwinRecord): Value => (key === "id" ? r.id : flag ? isOn(r.fields[key] ?? null) : (r.fields[key] ?? null));
+  // True and False add up to everybody in live Clay. ASSUMED: Empty and Equal null are the same as False there, as is_null is in a query.
+  const target = flag && n.value === null ? false : n.value;
+  const empty = (r: TwinRecord) => (flag ? value(r) === false : blank(value(r)));
   if (DATE_OPS.test(String(n.operator))) {
     if (scope.types.get(key) !== "date") throw new UnmodelledScope(`the ${n.operator} operator on "${key}", which is not a date field. The ${entity} date fields: ${[...scope.types].filter(([, t]) => t === "date").map(([f]) => f).join(", ") || "none"}`);
     const negative = /^Not/.test(n.operator!);
@@ -756,7 +784,7 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
   }
   const type = scope.types.get(key);
   // Equal and NotEqual null ask about blanks, on a date too.
-  const asksBlank = target === null && /^(?:Not)?Equal$/.test(String(n.operator));
+  const asksBlank = n.value === null && /^(?:Not)?Equal$/.test(String(n.operator));
   if (type === "date" && !asksBlank && !/^(?:Not)?Empty$/.test(String(n.operator))) assertComparable(key, type, [target ?? String(n.operator)]);
   if (/^(?:Not)?Equal$|^(?:Greater|Less)Than/.test(String(n.operator))) assertComparable(key, type, [target]);
   switch (n.operator) {
@@ -767,8 +795,8 @@ function filterTest(node: unknown, entity: EntityType, scope: Scope): Test {
     case "ContainAny": return (r) => (Array.isArray(target) ? target : [target]).some((t) => lower(value(r)).includes(lower(t)));
     case "StartsWith": return (r) => lower(value(r)).startsWith(lower(target));
     case "EndsWith": return (r) => lower(value(r)).endsWith(lower(target));
-    case "Empty": return (r) => blank(value(r));
-    case "NotEmpty": return (r) => !blank(value(r));
+    case "Empty": return empty;
+    case "NotEmpty": return (r) => !empty(r);
     case "GreaterThan": return (r) => value(r) !== null && Number(value(r)) > Number(target);
     case "LessThan": return (r) => value(r) !== null && Number(value(r)) < Number(target);
     case "GreaterThanOrEqual": return (r) => value(r) !== null && Number(value(r)) >= Number(target);

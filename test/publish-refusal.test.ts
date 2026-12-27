@@ -272,7 +272,7 @@ describe("a publish that lands after Clay refused a later one", () => {
       expect(stopped.statusMessage).toMatch(/A publish sent at \S+ \d\d:\d\d UTC never got a clear answer from Clay, so it may still go live/);
       expect(stopped.statusMessage).toContain(command);
       const next = nextStep(t.f, stopped);
-      expect(next).toMatchObject({ action: "resolve_call", command, needsHuman: true, alternatives: [{ command: "gw retry acme/p-01" }] });
+      expect(next).toMatchObject({ action: "resolve_call", command, needsHuman: true, alternatives: [{ command: "gw retry acme/p-01" }, ...(stopped === held ? [] : [{ action: "stop" }])] }); // the same stop again also offers to leave it here
       expect(next.reason).not.toContain("older gw");
     }
     expect(runMode()).toBe("live"); // nobody touched the draft the lost publish would put live
@@ -798,6 +798,28 @@ await advance(loadFactory(${JSON.stringify(t.f.root)}), ${JSON.stringify(ref)}, 
     expect(feedback()).toHaveLength(1);
     expect(live()).toBeNull();
     expect(runMode()).toBe("test");
+  }, 60_000);
+
+  test("lost, recorded as did-not-happen, retried and lost again: only a retry nobody answered first ends in the same stop", async () => {
+    await approved();
+    const shown = (play = loadPlay(t.f, ref)) => {
+      const { command, needsHuman, reason } = nextStep(t.f, play);
+      return [command, needsHuman, /same stop as last time \((\d+) times now\)/.exec(reason)?.[1]];
+    };
+    for (const round of [1, 2]) {
+      injectFault(t.f.root, { command: "workflows publish", kind: "timeout", commit: false });
+      await killedAfterPublish();
+      const stopped = await step();
+      const id = /resolve-call acme (\S+)/.exec(stopped.statusMessage!)![1]!;
+      const ask = `gw client resolve-call acme ${id} did-not-happen`;
+      expect([round, ...shown(stopped)]).toEqual([round, ask, true, undefined]);
+      expect(shown(await retry())).toEqual([ask, true, "2"]);
+      expect(shown(await retry())).toEqual([ask, true, "3"]);
+      resolveInterruptedCall(t.f, "acme", id, "did-not-happen", { by: "pat" });
+      expect(shown()).toEqual(["gw retry acme/p-01", false, undefined]);
+      resetForRetry(t.f, ref);
+    }
+    expect(live()).toBeNull();
   }, 60_000);
 
   test("a publish: it is recorded from Clay and never sent again", async () => {

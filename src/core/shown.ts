@@ -53,7 +53,7 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
     "what your yes to the plan covers": gate === "A" ? { ...gateAList(f, play), reps: undefined, repsSeen: undefined } : null,
     "the client's rep list": loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
-    "its warnings, to-dos and costs": gateReviewLines(f, play, gate, null, { others: false }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),
+    "its warnings, to-dos and costs": gateReviewLines(f, play, gate, null, { others: false, planLines: Infinity }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),
   };
   return { ...Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, sha256([canonical(JSON.parse(JSON.stringify(value ?? null)))])])), ...(printed ?? numbersAtGate(f, play, gate, others.shared)) };
 }

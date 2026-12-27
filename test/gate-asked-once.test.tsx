@@ -11,7 +11,7 @@ import { settledItems } from "../src/core/blocked-build.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions, settledInClarify } from "../src/core/gate-decisions.ts";
-import { applyAutoApprove, decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
+import { applyAutoApprove, gateHash, loadApproval } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { planRisks, riskErrors } from "../src/core/plan-risks.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
@@ -21,7 +21,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
-import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;

@@ -13,6 +13,7 @@ import { buildSheet, collectSheet } from "../src/core/client-sheet.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
+import { unreadSays } from "../src/core/client-facts.ts";
 import { askForReps, companiesGivenLine, leftSinceBuild, noteHandoffs, repsGraphErrors, repsPlanErrors, repsPrompt, twoCompaniesCheck } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentRepsHash, loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsInForce, repsPart, saveReps } from "../src/core/reps.ts";
@@ -563,7 +564,7 @@ async function live(o: { companies?: Record<string, string>; deals?: Record<stri
   "audiences records") ${o.counts ?? `echo '{"count":2}'`};;
   "users list") echo '{"data":[]}';;
   "audiences get") ${o.saved ? `echo '${q({ name: "Our contacts", entityType: o.saved, filter: { type: "GroupOp", combinationMode: "And", items: [] } })}'` : "exit 5"};;`);
-  const problems = await repsPart.collect(f, loadClient(f, "acme"));
+  const problems = (await repsPart.collect(f, loadClient(f, "acme"))).map(unreadSays);
   const record = loadReps(f, "acme");
   if (!o.unread) expect(record.found).not.toBeNull();
   return { problems, found: record.found!, shown: renderReps("acme", { record, problems, saved: [], plays: [], settled: [] }) };
@@ -669,7 +670,10 @@ test("hundreds of owners never stop Plan: the gate says that they are too many t
   expect(gate("A")).toContain("(too many owners to count), so it asks about all of them");
   const filter = JSON.stringify({ type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", key: "first_name", dataPath: ["contact_entity_field_values", "field", "first_name"], operator: "Equal", value: "x".repeat(3_000_000), entityType: "CONTACT" }] });
   const [answer] = await clayxReads([["audiences", "records", "search-count", "--entity-type", "people", "--filter", filter]], { factory: t.f, client: loadClient(t.f, "acme"), play: loadPlay(t.f, REF), stage: "gate_a", mode: "live" });
-  expect([answer!.exitCode, answer!.stderr]).toEqual([5, expect.stringContaining("spawn_failed")]);
+  expect([answer!.exitCode, answer!.stderr]).toEqual([77, expect.stringContaining("argument_too_long")]);
+  // Each short enough, and too long together: the system refuses to start it.
+  const [many] = await clayxReads([["audiences", "records", "search-count", "--entity-type", "people", ...Array.from({ length: 40 }, () => ["--filter", "x".repeat(100_000)]).flat()]], { factory: t.f, client: loadClient(t.f, "acme"), play: loadPlay(t.f, REF), stage: "gate_a", mode: "live" });
+  expect([many!.exitCode, many!.stderr]).toEqual([5, expect.stringContaining("spawn_failed")]);
 });
 
 test("a client's own audience of people is people for Build, also where only the plan's source row names it, or Clay tells nothing of it", async () => {

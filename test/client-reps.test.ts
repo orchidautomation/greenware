@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { runHandlers } from "../src/clay/twin-code.ts";
 import { clientReps, renderReps, repsJson } from "../src/cli/client-reps.ts";
+import { unreadSays } from "../src/core/client-facts.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { addClient, clientDir, FACTORY_GITIGNORE, loadClient, loadFactory } from "../src/core/factory.ts";
 import { changedReps, HOLD_FOR_NOW, handsTo, loadReps, OWNER_FIELD, proposedReps, readRep, type Rep, repOf, repsPart, saveReps, sheetKeys, unknownOwners, whoCode } from "../src/core/reps.ts";
@@ -250,6 +251,8 @@ test("two fields that could be the owner are a person's to settle, once, and nev
   liveClay(fields(both));
   const open = await clientReps(t.f, "acme", { refresh: true, accept: false, rep: [], by: "dana" });
   expect(open.problems).toEqual(['Clay has 2 fields that could hold who owns acme\'s records, and only a person can say which one does: on deals owner_id ("Owner ID"), crm_owner_id ("CRM Owner ID"). Choose it once for this client, and every play goes by it']);
+  // The page doesn't read again for it: only a person settles it.
+  expect(await repsPart.collect(t.f, loadClient(t.f, "acme"))).toEqual(open.problems.map((lasting) => ({ lasting })));
   const shown = renderReps("acme", open);
   for (const id of ["owner_id", "crm_owner_id"]) expect(shown).toContain(`gw client reps acme --owner-from "deals:${id}"`);
   expect(shown).not.toMatch(/recommend|likel/i);
@@ -289,7 +292,7 @@ async function read(o: { fields: Record<string, string>; won: Record<string, str
 ${users.map((u, i) => `    ${i}) echo '${q({ identities: [{ ...(u.source === "" ? {} : { source: u.source ?? "salesforce" }), externalId: u.owner }] })}';;`).join("\n")}
     *) echo '{"identities":[]}';;
   esac;;`);
-  const problems = await repsPart.collect(t.f, loadClient(t.f, "acme"));
+  const problems = (await repsPart.collect(t.f, loadClient(t.f, "acme"))).map(unreadSays);
   return { problems, record: loadReps(t.f, "acme"), facts: repsPart.section(t.f, "acme")!.facts, shown: renderReps("acme", { record: loadReps(t.f, "acme"), problems, saved: [], plays: [], settled: [] }) };
 }
 const OWN = { f_own: "Opportunity Owner ID", f_name: "Opportunity Owner Name", f_mail: "Opportunity Owner Email" };

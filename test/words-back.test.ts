@@ -27,7 +27,10 @@ test("approve, reject, reopen and stop print the comment and every reason they s
   const cut = sh(`gw reject acme/w --gate A --comment "Keep it under $50 a run" --json`);
   expect(JSON.parse(cut.out).words).toEqual({ comment: "Keep it under 0 a run" }); // what the shell made of it, for all to see
 
-  const yes = sh(`gw approve acme/w --gate A --comment 'Yes, go ahead' --waive-gold 'It'\\''s a $500 pilot' --no-run`);
+  const asked = sh(`gw approve acme/w --gate A --comment 'Yes, go ahead' --waive-gold 'It'\\''s a $500 pilot' --no-run`);
+  // A reason of their own is shown back first, and the printed command is the yes to it.
+  expect(asked.err).toContain(`This is your reason: --waive-gold "It's a $500 pilot".`);
+  const yes = sh(/on record: (gw approve .*?)\. To leave it unapproved/.exec(asked.err)![1]!);
   expect(yes.out).toContain("✓ Approved Gate A for acme/w\n  comment: Yes, go ahead\n  waive-gold: It's a $500 pilot\n");
   const stop = sh("gw stop acme/w --comment 'Over $200 already' --json");
   expect(JSON.parse(stop.out).words).toEqual({ comment: "Over $200 already" });
