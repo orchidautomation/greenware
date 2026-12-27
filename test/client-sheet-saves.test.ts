@@ -305,9 +305,11 @@ describe("an approval saves the very data the page was made from", () => {
     return { id: "reps", collect: async () => [], section: () => ({ id: "reps", title: "Reps", facts, hash: factsHash(facts) }), accept: write };
   };
 
+  const others = () => clientParts().filter((p) => p.id !== "reps");
+
   test("not a proposal that replaced it since", async () => {
     propose("Never contact partners or customers");
-    const parts = [meanwhile(() => propose("Never contact partners")), ...clientParts()];
+    const parts = [meanwhile(() => propose("Never contact partners")), ...others()];
     approveSheet(t.f, "acme", { parts, expect: sheet(parts).hash, by: "dana" });
     expect(loadStandards(t.f, "acme").map((s) => s.rule)).toEqual(["Never contact partners or customers"]);
     // The newer one was never shown, so it waits.
@@ -320,7 +322,7 @@ describe("an approval saves the very data the page was made from", () => {
     const parts = [meanwhile(() => {
       writeFileSync(reading(), readFileSync(reading(), "utf8").replaceAll("Closed Won", "Paid"));
       writeFileSync(file("fields.proposed.yaml"), readFileSync(file("fields.proposed.yaml"), "utf8").replaceAll("ier\n", "eam\n"));
-    }), ...clientParts()];
+    }), ...others()];
     approveSheet(t.f, "acme", { parts, expect: sheet(parts).hash, by: "dana" });
     expect(values().closed_won).toEqual(["Closed Won"]);
     expect(loadFieldMap(t.f, "acme").customer).toMatchObject({ id: "tier", name: "Tier" });
@@ -381,7 +383,7 @@ test("an approval that was killed partway says so on the next page, until one go
     const facts = [{ key: "size", says: "Any", evidence: "", state: "proposed", asOf: "2026-12-01" }];
     const last = { id: "reps", collect: async () => [], section: () => ({ id: "reps", title: "Reps", facts, hash: factsHash(facts) }), accept: () => process.kill(process.pid, "SIGKILL") };
     const f = { root: ${JSON.stringify(t.f.root)}, config: ${JSON.stringify(t.f.config)} };
-    const parts = [...clientParts(), last];
+    const parts = [...clientParts().filter((p) => p.id !== "reps"), last];
     approveSheet(f, "acme", { parts, expect: buildSheet(f, "acme", parts).hash, by: "dana" });`;
   await Bun.spawn(["bun", "-e", script]).exited;
   expect(loadStandards(t.f, "acme")).toHaveLength(1);
@@ -394,7 +396,7 @@ test("an approval that was killed partway says so on the next page, until one go
   expect(JSON.parse(gw("client", "status", "acme", "--json")).approvalCutShort).toMatchObject({ by: "dana" });
   expect(gw("idea", "acme", "Find lookalikes of last quarter's wins", "--no-run")).toContain("An approval by dana was cut short");
   // One that is refused later settles nothing.
-  const refuses: ClientPart[] = [...clientParts(), { id: "reps", collect: async () => [], section: () => ({ id: "reps", title: "Reps", facts: [{ key: "size", says: "Any", evidence: "", state: "proposed", asOf: "2026-12-01" }], hash: "1" }), accept: () => { throw new Error("no"); } }];
+  const refuses: ClientPart[] = [...clientParts().filter((p) => p.id !== "reps"), { id: "reps", collect: async () => [], section: () => ({ id: "reps", title: "Reps", facts: [{ key: "size", says: "Any", evidence: "", state: "proposed", asOf: "2026-12-01" }], hash: "1" }), accept: () => { throw new Error("no"); } }];
   expect(() => approveSheet(t.f, "acme", { parts: refuses, expect: sheet(refuses).hash, by: "sam" })).toThrow("no");
   expect(approvalCutShort(t.f, "acme")).toMatchObject({ by: "dana" });
   yes();

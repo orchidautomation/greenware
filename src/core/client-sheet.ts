@@ -135,6 +135,12 @@ export async function collectSheet(f: Factory, clientId: string, opts: { parts?:
   }
 }
 
+/** A part names what it couldn't read ("the deals fields"), or says it in a sentence of its own. */
+const unreadWhy = (problems: readonly string[]): string => {
+  const [told, named] = [problems.filter((x) => /\b(?:couldn't|can't|didn't|refused)\b/.test(x)), problems.filter((x) => !/\b(?:couldn't|can't|didn't|refused)\b/.test(x))];
+  return [...(named.length ? [`couldn't read ${named.join("; ")}`] : []), ...told].join("; ");
+};
+
 export function buildSheet(f: Factory, clientId: string, parts: readonly ClientPart[] = clientParts()): ClientSheet {
   const client = loadClient(f, clientId);
   const { read } = loadNotes(f, clientId);
@@ -155,8 +161,8 @@ export function buildSheet(f: Factory, clientId: string, parts: readonly ClientP
     }
     if (section?.facts.length) {
       sections.push(section);
-      if (problems.length) unread.push({ id: part.id, title, why: `couldn't read ${problems.join("; ")}` });
-    } else gaps.push({ id: part.id, title, why: broken || (problems.length ? `couldn't read ${problems.join("; ")}` : read[part.id] ? "nothing was found" : "not read yet") });
+      if (problems.length) unread.push({ id: part.id, title, why: unreadWhy(problems) });
+    } else gaps.push({ id: part.id, title, why: broken || (problems.length ? unreadWhy(problems) : read[part.id] ? "nothing was found" : "not read yet") });
   }
   // A fact has one line on the page: a standard another part writes is that part's to show, correct and adopt. While that
   // part has nothing to show, the rules keep the line of one already in force, and leave research's proposal waiting for it.

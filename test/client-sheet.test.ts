@@ -288,9 +288,9 @@ describe("setup's review step", () => {
 
   test("takes corrections one at a time, keeps the good ones past a bad one, and approves on Enter", async () => {
     const log: string[] = [];
-    expect(await reviewSheet(t.f, "acme", typed("persona.default=CFO", "nonsense", "icp.company.default=US software", ""), (l) => log.push(l))).toBe(true);
+    expect(await reviewSheet(t.f, "acme", typed("persona.default=CFO", "nonsense", "customer.definition=Active subscription", ""), (l) => log.push(l))).toBe(true);
     const all = JSON.parse(files()["standards.json"]!).standards.map((s: { key: string; rule: string }) => `${s.key}: ${s.rule}`);
-    expect(all).toEqual(["icp.company.default: US software", "persona.default: CFO"]);
+    expect(all).toEqual(["customer.definition: Active subscription", "persona.default: CFO"]);
     expect(log.join("\n")).toContain("a correction names a line of the sheet");
   });
 

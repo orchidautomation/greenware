@@ -72,15 +72,15 @@ const mapped = (concept: string, id: string, name: string, entityType = "people"
 
 describe("what is saved is what was typed or kept", () => {
   test("a correction that differs only in symbols, capitals or punctuation is saved", () => {
-    setStandard(t.f, "acme", { key: "icp.company.default", rule: "> 50 employees" });
-    expect(yes("icp.company.default=< 50 employees")).toMatchObject({ corrected: [{ key: "rules.icp.company.default", after: "< 50 employees." }] });
-    expect(standard("icp.company.default").rule).toBe("< 50 employees");
+    setStandard(t.f, "acme", { key: "customer.definition", rule: "> 50 employees" });
+    expect(yes("customer.definition=< 50 employees")).toMatchObject({ corrected: [{ key: "rules.customer.definition", after: "< 50 employees." }] });
+    expect(standard("customer.definition").rule).toBe("< 50 employees");
     propose({ key: "persona.default", rule: "VP, Finance **(confirm)**" });
     yes("persona.default=VP Finance");
     expect(standard("persona.default").rule).toBe("VP Finance");
     // Research that differs only in a symbol is a difference too.
-    propose({ key: "icp.company.default", rule: "> 50 employees" });
-    expect(fact("rules.icp.company.default")!.ask).toBeDefined();
+    propose({ key: "customer.definition", rule: "> 50 employees" });
+    expect(fact("rules.customer.definition")!.ask).toBeDefined();
   });
 
   test("keeping the rule in force changes nothing, down to an address the page doesn't show", () => {
@@ -278,7 +278,7 @@ describe("everything a play will use is on the page and under its code", () => {
         setStandard(f, client, { key: "icp.company.default", rule: shown!.facts[0]!.says, by });
       },
     };
-    const parts = [...clientParts(), icp];
+    const parts = [...clientParts().filter((p) => p.id !== "icp"), icp];
     await collectSheet(t.f, "acme", { parts });
     const round = () => {
       const s = buildSheet(t.f, "acme", parts);
@@ -348,16 +348,17 @@ describe("known needs every record to agree", () => {
   });
 
   test("a part whose last reading failed is read again, and one that didn't isn't", async () => {
+    const fields = () => clientParts().filter((p) => p.id === "rules" || p.id === "fields");
     clay([WON, LOST], { fail: ["--entity-type deals"] });
-    await showSheet(t.f, "acme");
+    await showSheet(t.f, "acme", { parts: fields() });
     expect(sheet().unread.concat(sheet().gaps).map((g) => g.id)).toContain("fields");
     expect(said()).toContain("gw client refresh acme");
     clay([WON, LOST]);
-    await showSheet(t.f, "acme");
+    await showSheet(t.f, "acme", { parts: fields() });
     expect(fact("fields.closed_won")!.says).toContain('"Closed Won"');
     const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").length;
     const before = calls();
-    await showSheet(t.f, "acme");
+    await showSheet(t.f, "acme", { parts: fields() });
     expect(calls()).toBe(before);
   });
 });

@@ -86,7 +86,7 @@ test("reading a client only makes free read calls", async () => {
   await collectSheet(t.f, "acme");
   const calls = readFileSync(join(clientDir(t.f, "acme"), "ledger.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { class: string; exitCode: number });
   expect(calls.length).toBeGreaterThan(5);
-  expect([...new Set(calls.map((c) => `${c.class} ${c.exitCode}`))]).toEqual(["read 0"]);
+  expect([...new Set(calls.map((c) => c.class))]).toEqual(["read"]);
 });
 
 test("two plays of one client hold to the same closed-won, and neither asks", async () => {

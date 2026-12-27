@@ -139,6 +139,8 @@ const Reading = z.object({
   drafts: z.array(z.object({ hash: z.string(), base: z.string(), given: z.record(z.string(), z.string()), rule: RuleSchema, how: z.string(), cut: CheckedCut })),
   /** What Clay couldn't say, in plain words. */
   problems: z.array(z.string()),
+  /** Those of them that another reading won't change. */
+  lasting: z.array(z.string()).default([]),
 });
 type Reading = z.infer<typeof Reading>;
 
@@ -427,7 +429,10 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const id = client.id;
   const leaked = approvedProfile(f, id) ? null : secretIn(statedHere(f, id));
   if (leaked) return [leaked];
+  /** What Clay refused or didn't answer: another reading may have it. */
   const problems: string[] = [];
+  /** What the workspace doesn't hold, or holds more of than is read: true until somebody changes it, so it is said on the page and not read again for. */
+  const lasting: string[] = [];
   let [companyList, dealList] = await read([
     ["audiences", "fields", "list", "--entity-type", "companies", "--include-fill-rates"],
     ["audiences", "fields", "list", "--entity-type", "deals"],
@@ -446,7 +451,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     prior = load(f, id, READING_FILE, Reading);
   } catch (e) {
     if (!(e instanceof ClientFileError)) throw e;
-    problems.push(`The last reading (${READING_FILE}) was damaged and is replaced.`);
+    lasting.push(`The last reading (${READING_FILE}) was damaged and is replaced.`);
   }
 
   // The fields, and every value the text ones hold.
@@ -461,7 +466,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     const field = picked[p];
     const { blank: what } = WHAT[p];
     if (!field) {
-      problems.push(`Clay's companies have no ${what} field, so ${what} can't be checked. If one has another name: gw client decide ${id} fields.${FIELD_NAMES[p].concepts[0]} "<field name>"`);
+      lasting.push(`Clay's companies have no ${what} field, so ${what} can't be checked. If one has another name: gw client decide ${id} fields.${FIELD_NAMES[p].concepts[0]} "<field name>"`);
       continue;
     }
     const at = listed.indexOf(p);
@@ -470,11 +475,11 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
       problems.push(`Clay couldn't list the values of ${field.name}, so ${what} can't be checked`);
       continue;
     }
-    if (values?.truncated) problems.push(`${field.name} holds more than ${num(VALUES_LISTED)} different values; only the most common are in the filter`);
+    if (values?.truncated) lasting.push(`${field.name} holds more than ${num(VALUES_LISTED)} different values; only the most common are in the filter`);
     // A size is read as numbers; any other value goes into a rule agents read, so it has to be a plain label.
     const safe = (values?.values ?? []).filter((v) => (p === "size" ? storedSize(v.value) : crmLabel(v.value)));
     const unsafe = p === "size" ? 0 : (values?.values.length ?? 0) - safe.length;
-    if (unsafe) problems.push(`${count(unsafe, "value")} of ${field.name} ${unsafe === 1 ? "was" : "were"} left out as no plain name: too long, or with quotes, control characters or an address in it`);
+    if (unsafe) lasting.push(`${count(unsafe, "value")} of ${field.name} ${unsafe === 1 ? "was" : "were"} left out as no plain name: too long, or with quotes, control characters or an address in it`);
     fields[p] = { id: field.id, name: field.name, dataType: field.dataType, ...(values ? { values: safe.map((v) => v.value) } : {}) };
     // Values come most common first, so a person reads the spelling the client uses most.
     if (p !== "size") for (const v of safe) labels[p === "countries" ? countryKey(v.value) : valueKey(v.value)] ??= crmLabel(v.value)!;
@@ -491,8 +496,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const closed = deal("closed");
   const date = deal("closeDate");
   const amount = deal("amount");
-  if (!date) problems.push("Clay's deals have no close date, so these are all the client's deals, however old");
-  if (!closed) problems.push("Clay's deals have no Is Closed field, so lost deals can't be told from open ones and there is no win rate");
+  if (!date) lasting.push("Clay's deals have no close date, so these are all the client's deals, however old");
+  if (!closed) lasting.push("Clay's deals have no Is Closed field, so lost deals can't be told from open ones and there is no win rate");
   const since = date ? [DEALS_SINCE(date.id)] : [];
   const wonIs = won ? [`${won.id} = true`] : [];
   const lostIs = won && closed ? [`${closed.id} = true`, `${won.id} = false`] : null;
@@ -508,15 +513,15 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     problems.push(`Clay couldn't say which companies ${what} (${got.problem})`);
     return null;
   };
-  if (!won) problems.push("Clay's deals have no Is Won field, so wins can't be counted");
+  if (!won) lasting.push("Clay's deals have no Is Won field, so wins can't be counted");
   const wonIds = await outcome(wonIs, "were won");
   const lostIds = wonIds && (await outcome(lostIs, "were lost"));
   // Without both sides, every rate would be wrong. The last good reading stays.
   if (!wonIds || !lostIds) return problems;
-  if (won && !wonIds.total) problems.push(`No won ${split ? "new-business " : ""}deal ${date ? "in the last 12 months " : ""}is linked to a company in Clay`);
+  if (won && !wonIds.total) lasting.push(`No won ${split ? "new-business " : ""}deal ${date ? "in the last 12 months " : ""}is linked to a company in Clay`);
   const winners = new Set(wonIds.ids);
   const all = [...new Set([...wonIds.ids, ...lostIds.ids])];
-  if (wonIds.total > wonIds.ids.length || lostIds.total > lostIds.ids.length) problems.push(`Clay lists more companies than gw reads at once: only the first ${num(ICP_LIMITS.maxIds)} won and lost ones are in these counts`);
+  if (wonIds.total > wonIds.ids.length || lostIds.total > lostIds.ids.length) lasting.push(`Clay lists more companies than gw reads at once: only the first ${num(ICP_LIMITS.maxIds)} won and lost ones are in these counts`);
   const sampled = sample(all, ICP_LIMITS.maxCompanies);
   const { records, unread } = await recordsOf(read, "companies", sampled);
 
@@ -567,7 +572,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     const told = checked.filter((r) => Array.isArray(r.relatedRecords?.items));
     const alone = told.filter((r) => !r.relatedRecords!.hasMore && !r.relatedRecords!.items!.some((x) => /compan|account/i.test(String(x.entityType))));
     deals = { closed: closedDeals.total, checked: told.length, unlinked: told.length ? alone.length : null };
-    if (!told.length) problems.push("Clay didn't say which closed deals have no company, so any such deals are missing from these counts without a number");
+    if (!told.length) lasting.push("Clay didn't say which closed deals have no company, so any such deals are missing from these counts without a number");
   }
 
   // What is stated.
@@ -768,7 +773,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     cut: statedCut,
     seen: prior?.seen ?? [],
     drafts: [],
-    problems,
+    problems: [...lasting, ...problems],
+    lasting,
   };
   withClientLock(f, id, () => {
     // Someone may have accepted or read while Clay answered: what they were shown stays known.
@@ -1159,6 +1165,9 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
   const { counts } = r.dealTypes;
   if (counts && !v.stale) fact("deal_type", "New business is counted apart from renewals and expansions.", `Companies with a deal of each kind: new business ${both(counts.newBusiness)}; renewals and expansions ${both(counts.other)}; no known type ${both(counts.unknown)}. A company can be in more than one. Which types are new business is the line fields.new_business.`, state);
   else fact("deal_type", v.stale ? "These counts are by other deal types than the sheet now calls new business." : "New business can't be told apart from renewals and expansions, so both are in these counts.", d.nameTypes ? `The deal types in Clay don't say which is which: ${orList(d.nameTypes.slice(0, 6).map((x) => `"${x}"`))}${d.nameTypes.length > 6 ? ` and ${num(d.nameTypes.length - 6)} more` : ""}. To say so, correct the line fields.new_business.` : v.stale ? "They have to be read again." : "Clay's deals have no type field with values.", "gap");
+  // A missing size, country or industry field has its own line above.
+  const limits = r.lasting.filter((x) => !PARTS.some((p) => !r.fields[p] && x.includes(` ${WHAT[p].blank} `)));
+  if (limits.length) fact("limits", `About these counts: ${limits.join("; ")}.`, "", "gap");
   const out = leftOut(r);
   if (out.length) fact("left_out", `Left out of the counts: ${out.join("; ")}.`, `Of ${count(r.counted.found, "company", "companies")} with a closed deal ${window}. A blank is never evidence.`, "gap");
   return facts;

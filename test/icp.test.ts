@@ -3,6 +3,7 @@ import { cpSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } 
 import { join } from "node:path";
 import { prepareStageContext } from "../src/core/context.ts";
 import { type Factory, loadClient } from "../src/core/factory.ts";
+import { fieldsPart, loadMeanings } from "../src/core/field-meanings.ts";
 import { approvalEnded, approvedProfile, evidenceTables, ICP_LIMITS, ICP_STANDARD, icpDecision, icpPart, playsOnOldProfile, previewCorrections, profileDeparture } from "../src/core/icp.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -37,6 +38,8 @@ const standard = (f: Factory) => loadStandards(f, "acme").find((x) => x.key === 
 const fact = (f: Factory, key: string) => icpPart.section(f, "acme")!.facts.find((x) => x.key === key)!;
 /** A yes to what is shown now. */
 const yes = (f: Factory, corrections: Record<string, string> = {}, by = "dana") => icpPart.accept(f, "acme", { ...corrections, expect: icpPart.section(f, "acme")!.hash }, by);
+/** The client sheet's answer to which deals are new business. */
+const newBusinessIs = (f: Factory, types: string) => fieldsPart.accept(f, "acme", { new_business: types }, "dana", fieldsPart.section(f, "acme")!);
 const file = (f: Factory, name: string) => readFileSync(join(f.root, "clients", "acme", name), "utf8");
 
 test("nothing is shown until something was collected", () => {
@@ -175,7 +178,9 @@ test("companies are counted once; blanks, duplicates, unlinked deals, renewals a
 
 test("deals whose company Clay doesn't tell are a stated gap, not zero", async () => {
   const { f } = client({ name: "messy", noRelated: true }, "200-2,000 employees");
-  expect(await collect(f)).toEqual([expect.stringContaining("Clay didn't say which closed deals have no company")]);
+  // Another reading wouldn't tell either, so it is said on the page and nothing is read again for it.
+  expect(await collect(f)).toEqual([]);
+  expect(fact(f, "limits")).toMatchObject({ state: "gap", says: expect.stringContaining("Clay didn't say which closed deals have no company") });
   expect(fact(f, "left_out").says).not.toContain("linked to no company");
 });
 
@@ -184,13 +189,18 @@ test("deal types that can't be told apart are said, and a person's naming of the
   await collect(f);
   expect(fact(f, "deal_type")).toMatchObject({ state: "gap", says: "New business can't be told apart from renewals and expansions, so both are in these counts." });
   expect(icpDecision(f, "acme")).toMatchObject({ nameTypes: ["0125g000000AbCd", "0125g000000WxYz"], checks: ["The change isn't recommended: renewals and expansions can't be told apart from new business."] });
-  expect(() => yes(f, { deal_type: "Renewal" })).toThrow('Clay\'s deals have no type "Renewal"');
-  expect(() => yes(f, { deal_type: "0125g000000AbCd", size: "any" })).toThrow("correct deal_type alone");
-  yes(f, { deal_type: "0125g000000AbCd" });
+  // The deal types have one home: the field meanings. This part has no line to correct for them, and keeps no copy.
+  expect(() => yes(f, { deal_type: "0125g000000AbCd" })).toThrow("Correct fields.new_business there");
+  expect(fact(f, "deal_type").evidence).toContain("correct the line fields.new_business");
+  newBusinessIs(f, "0125g000000AbCd");
+  expect(loadMeanings(f, "acme")!.new_business!.values).toEqual(["0125g000000AbCd"]);
+  // The counts were made before anybody said so: nothing can be approved on them until they are read again.
+  expect(fact(f, "deal_type").says).toBe("These counts are by other deal types than the sheet now calls new business.");
+  for (const x of [{}, { size: "50-1,000" }] as Array<Record<string, string>>) expect(() => yes(f, x)).toThrow(/read again/i);
   expect(approvedProfile(f, "acme")).toBeNull();
-  expect(() => yes(f, { size: "50-1,000" })).toThrow("have to be read again");
   await collect(f);
-  expect(fact(f, "deal_type").says).toContain('New business ("0125g000000AbCd") is counted apart');
+  expect(fact(f, "deal_type").says).toBe("New business is counted apart from renewals and expansions.");
+  expect(readdirSync(join(f.root, "clients", "acme")).filter((x) => /^icp.*json$/.test(x)).map((x) => file(f, x)).join()).not.toContain("0125g000000AbCd");
   expect(evidenceTables(f, "acme")[1]!.rows[0]).toMatchObject({ won: 60, lost: 110 });
 });
 
@@ -344,7 +354,7 @@ test("deals with no amount say that deal size isn't counted, and open deals are 
 test("a deal type with a comma can be named", async () => {
   const { f } = client({ name: "made", groups: [{ size: 120, won: 40, lost: 40, type: "Standard, direct" }, { size: 120, won: 10, lost: 0, type: "Standard" }] }, "51-500 employees");
   await collect(f);
-  yes(f, { deal_type: "Standard, direct" });
+  newBusinessIs(f, "Standard, direct");
   await collect(f);
   expect(evidenceTables(f, "acme")[0]!.rows).toMatchObject([{ won: 40, lost: 40 }]);
 });
@@ -511,7 +521,7 @@ next: gw client icp acme --details
 To save exactly this:  gw client icp acme --accept --expect `);
   const asked = icp("--accept", "--expect", hash, "--set", "size=50-1,000");
   expect([asked.code, asked.out]).toEqual([1, first.out]);
-  expect(icp("--set", "deal_type=New")).toMatchObject({ code: 2, err: expect.stringContaining("needs --accept") });
+  expect(icp("--set", "deal_type=New")).toMatchObject({ code: 2, err: expect.stringContaining("correct fields.new_business there. gw client sheet acme") });
   expect(icp("--expect", hash)).toMatchObject({ code: 2, err: expect.stringContaining("needs --accept") });
   expect(icp("--accept").err).toContain("say which profile you read, with --expect <hash>");
   expect(existsSync(join(f.root, "clients", "acme", "icp.json"))).toBe(false);
