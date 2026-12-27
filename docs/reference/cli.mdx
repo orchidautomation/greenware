@@ -892,6 +892,8 @@ State, the idea and how the agent read it, the blueprint, the folder, which arti
 
 At Gate B its first lines name each step that [stays off after publishing](/guides/running-plays#steps-that-stay-off-after-publishing), with what holds it off and how to turn it on (`gate.report.draftSteps.off` in `--json`). For a published play it keeps [saying which steps are off](/reference/troubleshooting#gw-show-stays-off-on-a-published-play), as they were when it was published, and what Clay gave no answer about. In `--json` that is `liveNotes` (`{"lines": ["…"], "unsure": ["…"]}`: what stays off, and what Clay gave no answer about; with `"wrong": true` when [the run mode keeps off a step that writes or sends](/reference/troubleshooting#gw-show-this-workflow-is-live-but-not-all-of-it-runs)), left out when there is nothing to say.
 
+When the play's `setup.json` is damaged, it shows the stage, the idea, the folder and the artifacts, names the file and says [how to go on](/reference/troubleshooting#setupjson-isnt-valid-json). `--json` then has the keys of a `gw status --json` item with `damaged` (`{file, problem}`), and `idea` and `dir`.
+
 ### gw questions
 
 ```bash

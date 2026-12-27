@@ -42,7 +42,8 @@ import { herdrCommand, openPlay, REPORT_IN_MS, usingHerdr } from "../herdr/comma
 import { runWatch } from "../herdr/watch.ts";
 import { VERSION } from "../version.ts";
 import { diskProblem } from "../core/disk.ts";
-import { damageFrom, gateReplan, inFlightReplans, uncheckedReplan } from "../core/gate-replan.ts";
+import { damageFrom, gateReplan, inFlightReplans, type PlayDamage, uncheckedReplan } from "../core/gate-replan.ts";
+import { SETUP_WITHOUT_COPY } from "../core/setup.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { commandOf, type Parsed, parseCommand, PROSE, SPECS, subcommands, UsageError, withoutOwnComment } from "./args.ts";
 import { linksOn, renderBoard, renderPanel, renderStatus } from "./board.ts";
@@ -695,11 +696,33 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 /** "does: finds lookalikes" as a label and its value. */
 const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
+/** `gw show` for a play whose setup.json can't be read: what its other files still say, what is damaged, and the way on. */
+function showWithoutSetup(f: Factory, io: Io, play: PlayState, damage: PlayDamage): number {
+  if (io.json) {
+    io.emit({ ...damagedStatusItem(damage, play), idea: play.idea, dir: playDir(f, play) });
+    return 0;
+  }
+  const width = termWidth();
+  io.print(bold(`${refString(play)} is at ${stageDef(play.stage, play.deliverable).title}, and its setup.json is damaged`));
+  io.print("");
+  io.print(cleanFields([
+    ["stage", `${stageDef(play.stage, play.deliverable).title} · ${play.status}`],
+    ["idea", play.idea],
+    ["blueprint", play.blueprint ?? "(none yet)"],
+    ["folder", playDir(f, play)],
+    ["artifacts", ARTIFACTS.filter((x) => existsSync(join(playDir(f, play), x))).join(", ") || "(none)"],
+  ], width));
+  for (const l of [`${damage.problem}. Restore it from git.`, `${SETUP_WITHOUT_COPY}.`]) io.print(`\n${yellow(wrap(oneLine(l), width).join("\n"))}`);
+  io.print(`\n${nextLine("gw doctor")}`);
+  return 0;
+}
+
 function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const saved = loadPlay(f, ref);
   const play = saved.statusMessage ? { ...saved, statusMessage: withOtherClients(f, ref.client, saved.statusMessage) } : saved;
   // What it needs can't be told, and its gate can't be approved.
   const damage = playDamage(f, play);
+  if (damage?.file?.endsWith("/setup.json")) return showWithoutSetup(f, io, play, damage);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   takeOffNeeded(f, play);
   if (io.json) {

@@ -427,7 +427,7 @@ export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
 }
 
 /** An agent may read this, so it doesn't ask for the file to be moved: a person's steps are in the docs. */
-export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay for the signals this play already has: the steps are under "setup.json isn\'t valid JSON" at https://docs.greenware.sh/reference/troubleshooting';
+export const SETUP_WITHOUT_COPY = 'Without a copy, a person first looks in Clay for the signals this play already has, because which ones they are and what was recorded with gw todo done are lost with the file (answers given with gw client resolve-call are in the ledger and still count): the steps are under "setup.json isn\'t valid JSON" at https://docs.greenware.sh/reference/troubleshooting';
 
 /** How to recover a setup.json `setupProblem` says the engine ignores: `problem` is what it said. */
 export const SETUP_REPAIR = (where: string, problem: string) =>

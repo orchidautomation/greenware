@@ -104,6 +104,10 @@ function inputAudienceIds(args: string[], from: number): string[] | null {
   return ids;
 }
 
+const CLIENTS_OWN = "If you checked in Clay that it's the client's and you mean to";
+/** Where the way on is written. Never the ready command: the person may have said a moment ago that it isn't the play's. */
+const SEE_FLAG = "see --acknowledge-unowned in gw help action.";
+
 export function personActionDenial(f: Factory, ref: PlayRef, path: string[], args: string[], acknowledged: readonly string[] = []): string | null {
   const command = path.join(" ");
   if (!(command in PERSON_ACTIONS) || args.includes("--") || !path.every((word, i) => args[i] === word)) {
@@ -126,7 +130,7 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
       if (owner) return `Refusing ${command}: its --input watches audience ${id}, which belongs to ${owner}, not ${refString(ref)}.`;
       if (!acknowledged.includes(id)) {
         const said = saidAgainst(f, ref, "audience", id);
-        if (said) return `Refusing ${command}: its --input watches audience ${id}, and ${said}.`;
+        if (said) return `Refusing ${command}: its --input watches audience ${id}, and ${said}. ${CLIENTS_OWN} watch it, ${SEE_FLAG}`;
         return `Refusing ${command}: its --input watches audience ${id}, which isn't one this play created or its approved plan reuses as existing. If you checked in Clay that it is the client's and you mean to watch it, repeat with --acknowledge-unowned ${id}.`;
       }
     }
@@ -155,7 +159,7 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
   if (own.state === "unowned" && !acknowledged.includes(target.id)) {
     // Never the way around it here: the person may have said so a moment ago, while this was running.
     const said = saidAgainst(f, ref, target.kind, target.id);
-    if (said) return `Refusing to change ${target.kind} ${target.id}: ${said}. It stays as it is.`;
+    if (said) return `Refusing to change ${target.kind} ${target.id}: ${said}. It stays as it is. ${CLIENTS_OWN} change it, ${SEE_FLAG}`;
     return `${target.kind} ${target.id} wasn't created by this factory for ${refString(ref)}. If you checked in Clay that it is the client's and you mean to change it, repeat with --acknowledge-unowned ${target.id}.`;
   }
   return null;

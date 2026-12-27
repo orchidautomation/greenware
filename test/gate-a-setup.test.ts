@@ -432,11 +432,15 @@ test("an audience Gate A took by its name, then said not to be the play's: Build
   const setup = readFileSync(join(playDir(t.f, ref), "setup.json"), "utf8");
   rmSync(join(playDir(t.f, ref), "setup.json"));
   const watch = ["signals", "create", "--type", "News", "--input", JSON.stringify({ audienceId: id })];
-  expect(personActionDenial(t.f, ref, ["signals", "create"], watch)).toBe(`Refusing signals create: its --input watches audience ${id}, and a person recorded that it isn't ${refString(ref)}'s.`);
+  expect(personActionDenial(t.f, ref, ["signals", "create"], watch)).toBe(`Refusing signals create: its --input watches audience ${id}, and a person recorded that it isn't ${refString(ref)}'s. If you checked in Clay that it's the client's and you mean to watch it, see --acknowledge-unowned in gw help action.`);
   expect(personActionDenial(t.f, ref, ["signals", "create"], watch, [id])).toBeNull();
 
   // A damaged setup.json is named, with what to do.
   writeFileSync(join(playDir(t.f, ref), "setup.json"), setup.slice(0, 40));
   const damaged = settleSaid(t.f, savePlay(t.f, { ...loadPlay(t.f, ref), stage: "build", status: "ready" }));
   expect([damaged.status, damaged.statusMessage]).toEqual(["blocked", expect.stringContaining("setup.json isn't valid JSON (cut short, or edited by hand?), so Greenware can't tell what the play uses in Clay. Restore it from git")]);
+
+  // Without a copy the file goes, as the written steps have it. The answer is in the ledger, so Gate A still goes by it.
+  rmSync(join(playDir(t.f, ref), "setup.json"));
+  expect(() => applySetup(t.f, ref, "hash")).toThrow(`${why}. So Gate A doesn't use it for the audience of that name in the plan.`);
 });

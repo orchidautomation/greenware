@@ -423,8 +423,8 @@ describe("retiring a play after an unclear create", () => {
       } catch (e) {
         said = (e as Error).message;
       }
-      expect(said).toContain(`Refusing to change ${kind} x_1: a person recorded that ${what}. It stays as it is.`);
-      expect(said).not.toContain("--acknowledge-unowned");
+      expect(said).toContain(`Refusing to change ${kind} x_1: a person recorded that ${what}. It stays as it is. If you checked in Clay that it's the client's and you mean to change it, see --acknowledge-unowned in gw help action.`);
+      expect(said).not.toContain("--acknowledge-unowned x_1");
       expect(changes()).toEqual([]);
       expect(play.id).toBe("watch");
     });
