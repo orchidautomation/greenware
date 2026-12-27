@@ -1322,6 +1322,12 @@ To publish without slack.channel instead, go back to Gate B and approve there wi
 
 When an earlier publish was already sent, `gw retry` reads Clay first: a version that is live is recorded and the play finishes, with the to-do still listed under what needs you.
 
+When an earlier publish could still go live, that comes first, also once the to-do is recorded. `gw next`, the board and the inbox then say what to settle:
+
+- **A publish that got no answer:** look in Clay, and if nothing went live, run the `gw client resolve-call … did-not-happen` they show. With several, record each one.
+- **A request Clay holds for approval:** deny it in Clay, then `gw retry`. A `gw retry` before that publishes the play, because gw then approves the request itself.
+- **A version live that this play has no record of:** unpublish it in Clay if it shouldn't run, then `gw retry`.
+
 ### "… is there a value to give? … Nothing was recorded"
 
 The play's plan is from an older release, which didn't say whether a to-do brings a value back. Greenware doesn't guess it from the words, so it asks you once:
