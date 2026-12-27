@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
-import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from "./gates.ts";
+import { gateAArtifactProblem, gateAEnded, listedAfterGateA } from "./gates.ts";
 import { neverTurnsOn } from "./gate-steps.ts";
 import { type GoLiveEdit, goLiveEdits, runModeSetBy } from "./golive.ts";
 import { inspectRun } from "./lease.ts";
@@ -34,12 +34,14 @@ export interface GateReplan {
   olderUnknown: boolean;
   /** The exact command; `<their …>` is the person's words. */
   command: string;
+  /** A file gw signed was edited or damaged: putting it back settles it too, and the check says so. */
+  undo?: true;
 }
 
 /**
  * The replan a play at a gate needs before it can be approved, or null when the gate can be decided as it stands.
  * Gate A: the approval's artifact checks (gateAArtifactProblem, the same function `gw approve` runs). Gate B: the
- * client's standards are the ones Gate A was approved under (gateBStandardsProblem) and, for workflows, the plan compares
+ * Gate A approval behind it still counts (gateAEnded) and, for workflows, the plan compares
  * with no list (listedAfterGateA), golive.md reads as edits Publish can apply and its run mode opens the live-run check;
  * Gate B's approval refuses all four. Read-only.
  */
@@ -54,8 +56,8 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     if (!problem) return null;
     return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: problem.command };
   }
-  const standards = play.stage === "gate_b" ? gateBStandardsProblem(f, play, play) : null;
-  if (standards) return { gate: "B", checks: [standards.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: standards.command };
+  const ended = play.stage === "gate_b" ? gateAEnded(f, play, play) : null;
+  if (ended) return { gate: "B", checks: [ended.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: ended.command, ...(ended.undo ? { undo: true as const } : {}) };
   // Publish stops on a plan that compares with a list, so the approval refuses it too.
   const listed = play.stage === "gate_b" ? listedAfterGateA(f, play, true) : null;
   if (listed) return { gate: "B", checks: listed.errors, to: "plan", ...plannedUnder(f, play, "plan"), command: listed.command };
@@ -93,8 +95,8 @@ export function plannedUnder(f: Factory, play: PlayState, from: StageId): { plan
 }
 
 /** `replan needed (planned under 0.16.2)`: the status words for a play at a gate that needs a replan. */
-export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown">): string {
-  return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
+export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown" | "undo">): string {
+  return r.undo ? "a signed file was changed" : r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
 }
 
 /** Whether a rejection starts that replan. A function's Gate B only sends it back to Build, under a Gate A approval that just ended. */
@@ -202,7 +204,7 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
   const gate = gateReplan(f, play);
   if (gate) {
-    return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
+    return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command, ...(gate.undo ? { todo: true as const } : {}) }];
   }
   const noPathNode = assertionsWithoutPathNode(f, play);
   if (noPathNode) {

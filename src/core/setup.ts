@@ -482,8 +482,8 @@ export function reopenSignalTodo(f: Factory, ref: PlayRef, key: string): void {
 }
 
 /** How to recover a setup.json whose signature fails. */
-export const SETUP_REPAIR = (where: string) =>
-  `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then gw retry ${where}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
+export const SETUP_REPAIR = (where: string, goOn = `gw retry ${where}`) =>
+  `Undo the edit (restore the values that were changed; the signature covers the content, not the file's date), then ${goOn}. To record a person's to-do, use gw todo done ${where} <key> --value "<value>", never a hand edit.`;
 
 /**
  * `gw todo done`: a person at the terminal records their to-do done. Refused inside a play stage (an agent never

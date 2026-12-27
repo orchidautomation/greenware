@@ -9,9 +9,9 @@ import { type GateAList, gateAList } from "./gate-asks.ts";
 import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { neverOnCommand } from "./gate-steps.ts";
-import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
-import { gateReplan, replanSummary } from "./gate-replan.ts";
+import { gateReplan, replanByReject, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
 import { sendReplan } from "./send-to.ts";
 import { reportHash } from "./verify-evidence.ts";
@@ -25,7 +25,7 @@ import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, expectFlag, loadQuestions, openQuestions } from "./questions.ts";
-import { BuildRecord, type PlayState } from "./schemas.ts";
+import { BuildRecord, type PlayState, type PlayWait } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { SECRET_PLACE } from "./todo-values.ts";
@@ -230,7 +230,20 @@ function waitStep(f: Factory, play: PlayState): Next | null {
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;
   const reason = play.statusMessage ?? "";
-  if (w.kind === "login") return { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
+  // The next try stops on what a person still owes, so that is said with the wait, not after it.
+  const owes = owedAtPublish(f, play);
+  if (w.kind === "login") {
+    const login: Next = { action: "login", command: loginCommand(play, w.source), needsHuman: true, reason, alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "tries now, once you've signed in" }] };
+    return owes ? { ...login, reason: `${reason}. Publish needs this from the user too: ${owes.reason}`, alternatives: [{ action: owes.action, command: owes.command, needsHuman: true, reason: "what Publish still needs from the user, before or after they sign in" }, ...login.alternatives!] } : login;
+  }
+  const on = goesOnAfterWait(f, play, w, reason);
+  // Nothing has to be retried: what sits the wait out, or this command, goes on once it is recorded.
+  return owes ? { ...owes, reason: `${owes.reason}. The play also waits by itself: ${reason}`, alternatives: [{ ...on, reason: "once it is recorded: the play goes on when the wait is over" }, ...(owes.alternatives ?? []).filter((a) => a.action !== "retry")] } : on;
+}
+
+/** What goes on with a play that waits by itself: nothing to do while something sits the wait out, else what starts it. */
+function goesOnAfterWait(f: Factory, play: PlayState, w: PlayWait, reason: string): Next {
+  const ref = refString(play);
   if (waiterAlive(w) || (f.config.runner === "herdr" && !unrun(f, play))) return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason };
   if (f.config.runner === "herdr") return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: `${reason}. That time has passed and nothing is running it: this goes on with it` };
   return { action: "run", command: `gw run ${ref} --detach`, needsHuman: false, reason: `${reason}. Nothing sits this wait out now: this tries at once, and the next gw run or the board goes on with it when it is due` };
@@ -440,18 +453,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           command: replan.command,
           needsHuman: true,
           replan: true,
-          reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
+          reason: replan.undo
+            ? `Gate ${replan.gate} can't be approved: ${cut(replan.checks.join("; "), 500).replace(/[.\s]+$/, "")}. The user undoes it, and then Gate ${replan.gate} can be approved; only if they can't is the play planned again with this, and then they approve both gates again`
+            : `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. ${replanByReject(play, replan) ? "Rejecting" : "This"} sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
           review: gateReviewFiles(f, play, replan.gate),
-        };
-      }
-      // Publish goes by Gate A too: once a rule or a mapped field changed, approving Gate B would only stop the play there.
-      if (gate === "B" && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) && loadApproval(f, play, "A") && !isGateApproved(f, play, "A")) {
-        return {
-          action: "reopen",
-          command: `gw reopen ${ref} --gate A --comment "<what changed>"`,
-          needsHuman: true,
-          reason: `what Gate A approved no longer holds, so nothing publishes on it (${cut(gateAArtifactProblem(f, play, play)?.checks.join("; ") ?? gateApprovalProblem(f, play, "A"), 300)}). The user reopens Gate A, and the play is planned, built and checked again under what is true now`,
-          review: gateReviewFiles(f, play, "B"),
         };
       }
       if (play.deliverable !== "workflow") {

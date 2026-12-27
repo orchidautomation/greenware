@@ -768,7 +768,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   if (replan) {
     // Before anything to review: approving this gate is refused until it's replanned (ORCHID-565).
     const under = replan.plannedUnder ? ` It was planned under gw ${replan.plannedUnder}; this is ${VERSION}.` : replan.olderUnknown ? " It was planned under an older gw." : "";
-    say(`\n${red(block(`Gate ${replan.gate} can't be approved: it fails today's checks, so only a replan fixes it.${under}`, ""))}`);
+    say(`\n${red(block(`Gate ${replan.gate} can't be approved: ${replan.undo ? "put the file back, or have it planned again." : `it fails today's checks, so only a replan fixes it.${under}`}`, ""))}`);
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }

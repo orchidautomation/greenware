@@ -185,12 +185,12 @@ function gate(f: Factory, play: PlayState, opened?: NowOptions["opened"]): Detai
   const replan = gateReplan(f, play);
   if (replan) {
     return [
-      { text: `✗ Gate ${g}: ${replanSummary(replan)}. Approving is refused: it fails today's checks.`, tone: "bad" },
+      { text: `✗ Gate ${g}: ${replanSummary(replan)}. Approving is refused${replan.undo ? " until it is put back, or planned again." : ": it fails today's checks."}`, tone: "bad" },
       { text: "" },
       ...replan.checks.slice(0, 5).map((c): DetailLine => ({ text: c, bullet: "-" })),
       ...(replan.checks.length > 5 ? [{ text: `and ${replan.checks.length - 5} more: gw show ${refString(play)}`, tone: "dim" as const }] : []),
       { text: "" },
-      { text: `Reject with the command below: it goes back to ${stageDef(replan.to).title} to write it again under this gw.`, tone: "dim" },
+      { text: `${replan.undo ? "Or reject" : "Reject"} with the command below: it goes back to ${stageDef(replan.to).title} to write it again under this gw.`, tone: "dim" },
       ...nextLines(f, play),
     ];
   }

@@ -2,7 +2,7 @@ import { CopyError } from "../core/client-copy.ts";
 import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, openQuestions, pageShown, parseCorrections, previewSheet, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
-import { gateBStandardsProblem } from "../core/gates.ts";
+import { gateAEnded } from "../core/gates.ts";
 import { loadPlay } from "../core/play.ts";
 import { nextStep, showFirst } from "../core/next.ts";
 import { quoted } from "../core/printable.ts";
@@ -231,7 +231,7 @@ function asksAgainLines(f: Factory, plays: readonly string[], width: number): st
   const step = (play: string) => {
     const [client, id] = play.split("/") as [string, string];
     const state = loadPlay(f, { client, id });
-    return state.stage === "gate_a" ? showFirst(nextStep(f, state)).command : (state.stage === "gate_b" && gateBStandardsProblem(f, state, state)?.command) || `gw reopen ${play} --gate A --comment "<what changed>"`;
+    return state.stage === "gate_a" ? showFirst(nextStep(f, state)).command : (state.stage === "gate_b" && gateAEnded(f, state, state)?.command) || `gw reopen ${play} --gate A --comment "<what changed>"`;
   };
   return ["", ...wrap(`! A rule or a mapped field changed, so Gate A asks again for ${plays.join(", ")}. Other running plays go on as they were.`, width).map((l) => yellow(l)), ...plays.map((p) => `  ${step(p)}`)];
 }
