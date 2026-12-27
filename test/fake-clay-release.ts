@@ -11,8 +11,9 @@
 //   repeatGives: "empty" hands a failed item on as null, "failed" fails the whole Repeat; without it the item is left out
 //   blanks: which filters count a record whose field is blank, where that isn't what simulated Clay does: { "= true", "= false", "!= true", "!=" }
 //   flags: the yes/no fields of companies and how many are blank          refuses: parts of queries it doesn't take, with | between     moving: a record is added at each count
-//   select: a select field, with six at one value and one at another: { blank, refuses: operators it doesn't take, noValues, skips: NotEqual leaves blanks out, odd: NotEmpty counts all, noCount: an operator answered without one, missesValue: Equal finds nothing }
-//   change: { at, add, toNo, toOther }: just before the first count with that word, so many records are added, or go from yes to no, or to another select value
+//   select: a select field, with up to three at one value and the rest at another: { blank, refuses: operators it doesn't take, noValues, skips: NotEqual leaves blanks out, odd: NotEmpty counts all, noCount: an operator answered without one }
+//   tier: how many companies have no tier                                  listFails: list-values fails with this exit
+//   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
 //   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
 // What goes wrong:
@@ -203,23 +204,26 @@ if (two === "audiences create") {
 if (two === "audiences get") ok(s.audiences.find((a: any) => a.id === args[2]) ?? fail(6, "not_found", "No audience"));
 if (two === "audiences archive") { s.audiences = s.audiences.filter((a: any) => a.id !== args[2]); ok({ ok: true }); }
 if (two === "audiences list") ok({ data: s.audiences });
-if (three === "audiences fields list") ok({ data: flag("--entity-type") === "people" ? [{ id: "first_name", name: "First name", dataType: "text", isSystemField: true }] : flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "org_name", name: "Name", dataType: "text", isSystemField: true }, { id: "kestrel_tier", name: "Kestrel tier", dataType: "text" }, ...Object.keys(s.is.flags ?? { audf_vip1: 2 }).map((f) => ({ id: f, name: "VIP Kestrel", dataType: "boolean" })), ...(s.is.select ? [{ id: "kestrel_stage", name: "Kestrel stage", dataType: "select" }] : []), { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
-if (three === "audiences fields list-values") {
-  if (s.is.select.noValues) fail(2, "validation_error", "unsupported field");
-  ok({ data: [{ value: null, count: s.is.select.blank }, ...(s.is.select.blank < 10 ? [{ value: "Ptarmigan deal", count: 6 }] : [])], truncated: false });
+if (three === "audiences fields list") ok({ data: flag("--entity-type") === "people" ? [{ id: "first_name", name: "First name", dataType: "text", isSystemField: true }] : flag("--entity-type") === "deals" ? [{ id: "sfdc_owner_id", name: "Owner ID", dataType: "text" }] : [{ id: "org_name", name: "Name", dataType: "text", isSystemField: true }, { id: "kestrel_tier", name: "Kestrel tier", dataType: "text" }, ...Object.keys(s.is.flags ?? { audf_vip1: 5 }).map((f) => ({ id: f, name: "VIP Kestrel", dataType: "boolean" })), ...(s.is.select ? [{ id: "kestrel_stage", name: "Kestrel stage", dataType: "select" }] : []), { id: "audf_staff1", name: "Staff", dataType: "number" }, { id: "audf_since1", name: "Customer since", dataType: "date" }] });
+if (two === "audiences records" || three === "audiences fields list-values") {
+  const { at, times = 1, ...by } = s.is.change ?? {};
+  if (at && (s.changes ?? 0) < times && args.some((a) => a.includes(at))) {
+    s.changes = (s.changes ?? 0) + 1;
+    for (const [k, to] of [["add", "added"], ["toNo", "toNo"], ["toOther", "toOther"]]) s[to!] = (s[to!] ?? 0) + (by[k!] ?? 0);
+  }
 }
-if (three === "audiences records search-count" && s.is.change && !s.changed && args.some((a) => a.includes(s.is.change.at))) {
-  s.changed = true;
-  s.added = (s.added ?? 0) + (s.is.change.add ?? 0);
-  s.toNo = s.is.change.toNo ?? 0;
-  s.toOther = s.is.change.toOther ?? 0;
+if (three === "audiences fields list-values") {
+  if (s.is.listFails) fail(s.is.listFails, "unavailable", "try later");
+  if (s.is.select.noValues) fail(2, "validation_error", "unsupported field");
+  ok({ data: [{ value: null, count: s.is.select.blank }, ...(s.is.select.blank < 10 ? [{ value: "Ptarmigan deal", count: 3 }] : [])], truncated: false });
 }
 if (three === "audiences records search-count" && flag("--query")) {
-  // Ten companies; three have no tier.
+  // Ten companies; five have no tier.
+  const tier = s.is.tier ?? 5;
   const q = flag("--query")!;
   if (s.is.refuses?.split("|").some((r: string) => q.includes(r))) fail(2, "validation_error", "unsupported operator");
   const [, entity, field, test = ""] = /^count from (\w+)(?: where (\w+) (.*))?$/.exec(q) ?? [];
-  const flags: Record<string, number> = s.is.flags ?? { audf_vip1: 2 };
+  const flags: Record<string, number> = s.is.flags ?? { audf_vip1: 5 };
   const counts = (f: string, usually: boolean) => (s.is.blanks?.[f] ?? usually);
   if (s.is.moving) s.added = (s.added ?? 0) + 1;
   // Of the filled ones, three are a yes.
@@ -232,9 +236,9 @@ if (three === "audiences records search-count" && flag("--query")) {
   }
   if (field === "kestrel_stage") ok({ count: s.is.select.blank });
   if (entity === "people") ok({ count: 4 + (s.added ?? 0) });
-  if (field === "kestrel_tier" && test.startsWith("!=")) ok({ count: (counts("!=", true) ? 10 : 7) + (s.added ?? 0) });
+  if (field === "kestrel_tier" && test.startsWith("!=")) ok({ count: (counts("!=", true) ? 10 : 10 - tier) + (s.added ?? 0) });
   if (!q.startsWith("count from companies")) fail(2, "validation_error", "unknown query");
-  ok({ count: q.includes("kestrel_tier is_null") ? 3 : q.includes("is_null") ? 0 : q.includes("not in") && s.is.blanksLeftOut ? 7 : 10 + (s.added ?? 0) });
+  ok({ count: q.includes("kestrel_tier is_null") ? tier : q.includes("is_null") ? 0 : q.includes("not in") && s.is.blanksLeftOut ? 10 - tier : 10 + (s.added ?? 0) });
 }
 if (three === "audiences records search-count") {
   const op = flag("--filter") ? JSON.parse(flag("--filter")!).items[0].operator : "all";
@@ -243,7 +247,7 @@ if (three === "audiences records search-count") {
     const all = 10 + (s.added ?? 0);
     if (noCount === op) ok({ count: null });
     if (refuses.includes(op)) fail(2, "validation_error", "Ptarmigan can't use that operator");
-    const equal = JSON.parse(flag("--filter")!).items[0].value === "Ptarmigan deal" && !s.is.select.missesValue ? 6 - (s.toOther ?? 0) : 0;
+    const equal = JSON.parse(flag("--filter")!).items[0].value === "Ptarmigan deal" ? 3 - (s.toOther ?? 0) : 0;
     ok({ count: { Equal: equal, NotEqual: all - equal - (skips ? blank : 0), NotEmpty: odd ? all : all - blank, Empty: blank }[op as string] });
   }
   ok({ count: ({ all: 10, True: 3, False: 5, GreaterThanOrEqual: 4, LessThan: 5, Empty: 1, After: 2, Before: 7 } as Record<string, number>)[op] });

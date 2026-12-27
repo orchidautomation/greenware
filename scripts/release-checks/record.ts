@@ -45,10 +45,14 @@ export interface Check {
   title: string;
   settles: string;
   otherwise: string;
+  /** It says how things are now, so an earlier result never stands in for it. */
+  now?: true;
 }
 
 /** The person said no, or there was nobody to ask: the check isn't run, and nothing else stops. */
 export class NotRun extends Error {}
+/** It never began: a no, or what it builds on isn't there. An earlier result of the same commit still holds. */
+export class Skipped extends NotRun {}
 /** Nothing more may run in this part: the login changed workspace, or the person left. */
 export class StopPart extends Error {}
 
@@ -207,7 +211,7 @@ export function kept(a: { json?: unknown; error?: { code: string; message: strin
 
 // The result file ----------------------------------------------------------------------------------------------------
 
-const ABOUT = "Greenware's last checks before a release (RELEASE-CHECKS.md). Hand this file to an agent: each result says what it settles and what to do when it isn't a pass. Names, addresses, ids, keys and row data are left out.";
+const ABOUT = "Greenware's last checks before a release (RELEASE-CHECKS.md). Hand this file to an agent: each result says what it settles, what to do when it isn't a pass, and when (at) and on which commit it was made. Names, addresses, ids, keys and row data are left out.";
 
 export function readReport(path: string, clay: Report["clay"]): Report {
   if (!existsSync(path)) return { about: ABOUT, clay, results: [] };
@@ -246,6 +250,8 @@ export function readKept<T>(path: string, as: z.ZodType<T>): T | null {
 
 export class Recorder {
   readonly done: Result[] = [];
+  /** The checks whose result is an earlier one. */
+  readonly kept = new Set<string>();
   /** The client's own words, which no saved sentence may hold. */
   known: string[] = [];
 
@@ -263,18 +269,38 @@ export class Recorder {
     const ran: Ran[] = [];
     let outcome: Outcome;
     let stop: StopPart | undefined;
+    let skipped = false;
     try {
       outcome = await body(ran);
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       if (e instanceof StopPart) stop = e;
+      skipped = e instanceof StopPart || e instanceof Skipped;
       const ours = e instanceof NotRun || e instanceof StopPart;
       // An error nobody planned can quote what Clay said. With a client's login its text stays on the screen.
       if (!ours && this.known.length) this.io.say(`  ${message}`);
       outcome = { verdict: "couldn't tell", why: ours ? message : this.known.length ? "The check itself broke; what it said is on your screen only. Run this part again." : `The check itself broke: ${message}` };
     }
-    const result = this.keep(c, { ...outcome, ran, seconds: Math.round((Date.now() - began) / 1000) });
+    const now = { ...outcome, ran, seconds: Math.round((Date.now() - began) / 1000) };
+    const result = skipped ? this.skip(c, now) : this.keep(c, now);
     if (stop) throw stop;
+    return result;
+  }
+
+  /** A check that never began, or was cut off, takes nothing away: the result this same commit already has stays. */
+  skip(c: Check, o: Outcome & { ran: Ran[]; seconds: number }): Result {
+    const before = c.now || !this.commit ? undefined : readReport(this.path, this.clay).results.find((r) => r.id === c.id && r.commit === this.commit);
+    if (!before) return this.keep(c, o);
+    this.io.say(`  ${o.why}\n  The result from ${when(before)} stays.`);
+    this.kept.add(c.id);
+    return this.finished(before);
+  }
+
+  private finished(result: Result): Result {
+    const at = this.done.findIndex((r) => r.id === result.id);
+    if (at < 0) this.done.push(result);
+    else this.done[at] = result;
+    this.io.say(`${mark(result.verdict)} ${result.id} ${result.verdict}: ${result.why}`);
     return result;
   }
 
@@ -287,11 +313,8 @@ export class Recorder {
     const report = readReport(this.path, this.clay);
     report.results = [...report.results.filter((r) => r.id !== c.id), result].sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
     writePrivate(this.path, report);
-    const at = this.done.findIndex((r) => r.id === c.id);
-    if (at < 0) this.done.push(result);
-    else this.done[at] = result;
-    this.io.say(`${mark(result.verdict)} ${c.id} ${result.verdict}: ${result.why}`);
-    return result;
+    this.kept.delete(c.id);
+    return this.finished(result);
   }
 
   credits(partC: number, counted: number, most: number): void {
@@ -299,6 +322,7 @@ export class Recorder {
   }
 }
 
+export const when = (r: Result): string => `${r.at.slice(0, 16).replace("T", " ")} UTC`;
 export const mark = (v: Verdict) => (v === "pass" ? "✓" : v === "fail" ? "✗" : "?");
 
 /** 1 when something failed, 3 when nothing failed but something is still open, 0 when everything passed. */

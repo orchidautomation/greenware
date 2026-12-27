@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { VERSION } from "../../src/version.ts";
-import { type Check, type Io, NotRun, type Outcome, type Ran, type Recorder, saw, yes } from "./record.ts";
+import { type Check, type Io, NotRun, type Outcome, type Ran, type Recorder, saw, Skipped, yes } from "./record.ts";
 
 export const REPO = join(import.meta.dir, "..", "..");
 export const LAST_RELEASE = "v0.20.1";
@@ -340,7 +340,7 @@ async function noticeFromCron(work: string, io: Io): Promise<Outcome> {
   writeFileSync(job, `#!/bin/sh\n[ -e '${out}' ] && exit 0\n${settings.join("\n")}\nexport GW_HOME='${f.root}'\n'${process.execPath}' '${main}' inbox --notify > '${out}.part' 2>&1\necho "exit $?" >> '${out}.part'\nmv '${out}.part' '${out}'\n`, { mode: 0o755 });
   const line = `* * * * * /bin/sh '${job}' ${CRON_MARK}`;
   io.say(`  This adds one line to your crontab, waits up to 75 seconds, and takes it out again:\n  ${line}\n  macOS may ask whether your terminal may administer this computer.`);
-  if (!(await yes(io, "  Add it?"))) throw new NotRun("Not run: you didn't say yes.");
+  if (!(await yes(io, "  Add it?"))) throw new Skipped("Not run: you didn't say yes.");
   const kept = cronLines(crontab());
   try {
     writeCrontab(`${kept ? `${kept}\n` : ""}${line}\n`);

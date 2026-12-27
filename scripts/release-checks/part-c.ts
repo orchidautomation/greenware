@@ -7,7 +7,7 @@ import { definitelyNotAccepted, SINGLE_NODE_TESTS, TEST_RUN_ACTIONS } from "../.
 import { type Answer, type Clay, data, gave, heldId, list, type MadeThing, need, next, type Obj, obj, said, within } from "./clay.ts";
 import type { Credits, Run } from "./credits.ts";
 import { leaf } from "./part-b.ts";
-import { type Check, NotRun, type Outcome, type Ran, type Recorder, StopPart, yes } from "./record.ts";
+import { type Check, NotRun, type Outcome, type Ran, type Recorder, Skipped, StopPart, yes } from "./record.ts";
 
 /** No run is started that could take Part C past this by Clay's own prices. What Clay charges beyond its price shows only afterwards. */
 export const MOST_CREDITS = 6;
@@ -64,6 +64,7 @@ export const CHECKS_C = {
   cleanup: {
     id: "C9", title: "Everything this script made is gone", settles: "Nothing of Part C is left in the workspace",
     otherwise: "Run Part C again and say yes to the clean-up, or delete by hand what it names.",
+    now: true,
   },
 } satisfies Record<string, Check>;
 
@@ -220,8 +221,8 @@ export class PartC {
    */
   private async spend(wf: string, what: string, value: string): Promise<Run> {
     const estimate = this.price.get(wf);
-    if (estimate === undefined) throw new NotRun("Not run: Clay didn't confirm that one run of this throwaway workflow costs next to nothing.");
-    if (this.started >= MOST_RUNS) throw new NotRun(`Not run: ${MOST_RUNS} runs were started already.`);
+    if (estimate === undefined) throw new Skipped("Not run: Clay didn't confirm that one run of this throwaway workflow costs next to nothing.");
+    if (this.started >= MOST_RUNS) throw new Skipped(`Not run: ${MOST_RUNS} runs were started already.`);
     const most = () => Math.max(estimate, this.credits.dearest, MOST_PER_RUN);
     await this.room(most);
     this.started++;
@@ -240,8 +241,8 @@ export class PartC {
       const known = this.credits.runs.some((r) => r.id && r.settled);
       const fits = this.credits.counted + more() <= MOST_CREDITS;
       if (fits && (known || !going)) return;
-      if (!going) throw new NotRun(`Not run: by Clay's prices it could take Part C past ${MOST_CREDITS} credits (${this.credits.counted} counted so far).`);
-      if (Date.now() >= until) throw new NotRun("Not run: Clay hasn't said for good what the runs so far cost.");
+      if (!going) throw new Skipped(`Not run: by Clay's prices it could take Part C past ${MOST_CREDITS} credits (${this.credits.counted} counted so far).`);
+      if (Date.now() >= until) throw new Skipped("Not run: Clay hasn't said for good what the runs so far cost.");
       if (!told) this.clay.io.say(`  Waiting until Clay's charge for the last run is final (about ${Math.ceil(this.wait.settle / 1000)} seconds) …`);
       told = true;
     }
@@ -362,7 +363,7 @@ export class PartC {
     else if (all.length > 1) {
       all.forEach((b, i) => this.clay.io.say(`  ${i + 1}. ${text(b.name)}`));
       const n = Number(await this.clay.io.ask("  Which budget may this spend from? Type its number: "));
-      if (!all[n - 1]) throw new NotRun("Not run: no budget was chosen.");
+      if (!all[n - 1]) throw new Skipped("Not run: no budget was chosen.");
       this.budget = ["--budget-id", text(all[n - 1]!.id)];
     }
     const workflow = (what: string) => this.make(ran, "workflow", this.name(what), ["workflows", "create", "--name", this.name(what), ...this.budget]);
@@ -409,7 +410,7 @@ export class PartC {
   }
 
   private ready(): NonNullable<PartC["main"]> {
-    if (!this.main) throw new NotRun("Not run: the throwaway workflow wasn't made.");
+    if (!this.main) throw new Skipped("Not run: the throwaway workflow wasn't made.");
     return this.main;
   }
 
@@ -475,7 +476,7 @@ export class PartC {
       if (!(e instanceof NotRun)) throw e;
       this.clay.io.say(`  ${e.message}`);
       for (const c of Object.values(C).filter((x) => x !== C.cleanup)) {
-        this.rec.keep(c, { verdict: "couldn't tell", why: `The throwaway workflows weren't made. ${e.message}`, ran: setup, seconds: Math.round((Date.now() - began) / 1000) });
+        this.rec.skip(c, { verdict: "couldn't tell", why: `The throwaway workflows weren't made. ${e.message}`, ran: setup, seconds: Math.round((Date.now() - began) / 1000) });
       }
       return this.cleanUp();
     }
@@ -486,16 +487,16 @@ export class PartC {
     // A post to the unpublished webhook now, while it is unpublished. Whether it ran is read after C6.
     this.clay.io.say(`\n── ${C.unpublished.id}  first half: the post. Its answer comes after ${C.pause.id}`);
     const posting: Ran[] = [];
-    const no = await this.postToDraft(posting).then(() => "", (e: unknown) => {
-      if (e instanceof NotRun) return e.message;
+    const no = await this.postToDraft(posting).then(() => null, (e: unknown) => {
+      if (e instanceof NotRun) return e;
       throw e;
     });
-    if (no) this.clay.io.say(`  ${no}`);
+    if (no) this.clay.io.say(`  ${no.message}`);
     await this.rec.run(C.late, (ran) => this.late(ran));
     await this.rec.run(C.pause, (ran) => this.pausing(ran));
     await this.rec.run(C.unpublished, (ran) => {
       ran.push(...posting);
-      if (no) throw new NotRun(no);
+      if (no) throw no;
       return this.unpublished();
     });
     await this.rec.run(C.snapshot, (ran) => this.snapshot(ran));
@@ -554,7 +555,7 @@ export class PartC {
 
   private async failed(ran: Ran[]): Promise<Outcome> {
     const m = this.ready();
-    if (!this.failing) throw new NotRun("Not run: the step test of C2 wasn't started.");
+    if (!this.failing) throw new Skipped("Not run: the step test of C2 wasn't started.");
     const { run, held } = this.failing;
     if (held) {
       // It was counted when it was made. What Clay has charged since may have used up its room.

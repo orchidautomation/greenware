@@ -42,7 +42,7 @@ bun scripts/release-checks.ts b --client <client>
 1. Type `yes` to see which workspace opens. Check its name, then type the client's name.
 2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
-4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell".
+4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". Its last question may stand for up to 69 reads, because it counts again when records change meanwhile.
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
 
@@ -90,10 +90,11 @@ Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, 
 - **It says a file is damaged.** It names the file and runs nothing. Rename that file and run step 4 again. If it was the list of what the script made, first delete everything in Clay that starts with `[GREENWARE CHECK]`.
 - **It stops before writing anything.** It says why: you aren't an admin, the login opens another workspace, or an earlier clean-up didn't finish.
 - **It says no client or factory is found.** Add `--factory <folder>`.
+- **One check of step 2 or 3 couldn't tell.** Run only that one: `bun scripts/release-checks.ts b --client <client> --only B12`. The others keep their results. B10 needs all of step 3.
 - **A check fails.** Go on with the rest. The result file tells the agent what to do.
 - **C1, C2 or C5 says Clay didn't ask you first.** This workspace lets the Clay CLI act without your approval. Those three can't be settled there.
 
-You can run any step again. New results replace the old ones.
+You can run any step again. A new result replaces the old one. If you say no to a check, it keeps the result it has on this commit, and the file says when each was made.
 
 ## What each check settles
 

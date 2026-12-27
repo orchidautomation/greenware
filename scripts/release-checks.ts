@@ -6,17 +6,18 @@
  * Usage: bun scripts/release-checks.ts <a|b|c|show> [--client <id>] [--factory <path>] [--only <ids>]
  */
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Factory, loadClient, loadFactory, stateDir } from "../src/core/factory.ts";
 import { clayVersion } from "../src/cli/claycli.ts";
-import { type Answer, Clay, Made } from "./release-checks/clay.ts";
+import { type Answer, Clay, Made, quote } from "./release-checks/clay.ts";
 import { Credits } from "./release-checks/credits.ts";
 import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
 import { CHECKS_B, partB } from "./release-checks/part-b.ts";
 import { CHECKS_C, MOST_CREDITS, MOST_RUNS, PartC, type Waits, where } from "./release-checks/part-c.ts";
-import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo } from "./release-checks/record.ts";
+import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Recorder, StopPart, terminalIo, when } from "./release-checks/record.ts";
 
 export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
 
@@ -28,11 +29,11 @@ export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options
 
   --client <id>     the client whose Clay login b or c uses
   --factory <path>  the factory that client is in (default: the one gw uses here)
-  --only <ids>      just these checks of Part A, like A1,A8
+  --only <ids>      just these checks of Part A or B, like A1,A8 or B12; every other result stays
   --help            print this and exit
 
 b and c show every command before it is sent, and wait for a yes. Everything lands in one file, safe to hand to an
-agent: .agent-artifacts/release-checks/results.json. Exit 0: all passed. 1: something failed. 3: nothing failed, but
+agent: .agent-artifacts/release-checks/results.json. A no keeps the result a check already has on this commit. Exit 0: all passed. 1: something failed. 3: nothing failed, but
 something is still open. 2: it couldn't start.`;
 
 export interface Options {
@@ -56,9 +57,9 @@ export function parseArgs(argv: string[]): Options | string {
     else return `there is no ${flag}`;
   }
   if ((part === "b" || part === "c") && !o.client) return `Part ${part.toUpperCase()} needs --client <id>`;
-  if (o.only && part !== "a") return "--only is for Part A: B and C ask before each check, so say no to the others";
-  const strange = o.only?.find((id) => !Object.values(CHECKS_A).some((c) => c.id === id));
-  return strange ? `Part A has no check ${strange}` : o;
+  if (o.only && part !== "a" && part !== "b") return "--only is for Parts A and B: the checks of Part C build on each other, so say no to the ones you don't need";
+  const strange = o.only?.find((id) => !Object.values(part === "a" ? CHECKS_A : CHECKS_B).some((c) => c.id === id));
+  return strange ? `Part ${part.toUpperCase()} has no check ${strange}` : o;
 }
 
 export interface Setting {
@@ -73,7 +74,13 @@ export interface Setting {
 /** What an interrupt has to put away: the folder and the processes of Part A. */
 let putAway = () => {};
 
-const git = (args: string[]) => (spawnSync("git", args, { cwd: REPO, encoding: "utf8", timeout: 20_000 }).stdout ?? "").trim();
+const git = (args: string[]) => (spawnSync("git", args, { cwd: REPO, encoding: "utf8", timeout: 20_000, maxBuffer: 256 * 1024 * 1024 }).stdout ?? "").trim();
+/** What the checks run on: the commit, and which changes are on top of it, so two different states never share a name. */
+function standing(): string {
+  const commit = git(["rev-parse", "--short=12", "HEAD"]);
+  const changes = commit && git(["diff", "HEAD", "--binary"]);
+  return changes ? `${commit} with uncommitted changes (${createHash("sha256").update(changes).digest("hex").slice(0, 8)})` : commit;
+}
 
 /** Which gw commands this checkout has: some checks are about commands that are still in open pull requests. */
 function commands(): (command: string) => boolean {
@@ -136,7 +143,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
   const results = join(s.out, "results.json");
   if (o.part === "show") return show(results, io);
 
-  const commit = `${git(["rev-parse", "--short=12", "HEAD"])}${git(["status", "--porcelain", "--untracked-files=no"]) ? " with uncommitted changes" : ""}`;
+  const commit = standing();
   let release = () => {};
   try {
     // Without a person at the keyboard nobody can see the workspace or say yes.
@@ -163,7 +170,10 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     const { clay, balance, role } = await openClient(o.part, f, o.client!, made, rec, io);
     if (o.part === "b") {
       const has = commands();
-      await partB(rec, clay, balance, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has);
+      await partB(rec, clay, balance, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has, {
+        only: o.only,
+        command: (id) => `bun scripts/release-checks.ts b --client ${quote(o.client!)}${o.factory ? ` --factory ${quote(o.factory)}` : ""} --only ${id}`,
+      });
     } else {
       const credits = openCredits(join(s.keep, simulated ? "credits-rehearsal.json" : "credits.json"), made, clay.workspace, io);
       const c = new PartC(rec, clay, credits, s.waits ?? { appear: 60_000, absent: 20_000, every: 2_000, settle: simulated ? 0 : 60_000 });
@@ -184,7 +194,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
 }
 
 function end(rec: Recorder, io: Io): number {
-  io.say(`\n${rec.done.map((r) => `${mark(r.verdict)} ${r.id}  ${r.verdict.padEnd(13)} ${r.title}`).join("\n")}\n\nResults: ${rec.path}`);
+  io.say(`\n${rec.done.map((r) => `${mark(r.verdict)} ${r.id}  ${r.verdict.padEnd(13)} ${r.title}${rec.kept.has(r.id) ? `  (from ${when(r)})` : ""}`).join("\n")}\n\nResults: ${rec.path}`);
   return exitCode(rec.done);
 }
 

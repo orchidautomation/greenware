@@ -6,7 +6,7 @@ import { ClayTwin } from "../../src/clay/twin.ts";
 import { runClay } from "../../src/cli/claycli.ts";
 import { clayConfigHome, type Factory } from "../../src/core/factory.ts";
 import type { ClientConfig } from "../../src/core/schemas.ts";
-import { type Io, kept, NotRun, type Ran, readKept, shape, StopPart, writePrivate, yes } from "./record.ts";
+import { type Io, kept, NotRun, type Ran, readKept, shape, Skipped, StopPart, writePrivate, yes } from "./record.ts";
 
 export const SOQL = { package: "d0c0a70d-7c1e-40de-b214-9d8d82672770", key: "salesforce-lookup-via-soql" } as const;
 
@@ -107,7 +107,7 @@ export function refusal(part: "b" | "c", args: string[], made: Made, workspace: 
 
 // Asking Clay --------------------------------------------------------------------------------------------------------------
 
-const quote = (a: string) => (/^[\w./:=,@+-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+export const quote = (a: string) => (/^[\w./:=,@+-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
 export const shown = (args: readonly string[]) => `clay ${args.map(quote).join(" ")}`;
 /** The command as it is kept: record and user ids are plain numbers, and a filter names the client's own fields. */
 function saved(args: readonly string[]): string {
@@ -207,10 +207,10 @@ export class Clay {
   }
 
   /** Shows the exact commands and waits for a yes; without one the check isn't run. */
-  async agree(commands: readonly (readonly string[] | string)[], note?: string): Promise<void> {
+  async agree(commands: readonly (readonly string[] | string)[], note?: string, more = ""): Promise<void> {
     if (note) this.io.say(`  ${note}`);
     for (const c of commands) this.io.say(`  $ ${typeof c === "string" ? c : shown(c)}`);
-    if (!(await yes(this.io, "  Run this?"))) throw new NotRun("Not run: you didn't say yes.");
+    if (!(await yes(this.io, `  Run this?${more}`))) throw new Skipped("Not run: you didn't say yes.");
   }
 
   /** Shows, asks, runs. */
