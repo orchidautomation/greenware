@@ -6,6 +6,7 @@ import { shortlistFunctions } from "../core/functions.ts";
 import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
+import { saysNoPastResults } from "../core/no-data.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
@@ -274,6 +275,7 @@ async function chooseFor(r: Asker, e: WordsRefused, { settled, means, replaced, 
       text = typed!;
       continue;
     }
+    if (e.parts.noGold && !rejection && saysNoPastResults(typed!)) return { more: typed! };
     if (again && !["approve", "yes", "y", "ok"].includes(reply) && !/^(approve )?as[ -]is$/.test(reply)) return { more: typed! };
     say(`That isn't one of the choices, so nothing is decided yet. ${keys}`);
   }
