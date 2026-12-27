@@ -145,6 +145,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const [flash, setFlash] = createSignal("");
   /** What a person must read in full (a refusal and its command, which answers changed): it stays until the next key. */
   const [notice, setNotice] = createSignal("");
+  /** The notice that says to read to the end first: gone with the first key that reads on. */
+  let refusal = "";
   /** The first row on screen of what approving does, and whether its last row has been on screen: approve isn't taken before that. */
   const [top, setTop] = createSignal(0);
   const [readAll, setReadAll] = createSignal(false);
@@ -513,7 +515,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         setMode(m);
         // The word that will count then: approve alone doesn't settle words that need as is. What they typed stays with it, and on screen.
         const kept = held ? oneLine([...held.settled, ...held.waiting].join("; ")) : "";
-        return setNotice(fitsAlone() ? `Not approved yet: what approving does goes on below what you see. Press ↓ or PgDn to its end, then type ${stands ? "as is" : held?.open.length ? `your ruling on ${held.open.join(", ")}` : "approve"}.${kept ? ` Your words are kept: "${kept.length > 160 ? `${kept.slice(0, 160)}…` : kept}"` : ""}` : `Not approved: this terminal is too small to show what approving does. Make it larger, or read it with gw show ${m.ref}, which ends with the command that approves it.`);
+        return setNotice(refusal = fitsAlone() ? `Not approved yet: what approving does goes on below what you see. Press ↓ or PgDn to its end, then type ${stands ? "as is" : held?.open.length ? `your ruling on ${held.open.join(", ")}` : "approve"}.${kept ? ` Your words are kept: "${kept.length > 160 ? `${kept.slice(0, 160)}…` : kept}"` : ""}` : `Not approved: this terminal is too small to show what approving does. Make it larger, or read it with gw show ${m.ref}, which ends with the command that approves it.`);
       }
       m.review.printed();
       let steps: ApprovalStep[] = [];
@@ -664,7 +666,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const all = parts.map((p) => p[1]).join("  ");
     // A narrow pane drops the zero counts: what is there is what you read.
     const stats = name.length + 1 + all.length <= dims().width ? all : parts.filter((p) => p[0]).map((p) => p[1]).join("  ") || "nothing running";
-    const credits = `${m.damaged.length ? "without the damaged plays: " : ""}${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
+    const credits = `${m.damaged.length ? "without the damaged plays: " : ""}${m.creditsPerRun ? `${m.creditsPerRun} · ` : ""}${m.creditsSpent} cr spent in tests `;
     // A narrow pane keeps the counts and drops the credits (the Cost tab has them).
     return { text: name, stats, credits: name.length + stats.length + credits.length + 2 <= dims().width ? credits : "" };
   };
@@ -718,6 +720,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const fitsAlone = () => rowsShown() > 0 || pageOf(summaryRows(), room() + height(notice()) - 1, top()).rows.length > 0;
   const scrollSummary = (by: number) => {
     if (!rowsShown() && fitsAlone()) return void setNotice("");
+    // It says to read on, and that is what this key does: its rows are the review's again.
+    if (notice() && notice() === refusal) setNotice("");
     setTop((at) => Math.max(0, Math.min(summaryRows().length - rowsShown(), at + by)));
   };
   /** The panels stay only where all of it fits under them. */
@@ -931,7 +935,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
         <box flexDirection="column" flexShrink={0}>
           <For each={page().rows}>{(row) => <text fg={toneColor(row.tone)} attributes={row.tone === "heading" ? BOLD : 0} wrapMode="none" height={1}>{row.text || " "}</text>}</For>
           <Show when={rowsShown() < summaryRows().length}>
-            <text fg={C.dim} wrapMode="none" height={1}>{fit(rowsShown() ? ` rows ${page().from + 1}-${page().from + rowsShown()} of ${summaryRows().length} · ↓ ↑ PgDn PgUp${readAll() ? "" : " · read to the end to approve"}` : fitsAlone() ? " press ↓ to read what approving does" : ` too small to show it: gw show ${(mode() as Extract<Mode, { kind: "approve" }>).ref}`, dims().width)}</text>
+            <text fg={C.dim} wrapMode="none" height={1}>{fit(rowsShown() ? ` ${page().from + 1}-${page().from + rowsShown()} of ${summaryRows().length} · ${readAll() ? "↓ ↑ PgDn PgUp" : "PgDn · read to the end to approve"}` : fitsAlone() ? " press ↓ to read what approving does" : ` too small to show it: gw show ${(mode() as Extract<Mode, { kind: "approve" }>).ref}`, dims().width)}</text>
           </Show>
         </box>
         <Show when={!panels()}>

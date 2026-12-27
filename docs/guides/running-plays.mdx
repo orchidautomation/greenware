@@ -1669,8 +1669,28 @@ At Gate B every one of these figures, the ones beside the prompt too, and every 
 - **The most a record can cost** is the higher of the costliest test run, also one that failed or waits, and Clay's own estimate of the whole draft. When that is more than the tests cost on average, you see both: `about 27 to 51 credits`.
 - **How many records** is the highest number there is: what the audience holds now, what the plan expects in it, and the plan's runs a month at its own pace, such as `for the 40 people the plan expects (it takes 38 now)`. The plan's numbers count only when the draft runs on the plan's audience, by its id or its name. For another audience it is what that one holds now. When there is no number, or nobody is there today and the plan gives none, the cost is `not known`.
 - **How often** is the schedule that goes live, with `golive.md`'s edits in it.
-- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too.
+- **`At least`** stands before a figure whenever something can make it more, with the reason after it: no usable estimate, a waterfall in the draft or in a function it calls, a setting that no test ran with, a costliest test run that didn't finish, a count that isn't known, or a second trigger, such as a webhook. Beside the prompt it says `at least` too.
 - **A limit you set** is compared with the most it can cost. A figure that says `at least` is never called within a limit.
+
+When one pass isn't known, the line says why and how to reckon it yourself:
+
+```txt
+COST  One scheduled pass: not known, because the draft doesn't say which audience it takes them from.
+      Open its trigger in Clay to see which audience it runs on and how many records that holds. One
+      pass costs that many times what one record does. …
+```
+
+The same figures go into everything written after Gate B: `ops.md`, a function's handoff and the decision maker's brief. `gw check` holds what the live runs cost against them. `ops.md` has them like this:
+
+```txt
+- Measured credits per run: 14 credits (5 data + 9 action), the mean of 3 completed test runs
+- What it costs once live:
+  - One record: about 14 to 16 credits. …
+  - One scheduled pass: about 560 to 640 credits, for the 40 companies the plan expects (it takes 3 now)
+  - A month, once it is on: about 2,433 to 2,781 credits, every week for the 40 companies the plan expects (it reaches 3 now). …
+```
+
+The brief that `gw brief` writes quotes what the plan says drives the cost, without the plan's own prices once a run was measured.
 
 When the trigger has a batch size that is smaller than its audience, one pass takes that many: `for 10 of the 106 records it reaches now, by its batch size`.
 
@@ -1692,7 +1712,7 @@ COST  One scheduled pass: about 42 to 87 credits, for the 3 companies it takes n
 ```
 
 - **A limit you set** (`cost:300/month`) is compared with the upper figure. When only that one passes it, the line says `May go over a cost limit a person set`.
-- **When Clay gave no estimate**, or one that can't be the most, nobody knows the most it can cost. The first line has a `!`, and both say `at least 42 credits`. Clay prices a waterfall at the average of its providers, so an estimate of a draft with one can't be the most either. A limit then gets `Can't tell whether it keeps a cost limit a person set`, however far below it the known figure is.
+- **When Clay gave no estimate**, or one that can't be the most, nobody knows the most it can cost. The first line has a `!`, and both say `at least 42 credits`. Clay prices a waterfall at the average of its providers, so an estimate of a draft with one can't be the most either. That goes for a waterfall inside a function the draft calls too: Build looks for it there. Where that isn't known, because Clay doesn't show enough or an older `gw` built the play, the line says so. A limit then gets `Can't tell whether it keeps a cost limit a person set`, however far below it the known figure is.
 - **When `golive.md` changes a setting of a step**, it is the same: an action, a model, `include_phone`, a longer list of titles, or a limit from 25 to 50. No test ran the step that way, so the line says `No test ran what go-live changes: …`. The run mode doesn't count as one, and a trigger's schedule or batch size is already in the figures.
 - **Beside the prompt** the popup and the board show the same figures, first in the line, so a narrow window doesn't cut them.
 
@@ -2357,7 +2377,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 ### The board
 
-`gw board` opens a full-screen terminal board (`--plain` prints it once). It keeps your terminal's own background and colors, dark or light. The header counts the plays in each state: `✗ N stopped` counts every play that stopped, whether it failed, is blocked or a person stopped it with `gw stop`. Pick a play on the left and the right shows what it needs now:
+`gw board` opens a full-screen terminal board (`--plain` prints it once). It keeps your terminal's own background and colors, dark or light. The header counts the plays in each state: `✗ N stopped` counts every play that stopped, whether it failed, is blocked or a person stopped it with `gw stop`. In a wide window it ends in what a run of each play costs, added up, such as `~14 cr/run, average of the tests`; it says `estimated` before a play was tested, and `at least` when a play has no figure yet. Pick a play on the left and the right shows what it needs now:
 
 - **1 Plays:** what needs you first (stopped on a failure, questions, a gate), then what's running, then plays someone stopped, then finished ones, the same order as `gw status`. The cursor starts on the play that matters now: one with questions or at a gate, else one stopped on a failure, else a running one, else the one active most recently. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why (a play stopped with `gw stop` shows who stopped it and their whole reason, `stopped · Stopped by sam: Client paused the project`, cut only by the pane's width). A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
 - **2 Inbox:** the open questions, grouped under each play, then the plays that stopped, each with why and what to run. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
@@ -2385,7 +2405,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 A factory with a play someone stopped, one running and one finished opens on the running play, listed first. Press `j` to the stopped one and every tab starts by saying who stopped it, why, and what is running instead; here on its Contract tab, in a 110 × 32 pane:
 
 ```txt
- greenware  ◐ 1 running  ? 0 questions  ⛨ 0 at a gate  ✗ 1 stopped  ✓ 1 done  ~0 cr/run · 0 cr spent in tests
+ greenware  ◐ 1 running  ? 0 questions  ⛨ 0 at a gate  ✗ 1 stopped  ✓ 1 done  0 cr spent in tests
  1 Board  2 Inbox (0)  3 Gates (0)
 ╭─ Plays ────────────────────────────────────╮╭─ acme/la-01 ─────────────────────────────────────────────────╮
 │ ✓ done ◐ working ? asks you ⛨ gate         ││ Now  Spec  Plan  Graph  Contract  Review  Log  Cost          │
@@ -2642,7 +2662,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
 | `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it |
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
-| `spend` | the runs of the last 30 days cost 1.5× or more over what the tests measured |
+| `spend` | the runs of the last 30 days cost 1.5× or more of what Gate B said they would, or there were as many more runs than the plan counts on where Gate B couldn't say what a month costs |
 | `overlap` | another live play writes to the same campaign, list or field |
 | `quiet` | a scheduled trigger has missed 2 of its periods, or its schedule ended |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |

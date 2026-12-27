@@ -436,7 +436,7 @@ test("while a play's file can't be read, the header's credits say they leave it 
     s.mockInput.pressKey(key);
     const frame = await frameNow();
     expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor");
-    expect(frame).toContain("without the damaged plays: ~777 cr/run");
+    expect(frame).toContain("without the damaged plays: ~777 cr/run, estimated");
   }
   fs.rmdirSync(file("p-02", "plan.md"));
   expect(await frameNow()).not.toContain("without the damaged plays");

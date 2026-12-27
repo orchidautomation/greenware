@@ -453,6 +453,37 @@ export function tableWrites(id: string, facts: DraftFacts, seen: readonly string
 }
 
 /**
+ * Whether a function holds a waterfall, at any depth: Clay's estimate of one is the average of its providers, so a record
+ * can cost more. Null when Clay doesn't show enough to tell. Clay's docs don't say how a table keeps a waterfall; one tries
+ * several actions in turn, so a table with at most one action has none.
+ */
+export function holdsWaterfall(id: string, facts: DraftFacts, seen: readonly string[] = []): boolean | null {
+  if (seen.includes(id)) return false;
+  if (seen.length >= MAX_DEPTH) return null;
+  const inner: string[] = [];
+  let unsure = false;
+  if (/^wf_[A-Za-z0-9_-]+$/.test(id)) {
+    const graph = publishedGraph(id, facts);
+    if (!graph || graph === "failed") return null;
+    if (graph.nodes.some((n) => n.nodeType === "waterfall")) return true;
+    inner.push(...graph.nodes.flatMap((n) => functionsIn(nodeFacts(n).tools)));
+  } else {
+    const answer = /^t_[A-Za-z0-9_-]+$/.test(id) ? facts.read(["tables", "columns", "get", id]) : undefined;
+    if (!isRecord(answer) || !Array.isArray(answer.data) || !answer.data.length || !answer.data.every(isRecord)) return null;
+    const columns = (answer.data as Raw[]).filter((c) => c.type !== "source" && c.type !== "basic");
+    if (columns.some((c) => /waterfall/i.test(JSON.stringify([c.type, c.settings])))) return true;
+    unsure = !!str(answer.cursor) || answer.hasMore === true || answer.truncated === true || columns.filter((c) => c.type !== "formula").length > 1;
+    inner.push(...columns.flatMap((c) => calledBy(c, (nodeFacts({ nodeType: "tool", column: c }).tools ?? []).find((t) => FUNCTION.test(t)) ?? "")).filter((x) => !x.startsWith("c_") && x !== id));
+  }
+  const found = [...new Set(inner)].map((x) => holdsWaterfall(x, facts, [...seen, id]));
+  return found.includes(true) ? true : unsure || found.includes(null) ? null : false;
+}
+
+/** The ids of the functions among a step's tools, as nodeFacts records them. */
+export const functionsIn = (tools: readonly string[] | undefined): string[] =>
+  (tools ?? []).flatMap((tool) => { const m = FUNCTION.exec(tool); return m ? [(m[1] ?? m[2])!] : []; });
+
+/**
  * What an agent may do. Its tools are on its Claygent, never on the step (`clay claygents get --help`), and that command
  * shows the current version only. So the tools count for the step when it can use no other version: it names the
  * current one, or there has only ever been one. Searching the web and reading documents are safe; any other tool is

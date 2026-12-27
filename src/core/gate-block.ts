@@ -5,6 +5,7 @@ import { costCaps, creditEstimate, creditLines, draftEstimate, measuredCredits, 
 import { type CutCount, cutLine, loadCounts, readCutCounts, utc } from "./cuts.ts";
 import { decidedSinceLines, decidedSincePlan, otherSinceLines, sincePlanLines } from "./decided.ts";
 import { settledReuse } from "./declarations.ts";
+import { functionsIn } from "./draft-reach.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { engineSignalLines } from "./engine-signals.ts";
 import { type Factory, loadClient } from "./factory.ts";
@@ -535,7 +536,7 @@ export interface GateBFacts {
   opening?: string[];
   goLive: GoLiveChanges;
   /** What a run was measured to cost, for the cost at a setting nobody tested. */
-  measured: { total: number; /** The costliest run of this draft, finished or not. */ top?: { credits: number; part: boolean }; perMonth: number | null; volume?: number | null } | null;
+  measured: { total: number; /** The costliest run of this draft, finished or not. */ top?: { credits: number; part: boolean }; volume?: number | null } | null;
   /** The steps of the plan Gate A approved. Without them nothing in the draft can be called planned. */
   planned?: PlannedStep[] | null;
   /** The draft's steps, as Clay last showed them. */
@@ -554,7 +555,7 @@ export interface GateBFacts {
   /** The limits a person set on one run. */
   runCaps?: { id: string; credits: number }[];
   /** The steps that publishing turns on and no whole test ran, null when nobody can tell which, and Clay's estimate of the whole draft. */
-  untested?: { skipped: string[] | null; estimate: { total: number | null; atLeast: boolean; /** It has one, which Clay prices at the average of its providers. */ waterfall?: true } | null };
+  untested?: { skipped: string[] | null; estimate: { total: number | null; atLeast: boolean; /** The draft has a waterfall, which Clay prices at the average of its providers. */ waterfall?: true; /** The functions it calls that have one inside, and those of which Clay didn't show enough to tell. */ inside?: string[]; unsure?: string[] } | null };
   /** Who the tested rows go to, or that nobody gets them or that Greenware can't tell. */
   got: { text: string; short: string | null; tone?: "bad" | "warn" } | null;
   /** Who gets what each step sends or writes, as built. */
@@ -812,6 +813,8 @@ function eachRecord(x: CostFacts): Each | null {
     ...(x.goLive.problem ? ["golive.md can't be read, so nobody knows what else changes"] : []),
     ...(estimate?.total == null ? ["Clay gave no estimate of the whole draft"]
       : estimate.waterfall ? [`${its(estimate.total)} takes the average of a waterfall's providers, so a record can cost more`]
+      : estimate.inside?.length ? [`${its(estimate.total)} takes the average of a waterfall's providers, in the function ${estimate.inside.join(", ")} it calls, so a record can cost more`]
+      : estimate.unsure?.length ? [`${its(estimate.total)} may take the average of a waterfall's providers: it isn't known whether the function ${estimate.unsure.join(", ")} it calls has one`]
       : !usable(estimate) ? [`${its(estimate.total)} is only the least it can cost`]
       : some && estimate.total < highest ? [`${its(estimate.total)} is lower than what the tests cost without the steps they skipped`] : []),
   ]);
@@ -826,15 +829,16 @@ function eachRecord(x: CostFacts): Each | null {
 
 const whole = (n: number) => number(Math.round(n));
 
-/** The plan's runs a month, by which `perMonth` was reckoned. */
-const plannedRuns = (x: CostFacts): number | null => {
-  const m = x.measured;
-  return !m ? null : m.volume ?? (m.perMonth !== null && m.total > 0 ? m.perMonth / m.total : null);
-};
+/** The plan's runs a month. */
+const plannedRuns = (x: CostFacts): number | null => x.measured?.volume ?? null;
 
 /** So many runs in words. */
 interface Counted extends Runs { how: string }
-type Told = Counted | { why: string };
+/** What isn't known, why, and what a person can do to know it. */
+interface Untold { why: string; then?: string }
+type Told = Counted | Untold;
+
+const TIMES = "One pass costs that many times what one record does";
 
 /** The names in a trigger's label: the quoted ones, or all of it. */
 const namesIn = (label: string) => { const quoted = [...label.matchAll(/"([^"]+)"/g)].map((m) => m[1]!); return (quoted.length ? quoted : [label]).map((n) => n.trim().toLowerCase()); };
@@ -843,13 +847,13 @@ const sameSource = (p: StartPair | undefined): boolean =>
   !!p?.plan.on && !!p.step.on && (p.plan.on.ids.includes(p.step.on.id) || namesIn(p.step.on.label).some((n) => namesIn(p.plan.on!.label).includes(n)));
 
 /** `uncounted`: why no number says how many records it takes, where none does. */
-type Timed = Volume & { kind?: string | null; uncounted: string };
+type Timed = Volume & { kind?: string | null; uncounted: Untold };
 /** The schedule that goes live, and how many records each start of it takes. Null when nothing in the draft runs on a schedule. */
-function volumeOf(x: CostFacts): Timed | { why: string } | null {
-  if (!x.starts) return { why: "Greenware can't read what starts the draft" };
+function volumeOf(x: CostFacts): Timed | Untold | null {
+  if (!x.starts) return { why: "Greenware can't read what starts the draft", then: `Open its triggers in Clay to see how many records each start takes. ${TIMES}` };
   const timed = x.starts.built.filter((b) => onSchedule(b.type));
   if (!timed.length) return null;
-  if (timed.length > 1) return { why: `the draft has ${timed.length} schedules` };
+  if (timed.length > 1) return { why: `the draft has ${timed.length} schedules`, then: `Open each schedule in Clay to see how many records it takes. ${TIMES}` };
   const [t] = timed as [BuiltStart];
   const pair = startsOf(x)?.pairs.find((p) => p.step === t);
   // A plain timer starts one run each time, with no record behind it.
@@ -874,10 +878,9 @@ function volumeOf(x: CostFacts): Timed | { why: string } | null {
       ...(runs !== null && typeof pace !== "number" ? ["Greenware can't tell how many a start the plan counts on"] : []),
     ],
     beside: others.length ? [`It also starts by ${others.join(" and ")}, and how often isn't known`] : [],
-    uncounted: today === 0 ? "nobody is in its audience today, and the plan gives no number for it"
-      : !t.on ? "the draft doesn't say which audience it takes them from"
-      : !own ? "Clay gave no count of its audience, and that isn't known to be the plan's"
-      : "neither Clay nor the plan says how many records it takes",
+    uncounted: today === 0 ? { why: "nobody is in its audience today, and the plan gives no number for it", then: `Think how many records you expect in it. ${TIMES}` }
+      : !t.on ? { why: "the draft doesn't say which audience it takes them from", then: `Open its trigger in Clay to see which audience it runs on and how many records that holds. ${TIMES}` }
+      : { why: !own ? "Clay gave no count of its audience, and that isn't known to be the plan's" : "neither Clay nor the plan says how many records it takes", then: `Open its audience in Clay to see how many records it holds. ${TIMES}` },
   };
 }
 const counting = (r: Runs, v: Timed, does: "takes" | "reaches"): string => {
@@ -893,7 +896,7 @@ function passOf(x: CostFacts): Told | null {
   const v = volumeOf(x);
   if (!v || "why" in v) return v;
   const r = runsAStart(v);
-  return r ? { ...r, how: `, for ${counting(r, v, "takes")}` } : { why: v.uncounted };
+  return r ? { ...r, how: `, for ${counting(r, v, "takes")}` } : v.uncounted;
 }
 
 /** A month of what goes live: by its schedule, or by the plan's runs a month where something else starts it. */
@@ -902,7 +905,7 @@ function monthOf(x: CostFacts): Told {
   const [planned, asIs] = [plannedRuns(x), startsAsPlanned(x)];
   if (v && !("why" in v) && v.hours) {
     const [r, start] = [runsAMonth(v), runsAStart(v)];
-    if (!r || !start) return { why: v.uncounted };
+    if (!r || !start) return v.uncounted;
     const same = !!v.plan.hours && Math.abs(v.plan.hours - v.hours) < 1e-6;
     return { ...r, how: r.by === "plan" && same && planned !== null ? ` at the plan's ${plural(Math.round(planned), "run")} a month${v.today === null ? "" : ` (it reaches ${number(v.today)} now)`}` : `, ${often(v.hours)} for ${counting(start, v, "reaches")}` };
   }
@@ -928,8 +931,8 @@ export interface LiveCosts {
   /** One record through the workflow. Null when no whole test run has completed. */
   record: Each | null;
   /** One start of its schedule, null when it has none, and a month: in credits, for so many runs, or why that can't be told. */
-  pass: Costed | { why: string } | null;
-  month: Costed | { why: string };
+  pass: Costed | Untold | null;
+  month: Costed | Untold;
 }
 const UNTESTED = "no whole test run of this draft has completed";
 /** What it costs once live: the one source of every cost line at Gate B, of what stands beside its prompt, and of what is held against a limit. */
@@ -971,7 +974,7 @@ function costAtB(x: GateBFacts): BlockLine[] {
   if (!x.cost) return [];
   const costs = liveCosts(x);
   const { record, pass, month } = costs;
-  const run = /^(.*); about .*? a month at the plan's .*$/s.exec(x.cost.measured)?.[1] ?? x.cost.measured;
+  const run = x.cost.measured;
   const live = !record || (!record.atLeast.length && record.low === record.high) ? "" : `, and once live ${creditWords(record, "", number).replace(" credits", "")}`;
   const rests = `${untried(x).length ? "costs, at the tested setting," : "costs"} ${run}${live}${sentences([...(record?.atLeast ?? []), ...(record?.notes ?? [])])}`;
   const one = `One record through the workflow, a run, ${rests}`;
@@ -982,16 +985,16 @@ function costAtB(x: GateBFacts): BlockLine[] {
   const beside = (text: string, then: string): BlockLine => ({ ...line(text, loud), ...(record ? { short: `${upper(creditWords(record, " a run", number))}${then}${sentences(record.atLeast.slice(0, 1))}` } : {}) });
   const passes = !record ? line(`One scheduled pass: not known, because ${UNTESTED}`)
     : pass && !("why" in pass) ? costLine("One scheduled pass: ", pass.cost, " a scheduled pass", pass.how, whole, `${sentences(pass.atLeast)}. ${one}`, loud)
-    : beside(pass ? `One scheduled pass: not known, because ${pass.why}. ${one}` : `${none}. ${one}`, pass ? ", and what one scheduled pass costs isn't known" : `. ${none}`);
+    : beside(pass ? `One scheduled pass: not known, because ${pass.why}${pass.then ? `. ${pass.then}` : ""}. ${one}` : `${none}. ${one}`, pass ? ", and what one scheduled pass costs isn't known" : `. ${none}`);
   return [
     line(`Testing, once: used ${x.cost.spent}. The limit covers all of this play's tests`), ...(x.cost.others ? [line(`Not counted: ${x.cost.others}`)] : []),
-    ...(x.isFunction ? [record ? beside(`A run ${rests}`, "") : line(`A run: ${run}`)] : [passes, monthLine(x, record, month)]),
+    ...(x.isFunction ? [record ? beside(`A run ${rests}${"why" in month ? `. No monthly figure, because ${month.why}` : ""}`, "") : line(`A run: ${run}`)] : [passes, monthLine(x, record, month)]),
     ...(x.cost.estimate ? [line(`Clay's estimate, which no test checked: ${x.cost.estimate}`)] : []),
     ...plainly(costAtLive(x.goLive.changes, "tested")),
     ...limitLines(x, costs), ...x.cost.signals.map((s) => line(s, "warn")),
   ];
 }
-function monthLine(x: GateBFacts, record: Each | null, month: LiveCosts["month"]): BlockLine {
+function monthLine(x: CostFacts, record: Each | null, month: LiveCosts["month"]): BlockLine {
   if ("why" in month) return line(`${MONTH}${record && !startsAsPlanned(x) ? "can't be told" : "not known"}, because ${month.why}`);
   const v = volumeOf(x);
   const [planned, built] = v && !("why" in v) ? [v.plan.hours, v.hours!] : [null, null];
@@ -1407,13 +1410,37 @@ function editedNumbers(f: Factory, play: PlayState): Map<string, Edited[]> {
 }
 
 /** What a play costs once live, for a view or a stage that writes it down: the same figures Gate B shows. */
-export function liveCostsOf(f: Factory, play: PlayState): LiveCosts {
+export const liveCostsOf = (f: Factory, play: PlayState): LiveCosts => liveCosts(costFactsOf(f, play));
+
+/**
+ * The same in words, for a file that is read long after the gate: one record, one pass when it runs on a schedule, and a
+ * month. `short` is for a reader outside the team: the figure, and what makes it "at least". Never throws: ops.md is
+ * written when the workflow is live already, and then says what couldn't be read.
+ */
+export function liveCostLinesOf(f: Factory, play: PlayState): { text: string; short: string }[] {
+  const said = (l: BlockLine) => ({ text: l.text, short: l.short ?? l.text });
+  try {
+    const x = costFactsOf(f, play);
+    const { record, pass, month } = liveCosts(x);
+    if (!record) return [said(line(`Not known, because ${UNTESTED}`))];
+    return [
+      said(costLine("One record: ", record, " a record", "", number, sentences([...record.atLeast, ...record.notes]), "info")),
+      ...(!pass ? [] : "why" in pass ? [{ text: `One scheduled pass: not known, because ${pass.why}${pass.then ? `. ${pass.then}` : ""}`, short: `What one scheduled pass costs isn't known, because ${pass.why}` }]
+        : [said(costLine("One scheduled pass: ", pass.cost, " a scheduled pass", pass.how, whole, sentences(pass.cost.atLeast), "info"))]),
+      "why" in month ? { text: monthLine(x, record, month).text, short: `What a month costs isn't known, because ${month.why}` } : said(monthLine(x, record, month)),
+    ];
+  } catch (e) {
+    return [said(line(`Not known: ${cut((e as Error).message, 200)}`))];
+  }
+}
+
+function costFactsOf(f: Factory, play: PlayState): CostFacts {
   const dir = playDir(f, play);
   const plan = play.deliverable === "workflow" ? planOf(dir) : null;
-  return liveCosts({
+  return {
     measured: measuredCredits(f, play), untested: untestedSteps(f, play), goLive: goLiveOf(f, play), isFunction: buildsFunction(play.deliverable),
     people: play.deliverable === "workflow" ? peopleOf(dir, readCutCounts(dir).cuts) : [], ...(plan && shownSnapshot(f, play) ? { starts: startsFacts(f, play, plan) } : {}),
-  });
+  };
 }
 
 /** What Gate B says of each cost limit a person set that isn't known to be kept, from the same figures. */
@@ -1452,8 +1479,12 @@ function untestedSteps(f: Factory, play: PlayState): GateBFacts["untested"] {
   const edits = goLiveEdits(f, play);
   const turnsOn = typeof edits === "string" || edits.some((e) => e.target.kind === "node" && !goLiveChange(e).volume);
   const estimate = draftEstimate(f, play);
-  const waterfall = Object.values(shownSnapshot(f, play)?.draftNodes ?? {}).some((n) => n.nodeType === "waterfall") && (true as const);
-  return { skipped: (typeof edits === "string" ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall, ...(waterfall ? { waterfall } : {}) } };
+  const snap = shownSnapshot(f, play);
+  const nodes = Object.values(snap?.draftNodes ?? {});
+  const waterfall = nodes.some((n) => n.nodeType === "waterfall") && (true as const);
+  // An older Build didn't look inside the functions, so none of them is known to have no waterfall.
+  const { holds: inside, unsure } = snap?.waterfallsInFunctions ?? { holds: [], unsure: [...new Set(nodes.flatMap((n) => functionsIn(n.tools)))] };
+  return { skipped: (typeof edits === "string" ? null : builtSteps(f, play)?.onlyLive) ?? (turnsOn ? null : []), estimate: estimate && { total: estimate.total, atLeast: estimate.atLeast || waterfall || inside.length + unsure.length > 0, ...(waterfall ? { waterfall } : {}), ...(inside.length ? { inside } : {}), ...(unsure.length ? { unsure } : {}) } };
 }
 
 /** What is newer than the plan in a few words each: `sincePlanLines` has them whole. */

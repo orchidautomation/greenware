@@ -225,15 +225,20 @@ for (const [width, height] of [[80, 24], [68, 19], [120, 40]] as const) {
     const s = await confirmStep(width, height);
     try {
       const first = await s.draw();
+      const shown: string[] = [];
       expect(first).toContain("approve to confirm");
       const whole = ITEMS.every((x) => squeezed(first).includes(squeezed(x)));
       if (!whole) {
         expect(first).toContain("read to the end to approve");
+        shown.push(first);
         expect(squeezed(await s.type("approve"))).toContain("Notapprovedyet");
         expect(loadApproval(t.f, REF, "A")).toBeNull();
+        // It said to read on: the first page turned puts the review where it stood.
+        s.mockInput.pressKey("\x1b[6~");
+        expect(squeezed(await s.draw())).not.toContain("Notapprovedyet");
       }
       // Every item is somewhere on the way down, and none is cut.
-      const seen = squeezed((await s.read()).join("\n"));
+      const seen = squeezed([...shown, ...await s.read()].join("\n"));
       for (const item of ITEMS) expect(seen).toContain(squeezed(item));
       await s.type("approve");
       expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", acknowledgedTodos: ["crm.attio"], acceptedByYes: [{ kind: "gold" }] });
@@ -251,7 +256,7 @@ test("after a resize, approve still waits for the end of the list, wherever the 
     s.mockInput.pressKey("\x1b[B");
     s.resize(68, 19);
     // Wrapped anew, so it starts over.
-    expect(await s.draw()).toMatch(/rows 1-\d+ of/);
+    expect(await s.draw()).toMatch(/ 1-\d+ of \d+ · PgDn/);
     await s.type("approve");
     expect(loadApproval(t.f, REF, "A")).toBeNull();
     const seen = squeezed((await s.read()).join("\n"));
@@ -599,4 +604,14 @@ test("no line about a refused approval carries a to-do's terminal codes", async 
   // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what must not be there
   expect(said.match(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/g)).toBeNull();
   expect(gw("approve", "acme/p-01", "--gate", "A").err).not.toContain("\x1b");
+});
+
+test("at 60 columns the row that says where you are still says to read to the end", async () => {
+  await long();
+  const s = await confirmStep(60, 20);
+  try {
+    expect(await s.draw()).toMatch(/ 1-\d+ of \d+ · PgDn · read to the end to approve/);
+  } finally {
+    s.renderer.destroy();
+  }
 });

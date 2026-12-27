@@ -80,7 +80,7 @@ function gate(plan: string, draft: ReturnType<typeof draftOf>, reason = "a tidie
   const facts = structuredClone(SAVED);
   Object.assign(facts, { planned: plannedSteps({ plan, sends: planSends({ plan, functions: new Map([["t_known", "known_customers"]]), twin: true }), functions: new Map([["t_known", "known_customers"]]), twin: true }), built: builtNow(draft as never, live),
     starts: { planned: plannedStarts({ declared, sentences: primitiveNodes(plan).map((x) => x.text).filter((x) => x.startsWith("Trigger")), rows: ["audience_scheduled"], sources: [SEEDS] }), built: start },
-    measured: { total: 14, perMonth: 462, volume: 33 }, people: [], cost: { measured: "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 462 credits a month at the plan's 33 runs a month", spent: "42 of 500 credits", others: null, signals: [] }, ...over });
+    measured: { total: 14, volume: 33 }, people: [], cost: { measured: "14 credits (5 data + 9 action), the mean of 3 completed test runs", spent: "42 of 500 credits", others: null, signals: [] }, ...over });
   facts.report.goLive = { ...facts.report.goLive!, triggers: start.map((b) => ({ id: b.id, type: b.type, audience: b.on?.label ?? null, schedule: b.schedule ? JSON.stringify(b.schedule) : null, batch: null, endDate: null })) };
   Object.assign(facts.report, { planGraph: { source: "table", differences }, draftSteps: steps, builtSteps: draft.nodes.slice(1).map((n) => n.name) });
   const block = buildGateBlock(facts);

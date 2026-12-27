@@ -583,6 +583,11 @@ export const SnapshotRecord = z.object({
     source: z.literal("table"),
     differences: z.array(z.string()).default([]),
   }).optional(),
+  /**
+   * The functions the draft calls that hold a waterfall, at any depth, and those of which Clay didn't show enough to tell:
+   * `estimatedCredits` is then the least a record costs. Not there when Build was run by an older gw.
+   */
+  waterfallsInFunctions: z.object({ holds: z.array(z.string()), unsure: z.array(z.string()) }).optional(),
   takenAt: z.string(),
   estimatedCredits: z.object({ data: z.number().nullable(), action: z.number().nullable(), hasFanOut: z.boolean() }).nullable(),
   mac: z.string().optional(),

@@ -817,7 +817,7 @@ Everything that needs a person, across every client, worst first and oldest firs
 | `broken` | the published workflow's recent runs fail (the latest failed, or at least half of the last 5) | `gw check` |
 | `off` | unpublished in Clay, or every trigger paused while no caller or schedule starts it. What could still start it, such as a routine or an unpublished play's live trigger, is named, and the title says `not confirmed` | `gw check` |
 | `drift` | the live workflow isn't what Gate B approved: its steps, a trigger or its settings, an audience's filter, its budget. Or something can still start it after `gw pause`, no record says what was approved, or it is retired and still live | `gw check` |
-| `spend` | the runs since publish (at most the last 30 days) cost 1.5× or more of what the tests measured | `gw check` |
+| `spend` | the runs since publish (at most the last 30 days) cost 1.5× or more of the most Gate B said they would, a run or a month. Where a month wasn't known, the runs are held against the plan's | `gw check` |
 | `overlap` | two live plays write to the same campaign, sequence, list or field | `gw check` |
 | `quiet` | a scheduled trigger hasn't run for two of its periods, or its schedule ended | `gw check` |
 | `stopped` | a play is manual or blocked, its run died partway or was interrupted and nothing is running it, [a process that no longer answers](/reference/troubleshooting#a-process-has-a-play-and-no-longer-answers) has it, it has been `ready` for a minute under Herdr with nothing running it, or it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) | the play |

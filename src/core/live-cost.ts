@@ -30,8 +30,9 @@ export interface Tested { mean: number; highest?: number; part?: boolean }
 export function recordCost(tests: Tested, estimate: Estimate, reasons: readonly string[] = []): Cost {
   const highest = Math.max(tests.mean, tests.highest ?? 0);
   const high = Math.max(highest, estimate?.total ?? 0);
-  // What a run had cost when it stopped is no more than a part of it, unless the whole draft is priced above that.
-  const cut = !!tests.part && highest === high && highest > tests.mean;
+  // What a run had cost when it stopped is no more than a part of it. One that had cost more than the others may have gone
+  // past any estimate by its end, also when it stopped just under it.
+  const cut = !!tests.part && highest > tests.mean;
   return { low: tests.mean, high, atLeast: [...reasons, ...(cut ? ["The costliest test run didn't finish, so it shows only a part of its cost"] : [])] };
 }
 

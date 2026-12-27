@@ -144,7 +144,7 @@ describe("Gate B compares the audience that will run with the plan's (ORCHID-299
     expect(pass()).toMatchObject({ runs: 5000, by: "today", how: ", for the 5,000 companies it takes now" });
     expect(blockLines(gateBlock(t.f, loadPlay(t.f, ref), "B")).map((l) => l.text).join("\n")).toContain("It reaches 5,000 companies now, in \"Everybody\"");
     holds(null);
-    expect(pass()).toEqual({ why: "Clay gave no count of its audience, and that isn't known to be the plan's" });
+    expect(pass()).toEqual({ why: "Clay gave no count of its audience, and that isn't known to be the plan's", then: expect.stringContaining("Open its audience in Clay") });
     // With a waterfall in the draft, Clay's estimate is only an average of its providers.
     expect(liveCostsOf(t.f, loadPlay(t.f, ref)).record!.atLeast).toEqual([]);
     const { signRecord } = await import("../src/core/integrity.ts");

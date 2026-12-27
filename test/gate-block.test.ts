@@ -45,6 +45,7 @@ const squash = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()
 const WORDED: [RegExp, (m: RegExpExecArray) => string[]][] = [
   [/^Clay: twin \(simulated; (.*)\) · workspace (\S+) \((.*)\)$/, (m) => ["Simulated Clay", m[1]!, `workspace ${m[2]}`, m[3]!]],
   // The plan's runs a month only price a draft that is known to start as the plan does (test/plan-match.test.ts).
+  [/^cost: measured credits per run: (.*?); no monthly figure, because the plan gives no volume$/, (m) => [m[1]!, "No monthly figure"]],
   [/^cost: measured credits per run: (.*?)(?:; about (.*))?$/, (m) => [m[1]!, m[2] ? "A month, once it is on" : ""]],
   [/^spent in tests: (.*)$/, (m) => [`Testing, once: used ${m[1]}`]],
   [/^cost: ~(\d+)\/run · (\d+)\/month planned/, (m) => [`A month, once it is on: about ${Number(m[2]).toLocaleString("en-US")} credits a month and ${Number(m[1]).toLocaleString("en-US")} a run, by the plan`, "Greenware won't stop the play if it costs more"]],
@@ -445,8 +446,8 @@ test("Gate B says how many records it reaches now, and a month costs what that m
     const x = f as GateBFacts;
     asPlanned(f);
     x.people = [{ name: '"New signups"', now: 106, expected: "~5" }];
-    x.measured = { total: 14, perMonth: 140 };
-    x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 140 credits a month at the plan's 10 runs a month";
+    x.measured = { total: 14, volume: 10 };
+    x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs";
   });
   expect(b.sections.find((s) => s.id === "who")!.lines[0]).toEqual({ severity: "warn", text: 'It reaches 106 records now, in "New signups"; the plan expected ~5' });
   expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 3)).toEqual([
@@ -461,8 +462,8 @@ test("a monthly limit a person set is checked at the pace the draft starts, or i
     const x = f as GateBFacts;
     asPlanned(f);
     x.starts!.built[0]!.schedule = unit && { recurrenceType: "simple", value: { periodUnit: unit } };
-    Object.assign(x, { people: [], measured: { total: 14, perMonth: 140 }, runCaps: [{ id: "A8", credits: 1 }], monthCaps: [{ id: "A9", credits }] });
-    x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs; about 140 credits a month at the plan's 10 runs a month";
+    Object.assign(x, { people: [], measured: { total: 14, volume: 10 }, runCaps: [{ id: "A8", credits: 1 }], monthCaps: [{ id: "A9", credits }] });
+    x.cost!.measured = "14 credits (5 data + 9 action), the mean of 3 completed test runs";
   })).filter((l) => /A8|A9/.test(l));
   const run = "Over a cost limit a person set: A8: about 14 credits a run, above the 1 a person set";
   const today = "How many records it holds today isn't known";
