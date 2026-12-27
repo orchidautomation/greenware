@@ -1,10 +1,11 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { z } from "zod";
+import { writeSignedRecord } from "./artifacts.ts";
 import type { Factory } from "./factory.ts";
-import { writeJson } from "./fsutil.ts";
 import { goLiveEdits } from "./golive.ts";
 import { nodeContent } from "./graph-diff.ts";
-import { canonical, fingerprintOf, signRecord, verifyRecord } from "./integrity.ts";
+import { canonical, fingerprintOf, verifyRecord } from "./integrity.ts";
 import { builtNodes, SETTINGS_NODE } from "./open-settings.ts";
 import { type PlayRef, playDir, refString } from "./play.ts";
 
@@ -68,12 +69,14 @@ function look(graph: unknown, more: readonly unknown[], given: readonly GivenVal
 const file = (f: Factory, ref: PlayRef) => join(playDir(f, ref), ".greenware", "draft-values.json");
 const printOf = (f: Factory, g: GivenValue) => fingerprintOf(f.root, canonical([g.key, g.value]));
 
-interface Kept { play: string; snapshotId: string; seen: Record<string, boolean> }
+/** `seen`: by the fingerprint of the to-do and its value, never the value itself. */
+export const DraftValues = z.object({ play: z.string(), snapshotId: z.string(), seen: z.record(z.string(), z.boolean()), mac: z.string().optional() });
 
 function keptFor(f: Factory, ref: PlayRef, snapshotId: string): Record<string, boolean> {
   try {
-    const raw = JSON.parse(readFileSync(file(f, ref), "utf8")) as Kept & Record<string, unknown>;
-    return verifyRecord(f.root, raw) && raw.play === refString(ref) && raw.snapshotId === snapshotId ? raw.seen : {};
+    const raw = JSON.parse(readFileSync(file(f, ref), "utf8")) as Record<string, unknown>;
+    const kept = DraftValues.parse(raw);
+    return verifyRecord(f.root, raw) && kept.play === refString(ref) && kept.snapshotId === snapshotId ? kept.seen : {};
   } catch {
     return {}; // never read, or not as gw wrote it: Clay is read again
   }
@@ -92,5 +95,5 @@ export function noteDraftValues(f: Factory, ref: PlayRef, snapshotId: string, gr
   const before = keptFor(f, ref, snapshotId);
   const seen = { ...before, ...Object.fromEntries(given.map((g) => [printOf(f, g), before[printOf(f, g)] === true || found.get(g.key) === true])) };
   mkdirSync(dirname(file(f, ref)), { recursive: true });
-  writeJson(file(f, ref), signRecord(f.root, { play: refString(ref), snapshotId, seen }));
+  writeSignedRecord(f, file(f, ref), "draft-values.json", { play: refString(ref), snapshotId, seen });
 }
