@@ -1,12 +1,13 @@
 import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
-import type { PlayState, StageId } from "./schemas.ts";
+import type { Outcome, PlayState } from "./schemas.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
  * the play remembers, for each stage, what it had stopped on when it was started again. When the next stop there is the
  * same one, the next step says so and leads with something else. Nothing is refused: the same command is still offered.
- * A stage that passes is forgotten (moveOn), so only stops with no success in between count as the same.
+ * A stage the play moves on from is forgotten (moveOn), and so is a failed check once an attempt of its stage succeeds
+ * (attemptEnded), so only stops with no success in between count as the same.
  */
 export type StartedBy = "gw retry" | "gw reopen";
 
@@ -21,13 +22,26 @@ function stopKey(play: PlayState): string | null {
   return new Bun.CryptoHasher("sha256").update(JSON.stringify([play.status, ...said])).digest("hex");
 }
 
+/** An attempt whose output passed its checks. Clarify's may leave questions open. */
+const PASSED: ReadonlySet<Outcome | undefined> = new Set(["success", "needs_clarification"]);
+
+/**
+ * An attempt of this stage ended: when it passed its checks, a stop on a failed one is settled, also where what the stage
+ * found then sends the play back to Build. A stop on what it found (a spent loop budget) stays: finding it again is the same stop.
+ */
+export function attemptEnded(play: PlayState, outcome: Outcome): Pick<PlayState, "startedAgain"> {
+  return { startedAgain: PASSED.has(outcome) ? play.startedAgain?.filter((x) => x.stage !== play.stage || x.passed) : play.startedAgain };
+}
+
 /** The play's stops with the one it is started again from: `before` is the play as it stood then. */
 export function startedAgain(before: PlayState, by: StartedBy): Pick<PlayState, "startedAgain"> {
   const key = stopKey(before);
   if (!key) return { startedAgain: before.startedAgain };
   const last = before.startedAgain?.find((x) => x.stage === before.stage);
   const others = (before.startedAgain ?? []).filter((x) => x.stage !== before.stage);
-  return { startedAgain: [...others, { stage: before.stage, key, by, times: last?.key === key ? last.times + 1 : 1 }] };
+  const attempt = before.attempts.at(-1);
+  const passed = before.status === "manual" && attempt?.stage === before.stage && PASSED.has(attempt.outcome);
+  return { startedAgain: [...others, { stage: before.stage, key, by, times: last?.key === key ? last.times + 1 : 1, ...(passed ? { passed } : {}) }] };
 }
 
 /** How often in a row the play has stopped here the same way, and what started it last; null the first time. */
@@ -43,12 +57,13 @@ const ABOUT_PLAN = /\b(?:plan\.md|prereqs\.json|golive\.md|the (?:approved )?pla
 
 /** Reopening a gate, in the person's words: the last way on, because it gives up an approval and what was built and tested on it. */
 function reopening(play: PlayState, gate: "A" | "B"): Next {
+  const ruled = play.accepted?.length || play.fixed?.length;
   const again = gate === "B" ? "Build" : play.deliverable === "workflow" ? "Plan, Build" : "Spec, Build";
   return {
     action: "reopen",
     command: `gw reopen ${refString(play)} --gate ${gate} --comment "<what to do differently this time>"`,
     needsHuman: true,
-    reason: `This ends your Gate ${gate} approval: ${again} and the tests run again, and you approve again.`,
+    reason: `This ends your Gate ${gate} approval: ${again} and the tests run again, and you approve again.${ruled ? " It also clears what you ruled with gw accept." : ""}`,
   };
 }
 
@@ -67,7 +82,8 @@ export function notAgain(play: PlayState, n: Next): Next {
   const others = (n.alternatives ?? []).filter((a) => a.action !== "logs");
   const stop: Next = { action: "stop", command: `gw stop ${ref} --comment "<why>"`, needsHuman: true, reason: "to leave it here; gw retry resumes it" };
   // A reopening with words gw wrote: the same words get the same plan. Where a retry is refused, the step has none to offer.
-  if (n.action === "reopen" && COMMENT.test(n.command!)) {
+  // After a retry, nobody has tried that reopening yet: it stays the step.
+  if (same.by === "gw reopen" && n.action === "reopen" && COMMENT.test(n.command!)) {
     const reopen = reopening(play, / --gate B\b/.test(n.command!) ? "B" : "A");
     const asBefore: Next = { ...reopen, command: n.command, reason: "the same, with the words gw wrote for it" };
     return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [...others, reopen, asBefore, stop] };

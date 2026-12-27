@@ -166,3 +166,73 @@ test("a retry that worked settles the stop: the same error later is a new one", 
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "spec", status: "manual" });
   expect(next(ref)).toEqual(first);
 });
+
+/** The sample play with an audit.json of the test's own; null leaves none, which fails Audit's check. */
+function auditing(report: () => object | null): Runner {
+  const sample = new ScriptedRunner("lookalikes");
+  return {
+    name: "audits",
+    runStage: async (ctx) => {
+      const r = await sample.runStage(ctx);
+      const file = join(ctx.dir, "audit.json");
+      const said = ctx.stage === "audit" ? report() : undefined;
+      if (said === null) rmSync(file, { force: true });
+      else if (said) writeFileSync(file, JSON.stringify(said));
+      return r;
+    },
+  };
+}
+const FOUND = { verdict: "changes_requested", findings: [{ area: "prompts", severity: "blocker", finding: "The prompt has no output schema", fix: "add one" }] };
+
+test("a retry whose stage sends a finding to Build settles the failed check too", async () => {
+  // Two attempts fail, the retry finds something for Build, and the next two attempts fail the first way.
+  const reports = [null, null, FOUND, null, null];
+  const runner = auditing(() => reports.shift()!);
+  const ref = await start(runner);
+  approveShown(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "audit", status: "manual", buildLoops: 0 });
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect([reports, loadPlay(t.f, ref)]).toMatchObject([[], { stage: "audit", status: "manual", buildLoops: 1 }]);
+  expect(next(ref)).toMatchObject({ command: "gw retry acme/p", reason: expect.not.stringMatching(SAME) });
+});
+
+test("a spent loop budget found again is the same stop, though Audit's own output passed", async () => {
+  const runner = auditing(() => FOUND);
+  const ref = await start(runner);
+  t.f.config.maxBuildLoops = 0;
+  approveShown(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  const spent = loadPlay(t.f, ref).statusMessage;
+  expect(spent).toStartWith("0 build loops without passing audit");
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect(loadPlay(t.f, ref).statusMessage).toBe(spent);
+  expect(SAME.exec(next(ref).reason)?.[1]).toBe("2");
+});
+
+test("a reopening gw asked for stays the step after a retry, which didn't try it", async () => {
+  const ref = await start(new ScriptedRunner("lookalikes"));
+  approveShown(t.f, ref);
+  const n = stoppedTwice(ref, "build", ['"Send" goes to nobody the plan names. To change the plan, a person runs: gw reopen acme/p --gate A']);
+  expect(n.command).toStartWith("gw reopen acme/p --gate A --comment ");
+  expect([n.command!.includes("<"), SAME.exec(n.reason)?.[1]]).toEqual([false, "2"]);
+  expect(others(n)).toContain("gw retry acme/p");
+});
+
+test("the price of reopening names the person's gw accept rulings, when there are any", async () => {
+  const ref = await start(new ScriptedRunner("lookalikes"));
+  approveShown(t.f, ref);
+  const price = () => stoppedTwice(ref, "build", ["build.json is missing"]).alternatives!.find((a) => a.command === REOPEN)!.reason;
+  expect(price()).toBe(PRICE);
+  const ruling = { finding: "F1", stage: "audit" as const, text: "Audit F1: fine (sam: fine)", snapshotId: null };
+  for (const ruled of [{ accepted: [ruling] }, { fixed: [{ ...ruling, state: "sent" as const }] }]) {
+    savePlay(t.f, { ...loadPlay(t.f, ref), accepted: undefined, fixed: undefined, ...ruled });
+    expect(price()).toBe(`${PRICE} It also clears what you ruled with gw accept.`);
+  }
+  // Which is what reopening does.
+  reopenGate(t.f, ref, { gate: "A", comment: "Leave out the companies the AEs already work" });
+  const reopened = loadPlay(t.f, ref);
+  expect([reopened.accepted, reopened.fixed]).toEqual([undefined, undefined]);
+});
