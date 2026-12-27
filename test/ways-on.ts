@@ -4,7 +4,7 @@
  * command that the next step, its alternatives and the stop's own text name is run as a person runs it, and again from
  * where that leads, until no new place turns up. Every place has to lead to a published play.
  */
-import { afterAll, beforeAll, expect } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -72,7 +72,7 @@ async function approvedOpen(kind: Kind): Promise<string> {
   return t.f.root;
 }
 /** Makes the approved play of this kind before a file's tests, and removes every copy after them. */
-export const useBase = (kind: Kind) => {
+const useBase = (kind: Kind) => {
   beforeAll(async () => void (base[kind] = await approvedOpen(kind)), 60_000);
   afterAll(() => {
     for (const x of made) rmSync(x, { recursive: true, force: true });
@@ -153,10 +153,11 @@ async function type(f: Factory, kind: Kind, line: string): Promise<{ code: numbe
 /** Far more places than there are: two that are one place to a person were told apart. */
 const MOST = 80;
 
-/** Every place that can be reached from the states by what gw prints, and the ways out of each. */
-async function explore(kind: Kind, starts: [string, Factory][]) {
-  const ways = new Map<string, Way[]>();
-  const name = new Map<string, string>();
+/** The places found so far, with the ways out of each and how each was first reached. */
+interface Walk { ways: Map<string, Way[]>; name: Map<string, string> }
+
+/** Adds every place that can be reached from the states by what gw prints, and the ways out of each. One already in `walk` was followed then. */
+async function explore(kind: Kind, { ways, name }: Walk, starts: [string, Factory][]): Promise<void> {
   const todo: { key: string; f: Factory; from: string }[] = [];
   const add = (f: Factory, from: string) => {
     const key = place(f);
@@ -216,7 +217,6 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
   };
   let running = 0;
   await Promise.all([work(), work(), work(), work()]);
-  return { ways, name };
 }
 
 const STATES = {
@@ -238,7 +238,7 @@ const forget = (f: Factory) => rmSync(join(playDir(f, ref), ".greenware", "draft
 const given = (f: Factory, key: string, doneAt: string) => sign(f, { status: "done", value: "005FAKE00001", doneBy: "dana", doneAt }, key);
 const [LONG_AGO, LATER] = ["2020-01-01T00:00:00.000Z", "2099-01-01T00:00:00.000Z"];
 
-/** An older play's to-dos that bring a value: one the draft doesn't show, by any date, with the other open or closed. */
+/** An older play's to-dos that bring a value: one the draft doesn't show, by any date, with the other open or closed. The ones with less left to say come first, so each test walks its own part. */
 async function answerStates(): Promise<[string, Factory][]> {
   const from = (root: string, make: (f: Factory) => void) => {
     const f = copy(root);
@@ -246,16 +246,42 @@ async function answerStates(): Promise<[string, Factory][]> {
     forget(f);
     return f;
   };
+  const late = (f: Factory) => given(f, OWNER, LATER);
+  const unseen = (f: Factory) => given(f, OWNER, LONG_AGO);
+  const notNeeded = (f: Factory) => (late(f), void recordPersonTodoDone(f, ref, OWNER, { by: "dana", noValue: true }));
+  const answered = (f: Factory) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", value: "C0123" });
+  const both = (first: (f: Factory) => void) => (f: Factory) => (first(f), answered(f));
+  const [gate, approved] = [atGate.answer, base.answer];
   const out: [string, Factory][] = [
-    ["at Gate B, one open and another late", from(atGate.answer, (f) => given(f, OWNER, LATER))],
-    ["at Gate B, one open and another that the draft doesn't show", from(atGate.answer, (f) => given(f, OWNER, LONG_AGO))],
-    ["approved, one open and another late", from(base.answer, (f) => given(f, OWNER, LATER))],
-    ["approved, and a value that the draft doesn't show", from(base.answer, (f) => (given(f, OWNER, LONG_AGO), sign(f, { status: "done", value: null, doneBy: "dana", doneAt: LONG_AGO })))],
+    ["at Gate B, one not needed and the other answered", from(gate, both(notNeeded))],
+    ["at Gate B, one late and the other answered", from(gate, both(late))],
+    ["at Gate B, one that the draft doesn't show and the other answered", from(gate, both(unseen))],
+    ["at Gate B, one not needed and the other open", from(gate, notNeeded)],
+    ["at Gate B, one open and another late", from(gate, late)],
+    ["at Gate B, one open and another that the draft doesn't show", from(gate, unseen)],
+    ["approved, one not needed and the other answered", from(approved, both(notNeeded))],
+    ["approved, one late and the other answered", from(approved, both(late))],
+    ["approved, one not needed and the other open", from(approved, notNeeded)],
+    ["approved, one open and another late", from(approved, late)],
+    ["approved, and a value that the draft doesn't show", from(approved, (f) => (unseen(f), sign(f, { status: "done", value: null, doneBy: "dana", doneAt: LONG_AGO })))],
   ];
-  const stopped = copy(out[3]![1].root);
-  await advance(stopped, ref, { runner: runner({}), maxSteps: 1 });
-  if (loadPlay(stopped, ref).status !== "blocked") throw new Error("published without a value the draft doesn't show");
-  return [...out, ["stopped on a value that the draft doesn't show", stopped]];
+  const stoppedAt = async (what: string) => {
+    const f = copy(out.find(([x]) => x === what)![1].root);
+    await advance(f, ref, { runner: runner({}), maxSteps: 1 });
+    if (loadPlay(f, ref).status !== "blocked") throw new Error(`published: ${what}`);
+    return f;
+  };
+  const open = await stoppedAt("approved, one not needed and the other open");
+  const since = (make: (f: Factory) => void) => {
+    const f = copy(open.root);
+    make(f);
+    return f;
+  };
+  out.splice(8, 0,
+    ["stopped on one that is answered since, the other not needed", since(answered)],
+    ["stopped on one that isn't needed since, nor the other", since((f) => void recordPersonTodoDone(f, ref, TODO, { by: "dana", noValue: true }))],
+    ["stopped on one still open, the other not needed", open]);
+  return [...out, ["stopped on a value that the draft doesn't show", await stoppedAt("approved, and a value that the draft doesn't show")]];
 }
 
 async function states(kind: Kind): Promise<[string, Factory][]> {
@@ -286,22 +312,44 @@ async function states(kind: Kind): Promise<[string, Factory][]> {
   return out;
 }
 
-/** Runs all of it, and names each command that did nothing and each place with no way to a published play. */
-export async function everyWayOn(kind: Kind): Promise<void> {
-  const { ways, name } = await explore(kind, await states(kind));
-  const wrong: string[] = [];
-  for (const [key, out] of ways) {
-    const at = `${name.get(key)}\n    ${key.slice(0, 700)}`;
-    for (const w of out) if (w.to === key && !saidFirst(w)) wrong.push(`${at}\n  ${w.did} changed nothing (exit ${w.code}), and the next step had said "${w.told.slice(0, 200)}": ${w.says.trim().slice(0, 600)}`);
-  }
-  // Walk back from the published ones: any place not met has no way to one.
-  const ends = new Set([...ways.keys()].filter((k) => JSON.parse(k)[1] === "done"));
-  for (let grew = true; grew; ) {
-    grew = false;
-    for (const [key, out] of ways) if (!ends.has(key) && out.some((w) => ends.has(w.to))) grew = Boolean(ends.add(key));
-  }
-  for (const key of ways.keys()) if (!ends.has(key)) wrong.push(`no way on from ${name.get(key)}\n    ${key.slice(0, 700)}`);
-  expect(wrong.join("\n\n")).toBe("");
-  expect(ways.size).toBeGreaterThan(10);
-  expect(ways.size).toBeLessThan(MOST);
+/**
+ * One test for each state, by name: every command that is printed from there on gets the play further. Then one over all
+ * of them: each place leads to a published play. A place several states lead to is followed once, by the first of them.
+ */
+export function everyWayOn(kind: Kind, names: string[]): void {
+  useBase(kind);
+  let starts: [string, Factory][] = [];
+  const left = new Set(names);
+  const walk: Walk = { ways: new Map(), name: new Map() };
+  const follow = async (what: string) => {
+    if (!left.delete(what)) return;
+    await explore(kind, walk, starts.filter(([x]) => x === what));
+  };
+  beforeAll(async () => void (starts = await states(kind)), 60_000);
+
+  test.each(names)("from %s: every command gw prints gets the play further, or says what comes first", async (what) => {
+    const known = new Set(walk.ways.keys());
+    await follow(what);
+    const wrong: string[] = [];
+    for (const [key, out] of walk.ways) {
+      if (known.has(key)) continue;
+      for (const w of out) if (w.to === key && !saidFirst(w)) wrong.push(`${walk.name.get(key)}\n    ${key.slice(0, 700)}\n  ${w.did} changed nothing (exit ${w.code}), and the next step had said "${w.told.slice(0, 200)}": ${w.says.trim().slice(0, 600)}`);
+    }
+    expect(wrong.join("\n\n")).toBe("");
+  }, 60_000);
+
+  test("every place those commands lead to has a way to a published play", async () => {
+    expect(starts.map(([x]) => x)).toEqual(names);
+    for (const what of names) await follow(what); // run alone, nothing was followed yet
+    const { ways, name } = walk;
+    // Walk back from the published ones: any place not met has no way to one.
+    const ends = new Set([...ways.keys()].filter((k) => JSON.parse(k)[1] === "done"));
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const [key, out] of ways) if (!ends.has(key) && out.some((w) => ends.has(w.to))) grew = Boolean(ends.add(key));
+    }
+    expect([...ways.keys()].filter((k) => !ends.has(k)).map((k) => `no way on from ${name.get(k)}\n    ${k.slice(0, 700)}`).join("\n\n")).toBe("");
+    expect(ways.size).toBeGreaterThan(10);
+    expect(ways.size).toBeLessThan(MOST);
+  }, 240_000);
 }
