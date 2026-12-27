@@ -171,7 +171,7 @@ Then restart Claude Code or run `/reload-plugins`. From then on `gw upgrade` upd
 
 ### `gw skills link` says "the name is taken"
 
-`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. To keep yours, do nothing: `gw doctor` shows it as a note.
+`~/.agents/skills` has a file, folder or link with a Greenware skill's name that `gw` didn't create. It's left as it is, the other skills are linked, and the command exits 1. Look at what's there, move or rename it, then run `gw skills link` again. Until you do, `gw skills status` lists it as a problem and exits 1. You can also keep yours: Codex and OpenCode then use it instead of Greenware's skill of that name, and `gw doctor` shows it as a note, which alone doesn't make it exit 1. A link to a folder that no longer exists is a problem in both: it is nobody's skill.
 
 ### "Can't link the skills into … "
 
@@ -2817,6 +2817,18 @@ Nothing is wrong, and nothing stopped. After each stage from Build on, gw looks 
 A file that a gate or a later stage needs always goes into git, or the play would be stuck on the next computer: the spec and the plan, `verification.md`, `audit.md`, `build.md`, `snapshot.json`, `deliverables/README.md` and the like. When one that an agent wrote names a rep, the plan's files included, the line says so: `verification.md (riley@acme.example) names the client's reps and is saved to git all the same`. That is one more reason to keep the factory's repository private. A line of your own in the play's `.gitignore` still counts, and then the message says so: `Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (riley@acme.example) out of git, and this play can't go on from another computer without it`. Delete that line if you want to go on somewhere else.
 
 It isn't exact. A name without an owner ID nearby isn't noticed, and neither is one that is escaped or encoded, such as `\u0040` for the `@`, `%40` in a link, or base64. Files that you or Greenware wrote aren't looked at: your idea, answers and test rows, `settings.py`, `setup.json`, `ops.md` and the approvals. When git had the file before, an ignore line doesn't take it out: it is still in the repository, on GitHub too if it was pushed. The message then ends with the `git … rm --cached` command that takes it out. **Copy the file first.** The command leaves it on disk, but once you commit that, the next pull deletes it from every computer that had it from git, and from this one too when the commit is merged. It also stays in the history. The command is never printed for a file that a gate or a later stage needs.
+
+### "build/graph.json names the client's reps, and Greenware couldn't keep it out of git"
+
+```txt
+build/graph.json names the client's reps, and Greenware couldn't keep it out of git, because it can't write plays/acme/p-01/.gitignore. Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown
+```
+
+`build/graph.json` is Greenware's record of what was built, and the factory's `.gitignore` lets it in. When a step's name or description names a rep, Greenware lists it in the play folder's own `.gitignore`, and here it couldn't write that file: a folder or a read-only disk is in the way, say. The play goes on. Make the file writable and run `gw show <client>/<play>`: the message is gone once the file is on the list. Until then, `git add` would take it.
+
+`Greenware can't tell whether build/graph.json names the client's reps` means that it couldn't read the client's rep list. The reason follows. Put the list right, then run `gw show <client>/<play>`. With `a step in it can't be read`, the file itself is damaged. Greenware keeps it out of git, and Build writes it again the next time it runs.
+
+A name next to an address that was taken out of the file counts too, because the address may have been that person's. If it was somebody else's, delete the file's line in the play's `.gitignore`.
 
 ### "reps.json was edited by hand or isn't this factory's"
 
