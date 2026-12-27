@@ -18,6 +18,10 @@ const test = (v: unknown, x: Node): boolean => {
     case "False": return v === false;
     case "Equal": return v === x.value;
     case "ContainAny": return (x.value as string[]).some((w) => String(v ?? "").toLowerCase().includes(w.toLowerCase()));
+    case "NotEqual": return v !== x.value;
+    case "GreaterThan": return v !== undefined && v !== null && Number(v) > Number(x.value);
+    case "LessThan": return v !== undefined && v !== null && Number(v) < Number(x.value);
+    case "Empty": return v === undefined || v === null || v === "";
     case "NotEmpty": return v !== undefined && v !== null && v !== "";
     case "WithinLast": return v !== undefined && age(v) >= 0 && age(v) <= Number(x.value);
   }

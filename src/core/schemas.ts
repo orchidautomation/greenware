@@ -1094,12 +1094,17 @@ export const AudienceMapPart = z
     same: z.object({ ids: z.array(z.string()), alone: z.number().int().nonnegative() }).strict().optional(),
     /** Set until a person has said yes to it: why it is here now and wasn't when they agreed. It is left out meanwhile. */
     new: z.string().optional(),
+    /** Why it may not mean this, until a person says yes: it is left out, and said to be doubtful. */
+    doubt: z.string().optional(),
   })
   .strict();
 export type AudienceMapPart = z.infer<typeof AudienceMapPart>;
 
 /** How somebody is told apart who was let back in, or refused: by the audience's id and its filter as it was then. */
 const refusedCut = z.object({ id: z.string(), filter: z.string(), label: z.string(), count: z.number().int().nonnegative().nullable() }).strict();
+/** A list or field gw can't read the meaning of. `says` names it with its size. */
+export const AudienceMapUnsure = refusedCut.extend({ name: z.string(), says: z.string(), field: z.string().optional() }).strict();
+export type AudienceMapUnsure = z.infer<typeof AudienceMapUnsure>;
 
 export const AudienceMapEntry = z
   .object({
@@ -1117,12 +1122,14 @@ export const AudienceMapEntry = z
     leaveOut: z.array(z.object({ entry: z.string(), count: z.number().int().nonnegative().nullable() }).strict()).optional(),
     /** An exclusion is everyone on any of these; `cut` is all of them together. */
     parts: z.array(AudienceMapPart).optional(),
-    /** Lists a person let back in. */
-    dropped: z.array(refusedCut).optional(),
+    /** Lists a person let back in, with how many that was when they said so (`count`) and how many it is now. */
+    dropped: z.array(refusedCut.extend({ now: z.number().int().nonnegative().nullable().optional() }).strict()).optional(),
     /** What a person answered "none of these" to, so it isn't offered again unless something new turns up. */
     rejected: z.array(refusedCut).optional(),
-    /** Fields and lists that might mean the same, and gw can't tell, in words. */
-    unsure: z.array(z.string()).optional(),
+    /** Fields and lists that might mean the same, and gw can't tell: a person hears of each by name. */
+    unsure: z.array(AudienceMapUnsure).optional(),
+    /** A fingerprint of the records its cut holds, so as many other ones don't pass for the same. Missing when there are too many to read. */
+    who: z.string().optional(),
     /** A person said there were none, and there are some now. */
     saidNone: z.object({ why: z.string(), by: z.string(), at: z.string() }).strict().optional(),
     /** People who aren't on the lists but share an email with somebody who is. Null: too many to check. */

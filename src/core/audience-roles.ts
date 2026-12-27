@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { normalizeRelativeDates } from "./audience-filter.ts";
 import { conceptAliases } from "./fields.ts";
 import { canonical } from "./integrity.ts";
+import { saysOptOut, spaced, valueSays } from "./opt-out-words.ts";
 import { oneLine } from "./reasons.ts";
 import { type AudienceMap, type AudienceMapEntry, AudienceMapSchema, type WorkspaceAudience } from "./schemas.ts";
 import { normalizeFilterForComparison } from "./workspace.ts";
@@ -34,6 +35,8 @@ export const ROLE_TITLES: Record<Role, string> = {
 export interface FieldNames {
   name(entity: string, id: string): string | null;
   concept(entity: string, id: string): string | null;
+  /** What Clay stores in it (boolean, text, …), when known. */
+  type?(entity: string, id: string): string | null;
 }
 
 export interface Reading {
@@ -66,8 +69,6 @@ export const holdsEverything = (filter: unknown): boolean => isNode(filter) && c
 export const filterKey = (filter: unknown): string => canonical(normalizeFilterForComparison(normalizeRelativeDates(filter)) ?? null);
 
 const path = (n: Node): string[] => (Array.isArray(n.dataPath) ? n.dataPath.map(String) : []);
-/** A name as its words. Cleaned first: a control code inside "opted out" must not hide what it says. */
-export const spaced = (s: string) => oneLine(s).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const holds = (text: string, phrase: string) => ` ${text} `.includes(` ${phrase} `);
 
 /** The conditions a filter offers as alternatives: the items of an Or group, or the filter itself. */
@@ -80,7 +81,13 @@ export function disjuncts(filter: unknown): unknown[] {
 /** Whether everyone a condition holds is held by another one: the same condition, or the same date with a window as long. */
 function implies(narrow: Node, wide: Node): boolean {
   if (filterKey(narrow) === filterKey(wide)) return true;
-  if (narrow.operator !== "WithinLast" || wide.operator !== "WithinLast" || canonical(path(narrow)) !== canonical(path(wide))) return false;
+  if (canonical(path(narrow)) !== canonical(path(wide))) return false;
+  // Whoever has this very value has one, and not another one.
+  if (narrow.operator === "Equal" && valuesOf(narrow).length === 1) {
+    if (wide.operator === "NotEmpty") return valuesOf(narrow)[0]!.trim() !== "";
+    if (wide.operator === "NotEqual") return valuesOf(wide).length === 1 && valuesOf(wide)[0] !== valuesOf(narrow)[0];
+  }
+  if (narrow.operator !== "WithinLast" || wide.operator !== "WithinLast") return false;
   const [a, b] = [windowDays(narrow), windowDays(wide)];
   return a !== null && b !== null && a <= b;
 }
@@ -92,17 +99,24 @@ export function covers(filters: readonly unknown[], filter: unknown): boolean {
   return parts.length > 0 && parts.every((d) => d.length > 0 && wide.some((c) => c.every((w) => d.some((x) => implies(x, w)))));
 }
 
-/** Whether a field or an audience is named for people who must not be contacted. */
-export const optOutName = (name: string): boolean => NEVER.test(spaced(name));
+/** Whether a field or an audience is named for people who must not be contacted: surely, or likely. */
+export const optOutName = (name: string): "yes" | "likely" | null => {
+  const says = saysOptOut(name);
+  return says === "turned" ? null : says;
+};
+/** A field that holds where to opt out, not who did. */
+const WHERE = /\b(?:links?|urls?|tokens?|pages?|templates?)\b/;
+export const optOutField = (name: string): "yes" | "likely" | null => (WHERE.test(spaced(name)) ? null : optOutName(name));
 
 /** The words left of a field name once those that change nothing are gone: "Is Active Customer" is "customer", "Target Customer" isn't. */
 const FILLER = /\b(?:is|an?|the|our|now|currently|active|current|existing|paying|live|account|company|organi[sz]ation|org|status|state|flag|yes no|boolean|crm|hubspot|salesforce|sfdc)\b/g;
-const plainCustomer = (said: string) => /^customers?$/.test(said.replace(FILLER, " ").replace(/\s+/g, " ").trim());
+const CUSTOMER = "customers?|clients?|kunden?|clientes?|klant(?:en)?";
+const plainCustomer = (said: string) => new RegExp(`^(?:${CUSTOMER})$`).test(said.replace(FILLER, " ").replace(/\s+/g, " ").trim());
 
 /** What one field says about a record when a yes is written in it, by its name alone: which deal or record field to filter on. */
 export const fieldTag = (name: string): Tag | null => {
   const said = spaced(name);
-  if (NEVER.test(said)) return "never";
+  if (optOutField(name)) return "never";
   if (plainCustomer(said)) return "customer";
   if (CONTACTED.test(said)) return "contacted";
   return dealLeaf(said, "True", [])[0] ?? dealLeaf(said, "WithinLast", [])[0] ?? null;
@@ -112,7 +126,6 @@ type Tag = "customer" | "won" | "not_won" | "lost" | "open" | "closed" | "recent
 interface Leaf { tags: Tag[]; mapped: boolean }
 const NOTHING: Leaf = { tags: [], mapped: false };
 
-const NEVER = /\b(?:do not (?:contact|email|call|sell)|dnc|dnd|opt(?:ed)? out|unsubscribed?|suppress(?:ed|ion)?|block ?list(?:ed)?|black ?list(?:ed)?|never contact)\b/;
 const CONTACTED = /\blast (?:contact(?:ed)?|touch(?:ed)?|outreach|emailed|email sent|called|reached|sequenced|activity)\b/;
 const IDENTITY = /^(?:id|record id|domain|company domain|website|org name|company name|name|full name|first name|last name|email|work email|linkedin(?: url)?|normalized (?:domain|email))$/;
 const POSITIVE = new Set(["Equal", "Contain", "ContainAny", "StartsWith", "EndsWith", "True"]);
@@ -122,7 +135,31 @@ const every = (xs: string[], re: RegExp) => xs.length > 0 && xs.every((x) => re.
 
 /** The words a yes is written in, on a field that is itself the question ("Active Customer", "Do Not Contact"). */
 const YES = /^(?:true|yes|y|1|active|current|live|customer|paying)$/;
-const NOT_NOW = /\b(?:former|ex|past|churn\w*|lost|inactive|cancel\w*|prospect\w*|non|not|never|no)\b/;
+const NOT_NOW = /\b(?:former|ex|past|previous|churn\w*|lost|inactive|cancel\w*|prospect\w*|potential|future|target|ideal|lead|competitor\w*|non|not|never|no)\b/;
+
+/** What a value of a lifecycle stage or an account status says: a customer now, one in other words, or nobody gw can tell. */
+export function stageSays(value: string): "yes" | "likely" | null {
+  const said = spaced(value);
+  if (NOT_NOW.test(said) || !new RegExp(`\\b(?:${CUSTOMER})\\b`).test(said)) return null;
+  return /^customers?$/.test(said.replace(FILLER, " ").replace(/\s+/g, " ").trim()) ? "yes" : "likely";
+}
+/** What a value says in a field that is itself the question ("Customer Status": "Active"). */
+export const customerValue = (field: string, value: string): "yes" | "likely" | null => stageSays(value) ?? (plainCustomer(spaced(field)) && YES.test(spaced(value)) ? "yes" : null);
+/** A field that says how far a company has come: "Lifecycle Stage", "Account Status". */
+export const stageField = (name: string): boolean => {
+  const said = spaced(name);
+  return conceptAliases("lifecycle_stage").some((a) => holds(said, a)) || STAGE.test(said);
+};
+const STAGE = /\b(?:account|company|customer|client|relationship|record) (?:type|status|stage)\b/;
+
+/** Whether a condition on an opt-out field picks people it says something of. Only a clear no is a no. */
+function holdsOptedOut(op: string, n: Node, type: string | null | undefined): boolean {
+  const values = [n.values ?? n.value].flat().filter((v) => v !== undefined);
+  if (["Equal", "Contain", "ContainAny", "StartsWith", "EndsWith"].includes(op)) return values.some((v) => valueSays(v) !== "no");
+  // On a yes/no field, "isn't empty" holds everybody who said no to opting out as well.
+  if (op === "NotEmpty") return !/^(?:boolean|checkbox)$/i.test(type ?? "");
+  return ["True", "WithinLast", "After", "Before", "GreaterThan", "GreaterThanOrEqual"].includes(op);
+}
 
 function dealLeaf(name: string, op: string, values: string[]): Tag[] {
   const yes = op === "True" || (op === "Equal" && every(values, /^true$/));
@@ -161,10 +198,10 @@ function read(n: Node, entity: string, names: FieldNames): Leaf {
   const is = (key: string) => concept === key || (concept === null && conceptAliases(key).some((a) => holds(name, a)));
   const said = POSITIVE.has(op) && (op === "True" || (values.length > 0 && !values.some((v) => NOT_NOW.test(v))));
   const mapped = concept !== null;
-  if (is("do_not_contact") || (concept === null && NEVER.test(name))) return said && (op === "True" || every(values, /^(?:true|yes|y|1|active)$|do not|dnc|opt|unsub|suppress|block/)) ? { tags: ["never"], mapped } : NOTHING;
-  if (is("lifecycle_stage") || /\b(?:account|company|relationship|record) (?:type|status|stage)\b/.test(name)) return said && every(values, /\bcustomers?\b/) ? { tags: ["customer"], mapped } : NOTHING;
+  if (concept === "do_not_contact" || (concept === null && optOutField(names.name(owner, id) ?? id))) return holdsOptedOut(op, n, names.type?.(owner, id)) ? { tags: ["never"], mapped } : NOTHING;
+  if (is("lifecycle_stage") || (concept === null && STAGE.test(name) && !plainCustomer(name))) return said && every(values, new RegExp(`\\b(?:${CUSTOMER})\\b`)) ? { tags: ["customer"], mapped } : NOTHING;
   if (concept === "customer" || (concept === null && plainCustomer(name))) {
-    return said && (op === "True" || every(values, YES) || every(values, /\bcustomers?\b/)) ? { tags: ["customer"], mapped } : NOTHING;
+    return said && (op === "True" || every(values, YES) || every(values, new RegExp(`\\b(?:${CUSTOMER})\\b`))) ? { tags: ["customer"], mapped } : NOTHING;
   }
   if (is("icp_score") || is("tier") || (concept === null && /\bicp\b/.test(name))) return said || ["GreaterThan", "GreaterThanOrEqual"].includes(op) ? { tags: ["fit"], mapped } : NOTHING;
   if (concept === null && CONTACTED.test(name)) return op === "WithinLast" ? { tags: ["contacted"], mapped } : NOTHING;
@@ -195,7 +232,9 @@ export function inWords(n: Node, entity: string, names: FieldNames): string {
   const id = at.at(-1) ?? (typeof n.key === "string" ? n.key : "");
   const deal = at[0] === "opportunity";
   const owner = deal ? "deals" : at[0] === "contact_entity_field_values" ? "people" : at[0] === "account_entity_field_values" ? "companies" : entity;
-  const name = names.name(owner, id) ?? (id === "activity_timestamp" ? "date" : id);
+  const named = names.name(owner, id);
+  // In quotes it can't close: a field's name is the client's words, never gw's.
+  const name = named === null ? (id === "activity_timestamp" ? "date" : id) : `"${oneLine(named).replace(/["`]/g, "'")}"`;
   const said = Object.hasOwn(OPS, op) ? OPS[op] : null;
   if (!said || !id || (n.type !== undefined && n.type !== "BinOp")) return canonical(n);
   const window = n.timeUnit === undefined ? "" : ` ${String(n.timeUnit).replace(/s$/, "")}${Number(n.value) === 1 ? "" : "s"}`;
@@ -234,21 +273,35 @@ export function readFilter(filter: unknown, entity: string, names: FieldNames): 
 /** Any condition of a filter, however deep, that a test holds for. */
 const anyNode = (n: unknown, is: (x: Node) => boolean): boolean => isNode(n) && (is(n) || [n.items, n.condition].flat().some((x) => anyNode(x, is)));
 
-/** Whether an audience of this name and filter says who must never be contacted, however it says it. */
-export function saysNever(name: string, filter: unknown, entity: string, names: FieldNames): boolean {
-  if (!conjuncts(filter).length) return false;
-  if (anyNode(filter, (n) => !isGroup(n) && read(n, entity, names).tags.includes("never"))) return !anyNode(filter, (n) => !isGroup(n) && deniesNever(n, entity, names));
-  const said = spaced(name);
-  const at = NEVER.exec(said);
-  return at !== null && !/\b(?:not|non|no|excl\w*|except|without|minus|remov\w*|clean\w*)\b/.test(said.slice(0, at.index)) && !anyNode(filter, (n) => !isGroup(n) && deniesNever(n, entity, names));
+/** Whether an audience of this name and filter says who must never be contacted, however it says it: surely, or likely. */
+export function saysNever(name: string, filter: unknown, entity: string, names: FieldNames): "yes" | "likely" | null {
+  if (!conjuncts(filter).length) return null;
+  const denied = deniesOptOut(filter, entity, names);
+  if (!denied && anyNode(filter, (n) => !isGroup(n) && read(n, entity, names).tags.includes("never"))) return optOutFieldOf(filter, entity, names);
+  if (denied) return null;
+  const says = optOutName(name);
+  // "No email", of people whose email is empty, is what's missing, not what they said. It is still named to a person.
+  return says === "likely" && conjuncts(filter).every((n) => n.operator === "Empty") ? null : says;
 }
-/** A condition on an opt-out field that holds the people who did not opt out. */
-function deniesNever(n: Node, entity: string, names: FieldNames): boolean {
+/** How sure the name of the opt-out field a filter asks about is. */
+const optOutFieldOf = (filter: unknown, entity: string, names: FieldNames): "yes" | "likely" =>
+  anyNode(filter, (n) => !isGroup(n) && read(n, entity, names).tags.includes("never") && (read(n, entity, names).mapped || optOutField(fieldOf(n, entity, names).name) === "yes")) ? "yes" : "likely";
+const fieldOf = (n: Node, entity: string, names: FieldNames) => {
   const at = path(n);
   const owner = at[0] === "contact_entity_field_values" ? "people" : at[0] === "account_entity_field_values" ? "companies" : entity;
   const id = at.at(-1) ?? "";
-  return (names.concept(owner, id) === "do_not_contact" || NEVER.test(spaced(names.name(owner, id) ?? id))) && !read(n, entity, names).tags.includes("never") && ["False", "Empty", "NotEqual", "NotContain", "Equal"].includes(String(n.operator));
-}
+  return { owner, id, name: names.name(owner, id) ?? id };
+};
+/** Whether a filter picks the people who did not opt out: then nobody on it said no, whatever it is called. */
+export const deniesOptOut = (filter: unknown, entity: string, names: FieldNames): boolean =>
+  anyNode(filter, (n) => {
+    if (isGroup(n)) return false;
+    const { owner, id, name } = fieldOf(n, entity, names);
+    if (names.concept(owner, id) !== "do_not_contact" && !optOutField(name)) return false;
+    const values = [n.values ?? n.value].flat().filter((v) => v !== undefined);
+    const op = String(n.operator);
+    return op === "False" || op === "Empty" || (op === "Equal" && values.length > 0 && values.every((v) => valueSays(v) === "no")) || (["NotEqual", "NotContain"].includes(op) && values.some((v) => valueSays(v) !== "no"));
+  });
 
 const DAYS: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 91, year: 365 };
 

@@ -64,7 +64,7 @@ describe("people opt out in more than one place", () => {
         ["audf_optout", "Email Opt Out", "boolean", (id) => id >= 5 && id <= 16],
         ["audf_status", "Unsubscribe status", "text", (id) => (id === 20 ? "Opted out" : id === 21 ? "Subscribed" : null)],
         ["audf_since", "Unsubscribed at", "date", (id) => (id === 22 ? "2026-01-01" : null)],
-        ["audf_de", "Abgemeldet", "boolean", (id) => id >= 34],
+        ["audf_de", "Quiet period", "boolean", (id) => id >= 34],
         ["audf_vip", "Speaker", "boolean", () => false],
         ["audf_region", "Region", "text", (id) => (id % 2 ? "EU" : "US")],
         ["audf_src", "Source", "text", (id) => ({ 24: "spring", 25: "autumn", 26: "import", 27: "import" })[id] ?? "web"],
@@ -74,16 +74,16 @@ describe("people opt out in more than one place", () => {
     // 4 + 12 + 1 + 1 + 1 + 1 + 2.
     expect(e.cut!.count).toBe(22);
     const says = fact(f, "never_contact").says;
-    for (const name of ['"Do not contact"', "Email Opt Out is true", 'Unsubscribe status is "Opted out"', "Unsubscribed at isn't empty", '"Unsubscribed - spring"', '"Unsubscribed - autumn"', '"Suppression list"']) expect(says).toContain(name);
-    expect(says).toContain('Greenware can\'t tell whether this means it too: the field "Abgemeldet" (yes for 7).');
-    expect(says).not.toMatch(/Speaker|Not opted out/);
+    for (const name of ['"Do not contact"', '"Email Opt Out" is true', '"Unsubscribe status" isn\'t empty and "Unsubscribe status" isn\'t "Subscribed"', '"Unsubscribed at" isn\'t empty', '"Unsubscribed - spring"', '"Unsubscribed - autumn"', '"Suppression list"']) expect(says).toContain(name);
+    expect(says).toContain('Greenware can\'t tell whether these mean it too, so nobody is left out for them: the field "Quiet period" (yes for 7) and the field "Speaker" (yes for 0).');
+    expect(says).not.toContain("Not opted out");
     // The narrower one is named in the details, where it says it adds nobody.
     expect(fact(f, "never_contact").evidence).toContain('"Opted out EU" (audseg_eu) adds nobody');
     // Two lists of opted-out people are both right, so nothing is asked; the person can still add the one gw couldn't read.
     expect(fact(f, "never_contact").ask).toBeUndefined();
-    accept(f, { never_contact: "also Abgemeldet" });
+    accept(f, { never_contact: "also Quiet period" });
     expect(entry(f, "never_contact").cut!.count).toBe(29);
-    expect(fact(f, "never_contact").says).not.toContain("can't tell whether");
+    expect(fact(f, "never_contact").says).not.toContain("Quiet period\" (yes for");
   });
 
   test("two lists that share nobody are both left out; dropping one is a named choice that says how many come back", async () => {
@@ -91,7 +91,7 @@ describe("people opt out in more than one place", () => {
     accept(f);
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { count: 14 }, parts: [{ alone: 4 }, { alone: 10 }] });
     accept(f, { never_contact: "without Unsubscribed" });
-    expect(fact(f, "never_contact").says).toBe('Never contact: Greenware leaves out the 4 people in "Do not contact", where Do Not Contact is true. Not left out, because a person said so: "Unsubscribed" (audseg_b) (10).');
+    expect(fact(f, "never_contact").says).toBe('Never contact: Greenware leaves out the 4 people in "Do not contact", where "Do Not Contact" is true. Not left out, because a person said so: "Unsubscribed" (audseg_b) (10).');
     // What was let back in on purpose isn't offered as news at the next check.
     await again(f);
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { count: 4 } });
@@ -122,7 +122,7 @@ describe("people opt out in more than one place", () => {
     const w = people([], [dnc(2)]);
     w.records.people[8]!.fields.email = "p1@example.com";
     const { f } = await read(w);
-    expect(fact(f, "never_contact").says).toEndWith("1 person more shares an email with somebody on these lists (Person 9); Greenware can't leave them out by itself.");
+    expect(fact(f, "never_contact").says).toEndWith('1 person more shares an email with somebody on these lists ("Person 9"); Greenware can\'t leave them out by itself.');
     accept(f);
     expect(gate(f).join("\n")).toContain("Audience map: Never contact: 1 person more shares an email");
   });
@@ -141,7 +141,7 @@ function gate(f: Factory, audiences: unknown[] = []): string[] {
 describe("after the yes", () => {
   test('"none: nobody has opted out yet" ends when somebody has: they are left out, and it is asked', async () => {
     const { f, clay } = await read(people([], [dnc(0)]));
-    expect(entry(f, "never_contact").gap).toContain("nobody is on the list where Do Not Contact is true");
+    expect(entry(f, "never_contact").gap).toContain("nobody is on the list where \"Do Not Contact\" is true");
     accept(f, { never_contact: "none: nobody has opted out yet" });
     await again(f);
     expect(fact(f, "never_contact")).toMatchObject({ state: "confirmed", says: "Never contact: the client has none (nobody has opted out yet)." });
@@ -194,8 +194,8 @@ describe("who is a customer", () => {
     w.fields.companies!.push({ id: "audf_target", name: "Target Customer", dataType: "boolean" });
     for (const r of w.records.companies) r.fields.audf_target = r.id > 15;
     const { f } = await read(w);
-    expect(entry(f, "customers").parts!.map((p) => [p.cut.says, p.alone])).toEqual([["Active Customer is true", 0], ["a deal's Is Won is true", 2]]);
-    expect(fact(f, "customers").says).toContain('Greenware can\'t tell whether this means it too: the field "Target Customer" (yes for 15).');
+    expect(entry(f, "customers").parts!.map((p) => [p.cut.says, p.alone])).toEqual([['"Active Customer" is true', 0], ["a deal's \"Is Won\" is true", 2]]);
+    expect(fact(f, "customers").says).toContain('Greenware can\'t tell whether this means it too, so nobody is left out for it: the field "Target Customer" (yes for 15).');
     expect(fact(f, "customers").ask!.question).toBe("The lists don't agree: only a deal's Is Won is true has Example 9 and Example 10. Leave out everyone on any of them?");
   });
 });
@@ -252,7 +252,7 @@ describe("names from Clay", () => {
   });
 
   test("a control code or an unseen character inside a name doesn't hide what it says", () => {
-    for (const name of ["Opted\u001b[31m out", "Un\u001b[0msubscribed", "Do\u200b not\u0007 contact"]) expect([name, optOutName(name), fieldTag(name)]).toEqual([name, true, "never"]);
+    for (const name of ["Opted\u001b[31m out", "Un\u001b[0msubscribed", "Do\u200b not\u0007 contact"]) expect([name, optOutName(name), fieldTag(name)]).toEqual([name, "yes", "never"]);
     for (const [name, mark] of [["TE\u001b[0mST customers", "TEST"], ["Customers - DO NOT\u001b[1m USE", "DO NOT USE"]] as const) expect([name, markOf(name)]).toEqual([name, mark]);
   });
 });
@@ -281,14 +281,21 @@ describe("what a plan owes the map", () => {
       change(p);
       writeFileSync(path, JSON.stringify(p));
     };
+    /** Each suppression audience in both places a plan needs it: prereqs.json and a row of plan.md. */
+    const put = (...rows: Array<ReturnType<typeof row>>) => {
+      edit((p) => p.audiences.push(...rows));
+      const path = join(dir, "plan.md");
+      writeFileSync(path, readFileSync(path, "utf8").replace(/(## Audiences\n+\|.*\n\|.*\n)/, (head) => `${head}${rows.map((x) => `| suppression | ${x.name} | audience.suppression.${x.name.split(": ")[1]} | new | x | no candidate fits: none is saved |\n`).join("")}`));
+    };
     const owed = () => validateStage("plan", dir, f.config).filter((e) => e.includes("audience map"));
     const shown = () => gateReviewLines(f, loadPlay(f, ref), "A").map((l) => l.text).filter((x) => /this plan|this play may/.test(x));
-    return { f, setMap, edit, owed, shown };
+    return { f, setMap, edit, put, owed, shown };
   }
+  /** A suppression audience as a plan has to have it: in prereqs.json, and in a row of plan.md. */
   const row = (entityType: string, filter: unknown, name: string) => ({ entityType, name: `[GREENWARE] p-01: ${name}`, description: "Who this play leaves out", role: "suppression", query: `count from ${entityType}`, filter, expectedCount: "x" });
 
   test("a confirmed exclusion the plan doesn't apply is one clear error with its fix, and the fix passes", async () => {
-    const { setMap, edit, owed, shown } = await waiting();
+    const { setMap, put, owed, shown } = await waiting();
     expect([owed(), shown()]).toEqual([[], []]); // no map: as on main
     setMap(MAP);
     expect(owed()).toEqual([expect.stringContaining("doesn't leave out customers (customers: 40 companies)"), expect.stringContaining("doesn't leave out never_contact (never contact: 12 people)")]);
@@ -299,9 +306,9 @@ describe("what a plan owes the map", () => {
     expect(owed()[1]).toContain('add an existing suppression row for "Do not contact" (audseg_dnc). If');
     setMap(MAP);
     // Another audience called a suppression covers nobody.
-    edit((p) => p.audiences.push(row("companies", and(company("audf_region", "Equal", "EU")), "eu")));
+    put(row("companies", and(company("audf_region", "Equal", "EU")), "eu"));
     expect(owed()).toHaveLength(2);
-    edit((p) => p.audiences.push(row("companies", CUST, "customers"), row("people", NEVER, "never")));
+    put(row("companies", CUST, "customers"), row("people", NEVER, "never"));
     expect([owed(), shown()]).toEqual([[], []]);
   });
 
@@ -316,8 +323,8 @@ describe("what a plan owes the map", () => {
   });
 
   test("a play already at Gate A hears of it, with the command that plans it again", async () => {
-    const { setMap, edit, shown } = await waiting();
-    edit((p) => p.audiences.push(row("companies", CUST, "customers"), row("people", NEVER, "never")));
+    const { setMap, put, shown } = await waiting();
+    put(row("companies", CUST, "customers"), row("people", NEVER, "never"));
     setMap(MAP);
     expect(shown()).toEqual([]);
     // The list changed since the plan: the old filter no longer holds everybody.

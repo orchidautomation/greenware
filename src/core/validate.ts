@@ -500,13 +500,14 @@ const JUSTIFY_REASON = /\bno candidate fits\s*:\s*\S/i;
 export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`";
 
 /**
- * Who a plan leaves out, by the filters behind its suppression rows and the lists it names, with the reasons it and Research
+ * Who a plan leaves out, by the filters behind the suppression rows of plan.md and the lists it names (an audience that is
+ * only in prereqs.json leaves nobody out), with the reasons it and Research
  * give for an exclusion it doesn't apply (ORCHID-746).
  */
 export function planApplies(dir: string, facts: WorkspaceFacts | null, prereqs: Prereqs | null): Applied {
   const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
-  const made = (prereqs?.audiences ?? []).filter((a) => (a.role === "suppression" || named.has(a.name)) && typeof a.filter !== "string").map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
+  const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string").map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
   const reused = planExistingAudiences(plan).filter((a) => a.role === "suppression").flatMap((a) =>
     Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter }))),
   );

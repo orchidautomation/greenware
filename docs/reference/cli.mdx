@@ -347,17 +347,17 @@ Shows the client's audience map: what each audience a play needs is for this cli
 | `--refresh` | reads Clay again. Your answers stay; anything that changed since is flagged |
 | `--details` | adds the ids, the dates counted, where each entry came from, what was compared, and each company on its own line |
 | `--accept` | confirms the map you read, taking the recommended answer to each question. It names the plays waiting at Gate A that need planning again |
-| `--expect <code>` | with `--accept`, and required: the 12-character code of the map you read. Every command this prints has it. Greenware reads Clay again first; if anything you were shown reads differently, or somebody else answered since, it saves nothing, says what changed and prints the new command |
+| `--expect <code>` | with `--accept`, and required: the 12-character code of the map you read. Every command this prints has it. Greenware reads Clay again first; if anything you were shown reads differently, a new opt-out field appeared, the same number is other people (compared up to 20,000 records), or somebody else answered since, it saves nothing, says what changed and prints the new command |
 | `--set "<entry>=<answer>"` | with `--accept`, corrects one entry. Repeatable |
-| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], other, unread}`. Only a fact with an `ask` is a question. With no map and Clay unreadable it exits 1 |
+| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, words?, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], other, unread}`. Only a fact with an `ask` is a question; `words` is a code for the filter and the records behind the line. With no map and Clay unreadable it exits 1 |
 
 `recent_wins` counts new business apart from renewals and expansions, from the client's own deal types: lookalikes built on renewals find the wrong companies. When an audience mixes them, the new business alone is the recommended choice. When the deals have no type field, the entry says so. `lost_deals` leaves out customers, since a company that lost one deal may have signed another, unless you said the client has none.
 
-`never_contact`, `customers`, `open_deals` and `contacted_recently` are who a play leaves out. Each is everyone on any of several lists and fields: every opt-out audience and field counts, however narrow, because people opt out in more than one place. A yes/no field Greenware doesn't recognise, such as one in another language, is named so you can add it. Lists are compared by how many each adds, and by name only for customers and deals. After your yes, new people on a list you agreed on are left out without asking. A new list or field, or one whose filter changed, is left out too and becomes a question. People who share an email with somebody who opted out are counted and named, up to 500 opted-out people; Greenware can't leave those out by itself.
+`never_contact`, `customers`, `open_deals` and `contacted_recently` are who a play leaves out. Each is everyone on any of several lists and fields: every opt-out audience and field counts, however narrow, because people opt out in more than one place. One that only looks like an opt-out (`Blocked contacts`, a cut-off `Do not cont…`, or a value such as `Legal request` in an opt-out field) is left out too, and the line says it is in doubt. In an opt-out text field every value counts except a clear no (`No`, `Subscribed`, `0`). Greenware knows the usual words in a dozen languages, and no such list is complete: every people audience and yes/no field it can't read is named with its size, here before your yes and again at Gate A until you say what it is. Lists are compared by how many each adds, and by name only for customers and deals. After your yes, new people on a list you agreed on are left out without asking. A list you let back in is asked about again once it would let in more people than you were told. A new list or field, or one whose filter changed, is left out too and becomes a question. People who share an email with somebody who opted out are counted and named, up to 500 opted-out people; Greenware can't leave those out by itself.
 
 An answer in `--set` is one of these:
 
-- for who is left out: `yes` for everyone on any of the lists, `without <list>` to let one back in, `also <audience or field>` to add one, or `only <list>`. Join several with `;`
+- for who is left out: `yes` for everyone on any of the lists, `without <list>` to let one back in, `also <audience or field>` to add one, or `only <list>`. `without <audience or field>` also says that one Greenware couldn't read isn't an opt-out, and it isn't named again until more people are on it. Join several with `;`; a list whose name holds a `;` is offered by its id
 - for any other entry: one of the options it lists, or a saved audience
 - for either: `none: <why the client has none>`, the only way to say there are none. `none of these` means you don't know, and stays a gap
 - a list is named by its exact id or exact name. A name two audiences share, one that differs in capitals, and a list of the wrong kind of record are refused, and nothing is saved
@@ -368,26 +368,26 @@ An answer in `--set` is one of these:
 acme's audience map: 2 questions, 1 not known
 
 ? Customers: Greenware would leave out the 10 companies on any of these:
-  "Customers" (8, where Active Customer is true); "All customers" (10, where a
-  deal's Is Won is true).
+  "Customers" (8, where "Active Customer" is true); "All customers" (10, where a
+  deal's "Is Won" is true).
     The lists don't agree: only All customers has Example 9 and Example 10.
     Leave out everyone on any of them?
     customers: everyone on any of these (recommended) · without All customers
     (lets 2 back in) · none of these
-? Recent wins: Greenware would use the 2 companies where a deal's Is Won is true
-  and its Close Date is in the last 30 days and its Deal Type is "New Business".
+? Recent wins: Greenware would use the 2 companies where a deal's "Is Won" is true
+  and its "Close Date" is in the last 30 days and its "Deal Type" is "New Business".
     Start from new business only? That is 2 of the 4 companies in "Fresh logos";
     the rest renewed, expanded or have no known deal type.
     recent_wins: new business only (recommended) · Fresh logos · none of these
 ! Never contact (companies): not known. No saved audience or field says which
   companies must never be contacted.
-• Open deals: Greenware will leave out the 3 companies where a deal's Is Closed
-  is false.
-• Lost deals: Greenware will use the 4 companies where a deal's Is Closed is
-  true and its Is Won is false. Customers are left out: 1 of these today.
+• Open deals: Greenware will leave out the 3 companies where a deal's
+  "Is Closed" is false.
+• Lost deals: Greenware will use the 4 companies where a deal's "Is Closed" is
+  true and its "Is Won" is false. Customers are left out: 1 of these today.
 • Never contact: Greenware will leave out the 4 people in "Do not contact",
-  where Do Not Contact is true. Greenware can't tell whether this means it too:
-  the field "Abgemeldet" (yes for 3).
+  where "Do Not Contact" is true. Greenware can't tell whether this means it too,
+  so nobody is left out for it: the field "Quiet period" (yes for 3).
 …
 One yes takes every recommendation. To choose another:
   gw client audience map acme --accept --expect 0df9e3a142a0 --set "customers=without All customers"
@@ -399,8 +399,8 @@ A yes to a map that has changed since you read it saves nothing:
 
 ```txt
 Not saved: acme's audience map isn't the one you read. What changed:
-- You read: Never contact: Greenware will leave out the 4 people in "Do not contact", where Do Not Contact is true. Greenware can't tell whether this means it too: the field "Abgemeldet" (yes for 3).
-  Now: Never contact: Greenware will leave out the 9 people in "Do not contact", where Do Not Contact is true. Greenware can't tell whether this means it too: the field "Abgemeldet" (yes for 3).
+- You read: Never contact: Greenware will leave out the 4 people in "Do not contact", where "Do Not Contact" is true. Greenware can't tell whether this means it too, so nobody is left out for it: the field "Quiet period" (yes for 3).
+  Now: Never contact: Greenware will leave out the 9 people in "Do not contact", where "Do Not Contact" is true. Greenware can't tell whether this means it too, so nobody is left out for it: the field "Quiet period" (yes for 3).
 If it is right as it is now:
   gw client audience map acme --accept --expect 1903b621c7e4
 ```

@@ -449,7 +449,7 @@ export async function refreshWorkspace(f: Factory, clientId: string): Promise<Wo
 
 /**
  * The client's saved audiences as Clay has them now, from facts already collected: every name, and the filter and count of
- * each audience in `ids`, of a new one and of an edited one. Nothing is written, and one read that fails fails it all: a yes
+ * each audience in `ids`, of a new one and of an edited one, and the fields. Nothing is written, and one read that fails fails it all: a yes
  * rests on this. One after another, because what calls it can't wait on a promise.
  */
 export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>): { facts: WorkspaceFacts } | { unread: string } {
@@ -498,6 +498,14 @@ export function rereadAudiences(f: Factory, client: ClientConfig, facts: Workspa
       else return { unread: `the saved audience "${a.name}" (${a.id}): ${count.exitCode === 0 ? "Clay gave no filter or count for it" : why(count)}` };
     }
     next.audiences[t] = list;
+  }
+  // A field somebody added since may be where people opt out.
+  next.fields = { ...facts.fields };
+  for (const t of ["companies", "people", "deals"]) {
+    const r = read(["audiences", "fields", "list", "--entity-type", t, "--include-system"]);
+    const data = r.exitCode === 0 ? (r.json as { data?: Array<{ id: string; name: string; dataType?: string }> } | undefined)?.data : undefined;
+    if (Array.isArray(data)) next.fields[t] = data.map((x) => ({ id: x.id, name: x.name, dataType: x.dataType ?? "unknown" }));
+    else if (facts.fields[t]) return { unread: `the ${t} fields: ${why(r)}` };
   }
   return { facts: next };
 }
