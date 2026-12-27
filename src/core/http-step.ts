@@ -139,9 +139,36 @@ export function columnCall(settings: Raw): string {
 /** A key, a token or an id rather than a word. */
 const looksSecret = (s: string) => !/^(?:v\d+(?:\.\d+)*|[A-Za-z][a-z]{0,15}(?:[-_.][a-z]{1,16})*)$/.test(s) || s.length > 24 || /key|tok|secret|pass|auth|hook|sig|cred|^(?:sk|pk|rk|pat|ghp|xox[a-z]?)[-_]|^(?:catch|trigger|services)$/i.test(s);
 
-/** Whether an address may hold a key: a webhook's host, a part of the path that isn't a word, or a query field that names one or holds a long one. It is never shown whole, so nobody is asked to vouch for it. */
+/** A name that says a key is here: a whole word of it, or the end of a longer one ("apikey", "mytoken"). "monkey", "design" and "author" are none. */
+const NAMES_KEY = /^(?:(?:api|auth|access|private|client|app|my)?keys?|sigs?|creds?|pat|pass)$|(?:tokens?|secrets?|auth|passw(?:or)?ds?|passcodes?|hooks?|signatures?|credentials?)$/i;
+/** `getCompanyByDomain` is words, `XkQzRvTmWp` isn't: in a random mix of cases the pieces are only a letter or two long. */
+const isWords = (letters: string): boolean => {
+  const words = letters.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? [];
+  return letters.length <= 40 && words.every((w) => w.length <= 24) && (words.length === 1 || letters.length / words.length >= 2.5);
+};
+/**
+ * Whether one part of a path has a key's own shape, judged by itself: letters and digits that take turns (`T0ABC123`,
+ * `a1b2c3`), a long run of hex, a UUID, a random mix of cases, or a name that says so. Words, file names, camelCase,
+ * versions, years and numbered IDs are none.
+ */
+export function keyShaped(part: string): boolean {
+  if (part.length > 64 || !/^[A-Za-z0-9]+(?:[-_.][A-Za-z0-9]+)*$/.test(part)) return true;
+  if (/^(?:sk|pk|rk|pat|ghp|xox[a-z]?)[-_]|^(?:catch|trigger)$/i.test(part) || /[0-9a-f]{16,}/i.test(part.replace(/-/g, "")) && /[a-f]/i.test(part) && /\d/.test(part)) return true;
+  const pieces = part.split(/[-_.]/);
+  const mixed = pieces.filter((x) => /\d/.test(x) && /[A-Za-z]/.test(x));
+  if (mixed.length > 2) return true;
+  return pieces.some((x) => {
+    if (/^\d+$/.test(x)) return x.length > 20;
+    if (/^v\d+(?:(?:alpha|beta|rc)\d*)?$/i.test(x)) return false;
+    const runs = x.match(/[A-Za-z]+|\d+/g)!;
+    if (runs.length > 3 || (runs.length > 1 && x.length > (runs.length === 2 ? 24 : 12)) || !runs.every((r) => /\d/.test(r) || isWords(r))) return true;
+    return runs.some((r) => (r.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+/g) ?? []).some((w) => NAMES_KEY.test(w)));
+  });
+}
+
+/** Whether an address may hold a key: a webhook's host, a part of the path with a key's own shape, or a query field that names one or holds a long one. It is never shown whole, so nobody is asked to vouch for it. */
 export const mayHoldKey = (host: string, path: string, fields: readonly (readonly [string, string | null])[]): boolean =>
-  /hook/i.test(host) || path.split("/").some((x) => x !== "" && looksSecret(decoded(x))) || fields.some(([name, value]) => /key|token|secret|pass|auth|sig|cred/i.test(name) || (value !== null && value.length > 15 && looksSecret(value)));
+  /hook/i.test(host) || path.split("/").some((x) => x !== "" && keyShaped(decoded(x))) || fields.some(([name, value]) => /key|token|secret|pass|auth|sig|cred/i.test(name) || (value !== null && value.length > 15 && looksSecret(value)));
 
 /**
  * An address as a person may see it: the host and the first part of the path, and `…` for whatever else there is. Never

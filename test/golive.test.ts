@@ -19,7 +19,7 @@ import { gateBLines, gateBReport, gateSummary } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { SCRIPTED_DIR, ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, callRecord } from "./helpers.ts";
+import { callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const realExec = ClayTwin.prototype.exec;
@@ -72,7 +72,7 @@ async function toGateB(golive = GOLIVE) {
   return { ref, play, snap: snapshotOf(t.f, ref)! };
 }
 
-const approveB = (ref: PlayRef) => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+const approveB = (ref: PlayRef) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
 
 const read = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const buildEdit = (ref: PlayRef, args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ref, mode: "twin" });

@@ -24,7 +24,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { manageTestData, signalEventRows } from "../src/core/test-data.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -104,7 +104,7 @@ describe("a play whose only trigger is a signal", () => {
     expect(lines).not.toMatch(/real (signal )?events/);
 
     // It is a note: the flags are the ones this play needed anyway (its waived holdout and no client standards).
-    decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No closed-won history", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "No closed-won history", ackNoStandards: true });
     const refused = await advance(t.f, ref, { runner: go, maxSteps: 2 });
     expect(refused.attempts.at(-1)).toMatchObject({ stage: "document", outcome: "flawed" });
     expect(refused.attempts.at(-1)!.errors.join()).toContain('must say the workflow was "tested on 3 events Greenware made from real records"');

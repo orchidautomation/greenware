@@ -319,8 +319,10 @@ export function nothingHandedOff(f: Factory, play: PlayState): { key: string; te
   }
   const open = new Set(personTodos(f, play).filter((x) => !x.done && !x.engine).map((x) => x.key));
   for (const x of openTodos(rawPrereqs(dir))) {
-    if (!open.has(x.key) || !holdsEveryRow(x)) continue;
-    out.push({ key: x.key, text: `${NOTHING_HANDED_OFF}: ${oneLineOf(x.what).replace(/[.\s]+$/, "")} (${x.key})` });
+    const holds = open.has(x.key) ? holdsEveryRow(x)?.replace(/[.\s]+$/, "") : undefined;
+    if (!holds) continue;
+    const what = oneLineOf(x.what).replace(/[.\s]+$/, "");
+    out.push({ key: x.key, text: `${NOTHING_HANDED_OFF}: ${what} (${x.key})${what.includes(holds) ? "" : `. Until then: ${holds}`}` });
   }
   return out;
 }

@@ -12,7 +12,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /**
  * ORCHID-281: a client's standing "no holdouts" decision (gw client decide <id> verify.holdouts "none: <reason>")
@@ -61,7 +61,7 @@ describe("with the standing decision", () => {
     expect(texts(ref, "B").some((l) => l.startsWith("Proceeding without holdouts: client decision by pat on ") && l.includes(REASON) && l.includes("A2"))).toBe(true);
     expect(nextStep(t.f, play).command).not.toContain("--accept-unverified");
 
-    decideGate(t.f, ref, { gate: "B", decision: "approved", by: "sam", ackNoStandards: true });
+    decideShown(t.f, ref, { gate: "B", decision: "approved", by: "sam", ackNoStandards: true });
     expect(loadApproval(t.f, ref, "B")).toMatchObject({ holdoutsDecision: { by: "pat", reason: REASON } });
     expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBeUndefined();
   }, 60_000);
@@ -87,7 +87,7 @@ describe("with the standing decision", () => {
     play = await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.stage).toBe("gate_b");
     expect(gateBCoverage(t.f, ref)).toMatchObject({ failedIds: ["A1"], requiresFailedAcceptance: true });
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("--accept-failed");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("--accept-failed");
   }, 60_000);
 
   test("holdouts the decision covers still count toward maxUnverifiedShare", async () => {
@@ -97,7 +97,7 @@ describe("with the standing decision", () => {
     await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
     t.f.config.maxUnverifiedShare = 0;
     expect(gateBCoverage(t.f, ref)).toMatchObject({ excusedHoldoutIds: ["A2"], requiresAcceptance: true });
-    expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("--accept-unverified");
+    expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow("--accept-unverified");
   }, 60_000);
 });
 
@@ -109,7 +109,7 @@ test("revoking the decision makes the gates ask again", async () => {
   decide(t.f, "acme", { key: "verify.holdouts", value: "required", by: "pat" });
   expect(holdoutsDecision(t.f, "acme")).toBeNull();
   expect(gateBCoverage(t.f, ref)).toMatchObject({ waivedHoldoutIds: ["A2"], excusedHoldoutIds: [], requiresAcceptance: true });
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout/);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout/);
   expect(missingGold(t.f, ref)).toHaveLength(1);
 }, 60_000);
 
@@ -129,7 +129,7 @@ test("without the decision, a plain approval goes ahead as shown, on record as n
   expect(loadApproval(t.f, ref, "A")?.waiveGold).toBeUndefined();
   await advance(t.f, ref, { runner: scripted, maxSteps: 30 });
   expect(nextStep(t.f, loadPlay(t.f, ref)).command).toContain('--accept-unverified "<the user\'s reason>"');
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true })).toThrow(/A2 is a holdout that was waived at Gate A/);
 }, 60_000);
 
 describe("recording the decision", () => {

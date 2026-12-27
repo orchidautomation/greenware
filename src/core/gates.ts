@@ -26,6 +26,7 @@ import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
+import { gateReviewLines } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError } from "../clay/clayx.ts";
 import { playDamage } from "./inbox.ts";
@@ -213,12 +214,10 @@ function recordPreview(f: Factory, ref: PlayRef, gate: "A" | "B", hash: string, 
   writeJson(previewPath(f, ref, gate), { previews: [{ hash, files: fp.files, bound: fp.hash, at: nowIso() }, ...kept].slice(0, PREVIEW_KEEP) });
 }
 
+const UNSEEN = "Gate B: nothing was approved, because you haven't been shown this review yet.";
 const utc = (at: string) => `${at.slice(0, 10)} ${at.slice(11, 16)} UTC`;
 /** Which review an approval without a hash was about. */
-const coveredLine = ({ hash, at }: Covered): string =>
-  hash && at ? `This approval covers the Gate B review shown at ${utc(at)}, hash ${hash}`
-  : at ? `This approval covers the steps as Clay showed them when the play reached Gate B, at ${utc(at)}: nobody has opened a review of it`
-  : "This approval covers no review: nobody has opened one, and the draft has no step that sends or writes";
+const coveredLine = ({ hash, at }: Covered): string => `This approval covers the Gate B review ${at ? `shown at ${utc(at)}, ` : ""}hash ${hash}`;
 
 /** What a person is shown when they open a review: its hash, and at Gate B the steps it covers, to show with it. */
 export interface GateReviewed { hash: string | null; steps?: DraftSteps }
@@ -2118,14 +2117,29 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       recordPreview(f, ref, "B", refused.hash, gateFingerprint(f, ref, "B"));
       throw new FactoryError(
         [
-          refused.first ? "Gate B: nothing was approved, because you haven't been shown these steps yet." : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
+          refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
           ...refused.changed.map((x) => `- ${x}`),
           "The review now:",
-          ...draftStepLines(refused.list).map((l) => l.text),
+          ...(refused.first ? gateReviewLines(f, state, "B", refused.list) : draftStepLines(refused.list)).map((l) => l.text),
           `If that is what you want live: ${approveCommand(state, "B", { ...d, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
         ].join("\n"),
       );
     }
+  } else if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) {
+    // No step to list, and still nobody approves what they weren't shown.
+    const last = previews(f, ref, "B")[0];
+    if ((last?.bound ?? last?.hash) !== artifactHash) {
+      const { hash } = openGateReview(f, ref, "B");
+      throw new FactoryError(
+        [
+          last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN,
+          "The review now:",
+          ...gateReviewLines(f, state, "B").map((l) => l.text),
+          `If that is what you want live: ${approveCommand(state, "B", { ...d, expectedArtifactHash: hash ?? artifactHash }, d.comment, !!d.asIs)}`,
+        ].join("\n"),
+      );
+    }
+    covers = { hash: last!.hash, at: last!.at };
   }
   const recorded = () => Approval.parse({
     gate: d.gate,

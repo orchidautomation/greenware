@@ -20,7 +20,7 @@ import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { withClientFields } from "./field-facts.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -86,7 +86,7 @@ async function gateBWithEverything(): Promise<PlayRef> {
   const v1 = await gateA("v1");
   decideGate(t.f, v1, { gate: "A", decision: "approved", waiveGold: REASON });
   await advance(t.f, v1, { runner: scripted });
-  decideGate(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true });
+  decideShown(t.f, v1, { gate: "B", decision: "approved", acceptUnverified: REASON, ackNoStandards: true });
   await advance(t.f, v1, { runner: scripted });
   const ref = await gateA("p-01");
   editPrereqs(ref, (p) => ({ ...p, external: [{ key: "slack.connect", what: "Connect Slack in Clay", neededBy: "launch" }] }));

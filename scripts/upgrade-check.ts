@@ -235,7 +235,11 @@ async function startOnOld(t: Trial, stop: Stop, ackFlag: string[]): Promise<void
     if (r.signal !== "SIGKILL" || r.timedOut) throw new CheckError(`the old gw approve ${how(r)} before it could be killed in Build`, r.output);
   }
   if (stop.id === "gate-b" || stop.id === "done") await old(GATE_A);
-  if (stop.id === "done") await old([...GATE_B, ...ackFlag]);
+  if (stop.id === "done") {
+    // Nobody approves a review they weren't shown.
+    await old(["show", PLAY]);
+    await old([...GATE_B, ...ackFlag]);
+  }
   const at = t.state();
   if (at.stage !== stop.at.stage || at.status !== stop.at.status) throw new CheckError(`the old gw left the play at ${where(at)}, not ${where(stop.at)}`);
 }

@@ -15,7 +15,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { type DslAstCut, loadSetup, verifyDslAstCut } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -110,7 +110,7 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
     // Gate B compares Clay with the new filter: the old one coming back is drift, and `gw clay` can't restore a client's audience.
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(SAVED)]);
-    const gateB = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
+    const gateB = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no holdout data", ackNoStandards: true });
     expect(gateB).toThrow(/filter of Closed won .* no longer matches the cut Gate A approved.* restores it in Clay/);
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(REVIEWED)]);
     expect(gateB().decision).toBe("approved");

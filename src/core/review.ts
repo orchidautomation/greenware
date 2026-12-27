@@ -341,8 +341,8 @@ function fieldMeaningLines(f: Factory, play: PlayState): ReviewLine[] {
 function listLines(f: Factory, play: PlayState): ReviewLine[] {
   let lines: ReviewLine[];
   try {
-    // The risks stand at the top of the review.
-    lines = askLines({ ...gateAList(f, play), risks: [] });
+    // The risks and what holds every row stand at the top of the review.
+    lines = askLines({ ...gateAList(f, play), risks: [], waits: [] });
   } catch (e) {
     return [{ text: `What approving needs from you can't be listed: ${cut((e as Error).message, 200)}`, tone: "bad" }];
   }

@@ -47,6 +47,20 @@ test("one address is written one way, and what a person couldn't judge from it i
   ]) expect([given, lookupAddress(given)]).toEqual([given, null]);
 });
 
+test("a part of the path is judged by itself: ordinary names, numbered IDs and camelCase go through, a key's own shape doesn't", () => {
+  const at = (path: string) => `https://api.example.com/${path}`;
+  for (const path of [
+    "v3/companies/1042", "v1beta1/companySearch", "getCompanyByDomain", "crm/2024/q1-report.csv", "data/top500-companies.json", "accounts/ACME-1042/contacts",
+    "signals/design-partners", "public/services/HTTPStatus", "lists/company_enrichment_results.json", "industries/naics2022/541511",
+    // Words that only hold the letters of "key", "token", "auth" or "sig".
+    "teams/monkey/authors",
+  ]) expect([path, lookupAddress(at(path))]).toEqual([path, at(path)]);
+  for (const path of [
+    "a1b2c3d4e5f6", "v1/T0ABC123/B0DEF456", "550e8400-e29b-41d4-a716-446655440000", "deadbeefdeadbeef00112233", "XkQzRvTmWpLsNdHg", "ab12-cd34-ef56-gh78", "0125g000000AbCd", "x/apikey", "x/api-key/1", "x/accessToken", "webhooks/1042",
+    "services/catch/1042", "pk_1042", "%6B%65%79", "a%2Fb", "x".repeat(65),
+  ]) expect([path, lookupAddress(at(path))]).toEqual([path, null]);
+});
+
 test("the plan's own lookups are read from GET and the address after it", () => {
   expect(plannedLookups(`3. HTTP: \`GET ${HOST}?format=json&domain={row}\`, then label.\n4. GET ${HOST}.\n5. GET ${HOST}, again\n| POST ${HOST}/x | FORGET https://no.example.com/x | GET http://no.example.com/x | GET https://no.example.com/{id} |`)).toEqual([ADDRESS, HOST]);
 });

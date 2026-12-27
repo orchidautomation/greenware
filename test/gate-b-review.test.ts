@@ -154,7 +154,11 @@ test("nothing changed: an hour of open panes reads nothing from Clay and keeps n
     rmSync(t.f.root, { recursive: true, force: true });
     cpSync(atGateB, t.f.root, { recursive: true });
   }
-  // Nobody opened a review either: what the play reached Gate B with held no news, and Clay still shows it.
+  // Nobody opened a review: refused once, though nothing is news and Clay still shows what the play reached Gate B with.
+  const unseen = outcome();
+  expect(unseen).toStartWith("Gate B: nothing was approved, because you haven't been shown this review yet.\nThe review now:\n");
+  expect(unseen).toContain("Verification");
+  expect(unseen).toMatch(/--expect [0-9a-f]{64}/);
   expect(outcome()).toBe("approved");
 });
 
@@ -290,9 +294,9 @@ test("without a hash the approval is about the last review somebody opened: a pa
   expect(outcome()).toBe("approved");
 });
 
-test("without a hash and with nobody ever shown a review: refused once when Clay shows something else than what the play reached Gate B with, or when nothing was kept", () => {
+test("without a hash and with nobody ever shown a review: refused once, with what changed since the play reached Gate B, and also when nothing was kept", () => {
   column("slack-send-message");
-  expect(outcome()).toStartWith(LAST);
+  expect(outcome()).toStartWith(`Gate B: nothing was approved, because you haven't been shown this review yet. Since the play reached Gate B:\n- "Suppression check" wasn't there: `);
   expect(outcome()).toBe("approved");
 
   rmSync(t.f.root, { recursive: true, force: true });
@@ -303,7 +307,7 @@ test("without a hash and with nobody ever shown a review: refused once when Clay
   expect(panes()).toContain("Greenware hasn't read this draft's steps for Gate B yet. Open the review with gw show");
   expect(existsSync(join(playDir(t.f, ref), ".greenware", "gate-review.json"))).toBe(false);
   const first = outcome();
-  expect(first).toStartWith("Gate B: nothing was approved, because you haven't been shown these steps yet.\nThe review now:\n");
+  expect(first).toStartWith("Gate B: nothing was approved, because you haven't been shown this review yet.\nThe review now:\n");
   expect(first).not.toContain("last shown"); // no review was ever shown, so none can differ
   expect(outcome()).toBe("approved");
 });
@@ -315,7 +319,7 @@ test("what is kept of the reviews is signed: a hand-edited one counts for nothin
   const now = JSON.parse(readFileSync(path, "utf8"));
   now.reviews[0].parts = [];
   writeFileSync(path, JSON.stringify(now));
-  expect(outcome()).toContain("because you haven't been shown these steps yet.");
+  expect(outcome()).toContain("because you haven't been shown this review yet.");
 });
 
 test("the command a refusal prints keeps --not-a-secret, so the words it stands for aren't refused next", () => {
@@ -392,8 +396,10 @@ test("an approval without a hash says which review it covered and when that was 
   rmSync(t.f.root, { recursive: true, force: true });
   cpSync(atGateB, t.f.root, { recursive: true });
   said.length = 0;
+  // The refusal that showed the review is the look that counts.
+  expect(() => plain()).toThrow("you haven't been shown this review yet");
   plain();
-  expect(said.join("\n")).toMatch(/This approval covers the steps as Clay showed them when the play reached Gate B, at \d{4}-\d\d-\d\d \d\d:\d\d UTC: nobody has opened a review of it/);
+  expect(said.join("\n")).toMatch(/This approval covers the Gate B review shown at \d{4}-\d\d-\d\d \d\d:\d\d UTC, hash [0-9a-f]{64}/);
 
   // With a hash the person said it themselves.
   rmSync(t.f.root, { recursive: true, force: true });

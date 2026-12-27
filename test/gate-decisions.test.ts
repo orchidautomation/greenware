@@ -16,7 +16,7 @@ import { gateReviewLines, laterLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;
@@ -120,7 +120,7 @@ describe("a person's answer", () => {
     say("1: champions; 2: hold-them");
     const runner = new ScriptedRunner("lookalikes");
     expect(await advance(t!.f, REF, { runner })).toMatchObject({ stage: "gate_b", status: "gate" });
-    decideGate(t!.f, REF, { gate: "B", decision: "approved", acceptUnverified: "sample play", ackNoStandards: true });
+    decideShown(t!.f, REF, { gate: "B", decision: "approved", acceptUnverified: "sample play", ackNoStandards: true });
     const done = await advance(t!.f, REF, { runner });
     expect(done).toMatchObject({ status: "done" });
     expect(laterLines(t!.f, done).map((l) => l.text)).toContain("  Who is watched? → Load the champion list, then only champions");

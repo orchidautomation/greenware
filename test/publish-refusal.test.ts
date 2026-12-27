@@ -7,7 +7,7 @@ import { type FaultSpec, injectFault } from "../src/clay/twin-faults.ts";
 import { snapshotOf } from "../src/core/checks.ts";
 import { advance, recoverInterrupted, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { forReader } from "../src/cli/next-words.ts";
@@ -16,7 +16,7 @@ import { capReasons, changedSinceRefused, draftRefusal, earlierPublishes, refuse
 import { keysLeftBlockedWithoutRuling } from "../src/core/requirements.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { callRecord, factoryAt, type TempFactory } from "./helpers.ts";
+import { callRecord, decideShown, factoryAt, type TempFactory } from "./helpers.ts";
 
 // ORCHID-770, part 2: what happens after Clay refuses a publish.
 
@@ -34,7 +34,7 @@ const runner = new ScriptedRunner("lookalikes");
 const REASON = 'Node "Find similar companies": input "limit" no longer accepts a static value';
 const REFUSED: FaultSpec = { command: "workflows publish", kind: "error", exitCode: 2, code: "validation_error", message: `Cannot publish: ${REASON}` };
 
-const approve = () => decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The sample has no holdout data", ackNoStandards: true });
+const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The sample has no holdout data", ackNoStandards: true });
 const step = () => advance(t.f, ref, { runner, maxSteps: 1 });
 const read = (args: string[]) => clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "human", play: ref, mode: "twin" }).json as Record<string, any>;
 const wf = () => snapshotOf(t.f, ref)!.workflowId;

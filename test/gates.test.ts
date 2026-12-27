@@ -12,7 +12,7 @@ import { setStandard } from "../src/core/standards.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { CLAY_VERSION_LINE, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // These tests run real subprocesses; bun's 5 s default is too tight when CI runs four shards at once.
 setDefaultTimeout(30_000);
@@ -338,8 +338,8 @@ test("ORCHID-439: Gate B names applied client standards and refuses publishing w
   expect(play.statusMessage).toContain("no client standards apply");
   const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(review).toContain("no client standards apply — approve with --ack-no-standards");
-  expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/--ack-no-standards/);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+  expect(() => decideShown(t.f, ref, { gate: "B", decision: "approved" })).toThrow(/--ack-no-standards/);
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
   expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBe(true);
 }, 60_000);
 
@@ -358,6 +358,6 @@ test("ORCHID-439: when client standards apply to the plan, Gate B names them and
   expect(play.statusMessage).toContain("1 client standard applies (reach.company.exclude)");
   const review = gateReviewLines(t.f, play, "B").map((l) => l.text).join("\n");
   expect(review).toContain("Client standards: 1 of 1 apply (reach.company.exclude)");
-  decideGate(t.f, ref, { gate: "B", decision: "approved" });
+  decideShown(t.f, ref, { gate: "B", decision: "approved" });
   expect(loadApproval(t.f, ref, "B")?.acknowledgedNoStandards).toBeUndefined();
 }, 60_000);

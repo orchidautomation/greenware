@@ -18,7 +18,7 @@ import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -162,7 +162,7 @@ test("as-is: at Gate B every other comment publishes nothing, writes nothing, an
   await atGateB();
   const calls = clayCalls();
   for (const comment of NOT_YES) {
-    const said = refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
+    const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
     expect([comment, said]).toEqual([comment, expect.stringMatching(/^Nothing was approved: ".*" isn't a plain yes, and approving publishes the draft right away\./)]);
     expect([comment, said]).toEqual([comment, expect.stringMatching(/ --as-is\. To send it back with your words: .*gw reject acme\/p-01 --gate B /)]);
     // A rejection has to say something: words that don't aren't printed as a command that would be refused.
@@ -189,7 +189,7 @@ test("as-is: a plain yes approves either gate, and nothing is said about it", as
   let called = false;
   decideGate(t.f, REF, { gate: "A", decision: "approved", comment: "Looks good.", commented: () => (called = true) });
   expect(await advance(t.f, REF, { runner })).toMatchObject({ stage: "gate_b" });
-  decideGate(t.f, REF, { gate: "B", decision: "approved", comment: "publish the draft", ...TWIN, commented: () => (called = true) });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", comment: "publish the draft", ...TWIN, commented: () => (called = true) });
   expect([loadPlay(t.f, REF).stage, called]).toEqual(["publish", false]);
 });
 
@@ -214,7 +214,7 @@ test("as-is: the words go on the signed record, change nothing, reach no stage, 
   expect(lines[at + 1]).toContain("no assertion tests it");
   expect(lines[at + 2]).toStartWith("  What was built, to compare: ");
   // Gate B: on record too, with no command to undo a publish.
-  decideGate(t.f, REF, { gate: "B", decision: "approved", comment: "hold off until the client signs", asIs: true, ...TWIN, commented: (c) => (data = c) });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", comment: "hold off until the client signs", asIs: true, ...TWIN, commented: (c) => (data = c) });
   expect(data).toMatchObject({ gate: "B", standing: "record", change: [], message: 'Approved as shown. These words are on record and change nothing: "hold off until the client signs".' });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ comment: "hold off until the client signs" });
   expect(loadPlay(t.f, REF).stage).toBe("publish");
@@ -559,7 +559,7 @@ test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate
     t.cleanup();
   }
   await atGateB();
-  for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
+  for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
 });
 
 test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
@@ -570,11 +570,11 @@ test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a pla
 test("as-is: a reason in doubt publishes nothing and starts nothing until the person adds the flag", async () => {
   await atGateB();
   for (const acceptUnverified of DOUBTFUL) {
-    const said = refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true }));
+    const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true }));
     expect([acceptUnverified, said]).toEqual([acceptUnverified, expect.stringMatching(/^Nothing was approved: --accept-unverified ".*" could mean a wait, a limit or a no, and approving publishes the draft right away\. .* --ack-no-standards --as-is\. To send it back with your words: gw reject /)]);
   }
-  expect(refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
-  decideGate(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
+  expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
+  decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ acceptUnverified: "the backtest runs next month" });
 });
 
@@ -709,7 +709,7 @@ test("a decision moves the play and its status in one write, so a kill can't lea
     }
     return [...new Set(seen)];
   };
-  expect(decide(() => decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN }))).toEqual(["publish · ready"]);
+  expect(decide(() => decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN }))).toEqual(["publish · ready"]);
   setStatus(t.f, { ...loadPlay(t.f, REF), stage: "gate_b" }, "gate", "Gate B");
   expect(decide(() => decideGate(t.f, REF, { gate: "B", decision: "rejected", comment: "only US" }))).toEqual(["build · ready"]);
   setStatus(t.f, loadPlay(t.f, REF), "stopped", "stopped");
@@ -880,7 +880,7 @@ test("review 4: agent-written files the popup prints whole keep their lines and 
 
 test("review 5: a play whose Publish left a record is published, whatever its status, so it isn't reopened", async () => {
   await atGateB();
-  decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
   const published = join(playDir(t.f, REF), "published.json");
   const refused = (what: string) => {
     for (const gate of ["A", "B"] as const) {
@@ -911,7 +911,7 @@ test("review 5: a play whose Publish left a record is published, whatever its st
 
 test("review 5: a publish Clay may have accepted isn't reopened either; one Clay refused is", async () => {
   await atGateB();
-  decideGate(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
+  decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN });
   setStatus(t.f, loadPlay(t.f, REF), "blocked", "publish failed");
   const ledger = join(t.f.root, "clients", "acme", "ledger.jsonl");
   const before = readFileSync(ledger, "utf8");

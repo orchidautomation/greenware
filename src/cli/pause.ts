@@ -86,7 +86,7 @@ export function blockedLines(p: ResumePreview, width: number): string[] {
 }
 
 function resumedLines(r: ResumeResult, width: number): string[] {
-  const out = r.problems.length ? [red(`✗ ${r.ref} is only partly running again.`)] : [r.started.length ? `${green("✓")} Resumed ${r.ref}. Clay shows ${r.started.length === 1 ? "what starts it" : `all ${r.started.length} things that start it`} live again.` : `Nothing was started: ${r.ref} has nothing left that gw pause stopped.`];
+  const out = r.problems.length ? [red(`✗ ${r.ref} is only partly running again.`)] : [r.started.length ? `${green("✓")} Resumed ${r.ref}, so it is sending again. Clay shows ${r.started.length === 1 ? "what starts it" : `all ${r.started.length} things that start it`} live again.` : `Nothing was started: ${r.ref} has nothing left that gw pause stopped.`];
   if (r.problems.length) out.push(...r.problems.flatMap((x) => bullet(x, width, red)), nextLine(`gw resume ${r.ref}`));
   return out;
 }

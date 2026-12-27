@@ -6,12 +6,12 @@ import { addResource, loadResources } from "../src/clay/resources.ts";
 import { retirePlay, runPersonAction } from "../src/core/actions.ts";
 import { acceptFindings, advance, resetForRetry, runCurrentStage, stopPlay } from "../src/core/engine.ts";
 import { addClient, loadClient } from "../src/core/factory.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay, setStatus } from "../src/core/play.ts";
 import { answerQuestion } from "../src/core/questions.ts";
 import { applySetup } from "../src/core/setup.ts";
-import { CLAY_VERSION_LINE, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { CLAY_VERSION_LINE, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);
@@ -45,7 +45,7 @@ test("a retired play refuses run, retry, reopen, accept, answer, stop and gate d
   const refused = (fn: () => unknown) => expect(fn).toThrow("is retired");
   refused(() => resetForRetry(f, play));
   refused(() => resetForRetry(f, play, "research"));
-  refused(() => decideGate(f, play, { gate: "B", decision: "approved" }));
+  refused(() => decideShown(f, play, { gate: "B", decision: "approved" }));
   refused(() => reopenGate(f, play, { gate: "A", comment: "again" }));
   refused(() => acceptFindings(f, play, { comment: "fine" }));
   refused(() => stopPlay(f, play, { comment: "stop" }));

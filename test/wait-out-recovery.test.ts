@@ -13,7 +13,7 @@ import type { PlayWait } from "../src/core/schemas.ts";
 import { goesOnByItself, stillGoesOn } from "../src/core/wait-out.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // ORCHID-761: a play whose process died, or whose wait or login is over, goes on by itself, once.
@@ -77,7 +77,7 @@ test("killed in every stage: the next driver carries the play on by itself, and 
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   for (const stage of ["build", "verify", "audit"]) await killedIn(ref, stage);
   expect(await advance(t.f, ref, { runner: scripted() })).toMatchObject({ stage: "gate_b", status: "gate" });
-  decideGate(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
   // Publish has no agent to hang: the state is what a kill during it leaves.
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
   await killedIn(ref, "document");

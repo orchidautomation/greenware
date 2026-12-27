@@ -23,7 +23,7 @@ import { DETAIL_TABS, detailLines, inboxItems, initialSelection, loadBoard, runn
 import { clientLines, nowLines } from "../src/tui/now.ts";
 import { localClock, localDay, zoneName } from "../src/tui/time.ts";
 import { hostName } from "../src/core/lease.ts";
-import { type TempFactory, tempFactory, metered } from "./helpers.ts";
+import { decideShown, metered, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -68,7 +68,7 @@ async function atGateB(id = "la-01"): Promise<PlayRef> {
 
 async function published(id = "la-01"): Promise<PlayRef> {
   const ref = await atGateB(id);
-  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   await advance(t.f, ref, { runner: runner() });
   return ref;
 }

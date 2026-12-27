@@ -9,15 +9,15 @@ import { type GateDecision, saidInClarify, settledInClarify } from "./gate-decis
 import { planFieldBudget } from "./field-budget.ts";
 import { decisionLine, fieldMapToken, gateHash, keptTables, keptTodos, keptWaiver, missingGold, type OpenDecision, openDecisions } from "./gates.ts";
 import { verifyRecord } from "./integrity.ts";
-import { holdsEveryRow, openTodos, rawPrereqs } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { planRisks } from "./plan-risks.ts";
 import { type PlayRef, playDir } from "./play.ts";
+import { nothingHandedOff } from "./play-reps.ts";
 import { changeCommand } from "./questions.ts";
 import { oneLine } from "./reasons.ts";
 import { todoText } from "./review.ts";
 import type { AcceptedByYes, PlayState } from "./schemas.ts";
-import { applySetup, loadPrereqs, pendingBuildTodos, personTodos } from "./setup.ts";
+import { applySetup, loadPrereqs, pendingBuildTodos } from "./setup.ts";
 
 /**
  * Everything Gate A needs from the person, in one place (ORCHID-739). A real play took six visits, because each
@@ -42,7 +42,7 @@ export interface GateAsk {
 export interface GateAList {
   /** What the plan itself says could leave the person with nothing: Build stopping, nothing sent, nothing found. */
   risks: string[];
-  /** To-dos that hold every row until the person does them. Shown first; approving doesn't wait for them. */
+  /** What leaves every row with nobody until the person does it, in the words that lead the review (nothingHandedOff). Approving doesn't wait for it. */
   waits: { key: string; text: string }[];
   /** What the approval must answer, one by one. */
   asks: GateAsk[];
@@ -109,12 +109,8 @@ export function acceptedByYes(f: Factory, play: PlayState): AcceptedByYes[] {
 export function gateAList(f: Factory, play: PlayState): GateAList {
   const asks = [...openDecisions(f, play).filter((d) => d.asked).map(decisionAsk), ...consentAsks(f, play)];
   const named = new Set(asks.flatMap((a) => (a.kind === "todo" ? [a.flag!.value] : [])));
-  const planned = play.deliverable === "workflow" ? new Map(openTodos(rawPrereqs(playDir(f, play))).map((x) => [x.key, x])) : new Map();
-  const whole = todoText(f, play);
-  const waits = (play.deliverable === "workflow" ? personTodos(f, play) : []).flatMap((x) => {
-    const holds = x.done || x.engine || named.has(x.key) ? null : holdsEveryRow(planned.get(x.key) ?? x);
-    return holds ? [{ key: x.key, text: `${x.key}: ${stop(whole(x.what))}. Until then: ${stop(whole(holds))}` }] : [];
-  });
+  // One that Build needs is asked for by name, so it isn't said twice.
+  const waits = nothingHandedOff(f, play).filter((x) => !named.has(x.key));
   const kept = settledInClarify(playDir(f, play), play.deliverable);
   const settled = kept.length ? { lines: kept.map(settledLine), change: changeCommand(play, `${kept[0]!.clarify!.id}: <your answer>`, { answers: true }) } : null;
   return { risks: planRisks(playDir(f, play)), waits, asks, accepts: acceptedByYes(f, play), settled };
@@ -129,7 +125,7 @@ export const riskLines = (risks: readonly string[]): AskLine[] => (risks.length 
 export function askLines({ risks, waits, asks, accepts, settled }: GateAList): AskLine[] {
   const lines: AskLine[] = riskLines(risks);
   const n = asks.length;
-  if (waits.length) lines.push({ text: `Nothing gets through this play until you do ${waits.length === 1 ? "this" : "these"}. You can approve first:`, tone: "heading" }, ...waits.map((x): AskLine => ({ text: `  ${x.text}`, tone: "warn" })));
+  lines.push(...waits.map((x): AskLine => ({ text: x.text, tone: "warn" })));
   lines.push({ text: n ? `Gate A needs your yes to ${n === 1 ? "this" : `these ${n}`}:` : "Gate A needs nothing from you but your approval.", tone: "heading" });
   for (const a of asks) lines.push({ text: `  ${a.text}`, tone: a.kind === "decision" ? undefined : "warn" });
   if (settled) lines.push({ text: "Not asked, because the plan keeps your answer from Clarify:", tone: "heading" }, ...settled.lines.map((x): AskLine => ({ text: `  ${x}` })), { text: `  ${settled.change}`, tone: "dim" });

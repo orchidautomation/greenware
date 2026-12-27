@@ -88,7 +88,12 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   expect(forged.exitCode).toBe(77);
   expect(JSON.parse(forged.stderr.toString()).error.code).toBe("untrusted_stage");
 
-  const published = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards");
+  // Nobody was shown this review yet: the first yes shows it, and the command it prints approves it.
+  const unseen = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards");
+  expect(unseen.code).toBe(1);
+  expect(unseen.err).toContain("nothing was approved, because you haven't been shown this review yet.");
+  const expect_ = /--expect ([0-9a-f]{64})/.exec(unseen.err)![1]!;
+  const published = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "B", "--expect", expect_, "--accept-unverified", "Twin demo has no holdouts", "--ack-no-standards");
   expect(published.code).toBe(0);
   expect(published.out).toContain("done");
 }, 60_000);
@@ -311,6 +316,7 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
   const second = JSON.parse(readFileSync(file, "utf8")).runs.find((r: { rowId: string }) => r.rowId === first.rowId);
   expect(second.runId).not.toBe(first.runId);
   expect(gw("approve", ref, "--gate", "B").err).toContain("--accept-unverified");
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
 }, 60_000);
 
@@ -318,6 +324,7 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   const ref = twinPlay();
   gw("answer", ref, "--defaults");
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("is at Gate B");
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
   gw("idea", "acme", "change Closed-won lookalikes to the last 30 days", "--id", "p-02");
   gw("answer", "acme/p-02", "--defaults");
