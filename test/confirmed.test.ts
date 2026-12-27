@@ -772,6 +772,13 @@ describe("a first step no real record got past goes back to Build once (ORCHID-7
     expect(confirmedLines(f, play).join("\n")).toContain("changed nothing: The search is right");
     const sent = play.firstStepSent!;
     expect(sent.plan).toBe(planHash(f, play));
+    // Without an answer of Build's, the line never says the step still fails when a later run didn't reach it.
+    const unanswered = { ...play, firstStepSent: { ...sent, answer: undefined } };
+    expect(confirmedLines(f, unanswered).join("\n")).toContain("Build was sent this error once, and the step still fails.");
+    edit({ dir }, "verification.json", (v) => { (v.stopped as Record<string, unknown>).notReached = 3; });
+    const skipped = confirmedLines(f, unanswered).join("\n");
+    expect(skipped).toContain('In a later run they didn\'t reach "Find similar companies". Build was sent this error once, and no record has got through it since.');
+    expect(skipped).not.toContain("still fails");
     for (const other of [{ ...sent, plan: "another" }, { ...sent, error: "another" }, { ...sent, step: "another" }]) {
       expect(confirmedLines(f, { ...play, firstStepSent: other }).join("\n")).not.toContain("Build was sent");
     }

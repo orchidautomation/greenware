@@ -194,7 +194,7 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   ];
   const sent = s.first ? play.firstStepSent : undefined;
   if (sent && sent.step === s.step && sent.error === s.error && existsSync(join(playDir(f, play), "plan.md")) && sent.plan === planHash(f, play)) {
-    parts.push(`Build was sent this error once${sent.answer ? ` and changed nothing: ${cut(sent.answer, 200)}` : ", and the step still fails"}.`);
+    parts.push(`Build was sent this error once${sent.answer ? ` and changed nothing: ${cut(sent.answer, 200)}` : s.notReached ? ", and no record has got through it since" : ", and the step still fails"}.`);
   }
   return [...parts, ...(unread ? [unread] : [])].join(" ");
 }
