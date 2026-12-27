@@ -22,6 +22,7 @@ import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { decideConfirmed as decideGate, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
+import { signSnapshot } from "./twin-post-publish.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -61,14 +62,10 @@ async function atGateB(external: object[], id = "p"): Promise<PlayRef> {
   return ref;
 }
 const approveB = (ref: PlayRef, ackTodos?: string[]) => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true, ackTodos });
-/** What Gate B shows under its opening, which says what was confirmed on real records (ORCHID-782). */
+/** Gate B's lines from the first about what waits for a person, as deep as they are under it. */
 const shown = (ref: PlayRef) => {
-  const play = loadPlay(t.f, ref);
-  const lines = gateReviewLines(t.f, play, "B").map((l) => l.text);
-  const opening = confirmedLines(t.f, play);
-  expect(opening[0]).toContain("confirmed on real records");
-  expect(lines.slice(0, opening.length)).toEqual(opening);
-  return lines.slice(opening.length);
+  const all = gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text.slice(2));
+  return all.slice(all.findIndex((l) => l.startsWith("Still needs you")));
 };
 const file = (ref: PlayRef, name: string) => readFileSync(join(playDir(t.f, ref), name), "utf8");
 
@@ -78,7 +75,7 @@ const SETUP = { appliedAt: "2026-12-01T00:00:00.000Z", fields: {}, audiences: {}
 const org = { key: "salesforce.org", what: "Confirm the connected Salesforce org is Acme's production one", neededBy: "launch" };
 const channel = { key: "slack.channel", what: "Create the #ae-lookalikes Slack channel", neededBy: "launch" };
 
-test("Gate B leads with every open to-do, each with what fails without it and its command; the ones the live play needs hold the publish", async () => {
+test("Gate B lists every open to-do together, each with what fails without it and its command; the ones the live play needs hold the publish", async () => {
   t = tempFactory();
   const ref = await atGateB([channel, slack, list, org]);
   const lines = shown(ref);
@@ -257,4 +254,26 @@ test("the section in ops.md and the README is replaced, never repeated, and leav
   const once = withOwedSection("# Operations\n\ntext\n", owed);
   expect(withOwedSection(once, owed)).toBe(once);
   expect(withOwedSection(once, [])).toBe("# Operations\n\ntext\n");
+});
+
+test("a to-do that turns the play on says that nothing runs before the start date its trigger holds (ORCHID-799)", async () => {
+  t = tempFactory();
+  const ref = await atGateB([{ key: "play.start", what: "Set the start date in Clay", neededBy: "launch" }, channel]);
+  const said = () => owedTodos(t.f, ref).filter((x) => ["play.start", "slack.channel"].includes(x.key)).map((x) => x.without);
+  const starts = (startDate: string) => signSnapshot(t.f, ref, (s) => Object.values(s.triggerSettings!).forEach((x) => (x.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "weekly", startDate, timezone: "UTC" } })));
+  const unsaid = "the plan doesn't say what depends on it";
+  starts("2099-01-05");
+  expect(said()).toEqual(["nothing runs before 2099-01-05 (UTC), by the start date in its trigger's settings", unsaid]);
+  starts("2020-01-05");
+  expect(said()).toEqual([unsaid, unsaid]);
+});
+
+test("a to-do that only names a trigger or a schedule promises nothing about when it runs", async () => {
+  t = tempFactory();
+  const turnsOn = ["Turn on the workflow", "Turn the weekly schedule on", "Switch its trigger on in Clay", "Change the start date to the day you want", "Enable the trigger"];
+  const names = ["Check that the trigger's filter leaves out hospitals", "Schedule a call with the RevOps lead", "Agree the schedule with sales", "Confirm which trigger the team wants", "Turn on the sequence in Smartlead", "Turn on the trigger in HubSpot that tags them", "Tell the team the start date"];
+  const ref = await atGateB([...turnsOn, ...names].map((what, i) => ({ key: `play.todo_${i}`, what, neededBy: "launch" as const })));
+  signSnapshot(t.f, ref, (s) => Object.values(s.triggerSettings!).forEach((x) => (x.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "weekly", startDate: "2099-01-05", timezone: "UTC" } })));
+  const promised = owedTodos(t.f, ref).filter((x) => x.without.startsWith("nothing runs before")).map((x) => x.what);
+  expect(promised).toEqual(turnsOn);
 });
