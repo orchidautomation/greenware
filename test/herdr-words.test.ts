@@ -13,7 +13,7 @@ import { ensurePlayTab, openStagePane, tidyLeftWindows } from "../src/herdr/layo
 import { maestroName } from "../src/herdr/maestro.ts";
 import { writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
 import { runWatch } from "../src/herdr/watch.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { endShell, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -47,7 +47,7 @@ const notes = () => readEvents(t.f, ref).filter((e) => e.type === "note").map((e
 async function shell(used = false): Promise<number> {
   let seen = "";
   const proc = Bun.spawn(["bash", "--norc", "--noprofile", "-i"], { env: { ...process.env, PS1: "$ " }, terminal: { cols: 80, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
-  shells.push({ kill: () => proc.kill(9) });
+  shells.push({ kill: () => endShell(proc) });
   for (const end = Date.now() + 50_000; !seen.includes("$ "); await Bun.sleep(20)) if (Date.now() > end) throw new Error("waited too long");
   if (used) utimesSync(readlinkSync(`/proc/${proc.pid}/fd/0`), new Date(Date.now() + 60_000), new Date());
   return proc.pid;

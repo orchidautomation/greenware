@@ -29,7 +29,7 @@ import { renderBoard } from "../src/cli/board.ts";
 import { humanNext } from "../src/cli/views.ts";
 import { loadBoard } from "../src/tui/model.ts";
 import { nowLines } from "../src/tui/now.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { endShell, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -73,7 +73,7 @@ async function until(what: () => boolean, ms = 50_000) {
 async function shell(): Promise<{ pid: number; type: (s: string) => void }> {
   let seen = "";
   const proc = Bun.spawn(["bash", "--norc", "--noprofile", "-i"], { env: { ...process.env, PS1: "$ " }, terminal: { cols: 80, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
-  shells.push({ kill: () => proc.kill(9) });
+  shells.push({ kill: () => endShell(proc) });
   await until(() => seen.includes("$ "));
   return { pid: proc.pid, type: (s) => proc.terminal!.write(s) };
 }
@@ -546,7 +546,7 @@ ensurePlayTab(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), { client: "acme", 
   async function theirs(argv: string[], env: Record<string, string>, prompt: string, command: string, typed: string[]) {
     let raw = "";
     const proc = Bun.spawn(argv, { env: { PATH: process.env.PATH!, HOME: t.f.root, TERM: "xterm-256color", ...env }, terminal: { cols: 400, rows: 50, data: (_, d) => void (raw += new TextDecoder().decode(d)) } });
-    shells.push({ kill: () => proc.kill(9) });
+    shells.push({ kill: () => endShell(proc) });
     const text = () => asRead(raw).replaceAll("true gw-stand-in", command);
     const ends = async (what: string) => until(() => text().trimEnd().endsWith(what));
     await ends(prompt.trim());
@@ -802,7 +802,7 @@ const file = (name: string) => writeFileSync(name, "");
 await runWatch(loadFactory(${JSON.stringify(t.f.root)}), { client: "acme", id: "p-01" }, { drive: true, herdr: null, intervalMs: 50, render: () => {}, advance: async () => { ${advance}; await Bun.sleep(60_000); } });`);
     let seen = "";
     const p = Bun.spawn(shell, { cwd: t.f.root, env: { ...process.env, TERM: "xterm-256color", ZDOTDIR: t.f.root, ...env("$ ") }, terminal: { cols: 200, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
-    shells.push({ kill: () => p.kill(9) });
+    shells.push({ kill: () => endShell(p) });
     await until(() => seen.includes("$ "));
     const type = (keys: string) => void p.terminal!.write(keys);
     type(`${process.execPath} window.ts\r`);
@@ -907,7 +907,7 @@ await runWatch(loadFactory(${JSON.stringify(t.f.root)}), { client: "acme", id: "
     const open = (pane: string) => {
       let raw = "";
       const proc = Bun.spawn(["bash", "--noprofile", "-i"], { env: { PATH: process.env.PATH!, HOME: t.f.root, TERM: "xterm-256color" }, terminal: { cols: 400, rows: 50, data: (_, d) => void (raw += new TextDecoder().decode(d)) } });
-      shells.push({ kill: () => proc.kill(9) });
+      shells.push({ kill: () => endShell(proc) });
       panes.set(pane, { pid: proc.pid, raw: () => raw, type: (x) => void proc.terminal!.write(x) });
     };
     const h = herdr();
@@ -1557,7 +1557,7 @@ describe("a stage's pane", () => {
       chmodSync(join(home, "bin", "claude"), 0o755);
       let raw = "";
       const sh = Bun.spawn([Bun.which(name)!, "-i"], { cwd: home, env: { PATH: `${home}/bin:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", ...env(home) }, terminal: { cols: 900, rows: 50, data: (_t, d) => void (raw += new TextDecoder().decode(d)) } });
-      shells.push({ kill: () => sh.kill(9) });
+      shells.push({ kill: () => endShell(sh) });
       const real = { start: Herdr.prototype.agentStart, processes: Herdr.prototype.paneProcessesNow, tail: Herdr.prototype.paneTail };
       let looks = 0;
       Herdr.prototype.agentStart = async function (this: Herdr, ...a: Parameters<typeof real.start>) {
