@@ -19,7 +19,7 @@ import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
 import { decisions, PLANNER_FILE, quotedAside, rawPrereqs, rulingParts } from "./open-settings.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, short } from "./open-decisions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
@@ -917,7 +917,7 @@ function liveCuts(f: Factory, state: PlayState, gate: "A" | "B"): { cuts: CutCou
  */
 function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: string | undefined, flags: ApprovalFlags): SortedWords & { open: OpenDecision[]; live: ReturnType<typeof liveCuts> } {
   const words = comment?.trim() ?? "";
-  const yes = !words || isYes(words);
+  const yes = !words || isGateYes(words, gate);
   const sort = (pending: PendingRulings, maybe: OpenDecision[] = []): SortedWords & { open: OpenDecision[] } => {
     const open = gate === "A" ? [...openDecisions(f, state, pending), ...maybe] : [];
     const sorted = sortWords(state, yes ? "" : words, pending, open, flags.asIs);
@@ -968,7 +968,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   refuseUnapprovable(f, state, gate);
   // Named here too, so the command below settles everything the approval lacks and isn't refused in turn.
   const { flags, todos } = withBuildTodos(f, state, gate, given);
-  const withAsIs = sortWords(state, isYes(words) ? "" : words, pending, open, true);
+  const withAsIs = sortWords(state, isGateYes(words, gate) ? "" : words, pending, open, true);
   const missing = unanswered(open, withAsIs);
   const still = (missing.length ? ` Still open: ${missing.map(decisionLine).join("; ")}.` : "") + todos;
   const settled = { settled: sorted.rulings, open: missing.map((d) => d.name) };
@@ -1068,7 +1068,7 @@ function ruledOn({ open, answers }: { open: OpenDecision[]; answers: Map<string,
 /** What the person ruled on each decision Gate A left open, by its name and by the id of the plan's decision it is, read again from the signed approval. Empty when they approved without a ruling. */
 export function ruledAtGateA(f: Factory, state: PlayState): Map<string, string> {
   const words = loadApproval(f, state, "A")?.comment?.trim();
-  if (!words || isYes(words)) return new Map();
+  if (!words || isGateYes(words, "A")) return new Map();
   const pending = pendingRulings(f, state);
   const open = openDecisions(f, state, pending);
   const { answers } = sortWords(state, words, pending, open, true);
@@ -1115,7 +1115,7 @@ export const joinWords = (...parts: (string | undefined)[]): string => parts.fil
 export function approvalWords(f: Factory, state: PlayState, gate: "A" | "B", typed: string, earlier = ""): { comment: string; say: string; open: string[] } | { refused: WordsRefused } | { refusal: string } | null {
   const words = typed.replace(/^\s*approved?\b[\s:,;.–—-]*/i, "").trim();
   // The start of the word, one key included, is a person typing it, not something to say.
-  if (!words || isYes(words) || isYes(typed) || "approve".startsWith(words.toLowerCase())) return null;
+  if (!words || isGateYes(words, gate) || isGateYes(typed, gate) || "approve".startsWith(words.toLowerCase())) return null;
   try {
     refuseSecrets(joinWords(earlier, words), "This comment");
     const { live, ...read } = readApproval(f, state, gate, joinWords(earlier, words), {});

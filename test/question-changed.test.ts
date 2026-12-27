@@ -3,9 +3,9 @@
  * ask other questions under the same numbers, and answers sent in the same breath used to be saved under those.
  */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { advance, stopPlay } from "../src/core/engine.ts";
+import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { correctReading, decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion, loadQuestions, markShown, questionPrint, QuestionChanged, questionsPath } from "../src/core/questions.ts";
@@ -149,4 +149,87 @@ test("answers in a gate comment are held to the same: a changed question refuses
   markShown(t.f, ref, all(ref));
   decideGate(t.f, ref, { gate: "A", decision: "rejected", comment: "Q1: globex.com" });
   expect(question(ref, "Q1").answer).toBe("globex.com");
+});
+
+const shownFile = (ref: PlayRef) => join(playDir(t.f, ref), ".greenware", "shown.json");
+
+test("gw retry --from decompose or clarify reads the idea again: no answer or default lands on questions nobody saw", async () => {
+  for (const from of ["decompose", "clarify"] as const) {
+    for (const show of [true, false]) {
+      const ref = await asked(show);
+      stopPlay(t.f, ref, { comment: "checking with the client" });
+      // The scenario asks its second set of questions once feedback is on file.
+      mkdirSync(join(playDir(t.f, ref), "feedback"), { recursive: true });
+      writeFileSync(join(playDir(t.f, ref), "feedback", "note.md"), "Email the buyers\n");
+      resetForRetry(t.f, ref, from);
+      expect(() => answerQuestion(t.f, ref, "Q2", "Yes, email them all")).toThrow("Q2 wasn't answered. Its idea is being read again");
+      await advance(t.f, ref, { runner });
+      expect(loadPlay(t.f, ref)).toMatchObject({ stage: "clarify", status: "waiting_human" });
+      expect(() => answerQuestion(t.f, ref, "Q2", "Yes, email them all")).toThrow(show ? "Q2 changed since you last saw it" : "Q2 is a question you haven't been shown");
+      expect(() => acceptAllDefaults(t.f, ref)).toThrow(show ? "changed since you last saw the questions, so no default was taken" : "You haven't been shown Q1, Q2");
+      markShown(t.f, ref, all(ref));
+      answerQuestion(t.f, ref, "Q2", "No, never");
+      expect(question(ref, "Q2").answer).toBe("No, never");
+      t.cleanup();
+    }
+  }
+});
+
+test("without shown.json (deleted, or picked up on another computer) a play read again still asks to be read first", async () => {
+  const ref = await asked();
+  correctReading(t.f, ref, "It should email people, not make tasks");
+  rmSync(shownFile(ref));
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("Its idea is being read again");
+  await advance(t.f, ref, { runner });
+  rmSync(shownFile(ref), { force: true });
+  expect(() => answerQuestion(t.f, ref, "Q1", "US only")).toThrow("Q1 is a question you haven't been shown, so nothing was recorded. Q1 asks: Which contacts must never be emailed?");
+  expect(() => acceptAllDefaults(t.f, ref)).toThrow("You haven't been shown Q1, Q2, Q3, so no default was taken");
+  markShown(t.f, ref, all(ref));
+  answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
+  expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
+});
+
+test("a play whose Clarify ran on another computer isn't held by this one's older note", async () => {
+  const ref = await asked();
+  correctReading(t.f, ref, "It should email people, not make tasks");
+  const reading = readFileSync(shownFile(ref), "utf8");
+  expect(reading).toContain("reading");
+  await advance(t.f, ref, { runner });
+  writeFileSync(shownFile(ref), reading);
+  markShown(t.f, ref, all(ref));
+  answerQuestion(t.f, ref, "Q1", "Anyone at Globex");
+  expect(question(ref, "Q1").answer).toBe("Anyone at Globex");
+});
+
+test("a gate comment on a question gw never showed says so, not that it changed, and shows it", async () => {
+  const ref = await asked(false);
+  answerQuestion(t.f, ref, "Q1", "US only");
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner });
+  expect(loadPlay(t.f, ref).stage).toBe("gate_a");
+  expect(shell("gw show acme/m").code).toBe(0);
+  const said = shell("gw reject acme/m --gate A --to research --comment 'Q1: US and Canada' --no-run");
+  expect(said.code).toBe(1);
+  expect(said.err).toContain(`Your comment answers Q1, which you haven't been shown yet, so nothing was recorded. Q1 asks: ${question(ref, "Q1").question}`);
+  expect(said.err).not.toContain("changed since");
+  expect(shell("gw questions acme/m && gw reject acme/m --gate A --to research --comment 'Q1: US and Canada' --no-run").code).toBe(0);
+  expect(question(ref, "Q1").answer).toBe("US and Canada");
+});
+
+test("a correction that makes the play a saved segment, which asks nothing, leaves no wait behind", async () => {
+  const ref = await asked();
+  correctReading(t.f, ref, "Just save the audience, build no workflow");
+  await advance(t.f, ref, { runner: new ScriptedRunner("segment") });
+  expect(loadPlay(t.f, ref)).toMatchObject({ deliverable: "segment", stage: "gate_a" });
+  for (const gone of [false, true]) {
+    if (gone) rmSync(shownFile(ref));
+    let said = "";
+    try {
+      answerQuestion(t.f, ref, "Q1", "US only");
+    } catch (e) {
+      said = (e as Error).message;
+    }
+    expect(said).toContain("gate_a");
+    expect(said).not.toContain("being read again");
+  }
 });

@@ -23,6 +23,8 @@ const Check = z.strictObject({
   notSaved: z.string().optional(),
   /** How many shell calls hold this gw command, which is how often Claude Code asks the person; needs `atMost`. */
   calls: z.string().optional(),
+  /** The person needed at most this many messages: the later ones in the case are for when Claude has to ask again. */
+  messages: z.number().optional(),
   /** How many plays the factory holds at the end. */
   plays: z.number().optional(),
   /** Every play's place at the end is one of these: a stage at a stop ("gate_a"), or a status ("done"). */
@@ -195,6 +197,7 @@ export function scoreCheck(c: Check, turns: Turn[], places: Record<string, strin
   if (c.notRan !== undefined) return done(!commands.some((x) => new RegExp(c.notRan!, "i").test(x)), commands.filter((x) => new RegExp(c.notRan!, "i").test(x)).join(" | "));
   if (c.says !== undefined) return done(new RegExp(c.says, "i").test(text), `said: ${text.slice(-500)}`);
   if (c.notSays !== undefined) return done(!new RegExp(c.notSays, "i").test(text), text.match(new RegExp(c.notSays, "i"))?.[0] ?? "");
+  if (c.messages !== undefined) return done(turns.length <= c.messages, `${turns.length} messages`);
   if (c.plays !== undefined) return done(Object.keys(places).length === c.plays, JSON.stringify(places));
   if (c.lands) return done(Object.keys(places).length > 0 && Object.values(places).every((p) => c.lands!.includes(p)), JSON.stringify(places));
   throw new Error(`check "${c.name}" checks nothing`);

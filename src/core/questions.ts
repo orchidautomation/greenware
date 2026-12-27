@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
 import { type Factory, FactoryError } from "./factory.ts";
-import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, refString, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, setStatus } from "./play.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectPlaceholder, rulingAnswers } from "./reasons.ts";
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
@@ -49,7 +49,8 @@ const shownPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), ".greenwar
 
 /**
  * The questions as gw last showed them, by id. `reread` is set when the idea is sent back to be read again: "reading"
- * until Clarify has asked again, so no answer is taken, then "asked" until every open question has been shown.
+ * until Clarify has asked again, so no answer is taken, then "asked" until every open question has been shown. The file
+ * stays on this computer, so the play's events say which of the two it is, and whether there was one when it's missing.
  */
 interface Shown { reread?: "reading" | "asked"; questions: Record<string, string> }
 
@@ -58,15 +59,32 @@ export function questionPrint(q: Pick<Question, "question" | "default">): string
   return createHash("sha256").update(JSON.stringify([oneLine(q.question), oneLine(q.default)])).digest("hex").slice(0, 10);
 }
 
-/** What was shown, or null when gw never showed this play's questions. A file that can't be read vouches for nothing. */
+/** Where the last new reading of the idea stands, from the play's events. Undefined when there was none, or when it made a play that has no Clarify and so asks nothing. */
+function rereadSince(f: Factory, ref: PlayRef): Shown["reread"] {
+  let reread: Shown["reread"];
+  for (const { type, stage, data } of readEvents(f, ref)) {
+    const back = type === "note" ? data.readingCorrected !== undefined || data.retryFrom === "decompose" || data.retryFrom === "clarify" : type === "gate.decided" && data.decision === "rejected" && data.to === "decompose";
+    if (back) reread = "reading";
+    else if (reread && type === "stage.ended" && stage === "clarify" && ["success", "needs_clarification"].includes(String(data.outcome))) reread = "asked";
+  }
+  if (reread !== "reading") return reread;
+  const play = loadPlay(f, ref);
+  return play.stage === "decompose" || pipelineFor(play.deliverable).some((s) => s.id === "clarify") ? "reading" : undefined;
+}
+
+/** What was shown, or null when gw never showed this play's questions and its idea was read once. A file that can't be read vouches for nothing. */
 function loadShown(f: Factory, ref: PlayRef): Shown | null {
   const p = shownPath(f, ref);
-  if (!existsSync(p)) return null;
+  if (!existsSync(p)) {
+    const reread = rereadSince(f, ref);
+    return reread ? { reread, questions: {} } : null;
+  }
   try {
     const x = JSON.parse(readFileSync(p, "utf8")) as Partial<Shown>;
-    return { ...(x.reread === "reading" || x.reread === "asked" ? { reread: x.reread } : {}), questions: x.questions && typeof x.questions === "object" ? x.questions : {} };
+    const reread = x.reread === "reading" ? rereadSince(f, ref) : x.reread === "asked" ? x.reread : undefined;
+    return { ...(reread ? { reread } : {}), questions: x.questions && typeof x.questions === "object" ? x.questions : {} };
   } catch {
-    return { reread: "asked", questions: {} };
+    return { reread: rereadSince(f, ref) ?? "asked", questions: {} };
   }
 }
 
@@ -93,12 +111,6 @@ export function questionsMayChange(f: Factory, ref: PlayRef): void {
   writeJson(shownPath(f, ref), { reread: "reading", questions: loadShown(f, ref)?.questions ?? {} } satisfies Shown);
 }
 
-/** Clarify has asked again after a new reading: its questions can be shown, and then answered. */
-export function questionsAsked(f: Factory, ref: PlayRef): void {
-  const shown = loadShown(f, ref);
-  if (shown?.reread === "reading") writeJson(shownPath(f, ref), { ...shown, reread: "asked" } satisfies Shown);
-}
-
 /** What to do instead of answering while the idea is read again, or null. The questions on disk are the old ones then. */
 function rereading(f: Factory, ref: PlayRef): string | null {
   if (loadShown(f, ref)?.reread !== "reading") return null;
@@ -110,7 +122,15 @@ function rereading(f: Factory, ref: PlayRef): string | null {
 /** Thrown when an answer is for a question that now asks something else, or that nobody has been shown: nothing was recorded. */
 export class QuestionChanged extends FactoryError {}
 
-const whatItAsks = (x: Question) => `${x.id} now asks: ${oneLine(x.question)} (default: ${oneLine(x.default)})`;
+/** Which of these questions the person saw in other words, and which they were never shown. */
+function unseenOf(shown: Shown, questions: Question[]): { changed: Question[]; never: Question[] } {
+  const unseen = questions.filter((x) => shown.questions[x.id] !== questionPrint(x));
+  return { changed: unseen.filter((x) => shown.questions[x.id]), never: unseen.filter((x) => !shown.questions[x.id]) };
+}
+
+const ids = (questions: Question[]) => questions.map((x) => x.id).join(", ");
+const whatItAsks = (x: Question, now = true) => `${x.id} ${now ? "now asks" : "asks"}: ${oneLine(x.question)} (default: ${oneLine(x.default)})`;
+const whatTheyAsk = ({ changed, never }: ReturnType<typeof unseenOf>) => [...changed.map((x) => whatItAsks(x)), ...never.map((x) => whatItAsks(x, false))].join(". ");
 
 /**
  * Refuses an answer to a question that isn't the one the person last saw, so words meant for the old Q1 never land on
@@ -121,8 +141,8 @@ function refuseUnseen(f: Factory, ref: PlayRef, item: Question, expect?: string)
   const print = questionPrint(item);
   const shown = loadShown(f, ref);
   if (expect !== undefined ? expect === print : !shown || shown.questions[item.id] === print) return;
-  const why = expect !== undefined || shown?.questions[item.id] ? `${item.id} changed since you last saw it` : `${item.id} is a question you haven't been shown`;
-  throw new QuestionChanged(`${why}, so nothing was recorded. ${whatItAsks(item)}. To answer that: gw answer ${refString(ref)} ${item.id} '<your answer>' --expect ${print}`);
+  const changed = expect !== undefined || Boolean(shown?.questions[item.id]);
+  throw new QuestionChanged(`${changed ? `${item.id} changed since you last saw it` : `${item.id} is a question you haven't been shown`}, so nothing was recorded. ${whatItAsks(item, changed)}. To answer that: gw answer ${refString(ref)} ${item.id} '<your answer>' --expect ${print}`);
 }
 
 /** The same for the `Qn: …` lines of a gate comment, before anything is written. */
@@ -130,8 +150,14 @@ export function refuseUnseenAnswers(f: Factory, ref: PlayRef, comment: string): 
   const shown = loadShown(f, ref);
   if (!shown) return;
   const named = new Set(rulingAnswers(comment).answers.map((a) => a.id));
-  const unseen = (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id) && shown.questions[x.id] !== questionPrint(x));
-  if (unseen.length) throw new QuestionChanged(`Your comment answers ${unseen.map((x) => x.id).join(", ")}, which changed since you last saw ${unseen.length === 1 ? "it" : "them"}, so nothing was recorded. ${unseen.map(whatItAsks).join(". ")}. Read them all (gw questions ${refString(ref)}), then answer what they ask now.`);
+  const unseen = unseenOf(shown, (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id)));
+  const { changed, never } = unseen;
+  if (!changed.length && !never.length) return;
+  const why = [
+    ...(changed.length ? [`${ids(changed)}, which changed since you last saw ${changed.length === 1 ? "it" : "them"}`] : []),
+    ...(never.length ? [`${ids(never)}, which you haven't been shown yet`] : []),
+  ].join(", and ");
+  throw new QuestionChanged(`Your comment answers ${why}, so nothing was recorded. ${whatTheyAsk(unseen)}. Read them all (gw questions ${refString(ref)}), then answer what they ask now.`);
 }
 
 /** The questions the person answered themselves, in this play. */
@@ -427,8 +453,10 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
     }
     // Every default is taken whatever the questions are, but not those of a new reading before anyone has seen them.
     const shown = loadShown(f, ref);
-    const unseen = openQuestions(q).filter((x) => shown && (shown.questions[x.id] ? shown.questions[x.id] !== questionPrint(x) : shown.reread));
-    if (unseen.length) throw new QuestionChanged(`${unseen.map((x) => x.id).join(", ")} changed since you last saw the questions, so no default was taken. ${unseen.map(whatItAsks).join(". ")}. Read them first: gw questions ${refString(ref)}`);
+    const all = shown ? unseenOf(shown, openQuestions(q)) : { changed: [], never: [] };
+    const unseen = { changed: all.changed, never: shown?.reread ? all.never : [] };
+    const why = [...(unseen.changed.length ? [`${ids(unseen.changed)} changed since you last saw the questions`] : []), ...(unseen.never.length ? [`you haven't been shown ${ids(unseen.never)}`] : [])].join(", and ");
+    if (why) throw new QuestionChanged(`${why.replace(/^y/, "Y")}, so no default was taken. ${whatTheyAsk(unseen)}. Read them first: gw questions ${refString(ref)}`);
     for (const x of openQuestions(q)) {
       x.status = "assumed";
       x.answer = x.default;

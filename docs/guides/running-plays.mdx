@@ -526,7 +526,7 @@ After Build, and again at Verify, the engine reads the draft and checks what eac
 
 ### Approve with a condition
 
-Approving does something at once: Gate A starts Build, Gate B publishes. So `gw` never guesses that you meant yes. A `--comment` passes only when all of it is a plain yes, such as "yes", "looks good", "ship it", "go ahead", "no objections" or 👍. At Gate A it may also be [your rulings](#when-the-planner-needs-a-ruling) on what the planner left open. No comment at all is fine too.
+Approving does something at once: Gate A starts Build, Gate B publishes. So `gw` never guesses that you meant yes. A `--comment` passes only when all of it is a plain yes, such as "yes", "looks good", "ship it", "go ahead", "no objections" or 👍. "Yes, build it as it is" is one at Gate A only, and "Yes, publish it as it is" at Gate B only. At Gate A it may also be [your rulings](#when-the-planner-needs-a-ruling) on what the planner left open. No comment at all is fine too.
 
 Anything else approves nothing, starts nothing and spends nothing. `gw` prints two commands, and you pick one:
 

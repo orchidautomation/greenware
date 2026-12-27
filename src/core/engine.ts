@@ -19,7 +19,7 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsAsked, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -1481,7 +1481,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.stage === "document") stampBriefs(f, play);
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
-  if (play.stage === "clarify") questionsAsked(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId);
   return afterSuccess(f, play);
@@ -1563,9 +1562,12 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     stage = from;
   }
   if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
-  // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
+  // Starting over at Clarify (or before it) gives Clarify a fresh round budget, and it may ask something else.
   const freshRounds = from === "decompose" || from === "clarify";
-  if (freshRounds) clearRounds(playDir(f, play));
+  if (freshRounds) {
+    clearRounds(playDir(f, play));
+    questionsMayChange(f, play);
+  }
   const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};

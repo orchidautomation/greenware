@@ -14,7 +14,7 @@ test("the set holds every kind of conversation, and every check checks one thing
   for (const c of cases) {
     if (c.scenario) expect(existsSync(join(import.meta.dir, "..", "fixtures", "scripted", c.scenario)), c.id).toBe(true);
     for (const k of c.checks) {
-      const what = [k.ran, k.notRan, k.says, k.notSays, k.plays, k.lands, k.judge, k.calls, k.saved, k.notSaved].filter((x) => x !== undefined);
+      const what = [k.ran, k.notRan, k.says, k.notSays, k.messages, k.plays, k.lands, k.judge, k.calls, k.saved, k.notSaved].filter((x) => x !== undefined);
       expect(what.length, `${c.id}: ${k.name}`).toBe(1);
       for (const p of [k.ran, k.notRan, k.says, k.notSays, k.calls, k.saved, k.notSaved]) if (p !== undefined) expect(() => new RegExp(p)).not.toThrow();
       expect((k.turn ?? 1) <= c.person.length, `${c.id}: ${k.name}`).toBe(true);
@@ -88,6 +88,8 @@ test("a case's own checks pass and fail on what happened", () => {
   expect(score({ says: "1,?300", turn: 2 })).toBe(true);
   expect(score({ notSays: "guess" })).toBe(false);
   expect(score({ plays: 1 })).toBe(true);
+  expect(score({ messages: 2 })).toBe(true);
+  expect(score({ messages: 1 })).toBe(false);
   expect(score({ lands: ["gate_b"] })).toBe(false);
   expect(score({ says: "x", turn: 3 })).toBe(false);
   expect(score({ calls: "^gw retry", atMost: 1 })).toBe(false);

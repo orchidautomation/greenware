@@ -17,7 +17,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/(is|are) left from an earlier client\b/, "gw-client-add-says-an-id-still-has-an-earlier-clients-files"],
   [/^factory\.yaml in .* is invalid\b/, "factoryyaml--is-invalid"],
   [/^(GW_CLAY|GW_RUNNER) must be one of\b/, "gw_clay-must-be-one-of-live-twin-exit-2"],
-  [/changed since you last saw (it|them|the questions)\b|is a question you haven't been shown/, "q1-changed-since-you-last-saw-it"],
+  [/changed since you last saw (it|them|the questions)\b|ou haven't been shown/, "q1-changed-since-you-last-saw-it"],
   [/Its idea is being read again, so its questions may change/, "its-idea-is-being-read-again-so-its-questions-may-change"],
   [/^the disk is full\b/, "the-disk-is-full-couldnt-write-in-"],
   [/^no permission to use\b|is on a read-only disk/, "no-permission-to-use-"],

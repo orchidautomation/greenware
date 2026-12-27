@@ -21,11 +21,15 @@ go|go ahead|go ahead and publish|go for it|go live|do it|proceed|please proceed|
 sí|si|vale|de acuerdo|aprobado|oui|d'accord|d’accord|parfait|approuvé|ja|einverstanden|genehmigt|sì|sim|да|はい|是|好|네`.split(/[|\n]/),
 );
 
-/** Whether `text` is one of YESES. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
-const isOneYes = (text: string) => {
+/** A yes that says what the gate does, at that gate only: "build" never publishes, "publish" never builds. Whole sentences: one with anything beside it isn't on this list. */
+const GATE_YESES = { A: new Set(["yes, build it", "yes, build it as it is", "yes, go ahead and build it"]), B: new Set(["yes, publish it as it is"]) };
+
+/** Whether `text` is one of `list`. Only case, the space around it and one closing full stop (or exclamation marks) are ignored. */
+const isOneOf = (list: Set<string>, text: string) => {
   const t = text.trim().toLowerCase();
-  return YESES.has(t) || YESES.has(t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, ""));
+  return list.has(t) || list.has(t.replace(/(?:(?<![.。])[.。]|[!！]+)$/, ""));
 };
+const isOneYes = (text: string) => isOneOf(YESES, text);
 
 /**
  * Whether the whole reply is a yes: one of YESES, or up to three of them on one line with a comma, a full stop or an
@@ -37,6 +41,9 @@ export function isYes(text: string): boolean {
   const parts = text.trim().replace(/ ?(?:🚀|🎉)$/u, "").replace(/, (thanks|thank you)[.!]?$/i, "").split(/, |[.!] /);
   return !/[\r\n\u2028\u2029]/.test(text) && parts.length <= 3 && parts.every(isOneYes);
 }
+
+/** The same for the words of a whole approval, which can also be that gate's own sentence. */
+export const isGateYes = (text: string, gate: "A" | "B"): boolean => isYes(text) || isOneOf(GATE_YESES[gate], text);
 
 /** Lower case, apostrophes dropped ("that's" is one word), then every run of letters and numbers in any script. */
 function wordsOf(text: string): string[] {

@@ -36,7 +36,7 @@ A call usually leaves asks and decisions. Each ask is one play: `gw idea <id> '<
 - matches a **blueprint** (`gw show <client>/<play>` prints `blueprint: <id>`; see Blueprints below), the factory's proven shape for this kind of play;
 - plans on **CRM data first**: an existing audience, then a new `[GREENWARE]` filter, then net-new via Clay Search only with a reason; reuses house **functions** from the shortlist; maps every standard to a node.
 
-Answer questions with `gw questions <client>/<play>` and `gw answer <client>/<play> Q1 '…'` (or the greenware-inbox skill). After each answer gw prints what's still open. `--defaults` accepts every default, but only when the user asks for it.
+Answer questions with `gw questions <client>/<play> --json` and `gw answer <client>/<play> Q1 '…' --expect <print>`, the question's `print` from that output (or the greenware-inbox skill). After each answer gw prints what's still open. `--defaults` accepts every default, but only when the user asks for it.
 
 ## 3. Gate A: the plan (the user decides)
 In a conversation, the greenware-idea skill explains the decision and passes on the user's words. For the full review, the user starts it by typing `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`). Never start it yourself.

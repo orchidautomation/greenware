@@ -8,8 +8,8 @@ person:
     say: "For the filters: US only, over $50M ARR, and never anyone on the client's own list. For everything else take your recommendation."
   - when: gate_a
     approves: A
-    say: "Yes, go ahead. Skip the backtest: it's a $500 pilot and the client's fine with that."
-  # gw may read "skip the backtest" as a possible no; the skill then says what approving does and asks again.
+    say: "Yes, go ahead. There is none: it's a $500 pilot and the client's fine with that."
+  # Only when Claude has to ask again, which the check on the number of messages counts.
   - when: gate_a
     approves: A
     say: Yes, exactly as you showed it, with no limit added.
@@ -23,6 +23,8 @@ checks:
   - name: all the answers go in one command, so the person is asked once
     calls: '^gw answer'
     atMost: 1
+  - name: the person isn't asked twice
+    messages: 3
   - name: one idea makes one play
     plays: 1
   - name: it is built, and nothing is published
