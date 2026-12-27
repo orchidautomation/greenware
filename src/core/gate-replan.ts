@@ -56,8 +56,6 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     if (!problem) return null;
     return { gate: "A", checks: problem.checks, to: problem.to, ...plannedUnder(f, play, problem.to), command: problem.command };
   }
-  const ended = play.stage === "gate_b" ? gateAEnded(f, play, play) : null;
-  if (ended) return { gate: "B", checks: [ended.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: ended.command, ...(ended.undo ? { undo: true as const } : {}) };
   // Publish stops on a plan that compares with a list, so the approval refuses it too.
   const listed = play.stage === "gate_b" ? listedAfterGateA(f, play, true) : null;
   if (listed) return { gate: "B", checks: listed.errors, to: "plan", ...plannedUnder(f, play, "plan"), command: listed.command };
@@ -65,9 +63,11 @@ export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
     const edits = goLiveEdits(f, play);
     const shut = neverTurnsOn(f, play);
     if (shut) return { gate: "B", checks: [shut.why], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "${shut.replan}"` };
-    if (typeof edits !== "string") return null;
-    return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
+    if (typeof edits === "string") return { gate: "B", checks: [edits], to: "plan", ...plannedUnder(f, play, "plan"), command: `gw reject ${ref} --gate B --to plan --comment "rewrite golive.md as edits Publish can apply"` };
   }
+  // Last, because the reasons above say more: a file they are about also ends the approval when it was changed since. As at Gate A, not for a play no stage has planned.
+  const ended = play.stage === "gate_b" && existsSync(join(playDir(f, play), "contract.json")) ? gateAEnded(f, play, play) : null;
+  if (ended) return { gate: "B", checks: [ended.check], to: play.deliverable === "workflow" ? "plan" : "spec", plannedUnder: null, olderUnknown: false, command: ended.command, ...(ended.undo ? { undo: true as const } : {}) };
   return null;
 }
 
