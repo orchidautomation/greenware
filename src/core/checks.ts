@@ -32,7 +32,7 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
 import { rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
 import { SETTINGS_NODE } from "./open-settings.ts";
-import { assumptionReader, draftTriggerTypes, type Earned, isCommand, nodeTestError, provenNodes, recordRealRows, restsOn, rowlessPassErrors, runNodes, type RunRead, runsOnSnapshot, stopOf, type Supply, testRunsOf, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls, whereStopped } from "./verify-evidence.ts";
+import { assumptionReader, draftTriggerTypes, type Earned, endOf, isCommand, nodeTestError, provenNodes, recordRealRows, restsOn, type RowEnd, rowlessPassErrors, runNodes, type RunRead, runsOnSnapshot, type Supply, testRunsOf, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls, whereStopped } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
@@ -522,13 +522,14 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const onDraft = runsOnSnapshot(f, play, wf, snap.snapshotId);
   const { runs, unnamed } = testRunsOf(f, play, Date.parse(snap.takenAt));
   const startedRuns = new Map([...runs.filter((x) => onDraft.has(x.runId) || x.at >= Date.parse(snap.takenAt)), ...receipts].map((x) => [x.runId, x.rowId]));
-  const ends: Parameters<typeof whereStopped>[0][number][] = [];
+  const sent = new Map(runs.map((x) => [x.runId, x.at]));
+  const ends: RowEnd[] = [];
   const setup = new Set(Object.entries(snap.draftNodes ?? {}).filter(([, n]) => n.nodeType === "merge" || n.name === SETTINGS_NODE).map(([id]) => id));
   for (const [runId, rowId] of startedRuns) {
     const read = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
     throwIfClayUnavailable(read);
     const run = read.exitCode === 0 ? (read.json as RunRead | undefined) : undefined;
-    if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", stop: stopOf(run, setup) });
+    if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", ...endOf(run, setup, sent.get(runId)) });
   }
   recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length });
   const artifactsHash = functionEvidenceHash(dir);

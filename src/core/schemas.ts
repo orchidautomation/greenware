@@ -915,10 +915,13 @@ export const Verification = z.object({
    * Written by the engine from every test run it has a receipt for on this draft, cited by Verify or not: the step where the
    * most rows failed (empty when Clay named none), and `failed` when more failed elsewhere. `kind: other`: not real records.
    * `others`: the other test rows, when real records failed. `first`: no row got past the first step, so none was tested.
+   * `passedLater`: how many of `rows` passed in a run after their last failure; `morePassedLater`, of the ones that failed elsewhere.
    */
   stopped: z.object({
     step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
-    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(), others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive() }).optional(),
+    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(),
+    passedLater: z.number().int().positive().optional(), morePassedLater: z.number().int().positive().optional(),
+    others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive(), passedLater: z.number().int().positive().optional() }).optional(),
   }).optional().catch(undefined),
   /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
   runsUnread: z.number().int().positive().optional().catch(undefined),

@@ -183,12 +183,13 @@ Type no standards to publish without them (blank = wait) ›
 
 A plan that has to be planned again can't be approved, so the popup says that first, lists the failed checks and offers only `[r]eject · [s]kip`. Your words go back with it to the stage that has to run again.
 
-When the review is taller than the popup, the play and its client, what approving does, the cost and the warnings stay beside the prompt. A long list is counted: `u` pages up to it. The line above the prompt says how much is out of sight. `u` and Enter page up, `d` and Enter page down:
+When the review is taller than the popup, the play and its client, what approving does, the cost and the warnings stay beside the prompt. At Gate B those include test records that failed, whether they passed in a later run, test runs Greenware couldn't read, and checks that rest only on step tests, on a file nobody vouched for or on rows copied from earlier runs. A long list is counted: `u` pages up to it. The line above the prompt says how much is out of sight. `u` and Enter page up, `d` and Enter page down:
 
 ```
 Gate B · acme/lookalikes · Acme
 Approving: 44/run measured · publishes snapshot wfs_twin_1 · twin Clay · ws_demo
-! Over a cost cap: A9 · 12 of 20 checks didn't pass (2 failed)
+! Over a cost cap: A9 · 12 of 20 checks didn't pass (2 failed) · 1 of 3 real records failed in testing · 2 checks
+  confirmed only by step tests
 ↑ 63 more lines above: u, then Enter
 type approve · [r]eject · [s]kip ›
 ```

@@ -5,9 +5,9 @@ import type { Factory } from "./factory.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
-import { oneLineOf } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { playDir, type PlayRef } from "./play.ts";
+import { oneLine } from "./reasons.ts";
 import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
 import { errorShown } from "./secrets.ts";
 import { snapshotOf } from "./snapshot.ts";
@@ -107,7 +107,8 @@ const COPIED = "on rows copied from earlier runs, which Greenware can't show are
 
 /** The passes that need a person's reason to publish, like an unverified check: nothing anybody can vouch for confirmed them. */
 export const WEAK = ["step_test", "file", "copied", "unread"] as const satisfies readonly Proof[];
-export type Weak = Readonly<Record<(typeof WEAK)[number], readonly string[]>>;
+type Weakest = (typeof WEAK)[number];
+export type Weak = Readonly<Record<Weakest, readonly string[]>>;
 
 /** Those checks by name, in the words every place that asks for the reason uses; empty when there are none. */
 export function weakWords(weak: Weak): string[] {
@@ -159,9 +160,19 @@ export function confirmedLine(c: Confirmed): string {
 export const confirmedCounts = (c: Confirmed): string => [`${c.by.records.length} of ${checks(c.total)} confirmed on real records`, ...otherCounts(c)].join(", ");
 
 const cut = (s: string, max: number) => {
-  const line = oneLineOf(s).replaceAll(" · ", ", ").replace(/[.\s]+$/, "");
+  const line = oneLine(s).replaceAll(" · ", ", ").replace(/[.\s]+$/, "");
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
+
+/** What became of rows that failed, once some of them passed after it; nothing to add when none did. */
+const sinceThen = (failed: number, later = 0): string[] => {
+  if (!later) return [];
+  if (later === failed) return [failed === 1 ? "It passed in a later run." : `All ${failed} of them passed in a later run.`];
+  return [`${later} of them passed in a later run; ${failed - later} ${failed - later === 1 ? "has" : "have"} not passed since.`];
+};
+
+/** Every row that failed passed in a later run, so none is an open problem. */
+const allPassedLater = (s: NonNullable<Confirmed["stopped"]>): boolean => (s.passedLater ?? 0) + (s.morePassedLater ?? 0) === (s.failed ?? s.rows) && (s.others?.passedLater ?? 0) === (s.others?.rows ?? 0);
 
 /** Where test rows stopped, cited by Verify or not, and how many runs nobody could read; null when every run on this draft went through. */
 function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
@@ -172,9 +183,10 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const which = s.rows === s.of ? (s.of === 1 ? `the 1 ${rows(1)} that was run` : `all ${s.of} ${rows(s.of)} that were run`) : `${s.rows} of the ${s.of} ${rows(s.of)} that were run`;
   const more = (s.failed ?? s.rows) - s.rows;
   const parts = [
-    `It stopped at ${s.step ? `"${s.step}"` : "a step Clay didn't name"}${s.first ? ", the first step" : ""}: ${which} failed there${s.error ? ` (${cut(errorShown(s.error), 200)})` : ""}.`,
-    ...(more ? [`${more} more failed at other steps.`] : []),
-    ...(s.others ? [`${s.others.rows} of the ${s.others.of} other test rows that were run failed too.`] : []),
+    `It stopped at ${s.step ? `"${oneLine(s.step)}"` : "a step Clay didn't name"}${s.first ? ", the first step" : ""}: ${which} failed there${s.error ? ` (${cut(errorShown(s.error), 200)})` : ""}.`,
+    ...sinceThen(s.rows, s.passedLater),
+    ...(more ? [`${more} more failed at other steps.`, ...sinceThen(more, s.morePassedLater)] : []),
+    ...(s.others ? [`${s.others.rows} of the ${s.others.of} other test rows that were run failed too.`, ...sinceThen(s.others.rows, s.others.passedLater)] : []),
   ];
   const sent = s.first ? play.firstStepSent : undefined;
   if (sent && sent.step === s.step && sent.error === s.error && existsSync(join(playDir(f, play), "plan.md")) && sent.plan === planHash(f, play)) {
@@ -192,6 +204,25 @@ export function confirmedOpening(f: Factory, play: PlayState): string[] {
   if (!c) return [];
   const warning = stoppedLine(f, play, c);
   return [confirmedLine(c), ...(warning ? [warning] : [])];
+}
+
+/** The same warning, and the checks nobody can vouch for, in the few words the popup has room for beside its prompt. */
+export function confirmedInShort(c: Confirmed): string[] {
+  const s = c.stopped;
+  const failed = (n: number, of: number, what: string, later = 0) => {
+    const since = later === n ? ", and passed in a later run" : later ? `, and ${n - later} ${n - later === 1 ? "has" : "have"} not passed since` : "";
+    return `${n} of ${of} ${what}${of === 1 ? "" : "s"} failed in testing${since}`;
+  };
+  const weak = (proof: Weakest, words: string) => (c.by[proof].length ? [`${checks(c.by[proof].length)} ${words}`] : []);
+  return [
+    ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
+    ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
+    ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
+    ...weak("step_test", c.by.step_test.length === 1 ? "confirmed only by a step test" : "confirmed only by step tests"),
+    ...weak("file", "passed only on a file nobody vouched for"),
+    ...weak("copied", "passed only on rows copied from earlier runs"),
+    ...weak("unread", "passed on something Greenware couldn't read"),
+  ];
 }
 
 /** What approving starts, in a sentence; the go-live section below it has every value. */
@@ -215,7 +246,7 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
   const others = otherCounts(c, false);
   // "0 of 10" already says that every check is unconfirmed.
   const rest = !others.length || c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
-  const why = !c.stopped && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
+  const why = (!c.stopped || allPassedLater(c.stopped)) && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
   return [...opening, rest, why, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
 }
 

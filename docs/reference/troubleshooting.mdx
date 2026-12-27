@@ -791,7 +791,7 @@ A play that reached Gate B under an older Greenware shows the line too, worked o
 It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
 ```
 
-Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment '<what to fix>'`.
+Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. The line then adds `2 of them passed in a later run; 1 has not passed since`, or `All 3 of them passed in a later run` when no failure is left open. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment '<what to fix>'`.
 
 A run Greenware couldn't read was deleted in Clay, hadn't finished, or was started by a call whose answer never named it.
 

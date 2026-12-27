@@ -5,6 +5,7 @@ import { clayx, extractTestRuns } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { playLine, showJson } from "../src/cli/views.ts";
 import { landedText } from "../src/cli/decide.ts";
+import { forReader } from "../src/cli/next-words.ts";
 import { confirmedChecks, confirmedLine, confirmedLines, confirmedOpening, noteConfirmed, planHash, playNow } from "../src/core/confirmed.ts";
 import { isRealOrigin } from "../src/core/coverage.ts";
 import { advance } from "../src/core/engine.ts";
@@ -18,11 +19,11 @@ import { saveMadeEvents } from "../src/core/made-guard.ts";
 import { notePersonRows } from "../src/core/person-rows.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, refString, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBReport, gateReviewLines, gateSummary } from "../src/core/review.ts";
+import { gateBReport, gateInShort, gateReviewLines, gateSummary } from "../src/core/review.ts";
 import type { PlayState, Verification } from "../src/core/schemas.ts";
 import { personRowFiles } from "../src/core/test-rows.ts";
 import { stepTestRefusal } from "../src/core/trigger-plan.ts";
-import { confirmGuide, reportHash, restsOn, verifyRunEvidence, verifySources, whereStopped } from "../src/core/verify-evidence.ts";
+import { confirmGuide, reportHash, restsOn, testRunsOf, verifyRunEvidence, verifySources, whereStopped } from "../src/core/verify-evidence.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -66,9 +67,10 @@ async function answering<T>(change: (args: readonly string[], r: Answer) => Answ
  * and passes three events Greenware made, and a check that cites rows cites all six. `then` runs before the engine reads it.
  * `csv`: the rows are three invented companies in a file the agent uploads. `copied`: Clay lists the rows as copies of a run.
  * `failed`: the runs that end failed at "Rank", with this error, by place; `extra` adds a first run of row 1 that the
- * report leaves out, and `unreadable` makes that one's read fail.
+ * report leaves out, and `unreadable` makes that one's read fail. `again`: every row is run a second time, and the report
+ * cites that run alone; `failedAgain` are the rows that fail then too.
  */
-async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; citeRuns?: boolean; made?: boolean; csv?: boolean; copied?: boolean; failed?: number[]; error?: string; extra?: boolean; unreadable?: boolean; then?: (dir: string, f: TempFactory["f"], ref: PlayRef) => void }) {
+async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; citeRuns?: boolean; made?: boolean; csv?: boolean; copied?: boolean; failed?: number[]; error?: string; extra?: boolean; unreadable?: boolean; again?: boolean; failedAgain?: number[]; then?: (dir: string, f: TempFactory["f"], ref: PlayRef) => void }) {
   const t = tempFactory();
   temps.push(t);
   const { f } = t;
@@ -105,6 +107,11 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
     ran(row));
   // Clay's answers, changed on the way: the simulator fails a step for every row or none, and copies no row of a run.
   const failing = new Set((o.failed ?? []).map((i) => runs[i]!.runId));
+  if (o.again) {
+    const second = real.flatMap(ran);
+    for (const i of o.failedAgain ?? []) failing.add(second[i]!.runId);
+    runs.splice(0, runs.length, ...second);
+  }
   const [skipped] = o.extra ? runs.splice(0, 1, ...ran(real[0]!)) : [];
   const answer = (args: readonly string[], r: { exitCode: number; stdout: string; stderr: string }) => {
     const command = args.slice(0, 3).join(" ");
@@ -145,7 +152,7 @@ async function verified(o: { first?: string; ranked?: boolean; checks: Check[]; 
   o.then?.(dir, f, ref);
   const errors = (await answering(answer, () => verifyRunEvidence(f, play))).join("\n");
   const report = JSON.parse(readFileSync(join(dir, "verification.json"), "utf8")) as Verification;
-  return { f, ref, play, dir, errors, report, trigger, rows: real };
+  return { f, ref, play, dir, errors, report, trigger, workflowId: wf, rows: real };
 }
 
 describe("a step test is its own result (ORCHID-782)", () => {
@@ -319,7 +326,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     const play = atGateB(v);
     expect(gateReviewLines(v.f, play, "B").slice(0, 2)).toMatchObject([{ text: FIRST, tone: "heading" }, { text: WARNING, tone: "warn" }]);
     expect(gateSummary(v.f, play, "B")).toStartWith(`${FIRST} ${WARNING.slice(0, -1)}`);
-    expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING}"`);
+    expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING.replaceAll('"', '\\"')}" Then `);
     // A message kept with the first line alone, or with neither, is shown with both.
     for (const statusMessage of [`Gate B: ${FIRST} · approve publishing wf_1`, "Gate B: approve publishing wf_1"]) {
       const old = { ...play, statusMessage };
@@ -339,7 +346,77 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     expect(v.errors).toBe("");
     expect(v.report.runs).toHaveLength(3);
     expect(v.report.stopped).toMatchObject({ step: "Rank", rows: 1, of: 3 });
-    expect(confirmedOpening(v.f, v.play)[1]).toStartWith('It stopped at "Rank": 1 of the 3 real records');
+    // Three passed at the end, so the failure isn't an open problem.
+    expect(confirmedOpening(v.f, v.play)[1]).toBe('It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). It passed in a later run.');
+  }, 60_000);
+
+  test("records that failed once and passed when Verify ran them again are said to have passed; one that still fails is not", async () => {
+    const fixed = await verified({ failed: [0, 1, 2], again: true, checks: THREE });
+    expect(fixed.errors).toBe("");
+    expect(confirmedOpening(fixed.f, fixed.play)).toEqual([FIRST, 'It stopped at "Rank": all 3 real records that were run failed there (no owner). All 3 of them passed in a later run.']);
+    expect(gateInShort(fixed.f, atGateB(fixed), "B").warnings).toContain("3 of 3 real records failed in testing, and passed in a later run");
+
+    const part = await verified({ failed: [0, 1, 2], again: true, failedAgain: [2], checks: reached });
+    expect(part.errors).toBe("");
+    expect(part.report.stopped).toMatchObject({ rows: 3, of: 3, passedLater: 2 });
+    expect(confirmedOpening(part.f, part.play)[1]).toBe('It stopped at "Rank": all 3 real records that were run failed there (no owner). 2 of them passed in a later run; 1 has not passed since.');
+    expect(gateInShort(part.f, atGateB(part), "B").warnings).toContain("3 of 3 real records failed in testing, and 1 has not passed since");
+  }, 60_000);
+
+  test("the popup's short warnings name failed records, unread runs, and checks nobody can vouch for", async () => {
+    const short = (v: Awaited<ReturnType<typeof verified>>) => gateInShort(v.f, atGateB(v), "B").warnings;
+    const v = await verified({ failed: [0], checks: reached });
+    expect(short(v)).toContain("1 of 3 real records failed in testing");
+    expect(short(v).join()).not.toContain("confirmed only");
+    edit(v, "verification.json", (r) => { r.runsUnread = 2; r.stopped.others = { rows: 1, of: 2 }; });
+    expect(short(v)).toContain("1 of 2 other test rows failed in testing");
+    expect(short(v)).toContain("2 test runs couldn't be read");
+    edit(v, "verification.json", (r) => { r.verdicts[0].status = "step_tested"; r.verdicts[1].confirmedBy = "file"; r.verdicts[2].confirmedBy = "copied"; });
+    expect(short(v)).toContain("1 check confirmed only by a step test");
+    expect(short(v)).toContain("1 check passed only on a file nobody vouched for");
+    expect(short(v)).toContain("1 check passed only on rows copied from earlier runs");
+    edit(v, "verification.json", (r) => { r.verdicts[0] = { ...r.verdicts[0], status: "passed", unread: "x" }; delete r.stopped; delete r.runsUnread; });
+    expect(short(v)).toContain("1 check passed on something Greenware couldn't read");
+    expect(short(v).join()).not.toContain("in testing");
+  }, 60_000);
+
+  test("a quote in Clay's error stays part of the line to say word for word", async () => {
+    const v = await verified({ failed: [0], error: 'no field "Owner" Then nothing', checks: reached });
+    expect(v.errors).toBe("");
+    const { reason } = nextStep(v.f, savePlay(v.f, { ...atGateB(v), verifiedReportHash: reportHash(v.f, v.play) }));
+    const quoted = /word for word: ("(?:[^"\\]|\\.)*") Then /.exec(reason)?.[1];
+    const said = confirmedOpening(v.f, v.play).join(" ");
+    expect(JSON.parse(quoted!)).toBe(said);
+    // A person at the terminal reads it as it is.
+    expect(forReader({ reason, command: null } as never).reason).toStartWith(`${said} Then: Gate B is your decision`);
+  }, 60_000);
+
+  test("control characters in an error are neither saved nor put in the README", async () => {
+    const v = await verified({ failed: [0], error: "\u001b[31mno\u0007 owner\u202e\u001b]0;title\u0007", checks: reached });
+    expect(v.errors).toBe("");
+    expect(v.report.stopped!.error).toBe("no owner");
+    // One an earlier Greenware saved as it was.
+    edit(v, "verification.json", (r) => { Object.assign(r.stopped, { step: "Ra\u001b[2Jnk", error: "no\u0007 owner" }); });
+    mkdirSync(join(v.dir, "deliverables"), { recursive: true });
+    writeFileSync(join(v.dir, "deliverables", "README.md"), "# Weekly wins\n");
+    noteConfirmed(v.f, v.play);
+    const readme = readFileSync(join(v.dir, "deliverables", "README.md"), "utf8");
+    expect(readme).toContain('It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner).');
+    expect(readme).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202e]/);
+  }, 60_000);
+
+  test("a test on simulated Clay is no run of a live draft: a play rehearsed there keeps that workflow, and may run it again", async () => {
+    const v = await verified({ checks: reached });
+    const since = Date.now(); // the play has moved to live Clay, and its draft there was just recorded
+    const r = clayx(["workflows", "test-data", "run", v.workflowId, "--trigger", v.trigger, "--rows", v.rows[0]!], { factory: v.f, client: loadClient(v.f, "acme"), play: v.ref, mode: "twin", stage: "verify" });
+    expect(r.exitCode).toBe(0);
+    const cut = { phase: "started", callId: "c1", ts: new Date().toISOString(), deadline: "2020-01-01T00:00:00.000Z", play: refString(v.ref), stage: "verify", mode: "twin", args: ["workflows", "test-data", "run", v.workflowId, "--rows", "r1,r2"], class: "spend", pid: 1, host: "elsewhere" };
+    appendFileSync(ledgerPath(v.f, "acme"), `${JSON.stringify(cut)}\n`);
+    const here = testRunsOf(v.f, v.play, since);
+    expect(here.runs.filter((x) => x.at >= since)).toHaveLength(1);
+    expect(here.unnamed).toBe(2);
+    v.f.config.clay = "live";
+    expect(testRunsOf(v.f, v.play, since)).toEqual({ runs: [], unnamed: 0 });
   }, 60_000);
 
   test("a run that can't be read is counted as unread, and so is one Clay never named", async () => {
@@ -417,6 +494,22 @@ describe("a real record whose first step failed was not tested (ORCHID-782)", ()
     expect(whereStopped([end("r1", at("Rank", false)), end("m1", at("Rank", false), "file"), end("m2", null, "other")], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false, others: { rows: 1, of: 2 } });
     expect(whereStopped([end("r1", at("", false))], 1)).toMatchObject({ step: "", rows: 1 });
     expect(whereStopped([end("r1", null)], 1)).toBeUndefined();
+  });
+
+  test("a record passed later only when its newest run did, and a step with one that never passed is named first", () => {
+    const end = (rowId: string, step: string | null, at?: number, over: object = {}) => ({ rowId, supply: "real" as const, stop: step === null ? null : { step, first: false }, passed: step === null, ...(at === undefined ? {} : { at }), ...over });
+    expect(whereStopped([end("r1", null, 2), end("r1", "Rank", 1)], 1)).toEqual({ step: "Rank", rows: 1, of: 1, first: false, passedLater: 1 });
+    expect(whereStopped([end("r1", "Rank", 1), end("r1", null, 2), end("r1", "Rank", 3)], 1)).not.toHaveProperty("passedLater");
+    // The pass came first, at the same time or at a time nobody knows, or real Clay would have failed it.
+    expect(whereStopped([end("r1", "Rank", 2), end("r1", null, 1)], 1)).not.toHaveProperty("passedLater");
+    expect(whereStopped([end("r1", "Rank", 2), end("r1", null, 2)], 1)).not.toHaveProperty("passedLater");
+    expect(whereStopped([end("r1", "Rank"), end("r1", null, 2)], 1)).not.toHaveProperty("passedLater");
+    expect(whereStopped([end("r1", "Rank", 1), end("r1", null, 2, { passed: false })], 1)).not.toHaveProperty("passedLater");
+    // "Rank" stopped more of them, and every one got past it since.
+    expect(whereStopped([end("r1", "Rank", 1), end("r2", "Rank", 1), end("r1", null, 2), end("r2", null, 2), end("r3", "Send", 1)], 3)).toEqual({ step: "Send", rows: 1, of: 3, first: false, failed: 3, morePassedLater: 2 });
+    expect(whereStopped([end("r1", "Rank", 1), end("m1", "Rank", 1, { supply: "file" }), end("m1", null, 2, { supply: "file" })], 1)).toMatchObject({ others: { rows: 1, of: 1, passedLater: 1 } });
+    // A first step a record got past since is no reason to send the draft back to Build.
+    expect(whereStopped([end("r1", "Find wins", 1, { stop: { step: "Find wins", first: true } }), end("r1", null, 2)], 0)).toMatchObject({ first: false, passedLater: 1 });
   });
 });
 
