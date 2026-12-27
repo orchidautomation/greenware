@@ -82,6 +82,8 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/reopen is for blocked, manual or stopped plays|hasn't passed Gate A yet/, "reopen-is-for-blocked-manual-or-stopped-plays-or-hasnt-passed-gate-a-yet"],
   [/This play is finished|is already published|may already be published/, "this-play-is-finished-or-is-already-published"],
   [/version live that Gate B didn't approve/, "clay-shows-a-version-live-that-gate-b-didnt-approve"],
+  [/can't confirm the settings it runs with/, "the-approved-version-is-live-and-gw-cant-confirm-the-settings-it-runs-with"],
+  [/tested function group isn't in/, "the-tested-function-group-isnt-in--any-more-as-it-was-approved"],
   [/was deleted in Clay, so there is nothing to publish/, "was-deleted-in-clay-so-there-is-nothing-to-publish"],
   [/can't tell whether this play's conversion made it/, "clay-shows-a-function-where-the-tested-group-was-and-gw-cant-tell-whether-this-plays-conversion-made-it"],
   [/another conversion would make a second one/, "this-play-made-function--already-and-another-conversion-would-make-a-second-one"],

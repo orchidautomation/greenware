@@ -5,9 +5,9 @@ import { addResource, loadResources } from "../clay/resources.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { unconfirmedMessage } from "./journal.ts";
 import { nowIso } from "./fsutil.ts";
-import { isConversion, type LedgerCall, readLedger, resolveInterruptedCall } from "./ledger.ts";
+import { isConversion, type LedgerCall, readLedger, resolvable, resolveInterruptedCall } from "./ledger.ts";
 import { approvalDecision } from "./live-version.ts";
-import { refString } from "./play.ts";
+import { appendEvent, refString } from "./play.ts";
 import { isOpen, MAY_LAND, notLiveCommand, type PublishCall, UNDECIDED } from "./publish-refusal.ts";
 import type { PlayState, SnapshotRecord } from "./schemas.ts";
 import { readSnapshot } from "./snapshot.ts";
@@ -133,7 +133,9 @@ export function notAsMade(read: ReadClay, id: string, live: string): { other: st
   if (notFound(versions)) return { other: `function ${id} was deleted in Clay` };
   const all = z.object({ data: z.array(z.object({ id: z.string(), number: z.number().nullable() })) }).safeParse(versions.json).data?.data;
   if (versions.exitCode !== 0 || !all) return { unread: `it didn't list function ${id}'s versions (exit ${versions.exitCode})` };
-  const first = all.length && all.every((v) => v.number !== null) ? all.reduce((a, b) => (b.number! < a.number! ? b : a)) : null;
+  // No later look numbers them, so only the person can judge it.
+  if (all.some((v) => v.number === null)) return { other: `Clay gives a version of function ${id} no number, so gw can't tell whether it runs the one the conversion made` };
+  const first = all.length ? all.reduce((a, b) => (b.number! < a.number! ? b : a)) : null;
   if (!first) return { unread: `it doesn't say which version of function ${id} came first` };
   let runs = live;
   if (all.length > 1 && first.id === live) {
@@ -264,7 +266,8 @@ function leftByEarlier(f: Factory, play: PlayState, calls: PublishCall[], stage:
     const found = madeBy(f, play, read, c);
     if ("unread" in found) return { stop: `An earlier conversion of this play may have made a function, and Clay couldn't say: ${found.unread}. Nothing is sent. ${again} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
     if ("fn" in found) {
-      if (settle) settleConversions(f, play, [c], found.fn.id);
+      const failed = settle && settleConversions(f, play, [c], found.fn.id);
+      if (failed) return { stop: `${failed}. Nothing is sent. ${again} tries again` };
       if (found.gone) continue;
       if (settle) addResource(f, client, { kind: "function", id: found.fn.id, name: found.fn.name, workflowId: c.args[3]!, createdAt: nowIso(), stage: "publish", play: refString(play), workspaceId: client.clayWorkspaceId ?? undefined, mode: f.config.clay });
       return { stop: madeBefore(play, found.fn, `, with the conversion sent at ${when([c])}`) };
@@ -380,16 +383,29 @@ export function earlierConversion(f: Factory, play: PlayState, snap: SnapshotRec
   if ("unread" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and Clay couldn't say what came of it: ${found.unread}. Nothing is sent again. ${again} looks again. If that keeps failing, end the play: ${endPlay(play)}` };
   if ("other" in found) return { stop: `Clay was asked to make a function of the tested group and gave no answer, and gw can't confirm what came of it: ${found.other}. ${cantFinish(play)}` };
   // Whichever was not known: an answer Clay contradicts is taken back.
-  settleConversions(f, play, open.length ? open.filter((c) => !c.resolution) : mine.slice(-1), found.fn.id);
+  const failed = settleConversions(f, play, open.length ? open.filter((c) => !c.resolution) : mine.slice(-1), found.fn.id);
+  if (failed) return { stop: `${failed}. Nothing is sent. ${again} tries again` };
   return { receipt: { operation: "published", workflow: found.fn } };
 }
 
-/** gw saw the function these calls were sent to make, so nobody has to say what became of them. */
-function settleConversions(f: Factory, play: PlayState, calls: PublishCall[], fn: string): void {
-  for (const c of calls.filter((x) => !x.resolution?.seenLive)) {
-    // A call another process still runs has its own answer coming.
+/**
+ * gw saw the function these calls were sent to make, so nobody has to say what became of them. A person's answer that Clay
+ * contradicts is taken back, and they are told. Why it couldn't be recorded, or null.
+ */
+function settleConversions(f: Factory, play: PlayState, calls: PublishCall[], fn: string): string | null {
+  // A call another process still runs has its own answer coming.
+  const running = new Set(readLedger(f, play.client).inFlight.map((c) => c.callId));
+  const said = (c: PublishCall) => c.resolution?.outcome === "did-not-happen";
+  for (const c of calls.filter((x) => !running.has(x.callId!) && (x.resolution ? said(x) && !x.resolution.seenLive : "phase" in x || resolvable(x)))) {
     try {
       resolveInterruptedCall(f, play.client, c.callId!, "happened", { by: "greenware", seenLive: true, note: `Greenware found function ${fn} in Clay, made from the group this call was sent to convert` });
-    } catch {}
+    } catch (e) {
+      return `Clay shows function ${fn}, made by the conversion sent at ${when([c])}, and gw couldn't record that: ${(e as Error).message}`;
+    }
+    if (!said(c)) continue;
+    const message = `${c.resolution!.by} recorded that call ${c.callId} didn't happen, and Clay shows function ${fn}, which it made: it is recorded as happened now`;
+    appendEvent(f, play, "note", { message, callId: c.callId }, "publish");
+    console.error(`${refString(play)}: ${message}`);
   }
+  return null;
 }

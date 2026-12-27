@@ -303,7 +303,7 @@ const corrects = (was: LedgerResolution, now: Pick<LedgerResolution, "outcome" |
   !was.seenLive && was.outcome !== now.outcome && (!was.corrected || (now.outcome === "happened" && now.seenLive === true));
 
 /** A publish Clay held has an answer, but whether the request went through once somebody approved it can be as open. */
-const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && heldPublish(c));
+export const resolvable = (c: LedgerCall): boolean => unanswered(c) || Boolean(c.callId && heldPublish(c));
 
 /**
  * Appends the answer to a call that has none: whether Clay did it. Only a call that was interrupted, or that Clay never

@@ -3,7 +3,7 @@ import type { Factory } from "../core/factory.ts";
 import { inOnePass } from "../core/hold.ts";
 import { playDamage } from "../core/inbox.ts";
 import { inspectRun } from "../core/lease.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, pausedStep } from "../core/next.ts";
 import { PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { refString } from "../core/play.ts";
 import type { PlayState, PlayStatus } from "../core/schemas.ts";
@@ -159,7 +159,7 @@ function statusLines(f: Factory, plays: PlayState[], width: number | BoardOption
   const damaged = damageAmong(plays, { ...o, factory: f });
   const lines = [renderBoard(plays, { ...o, width: w, factory: f, damaged })];
   const steps = boardOrder(undamaged(plays, damaged), f)
-    .filter((p) => !["done", "retired"].includes(p.status) && (p.status !== "running" || runDied(f, p)))
+    .filter((p) => (!["done", "retired"].includes(p.status) || pausedStep(f, p) !== null) && (p.status !== "running" || runDied(f, p)))
     .map((p) => humanNext(p, nextStep(f, p), "board"))
     .filter((n): n is NonNullable<typeof n> => n !== null && !n.command.startsWith("gw wait "));
   if (steps.length || damaged.length) lines.push("");

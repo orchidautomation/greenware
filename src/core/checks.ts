@@ -46,7 +46,7 @@ import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErr
 import { loadPrereqs, loadSetup, playSettings } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, movedSince, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { type Converted, earlierConversion, lookForFunction, notAsMade } from "./conversion.ts";
-import { NO_RECORD, cantFinish, deletedInClay, endPlay, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
+import { NO_RECORD, cantFinish, deletedInClay, endPlay, neverShown, notApproved, pauseCommand, settleAccepted, wentLiveSince } from "./way-on.ts";
 import { draftOffApproval, liveOffApproval } from "./live-approved.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, MAY_LAND, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
@@ -57,6 +57,7 @@ import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from 
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { pausePath } from "./pause-record.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
 /**
@@ -102,14 +103,17 @@ function stageCalls(f: Factory, play: PlayState, stage: StageId, since: string):
 
 const groupGraph = z.object({ summary: z.object({ workflowId: z.string(), nodeGroups: z.array(z.object({ id: z.string(), nodes: z.array(z.object({ id: z.string().min(1) })).min(2) })) }) });
 
-function functionGroup(f: Factory, play: PlayState, build: BuildRecord): string[] | null {
+/** The steps of the function group Build made, or null when it isn't there as recorded. `unread` hears why when Clay didn't show it. */
+function functionGroup(f: Factory, play: PlayState, build: BuildRecord, unread?: (why: string) => void): string[] | null {
   const own = loadResources(f, loadClient(f, play.client)).filter((r) => r.stage === "build" && r.play === refString(play));
   if (!own.some((r) => r.kind === "workflow" && r.id === build.workflowId) ||
       !own.some((r) => r.kind === "node-group" && r.workflowId === build.workflowId && r.id === build.functionGroupId)) return null;
   const wf = clay(f, play, play.stage, ["workflows", "get", build.workflowId]);
   const draft = z.object({ id: z.literal(build.workflowId), publishedSnapshotId: z.null() }).safeParse(wf.json);
+  if (wf.exitCode) unread?.(`workflows get exit ${wf.exitCode}`);
   if (wf.exitCode || !draft.success) return null;
   const graph = clay(f, play, play.stage, ["workflows", "graph", "get", build.workflowId]);
+  if (graph.exitCode || !(graph.json as { summary?: unknown } | undefined)?.summary) unread?.(`graph get exit ${graph.exitCode}`);
   const data = groupGraph.safeParse(graph.json);
   if (graph.exitCode || !data.success || data.data.summary.workflowId !== build.workflowId) return null;
   const ids = data.data.summary.nodeGroups.find((g) => g.id === build.functionGroupId)?.nodes.map((n) => n.id);
@@ -816,6 +820,9 @@ export function pendingFunction(f: Factory, play: PlayState): string | null {
   return id && snap ? pendingText(play, snap, id, submittedLists(f, play, snap, "human")) : null;
 }
 
+/** What Build is told when the tested group was converted, ungrouped or changed by hand. */
+const GROUP_CHANGED = "The function group was changed in Clay: build it again";
+
 function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): PublishResult {
   const dir = playDir(f, play);
   const target = snap.functionTarget;
@@ -858,15 +865,18 @@ function publishFunction(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
     // Asked only before it is sent: once the function is made, a later edit of its source changes nothing that was approved.
     const drift = draftDrift(f, play, "publish", snap);
     if (drift.length) return { ok: false, error: driftError(drift) };
-    const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval.uncheckedCalls);
-    if (calls) return { ok: false, error: `${calls}. Nothing was published` };
     const build = readJson(join(dir, "build.json"), BuildRecord);
-    if (build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId || JSON.stringify(functionGroup(f, play, build)) !== JSON.stringify(target.nodeIds)) {
-      return { ok: false, error: "The reviewed function group or its membership changed; re-verify before publishing" };
+    let unread = "";
+    if (build.workflowId !== snap.workflowId || build.functionGroupId !== target.groupId || JSON.stringify(functionGroup(f, play, build, (why) => void (unread = why))) !== JSON.stringify(target.nodeIds)) {
+      if (unread) return { ok: false, error: `Clay didn't show the tested function group in ${snap.workflowId} (${unread}). Nothing was published. gw retry ${refString(play)} reads it again` };
+      return { ok: false, error: `The tested function group isn't in ${snap.workflowId} any more as it was approved: somebody converted, ungrouped or changed it in Clay. Nothing was published. ${rebuildCommand(f, play, "publish", GROUP_CHANGED)} has Build make it again, and asks you at Gate B` };
     }
     const list = clay(f, play, "publish", ["workflows", "snapshots", "list", snap.workflowId]);
     if (list.exitCode) return { ok: false, error: driftError([`cannot read ${snap.workflowId}'s snapshots (exit ${list.exitCode})`]) };
     if ((list.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return { ok: false, error: "The function draft changed after Gate B; re-verify and re-approve" };
+    // Last: a group somebody converted by hand would read here as a call to a function nobody checked.
+    const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits: [], unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval.uncheckedCalls);
+    if (calls) return { ok: false, error: `${calls}. Nothing was published` };
     mkdirSync(dirname(journal), { recursive: true });
     writeFileSync(journal, JSON.stringify(submission), { flag: "wx", mode: 0o600 });
     const result = clayx(["workflows", "groups", "publish-as-function", snap.workflowId, target.groupId], {
@@ -999,6 +1009,11 @@ function registerRoutine(f: Factory, play: PlayState, snap: SnapshotRecord): Pub
   return { ok: true, versionNumber: null };
 }
 
+/** ops.md's line for a play that is recorded while gw pause has it stopped: nothing runs until a person resumes it. */
+function pausedLine(f: Factory, play: PlayState): string {
+  return existsSync(pausePath(f, play)) ? `- **Paused:** gw pause stopped it before this was recorded, and nothing starts it until you run \`gw resume ${refString(play)}\`. \`gw show ${refString(play)}\` says whether it is still paused.\n` : "";
+}
+
 /** ops.md lines for workflows a person kept live at Gate B: this publish added a workflow, it replaced none. */
 function stillLive(approval: Approval | null): string {
   const kept = approval?.acknowledgedLive ?? [];
@@ -1034,8 +1049,10 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   } catch (e) {
     // Clay didn't answer one of the checks: the message says how to try again.
     if (!(e instanceof DraftUnread)) throw e;
-    return { ok: false, error: e.message };
+    r = { ok: false, error: e.message };
   }
+  // A record of an earlier run that was killed before the play moved on says nothing about what this one found.
+  if (!r.ok && play.deliverable === "workflow" && existsSync(join(playDir(f, play), "published.json"))) for (const file of ["published.json", "ops.md"]) rmSync(join(playDir(f, play), file), { force: true });
   if (r.ok && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) recordLive(f, play);
   return r;
 }
@@ -1084,8 +1101,18 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
   const approval = loadApproval(f, play, "B");
   /** What the draft said before this run changed or sent anything; a publish that is only recorded now is read when it is. */
   let found: AtPublish | undefined;
-  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []) => {
-    writeJson(join(dir, "published.json"), {
+  const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[], offNow: () => PublishResult | null): PublishResult => {
+    const notes = liveNotes(f, play, found ?? neverOnAtPublish(f, play));
+    // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
+    recordFunctionContracts(f, play, snap.workflowId, (args) => {
+      const r = clay(f, play, "publish", args);
+      if (r.exitCode !== 0) throw new Error(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode})`);
+      return r.json;
+    });
+    // Those reads take a while, so what is live is compared again after them. Nothing says "published" before that, so a kill leaves no record to take back.
+    const off = offNow();
+    if (off) return off;
+    const publication = {
       workflowId: snap.workflowId,
       publishedSnapshotId: confirmed.publishedSnapshotId,
       version,
@@ -1095,8 +1122,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
       sequencesLaunched: false,
       ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
-    });
-    const notes = liveNotes(f, play, found ?? neverOnAtPublish(f, play));
+    };
     const publishedLine = recovered
       ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier publish landed, or somebody published it in Clay), with the approved settings, so the version number is unknown`
       : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;
@@ -1105,28 +1131,29 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n${pausedLine(f, play)}- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
     );
+    writeJson(join(dir, "published.json"), publication);
     settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
-    // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
-    recordFunctionContracts(f, play, snap.workflowId, (args) => {
-      const r = clay(f, play, "publish", args);
-      if (r.exitCode !== 0) throw new Error(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode})`);
-      return r.json;
-    });
     return { ok: true, versionNumber: version?.number ?? null, ...(notes ? { notes } : {}) } as const;
   };
   /** The version is live as sent, but doesn't hold what Gate B approved: not recorded, and a person acts in Clay. */
-  const liveButWrong = (snapshotId: string, back: Parameters<typeof wentLiveWrong>[2]): PublishResult => {
+  const liveButWrong = (snapshotId: string, back: Parameters<typeof wentLiveWrong>[3]): PublishResult => {
     settleSeenLive(f, play, snapshotId, true);
-    return { ok: false, error: wentLiveWrong(snap.workflowId, snapshotId, back) };
+    return { ok: false, error: wentLiveWrong(play, snap.workflowId, snapshotId, back) };
   };
   /** Records the live version once its settings, which its snapshot id says nothing about, are the approved ones too. */
   const recordApproved = (now: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []): PublishResult => {
     const id = now.publishedSnapshotId!;
-    const off = liveOffApproval(f, play, snap, edits as Exclude<typeof edits, string>, id);
-    if (!off) return record(now, version, recovered, applied);
+    const offNow = (): PublishResult | null => {
+      const off = liveOffApproval(f, play, snap, edits as Exclude<typeof edits, string>, id);
+      return off && offApproved(id, off);
+    };
+    return offNow() ?? record(now, version, recovered, applied, offNow);
+  };
+  const offApproved = (id: string, off: NonNullable<ReturnType<typeof liveOffApproval>>): PublishResult => {
     settleSeenLive(f, play, id, true);
+    if ("differs" in off && off.lost) return { ok: false, error: neverShown(play, snap.workflowId, off.differs.join("; ")) };
     if ("unread" in off) return { ok: false, error: `${snap.workflowId} is live at the approved snapshot ${id}, and Clay couldn't show all the settings it runs with (${off.unread}). gw recorded nothing. gw retry ${refString(play)} reads them again. To stop it meanwhile: ${pauseCommand(play)}` };
     return { ok: false, error: notApproved(play, snap.workflowId, `is live at snapshot ${id} with the approved steps, but ${off.differs.join("; ")}`, true) };
   };
@@ -1159,7 +1186,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
   };
   const afterRefusal = (failure: string, refusal: Refused | null, decided: string | undefined, passing: Passing | null): PublishResult => {
     /** What a read of the workflow settles by itself: null when Clay shows nothing live. */
-    const settled = (applied: () => AppliedEdit[] | Parameters<typeof wentLiveWrong>[2]): PublishResult | null => {
+    const settled = (applied: () => AppliedEdit[] | Parameters<typeof wentLiveWrong>[3]): PublishResult | null => {
       const now = readWorkflow();
       if (typeof now === "string") return { ok: false, error: `${failure}, and gw ${now}. A version may be live; ${readsFirst}.` };
       if (now.publishedSnapshotId === publishing) {
@@ -1168,7 +1195,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
       }
       return now.publishedSnapshotId ? { ok: false, error: `${failure}, and Clay shows ${snap.workflowId} live at another snapshot, ${now.publishedSnapshotId}. Nothing was recorded, and the play stays here while that version is live: look at it in Clay and unpublish it if it shouldn't run, then gw retry.` } : null;
     };
-    const readBack = (): AppliedEdit[] | Parameters<typeof wentLiveWrong>[2] => {
+    const readBack = (): AppliedEdit[] | Parameters<typeof wentLiveWrong>[3] => {
       if (!edits.length) return [];
       const back = readBackPublished(f, play, snap.workflowId, edits);
       return typeof back === "string" || back.errors.length ? back : back.applied;
@@ -1230,7 +1257,7 @@ function publishPlay(f: Factory, play: PlayState): PublishResult {
   const calls = publishProblem(f, play, { workflowId: snap.workflowId, version: snap.snapshotId, edits, unknown: unknownLists(f, play, "publish", snap), back: (comment) => rebuildCommand(f, play, "publish", comment) }, approval?.uncheckedCalls);
   if (calls) {
     const live = elsewhere();
-    return { ok: false, error: `${calls}. ${live ? `gw published nothing now. ${live}` : "Nothing was published"}` };
+    return { ok: false, error: live ? `${calls}. gw published nothing now. ${live}` : `${calls}. Nothing was published` };
   }
   // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
   const beside = liveBesides(f, play, snap.workflowId, approval);
@@ -1320,9 +1347,9 @@ const staysFor = (play: PlayState, u: MayLand): string => {
 };
 
 /** Publish stopped because the live workflow doesn't hold what Gate B approved going live. It is live: a person acts in Clay. */
-function wentLiveWrong(workflowId: string, snapshotId: string, back: string | { errors: string[] }): string {
+function wentLiveWrong(play: PlayState, workflowId: string, snapshotId: string, back: string | { errors: string[] }): string {
   const why = typeof back === "string" ? `the go-live read-back failed (${back})` : `the go-live read-back differs: ${back.errors.join("; ")}`;
-  return `${workflowId} is published at snapshot ${snapshotId}, but ${why}. Nothing was recorded. It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again. To stop it meanwhile, gw pause`;
+  return `${workflowId} is published at snapshot ${snapshotId}, but ${why}. Nothing was recorded. It is live as it stands: fix it or unpublish it in Clay, then gw retry reads it back again. To stop it meanwhile: ${pauseCommand(play)}`;
 }
 
 /** Why Publish stopped on drift. A changed Gate A cut is a person's to restore (then gw retry); any other drift reopens Gate B. */

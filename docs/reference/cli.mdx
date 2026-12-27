@@ -812,6 +812,7 @@ Everything that needs a person, across every client, worst first and oldest firs
 | `opt-out` | a live play still holds an earlier copy of an opt-out list you saved again, or nobody can tell which copy it holds, so it can contact people on the new one. A function counts too: it contacts people through what calls it. One that was paused or off when Clay was last read says so | the saved lists |
 | `broken` | the published workflow's recent runs fail (the latest failed, or at least half of the last 5) | `gw check` |
 | `off` | unpublished in Clay, or every trigger paused while no caller or schedule starts it. What could still start it, such as a routine or an unpublished play's live trigger, is named, and the title says `not confirmed` | `gw check` |
+| `off` | published, and still paused: `gw pause` stopped the play before it was recorded as published, and nobody has resumed it | the play |
 | `drift` | the live workflow isn't what Gate B approved: its steps, a trigger or its settings, an audience's filter, its budget. Or something can still start it after `gw pause`, no record says what was approved, or it is retired and still live | `gw check` |
 | `spend` | the runs since publish (at most the last 30 days) cost 1.5× or more of what the tests measured | `gw check` |
 | `overlap` | two live plays write to the same campaign, sequence, list or field | `gw check` |
@@ -1309,7 +1310,7 @@ Stops a live play in Clay, now. It confirms the login's workspace is the client'
 
 It then lists what still runs (runs under way, a schedule's task, an active sequence, what was sent to another tool, a signal that keeps checking) and how to stop each. What it stopped is saved, signed, in `.greenware/pause/<client>/<play>.json`, before the first change is sent. A record that can't be trusted never holds up a pause: it is set aside next to the new one, and the output says so. A person's: refused inside a stage. `--json`: `{ref, workflowId, name, url, proven, stopped, already, problems, still:[{what, stop}], also:[{kind, id, name, play, starts, stops}], alsoCommand, unused, setAside}`.
 
-[`gw resume <client>/<play>`](#gw-resume) starts again what it stopped. `gw stop` is another thing: it takes an unfinished play off the board and touches nothing in Clay.
+[`gw resume <client>/<play>`](#gw-resume) starts again what it stopped. Nothing else does: a play that is paused at Publish and then recorded as published stays paused, and `gw show`, `gw status` and `gw retry` name `gw resume` as its next step until a person runs it. `gw stop` is another thing: it takes an unfinished play off the board and touches nothing in Clay.
 
 ### gw retire
 

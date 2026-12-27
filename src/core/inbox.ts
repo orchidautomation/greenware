@@ -9,6 +9,7 @@
  * - the Herdr chrome lane reads listInbox()/inboxLine() for the tab-bar counter, toasts and sidebar.
  * Keep InboxItem's fields stable: add optional fields only.
  */
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { damageFrom, gateReplan, type PlayDamage, replanSummary, requireFiles } from "./gate-replan.ts";
 import { staleBriefs } from "./briefs.ts";
@@ -20,7 +21,8 @@ import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease } from
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep, showFirst } from "./next.ts";
+import { nextStep, pausedStep, showFirst } from "./next.ts";
+import { loadPause } from "./pause-record.ts";
 import { stageDef } from "./pipeline.ts";
 import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
@@ -93,6 +95,15 @@ export function playItems(f: Factory, play: PlayState): InboxItem[] {
   return items.length ? items.map((x) => ({ ...x, since: waitOf(f, play).since })) : [];
 }
 
+function pausedBeforePublished(f: Factory, play: PlayState): boolean {
+  try {
+    const { publishedAt } = JSON.parse(readFileSync(join(playDir(f, play), "published.json"), "utf8")) as { publishedAt?: string };
+    return (loadPause(f, play)?.pausedAt ?? "~") < (publishedAt ?? "");
+  } catch {
+    return false; // An unreadable one is said by gw check, and by the play's own next step.
+  }
+}
+
 function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const ref = refString(play);
   const base = { client: play.client, play: ref };
@@ -137,6 +148,11 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       const silent = silentItem(run);
       if (silent.length || run.state === "live") return silent;
       return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+    }
+    case "done": {
+      // Whoever pauses a finished play knows it. One paused on its way there was still being put right.
+      const paused = pausedStep(f, play);
+      return paused?.action === "resume" && pausedBeforePublished(f, play) ? [{ ...base, key: `off:${ref}:paused`, kind: "off", title: "published, and still paused: nothing starts it until you resume it", facts: "paused", stopped: true, next }] : [];
     }
     default:
       return [];

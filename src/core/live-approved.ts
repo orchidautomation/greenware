@@ -15,7 +15,8 @@ import { shownSettings } from "./trigger-record.ts";
  * schedule. Each setting is compared with the signed ones and golive.md's edits. What Clay doesn't show is never "the same".
  */
 
-export type OffApproval = { differs: string[] } | { unread: string } | null;
+/** `lost`: something among them can never be read again, so only a new version settles it. */
+export type OffApproval = { differs: string[]; lost?: true } | { unread: string } | null;
 
 const text = (v: unknown): string => {
   const s = v === undefined || v === null ? "(unset)" : canonical(v);
@@ -74,14 +75,17 @@ export function draftOffApproval(f: Factory, play: PlayState, snap: SnapshotReco
 export function liveOffApproval(f: Factory, play: PlayState, snap: SnapshotRecord, edits: GoLiveEdit[], liveSnapshotId: string): OffApproval {
   if (!snap.triggerSettings || !snap.workflowSettings) return { unread: "the play's records hold no trigger or workflow settings to compare with" };
   const { json, trigger } = reads(f, play);
-  return orUnread(() => {
+  const lost: string[] = [];
+  const off = orUnread(() => {
     const live = new Map(readTriggers(json, snap.workflowId).map((t) => [t.id, t]));
     const approved = goLiveTriggers(snap, edits, signedTriggerNames(snap));
     const out = approved.flatMap((t) => {
       const now = live.get(t.id);
       if (!now) return [`the ${t.type} trigger ${t.id} isn't live`];
       if (now.pinned && now.pinned !== liveSnapshotId) return [`the ${t.type} trigger ${t.id} runs another version of the workflow (${now.pinned})`];
-      return triggerOff(f, play, snap, edits, t, now, trigger(t.id));
+      const draft = trigger(t.id);
+      if (!draft) lost.push(...neverShown(t));
+      return triggerOff(f, play, snap, edits, t, now, draft);
     });
     const known = new Set(approved.map((t) => t.id));
     // Clay keeps a companion next to a trigger that works by hand: nobody added it.
@@ -91,8 +95,18 @@ export function liveOffApproval(f: Factory, play: PlayState, snap: SnapshotRecor
       if (!d.includes(CUT_DRIFT)) throw new FactoryError(d);
       out.push(d.slice(0, d.indexOf(CUT_DRIFT) + CUT_DRIFT.length));
     }
-    return out;
+    return [...out, ...lost];
   });
+  return off && "differs" in off && lost.length ? { ...off, lost: true } : off;
+}
+
+/** What names a trigger or its place in the workflow, and doesn't say how it runs. */
+const NAMES = new Set(["id", "workflowNodeId", "triggerType", "workspace"]);
+/** The signed settings of a trigger deleted from the draft that Clay's live list leaves out: nothing shows them any more. */
+function neverShown(t: { id: string; type: string; settings: Record<string, unknown> }): string[] {
+  const shown: readonly string[] = PUBLISHED_SETTINGS;
+  const rest = Object.keys(t.settings).filter((k) => !shown.includes(k) && !NAMES.has(k) && set(t.settings[k] || null) !== null);
+  return rest.length ? [`the ${t.type} trigger ${t.id} was deleted from the draft, and Clay doesn't show with which ${rest.join(", ")} it still runs`] : [];
 }
 
 /** One live trigger's settings: those Clay lists as published, and for the rest the draft's when no edit of it waits. */
@@ -112,6 +126,6 @@ function triggerOff(f: Factory, play: PlayState, snap: SnapshotRecord, edits: Go
   if (atOnce.length) out.push(`the ${t.type} trigger ${t.id} runs with other settings (${atOnce.join(", ")})`);
   // The draft holds another value than the live list showed a moment ago, and that list knew of no edit: it was changed in between.
   if (!out.length && changed.length && !now.unpublished) throw new FactoryError(`trigger ${t.id} was changed while gw read it (${changed.join(", ")})`);
-  if (!out.length && (rest.length || !draft)) throw new FactoryError(`the draft of trigger ${t.id} changed since (${rest.join(", ") || "deleted"}), and Clay doesn't show whether that is live`);
+  if (!out.length && rest.length) throw new FactoryError(`the draft of trigger ${t.id} changed since (${rest.join(", ")}), and Clay doesn't show whether that is live`);
   return out;
 }

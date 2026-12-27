@@ -1695,6 +1695,9 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `manual` at Build: "Clay refused to publish the draft …" or "Clay says the draft can't be published …, and no build loop left" | Read Clay's reason in the message, then the command it ends with: `gw retry <client>/<play> --from build` for a fresh loop budget, or `gw reopen … --gate A` when `golive.md` is at fault ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "It isn't clear whether the draft is the reason" or "Clay refused the rebuilt draft for the same reason …" | `gw reopen <client>/<play> --gate B --comment '<what Build should change in the draft>'`, or `gw retry` once something outside the draft is fixed ([details](#when-clay-refuses-to-publish)) |
 | `blocked` at Publish: "Clay shows a version live that Gate B didn't approve" | Somebody published or edited the workflow in Clay, or changed its schedule or another setting. Pause it with `gw pause`, unpublish it in Clay, then `gw retry`; or keep it and end the play with `gw stop` ([details](/reference/troubleshooting#clay-shows-a-version-live-that-gate-b-didnt-approve)) |
+| `blocked` at Publish: "The approved version is live, and gw can't confirm the settings it runs with" | Somebody deleted a trigger from the draft right after the publish. Pause it with `gw pause`, unpublish it in Clay, then run the `gw reopen … --gate B` in the message; or keep it and end the play with `gw stop` ([details](/reference/troubleshooting#the-approved-version-is-live-and-gw-cant-confirm-the-settings-it-runs-with)) |
+| `done`, and "still paused by gw's record" | Nothing starts it: publishing never undoes a `gw pause`. When it should run, `gw resume <client>/<play>` in your own terminal |
+| `blocked` at Publish: "The tested function group isn't in … any more" | Somebody converted, ungrouped or changed the group in Clay. Run the `gw reopen … --gate B` in the message: Build makes it again |
 | `blocked` at Publish: "was deleted in Clay, so there is nothing to publish" | Run the `gw reopen … --gate B` in the message: Build makes the workflow again |
 | `blocked` at Publish: "This play made function … already" | Delete that function in Clay if it shouldn't be used, then `gw retry`; or keep it and end the play with `gw stop` |
 | `blocked` at Publish: "This play can't finish" | Look at the function in Clay, then end the play with the `gw stop` in the message |
@@ -2274,7 +2277,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 |---|---|
 | `opt-out` | a live play holds an earlier copy of an opt-out list, so it can contact people who just opted out |
 | `broken` | the latest run since publish failed, or at least half of the last 5 did |
-| `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it |
+| `off` | the workflow is unpublished, or every trigger is paused and no other workflow or schedule starts it; or the play was paused before it was recorded as published, and still is |
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
 | `spend` | the runs of the last 30 days cost 1.5× or more over what the tests measured |
 | `overlap` | another live play writes to the same campaign, list or field |

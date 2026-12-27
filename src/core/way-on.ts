@@ -25,6 +25,11 @@ import { snapshotOf } from "./snapshot.ts";
 export const NOT_APPROVED = "Clay shows a version live that Gate B didn't approve";
 export const notApproved = (play: PlayState, workflowId: string, detail: string, settingsOnly = false): string =>
   `${NOT_APPROVED}: ${workflowId} ${detail}. gw recorded nothing.${play.deliverable === "workflow" ? ` It runs like that now, so stop it first: ${pauseCommand(play)}.` : ""} ${liveWaysOn(play, `gw retry ${refString(play)}`)}${settingsOnly ? `. Or set those back in Clay and publish it there: gw retry ${refString(play)} then records it` : ""}`;
+/** How a stop starts when the approved version is live and Clay can't show any more that its settings are (next.ts reads it). */
+export const NEVER_SHOWN = "The approved version is live, and gw can't confirm the settings it runs with";
+/** Only a new version settles that, once this one is unpublished. */
+export const neverShown = (play: PlayState, workflowId: string, detail: string): string =>
+  `${NEVER_SHOWN}: ${workflowId}: ${detail}. gw recorded nothing. It runs like that now, so stop it first: ${pauseCommand(play)}. ${liveWaysOn(play, `gw reopen ${refString(play)} --gate B --comment "The live settings can't be confirmed: build it again"`)}`;
 export const pauseCommand = (play: PlayState): string => `gw pause ${refString(play)}`;
 
 /** What a stop says when it names the version live itself, and what comes after unpublishing it. */
@@ -73,7 +78,7 @@ export function settleAccepted(f: Factory, play: PlayState, snapshotId: string):
 }
 
 /** Stops that already say what the person does in Clay first. A workflow deleted since makes the first ones moot. */
-const liveSaid = () => [WENT_LIVE, NOT_APPROVED, NO_RECORD, "the go-live read-back"];
+const liveSaid = () => [WENT_LIVE, NOT_APPROVED, NEVER_SHOWN, NO_RECORD, "the go-live read-back"];
 const settledSaid = () => [DELETED, CANT_FINISH, CANT_TELL, MADE_BEFORE, MAY_LAND, UNDECIDED, CUT_OFF];
 
 /** Whether Clay made this play's function, or holds the request for it: what became of the source since is no way on. */

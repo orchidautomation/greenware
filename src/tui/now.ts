@@ -10,7 +10,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun } from "../core/lease.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, pausedStep } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
@@ -225,6 +225,8 @@ function published(f: Factory, play: PlayState, now: number): DetailLine[] {
   const ref = refString(play);
   const dir = playDir(f, play);
   const lines: DetailLine[] = [{ text: "✓ Done.", tone: "good" }];
+  const paused = pausedStep(f, play);
+  if (paused) lines.push({ text: `! ${plainText(paused.reason)}`, tone: "warn" }, ...nextLines(f, play));
   const pubPath = join(dir, "published.json");
   if (existsSync(pubPath)) {
     try {
