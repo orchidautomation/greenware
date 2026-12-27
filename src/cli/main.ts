@@ -26,6 +26,7 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
+import { ANSWER, asksValue } from "../core/todo-values.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
@@ -255,12 +256,14 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
-  gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
-        [--json]
+  gw todo done <client>/<play> <key> [--value '<value>' | --no-value]
+        [--not-a-secret] [--json]
       record a to-do of yours as done
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
       name), who and when go into the engine-signed setup.json, where Build
-      reads them. A person's word: refused inside a play stage. Then gw retry
+      reads them. A person's word: refused inside a play stage. Then gw retry.
+      --no-value: it asks for a value, and there is none to give (you did it in
+      Clay yourself)
   gw todo recreate <client>/<play> <key> [--detach] [--json]
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
@@ -1894,24 +1897,27 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (p.command !== "todo done") throw unknownSubcommand("todo", p.command.split(" ")[1]);
       const ref = refArg(need(p.positional[0], "<client>/<play>"), f);
       const key = need(p.positional[1], "<key> (a to-do from prereqs.json external, e.g. signal.news)");
-      const { recordPersonTodoDone } = await import("../core/setup.ts");
+      const { draftLacks, personTodos, recordPersonTodoDone } = await import("../core/setup.ts");
       let rec: ReturnType<typeof recordPersonTodoDone>;
       try {
-        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, vouched: vouched(ref) });
+        rec = recordPersonTodoDone(f, ref, key, { value: p.str("value") ?? null, noValue: p.bool("no-value"), vouched: vouched(ref) });
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
       const play = loadPlay(f, ref);
       const n = soundStep(f, play);
+      const words = personTodos(f, ref).find((x) => x.key === rec.key && !x.setting && !x.engine)?.what;
+      const unsure = rec.value === null && !p.bool("no-value") && !!words && asksValue(words) === "unsure";
       if (io.json) {
-        io.emit({ command: "todo done", ref: refString(ref), todo: rec, ...wordsJson(rec.value === null ? {} : { value: rec.value }), play: playState(play), next: n });
+        io.emit({ command: "todo done", ref: refString(ref), todo: rec, ...(unsure ? { valueUnsure: words } : {}), ...wordsJson(rec.value === null ? {} : { value: rec.value }), play: playState(play), next: n });
         return 0;
       }
       const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
       io.print(done(`Recorded ${rec.key} done for ${refString(ref)}${rec.value !== null ? `: ${rec.value}` : ""}${was}`));
       const late = notLiveYet(f, ref).has(rec.key);
-      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC; ${late ? "the workflow is already live without it" : "Build reads it from there"}`));
+      io.print(dim(`  signed into setup.json by ${rec.by} at ${rec.at.slice(0, 16).replace("T", " ")} UTC${rec.value === null ? "" : `; ${late ? "the workflow is already live without it" : draftLacks(f, play).some((x) => x.key === rec.key) ? "this draft was built without it" : "Build reads it from there"}`}`));
+      if (unsure) io.print(`  gw can't tell whether it asks for a value: "${words}". If it does: gw todo done ${refString(ref)} ${rec.key} ${ANSWER}`);
       if (late) io.print(`  The live workflow doesn't have it. To put it in: ${owedTodos(f, ref).find((x) => x.key === rec.key)!.command}`);
       for (const line of nextLines(f, play, n)) io.print(line);
       return 0;

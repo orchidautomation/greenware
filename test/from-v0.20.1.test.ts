@@ -129,7 +129,7 @@ const WITHOUT = 'gw reopen acme/old --gate B --comment "publish without slack.ch
 describe("approved at Gate B with a to-do for launch still open", () => {
   test("Publish waits, names only commands that work there, and publishes once the to-do is done", async () => {
     await approvedWith(channel);
-    expect(recheck()).toEqual([{ ref: "acme/old", where: "ready at Publish", summary: "still needs you before it publishes", command: "gw todo done acme/old slack.channel", todo: true, checks: [expect.stringContaining("slack.channel (Create the Slack channel the summary goes to)")] }]);
+    expect(recheck()).toEqual([{ ref: "acme/old", where: "ready at Publish", summary: "still needs you before it publishes", command: "gw todo done acme/old slack.channel", todo: true, checks: [expect.stringContaining("slack.channel (Create the Slack channel the summary goes to; gw can't tell whether it asks for a value")] }]);
     for (const _ of [1, 2]) {
       const said = await stop();
       expect(said).toContain("gw todo done acme/old slack.channel. Then gw retry acme/old. To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: " + WITHOUT);

@@ -1166,7 +1166,7 @@ A value or to-do due before go-live isn't recorded, or a value was recorded afte
 Gate B was approved, and something the live workflow needs from you is still open, or changed since. An older `gw` didn't ask about it at Gate B. Nothing was published, and Greenware never takes that approval as a yes to publishing without it:
 
 ```txt
-Publish: one thing only you can supply is still missing: slack.channel (Create the Slack channel the summary goes to): gw todo done acme/lookalikes-01 slack.channel. Then gw retry acme/lookalikes-01.
+Publish: one thing only you can supply is still missing: slack.channel (Create the Slack channel the summary goes to; gw can't tell whether it asks for a value: if it does, add --value '<your answer>'): gw todo done acme/lookalikes-01 slack.channel. Then gw retry acme/lookalikes-01.
 To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: gw reopen acme/lookalikes-01 --gate B --comment "publish without slack.channel". gw published nothing now
 ```
 
@@ -1175,6 +1175,26 @@ To publish without slack.channel instead, go back to Gate B and approve there wi
 - **You want to publish without it:** run the other `gw reopen … --gate B` command. The play is built and checked once more, and at Gate B you add `--ack-todo <key>`. `gw retry` doesn't take that flag.
 
 `next` in `gw show` is always one of the commands the stop names.
+
+### "… asks for a value … Nothing was recorded"
+
+The to-do's words ask for an id, a name or an address, and `gw todo done` came without one, so Greenware asks for it once:
+
+```txt
+$ gw todo done acme/lookalikes-01 owner.fallback
+gw: owner.fallback asks for a value: "Give the Salesforce User Id that gets leads with no owner". Nothing was recorded. With the value: gw todo done acme/lookalikes-01 owner.fallback --value '<your answer>'. If you did it in Clay yourself and there is nothing to give: gw todo done acme/lookalikes-01 owner.fallback --no-value
+```
+
+When Greenware can't tell whether a to-do needs a value, it records it, says so and repeats the to-do's words. If it does need one, run the command again with `--value`.
+
+### "The draft doesn't hold …: it was recorded … after the draft was built"
+
+You recorded a value after Build had finished, so the draft at Gate B was made without it. Approving is refused, and Publish stops, until one of these is done:
+
+- **Put it in:** run the `gw reject … --gate B --to build` command shown (`gw reopen … --gate B` once Gate B is approved). Build puts the value in and Verify tests that draft.
+- **The workflow doesn't need it,** because you did it in Clay yourself: `gw todo done <client>/<play> <key> --no-value`, then go on.
+
+A value recorded after the publish isn't in the live workflow either. `gw show` says so, with the command that starts a play to change it.
 
 ### "Greenware couldn't check Clay for a … connection"
 

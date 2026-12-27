@@ -27,7 +27,7 @@ import { BuildRecord, type PlayState } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
-import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos, publishStop } from "./setup.ts";
+import { draftLacks, loadPrereqs, loadSetup, pendingBuildTodos, personTodos, publishStop, rebuildCommand } from "./setup.ts";
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
@@ -168,6 +168,9 @@ export function waysNamed(play: PlayState, message = play.statusMessage ?? ""): 
     m[1] ? `gw retry ${ref}` : m[2] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] ?? '"<what to re-check>"'}` : m[0]);
 }
 
+/** Publish stopped on what a person owed. What they still owe is read anew, so that text can be out of date. */
+const OWED_STOP = /^Publish: .*(?:only you can supply|supplied after this draft was built)/;
+
 /** What a command does, whatever its words: `gw reopen acme/p --gate B`. */
 const does = (command: string | null) => command?.split(/ --(?:comment|value|from)\b| did-not-happen| "</)[0] ?? "";
 
@@ -176,7 +179,7 @@ const does = (command: string | null) => command?.split(/ --(?:comment|value|fro
  * its text doesn't name would only stop there again. What a person owes is read anew instead (owedAtPublish).
  */
 function asPublishSaid(f: Factory, play: PlayState, n: Next): Next {
-  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || publishStop(f, play)) return n;
+  if (play.stage !== "publish" || (play.status !== "blocked" && play.status !== "manual") || OWED_STOP.test(play.statusMessage ?? "") || publishStop(f, play)) return n;
   const [first, ...rest] = waysNamed(play);
   if (!first || [first, ...rest].some((c) => does(c) === does(n.command))) return n;
   const reason = cut((play.statusMessage ?? "").replace(/^Publish: /, ""), 400);
@@ -222,8 +225,9 @@ function owedAtPublish(f: Factory, play: PlayState): Next | null {
   if (!owed) return null;
   const keys = owed.without?.keys ?? [];
   const around: Next[] = owed.without ? [{ action: "reopen", command: owed.without.command, needsHuman: true, reason: `only if the user says to publish without ${keys.join(" and ")}: it is built and checked again, and they say so at Gate B with ${keys.map((k) => `--ack-todo ${k}`).join(" ")}` }] : [];
+  const notNeeded = owed.notNeeded.map((command): Next => ({ action: "record_todo", command, needsHuman: true, reason: "only if the user did it in Clay themselves and says the workflow doesn't need the value; then gw retry publishes" }));
   const then: Next = owed.rebuild ? { action: "reopen", command: owed.rebuild, needsHuman: true, reason: "once every value is recorded: Build puts them in" } : { action: "retry", command: `gw retry ${refString(play)}`, needsHuman: false, reason: "once it is recorded: this publishes" };
-  return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `nothing is published: ${owed.problem.split(". Then ")[0]}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...around] };
+  return { action: owed.record ? "record_todo" : "reopen", command: owed.record ?? owed.rebuild, needsHuman: true, reason: `nothing is published: ${owed.problem.split(/\. Then |\. Run gw /)[0]}`, review: existing(f, play, ["prereqs.json"]), alternatives: [...(owed.record ? [then] : []), ...notNeeded, ...around] };
 }
 
 function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
@@ -479,9 +483,19 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const noStd = gateBStandards(f, play).requiresAck;
       const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
       const free = owed.filter((x) => !x.needsValue);
+      // Recorded since the draft was built: approving is refused, so the way on is the Build that puts it in.
+      const lacks = draftLacks(f, play);
+      if (lacks.length && !owed.length) {
+        const names = lacks.map((x) => x.name).join(", ");
+        return {
+          action: "reject_gate", command: rebuildCommand(play), needsHuman: true, review: gateReviewFiles(f, play, "B"),
+          reason: `${names} ${lacks.length === 1 ? "was" : "were"} recorded after this draft was built, so the draft doesn't hold ${lacks.length === 1 ? "it" : "them"} and Gate B can't be approved: with the user's OK, Build puts ${lacks.length === 1 ? "it" : "them"} in and Verify tests that draft`,
+          alternatives: [...lacks.flatMap((x): Next[] => (x.notNeeded ? [{ action: "record_todo", command: x.notNeeded, needsHuman: true, reason: `only if the user did it in Clay themselves and says the workflow doesn't need ${x.name}` }] : [])), reject],
+        };
+      }
       const settled = [...settledIds(f, play)];
       const openingNote = opening ? `tell the user this before anything else, word for word: "${opening}" Then ` : "";
-      const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : "";
+      const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}${x.asksValue === "unsure" ? "; gw can't tell whether it asks for a value, so ask them, and add --value '<their answer>' if it does" : ""}): ${x.command}`).join("; ")}. ` : "";
       const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
       const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;
       return {
@@ -593,7 +607,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       }
       const owes = play.status === "blocked" ? owedAtPublish(f, play) : null;
       if (owes) return owes;
-      if (play.status === "blocked" && play.stage === "publish" && /^Publish: .*(?:only you can supply|supplied after this draft was built)/.test(msg)) {
+      if (play.status === "blocked" && play.stage === "publish" && OWED_STOP.test(msg)) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "what Publish waited for is recorded: this publishes what Gate B approved" };
       }
       // The Gate B approval is gone (a stop of a play v0.20.1 left half-way ended it): a retry finds it ended again.

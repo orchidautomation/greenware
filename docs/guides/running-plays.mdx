@@ -412,7 +412,7 @@ $ gw todo done acme/owed owner.fallback --value 005XX000001Sv6AAA
 $ gw reject acme/owed --gate B --to build --comment 'use the values I supplied'
 ```
 
-The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Record a to-do that has no value (a page you published) without `--value`. Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
+The draft you tested held an empty value, so Build puts yours in and Verify tests that draft before you approve it. Record a to-do that has no value (a page you published) without `--value`. A to-do can also ask for a value only in its words, as in plans from older releases ("Give the Salesforce User Id …"). Its command is then printed with `--value '<your answer>'`, and without one nothing is recorded; `--no-value` says there is none to give. A value you record after Build isn't in the draft, and Gate B says so ([what to do](/reference/troubleshooting#the-draft-doesnt-hold--it-was-recorded--after-the-draft-was-built)). Never edit `setup.json` by hand, or let an assistant do it: the engine signs it, ignores an edited copy, and the play stops with `setup.json failed signature verification (edited by hand?)` until the edit is undone ([Troubleshooting](/reference/troubleshooting)). The Claude Code plugin refuses such an edit and names `gw todo done` instead.
 
 ### What still needs you at Gate B
 
@@ -425,7 +425,7 @@ Still needs you: 2 things, and they hold the publish
     once it's done: gw todo done acme/p slack.connect
     to publish without it, approve with --ack-todo slack.connect
   slack.channel: Create the #ae-lookalikes Slack channel
-    until then: the plan doesn't say what depends on it
+    until then: the plan doesn't say what depends on it. gw can't tell whether it asks for a value: if it does, add --value '<your answer>'
     once it's done: gw todo done acme/p slack.channel
     to publish without it, approve with --ack-todo slack.channel
   signal.moves.resume (after go-live): Resume the job-change signal

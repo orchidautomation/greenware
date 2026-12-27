@@ -8,7 +8,8 @@ import { CONNECTIONS, holdsEveryRow, neededForGoLive, oneLineOf, openTodos, rawP
 import { appendEvent, loadPlay, playDir, type PlayRef, readEvents, refString, savePlay } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
 import { pipelineFor } from "./pipeline.ts";
-import { loadPrereqs, loadSetup, type PersonTodo, personTodos, recordTodoDone } from "./setup.ts";
+import { doneWithoutValue, draftLacks, loadPrereqs, loadSetup, type PersonTodo, personTodos, rebuildCommand, recordTodoDone, valuesSince } from "./setup.ts";
+import { ANSWER, type AsksValue, asksValue } from "./todo-values.ts";
 
 /**
  * What a play still needs from a person after Gate A (ORCHID-739). Nothing between the gates stops on these, so
@@ -33,6 +34,8 @@ export interface OwedTodo {
   afterGoLive: boolean;
   /** The workflow needs this value, so publishing without it isn't offered. */
   needsValue: boolean;
+  /** Its words ask for a value (`yes`), or gw can't tell (`unsure`). Absent for a setting, and when they ask for none. */
+  asksValue?: Exclude<AsksValue, "no">;
   /** The last thing Clay said about it, in a sentence. */
   check?: string;
   /** The person published without it. */
@@ -40,6 +43,8 @@ export interface OwedTodo {
   /** Records it done, or with `isNewPlay` starts the play that puts a recorded value into the live workflow. */
   command: string;
   isNewPlay?: true;
+  /** For one of those: says that the live workflow doesn't need the value. */
+  notNeeded?: string;
 }
 
 /** Who setup.json says recorded a to-do that Clay answered. */
@@ -114,8 +119,7 @@ function publishedAt(dir: string): number | null {
 export function notLiveYet(f: Factory, play: PlayRef): Map<string, string> {
   const since = publishedAt(playDir(f, play));
   if (since === null) return new Map();
-  const values = new Set(personTodos(f, play).filter((x) => x.done && !x.engine && (x.setting || x.readAsLaunch)).map((x) => x.key));
-  return new Map((loadSetup(f, play)?.external ?? []).flatMap((s) => (values.has(s.key) && s.value && s.doneAt && Date.parse(s.doneAt) >= since ? [[s.key, s.doneAt] as const] : [])));
+  return new Map(valuesSince(f, play, since).map((x) => [x.key, x.at]));
 }
 
 /** Every to-do still open, the ones that hold the publish first. `x.engine` ones are Greenware's own. */
@@ -141,12 +145,15 @@ export function owedTodos(f: Factory, play: PlayRef): OwedTodo[] {
         key: x.key, what: clause(x.what), holds: false, afterGoLive: false, needsValue: false, acknowledged: false,
         without: `the live workflow doesn't have the value: it was recorded on ${recorded.slice(0, 10)}, after the publish`,
         command: `gw idea ${play.client} "change ${refString(play)}: use the value recorded for ${x.key}"`, isNewPlay: true,
+        ...(x.setting ? {} : { notNeeded: `gw todo done ${refString(play)} ${x.key} --no-value` }),
       };
     }
+    const asks = x.setting ? "no" : asksValue(x.what);
     return {
       key: x.key, what: clause(x.what), without: connected && !plan?.without?.what ? "nobody has confirmed what it asks beyond the connection" : withoutText(x, plan?.without?.what, everyRow), holds: holdsPublish(x), afterGoLive: x.neededBy === "after_launch", needsValue: !!x.setting && x.required,
       ...(checks.has(x.key) ? { check: checks.get(x.key)! } : {}), acknowledged: acked.has(x.key),
-      command: `gw todo done ${refString(play)} ${x.key}${x.setting ? ' --value "<value>"' : ""}`,
+      ...(asks === "no" ? {} : { asksValue: asks }),
+      command: `gw todo done ${refString(play)} ${x.key}${x.setting ? ' --value "<value>"' : asks === "yes" ? " --value '<your answer>'" : ""}`,
     };
   });
   return [...owed.filter((x) => x.holds), ...owed.filter((x) => !x.holds)];
@@ -243,17 +250,37 @@ export interface OwedLine { text: string; tone?: "heading" | "warn" | "dim" }
 export function owedLines(f: Factory, play: PlayState): OwedLine[] {
   if (play.deliverable !== "workflow") return [];
   const owed = owedTodos(f, play);
-  if (!owed.length) return [];
+  if (!owed.length) return valueLines(f, play);
   const atGate = play.stage === "gate_b";
   const holding = atGate ? owed.filter((x) => x.holds) : [];
   return [
     { text: `Still needs you: ${count(owed.length)}${holding.length ? `, and ${holding.length === owed.length ? (owed.length === 1 ? "it holds" : "they hold") : `${holding.length} hold${holding.length === 1 ? "s" : ""}`} the publish` : ""}`, tone: "heading" },
     ...owed.flatMap((x): OwedLine[] => [
       { text: `  ${x.key}${play.status !== "done" && x.afterGoLive ? ` (after go-live${x.holds ? ", says the plan, but the workflow needs it to run" : ""})` : ""}: ${x.what}`, tone: "warn" },
-      { text: `    until then: ${x.without}${x.check ? `. ${x.check}` : ""}${x.acknowledged ? ". Published without it, on your say" : ""}` },
+      { text: `    until then: ${x.without}${x.check ? `. ${x.check}` : ""}${x.acknowledged ? ". Published without it, on your say" : ""}${x.asksValue === "unsure" ? `. gw can't tell whether it asks for a value: if it does, add ${ANSWER}` : ""}` },
       // The command ends its line, so it works when the line is copied.
       { text: `    ${x.isNewPlay ? "to put it in" : "once it's done"}: ${x.command}`, tone: "dim" },
+      ...(x.notNeeded ? [{ text: `    if you did it in Clay yourself and the workflow doesn't need it: ${x.notNeeded}`, tone: "dim" as const }] : []),
       ...(atGate && x.holds ? [{ text: x.needsValue ? "    nothing publishes without it" : `    to publish without it, approve with --ack-todo ${x.key}`, tone: "dim" as const }] : []),
+    ]),
+    ...valueLines(f, play),
+  ];
+}
+
+/** What was recorded and still isn't in the workflow: a value that came after the draft was built, or one the to-do asks for and nobody gave. */
+function valueLines(f: Factory, play: PlayState): OwedLine[] {
+  const ref = refString(play);
+  const built = ["verify", "audit", "gate_b", "publish", "document"].includes(play.stage);
+  return [
+    ...(play.stage === "gate_b" || play.stage === "publish" ? draftLacks(f, play) : []).flatMap((x): OwedLine[] => [
+      { text: `The draft doesn't hold ${x.name}: it was recorded on ${x.at.slice(0, 10)}, after the draft was built`, tone: "warn" },
+      { text: `    to put it in: ${rebuildCommand(play)}`, tone: "dim" },
+      ...(x.notNeeded ? [{ text: `    if you did it in Clay yourself and the workflow doesn't need it: ${x.notNeeded}`, tone: "dim" as const }] : []),
+    ]),
+    ...(built ? doneWithoutValue(f, play) : []).flatMap((x): OwedLine[] => [
+      { text: `${x.key} is recorded done without a value, and it seems to ask for one: ${clause(x.what)}`, tone: "warn" },
+      { text: `    if the workflow needs it: gw todo done ${ref} ${x.key} ${ANSWER}`, tone: "dim" },
+      { text: `    if there is none to give: gw todo done ${ref} ${x.key} --no-value`, tone: "dim" },
     ]),
   ];
 }

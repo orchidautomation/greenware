@@ -687,7 +687,7 @@ function openGate(f: Factory, moved: PlayState): PlayState {
     const ref = refString(moved);
     const waits = owed.length ? ` · only you can supply ${owed.map((x) => (x.setting ? `${x.setting.name} (${x.key})` : x.key)).join(", ")}, and nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${[
       values.length && `gw todo done ${ref} ${values.length === 1 ? values[0]!.key : "<key>"} --value "<value>" && gw reject ${ref} --gate B --to build --comment "use the values I supplied"`,
-      free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${free.map((x) => `gw todo done ${ref} ${x.key}`).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
+      free.length && `once ${free.length === 1 ? "it's" : "they're"} done, ${owedTodos(f, moved).filter((o) => free.some((x) => x.key === o.key)).map((o) => o.command).join(" && ")}, or approve with ${free.map((x) => `--ack-todo ${x.key}`).join(" ")} to publish anyway`,
     ].filter(Boolean).join("; ")}` : "";
     const overlap = overlapNote(f, moved);
     const ended = moved.askAgain ? loadApproval(f, moved, "B") : null;

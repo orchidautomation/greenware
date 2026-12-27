@@ -162,7 +162,7 @@ test("an old play's before-Build to-do doesn't stop Build, and Gate B and Publis
   expect(prompt).toContain("Not done yet, and not a reason to stop");
   expect(play.statusMessage).toContain("only you can supply form.sample, and nothing publishes without it: once it's done, gw todo done acme/p form.sample");
   const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
-  expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission): gw todo done acme/p form.sample");
+  expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission; gw can't tell whether it asks for a value: if it does, add --value '<your answer>'): gw todo done acme/p form.sample");
   // Past Gate B by an older version: Publish itself refuses.
   recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" });
   approve();

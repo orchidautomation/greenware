@@ -996,8 +996,10 @@ Re-runs a `blocked` or `manual` play, resumes a stopped one where it was (one th
 ### gw todo done
 
 ```bash
-gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret] [--json]
+gw todo done <client>/<play> <key> [--value '<value>' | --no-value] [--not-a-secret] [--json]
 ```
+
+When the to-do's words ask for a value ("Give the Salesforce User Id …") and none is given, nothing is recorded and both commands are printed: with `--value`, or with `--no-value` when there is none to give. When gw can't tell, it records the to-do and says so with its words (`valueUnsure` in `--json`). A value recorded after the draft was built, or after the publish, isn't in the workflow: gw says so here, at Gate B, at Publish and in `gw show`, with the command that puts it in ([details](/reference/troubleshooting#the-draft-doesnt-hold--it-was-recorded--after-the-draft-was-built)).
 
 Records a to-do of yours as done: one of the `external` items in the play's `prereqs.json` that only a person can do (create a signal, a table, a Slack channel). The engine writes `status: done`, the value, who and when into the play's `setup.json` and signs it again, so Build reads the value from there (a `sig_` id, a channel name, a URL). `--value` is optional (one line, at most 500 characters); leave it out when the to-do has no value. Recording it again replaces the value, and the play's events keep the old one.
 

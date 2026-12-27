@@ -92,7 +92,7 @@ test("Gate B leads with every open to-do, each with what fails without it and it
   // The next step leads with them, and publishing without them is a separate command the person chooses.
   const next = nextStep(t.f, loadPlay(t.f, ref));
   expect(next.reason).toStartWith("tell the user this before anything else, word for word: ");
-  expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it): gw todo done acme/p slack.channel");
+  expect(next.reason).toContain("Then tell the user what still needs them, because nothing publishes without them: slack.channel (Create the #ae-lookalikes Slack channel; until then, the plan doesn't say what depends on it; gw can't tell whether it asks for a value, so ask them, and add --value '<their answer>' if it does): gw todo done acme/p slack.channel");
   expect(next.command).not.toContain("--ack-todo");
   expect(next.alternatives![0]!.command).toEndWith("--ack-todo slack.channel --ack-todo slack.connect --ack-todo champion.list --ack-todo salesforce.org");
   // Refused once, naming all four; nothing is recorded.
