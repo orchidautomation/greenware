@@ -18,8 +18,8 @@ const isRecord = (v: unknown): v is Raw => !!v && typeof v === "object" && !Arra
 /**
  * `real`: a record of the client's, from a source no agent writes. `person`: word for word a row of a person's own
  * `test-rows/*.csv`. `typed`: an agent or Clay made it up. `csv`: from a file nobody can show is a person's own. `run`:
- * copied from a run, and Clay doesn't say which one. A test may save or send only a `real` one or a person's. Evidence
- * counts `csv` and `run` too, as Clay labels them, and Gate B says so.
+ * copied from a run, and Clay doesn't say which one. A test may save or send only a `real` one or a person's. A `csv`
+ * or `run` row can carry a pass, but it is never counted as a real record: Gate B says so and asks for a reason.
  */
 export type RowSource = "real" | "person" | "typed" | "csv" | "run";
 

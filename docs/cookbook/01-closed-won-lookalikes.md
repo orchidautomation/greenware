@@ -142,7 +142,7 @@ Snapshot snap_twin27 verified on 3 real-origin rows.
 42 combined data and action credits.
 ```
 
-A2 came back **unverified** because its gold data was missing at Gate A. Gate B shows this (`1 assertion unverified · holdout A2 had no gold data at Gate A · --accept-unverified '<reason>' required`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment 'closed_won holdout added; run A2'`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified '<reason>'`.
+A2 came back **unverified** because its gold data was missing at Gate A. Gate B shows this (`Nothing was confirmed on real records: 0 of 4 checks, though 3 real records were tested`, because simulated Clay made up what the lookalike search found, then `holdout A2 had no gold data at Gate A · --accept-unverified "<reason>" required`), and a bare `gw approve --gate B` is refused. With a real holdout, A2 passes or fails. An unverified assertion is not a pass. Don't approve Gate B over one you care about: add the holdout and send the play back for fresh tests (`gw reject acme/lookalikes-01 --gate B --to verify --comment 'closed_won holdout added; run A2'`). In a practice run A2 stays unverified even after that, because the practice agents replay a recording. If you accept it anyway, say why: `gw approve acme/lookalikes-01 --gate B --accept-unverified '<reason>'`.
 
 ## The commands, in order
 

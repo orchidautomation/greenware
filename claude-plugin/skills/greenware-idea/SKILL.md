@@ -90,7 +90,7 @@ Read `idea`, `gate`, `credits`, `assumed` and `next` from `gw show <client>/<pla
 
 - **Before the build**, also read `spec.md`, `plan.md` and, if there is one, `golive.md` in the play's `dir`.
   `next.gate` is the list a yes to the build covers. Every line of it reaches them: `risks` (what the plan itself warns about) and `waits` (what holds every record until they do it) with the warnings below, `asks` (each needs its own yes), `accepts` (what a plain yes accepts by itself), `settled` (what the plan kept from their earlier answers: their answer and the plan's) and `kept` (what an earlier approval of theirs still gives).
-- **Before publishing**, also read all of `gate.report`: `goLive`, `mismatches`, `problems`, `audit.findings`, and `planGraph`.
+- **Before publishing**, `next.reason` quotes how many checks were confirmed on real records and, when a test run failed or couldn't be read, a warning. Tell the user that first, word for word, also when every check was confirmed. Then read all of `gate.report`: `goLive`, `mismatches`, `problems`, `audit.findings`, and `planGraph`.
 
 **Open with these, however long it gets.** Leave none out, and put each in plain words:
 
