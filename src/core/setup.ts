@@ -669,7 +669,7 @@ export function applySetup(
     const read = reconcilePending(o, pending);
     if (read.state === "refused") failed(["audiences", "fields", "list"], read.result);
     if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.ids.join(", ")}) after an earlier create failed; a person removes the duplicates. No prerequisites were created.`);
-    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.`);
+    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.${read.ask ? ` ${read.ask}.` : ""}`);
   }
 
   for (const entityType of ["people", "companies"] as const) {
