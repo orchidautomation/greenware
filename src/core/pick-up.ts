@@ -122,10 +122,10 @@ const reader = (f: Factory, play: PlayState) => (args: string[]): ClayCallResult
   return r;
 };
 
-/** The plan's audiences, counted again when Gate B is reached: a yes there is given on today's numbers, not on Gate A's. While Clay can't say, those stay. */
+/** The plan's audiences, counted again when Gate B is reached: a yes there is given on today's numbers, not on Gate A's. While Clay can't say, those stay, and the review says so. */
 export function countAtGateB(f: Factory, play: PlayState): void {
   try {
-    previewCuts(f, play, reader(f, play));
+    previewCuts(f, play, reader(f, play), "B");
   } catch (e) {
     if (!(e instanceof ClayUnavailableError)) throw e;
   }
@@ -134,7 +134,7 @@ export function countAtGateB(f: Factory, play: PlayState): void {
 /** Every number the gate goes by, asked of Clay again: the audiences of the plan, the ones its triggers run on, and what it shares with other plays. */
 function recount(f: Factory, play: PlayState, gate: "A" | "B"): void {
   const read = reader(f, play);
-  previewCuts(f, play, read);
+  previewCuts(f, play, read, gate);
   if (gate === "B") gateBAudienceNote(f, play, read);
   countOthers(f, play, read);
 }

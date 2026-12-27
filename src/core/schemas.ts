@@ -278,7 +278,9 @@ export const PlayState = z.object({
   began: z.object({ stage: StageId, ledger: LedgerMark }).optional(),
   /** How often gw died while running this stage, with no other outcome since, and how often test runs had been paid for by then. The first is carried on by itself. */
   died: z.object({ stage: StageId, times: z.number().int().positive(), paid: z.number().int().nonnegative().default(0) }).optional(),
-  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional() }).optional(),
+  autoApprove: z.object({ gate: z.enum(["A", "B"]), by: z.string(), at: z.string(), comment: z.string(), expected: z.record(z.string(), z.string().nullable()).optional(), /** The client's decisions when it was given: it covers no later one. */ decided: z.record(z.string(), z.string()).optional() }).optional(),
+  /** The client's decisions, by key, as they were when Spec and Plan last started to write their files (decided.ts). Older plays lack them. */
+  decidedThen: z.object({ spec: z.record(z.string(), z.string()).optional(), plan: z.record(z.string(), z.string()).optional() }).optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   spend: z

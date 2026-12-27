@@ -8,7 +8,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "../core/factory.ts";
 import { type LedgerStart, readLedger, resolveCallCommand } from "../core/ledger.ts";
-import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
@@ -167,15 +167,19 @@ function replanJson(f: Factory, play: PlayState) {
 }
 
 /** `gw show --json`. */
-export function showJson(f: Factory, play: PlayState) {
+const waitingReview = (f: Factory, play: PlayState): GateReview | null => {
+  const { gate } = stageDef(play.stage);
+  return gate ? tryReview(f, play, gate) : null;
+};
+
+/** `now`: the gate's review, for a caller that prints this and says when it did. */
+export function showJson(f: Factory, play: PlayState, now: GateReview | null = waitingReview(f, play)) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
   let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; decidedSincePlan: DecidedSincePlan; audiences?: PlanAudience[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
-  let now: ReturnType<typeof gateReview> = null;
   if (gate) {
     const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
-    now = gateReview(f, play, gate);
     gateJson = {
       id: gate,
       approved: isGateApproved(f, play, gate),

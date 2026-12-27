@@ -42,52 +42,95 @@ export function decidedChanges(then: Record<string, string>, now: Record<string,
   return decidedKeys(then, now).map((k) => (now[k] === undefined ? `${k} is gone (it said ${said(then[k]!)})` : then[k] === undefined ? `${k} is new: ${said(now[k])}` : `${k} said ${said(then[k], now[k])} and says ${said(now[k], then[k])} now`)).join("; ");
 }
 
+/** The stages that write what every later one works from, and so go by the client's decisions as they are when they start. */
+const KEPT_AT: readonly string[] = ["spec", "plan"];
+
+/** The client's decisions, kept with the play as this stage's agent is about to read them. An attempt that only checks the files again keeps the ones they were written by. */
+export const decidedAtStart = (f: Factory, play: PlayState, checksOnly: boolean): Pick<PlayState, "decidedThen"> =>
+  checksOnly || !KEPT_AT.includes(play.stage) ? {} : { decidedThen: { ...play.decidedThen, [play.stage]: decidedNow(f, play.client) } };
+
+/** The stage whose files every later one works from. */
+const planner = (play: PlayState): "plan" | "spec" => (play.deliverable === "workflow" ? "plan" : "spec");
+
+/** The decisions a gate goes by: not the one it reads itself (`verify.holdouts`), which counts from the moment it is made. */
+const forStages = (d: Record<string, string>): Record<string, string> => Object.fromEntries(Object.entries(d).filter(([k]) => k !== HOLDOUTS_KEY));
+
 /**
- * From when a decision came too late for the play's plan (or its contract, where it has no plan), which every later
- * stage works from: when the attempt that wrote it began. One that only checked the files again read no decision.
+ * For a play whose plan an older gw started, which kept no decisions: from when one came too late, by the clock of
+ * whoever made it. That is when the attempt that wrote the plan began; one that only checked the files again read no decision.
  */
 function plannedAt(play: PlayState): string {
-  const wrote = play.attempts.filter((a) => a.stage === (play.deliverable === "workflow" ? "plan" : "spec")).at(-1);
+  const wrote = play.attempts.filter((a) => a.stage === planner(play)).at(-1);
   return wrote?.wroteFrom ?? wrote?.startedAt ?? play.createdAt;
 }
-
-/** A client decision that came after the play was planned: what it says, and what it said when the plan was made, where it said anything. */
-export interface LateDecision { key: string; value: string; was?: string }
-/** `reject`: the command that goes back to where the play takes them in, "" when there are none. */
-export interface DecidedSincePlan { decisions: LateDecision[]; reject: string }
-
-/**
- * The client's decisions this play was made without, for a gate to show before anybody says yes. One set back to what
- * it said when the play was planned isn't among them, nor is the one the gates themselves go by (`verify.holdouts`).
- */
-export function decidedSincePlan(f: Factory, play: PlayState, gate: "A" | "B"): DecidedSincePlan {
+function lateByTime(f: Factory, play: PlayState): LateDecision[] {
   const since = plannedAt(play);
   const then = new Map(decisionLog(f, play.client).filter((d) => d.at < since).map((d) => [d.key, worded(d)]));
-  const decisions = [
+  return [
     ...currentDecisions(f, play.client).filter((d) => d.key !== HOLDOUTS_KEY && d.at >= since && then.get(d.key) !== worded(d)).map((d) => ({ key: d.key, value: worded(d), ...(then.has(d.key) ? { was: then.get(d.key)! } : {}) })),
     // The field map keeps no history: only when an entry was last decided.
     ...Object.entries(loadFieldMap(f, play.client)).filter(([, e]) => (e.at ?? "") >= since).map(([concept, e]) => ({ key: `fields.${concept}`, value: describeEntry(e) })),
   ];
-  return { decisions, reject: goBack(play, decisions.map((d) => d.key)) };
 }
 
+/**
+ * A client decision the play was made without. `value`: what it says, none when it is gone. `was`: what it said when the
+ * plan (or the contract) was written, where it said anything. `contractOnly`: the plan was written with it, and the
+ * contract, which Spec wrote before, maybe not.
+ */
+export interface LateDecision { key: string; value?: string; was?: string; contractOnly?: true }
+/** `reject`: the command that goes back to where the play takes them in, "" when there are none. */
+export interface DecidedSincePlan { decisions: LateDecision[]; reject: string }
+
+/**
+ * The client's decisions this play was made without, for a gate to show before anybody says yes: what they say now
+ * against what they said when the plan was started, whatever their dates are. One can reach this checkout long after it
+ * was made (a merged branch), or be dated by a clock that is wrong. One set back to what it said then isn't among them.
+ */
+export function decidedSincePlan(f: Factory, play: PlayState, gate: "A" | "B"): DecidedSincePlan {
+  const now = forStages(decidedNow(f, play.client));
+  const against = (then: Record<string, string>): LateDecision[] => decidedKeys(forStages(then), now).map((key) => ({ key, ...(now[key] === undefined ? {} : { value: now[key] }), ...(then[key] === undefined ? {} : { was: then[key] }) }));
+  const atPlan = play.decidedThen?.[planner(play)];
+  const late = atPlan ? against(atPlan) : lateByTime(f, play);
+  const atSpec = play.deliverable === "workflow" ? play.decidedThen?.spec : undefined;
+  const contract = atSpec ? against(atSpec).filter((d) => !late.some((x) => x.key === d.key)).map((d): LateDecision => ({ ...d, contractOnly: true })) : [];
+  const decisions = [...late, ...contract];
+  return { decisions, reject: goBack(play, gate, decisions.map((d) => d.key)) };
+}
+
+/** Whether only Spec, which writes the contract, takes all of these in: from Gate A a rejection can go back that far. */
+const needsSpec = (play: PlayState, gate: "A" | "B"): boolean => gate === "A" && play.deliverable === "workflow" && play.decidedThen?.spec !== undefined;
+
 /** The command that sends the play back to go by these decisions. */
-export function goBack(play: PlayState, keys: readonly string[], typed?: readonly TypedFlag[]): string {
-  return keys.length ? changeCommand(play, `Follow the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`, { typed }).replace(/^To change it: /, "") : "";
+export function goBack(play: PlayState, gate: "A" | "B", keys: readonly string[], typed?: readonly TypedFlag[]): string {
+  if (!keys.length) return "";
+  const command = changeCommand(play, `Follow the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`, { typed }).replace(/^To change it: /, "");
+  return needsSpec(play, gate) ? command.replace(/^(gw reject \S+ --gate A)(?! --to)/, "$1 --to spec") : command;
 }
 
 /** The stage that goes by the client's decisions. */
-const backTo = (play: PlayState, gate: "A" | "B"): string => stageDef(play.deliverable === "workflow" ? "plan" : gate === "A" ? "spec" : "build", play.deliverable).title;
+const backTo = (play: PlayState, gate: "A" | "B"): string => stageDef(needsSpec(play, gate) ? "spec" : play.deliverable === "workflow" ? "plan" : gate === "A" ? "spec" : "build", play.deliverable).title;
 
-export const notInPlay = (d: LateDecision): string => `NOT IN THIS PLAY: the client's decision ${d.key}: "${oneLine(d.value)}", made after the plan${d.was === undefined ? "" : `, which went by ${said(d.was, d.value)}`}`;
+export function notInPlay(d: LateDecision): string {
+  const what = `the client's decision ${d.key}`;
+  if (d.value === undefined) return `STILL IN THIS PLAY: ${what}, which is gone since the ${d.contractOnly ? "contract" : "plan"} was written. It said ${said(d.was!)}`;
+  const value = `"${oneLine(d.value)}"`;
+  if (d.contractOnly) return `MAYBE NOT IN THE CONTRACT: ${what}: ${value}, made after Spec started to write it${d.was === undefined ? "" : `, when it said ${said(d.was, d.value)}`}. The plan was made with it`;
+  return `NOT IN THIS PLAY: ${what}: ${value}, made after the plan${d.was === undefined ? "" : `, which went by ${said(d.was, d.value)}`}`;
+}
 
 /** decidedSincePlan as the gate says it: a line for each decision, in full, and what puts them into the play. */
 export function decidedSinceLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const { decisions, reject } = decidedSincePlan(f, play, gate);
   if (!decisions.length) return [];
+  const one = decisions.length === 1;
+  const plan = decisions.filter((d) => !d.contractOnly);
+  const spec = stageDef("spec", play.deliverable).title;
+  const onward = gate === "B" && decisions.some((d) => d.contractOnly) ? `. Only ${spec} writes the contract again: at Gate A, reject with --to spec` : "";
   return [
-    ...decisions.map((d): ReviewLine => ({ text: notInPlay(d), tone: "bad" })),
-    { text: `  Approving goes ahead without ${decisions.length === 1 ? "it" : "them"}. Only going back to ${backTo(play, gate)} puts ${decisions.length === 1 ? "it" : "them"} in: ${reject}`, tone: "warn" },
+    ...plan.map((d): ReviewLine => ({ text: notInPlay(d), tone: "bad" })),
+    ...decisions.filter((d) => d.contractOnly).map((d): ReviewLine => ({ text: notInPlay(d), tone: "warn" })),
+    { text: `  Approving goes ahead with the ${plan.length ? "plan" : "contract"} as it is. ${onward && !plan.length ? "To change that" : `Only going back to ${backTo(play, gate)} makes the play follow ${one ? "that decision" : "those decisions"}`}: ${reject}${onward}`, tone: "warn" },
   ];
 }
 
@@ -103,11 +146,12 @@ export const sincePlanLines = (f: Factory, play: PlayState, gate: "A" | "B"): Re
  * when the plan was made with them, and for the one decision the gates themselves go by.
  */
 export function howToCount(f: Factory, play: PlayState, gate: "A" | "B", keys: readonly string[], typed?: readonly TypedFlag[]): string {
-  const since = decidedSincePlan(f, play, gate).decisions.map((d) => d.key);
+  const { decisions } = decidedSincePlan(f, play, gate);
+  // A play whose plan an older gw started: one that is gone has no time any more, so nobody can tell that the plan was made without it.
+  const byTime = !play.decidedThen?.[planner(play)];
   const inForce = decidedNow(f, play.client);
-  // One that is gone has no time any more, so nobody can tell that the plan was made without it.
-  const late = keys.filter((k) => k !== HOLDOUTS_KEY && (since.includes(k) || inForce[k] === undefined));
+  const late = keys.filter((k) => k !== HOLDOUTS_KEY && (decisions.some((d) => d.key === k && !d.contractOnly) || (byTime && inForce[k] === undefined)));
   if (!late.length) return "";
   const [it, that] = late.length === 1 ? ["it", "that decision"] : ["them", "those decisions"];
-  return `This play was ${gate === "A" ? "planned" : "built"} before ${that}, and approving again does not put ${it} in the play. Only going back to ${backTo(play, gate)} does: ${goBack(play, late, typed)}`;
+  return `This play was ${gate === "A" ? "planned" : "built"} before ${that}, and approving again does not put ${it} in the play. Only going back to ${backTo(play, gate)} does: ${goBack(play, gate, late, typed)}`;
 }

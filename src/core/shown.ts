@@ -15,7 +15,7 @@ import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts";
-import { audienceNumbers, mostExpected, records } from "./plan-audiences.ts";
+import { audienceNumbers, mostExpected, numbersAtGateB, records } from "./plan-audiences.ts";
 import { playDir } from "./play.ts";
 import { loadReps } from "./reps.ts";
 import { gateReviewFiles, gateReviewLines } from "./review.ts";
@@ -34,7 +34,7 @@ export const changedDecisions = (changed: readonly string[]): string[] => change
 export function numbersAtGate(f: Factory, play: PlayState, gate: "A" | "B", shared = overlapFacts(f, play).shared): Record<string, string> {
   const dir = playDir(f, play);
   const run = gate === "B" ? recordedAudiences(dir)?.audiences ?? [] : [];
-  return { ...audienceNumbers(dir), ...Object.fromEntries(run.map((a) => [`records in the audience trigger ${a.triggerId} runs on`, records(a.count)])), ...shared };
+  return { ...(gate === "B" ? numbersAtGateB(f, play) : audienceNumbers(dir)), ...Object.fromEntries(run.map((a) => [`records in the audience trigger ${a.triggerId} runs on`, records(a.count)])), ...shared };
 }
 
 /** Each part under the words that name it to the person: a number as it is, a hash of anything else. `printed`: the numbers a review gave, in place of today's. */

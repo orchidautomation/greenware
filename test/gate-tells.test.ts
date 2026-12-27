@@ -4,11 +4,12 @@
  * signed approval says they were shown is what was printed.
  */
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { killedAt } from "./kill.ts";
 import { showJson } from "../src/cli/views.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { RECORDS } from "../src/clay/twin-records.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { decidedSincePlan, sincePlanLines } from "../src/core/decided.ts";
@@ -17,12 +18,13 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { heldAudienceLines, numbersAtGateB } from "../src/core/plan-audiences.ts";
 import { countAtGateB } from "../src/core/pick-up.ts";
 import { gateInShort, gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { factoryAtGateA, fakeClayBin, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };
@@ -64,15 +66,20 @@ async function grown<T>(count: number, step: () => T | Promise<T>): Promise<T> {
 }
 
 const LEGAL = { key: "contacts.do_not_contact", value: "northwind.example", by: "sam" };
+/** As it was planned by a gw that kept no decisions with the play. */
+function byOlderGw(f: Factory, play: PlayRef = ref): Factory {
+  savePlay(f, { ...loadPlay(f, play), decidedThen: undefined });
+  return f;
+}
 const refusal = (step: () => unknown): string => {
   try {
-    step();
+    readBy(step);
   } catch (e) {
     return (e as Error).message;
   }
   throw new Error("it wasn't refused");
 };
-const back = (gate: "A" | "B") => `gw reject acme/p-01 --gate ${gate}${gate === "B" ? " --to plan" : ""} --comment "Follow the client's decision contacts.do_not_contact"`;
+const back = (gate: "A" | "B") => `gw reject acme/p-01 --gate ${gate} --to ${gate === "B" ? "plan" : "spec"} --comment "Follow the client's decision contacts.do_not_contact"`;
 /** That a screen names the decision, that it isn't in the play, and how to get it in. */
 function told(gate: "A" | "B", screen: string, where: string): void {
   const flat = screen.replace(/\s+/g, " ");
@@ -120,7 +127,7 @@ for (const gate of ["A", "B"] as const) {
     const g = copy(f.root);
     // The board draws the play: its Now tab, its Review tab, and the short lines beside a prompt.
     told(gate, detailLines(g, loadPlay(g, ref), "Review").map((l) => l.text).join("\n"), "the Review tab");
-    told(gate, detailLines(g, loadPlay(g, ref), "Now").map((l) => l.text).join("\n"), "the Now tab");
+    told(gate, detailLines(g, loadPlay(g, ref), "Now", 80, { opened: (review) => review.printed() }).map((l) => l.text).join("\n"), "the Now tab");
     expect(gateInShort(g, loadPlay(g, ref), gate).warnings).toContain("not in this play: the client's decision contacts.do_not_contact, made after the plan");
     if (gate === "A") decideGate(g, ref, yes);
     // At Gate B a pane opens no review, so a yes is still about the one before the decision.
@@ -129,40 +136,28 @@ for (const gate of ["A", "B"] as const) {
     decideGate(f, ref, yes);
     expect(loadPlay(f, ref).stage).toBe(on);
   }, 60_000);
-
-  test(`Gate ${gate}: killed after the new review is saved and before it prints, the next review names the decision`, async () => {
-    const f = copy((await points)[gate]);
-    const { hash } = reviewGate(f, ref, gate);
-    decide(f, "acme", LEGAL);
-    await killedAt(f, ref, `gate-preview/${gate}.json`, () => {
-      reviewGate(f, ref, gate);
-      // What a dead process would have printed: the next write is never reached.
-      savePlay(f, loadPlay(f, ref));
-    });
-    expect(loadPlay(f, ref)).toMatchObject({ stage: gate === "A" ? "gate_a" : "gate_b", status: "gate" });
-    expect(refusal(() => decideGate(copy(f.root), ref, { ...yes, expectedArtifactHash: hash }))).toContain("contacts.do_not_contact is new");
-    told(gate, gwShow(f), "the next review");
-  }, 60_000);
 }
 
-test("Gate A: a yes typed without ever opening the review names the decision, whether it is taken or refused", async () => {
+test("Gate A: a yes typed without ever opening the review is refused once and names the decision, and the next one counts", async () => {
   const f = copy((await points).A);
   decide(f, "acme", LEGAL);
-  const taken = copy(f.root);
-  const said: string[] = [];
-  decideGate(taken, ref, { ...A, report: (line) => said.push(line) });
-  expect(loadPlay(taken, ref).stage).toBe("build");
-  expect(said).toContain('NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example", made after the plan');
-  expect(said.at(-1)).toContain(`gw reopen acme/p-01 --gate A --comment "Follow the client's decision contacts.do_not_contact"`);
-  // Refused for something else, its command has the hash of a review nobody has seen but in this refusal.
-  rmSync(join(f.root, "clients", "acme", "gold", "closed_won.csv"));
+  const g = copy(f.root);
   const no = refusal(() => decideGate(f, ref, A));
-  expect(no).toMatch(/--expect [0-9a-f]{64}/);
+  expect(no).toStartWith("Gate A has something to show you before you say yes, so nothing was approved.");
   told("A", no, "the refusal");
+  expect([loadPlay(f, ref).status, loadApproval(f, ref, "A")]).toEqual(["gate", null]);
+  // The command it prints, and the same yes again, both by somebody who has read it now.
+  const pasted = copy(f.root);
+  decideGate(pasted, ref, { ...A, expectedArtifactHash: /--expect ([0-9a-f]{64})/.exec(no)![1] });
+  decideGate(f, ref, A);
+  for (const x of [pasted, f]) expect(loadPlay(x, ref).stage).toBe("build");
+  // Refused for something else too, it still names it.
+  rmSync(join(g.root, "clients", "acme", "gold", "closed_won.csv"));
+  told("A", refusal(() => decideGate(g, ref, A)), "the refusal without gold data");
 });
 
-test("only what the plan was made without is named: a changed decision with what it said, and none set back to that", async () => {
-  const f = copy((await points).A);
+test("a play an older gw planned: only what is dated after the plan is named, a changed decision with what it said, and none set back to that", async () => {
+  const f = byOlderGw(copy((await points).A));
   const log = join(f.root, "clients", "acme", "decisions.jsonl");
   for (const [key, value] of [["icp.employees", "200-2000"], ["routing.reps", "Dana Whitfield"]]) appendFileSync(log, `${JSON.stringify({ key, value, by: "sam", at: "2020-01-01T00:00:00.000Z" })}\n`);
   const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").map((l) => l.text).filter((l) => l.startsWith("NOT IN THIS PLAY"));
@@ -178,9 +173,10 @@ test("only what the plan was made without is named: a changed decision with what
   expect(lines()).toHaveLength(1);
 });
 
-test("a decision recorded again in the same words is no new one, a field mapping included", async () => {
+test("a play an older gw planned: a decision recorded again in the same words is no new one, a field mapping included", async () => {
   const { f, cleanup } = await factoryAtGateA();
   try {
+    byOlderGw(f);
     const mapping = { key: "fields.icp_score", value: "none", note: "they don't score accounts", by: "sam" };
     const play = loadPlay(f, ref);
     decide(f, "acme", LEGAL);
@@ -200,7 +196,7 @@ test("a decision recorded again in the same words is no new one, a field mapping
 });
 
 for (const [what, answer] of [["its login expired", `"whoami ") echo '{"error":{"code":"auth_required","message":"login expired"}}' >&2; exit 3;;`], ["it gave no answer", `"audiences records") echo '{"error":{"code":"network_error","message":"connection reset"}}' >&2; exit 5;;`]] as const) {
-  test(`a decision made while Clay was away for a finished spec's checks (${what}) is named, however often they ran again`, async () => {
+  for (const older of [false, true]) test(`a decision made while Clay was away for a finished spec's checks (${what}${older ? ", on a play an older gw started" : ""}) is named, however often they ran again`, async () => {
     const saved = { bin: process.env.GW_CLAY_BIN, scenario: process.env.GW_SCENARIO };
     process.env.GW_SCENARIO = "segment";
     const { f, cleanup } = tempFactory();
@@ -222,6 +218,7 @@ for (const [what, answer] of [["its login expired", `"whoami ") echo '{"error":{
       };
       const again = () => (loadPlay(f, segment).status === "blocked" ? resetForRetry(f, segment) : null, advance(f, segment, { runner: agent }));
       expect((await again()).stage).toBe("spec");
+      if (older) byOlderGw(f, segment);
       decide(f, "acme", LEGAL);
       // Clay is still away the next time, and back the time after.
       expect((await again()).stage).toBe("spec");
@@ -248,7 +245,8 @@ test("an interrupted approval names a new decision once, by its key", async () =
   }
 }, 60_000);
 
-const MOVED = "source audience audseg_closedwon45d: 5,003 records now, 3 at Gate A (plan expected ~40 seeds)";
+const AT = String.raw`\d{4}-\d\d-\d\d \d\d:\d\d UTC`;
+const MOVED = new RegExp(`source audience audseg_closedwon45d: 5,003 records, counted ${AT}; 3 at Gate A, approved ${AT} \\(plan expected ~40 seeds\\)`);
 const RECORD = "records in source audience audseg_closedwon45d";
 
 test("Gate B shows an audience that grew since Gate A with both numbers, and an approval cut short there goes on", async () => {
@@ -259,14 +257,15 @@ test("Gate B shows an audience that grew since Gate A with both numbers, and an 
     const waiting = await advance(f, ref, { runner });
     expect([waiting.stage, waiting.status]).toEqual(["gate_b", "gate"]);
     const screen = gwShow(f).replace(/\s+/g, " ");
-    expect(screen).toContain(MOVED);
-    expect(detailLines(f, waiting, "Review").map((l) => l.text).join("\n")).toContain(MOVED);
-    expect(gateInShort(f, waiting, "B").warnings).toContain(MOVED);
+    expect(screen).toMatch(MOVED);
+    expect(detailLines(f, waiting, "Review").map((l) => l.text).join("\n")).toMatch(MOVED);
+    expect(gateInShort(f, waiting, "B").warnings).toContainEqual(expect.stringMatching(MOVED));
     decide(f, "acme", LEGAL);
     // What another screen prints, whole: the decision, how to get it in, then the audience.
     expect(sincePlanLines(f, waiting, "B").map((l) => [l.tone, l.text.slice(0, 16)])).toEqual([["bad", "NOT IN THIS PLAY"], ["warn", "  Approving goes"], ["warn", "Counted again: s"]]);
     expect(gateReviewLines(f, waiting, "B").slice(0, 3)).toEqual(sincePlanLines(f, waiting, "B"));
-    expect(showJson(f, waiting).gate!.audiences).toEqual([{ role: "source", name: "audseg_closedwon45d", expected: "~40 seeds", now: "5,003 records", atGateA: "3 records", moved: true }]);
+    expect(showJson(f, waiting).gate!.audiences).toEqual([{ role: "source", name: "audseg_closedwon45d", expected: "~40 seeds", now: "5,003 records", countedAt: expect.any(String), atGateA: "3 records", approvedAt: loadApproval(f, ref, "A")!.at, counted: true, moved: true, listed: true }]);
+    reviewGate(f, ref, "B");
     // Uninterrupted, and killed before it was applied.
     const on = copy(f.root);
     decideGate(on, ref, B);
@@ -285,7 +284,7 @@ test("an approval keeps the numbers of the review the person read, and at Gate B
     decideGate(f, ref, A);
     expect(loadApproval(f, ref, "A")!.shown![RECORD]).toBe("3 records");
     await advance(f, ref, { runner });
-    expect(gateReviewLines(f, loadPlay(f, ref), "B").map((l) => l.text).join("\n")).toContain(MOVED);
+    expect(gateReviewLines(f, loadPlay(f, ref), "B").map((l) => l.text).join("\n")).toMatch(MOVED);
   });
   const { hash } = reviewGate(f, ref, "B");
   await grown(10, () => countAtGateB(f, loadPlay(f, ref)));
@@ -293,7 +292,7 @@ test("an approval keeps the numbers of the review the person read, and at Gate B
     const g = copy(f.root);
     const said = refusal(() => decideGate(g, ref, { ...B, expectedArtifactHash }));
     expect(said).toStartWith(`Gate B changed since you reviewed it. The plan's audiences hold another number of records: ${RECORD}: 5,003 records → 13 records.`);
-    expect(said).toContain("source audience audseg_closedwon45d: 13 records now, 3 at Gate A");
+    expect(said).toMatch(new RegExp(`source audience audseg_closedwon45d: 13 records, counted ${AT}; 3 at Gate A`));
     decideGate(g, ref, { ...B, expectedArtifactHash: /--expect ([0-9a-f]{64})/.exec(said)![1] });
     expect(loadApproval(g, ref, "B")!.shown![RECORD]).toBe("13 records");
   }
@@ -302,9 +301,82 @@ test("an approval keeps the numbers of the review the person read, and at Gate B
 test("Gate B says when an audience holds what it did, and when the approval of the plan doesn't say what that was", async () => {
   const f = copy((await points).B);
   const lines = () => gateReviewLines(f, loadPlay(f, ref), "B").map((l) => l.text).filter((l) => l.startsWith("Counted again"));
-  expect(lines()).toEqual(["Counted again, and as at Gate A: source audience audseg_closedwon45d: 3 records (plan expected ~40 seeds)"]);
+  expect(lines()).toEqual([expect.stringMatching(new RegExp(`^Counted again, and as at Gate A: source audience audseg_closedwon45d: 3 records, counted ${AT} \\(plan expected ~40 seeds\\)$`))]);
   // As v0.20.1 recorded it.
   const { shown: _, mac: __, ...a } = loadApproval(f, ref, "A")! as Record<string, unknown>;
   writeSignedRecord(f, approvalPath(f, ref, "A"), "approval", a);
-  expect(lines()).toEqual(["Counted again: source audience audseg_closedwon45d: 3 records now, and the approval of the plan doesn't say how many at Gate A (plan expected ~40 seeds)"]);
+  expect(lines()).toEqual([expect.stringMatching(new RegExp(`^Counted again: source audience audseg_closedwon45d: 3 records, counted ${AT}; and the approval of the plan doesn't say how many at Gate A \\(plan expected ~40 seeds\\)$`))]);
 });
+
+/** The play at Gate B with Clay not answering the count on the way there. */
+async function uncounted(): Promise<Factory> {
+  const f = copy((await points).A);
+  gateReview(f, ref, "A");
+  decideGate(f, ref, A);
+  return grown(5000, async () => {
+    // Clay fails that one read, and answers everything else.
+    const scripted = new ScriptedRunner("lookalikes");
+    const agent: Runner = { name: "scripted", async runStage(ctx) {
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage === "audit") injectFault(f.root, { command: "audiences records search-count", kind: "error", exitCode: 5, code: "network_error", message: "connection reset" });
+      return r;
+    } };
+    expect(await advance(f, ref, { runner: agent })).toMatchObject({ stage: "gate_b", status: "gate" });
+    clearFaults(f.root);
+    return f;
+  });
+}
+const screens = (f: Factory) => [gwShow(f), detailLines(f, loadPlay(f, ref), "Review").map((l) => l.text).join("\n")].map((x) => x.replace(/\s+/g, " "));
+
+test("Gate B says that an audience couldn't be counted again, and when that was tried, and never that it is as at Gate A", async () => {
+  const f = await uncounted();
+  const says = new RegExp(`Couldn't be counted again at Gate B, tried ${AT}: source audience audseg_closedwon45d: 3 records at Gate A, approved ${AT} \\(plan expected ~40 seeds\\)`);
+  for (const screen of screens(f)) {
+    expect(screen).toMatch(says);
+    expect(screen).not.toContain("Counted again");
+  }
+  const play = loadPlay(f, ref);
+  expect(sincePlanLines(f, play, "B")).toEqual([{ text: expect.stringMatching(says), tone: "warn" }]);
+  expect(gateInShort(f, play, "B").warnings).toContain("the plan's audiences aren't counted since Gate A");
+  expect(showJson(f, play).gate!.audiences).toMatchObject([{ counted: false, moved: false, now: "3 records" }]);
+}, 60_000);
+
+test("a play an older gw brought to Gate B, which counted nothing there, says that too", async () => {
+  const f = copy((await points).B);
+  const path = join(playDir(f, ref), "audience-counts.json");
+  const { again: _, ...counts } = JSON.parse(readFileSync(path, "utf8"));
+  writeFileSync(path, JSON.stringify(counts));
+  for (const screen of screens(f)) {
+    expect(screen).toMatch(new RegExp(`Not counted again since Gate A: source audience audseg_closedwon45d: 3 records at Gate A, approved ${AT}`));
+    expect(screen).not.toContain("Counted again");
+  }
+}, 60_000);
+
+test("ten audiences that held are one short line with the command that lists them, and the approval says they held, not how many", async () => {
+  for (const [count, counted] of [[3, true], [10, true], [10, false]] as const) {
+    const f = copy((await points).B);
+    const path = join(playDir(f, ref), "audience-counts.json");
+    const counts = JSON.parse(readFileSync(path, "utf8"));
+    const cuts = Array.from({ length: count }, (_, n) => ({ ...counts.cuts[0], name: `audseg_${n}`, role: "suppression", dsl: 1000 + n }));
+    writeFileSync(path, JSON.stringify({ ...counts, cuts, ...(counted ? {} : { again: { ...counts.again, failed: true } }) }));
+    const a = loadApproval(f, ref, "A")! as Record<string, any>;
+    const { mac: _, ...rest } = a;
+    const held = Object.fromEntries(cuts.map((c) => [`records in suppression audience ${c.name}`, `${c.dsl.toLocaleString("en-US")} records`]));
+    writeSignedRecord(f, approvalPath(f, ref, "A"), "approval", { ...rest, shown: { ...rest.shown, ...held } });
+    const play = loadPlay(f, ref);
+    const lines = [...sincePlanLines(f, play, "B"), ...heldAudienceLines(f, play)].map((l) => l.text);
+    expect(lines).toHaveLength(count === 3 ? 3 : 1);
+    for (const l of lines) expect(l.length).toBeLessThan(240);
+    if (count === 10) {
+      expect(lines[0]).toMatch(new RegExp(counted ? `^Counted again, and as at Gate A: 10 audiences, counted ${AT}\\. Each with its number: gw show acme/p-01 --json$` : `^Couldn't be counted again at Gate B, tried ${AT}: 10 audiences, so nobody can say`));
+      expect(showJson(f, play).gate!.audiences!.map((x) => x.now)).toContain("1,009 records");
+    } else expect(lines[2]).toContain("1,002 records");
+    expect(numbersAtGateB(f, play)).toEqual(count === 3 ? held : Object.fromEntries(Object.keys(held).map((k) => [k, "as at Gate A"])));
+    // One that moves later is named by itself, and the others don't look changed because of it.
+    const { hash } = reviewGate(f, ref, "B");
+    cuts[4 % count]!.dsl = 7;
+    writeFileSync(path, JSON.stringify({ ...counts, cuts }));
+    const said = refusal(() => decideGate(f, ref, { ...B, expectedArtifactHash: hash }));
+    expect(said).toContain(`The plan's audiences hold another number of records: records in suppression audience audseg_${4 % count}: ${count === 3 ? "1,001 records" : "as at Gate A"} → 7 records.`);
+  }
+}, 60_000);

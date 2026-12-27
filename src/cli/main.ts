@@ -8,8 +8,8 @@ import { readWorkspaceFacts, workspaceRules } from "../core/workspace.ts";
 import { engineSignalLines } from "../core/engine-signals.ts";
 import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
 import { addClient, clientDir, type Factory, FactoryError, findFactoryRoot, initFactory, listClients, loadClient, loadFactory, lostClients, rememberedFactory, rememberFactory } from "../core/factory.ts";
-import { cutLine, loadCutCounts } from "../core/cuts.ts";
-import { type ApprovalComment, decideGate, gateACommand, gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
+import { cutLine, loadCounts, utc } from "../core/cuts.ts";
+import { type ApprovalComment, decideGate, gateACommand, isGateApproved, pendingRulings, tryReview } from "../core/gates.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
@@ -25,6 +25,7 @@ import { goesOn, goesOnInTime } from "../core/pick-up.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
@@ -643,7 +644,10 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   if (io.json) {
-    io.emit(showJson(f, play));
+    const gate = stageDef(play.stage).gate;
+    const opened = gate ? tryReview(f, ref, gate) : null;
+    io.emit(showJson(f, play, opened));
+    opened?.printed();
     return 0;
   }
   // OUTPUT-STYLE: what it needs first, then labelled fields and sections, then the full reason (dimmed), then next:.
@@ -654,8 +658,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const run = inspectRun(f, play);
   const replan = gateReplan(f, play);
   // At Gate A the last line is the whole approval: a yes to everything its list shows, bound to what is on screen.
-  const gateA = play.stage === "gate_a" ? gateReview(f, ref, "A") : null;
-  const gateB = play.stage === "gate_b" ? gateReview(f, ref, "B") : null;
+  const gateA = play.stage === "gate_a" ? tryReview(f, ref, "A") : null;
+  const gateB = play.stage === "gate_b" ? tryReview(f, ref, "B") : null;
   const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
   const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
@@ -724,8 +728,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
     if (pending.needsRuling) say(`${yellow("the planner needs your ruling (needs-ruling.md):")}\n${pending.needsRuling.split("\n").map((l) => block(l, "  │ ")).join("\n")}`);
     if (pending.unreadable) say(red(block(`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "")));
     for (const b of pending.blocked) say(block(`blocked: ${b.key}: ${b.need}${b.recommendation ? ` (recommended: ${b.recommendation})` : ""}`));
-    const cuts = loadCutCounts(playDir(f, ref));
-    if (cuts.length) say(`live audience counts (read at Gate A):\n${cuts.map((c) => block(cutLine(c))).join("\n")}`);
+    const counts = loadCounts(playDir(f, ref));
+    if (counts?.cuts.length) say(`live audience counts (read at Gate A, ${utc(counts.at)}):\n${counts.cuts.map((c) => block(cutLine(c))).join("\n")}`);
     // Last, so the list of what approving needs stands right before the command that answers it.
     for (const l of gateReviewLines(f, play, "A", gateA)) say(block(l.text));
   }
@@ -766,6 +770,8 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   if (next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
   const step = humanNext(play, next, "review");
   if (step) say(`${detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
+  // Last: only a review that was printed to its end counts as shown.
+  (gateA ?? gateB)?.printed();
   return 0;
 }
 
@@ -2797,6 +2803,7 @@ function reportError(e: unknown, io: Io): number {
   }
   if (c.code === "internal" && process.env.GW_DEBUG) console.error((e as Error)?.stack);
   if (io.json) io.emit({ ok: false, error: { code: c.code, message: c.message, ...c.details, docs } });
+  refusalPrinted(e);
   return c.exit;
 }
 

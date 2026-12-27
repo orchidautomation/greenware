@@ -2141,7 +2141,7 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 
 `gw approve --expect <hash>` compares the hash `gw show` printed with the artifacts now, before anything is approved or created. Something edited a bound file, or the client's standards or checked decisions changed, between your review and the approval. At Gate A, what a yes covers can change too, while every file stays the same: test data that is gone, or a saved audience someone edited (`What a yes covers changed.`). Nothing was approved. At Gate A the message goes on with the list as it is now and the command that approves it. At Gate B, run `gw show` again, read the new review, and approve with the new hash.
 
-`The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Plan. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
+`The client's decisions changed: contacts.do_not_contact is new: …` means somebody recorded, changed or removed a decision (`gw client decide`) after you read the review, at Gate A or Gate B. The message ends with a new approval command. Approving again does **not** put the decision in a play that is already planned or built. To make it count, run the `gw reject` command the message prints: it goes back to Spec from Gate A, and to Plan from Gate B. See [A client decision made after you read the review](/guides/running-plays#a-client-decision-made-after-you-read-the-review).
 
 `The plan's audiences hold another number of records: …` appears at Gate B: they were counted again after the review you read. The message shows both numbers, then the review as it is now and the command that approves it. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
 
@@ -2151,7 +2151,23 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", made after the plan
 ```
 
-Somebody recorded this decision (`gw client decide`) after the play was planned, so nothing in the play follows it. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review prints the line too. The play is then already building, so the command that follows stops it and opens Gate A again.
+The play was planned without this decision (`gw client decide`), so nothing in it follows it. Either somebody recorded it after Plan started, or it reached your checkout later, with a merged branch. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review is refused once and prints the line; the same command then approves.
+
+`STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written` is the opposite: the decision was removed, or the branch you merged doesn't have it, and the play still follows it. The same `gw reject` command plans without it. If it was lost by accident, record it again with `gw client decide`, and the line goes away.
+
+`MAYBE NOT IN THE CONTRACT: the client's decision …` means it was made while Spec was writing the contract. The plan follows it. Read the contract, and approve if it checks what the decision asks for, or run the `gw reject` command to have it written again.
+
+### "Couldn't be counted again at Gate B"
+
+```txt
+Couldn't be counted again at Gate B, tried 2026-08-14 09:10 UTC: source audience audseg_closedwon45d: 3 records at Gate A, approved 2026-08-11 15:42 UTC (plan expected ~40 seeds)
+```
+
+Clay didn't answer when the play reached Gate B, so the number is the one you approved at Gate A and may have changed. Look at the audience in Clay before you approve. `Not counted again since Gate A` is the same for a play that an older `gw` brought to Gate B. See [What approving Gate B checks](/guides/running-plays#what-approving-gate-b-checks).
+
+### "your --approve did not apply: the client's decision … came after the review you ruled on"
+
+Your `--approve` would have approved a plan nobody reads, and the client decided something you hadn't been shown. Open the gate with `gw show <client>/<play>`, read the plan, and approve it yourself.
 
 `A yes covers the client's decisions too, and the gw that showed you this review didn't say so` appears once after an upgrade, when the client has decisions and you approve with a hash the older version printed. Approvals you gave before the upgrade still count.
 
@@ -2167,7 +2183,7 @@ If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --
 To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
 ```
 
-You approved without the hash of a review, and a yes covers something: missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold "<reason>"`; the other lines need a person who has read them.
+You approved without the hash of a review, and a yes covers something: a client decision the play was planned without, missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold "<reason>"`; the other lines need a person who has read them.
 
 ### "Someone changed the saved audience … in Clay after you were shown it"
 

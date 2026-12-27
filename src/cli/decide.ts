@@ -10,6 +10,7 @@ import type { RunInspection } from "../core/lease.ts";
 import { type Next, nextStep, showFirst } from "../core/next.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { loadPlay, type PlayRef, refString } from "../core/play.ts";
+import { refusalPrinted } from "../core/printed.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { ListChanged } from "../core/setup.ts";
 import { flagWords, GO_ON, type TypedFlag } from "../core/typed-flags.ts";
@@ -185,6 +186,7 @@ export function refused(f: Factory, io: Io, ref: PlayRef, e: unknown, typed: rea
   console.error(`gw: ${e.message}`);
   if (!io.json) console.error(`docs: ${docsFor(e.message)}`);
   if (next) io.print(next);
+  refusalPrinted(e);
   return 1;
 }
 

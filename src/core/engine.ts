@@ -10,6 +10,7 @@ import { renderStagePrompt } from "../runner/prompt.ts";
 import { agentSettings, stageAgent } from "./agents.ts";
 import { snapshotVersion } from "./blueprints.ts";
 import { prepareStageContext } from "./context.ts";
+import { decidedAtStart } from "./decided.ts";
 import { ensureWorkspaceFacts } from "./workspace.ts";
 import type { Runner, StageContext, StageRunResult } from "../runner/types.ts";
 import { clientDir, ensureShim, type Factory, FactoryError, loadClient } from "./factory.ts";
@@ -95,7 +96,7 @@ import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungat
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
-import { cutLine, previewCuts } from "./cuts.ts";
+import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
 import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
 import { markLedger } from "./ledger-mark.ts";
@@ -608,7 +609,7 @@ function openGate(f: Factory, moved: PlayState): PlayState {
     let counts = "";
     try {
       const cuts = previewCuts(f, moved);
-      counts = cuts.length ? `live counts: ${cuts.map(cutLine).join("; ")}` : "";
+      counts = cuts.length ? `live counts: ${cuts.map(cutLine).join("; ")} (read ${utc(nowIso())})` : "";
     } catch (e) {
       counts = `live counts unavailable: ${(e as Error).message.slice(0, 120)}`;
     }
@@ -1496,6 +1497,8 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     play = settleRulingFile(f, play).play;
   }
   await ensureWorkspaceFacts(f, play.client);
+  // Read before the copy its agent reads, so a decision that lands in between is named at the gate, never missed.
+  const decided = decidedAtStart(f, play, recheck !== undefined);
   const dirs = prepareStageContext(f, play, { includeGold: play.stage === "verify" });
   const prompt = renderStagePrompt(f, play, play.stage, previousErrors, dirs) + stageAddendum(f, play) + repsPrompt(f, play) + oldRows;
   const promptHash = sha256([prompt]);
@@ -1506,7 +1509,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       const attempts = [...cur.attempts];
       const entry = attempts[idx]!;
       attempts[idx] = { ...entry, stamp: { ...(entry.stamp ?? attemptStamp), promptHash } };
-      play = savePlay(f, { ...cur, attempts });
+      play = savePlay(f, { ...cur, ...decided, attempts });
     }
   }
   const ctx: StageContext = {

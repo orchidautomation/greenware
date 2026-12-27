@@ -37,7 +37,7 @@ import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { decidedSincePlan, sincePlanLines } from "./decided.ts";
-import { heldAudienceLines, movedText, planAudiencesSinceGateA } from "./plan-audiences.ts";
+import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
@@ -412,8 +412,12 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
   const warnings: string[] = [];
   const where = [`${f.config.clay} Clay`, client.clayWorkspaceId ?? "no workspace"];
   if (f.config.clay === "live" && !client.clayWorkspaceConfirmed) warnings.push("no person confirmed the workspace");
-  const late = decidedSincePlan(f, play, gate).decisions.map((d) => d.key);
-  if (late.length) warnings.push(`not in this play: the client's ${late.length === 1 ? "decision" : "decisions"} ${late.join(", ")}, made after the plan`);
+  const { decisions } = decidedSincePlan(f, play, gate);
+  const late = decisions.filter((d) => !d.contractOnly).map((d) => d.key);
+  const unsure = decisions.filter((d) => d.contractOnly).map((d) => d.key);
+  const plural = (keys: string[]) => `the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`;
+  if (late.length) warnings.push(`not in this play: ${plural(late)}, made after the plan`);
+  if (unsure.length) warnings.push(`maybe not in the contract: ${plural(unsure)}, made after Spec started`);
   if (gate === "A" || (play.deliverable !== "workflow" && !buildsFunction(play.deliverable))) {
     try {
       const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
@@ -436,7 +440,9 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (missed) warnings.push(`${missed} of ${r.assertions.length} checks didn't pass${r.counts.failed ? ` (${r.counts.failed} failed)` : ""}`);
     if (r.audit && r.audit.verdict !== "pass") warnings.push("the audit asks for changes");
     if (oneWay) warnings.push(`${oneWay} go-live edit${s(oneWay)} can't be taken back`);
-    warnings.push(...planAudiencesSinceGateA(f, play).filter((x) => x.moved && x.atGateA !== null).map(movedText));
+    const audiences = planAudiencesSinceGateA(f, play);
+    warnings.push(...audiences.filter((x) => x.moved && x.atGateA !== null).map(audienceText));
+    if (audiences.some((x) => !x.counted)) warnings.push(audiences.some((x) => x.counted) ? "some of the plan's audiences aren't counted since Gate A" : "the plan's audiences aren't counted since Gate A");
     const listed = r.draftSteps;
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
@@ -643,7 +649,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const audiences = recorded?.at === "gate_b" ? recorded : null;
   if (goLive && audiences) {
     goLive.triggers = goLive.triggers.map((t) => {
-      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map(audienceLine);
+      const live = audiences.audiences.filter((a) => a.triggerId === t.id).map((a) => audienceLine(a, audiences.checkedAt));
       return live.length ? { ...t, live } : t;
     });
   }

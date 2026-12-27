@@ -11,7 +11,7 @@ import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
-import { gateACommand, gateReview, type GateReview } from "../core/gates.ts";
+import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
@@ -178,7 +178,7 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
   ];
 }
 
-function gate(f: Factory, play: PlayState): DetailLine[] {
+function gate(f: Factory, play: PlayState, opened?: NowOptions["opened"]): DetailLine[] {
   const g = stageDef(play.stage).gate!;
   // Approving is refused until it's replanned (ORCHID-565): say so instead of asking for a review.
   const replan = gateReplan(f, play);
@@ -194,7 +194,8 @@ function gate(f: Factory, play: PlayState): DetailLine[] {
     ];
   }
   // This pane reads nothing from Clay, so at Gate B it opens no review and has no hash to give: gw show has.
-  const now = g === "A" ? gateReview(f, play, g) : null;
+  const now = g === "A" ? tryReview(f, play, g) : null;
+  if (now) opened?.(now);
   const assumed = g === "A" ? assumedAnswers(loadQuestions(f, play)).length : 0;
   return [
     { text: `⛨ Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, tone: "warn" },
@@ -258,6 +259,8 @@ export interface NowOptions {
   besideInbox?: boolean;
   /** The refs of the board's running plays, named when the selected play is stopped. */
   running?: string[];
+  /** Gets the review these lines are, for the screen that draws them to say when all of it was on it. */
+  opened?: (review: OpenedReview) => void;
 }
 
 /**
@@ -299,7 +302,7 @@ export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: No
     case "waiting_human":
       return questions(f, play, Boolean(opts.besideInbox));
     case "gate":
-      return gate(f, play);
+      return gate(f, play, opts.opened);
     case "manual":
     case "blocked":
       return stopped(f, play);

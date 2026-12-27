@@ -268,16 +268,23 @@ Choose between the two commands. Approving again publishes the play that was alr
 
 An approval that was already applied isn't touched by a later decision. Without `--expect`, `gw` compares with the review last shown since the play reached the gate.
 
-The review itself names every decision that came after the plan, at both gates, for as long as the play waits there. `gw show`, the board and the Herdr popup all print it near the top, whoever recorded the decision and whenever you open the review:
+The review itself names every decision the plan was made without, at both gates, for as long as the play waits there. `gw` keeps the client's decisions with the play when Spec and Plan start, and compares them with what they say now. When a decision was made doesn't matter: one that reaches your checkout with a merged branch is named too, even when it is older than the plan. `gw show`, the board and the Herdr popup all print it near the top, whoever recorded the decision and whenever you open the review:
 
 ```txt
 $ gw show acme/lookalikes-01
 …
   NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", made after the plan
-  Approving goes ahead without it. Only going back to Plan puts it in: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact"
+  Approving goes ahead with the plan as it is. Only going back to Plan makes the play follow that decision: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact"
 ```
 
-A decision that replaced another one also says what the plan went by. One that says what it said when the play was planned isn't listed, however often it was recorded since. If you approve Gate A without `--expect` and without having opened its review, the answer names the decision and the commands that put it in the play.
+At Gate A the command goes back to Spec, which writes the contract, and Plan follows. A decision that replaced another one also says what the plan went by. One that says what it said when the play was planned isn't listed, however often it was recorded since. Two more lines can stand there:
+
+- **`STILL IN THIS PLAY: the client's decision …, which is gone since the plan was written`**: somebody removed the decision, or a branch without it was merged, and the play still follows it.
+- **`MAYBE NOT IN THE CONTRACT: the client's decision …`**: it was made while Spec wrote the contract. The plan was made with it, and the contract, which says what Verify checks, may not have been.
+
+If you approve Gate A without `--expect` and without having opened its review, the approval is refused once when there is such a decision. The refusal names it and prints the gate's list; the same command then approves. A plan that a standing `--approve` would approve unseen waits at the gate for you instead, when a decision came after the review you ruled on.
+
+A play that an older `gw` planned has no decisions kept with it. There `gw` goes by the date of each one, so a decision that was made earlier and merged later isn't named until the play is planned again.
 
 ### One list and one command
 
@@ -711,7 +718,7 @@ Gate A also lists every other signal it has on file for the play that the plan d
 
 The same goes for every value you record with `gw todo done`. It carries over to a new plan only while the to-do asks the same thing: its wording, its setting (name, place and kind), whether it's needed, its connection and its reason, in the same Clay workspace. When any of that changed, Gate A lists it as open again, says what changed, and gives the `gw todo done` command that keeps your value.
 
-Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`) unless the plan expected exactly `0`; then it is listed under "Approving also accepts". The ruling is there because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
+Gate A reads each audience cut's live size before you decide (free reads) and shows it beside the count Plan expected: `live counts: source audseg_closedwon45d: 41 records (plan expected ~40 seeds) (read 2026-08-11 15:30 UTC)`. An audience the plan reuses that isn't in the workspace stops the approval, and a source or suppression cut with **no records** needs your ruling (`gw approve … --comment "<why run on an empty cut>"`) unless the plan expected exactly `0`; then it is listed under "Approving also accepts". The ruling is there because an empty source runs the workflow over no one and an empty suppression cut suppresses no one.
 
 Plan also checks the contract against the design before Gate A. A `cap:<id>` assertion must sit on a node type that provides it, and every function output a node reads must be `$.result.<publishedOutput>` and produced by an earlier numbered node. No workflow node can provide the Clay run id, filesystem or table write; `cap:network` needs a tool, agent or workflow-function-call node. If either check fails, the stage names the node and the fix, and nothing is built. Unknown `cap:` ids fail Spec with the known ids.
 
@@ -1238,13 +1245,21 @@ If that is what you want live: gw approve acme/lookalikes-01 --gate B --expect 3
 The hash also covers how many records the plan's audiences hold. `gw` counts them again when the play reaches Gate B, and the review shows each one that moved with both numbers:
 
 ```txt
-Counted again: source audience audseg_closedwon45d: 5,003 records now, 3 at Gate A (plan expected ~40 seeds)
+Counted again: source audience audseg_closedwon45d: 5,003 records, counted 2026-08-14 09:10 UTC; 3 at Gate A, approved 2026-08-11 15:42 UTC (plan expected ~40 seeds)
 ```
 
-An audience that holds as many as at Gate A is on one line, `Counted again, and as at Gate A: …`. For a play approved by an older `gw`, the line says that the approval of the plan doesn't say how many there were. Approving takes the number you see; to change who the play starts from, `gw reject <client>/<play> --gate B --to plan --comment "<why>"`. The approval keeps the numbers of the review you read, and no others.
+Every count has the time it was read, because a play can wait at the gate for days. An audience that holds as many as at Gate A says `Counted again, and as at Gate A: …`. When the plan has more than three audiences, the ones that held are one line with how many there are, and `gw show <client>/<play> --json` lists each with its number (`gate.audiences`). The approval then records that they were as at Gate A, not a number you weren't shown.
+
+When Clay doesn't answer that count, the review warns you instead:
+
+```txt
+Couldn't be counted again at Gate B, tried 2026-08-14 09:10 UTC: source audience audseg_closedwon45d: 3 records at Gate A, approved 2026-08-11 15:42 UTC (plan expected ~40 seeds)
+```
+
+The audience may hold another number by now. Look at it in Clay before you approve. A play that an older `gw` brought to Gate B says `Not counted again since Gate A: …`. For a play approved by an older `gw`, the line says that the approval of the plan doesn't say how many there were. Approving takes the number you see; to change who the play starts from, `gw reject <client>/<play> --gate B --to plan --comment "<why>"`. The approval keeps the numbers of the review you read, and no others.
 
 - **With `--expect <hash>`** only that review counts. The hash you read before doesn't work again while Clay shows something else.
-- **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. When nobody opened one since the play reached Gate B, the first approval is refused once, in a terminal, a script and the popup alike: it prints the whole review and the command with its `--expect`. So a script that approves runs `gw show` first. The answer then says which review the approval covered and when it was shown: `This approval covers the Gate B review shown at 2026-08-14 09:12 UTC, hash 3849f2a4…`. The play's `approvals/B.json` keeps both.
+- **Without it** the approval is about the last review somebody opened with `gw show`, the popup or the board, or that a refusal printed. A review counts once it was printed to its end: one that was cut off, because `gw` was stopped or the popup was closed before its last page, costs you another look. On the board, only `approve` typed there counts, and the **Now** tab once all of it has been on your screen. When nobody opened one since the play reached Gate B, the first approval is refused once, in a terminal, a script and the popup alike: it prints the whole review and the command with its `--expect`. So a script that approves runs `gw show` first. The answer then says which review the approval covered and when it was shown: `This approval covers the Gate B review shown at 2026-08-14 09:12 UTC, hash 3849f2a4…`. The play's `approvals/B.json` keeps both.
 - **When Clay gives no answer**, Greenware asks again after a short wait, up to four times and for about 10 seconds in all. If there is still none, the review names the part it couldn't read and has a hash of its own. Approving it means you approve without knowing what that part does, so a Clay that stays silent never leaves a play stuck.
 
 [What to do when it is refused](/reference/troubleshooting#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review).
@@ -1279,7 +1294,7 @@ Will go live as (no golive.md: the tested draft, unchanged):
   Trigger audience_scheduled (trg_twin2) · audience [GREENWARE] lookalikes-01: qualified (audseg_twin1)
     Schedule: none · end date: none
     Batch: none: every run processes the whole segment
-    Audience in Clay: "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1) · 0 records
+    Audience in Clay: "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1) · 0 records, counted 2026-08-14 09:10 UTC
 ! audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1)
 ```
 

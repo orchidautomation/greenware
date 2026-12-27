@@ -2,11 +2,11 @@
  * How many records the plan's audiences hold, as a person reads it at a gate (ORCHID-766). Gate B counts them again, so
  * its review says which moved since the person approved the plan, with both numbers.
  */
-import { type CutCount, loadCutCounts } from "./cuts.ts";
+import { type CutCount, loadCounts, loadCutCounts, utc } from "./cuts.ts";
 import type { Factory } from "./factory.ts";
 import { loadApproval } from "./gates.ts";
 import { UNKNOWN } from "./overlap.ts";
-import { playDir } from "./play.ts";
+import { playDir, refString } from "./play.ts";
 import type { ReviewLine } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -33,25 +33,74 @@ export function mostExpected(dir: string): number | null {
   return most.length && !most.includes(null) ? most.reduce<number>((sum, n) => sum + n!, 0) : null;
 }
 
-/** A plan audience at Gate B. `atGateA` is null when the approval of the plan doesn't say what it held then. */
-export interface PlanAudience { role: string; name: string; expected: string; now: string; atGateA: string | null; moved: boolean }
+/** With more audiences than this, Gate B counts the ones that held instead of listing them. */
+const LISTED = 3;
+/** What the approval says of an audience the review didn't list: no number, because the person wasn't given one. */
+const HELD = "as at Gate A";
+
+/**
+ * A plan audience at Gate B. `now`: what it held when Clay last counted it, at `countedAt`. `counted`: Gate B counted it
+ * again; without that nobody knows whether it moved, and `now` is from before. `atGateA` is null when the approval of the
+ * plan doesn't say what it held then. `listed`: the review gives its numbers, not only that it held.
+ */
+export interface PlanAudience { role: string; name: string; expected: string; now: string; countedAt: string | null; atGateA: string | null; approvedAt: string | null; counted: boolean; moved: boolean; listed: boolean }
 
 export function planAudiencesSinceGateA(f: Factory, play: PlayState): PlanAudience[] {
   const a = loadApproval(f, play, "A");
-  return loadCutCounts(playDir(f, play)).map((c) => {
-    const [now, atGateA] = [sizeOf(c), (a?.decision === "approved" && a.shown?.[partOf(c)]) || null];
-    return { role: c.role, name: c.name, expected: c.expected, now, atGateA, moved: now !== atGateA };
+  const given = a?.decision === "approved" ? a : null;
+  const counts = loadCounts(playDir(f, play));
+  return (counts?.cuts ?? []).map((c) => {
+    const [now, atGateA] = [sizeOf(c), given?.shown?.[partOf(c)] ?? null];
+    const counted = !!counts!.again && !counts!.again.failed && !c.error;
+    return { role: c.role, name: c.name, expected: c.expected, now, countedAt: counts!.at ?? null, atGateA, approvedAt: given?.at ?? null, counted, moved: counted && now !== atGateA, listed: now !== atGateA || !!c.error || counts!.cuts.length <= LISTED };
   });
 }
 
+/** The numbers Gate B's review gives for the plan's audiences, as it gives them. */
+export const numbersAtGateB = (f: Factory, play: PlayState): Record<string, string> => Object.fromEntries(planAudiencesSinceGateA(f, play).map((x) => [partOf(x), x.listed ? x.now : HELD]));
+
 const plan = (x: PlanAudience): string => (x.expected ? ` (plan expected ${x.expected})` : "");
-export const movedText = (x: PlanAudience): string => `${x.role} audience ${x.name}: ${x.now} now, ${x.atGateA === null ? "and the approval of the plan doesn't say how many at Gate A" : `${x.atGateA.replace(/^([\d,]+) records?$/, "$1")} at Gate A`}${plan(x)}`;
+const when = (at: string | null, did = "counted"): string => (at ? `, ${did} ${utc(at)}` : "");
+/** What it held at Gate A, and when that was approved. */
+const before = (x: PlanAudience, short = false): string => (x.atGateA === null ? "and the approval of the plan doesn't say how many at Gate A" : `${short ? x.atGateA.replace(/^([\d,]+) records?$/, "$1") : x.atGateA} at Gate A${when(x.approvedAt, "approved")}`);
 
-/** Gate B: the plan's audiences that moved since Gate A, each with both numbers. */
-export const movedAudienceLines = (f: Factory, play: PlayState): ReviewLine[] => planAudiencesSinceGateA(f, play).filter((x) => x.moved).map((x) => ({ text: `Counted again: ${movedText(x)}`, tone: "warn" }));
+/** One audience with every number there is and when each was read. */
+export const audienceText = (x: PlanAudience): string => {
+  const it = `${x.role} audience ${x.name}: `;
+  if (x.counted) return `${it}${x.now}${when(x.countedAt)}${x.moved ? `; ${before(x, true)}` : ""}${plan(x)}`;
+  const failed = x.now.startsWith("not counted");
+  const last = failed || x.now === x.atGateA ? "" : `${x.now} when last counted${when(x.countedAt, "on")}; `;
+  return `${it}${failed ? `${x.now}; ` : ""}${last}${before(x)}${plan(x)}`;
+};
 
-/** Gate B: the ones that didn't, on one line, so that every number the approval records was printed. */
+const again = (f: Factory, play: PlayState) => loadCounts(playDir(f, play))?.again;
+/** Why the numbers are from before Gate B: Clay didn't answer, or an older gw brought the play here and never asked. */
+const notCounted = (f: Factory, play: PlayState): string => {
+  const at = again(f, play)?.at;
+  return at ? `Couldn't be counted again at Gate B${when(at, "tried")}` : "Not counted again since Gate A";
+};
+const each = (play: PlayState): string => `Each with its number: gw show ${refString(play)} --json`;
+const some = (n: number): string => `${n} audience${n === 1 ? "" : "s"}`;
+
+/** Gate B: the plan's audiences that moved since Gate A, each with both numbers, and the ones nobody could count again. */
+export function movedAudienceLines(f: Factory, play: PlayState): ReviewLine[] {
+  const all = planAudiencesSinceGateA(f, play);
+  const unknown = all.filter((x) => !x.counted);
+  const rest = unknown.filter((x) => !x.listed).length;
+  if (!all.length && again(f, play)?.failed) return [{ text: `${notCounted(f, play)}: the plan's audiences, and there is no count of them from before`, tone: "warn" }];
+  return [
+    ...all.filter((x) => x.moved).map((x): ReviewLine => ({ text: `Counted again: ${audienceText(x)}`, tone: "warn" })),
+    ...unknown.filter((x) => x.listed).map((x): ReviewLine => ({ text: `${notCounted(f, play)}: ${audienceText(x)}`, tone: "warn" })),
+    ...(rest ? [{ text: `${notCounted(f, play)}: ${some(rest)}, so nobody can say whether they hold what they did at Gate A. ${each(play)}`, tone: "warn" as const }] : []),
+  ];
+}
+
+/** Gate B: the ones that didn't move, a line for each. With more than a few audiences it says how many there are, and the approval then records no number for them. */
 export function heldAudienceLines(f: Factory, play: PlayState): ReviewLine[] {
-  const same = planAudiencesSinceGateA(f, play).filter((x) => !x.moved);
-  return same.length ? [{ text: `Counted again, and as at Gate A: ${same.map((x) => `${x.role} audience ${x.name}: ${x.now}${plan(x)}`).join("; ")}`, tone: "dim" }] : [];
+  const same = planAudiencesSinceGateA(f, play).filter((x) => x.counted && !x.moved);
+  const rest = same.filter((x) => !x.listed);
+  return [
+    ...same.filter((x) => x.listed).map((x): ReviewLine => ({ text: `Counted again, and as at Gate A: ${audienceText(x)}`, tone: "dim" })),
+    ...(rest.length ? [{ text: `Counted again, and as at Gate A: ${some(rest.length)}${when(rest[0]!.countedAt)}. ${each(play)}`, tone: "dim" as const }] : []),
+  ];
 }
