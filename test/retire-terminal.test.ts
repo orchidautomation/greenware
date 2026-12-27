@@ -73,12 +73,14 @@ test("a retire that stops partway has already retired the play, and resumes with
   const { f, client, play } = stopped();
   f.config.clay = "live";
   for (const id of ["audseg_1", "audseg_2"]) addResource(f, client, { kind: "audience", id, name: `[GREENWARE] ${id}`, play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") if [ "$3" = audseg_2 ]; then echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1; fi; echo '{"ok":true}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences archive") if [ "$3" = audseg_2 ]; then echo '{"error":{"code":"server_error","message":"boom"}}' >&2; exit 1; fi; echo '{"ok":true}';;`);
   expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped at audiences archive audseg_2");
   expect(loadPlay(f, play).status).toBe("retired");
   expect(() => resetForRetry(f, play)).toThrow("is retired");
   expect(loadResources(f, client).filter((r) => r.retiredAt).map((r) => r.id)).toEqual(["audseg_1"]);
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences archive") echo '{"ok":true}';;`);
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences archive") echo '{"ok":true}';;`);
   const resumed = retirePlay(f, play, true).join(" ");
   expect(resumed).toContain("Already retired: 1 resource(s)");
   expect(resumed).toContain("1 action(s)");
@@ -90,7 +92,8 @@ test("a resource Clay no longer has counts as already retired, so retire finishe
   f.config.clay = "live";
   addResource(f, client, { kind: "field", id: "audf_mine", name: "[GREENWARE] Mine", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
   addResource(f, client, { kind: "audience", id: "audseg_gone", name: "[GREENWARE] Gone", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", entityType: "companies", workspaceId: "ws_demo", mode: "live" });
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences fields") case "$3" in segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[]}';;
+"audiences fields") case "$3" in list|segments) echo '{"data":[]}';; *) echo '{"ok":true}';; esac;;
 "audiences archive") echo '{"error":{"code":"not_found","message":"audience audseg_gone not found"}}' >&2; exit 6;;`);
   expect(runPersonAction(f, play, ["audiences", "fields", "delete", "audf_mine", "--entity-type", "companies"], true).exitCode).toBe(0);
   const out = retirePlay(f, play, true).join(" ");
@@ -176,8 +179,9 @@ case "$1 $2" in
     ${answer}
     ;;
   "workflows list")
-    items=$(while read id; do printf '{"id":"%s","name":"probe"},' "$id"; done < "${root}/wfs" 2>/dev/null)
+    items=$(while read id; do printf '{"id":"%s","name":"probe","createdAt":"%s","publishedSnapshotId":null},' "$id" "$(date -u +%FT%TZ)"; done < "${root}/wfs" 2>/dev/null)
     printf '{"data":[%s],"workspace":{"id":"ws_demo"}}\\n' "\${items%,}";;
+  "workflows triggers") echo '{"scope":"live","data":[],"workspace":{"id":"ws_demo"}}';;
   *) echo '{"workspace":{"id":"ws_demo"}}';;
 esac
 `);
@@ -255,12 +259,25 @@ test("several matches by name leave the pending entry in place and refuse the cr
 test("retire reads a pending create back by name, adopts it and cleans it up", () => {
   const { f, client, play } = stopped();
   f.config.clay = "live";
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_late","name":"[GREENWARE] Late","entityType":"companies"}]}';;
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_late","name":"[GREENWARE] Late","entityType":"companies","createdAt":"2026-01-01T00:00:01.000Z"}]}';;
 "audiences archive") echo '{"ok":true}';;`);
-  addResource(f, client, { kind: "audience", id: "pending:audience:[GREENWARE] Late", name: "[GREENWARE] Late", entityType: "companies", pending: true, play: refString(play), stage: "gate_a", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
+  addResource(f, client, { kind: "audience", id: "pending:audience:[GREENWARE] Late", name: "[GREENWARE] Late", entityType: "companies", pending: true, since: "2026-01-01T00:00:00.000Z", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", workspaceId: "ws_demo", mode: "live" });
   expect(retirePlay(f, play, true).join(" ")).toContain("1 action(s)");
   expect(calls(f.root)).toContain("audiences archive audseg_late");
   expect(loadResources(f, client)).toMatchObject([{ id: "audseg_late", retiredAt: expect.any(String) }]);
+});
+
+test("retire leaves an audience alone that was there before the create whose name it has, or that Clay doesn't date (ORCHID-761)", () => {
+  for (const [dated, says] of [[',"createdAt":"2025-06-01T00:00:00.000Z"', "audseg_theirs of that name was in Clay before it, so it stays as it is"], ["", "Clay doesn't say when it was created"]] as const) {
+    const { f, client, play } = stopped();
+    f.config.clay = "live";
+    process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences list") echo '{"data":[{"id":"audseg_theirs","name":"Theirs","entityType":"companies"${dated}}]}';;
+"audiences archive") echo '{"ok":true}';;`);
+    addResource(f, client, { kind: "audience", id: "pending:audience:Theirs", name: "Theirs", entityType: "companies", pending: true, since: "2026-01-01T00:00:00.000Z", play: refString(play), stage: "gate_a", createdAt: "2026-01-01", mode: "live" });
+    expect(retirePlay(f, play, true).join(" ")).toContain(says);
+    expect(calls(f.root).some((c) => c.startsWith("audiences archive"))).toBe(false);
+    t.cleanup();
+  }
 });
 
 test("retire refuses a shared workspace before reading back a pending create", () => {

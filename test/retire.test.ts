@@ -126,7 +126,7 @@ test("published or unknown publication status blocks every cleanup write; no sub
   ] as const) {
     process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"workflows get") echo '${reply}';;\n"workflows triggers") echo '{"scope":"live","data":[{"id":"trg_live"}]}';;`);
     expect(() => retirePlay(f, play, true)).toThrow(reason);
-    expect(readFileSync(calls, "utf8")).not.toMatch(/audiences|workflows delete/);
+    expect(readFileSync(calls, "utf8")).not.toMatch(/audiences archive|fields (update|delete)|workflows delete/);
   }
 });
 
@@ -144,10 +144,10 @@ test("retirement stops on an unconfirmed Clay result; a retry only repeats idemp
   const { f, play } = setup();
   f.config.clay = "live";
   setStatus(f, play, "stopped");
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") echo \'{"ok":false}\';;');
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences list") echo \'{"data":[]}\';;\n"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") case "$3" in list) echo \'{"data":[]}\';; *) echo \'{"ok":false}\';; esac;;');
   expect(() => retirePlay(f, play, true)).toThrow("Retirement stopped");
   expect(readEvents(f, play).some((e) => e.data.retirement)).toBe(false);
-  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") case "$3" in segments) echo \'{"data":[]}\';; *) echo \'{"ok":true}\';; esac;;');
+  process.env.GW_CLAY_BIN = fakeClayBin(f.root, '"audiences archive") echo \'{"ok":true}\';;\n"audiences fields") case "$3" in list|segments) echo \'{"data":[]}\';; *) echo \'{"ok":true}\';; esac;;');
   const resumed = retirePlay(f, play, true).join(" ");
   expect(resumed).toContain("Already retired: 1 resource(s)");
   expect(resumed).toContain("1 action(s)");

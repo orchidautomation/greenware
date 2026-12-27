@@ -14,7 +14,7 @@ export interface AgreedSays {
 }
 
 export const AGREED_UNCHECKED = "This plan doesn't say whether it leaves out anything you asked for or agreed to, so gw didn't check that. Compare it with your idea and your answers before you approve";
-const ONLY_NAMED = "gw didn't check that the plan does what you asked";
+const ONLY_NAMED = "; gw didn't check that the plan does what you asked";
 
 const stop = (s: string) => s.replace(/[.\s]+$/, "");
 
@@ -30,7 +30,7 @@ const notIn = (x: NotIn) => `${x.items.map(itemSaid).join("; ")}${partOf(x.words
 export function agreedSays(a: AgreedAtGate): AgreedSays {
   const things = `${a.total} things you asked for or agreed to`;
   return {
-    count: a.state === "unchecked" ? `${AGREED_UNCHECKED}.` : a.state === "all" ? `The plan names a place for each of the ${things}; ${ONLY_NAMED}.` : `The plan names a place for ${a.placed} of the ${things}; ${ONLY_NAMED}. Read these:`,
+    count: a.state === "unchecked" ? `${AGREED_UNCHECKED}.` : a.state === "all" ? `The plan names a place for each of the ${things}${ONLY_NAMED}.` : `The plan names a place for ${a.placed} of the ${things}${ONLY_NAMED}. Read these:`,
     marked: [
       ...a.leftOut.map((x) => `Left out: ${notIn(x)}. The plan's reason: ${stop(x.reason)}`),
       ...a.disputed.map(({ item, words, stage, says, reason, places }) => {

@@ -12,13 +12,15 @@ import type { Asker } from "../herdr/interactive.ts";
 /**
  * `lines`: several lines are one answer, for a question whose answer people paste. `esc`: the Esc key ends the question
  * with no answer, as Ctrl-D does. `text`: words already on the line, to edit. `redraw`: draws what belongs above the
- * prompt again after the window changed size, and returns the prompt.
+ * prompt again after the window changed size, and returns the prompt. `fresh`: what was typed before the question was asked
+ * answers nothing (at a terminal that always holds).
  */
 export interface AskOptions {
   lines?: boolean;
   esc?: boolean;
   text?: string;
   redraw?: () => string;
+  fresh?: boolean;
 }
 
 export interface TtyAsker extends Asker {
