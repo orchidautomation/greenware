@@ -2255,19 +2255,19 @@ next: gw run acme/good --detach   # starts it in the background
 next: gw doctor   # 1 damaged play: which file, and how to put it back
 ```
 
-One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`, `ledger.jsonl`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never repairs, skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. An unreadable rules file is never taken to mean "no rules".
+One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl`, `standards.json`, `ledger.jsonl`), can't be read: a merge conflict, a half-written file, a hand edit, a renamed client folder or a missing permission. A `state.json` or `client.yaml` that is gone while the rest of the play or client is there counts too ("… is missing, though the rest of the play is there"), and so does a folder or a dead link where a file should be. Only the plays that need that file are affected: every other play still lists and runs. Greenware never skips or guesses at a damaged file, so the play's gate can't be approved until it reads again. It puts back only the plan files of a published play, from the copy it kept when you approved Gate A ([below](#a-published-plays-plan-files-are-damaged)). An unreadable rules file is never taken to mean "no rules".
 
 `gw doctor` names the file, what is wrong with it and how to put it back. Usually that is one of these:
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - "… only its idea was saved": `gw idea` was stopped before the play was written, so git has nothing to restore. Run `gw idea <client>` with the same words, which are in the play's `idea.md`. It finishes that play and doesn't start a second one.
-- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment 'write the damaged file again'`. When the play is past Gate A and hasn't stopped, the line stops it first (`gw stop … && gw reopen …`): copy all of it. A finished or published play isn't planned again, so only git brings its file back; one that stopped at Document goes on with `gw retry <client>/<play>` after that.
+- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment 'write the damaged file again'`. When the play is past Gate A and hasn't stopped, the line stops it first (`gw stop … && gw reopen …`): copy all of it. A published play isn't planned again: `gw retry <client>/<play>` [puts the file back](#a-published-plays-plan-files-are-damaged) and finishes the play. For a finished one, restore the file from git.
 - A client's `resources.json` is cut short: only git can bring it back. It is the list of what gw made in the client's Clay workspace, so gw changes and cleans up nothing there until it reads again. Don't delete it: gw would then take what it made for someone else's.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
 - A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
 - The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
 - For a renamed client folder, rename it back: the folder's name is the client's id.
-- Not worth saving: move the play's folder out of `plays/`. For a whole client, see ["No gw command removes a client"](#no-gw-command-removes-a-client).
+- Not worth saving, and never approved at Gate B: move the play's folder out of `plays/`. Leave a play that was approved there where it is, even when nothing can be restored: its workflow may be live, and `gw check`, `gw pause` and `gw retire` find it only through that folder. `gw doctor` then says "Leave plays/… where it is". For a whole client, see ["No gw command removes a client"](#no-gw-command-removes-a-client).
 
 A damaged play counts as needing you: it leads `gw status` and `gw inbox`, can't be hidden with `gw inbox ack`, and `gw status` exits `1`. `gw client list` marks a damaged client the same way, and the full-screen board names damaged plays in a red line above the list. `gw run` with no play named starts the others and says which one it left:
 
@@ -2281,6 +2281,34 @@ acme/bad was not started: it is damaged (plays/acme/bad/state.json: JSON Parse e
 gw: Gate A: nothing was approved, because acme/p-01 is damaged (clients/acme/ledger.jsonl: your user has no permission to read it). next: gw doctor
 gw: acme/p-01 is damaged: clients/acme/ledger.jsonl: your user has no permission to read it. next: gw doctor
 ```
+
+#### A published play's plan files are damaged
+
+When you approve Gate A, `gw` keeps a copy of the files you approved (`spec.md`, `contract.json`, `plan.md`, `workflow.mmd`, `prereqs.json`, and `golive.md` and `requirements.json` when the play has them) in the play's folder, in `.greenware/approved/`. If one of them is damaged, changed or gone after the play published and before it finished, running the play again puts it back:
+
+```txt
+$ gw retry acme/news-lookalikes-01
+✓ Retrying acme/news-lookalikes-01 at Document
+Put back prereqs.json as Gate A approved it, from the copy kept then. What was there is in .greenware/approved/replaced/2026-12-27T15-04-05-120Z-prereqs.json in the play's folder.
+```
+
+`gw run` does the same and says so in the same words. The file that was there is moved as it is, so your edits, a file `gw` has no permission to read and even a folder in its place are all kept in `.greenware/approved/replaced/`.
+
+The copy is used only when all the files together are exactly what you approved. `contract.json` comes back with the results Verify gave since. If its play or the answers a check tests change with it, the line ends with what they were: "In contract.json this changed with it: answers of A2 (it said Q3, and now Q1)". Before Publish nothing is put back: you decide whether an edited plan counts, with `gw reopen`.
+
+Two things stop the play with nothing changed:
+
+```txt
+Greenware couldn't put back plan.md as Gate A approved it: EACCES: permission denied, rename '…/plan.md' -> '…/.greenware/approved/replaced/2026-12-27T15-04-05-120Z-plan.md'. Nothing was changed. Make sure your user may write in plays/acme/news-lookalikes-01 and in .greenware/approved there, or restore the damaged file from git or a backup, then gw retry acme/news-lookalikes-01
+contract.json isn't what Gate A approved any more, and gw doesn't put its copy back, because Verify's verdicts can't be told: verification.json or snapshot.json is damaged, or changed since gw accepted the report. Nothing was changed. Restore contract.json, or those two, from git or a backup, then gw retry acme/news-lookalikes-01
+```
+
+- "couldn't put back": the old file couldn't be moved aside or the new one written. The message gives the system's reason, such as a folder your user may not write in, or a full disk.
+- "Verify's verdicts can't be told": the results in `contract.json` come from `verification.json`, and that file isn't the one `gw` accepted. With it, a check that failed could read as passed.
+
+If the play stops there again, the copy can't be used. It may be damaged too, the play may have been approved by an older Greenware that kept none, or the factory was cloned (the copy isn't in git). Restore the file from git or a backup, then run `gw retry <client>/<play>`. With neither, leave the play as it is and don't move its folder. Its workflow stays in Clay as published, and only the play's write-up (`deliverables/README.md`) is missing.
+
+#### The client's ledger can't be read
 
 `ledger.jsonl` is the record of what the client's Clay calls spent and of any call that was cut short, so while it can't be read none of that client's plays can be approved. You can still reject one. It is never in git, so `git checkout` can't bring it back. `gw doctor` says what does:
 
@@ -2436,6 +2464,18 @@ Unconfirmed signal create named "Funding rounds": it holds "Funding rounds" (sig
 A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay made it while the call could have been running, two minutes either way. The message says what doesn't fit: Clay doesn't say when it was created, it was created after the call had ended, or Greenware has no record of when the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
 
 `--use` looks the id up in Clay first. "the create asked for one named …" or "Clay lists no … with the id" means that you named something else, so nothing was recorded. If it is the right one and somebody renamed it, give it the first name again in Clay, then run the command again.
+
+An audience must also have the filter the create asked for. With another one it would be the wrong records, so it is refused and both filters are shown:
+
+```txt
+gw: Clay shows the audience "[GREENWARE] Approved source companies" (audseg_abc123), created 2026-12-27 15:14 UTC, 10 minutes after the call was sent, and its filter isn't the one the create asked for. Greenware doesn't use it. The lines with - are in Clay, those with + are what the create asked for:
+    all of:
+  -   account.field.employees GreaterThan 200
+  +   account.field.employees GreaterThan 100
+Nothing was recorded. If somebody changed the filter since, change it back in Clay, then run this again. If the create made nothing: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen
+```
+
+"the plan has for it now" in place of "the create asked for" means that the plan changed after the create. "Greenware no longer has the filter the create asked for, so check that this is it" isn't a refusal: the audience is used, and its filter is printed for you to check. "couldn't read the filter of the audience" means that Clay didn't answer, so try again later. "it was there before this call" means that Clay made the audience before the create was sent, so it isn't the play's.
 
 When Clay holds several of that name, the message prints a `--use` command for each and `did-not-happen` for none of them. Nothing has to be removed in Clay.
 
@@ -3962,7 +4002,7 @@ Otherwise nothing is created or changed, and the message says what to do:
 | Message | What to do |
 |---|---|
 | `Clay holds 2 audiences named "…"` | `gw` can't tell which one is this play's. Remove the extras in Clay, then approve again. |
-| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: there is no record of it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If the save never got an answer and you know that this audience is what it made, say so and approve again: `gw` then uses that one and no other. `gw retire <client>/<play>`, which only previews, prints the command to say it with: `gw client resolve-call <client> <call-id> happened --use <audseg_…>`. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
+| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: there is no record of it, it was made before or after this play's own save could have been running (give or take 2 minutes), Clay doesn't say when, or somebody recorded with `gw client resolve-call … did-not-happen` that it isn't this play's. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If the save never got an answer and you know that this audience is what it made, say so and approve again: `gw` then uses that one and no other. The message ends with the command to say it with, `gw client resolve-call <client> <call-id> happened --use <audseg_…>`, when your word can settle it. That works too when `gw` was killed during the save. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
 | `The audience this play saved (…) is no longer in Clay, and another one named "…" already exists` | Somebody deleted this play's audience, and the other one is theirs. Reject Gate A with a new segment name. |
 | `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
 | `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |

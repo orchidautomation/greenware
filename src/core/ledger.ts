@@ -62,6 +62,8 @@ export interface SentCall {
 }
 
 export interface LedgerCall {
+  /** The keyed hash of each input the line leaves out, by its flag. */
+  inputMacs?: Record<string, string>;
   ts: string;
   play: string | null;
   stage: string;
@@ -116,6 +118,8 @@ export interface LedgerCall {
 }
 
 export interface LedgerStart {
+  /** The keyed hash of each input the line leaves out, by its flag. */
+  inputMacs?: Record<string, string>;
   phase: "started";
   callId: string;
   ts: string;
