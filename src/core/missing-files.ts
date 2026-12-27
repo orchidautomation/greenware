@@ -1,0 +1,110 @@
+/**
+ * A play's files that should be here and aren't (ORCHID-753). On a second computer, one that has the play through git,
+ * a file is missing when .gitignore keeps it out there. A gate is bound to its files and later stages read them, so the
+ * play stops with that as the reason and a command that has the file written again; nothing ever goes on without it.
+ *
+ * Which files a play has made is in its signed state (`made`), because some are optional: that a golive.md is gone can't
+ * be told from the folder.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Factory, PACKAGE_ROOT } from "./factory.ts";
+import { gateArtifacts } from "./gates.ts";
+import { pipelineFor, stageDef } from "./pipeline.ts";
+import { playDir, refString } from "./play.ts";
+import type { Deliverable, PlayState, StageId } from "./schemas.ts";
+
+/** The record of what Build made and of what went live: without the first Build makes a second workflow. */
+const RECORDS = ["build.json", "published.json"];
+const bound = (kind: Deliverable, gate: "A" | "B") => gateArtifacts(kind, gate).map((x) => x.replace(/\?$/, ""));
+const tracked = (kind: Deliverable): string[] => [...new Set([...bound(kind, "A"), ...bound(kind, "B"), ...RECORDS, "setup.json", ...pipelineFor(kind).flatMap((s) => s.outputs)])];
+const orderOf = (kind: Deliverable): StageId[] => pipelineFor(kind).map((s) => s.id);
+
+/** The stage that writes a file, in this kind of play. */
+export function writerOf(kind: Deliverable, file: string): StageId | null {
+  if (file === "snapshot.json") return "build"; // the engine, from the draft Build made
+  if (file === "golive.md") return "plan";
+  if (file === "setup.json") return kind === "workflow" ? "plan" : null; // the engine, when a person approves what Plan wrote
+  if (file === "segment-count.json" || file === "search-size.json") return "spec";
+  return pipelineFor(kind).find((s) => s.outputs.includes(file))?.id ?? null;
+}
+
+/** `made`, once the stage the play is at has finished. A file an earlier stage made stays in it, also when it is gone. */
+export function madeNow(f: Factory, play: PlayState): string[] {
+  const here = (x: string) => existsSync(join(playDir(f, play), x));
+  return tracked(play.deliverable).filter((x) => here(x) || (play.made?.includes(x) && writerOf(play.deliverable, x) !== play.stage));
+}
+
+/** `made` for a play that goes back to a stage: what is gone and gets written again from there isn't missing any more. */
+export function madeBefore(f: Factory, play: PlayState, back: StageId): string[] | undefined {
+  const order = orderOf(play.deliverable);
+  return play.made?.filter((x) => existsSync(join(playDir(f, play), x)) || order.indexOf(writerOf(play.deliverable, x) ?? back) < order.indexOf(back));
+}
+
+export interface Missing {
+  files: string[];
+  /** The earliest stage that writes one of them. */
+  to: StageId;
+  /** Has them written again, from where the play is now. Null when only the file itself helps. */
+  command: string | null;
+  message: string;
+}
+
+/** The files the play needs at its stage and doesn't have; null when it has them all. */
+export function missingFiles(f: Factory, play: PlayState): Missing | null {
+  if (play.status === "done" || play.status === "retired") return null;
+  const kind = play.deliverable;
+  const order = orderOf(kind);
+  const at = order.indexOf(play.stage);
+  const stops = new Set([...bound(kind, "A"), ...bound(kind, "B"), ...RECORDS, "setup.json"]);
+  const due = (x: string) => {
+    // Build goes on with the workflow its own earlier record names, and answers need their questions.
+    if (x === "build.json" && play.stage === "build") return true;
+    if (x === "questions.json" && play.stage === "clarify") return play.status === "waiting_human";
+    if (x === "setup.json" && at <= order.indexOf("gate_a")) return false;
+    // What only the stages before Gate A read stops the play there; past it, the approved files say all of it.
+    return order.indexOf(writerOf(kind, x)!) < at && (stops.has(x) || at < order.indexOf("gate_a"));
+  };
+  // A play from before `made`: what its finished stages always write.
+  const finished = (x: string) => play.attempts.some((a) => a.stage === writerOf(kind, x) && a.outcome === "success");
+  const optional = new Set([...gateArtifacts(kind, "A"), ...gateArtifacts(kind, "B")].flatMap((x) => (x.endsWith("?") ? [x.slice(0, -1)] : [])));
+  const made = play.made ?? tracked(kind).filter((x) => !optional.has(x) && finished(x));
+  // A play that waits for answers has asked: Clarify counts as finished only once they are in.
+  const asked = play.stage === "clarify" && play.status === "waiting_human" && play.attempts.some((a) => a.stage === "clarify" && a.outcome === "needs_clarification") ? ["questions.json"] : [];
+  const files = [...new Set([...made, ...asked])].filter((x) => writerOf(kind, x) && due(x) && !existsSync(join(playDir(f, play), x)));
+  if (!files.length) return null;
+  const to = order[Math.min(...files.map((x) => order.indexOf(writerOf(kind, x)!)))]!;
+  const command = to === "publish" ? null : againCommand(play, to, `write ${files.join(" and ")} again, because this computer doesn't have ${files.length === 1 ? "it" : "them"}`);
+  const [is, it] = files.length === 1 ? ["is", "it"] : ["are", "them"];
+  const second = files.includes("build.json") ? ` build.json says which workflow in Clay this play made${play.testedDraft ? ` (${play.testedDraft.workflowId})` : ""}: without it Build makes a second one, and the first is yours to delete there.` : "";
+  const copy = `copy ${it} into plays/${refString(play)}/ from the computer that has ${it}`;
+  return {
+    files, to, command,
+    message: `${files.join(", ")} ${is} missing from plays/${refString(play)}/, so nothing goes on without ${it}. Another computer may keep ${it} out of git with .gitignore. ${command ? `Either ${copy}, or ${files.join() === "setup.json" ? "go back to Plan and approve Gate A again" : `have ${stageDef(to, kind).title} write ${it} again`}: ${command}` : `Only ${it === "it" ? "that file" : "those files"} will do: ${copy}, then: gw retry ${refString(play)}`}.${second}`,
+  };
+}
+
+/** Files the stage about to run is told to read, that an earlier one made and that aren't here, though the play goes on without them. */
+export function readWithout(f: Factory, play: PlayState): string[] {
+  const def = stageDef(play.stage, play.deliverable);
+  if (!def.prompt || missingFiles(f, play)) return [];
+  const prompt = readFileSync(join(PACKAGE_ROOT, "prompts", "stages", def.prompt), "utf8");
+  const order = orderOf(play.deliverable);
+  return (play.made ?? []).filter((x) => prompt.includes(`\`${x}\``) && order.indexOf(writerOf(play.deliverable, x) ?? play.stage) < order.indexOf(play.stage) && !existsSync(join(playDir(f, play), x)));
+}
+
+/**
+ * The command that sends a play back to `to` from where it stands, so that stage writes its files again. A gate the play
+ * passed is reopened; from a gate it waits at, the rejection finds the way to an earlier stage itself.
+ */
+export function againCommand(play: PlayState, to: StageId, comment: string): string {
+  const ref = refString(play);
+  const order = orderOf(play.deliverable);
+  const [at, target] = [order.indexOf(play.stage), order.indexOf(to)];
+  const said = ` --comment "${comment}"`;
+  const past = (g: StageId) => order.includes(g) && at > order.indexOf(g);
+  if (play.status === "gate" && play.stage === "gate_a") return `gw reject ${ref} --gate A --to ${to}${said}`;
+  if (play.status === "gate") return `gw reject ${ref} --gate B${play.deliverable === "workflow" ? ` --to ${target <= order.indexOf("plan") ? "plan" : to === "build" ? "build" : "verify"}` : ""}${said}`;
+  if (past("gate_b")) return `gw reopen ${ref} --gate ${target < order.indexOf("gate_a") ? "A" : "B"}${said}`;
+  return past("gate_a") && target < order.indexOf("gate_a") ? `gw reopen ${ref} --gate A${said}` : `gw retry ${ref} --from ${to}`;
+}

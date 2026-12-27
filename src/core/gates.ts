@@ -24,6 +24,7 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, typ
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
 import { withPlayLease } from "./lease.ts";
+import { madeBefore, madeNow, missingFiles } from "./missing-files.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -74,6 +75,14 @@ export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
   return GATE_ARTIFACTS[gate];
 }
 
+/** The stage a decision sends the play back to, or an earlier one when that stage needs a file that isn't here and the earlier one writes it. */
+function earlierWhenMissing(f: Factory, state: PlayState, back: StageId, report?: (line: string) => void): StageId {
+  const gone = missingFiles(f, { ...state, stage: back, status: "ready" });
+  if (!gone || gone.to === back) return back;
+  report?.(`Back to ${stageDef(gone.to, state.deliverable).title}, before ${stageDef(back, state.deliverable).title}: ${gone.files.join(", ")} ${gone.files.length === 1 ? "is" : "are"} missing here, and ${gone.files.length === 1 ? "is" : "are"} written there`);
+  return gone.to;
+}
+
 function revisionStage(kind: Deliverable, gate: "A" | "B"): StageId {
   return gate === "B" ? "build" : kind === "workflow" ? "plan" : "spec";
 }
@@ -81,7 +90,7 @@ function revisionStage(kind: Deliverable, gate: "A" | "B"): StageId {
 export interface GateFingerprint {
   /** The approval hash: every bound artifact plus the Clay mode, workspace, standards and checked decisions. */
   hash: string;
-  /** Each bound artifact's own digest (or "missing" for a required one a rejection hashes), so a mismatch can name what changed. */
+  /** Each bound artifact's own digest (or "missing" for a required one that isn't there when a gate is rejected or reopened), so a mismatch can name what changed. */
   files: Record<string, string>;
 }
 
@@ -96,7 +105,7 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     const p = join(dir, file);
     if (!existsSync(p)) {
       if (optional) return [];
-      if (rejecting && deliverable !== "workflow") {
+      if (rejecting) {
         files[file] = "missing";
         return ["missing: " + file];
       }
@@ -273,7 +282,10 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const where = refString(ref);
   const file = `approvals/${gate}.json`;
   const p = approvalPath(f, ref, gate);
-  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it`;
+  // Named before anything else: nothing was changed, and an approval doesn't stand without the file it covers.
+  const gone = missingFiles(f, loadPlay(f, ref));
+  if (gone) return gone.message;
+  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} isn't here"`;
   const raw = readRecord(p);
   if (!raw) {
     return `${where}: ${file} is empty, cut short or not JSON, so Gate ${gate} counts as not approved. Restore the file from git, then gw retry ${where}; or review and approve again: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} was damaged"`;
@@ -1264,6 +1276,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const instead = d.decision === "rejected" || state.status === "done" ? ` ${changeCommand(state, d.comment?.trim() || undefined, { answers: rulingAnswers(d.comment ?? "").answers.length > 0 })}` : "";
     throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.${instead}`);
   }
+  const gone = d.decision === "approved" ? missingFiles(f, state) : null;
+  if (gone) throw new FactoryError(`Gate ${d.gate} can't be approved: ${gone.message}`);
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }
@@ -1522,7 +1536,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Its source and suppression cuts become the client's audience recipes (ORCHID-421), the same way: only on a
     // person's Gate B approval, and a failure is a note, never an undone approval.
     try {
-      const { recorded, skipped } = recordRecipes(f, ref, loadPrereqs(playDir(f, ref)), loadSetup(f, ref));
+      const { recorded, skipped } = recordRecipes(f, ref, loadSetup(f, ref));
       if (recorded.length) precedentNote += ` · audience recipes: ${recorded.join(", ")}`;
       if (skipped.length) {
         appendEvent(f, ref, "note", { recipesSkipped: skipped }, gateStage);
@@ -1564,9 +1578,10 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const answered = item && sortWords(state, d.comment!, pending, own, true).answers.has(item.name);
     const stillOpen = item && !answered ? state.planAsks?.aside : undefined;
     writeAtomic(feedback, `# Gate ${d.gate} feedback\n\n${d.comment!.trim()}\n${answered ? plannersText(state.planAsks?.aside, `Ruling ${item.name} above answers this.`) : ""}`);
-    const back = (d.to as StageId | undefined) ?? (d.approveReplan ? undefined : answersStage(state, d.gate, d.comment!, pending.needsRuling)) ?? revisionStage(state.deliverable, d.gate);
+    const back = earlierWhenMissing(f, state, (d.to as StageId | undefined) ?? (d.approveReplan ? undefined : answersStage(state, d.gate, d.comment!, pending.needsRuling)) ?? revisionStage(state.deliverable, d.gate), d.report);
+    const beforeGateA = pipelineFor(state.deliverable).findIndex((s) => s.id === back) < pipelineFor(state.deliverable).findIndex((s) => s.gate === "A");
     // The planner's old questions are answered by this feedback; a replan that still needs one writes it again.
-    if (d.gate === "A" || back === "plan") {
+    if (d.gate === "A" || beforeGateA) {
       for (const name of stillOpen ? [NEEDS_RULING] : [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
       if (d.gate === "B") rmSync(approvalPath(f, ref, "A"), { force: true });
     }
@@ -1597,11 +1612,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     setStatus(f, {
       ...state,
       stage: back,
+      made: madeBefore(f, state, back),
       autoApprove,
       goLive: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
-      ...(d.gate === "A" || back === "plan" ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
+      ...(d.gate === "A" || beforeGateA ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
       buildLoops: loops,
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
@@ -1628,7 +1644,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, stage: next, ...(state.made ? { made: madeNow(f, state) } : {}), autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -1766,7 +1782,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", voided as unknown as Record<string, unknown>);
   writeAtomic(join(playDir(f, ref), "feedback", `gate-${d.gate}-reopened-${Date.now()}.md`), `# Gate ${d.gate} reopened from ${state.stage}\n\n${d.comment.trim()}\n`);
   appendEvent(f, ref, "gate.reopened", { gate: d.gate, from: state.stage, comment: d.comment }, gateStage);
-  const back: StageId = legacy ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate);
+  const back: StageId = earlierWhenMissing(f, state, legacy ? "spec" : (d.approve ? undefined : answersStage(state, d.gate, d.comment, null)) ?? revisionStage(state.deliverable, d.gate), d.report ?? console.log);
   // With --json, console.log is stderr, so stdout stays one JSON object.
   if (d.gate === "A" && ANSWER_STAGES.includes(back)) {
     const rulings = applyRulingAnswers(f, ref, d.comment, voided.by);
@@ -1776,7 +1792,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, stage: back, made: madeBefore(f, state, back), attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

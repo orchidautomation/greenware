@@ -10,11 +10,11 @@ import { mayHoldKeys, readyToCommit } from "../cli/private-files.ts";
 import { addMissingIgnores, type Factory, FactoryError, listClients, missingIgnores } from "./factory.ts";
 import { guideFiles, writeFactoryGuide } from "./factory-guide.ts";
 import { nowIso, readText, writeAtomic, writeJson } from "./fsutil.ts";
-import { lessonsPage, lessonsPath } from "./next-time.ts";
+import { alreadyQuoted, lessonsPath } from "./next-time.ts";
 import { loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { indexPath, writeIndexEntry } from "./play-card.ts";
 import { printable, shellArg } from "./printable.ts";
-import { blobs, check, commitFiles, commitTree, type Differs, gather, type Known, mayHoldKeyLine, type Milestone, milestoneOf, namedStaying, newlyMayHoldKey, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
+import { blobs, check, commitFiles, commitTree, type Differs, gather, ignored, type Known, lessonsFile, mayHoldKeyLine, type Milestone, milestoneOf, namedStaying, newlyMayHoldKey, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
 import { FactoryGit, gh, ghApi, NoRepository, said, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig } from "./schemas.ts";
 import { deliver, fetchFrom, pullRequest, push, readRepository, recognize, recognizePlay, type Remote, type Seen, sharedMarks, treeAt } from "./send-save.ts";
@@ -130,11 +130,9 @@ function firstFiles(f: Factory, git: FactoryGit): First {
   });
   const clients = listClients(f);
   found.push(...gather(git, [...factoryPaths(f), ...clients.flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`))]));
-  const lessons = plays.flatMap(({ ref }) => {
-    const text = lessonsPage(f, ref);
-    return text === null ? [] : [{ path: lessonsPath(ref), bytes: Buffer.from(text) }];
-  });
-  return { files: check(f, [...found, ...lessons]), clients, plays };
+  // The client's shared files hold every play's part: one that quotes a file kept out keeps them out whole, this once.
+  const quoted = new Set(plays.flatMap(({ ref }) => alreadyQuoted(f, ref)));
+  return { files: check(f, [...found, ...plays.flatMap(({ ref }) => lessonsFile(f, ref))].filter((x) => !quoted.has(x.path))), clients, plays };
 }
 
 /**
@@ -414,6 +412,8 @@ export interface FilesSaved {
   differs?: Record<string, Differs>;
   /** See `Sent`. */
   unsure?: string[];
+  /** See `Sent`. */
+  stillThere?: string[];
   /** See `mayHoldKeys`. */
   mayHoldKey?: Record<string, string[]>;
   /** Clients GitHub has and this folder doesn't. */
@@ -442,12 +442,13 @@ export function saveFactoryFiles(f: Factory, over?: Readonly<Record<string, Diff
       const without = <T,>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([p]) => !theirs(p)));
       const only = <T,>(all: Record<string, T>) => Object.fromEntries(Object.entries(all).filter(([p]) => theirs(p)));
       const keep = (k: Known) => writeJson(filesPath(f), { play: FILES, repository: s.repository!, at: nowIso(), of: "", ...k, wrote: { ...only(had.wrote), ...k.wrote }, versions: { ...only(had.versions), ...k.versions } } satisfies Sent);
+      const mine = new Set(factoryPaths(f));
       const snapshot = treeAt(git, commitTree(git, treeOf(git, files), [], message));
-      const d = deliver(f, git, to, { branch: FILES_BRANCH, message, files: snapshot, known: { ...had, wrote: without(had.wrote), versions: without(had.versions) }, asked: true, ...(over ? { over } : {}) }, keep);
+      const d = deliver(f, git, to, { branch: FILES_BRANCH, message, files: snapshot, out: (paths) => ignored(git, paths.filter((x) => mine.has(x))), known: { ...had, wrote: without(had.wrote), versions: without(had.versions) }, asked: true, ...(over ? { over } : {}) }, keep);
       keep(d.known);
       const here = existsSync(join(f.root, "clients")) ? readdirSync(join(f.root, "clients")) : [];
       const onlyThere = [...new Set([...d.there.keys()].flatMap((p) => /^(?:clients|plays)\/([^/]+)\/./.exec(p)?.[1] ?? []))].filter((x) => !here.includes(x)).sort();
-      const also = { ...(d.unsure.length ? { unsure: d.unsure } : {}), ...(onlyThere.length ? { onlyThere } : {}), ...keys };
+      const also = { ...(d.unsure.length ? { unsure: d.unsure } : {}), ...(d.stillThere.length ? { stillThere: d.stillThere } : {}), ...(onlyThere.length ? { onlyThere } : {}), ...keys };
       if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left, differs: d.differs, ...also };
       const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
       return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left, differs: d.differs, ...also };

@@ -23,7 +23,7 @@ const fieldIds = new Map(wanted.map((f) => {
   return [f.name, id] as const;
 }));
 const state = JSON.parse(readFileSync("state.json", "utf8"));
-if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json"))) {
+if (state.goLive === "applying" || (state.gateFeedback && existsSync("snapshot.json") && existsSync("build.json"))) {
   const { workflowId, nodes } = JSON.parse(readFileSync("build.json", "utf8"));
   const description = state.goLive === "applying" ? "Go-live read-back fixture" : `Revised after ${state.gateFeedback.at}`;
   gw("workflows", "nodes", "update", workflowId, nodes[0].id, "--input", JSON.stringify({ description }));

@@ -70,8 +70,8 @@ const isRepName = (name: unknown) => typeof name === "string" && REP_STEPS.some(
 const GENERATED = new RegExp(`^\\s*#\\s*${escaped(REP_STEPS[0])}|\\bREPS\\s*(?::[^=\\n]+)?=(?!=)`, "im");
 /** The code step of a suppression list: built-graph.ts hides its entries and keeps the rest. */
 const SUPPRESSED = /SUPPRESSED = frozenset\(\[[^\]]*\]\)/g;
-/** An address, or the ID of a Salesforce user: code that has one may hold people, on a list that isn't on this computer. */
-const PERSON = /[\p{L}\p{N}._%+'-]+@[\p{L}\p{N}-]+\.[\p{L}\p{N}.-]+|(?<![\p{L}\p{N}])005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?(?![\p{L}\p{N}])/u;
+/** An address, or the ID of a Salesforce user as a value: code that has one may hold people, on a list that isn't on this computer. */
+const PERSON = /[\p{L}\p{N}._%+'-]+@[\p{L}\p{N}-]+\.[\p{L}\p{N}.-]+|(["'`])005[A-Za-z0-9]{12}(?:[A-Za-z0-9]{3})?\\?\1/u;
 
 const isCodeKey = (key: string | undefined) => key !== undefined && /code$/i.test(key);
 const holdsReps = (code: string, reps: NamesRep) => GENERATED.test(code) || PERSON.test(code.replace(SUPPRESSED, "")) || reps(code);

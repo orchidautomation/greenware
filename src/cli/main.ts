@@ -14,7 +14,7 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
-import { newlyNotSent, newlyStaying, offerOnce, savedMayHoldKey } from "../core/record-git.ts";
+import { newlyNotSent, newlyStaying, newlyStillThere, offerOnce, savedMayHoldKey } from "../core/record-git.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -2567,6 +2567,7 @@ function tellNotSent(argv: string[]): void {
   try {
     const f = loadFactory();
     for (const l of newlyNotSent(f)) console.error(yellow(`! ${l}`));
+    for (const l of newlyStillThere(f)) console.error(yellow(`! ${l}`));
     for (const l of savedMayHoldKey(f)) console.error(yellow(`! ${l}`));
     for (const l of newlyStaying(f)) console.error(dim(`· ${l}`));
   } catch {

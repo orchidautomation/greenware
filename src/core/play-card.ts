@@ -1,6 +1,7 @@
 /**
  * A play in one page (ORCHID-753): its entry in the factory's index of plays, and the body of its pull request. Both are
- * read from the play's own records, never written by a model, and hold no private data (hidePrivate).
+ * read from the play's own records, never written by a model, and hold no private data (hidePrivate). Both go to git, so
+ * they say nothing of a file that .gitignore keeps out of it (`asSaved`).
  *
  * The index is a folder with one small file per play, `index/<client>/<play>.md`, not one list: two plays saved at once
  * would both change a list, and the second pull request would conflict. `grep` over the folder searches it.
@@ -16,6 +17,7 @@ import { pipelineFor, stageDef } from "./pipeline.ts";
 import { loadPlay, loadReading, type PlayRef, playDir, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
 import { oneLine } from "./reasons.ts";
+import { asSaved, KEPT_OUT, keptOutLine, type Saved } from "./saved-view.ts";
 import { type Approval, Contract, type PlayState, Verification } from "./schemas.ts";
 
 export const indexPath = (ref: PlayRef): string => `index/${ref.client}/${ref.id}.md`;
@@ -75,10 +77,15 @@ function approvalLine(a: Approval): string {
   return `Gate ${a.gate} approved by ${oneLine(a.by)} on ${day(a.at)}${said.length ? `, saying ${said.join("; ")}` : ""}`;
 }
 
+/** What was approved, less an approval that git doesn't have. */
+const approvedParts = (c: Card): string[] => [...c.approvals.map(approvalLine), ...(["A", "B"] as const).flatMap((g) => (c.saved.out.includes(`approvals/${g}.json`) ? [`Gate ${g}: ${KEPT_OUT}`] : []))];
+
 /** What a gate asked the person to agree to, for this kind of play. */
 const GATE_MEANS = { A: "the plan, its cost and what it creates in Clay", B: "the tested draft going live, and what is kept for next time" } as const;
 
 interface Card {
+  /** The play as git has it: every file below is read there. */
+  saved: Saved;
   play: PlayState;
   client: string;
   what: string;
@@ -96,19 +103,21 @@ interface Card {
 /** The files worth opening first, best first: what it does and how to run it, then why it is built this way. */
 const READ_FIRST = ["deliverables/README.md", "ops.md", "spec.md", "plan.md", "verification.md", "research.md", "idea.md"];
 
-function card(f: Factory, ref: PlayRef): Card {
+function card(saved: Saved, ref: PlayRef): Card {
+  const { f, without } = saved;
   const play = loadPlay(f, ref);
   const dir = playDir(f, ref);
   const reading = loadReading(f, ref);
   const ran = existsSync(join(dir, "verification.json"));
   const plan = planEstimate(f, ref);
   return {
+    saved,
     play,
-    client: loadClient(f, ref.client).name,
+    client: without(`clients/${ref.client}/client.yaml`) ? ref.client : loadClient(f, ref.client).name,
     what: reading?.job ?? play.idea,
     starts: reading?.trigger ?? null,
     results: reading?.destinations ?? [],
-    cost: ran ? measuredLine(f, ref) : plan ? `about ${plan.perRun} credits a run and ${plan.perMonth} a month, the plan's own guess` : "not estimated yet",
+    cost: without("plan.md") || without("verification.json") ? `${KEPT_OUT}, with the files it comes from` : ran ? measuredLine(f, ref) : plan ? `about ${plan.perRun} credits a run and ${plan.perMonth} a month, the plan's own guess` : "not estimated yet",
     approvals: (["A", "B"] as const).flatMap((g) => loadApproval(f, ref, g) ?? []).filter((x) => x.decision === "approved"),
     tests: tests(f, ref),
     audiences: audiencesUsed(f, ref),
@@ -120,46 +129,56 @@ function card(f: Factory, ref: PlayRef): Card {
 
 /** Writes the play's index entry. `pullRequest` is its address, once it has one. */
 export function writeIndexEntry(f: Factory, ref: PlayRef, pullRequest?: string): void {
-  const c = card(f, ref);
+  writeAtomic(join(f.root, indexPath(ref)), asSaved(f, ref, (saved) => indexEntry(saved, ref, pullRequest)));
+}
+
+function indexEntry(saved: Saved, ref: PlayRef, pullRequest?: string): string {
+  const c = card(saved, ref);
   const t = c.tests;
   const rows: [string, string | null][] = [
-    ["Now", standing(f, c.play)],
+    ["Now", standing(saved.f, c.play)],
     ["Client", `${c.client} (${ref.client})`],
     ["Does", short(c.what)],
     ["Kind", `${c.play.deliverable.replace(/_/g, " ")}${c.play.blueprint ? `, from the ${c.play.blueprint} blueprint` : ""}`],
     ["Starts", c.starts && short(c.starts)],
     ["Results go to", c.results.length ? short(c.results.join("; ")) : null],
-    ["Audiences", c.audiences.length ? short(c.audiences.map((a) => `${a.role} ${a.name}`).join("; ")) : null],
+    ["Audiences", c.audiences.length ? short(c.audiences.map((a) => `${a.role} ${a.name}`).join("; ")) : saved.without("plan.md") ? KEPT_OUT : null],
     ["Cost", c.cost],
-    ["Approved", c.approvals.length ? c.approvals.map(approvalLine).join(". ") : "nothing yet"],
-    ["Tested", t && `${t.passed.length} of ${t.passed.length + t.not.length} checks passed on ${t.rows} real records${t.not.length ? `; not passed: ${t.not.map((x) => x.split(":")[0]).join(", ")}` : ""}`],
+    ["Approved", approvedParts(c).join(". ") || "nothing yet"],
+    ["Tested", saved.without("verification.json") ? KEPT_OUT : t && `${t.passed.length} of ${t.passed.length + t.not.length} checks passed on ${t.rows} real records${t.not.length ? `; not passed: ${t.not.map((x) => x.split(":")[0]).join(", ")}` : ""}`],
     ["Builds on", c.used.length ? c.used.map((x) => `lesson ${x.id} (${short(x.text, 140)})`).join("; ") : null],
     ["For next time", c.left.length ? `${c.left.length} lessons in \`${lessonsPath(ref)}\`` : null],
     ["Why it is built this way", c.files.filter((x) => x === "spec.md" || x === "plan.md").map((x) => `\`plays/${refString(ref)}/${x}\``).join(", ") || null],
     ["Read first", c.files.length ? `\`plays/${refString(ref)}/${c.files[0]}\`` : null],
+    ["Kept out of git", keptOutLine(saved)],
     ["Pull request", pullRequest ?? null],
   ];
-  writeAtomic(join(f.root, indexPath(ref)), hidePrivate(`# ${refString(ref)}\n\n${rows.filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`).join("\n")}\n`));
+  return hidePrivate(`# ${refString(ref)}\n\n${rows.filter(([, v]) => v).map(([k, v]) => `- ${k}: ${v}`).join("\n")}\n`);
 }
 
-export const pullRequestTitle = (f: Factory, ref: PlayRef): string => {
-  const what = hidePrivate(short(loadReading(f, ref)?.job ?? loadPlay(f, ref).idea, 90));
-  return `${refString(ref)}: ${what}`;
-};
+export const pullRequestTitle = (f: Factory, ref: PlayRef): string =>
+  asSaved(f, ref, (saved) => {
+    const what = hidePrivate(short(loadReading(saved.f, ref)?.job ?? loadPlay(saved.f, ref).idea, 90));
+    return `${refString(ref)}: ${what === KEPT_OUT ? "a play of its client" : what}`;
+  });
 
 const list = (items: readonly string[], none: string): string => (items.length ? items.map((x) => `- ${x}`).join("\n") : none);
 
 /** The pull request's body: what a person needs to review the play without opening gw. */
-export function pullRequestBody(f: Factory, ref: PlayRef): string {
-  const c = card(f, ref);
+export const pullRequestBody = (f: Factory, ref: PlayRef): string => asSaved(f, ref, (saved) => bodyOf(saved, ref));
+
+function bodyOf(saved: Saved, ref: PlayRef): string {
+  const { without } = saved;
+  const c = card(saved, ref);
   const t = c.tests;
   const gates = pipelineFor(c.play.deliverable).flatMap((s) => (s.gate ? [s.gate] : []));
   const approved = gates.map((g) => {
     const a = c.approvals.find((x) => x.gate === g);
+    if (!a && without(`approvals/${g}.json`)) return `Gate ${g}: its approval is ${KEPT_OUT}. It asks about ${GATE_MEANS[g]}.`;
     return a ? `${approvalLine(a)}. Gate ${g} is ${GATE_MEANS[g]}.` : `Gate ${g} is not approved yet. It asks about ${GATE_MEANS[g]}.`;
   });
   const learned = c.left.length ? c.left.map((x) => `**#${x.n}** ${x.text}`) : [];
-  const body = `**Now:** ${standing(f, c.play)}
+  const body = `**Now:** ${standing(saved.f, c.play)}${saved.out.length ? `\n\n**Kept out of git:** ${keptOutLine(saved)}` : ""}
 
 ## What it does
 
@@ -181,11 +200,11 @@ ${list(approved, "Nothing yet.")}
 
 ## What was tested
 
-${t ? `On ${t.rows} real records.\n\n${list(t.passed, "Nothing passed.")}` : "Nothing yet: the draft isn't built and tested."}
+${t ? `On ${t.rows} real records.\n\n${list(t.passed, "Nothing passed.")}` : without("verification.json") ? `The report is ${KEPT_OUT}.` : "Nothing yet: the draft isn't built and tested."}
 
 ## What wasn't tested or didn't pass
 
-${t ? list(t.not, "Every check passed.") : "Everything, until Verify has run."}
+${t ? list(t.not, "Every check passed.") : without("verification.json") ? `The report is ${KEPT_OUT}.` : "Everything, until Verify has run."}
 
 ## What was learned
 

@@ -5,6 +5,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem, listedAfterGateA } from "./gates.ts";
 import { goLiveEdits } from "./golive.ts";
+import { missingFiles } from "./missing-files.ts";
 import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -20,7 +21,9 @@ export interface GateReplan {
   /** The failing checks, as the approval words them. */
   checks: string[];
   /** The stage the rejection sends the play back to. */
-  to: "spec" | "plan";
+  to: StageId;
+  /** The checks are about files that aren't on this computer: nothing else is wrong with the play. */
+  missing?: true;
   /** The gw version the stage that wrote the failing artifacts ran under, when on record and not this one. */
   plannedUnder: string | null;
   /** True when that stage ran before gw recorded its version on every stage (so it predates this gw too). */
@@ -37,6 +40,8 @@ export interface GateReplan {
 export function gateReplan(f: Factory, play: PlayState): GateReplan | null {
   if (play.status !== "gate") return null;
   const ref = refString(play);
+  const gone = missingFiles(f, play);
+  if (gone?.command) return { gate: play.stage === "gate_a" ? "A" : "B", checks: [gone.message], to: gone.to, missing: true, plannedUnder: null, olderUnknown: false, command: gone.command };
   if (play.stage === "gate_a") {
     // Spec writes contract.json (segment.json for a segment): without it no stage has planned this play, so there's nothing a version made stale
     // (the same test next.ts applies before naming missing gold data). Approval still refuses it on its own terms.
@@ -81,7 +86,8 @@ function plannedUnder(f: Factory, play: PlayState, from: StageId): { plannedUnde
 }
 
 /** `replan needed (planned under 0.16.2)`: the status words for a play at a gate that needs a replan. */
-export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown">): string {
+export function replanSummary(r: Pick<GateReplan, "plannedUnder" | "olderUnknown" | "missing">): string {
+  if (r.missing) return "a file is missing";
   return r.plannedUnder ? `replan needed (planned under ${r.plannedUnder})` : r.olderUnknown ? "replan needed (planned under an older gw)" : "replan needed";
 }
 
@@ -166,6 +172,8 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   if (gate) {
     return [{ ref, where, summary: replanSummary(gate), checks: gate.checks, command: gate.command }];
   }
+  const gone = missingFiles(f, play);
+  if (gone) return [{ ref, where, summary: "a file is missing", checks: [gone.message], command: gone.command ?? `gw show ${ref}` }];
   const noPathNode = assertionsWithoutPathNode(f, play);
   if (noPathNode) {
     return [{ ref, where, summary: "replan needed (specced before v0.10.0)", checks: [`contract.json names no pathNode for ${noPathNode.join(", ")}`], command: `gw reopen ${ref} --gate A --comment "<why>"` }];

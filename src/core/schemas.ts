@@ -176,6 +176,8 @@ export const PlayState = z.object({
     wrote: z.array(z.string()),
     aside: z.string().min(1).optional(),
   }).optional(),
+  /** Files the finished stages made that a gate is bound to or a later stage needs (src/core/missing-files.ts): one that isn't there any more is missing, not optional. */
+  made: z.array(z.string()).optional(),
   verifiedReportHash: z.string().optional(),
   /**
    * Legacy (before ORCHID-298): an older Greenware applied golive.md in a go-live pass before Gate B. No play enters

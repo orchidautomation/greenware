@@ -549,7 +549,7 @@ Sources: `WF/SKILL.md`, `WF/testing.md`, `WF/publishing.md`, `WF/presenting.md`,
 
 > **Stage agents: read this first.** Your only shell command is `gw clay <args>`, the guarded wrapper around `clay`. Use one plain command per Bash call, with no `cd` or environment prefix, no `&&` or `;`, no pipe (`| jq`) and no redirect (`> file.json`). Read JSON on stdout; to keep a response, use the Write tool. Build and Verify can change only workflows owned by their play. Build may use `code test` and `nodes test` under its 10-credit allowance; full test runs and seeding belong to Verify. Out-of-band action tests, search mutations and routine runs have no play workflow to meter and are not available to stage agents. A person confirms destructive operations; only the engine publishes after Gate B.
 
-Every `--input`, `--inputs` or `--rows` accepts inline JSON, a file path, or `-` for stdin. Use files (written with the Write tool, relative to the play folder): they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `gw clay workflows <cmd> --help` before using a command for the first time. Keep `--wait` at 90 seconds or less.
+Every `--input`, `--inputs` or `--rows` accepts inline JSON or a file path (`-`, for stdin, is refused by `gw clay` in every write). Use files (written with the Write tool, relative to the play folder): they keep commands simple, avoid quoting bugs, and still auto-approve when the path is relative to the working directory (§8). Run `gw clay workflows <cmd> --help` before using a command for the first time. Keep `--wait` at 90 seconds or less.
 
 ### Build (and the read-only stages)
 

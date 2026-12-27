@@ -25,7 +25,7 @@ import { playFileKind } from "./play-files.ts";
 import { hidePrivate } from "./private-data.ts";
 import { printable } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
-import { blobs, check, commitTree, type Differs, type Known, partOf, type PullRequest, readKept, readSent, type SavedFile, saveSettings, type Sent, sentPath, sharedFiles, sendLock } from "./record-git.ts";
+import { blobs, check, commitTree, type Differs, ignored, type Known, partOf, type PullRequest, readKept, readSent, type SavedFile, saveSettings, type Sent, sentPath, sharedFiles, sendLock } from "./record-git.ts";
 import { answersPage } from "./requirements.ts";
 import { FactoryGit, ghApi, githubProblem, SaveProblem } from "./safe-git.ts";
 
@@ -185,6 +185,8 @@ export interface Parcel {
   /** This play's part of the files its client's plays share. */
   shared?: { client: string; play: string; parts: Map<string, string[]>; pages: ReadonlySet<string> };
   known: Known;
+  /** Which of some paths are this save's to write and kept out of it by .gitignore: they stay on GitHub as they are. */
+  out: (paths: readonly string[]) => ReadonlySet<string>;
   /** The person asked for this one: a play someone removed from GitHub whole is put there again. */
   asked?: boolean;
   /** Files where the person takes this computer's version, each as they were shown it on both sides. */
@@ -202,6 +204,8 @@ export interface Delivered {
   replaced: string[];
   /** Files whose version on GitHub made way, from a commit this folder's git log says nothing about. */
   unsure: string[];
+  /** Files .gitignore keeps out of the save, and GitHub has from before. */
+  stillThere: string[];
   /** What GitHub has once this is merged. */
   there: ReadonlyMap<string, string>;
   known: Known;
@@ -417,9 +421,15 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   const saved: [string, string | undefined][] = [];
   const replaced: string[] = [];
   const mine = new Map<string, string>(); // what this computer has of each file that is left
+  // Kept out of the save is not taken away: whoever pulled that would lose the file on their own computer.
+  const out = p.out([...new Set([...paths, ...trees.main.keys(), ...trees.branch.keys(), ...all])]);
   for (const path of paths) {
     const want = p.files.get(path);
     const { side, v } = there.get(path)!;
+    if (out.has(path)) {
+      put.set(path, v);
+      continue;
+    }
     const over = p.over?.[path];
     if (gone || v === want || (over?.there === (v ?? "") && over.mine === (want ?? "")) || isOurs(v, path, known, line(path, side)) || holdsIt(git, v, want, path, known, line(path, side))) {
       put.set(path, want);
@@ -433,7 +443,7 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   }
 
   // The files every play of the client adds to: only this play's part is its own.
-  for (const x of p.shared ? sharedChanges(f, git, p.shared, { trees, tipOf, lines, line, gone, over: p.over ?? {} }, known) : []) {
+  for (const x of p.shared ? sharedChanges(f, git, p.shared, { out, trees, tipOf, lines, line, gone, over: p.over ?? {} }, known) : []) {
     if (x.clash) joins = false;
     if (x.replaced) replaced.push(x.replaced);
     for (const [path, v] of x.left) mine.set(path, v);
@@ -468,7 +478,7 @@ export function deliver(f: Factory, git: FactoryGit, to: Remote, p: Parcel, keep
   for (const [path, v] of put) if (v === undefined) end.delete(path);
   else end.set(path, v);
   const unsure = [...doubt].flatMap(([path, was]) => (left.includes(path) || p.over?.[path] || was.every((v) => v === end.get(path)) ? [] : [path])).sort();
-  const outcome = { left, replaced, unsure: [] as string[], there: end, differs: Object.fromEntries(left.map((x) => [x, { there: end.get(x) ?? "", mine: mine.get(x)! }])) };
+  const outcome = { left, replaced, unsure: [] as string[], stillThere: [...out].filter((x) => end.has(x)).sort(), there: end, differs: Object.fromEntries(left.map((x) => [x, { there: end.get(x) ?? "", mine: mine.get(x)! }])) };
   const changed = (from: Map<string, string>) => [...new Set([...from.keys(), ...end.keys()])].filter((x) => from.get(x) !== end.get(x));
 
   const versions = withVersions(known.versions, saved);
@@ -593,6 +603,7 @@ interface SharedChange {
 }
 
 interface Github {
+  out: ReadonlySet<string>;
   trees: Sides<Map<string, string>>;
   tipOf: Record<Side, string>;
   lines: (path: string, own: Lines["own"], as?: (v: string) => string) => Pick<Lines, "own" | "since">;
@@ -605,6 +616,7 @@ interface Github {
 function sharedChanges(f: Factory, git: FactoryGit, s: NonNullable<Parcel["shared"]>, on: Github, known: Known): SharedChange[] {
   return sharedFiles().flatMap(([file, page]): SharedChange[] => {
     const [path, pagePath] = [`clients/${s.client}/${file}`, `clients/${s.client}/${page}`];
+    if (on.out.has(path)) return [];
     const mark = markOf(s.client, file);
     const mine = s.parts.get(path) ?? [];
     if (!mine.length && ownOf(known, mark).every((v) => v === PART_NONE)) return [];
@@ -728,10 +740,16 @@ export function recognize(git: FactoryGit, seen: Seen, mine: Map<string, string>
   return known;
 }
 
+/** Whether a path is one of a play's own files that a save writes. */
+const ownPath = (ref: PlayRef) => (p: string): boolean => {
+  const dir = `plays/${refString(ref)}/`;
+  return (p.startsWith(dir) && playFileKind(p.slice(dir.length)) === "saved") || p === indexPath(ref) || p === lessonsPath(ref);
+};
+
 /** `recognize` for a play: its files, and its part of the files its client's plays share. */
 export function recognizePlay(git: FactoryGit, ref: PlayRef, seen: Seen, mine: Map<string, string>, parts: Map<string, string[]>, had?: Known): Known {
   const play = refString(ref);
-  const known = recognize(git, seen, mine, (p) => (p.startsWith(`plays/${play}/`) && playFileKind(p.slice(`plays/${play}/`.length)) === "saved") || p === indexPath(ref) || p === lessonsPath(ref), had);
+  const known = recognize(git, seen, mine, ownPath(ref), had);
   for (const [file, page] of sharedFiles()) {
     const [path, pagePath, mark] = [`clients/${ref.client}/${file}`, `clients/${ref.client}/${page}`, markOf(ref.client, file)];
     const part = (tree: Map<string, string>) => fingerprint(partOf(file, textAt(git, tree, path), play).own);
@@ -789,7 +807,14 @@ function parcelOf(f: Factory, git: FactoryGit, ref: PlayRef, kept: NonNullable<R
   }
   // Any page another of the client's plays put there is gw's too: the plays share it.
   const pages = new Set(playDirs(f, ref.client).flatMap((other) => sharedFiles().flatMap(([, page]) => readSent(f, other, kept.repository)?.versions[`clients/${ref.client}/${page}`] ?? [])));
-  return { branch: kept.branch, message: kept.message ?? refString(ref), files, shared: { client: ref.client, play: refString(ref), parts, pages }, known: sent ?? { wrote: {}, versions: {} }, ...o };
+  const isOwn = ownPath(ref);
+  // As .gitignore was when it was saved, or as it is now.
+  const out = (paths: readonly string[]) => {
+    const own = paths.filter((x) => isOwn(x) || parts.has(x) || sharedFiles().flat().some((y) => x === `clients/${ref.client}/${y}`));
+    const now = ignored(git, own);
+    return new Set(own.filter((x) => now.has(x) || kept.out?.includes(x)));
+  };
+  return { branch: kept.branch, message: kept.message ?? refString(ref), files, out, shared: { client: ref.client, play: refString(ref), parts, pages }, known: sent ?? { wrote: {}, versions: {} }, ...o };
 }
 
 const WAIT_MS = 30_000;
@@ -820,7 +845,7 @@ export function sendSave(f: Factory, ref: PlayRef, o: Asked = {}): void {
 
 function sendOnce(f: Factory, ref: PlayRef, kept: NonNullable<ReturnType<typeof readKept>>, o: Asked): void {
   const before = readSent(f, ref, kept.repository);
-  const { problem: _, next: __, left: ___, differs: _d, replaced: _r, unsure: _u, onMain: ____, sending: _____, ...known } = before ?? { wrote: {}, versions: {} };
+  const { problem: _, next: __, left: ___, differs: _d, replaced: _r, unsure: _u, stillThere: _s, onMain: ____, sending: _____, ...known } = before ?? { wrote: {}, versions: {} };
   const sent: Sent = { ...known, play: refString(ref), repository: kept.repository ?? "", at: nowIso(), of: kept.commit! };
   let git: FactoryGit | null = null;
   try {
@@ -840,6 +865,7 @@ function sendOnce(f: Factory, ref: PlayRef, kept: NonNullable<ReturnType<typeof 
     if (d.left.length) Object.assign(sent, { left: d.left, differs: d.differs });
     if (d.replaced.length) sent.replaced = d.replaced;
     if (d.unsure.length) sent.unsure = d.unsure;
+    if (d.stillThere.length) sent.stillThere = d.stillThere;
     // Written before the pull request: what was pushed is known even when that fails.
     writeJson(sentPath(f, ref), { ...sent, sending: true } satisfies Sent);
     if (d.onMain) {

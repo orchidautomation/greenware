@@ -8,6 +8,7 @@ import { gateBCoverage, gateBStandards, hasPendingRulings, listedAfterGateA, mis
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { reportHash } from "./verify-evidence.ts";
+import { missingFiles } from "./missing-files.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
@@ -155,6 +156,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     };
   }
 
+  // So does a file that isn't here.
+  const gone = ["blocked", "manual", "waiting_human"].includes(play.status) ? missingFiles(f, play) : null;
+  if (gone) {
+    return {
+      action: gone.command?.startsWith("gw reopen") ? "reopen" : "retry",
+      command: gone.command ?? `gw retry ${ref}`,
+      needsHuman: true,
+      reason: `${gone.message} The user says which`,
+      review: existing(f, play, ["plan.md", "spec.md"]),
+    };
+  }
+
   // A list in the plan stops the play before each stage, so a retry would stop in the same place.
   const listed = play.status === "blocked" || play.status === "manual" ? listedAfterGateA(f, play) : null;
   if (listed) {
@@ -241,14 +254,14 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       // checks have since tightened): lead with the replan, before the person spends a review on it (ORCHID-565).
       const replan = gateReplan(f, play);
       if (replan) {
-        const shown = replan.checks.slice(0, 3).map((c) => cut(c, 200)).join("; ");
+        const shown = replan.checks.slice(0, 3).map((c) => (replan.missing ? c.split(". ")[0]! : cut(c, 200))).join("; ");
         const more = replan.checks.length > 3 ? ` (and ${replan.checks.length - 3} more: gw show ${ref})` : "";
         return {
           action: "reject_gate",
           command: replan.command,
           needsHuman: true,
           replan: true,
-          reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved, because it fails today's checks: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again under this gw; tell the user before they review it, and pass any rulings they've already given in --comment`,
+          reason: `${replanSummary(replan)}: Gate ${replan.gate} can't be approved${replan.missing ? "" : ", because it fails today's checks"}: ${shown}${more}. Rejecting sends it back to ${stageDef(replan.to).title} to write it again${replan.missing ? "" : " under this gw"}; tell the user before they review it, and pass any rulings they've already given in --comment`,
           review: gateReviewFiles(f, play, replan.gate),
         };
       }

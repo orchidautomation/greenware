@@ -10,6 +10,7 @@ import { classifyReply, isPlaceholder, oneLine, quoteArg, rejectPlaceholder, rul
 import { type PlayState, type Question, QuestionsFile } from "./schemas.ts";
 import { nowIso } from "./fsutil.ts";
 import { PlayBusyError, withPlayLease } from "./lease.ts";
+import { missingFiles } from "./missing-files.ts";
 
 export function questionsPath(f: Factory, ref: PlayRef): string {
   return join(playDir(f, ref), "questions.json");
@@ -279,7 +280,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     const play = loadPlay(f, ref);
     assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
-    if (!q) throw new FactoryError("This play has no questions.");
+    if (!q) throw new FactoryError(missingFiles(f, play)?.message ?? "This play has no questions.");
     const item = q.questions.find((x) => x.id === id);
     if (!item) throw new FactoryError(`No question ${shownBack(id)}`);
     if (!answerWindow(play)) {
@@ -319,7 +320,7 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
     assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
     // A segment, function, routine or search play has no Clarify stage, so it never has questions to default.
-    if (!q) throw new FactoryError(play.deliverable === "workflow" ? "This play has no questions." : `${refString(play)} has no questions: a ${play.deliverable.replace(/_/g, " ")} play has no Clarify stage.`);
+    if (!q) throw new FactoryError(play.deliverable === "workflow" ? missingFiles(f, play)?.message ?? "This play has no questions." : `${refString(play)} has no questions: a ${play.deliverable.replace(/_/g, " ")} play has no Clarify stage.`);
     // Only Clarify asks open questions, so defaults are taken only while it waits. The shared refusal's "gw stop,
     // answer, then retry" route changes one assumed answer; it never reopens questions for --defaults.
     if (answerWindow(play) !== "clarify") {

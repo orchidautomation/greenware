@@ -54,6 +54,7 @@ export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
+import { madeBefore, madeNow, missingFiles, readWithout } from "./missing-files.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, listedAfterGateA, loadApproval } from "./gates.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { saveMilestone } from "./record-git.ts";
@@ -513,6 +514,7 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown): Pla
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
+  play = { ...play, made: madeNow(f, play) };
   if (!next) {
     refreshOwedDocs(f, play);
     return setStatus(f, play, "done", owedSummary(f, play) || undefined);
@@ -1182,6 +1184,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   const def = stageDef(play.stage, play.deliverable);
   if (def.gate) return setStatus(f, play, "gate", `Gate ${def.gate}: waiting for approval`);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
+  const gone = missingFiles(f, play);
+  if (gone) return setStatus(f, play, "blocked", gone.message);
+  const without = readWithout(f, play);
+  if (without.length) appendEvent(f, play, "note", { message: `${def.title} runs without ${without.join(", ")}: not in this play's folder. Another computer may keep ${without.length === 1 ? "it" : "them"} out of git with .gitignore` }, play.stage);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
   const order = pipelineFor(play.deliverable).map((p) => p.id);
   if (order.includes("gate_a") && order.indexOf(play.stage) > order.indexOf("gate_a") && !isGateApproved(f, ref, "A")) {
@@ -1557,7 +1563,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   if (recovered && !from && !opts.freshBudget) return play;
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
   if (play.status === "stopped" && (!from || stoppedWhileHeld(f, play))) return resumeStopped(f, play);
-  if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
+  if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped" && !(from && play.status === "waiting_human" && missingFiles(f, play))) {
     throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
@@ -1595,7 +1601,10 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
-  if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
+  if (from) {
+    play = { ...play, made: madeBefore(f, play, from) };
+    appendEvent(f, ref, "note", { retryFrom: from }, from);
+  }
   // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
   const freshRounds = from === "decompose" || from === "clarify";
   if (freshRounds) clearRounds(playDir(f, play));

@@ -1506,6 +1506,15 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
     if (shared) return { denied: shared };
   }
 
+  // Clay is started without this command's stdin, and gw couldn't check it for a value it had hidden.
+  if (!classified.help && classified.cls !== "read" && args.some((a) => a.trim() === "-" || /^--[a-z][a-z-]*=\s*-\s*$/.test(a))) {
+    return deny(EXIT_DENIED, "stdin_in_write", "`-` takes what to write from stdin, which Greenware can't check for a placeholder it put where Clay has a credential, so it isn't sent", {
+      retryable: true,
+      permittedStages: [],
+      hint: "write the JSON to a file in the play folder and give its path, or give it inline",
+    });
+  }
+
   // What a read showed in a credential's place would replace the credential that works.
   const hidden = classified.help || classified.cls === "read" ? null : hiddenInWrite(args, callDir(o));
   if (hidden !== null) {

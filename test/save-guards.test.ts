@@ -17,7 +17,7 @@ import { verifyRecord } from "../src/core/integrity.ts";
 import { acquireLease, newRunId, readLease } from "../src/core/lease.ts";
 import { clientLessons, lessonsPath, nextTimeLines, recordNextTime } from "../src/core/next-time.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, playDirs } from "../src/core/play.ts";
-import { newlyNotSent, newlyStaying, offerOnce, playBranch, readSave, readSent, savedMayHoldKey, saveLine, saveNow } from "../src/core/record-git.ts";
+import { newlyNotSent, newlyStaying, newlyStillThere, offerOnce, playBranch, readSave, readSent, savedMayHoldKey, saveLine, saveNow } from "../src/core/record-git.ts";
 import { chooseComputer, chooseGitHub, saveFactoryFiles, type Sending, sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { factoryAtGateA, type TempFactory } from "./helpers.ts";
@@ -329,18 +329,32 @@ test("a .gitignore in a play's own folder keeps its files out of every save, and
   expect((await sent(f, ref)).problem).toBeUndefined();
   expect(hub.files(BRANCH)).toContain(`${dir}/plan.md`);
 
-  // One that GitHub has already is taken out there by the next save, and stays here.
-  expect(hub.files(BRANCH)).toContain(`${dir}/research.md`);
+  // One that GitHub has already stays there as it was: after a merge and a pull, taking it out would delete it here.
+  const before = hub.file(BRANCH, `${dir}/research.md`);
   put(`${dir}/research.md`, reps);
   put(`${dir}/.gitignore`, "/ops.md\n/research.md\n");
   const r = saveNow(f, ref);
   expect([r.problem, r.left]).toEqual([undefined, undefined]);
-  expect(hub.files(BRANCH).filter((x) => /ops|research\.md/.test(x))).toEqual([]);
+  expect(hub.files(BRANCH)).not.toContain(`${dir}/ops.md`);
+  expect(hub.file(BRANCH, `${dir}/research.md`)).toBe(before);
+  expect(r.stillThere).toEqual([`${dir}/research.md`]);
+  expect(saveLine(r)).toContain(`Still on GitHub: ${dir}/research.md. .gitignore keeps it out of saves, and gw takes nothing away, so it stays there as it was when last saved.`);
+  expect(saveLine(r)).toContain("the next git pull deletes the copy in this folder too");
+  expect(newlyStillThere(f).join()).toContain("research.md");
+  expect(newlyStillThere(f)).toEqual([]);
+  // Even with every file named.
+  const all = hub.files(BRANCH);
+  put(`${dir}/.gitignore`, "*\n");
+  const none = saveNow(f, ref);
+  expect(none.problem).toBeUndefined();
+  expect(hub.files(BRANCH)).toEqual(all);
+  expect(none.stillThere).toEqual(all.filter((x) => x.startsWith(`${dir}/`)));
+  put(`${dir}/.gitignore`, "/ops.md\n/research.md\n");
   expect(readFileSync(join(f.root, dir, "research.md"), "utf8")).toBe(reps);
 
   // On this computer only, git keeps the version it has from before, as it does with any file it tracks.
   f = chooseComputer(f, quiet);
-  expect(saveNow(f, ref).problem).toBeUndefined();
+  expect(saveNow(f, ref)).toMatchObject({ to: "computer", stillThere: [`${dir}/research.md`] });
   expect(git("ls-tree", "-r", "--name-only", BRANCH)).toContain(`${dir}/plan.md`);
   expect(git("ls-tree", "-r", "--name-only", BRANCH)).not.toContain("ops.md");
   expect(everything() + hub.git(["log", "-p", "--all"], f.root)).not.toContain("Riley Novak");

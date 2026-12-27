@@ -5,39 +5,47 @@ import { measuredLine } from "./credits.ts";
 import { writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
 import { playDir, refString } from "./play.ts";
+import { asSaved, KEPT_OUT, type Saved } from "./saved-view.ts";
 import type { PlayState } from "./schemas.ts";
 
 /**
  * ops.md for the routes that have no Document stage (segment, function, routine and one-off search): where the
  * result lives, how to look at it, what it costs to touch, and how it goes away. Written by the engine from the
- * records it already holds, never by an agent, once the route's last step is confirmed.
+ * records it already holds, never by an agent, once the route's last step is confirmed. It goes to git, so it says
+ * nothing of a file that .gitignore keeps out of it (`asSaved`).
  */
 
-function record(dir: string, file: string): Record<string, unknown> {
-  const body = JSON.parse(readFileSync(join(dir, file), "utf8")) as unknown;
+function record(saved: Saved, play: PlayState, file: string): Record<string, unknown> {
+  // Each value of it reads "kept out of git".
+  if (saved.without(file)) return new Proxy({}, { get: () => KEPT_OUT });
+  const body = JSON.parse(readFileSync(join(playDir(saved.f, play), file), "utf8")) as unknown;
   if (!body || typeof body !== "object") throw new Error(`${file} is not a JSON object`);
   return body as Record<string, unknown>;
 }
 
 export function writeNativeOps(f: Factory, play: PlayState): void {
-  const dir = playDir(f, play);
+  writeAtomic(join(playDir(f, play), "ops.md"), asSaved(f, play, (saved) => nativeOps(saved, play)));
+}
+
+function nativeOps(saved: Saved, play: PlayState): string {
+  const { f } = saved;
   const ref = refString(play);
   const gw = `gw clay --client ${play.client}`;
   const gateId = play.deliverable === "segment" || play.deliverable === "one_off_search" ? "A" : "B";
   const gate = loadApproval(f, play, gateId);
-  const approved = `Approved at Gate ${gateId} by: ${gate?.by ?? "?"} at ${gate?.at ?? "?"}`;
+  const approved = saved.without(`approvals/${gateId}.json`) ? `Gate ${gateId}'s approval is ${KEPT_OUT}` : `Approved at Gate ${gateId} by: ${gate?.by ?? "?"} at ${gate?.at ?? "?"}`;
   const retire = `\`gw retire ${ref}\` previews the cleanup and \`gw retire ${ref} --confirm\` applies it.`;
   let lines: string[];
   if (play.deliverable === "segment") {
-    const saved = record(dir, "segment-saved.json");
+    const made = record(saved, play, "segment-saved.json");
     lines = [
-      `- Saved audience: ${saved.name} (${saved.id}), ${saved.entityType}, ${saved.count} records when counted`,
+      `- Saved audience: ${made.name} (${made.id}), ${made.entityType}, ${made.count} records when counted`,
       `- ${approved}`,
       "- Nothing else was written to Clay: no records changed and no workflow was built.",
       "",
       "## Check it",
       "",
-      `- \`${gw} audiences get ${saved.id}\``,
+      `- \`${gw} audiences get ${made.id}\``,
       "",
       "## Who may depend on it",
       "",
@@ -48,7 +56,7 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       `${retire} The audience is archived unless another play of this client still uses it; then retire keeps it and says so.`,
     ];
   } else if (play.deliverable === "function" || play.deliverable === "routine") {
-    const out = record(dir, "published.json");
+    const out = record(saved, play, "published.json");
     const routine = play.deliverable === "routine";
     lines = [
       `- Published function: ${out.functionName} (${out.functionId})`,
@@ -73,7 +81,7 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       `The Clay CLI cannot remove a published function or a routine. ${retire} Retire lists them as still live; remove them in Clay if they should go.`,
     ];
   } else {
-    const out = record(dir, "published.json");
+    const out = record(saved, play, "published.json");
     lines = [
       `- Search: ${out.searchId}, ${out.count} records, stopped because ${out.stoppedBecause}`,
       `- ${approved}; ran at ${out.ranAt}`,
@@ -93,5 +101,5 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
       `Nothing in Clay needs cleaning up. ${retire}`,
     ];
   }
-  writeAtomic(join(dir, "ops.md"), `# Operations\n\n${lines.join("\n")}\n`);
+  return `# Operations\n\n${lines.join("\n")}\n`;
 }
