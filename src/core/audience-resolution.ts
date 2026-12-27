@@ -52,8 +52,12 @@ export interface Predicate {
   label: string;
 }
 
-/** How a label is written: without its values, or as before ORCHID-765, when it listed them. An older play's files hold those. */
-type Labels = "now" | "before";
+/**
+ * How a label is written: without its values, as before ORCHID-746, when only who is left out was hidden (`older`), or as
+ * before ORCHID-765, when it listed them (`before`). An older play's files hold those.
+ */
+type Labels = "now" | "older" | "before";
+const OLDER = ["older", "before"] as const;
 /** Whether a role of a play says who it leaves out: `suppression`, or one for a group of the audience map (`suppression_customers`). */
 export const leavesOut = (role: unknown): boolean => /^suppression(?:_|$)/i.test(String(role ?? ""));
 
@@ -77,7 +81,7 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
       return;
     }
     const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
-    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "before" ? predicateLabel(node) : cutLabel(predicateLabel(hideFilter(node, null, true))) });
+    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "before" ? predicateLabel(node) : labels === "older" ? predicateLabel(hideFilter(node, null, false, true)) : cutLabel(predicateLabel(hideFilter(node, null, true))) });
   };
   visit(filter);
   return [...out.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
@@ -289,8 +293,8 @@ export function renderAudienceResolution(res: AudienceResolution, labels?: Label
 /** The block as research.md has it: an older play's lists what this version counts. */
 function blockIn(text: string, res: AudienceResolution): string {
   const block = renderAudienceResolution(res);
-  const older = renderAudienceResolution(res, "before");
-  return older !== block && findBlock(splitLines(text), block) < 0 && findBlock(splitLines(text), older) >= 0 ? older : block;
+  const has = (x: string) => findBlock(splitLines(text), x) >= 0;
+  return has(block) ? block : (OLDER.map((labels) => renderAudienceResolution(res, labels)).find(has) ?? block);
 }
 
 // ---------------------------------------------------------------- the target cut, as the agent wrote it
@@ -323,7 +327,7 @@ function rawRoles<T extends { role?: unknown; target?: unknown }>(dir: string, r
   } catch {
     return roles;
   }
-  return roles.map((r) => (isHidden(r.target) && [leavesOut(r.role), false].some((every) => canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir), every)) === canonical(r.target)) ? { ...r, target: raw[String(r.role)] } : r));
+  return roles.map((r) => (isHidden(r.target) && ([[leavesOut(r.role)], [false], [false, true]] as const).some(([every, older]) => canonical(hideFilter(raw[String(r.role)] ?? null, rootOf(dir), every, older)) === canonical(r.target)) ? { ...r, target: raw[String(r.role)] } : r));
 }
 
 /**
@@ -389,8 +393,9 @@ export function checkRole(facts: WorkspaceFacts, standards: readonly Standard[],
     const label = want.id ?? "new";
     for (const k of FIELDS) {
       if (k === "name" && want.verdict === "new") continue;
-      const older = (k === "missing" || k === "extra") && want.id !== null ? predicateDiff(r.target, findAudience(facts, want.id)?.audience.filter, "before")[k] : want[k];
-      if (canonical(have[k]) !== canonical(want[k]) && canonical(have[k]) !== canonical(older)) {
+      const saved = want.id === null ? undefined : findAudience(facts, want.id)?.audience.filter;
+      const older = (k === "missing" || k === "extra") && want.id !== null ? OLDER.map((labels) => predicateDiff(r.target, saved, labels)[k]) : [];
+      if (![want[k], ...older].some((x) => canonical(have[k]) === canonical(x))) {
         errors.push(`${where} candidate ${label} has ${k} ${JSON.stringify(have[k])}, but the inventory's saved filter and counts give ${JSON.stringify(want[k])}`);
       }
     }
