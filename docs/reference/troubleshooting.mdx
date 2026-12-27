@@ -387,7 +387,7 @@ The first command finishes the move. The second stops both plays.
 
 `gw doctor` asks git which of the factory's logins, secrets and client data it would commit. In a git repository a login or the signing secret is a failure; everything else, or a factory that isn't in git yet, is a note.
 
-- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line. It changes nothing else but older event logs that hold private data (below).
+- "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line. It makes the other fixes the factory needs too, and `gw doctor` lists all of them first ([the list](/reference/cli#gw-doctor)).
 - "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
 - "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`. Until then gw also refuses to show what a correction on the client sheet would save, because it works that out on a copy of the folder and never copies a login.
@@ -620,7 +620,7 @@ The workspace's Clay plan doesn't include querying Audiences from the CLI. `gw c
 
 ### `workspace.json can't be used` (a stage stops, or `gw doctor` reports it)
 
-`clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
+`clients/<id>/workspace.json` has keys gw doesn't write (a hand-written `note`) or the wrong shape. gw is its only writer. Or `it was read from another Clay workspace than the client is pinned to now`, or `it doesn't say which Clay workspace it was read from`: its counts and audiences aren't this client's, so no stage gets them. Before a stage starts, gw collects it again from Clay on its own; this stops only when Clay can't be reached. Run `gw client refresh <id>` (or `gw doctor --fix`), then continue the play with `gw retry <play>`.
 
 A workspace.json that was never collected is also collected before a stage starts. If Clay can't be reached then, the stage still runs, with the facts unknown: its `workspace-rules.md` says so and names `gw client refresh <id>`. Run it so Plan stops guessing.
 
@@ -1087,7 +1087,7 @@ When no command is printed, Build can't change what stands in the way. A table f
 This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with 0.20.1) didn't say. Plan wrote it again; your earlier answers are kept.
 ```
 
-No Build can finish on such a plan, and an older `gw` could approve one. So the play goes back to Plan once by itself and waits at Gate A again. Nothing was published, and nothing goes on until you approve. Your answers, and what you had said at Gate A (no gold data, a to-do you had seen, a table you allowed), are kept where the new plan still asks the same, and Gate A lists them:
+No Build can finish on such a plan, and an older `gw` could approve one. So the play goes back to Plan once by itself and waits at Gate A again. When the plan's own files already show it, that happens before Build starts, and [`gw recheck`](/reference/cli#gw-recheck) lists the play right after an upgrade; otherwise Build's check of the draft finds it. Nothing was published, and nothing goes on until you approve. Your answers, and what you had said at Gate A (no gold data, a to-do you had seen, a table you allowed), are kept where the new plan still asks the same, and Gate A lists them:
 
 ```txt
 Kept from your earlier approval: no gold data (your reason: The client has no closed-won history yet)
@@ -1256,6 +1256,14 @@ prereqs.json: to-do slack.connect says neededBy "after_launch", but the workflow
 
 This is refused when the plan's own fields say the workflow needs it to run: a required `setting`, a `connection` or a `reason`. Greenware never judges the to-do's words. Gate A and Gate B show every one of these as `after go-live`, so you can see one that belongs earlier and send the plan back.
 
+### Plan fails: "doesn't say what the person gives back"
+
+```txt
+prereqs.json: to-do slack.channel doesn't say what the person gives back. …
+```
+
+Every to-do in a new plan declares it: a `setting` for a value the workflow needs, `"brings": "nothing"`, or `"brings": "secret"` for a password, key or token. The planner sees the error and tries once more. If Plan lands in `manual`, `gw retry <client>/<play>`. A plan approved before this rule isn't checked for it.
+
 ### Plan fails: "says neededBy \"build\", but …"
 
 ```txt
@@ -1295,7 +1303,64 @@ Greenware reads the built workflow back from Clay and refuses one that is missin
 
 ### "Gate B: … only you can supply is still missing"
 
-A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. A to-do with no value (a connection, a list, an account to confirm) needs no new build: record it, or add `--ack-todo <key>` to the same approval to publish without it. Publish refuses the same way.
+A value or to-do due before go-live isn't recorded, or a value was recorded after this draft was built, so the draft still holds it empty. Nothing was approved. Record each with the `gw todo done` command shown, then run the `gw reject … --gate B --to build` command it names: Build puts the values in and Verify tests that draft. A to-do with no value (a connection, a list, an account to confirm) needs no new build: record it, or add `--ack-todo <key>` to the same approval to publish without it. 
+
+### "Publish: … only you can supply is still missing"
+
+Gate B was approved, and something the live workflow needs from you is still open, or changed since. An older `gw` didn't ask about it at Gate B. Nothing was published, and Greenware never takes that approval as a yes to publishing without it:
+
+```txt
+Publish: one thing only you can supply is still missing: slack.channel (Create the Slack channel the summary goes to): gw todo done acme/lookalikes-01 slack.channel. Then gw retry acme/lookalikes-01.
+To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: gw reopen acme/lookalikes-01 --gate B --comment "publish without slack.channel". gw published nothing now
+```
+
+- **It's done:** record it with the `gw todo done` command, then `gw retry <client>/<play>` publishes what you approved.
+- **It has a value:** record it with `--value`, then run the `gw reopen … --gate B` command it names: the draft you approved doesn't hold the value, so Build puts it in, Verify tests that draft, and you approve it.
+- **You want to publish without it:** run the other `gw reopen … --gate B` command. The play is built and checked once more, and at Gate B you add `--ack-todo <key>`. `gw retry` doesn't take that flag.
+
+`next` in `gw show` is always one of the commands the stop names. After an upgrade the play can be `ready` and not have stopped yet: `gw show`, the board (`Publish waits for you: …`) and `gw inbox` name the same thing already then, and every command they print works from there.
+
+When an earlier publish was already sent, `gw retry` reads Clay first: a version that is live is recorded and the play finishes, with the to-do still listed under what needs you.
+
+### "… is there a value to give? … Nothing was recorded"
+
+The play's plan is from an older release, which didn't say whether a to-do brings a value back. Greenware doesn't guess it from the words, so it asks you once:
+
+```txt
+$ gw todo done acme/lookalikes-01 owner.fallback
+gw: owner.fallback: is there a value to give? It asks: "Confirm the Salesforce User Id that gets leads with no owner". Nothing was recorded. With the value: gw todo done acme/lookalikes-01 owner.fallback --value '<your answer>'. If there is none, because you did it in Clay yourself: gw todo done acme/lookalikes-01 owner.fallback --no-value. A password, key or token goes into a connection in Clay, never to gw or into chat
+```
+
+A to-do closed with an older `gw`, which didn't ask, shows `was recorded done without a value, and nobody was asked whether there is one` at Gate B. It stops nothing. Run one of the two commands it prints and the line goes away.
+
+### "… asks for a secret, and gw keeps none"
+
+The to-do is about a password, a key or a token. Add it to a connection in Clay (**Settings > Connections**), then run `gw todo done <client>/<play> <key>` without `--value`. Nothing was recorded, and the refusal doesn't repeat what you typed.
+
+### "--value has no value"
+
+A flag follows `--value` where the value belongs, as in `--value --no-value`. Give the value, or only `--no-value`. Nothing was recorded.
+
+### Gate B or Publish: the draft doesn't show a value you gave
+
+Greenware looks for each value you gave in the steps of the draft. `doesn't hold` means that you recorded it after the draft was built. `can't see` means that the draft should have it, and no step holds it the way you gave it:
+
+```txt
+gw can't see owner.fallback in the draft: no step holds "005XX000001Sv6AAA" as you gave it
+```
+
+Approving is refused, and Publish stops, until one of these is done:
+
+- **Put it in:** run the `gw reject … --gate B --to build` command shown (`gw reopen … --gate B` once Gate B is approved). Build puts the value in and Verify tests that draft.
+- **A step holds it in another form,** such as a link made from the id, or the workflow doesn't need it: `gw todo done <client>/<play> <key> --no-value`, then go on. The value stays on record.
+
+A plain word ("Sales") or a short number is never taken as found, because a step can hold it for another reason. Look at the draft yourself, then use the second way.
+
+A published workflow is held to the same: `gw show` and `gw recheck` say when the live one doesn't show a value you gave, with the command that starts a play to change it. For a play an older `gw` built, `gw check <client>` reads the live workflow first.
+
+### "gw couldn't read the draft … whether it holds …"
+
+Clay didn't answer while Greenware looked for the values you gave, so nothing was approved or published. Run the same command again once Clay answers.
 
 ### "Greenware couldn't check Clay for a … connection"
 
@@ -2080,7 +2145,7 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - "… only its idea was saved": `gw idea` was stopped before the play was written, so git has nothing to restore. Run `gw idea <client>` with the same words, which are in the play's `idea.md`. It finishes that play and doesn't start a second one.
-- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment 'write the damaged file again'`.
+- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment 'write the damaged file again'`. When the play is past Gate A and hasn't stopped, the line stops it first (`gw stop … && gw reopen …`): copy all of it. A finished or published play isn't planned again, so only git brings its file back; one that stopped at Document goes on with `gw retry <client>/<play>` after that.
 - A client's `resources.json` is cut short: only git can bring it back. It is the list of what gw made in the client's Clay workspace, so gw changes and cleans up nothing there until it reads again. Don't delete it: gw would then take what it made for someone else's.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
 - A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
@@ -2242,7 +2307,7 @@ When the workflow a step, a trigger or test rows were for is no longer in Clay, 
 
 "Greenware couldn't look it up" means that Clay didn't answer. Nothing was started; run `gw retry <client>/<play>` when it does.
 
-"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. The play's own files say "another client", because they go to git; your screen and `gw doctor` name it. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
+"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. The play's own files say "another client", because they go into git when you commit the factory; your screen and `gw doctor` name it. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
 
 For an edit, nothing in Clay says whether it was this call, so the answer is final. If the change isn't there, make it in Clay yourself, then `gw retry <client>/<play>`.
 
@@ -2946,7 +3011,7 @@ The client has no standards in `standards.json` (or none apply to this plan). Ei
 
 ### `suppression list "<name>" changed after Build`
 
-A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment 'rebuild with updated <name> suppression list'`) so the workflow is rebuilt and re-verified with the updated list.
+A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment 'rebuild with updated <name> suppression list'`; once Gate B is approved, `gw reopen <client>/<play> --gate B` with the same comment) so the workflow is rebuilt and re-verified with the updated list.
 
 ### Gate A or Gate B says that nobody gets anything
 
@@ -3016,7 +3081,7 @@ Greenware keeps 2 files of this play out of git, because they name the client's 
 
 Nothing is wrong, and nothing stopped. After each stage from Build on, gw looks through the files its agent just wrote for the client's reps: a work email, or a name close to that person's owner ID. It lists each such file in the play folder's own `.gitignore`, between a first and a last comment line, and never moves or changes the file. Your own lines above and below that list stay as they are. A file that the factory's own `.gitignore` leaves out anyway isn't listed. The words in brackets are the ones it means. "Will" may just be a word: delete the file's line, and it stays off the list until an agent writes the file again.
 
-A file that a gate or a later stage needs always goes into git, or the play would be stuck on the next computer: the spec and the plan, `verification.md`, `audit.md`, `build.md`, `snapshot.json`, `deliverables/README.md` and the like. When one that an agent wrote names a rep, the plan's files included, the line says so: `verification.md (riley@acme.example) names the client's reps and is saved to git all the same`. That is one more reason to keep the factory's repository private. A line of your own in the play's `.gitignore` still counts, and then the message says so: `Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (riley@acme.example) out of git, and this play can't go on from another computer without it`. Delete that line if you want to go on somewhere else.
+A file that a gate or a later stage needs is never kept out of git, or the play would be stuck on the next computer: the spec and the plan, `verification.md`, `audit.md`, `build.md`, `snapshot.json`, `deliverables/README.md` and the like. When one that an agent wrote names a rep, the plan's files included, the line says so: `verification.md (riley@acme.example) names the client's reps and is left for git to take all the same`. That is one more reason to keep the factory's repository private. A line of your own in the play's `.gitignore` still counts, and then the message says so: `Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (riley@acme.example) out of git, and this play can't go on from another computer without it`. Delete that line if you want to go on somewhere else.
 
 It isn't exact. A name without an owner ID nearby isn't noticed, and neither is one that is escaped or encoded, such as `\u0040` for the `@`, `%40` in a link, or base64. Files that you or Greenware wrote aren't looked at: your idea, answers and test rows, `settings.py`, `setup.json`, `ops.md` and the approvals. When git had the file before, an ignore line doesn't take it out: it is still in the repository, on GitHub too if it was pushed. The message then ends with the `git … rm --cached` command that takes it out. **Copy the file first.** The command leaves it on disk, but once you commit that, the next pull deletes it from every computer that had it from git, and from this one too when the commit is merged. It also stays in the history. The command is never printed for a file that a gate or a later stage needs.
 
@@ -3474,6 +3539,12 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 `Not kept: reps.005SIM000000001AAA=Riley Novak, riley@acme.example, active. The page doesn't ask that any more, or no longer has that answer` means that the answer you picked isn't among the new page's answers, so the printed command leaves it out: answer that question again. `A number says something only on the page it was read on, and that one isn't known here` is the same for a number sent with a code this computer has no page for.
 
+### "Nothing was approved yet: what gw had read of … came from another Clay workspace"
+
+The page you are saying yes to was read from the workspace the client was pinned to before, or by an older gw that didn't note the workspace. gw doesn't use such a reading any more. It has read the client again and shows the page as it is now. Read that one, then run the command under it: your corrections are in it. This happens once per client after an update, unless you ran `gw client sheet <client>` first.
+
+On the page, `approved before, and not counted in this Clay workspace yet` means that a field's meaning still holds as a person approved it, and that its counts were of the other workspace. `gw client refresh <client>` counts it again.
+
 ### "Nothing is saved yet. Your words would save this"
 
 A correction to the client sheet leaves something open: how many companies a new size or country matches, or whether a rep still works there. The lines under it are what gw would save. If they are right, run the command it ends with, as it is; its code says yes to exactly those lines. If not, change the words and send them with the page's code. `this isn't what you read` means that the reading differs from the one the code was printed for: read the new one.
@@ -3498,7 +3569,7 @@ A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-an
 - `Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it` (on the page): take it out of `clients/<client>/standards.proposed.json`, or correct that line in your own words. If you have read it there and it is no secret, `gw client standards <client> --accept --not-a-secret` adopts it with the other proposals.
 - `"Email Status" is a field of companies and people; say which`: use the correction it prints, such as `--correct 'fields.do_not_contact=people: Email Status'`.
 - `"(email left out)" stands for an address this page doesn't show`: leave that line as it is, or write the rule without the address. `gw client standard <client> <key> --rule '…'` changes one that has to name it.
-- `… is somebody's contact detail`: the sheet's files are committed. Put people to leave out on a list with `gw client suppression`.
+- `… is somebody's contact detail`: the sheet's files go into git when you commit the factory. Put people to leave out on a list with `gw client suppression`.
 
 ### A plan fails with "leaves out …, but the client's closed-won is …"
 
@@ -3581,7 +3652,7 @@ Running `gw client research` again never overwrites a `CLAUDE.md` that is alread
 
 ### "reopen is for blocked, manual or stopped plays" or "hasn't passed Gate A yet"
 
-The play is running, ready or at a gate, or it hasn't reached the gate you named. Nothing changed. The message ends with the command to run instead: usually `gw stop`, then the same `gw reopen`. See [Reopen a passed gate](/guides/running-plays#reopen-a-passed-gate).
+The play is running, ready or at a gate, or it hasn't reached the gate you named. Nothing changed. The message ends with the command to run instead: usually `gw stop`, then the same `gw reopen`. A play that is `ready` at Publish takes `gw reopen --gate B` as it is; while a run holds it, wait for that to stop (`gw wait <client>/<play>`), because it may be publishing. See [Reopen a passed gate](/guides/running-plays#reopen-a-passed-gate).
 
 ### "This play is finished" or "is already published"
 
@@ -3640,6 +3711,10 @@ Greenware couldn't tell how many records two of the client's plays share, so tre
 ### "not compared: a file of one of the two plays is damaged"
 
 A play of this client is live, or may be, and its `state.json`, `prereqs.json` or `plan.md` (or this play's), or the record of the workflow it built, is damaged or missing, so nobody can tell whether both reach the same people. `gw show` names the play and the file. Restore the file from git (`gw doctor` lists damaged `state.json` files), then approve again. If you know the two may run side by side, approve with the `--ack-live` the message prints: a workflow id, or `<client>/<play>` when the damage hides which workflow that play built. If Publish says `… may be live, and the Gate B approval doesn't name it`, the file was damaged after you approved: nothing was published, and the play is back at Gate B.
+
+### "Publish: Gate B is not approved for the current artifacts"
+
+An approved file, such as `verification.md` or `audit.md`, changed after you approved Gate B, so that approval doesn't cover what is there now. Nothing was published, and `gw retry` stops at the same place. Put the file back as it was, or run the `gw reopen <client>/<play> --gate B` the message ends with: Build, Verify and Audit run again, and you approve what they find.
 
 ### "Publish: Gate B was rejected; review and approve it"
 
@@ -3739,7 +3814,7 @@ Otherwise nothing is created or changed, and the message says what to do:
 | Message | What to do |
 |---|---|
 | `Clay holds 2 audiences named "…"` | `gw` can't tell which one is this play's. Remove the extras in Clay, then approve again. |
-| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: there is no record of it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
+| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: there is no record of it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If the save never got an answer and you know that this audience is what it made, say so and approve again: `gw` then uses that one and no other. `gw retire <client>/<play>`, which only previews, prints the command to say it with: `gw client resolve-call <client> <call-id> happened --use <audseg_…>`. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
 | `The audience this play saved (…) is no longer in Clay, and another one named "…" already exists` | Somebody deleted this play's audience, and the other one is theirs. Reject Gate A with a new segment name. |
 | `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
 | `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |

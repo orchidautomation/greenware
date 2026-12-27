@@ -9,14 +9,15 @@ import { clayx } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { reopenGate } from "../src/core/gates.ts";
+import { inFlightReplans } from "../src/core/gate-replan.ts";
+import { nextStep } from "../src/core/next.ts";
 import { SETTINGS_NODE } from "../src/core/open-settings.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { loadSetup, personTodos, recordPersonTodoDone } from "../src/core/setup.ts";
-import { ScriptedRunner } from "../src/runner/scripted.ts";
-import type { Runner, StageContext, StageRunResult } from "../src/runner/types.ts";
 import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { buildSettings, json, planWith, runner, save, scripted, type Stage } from "./settings-play.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -28,25 +29,7 @@ afterEach(() => {
   t?.cleanup();
 });
 
-const scripted = new ScriptedRunner("lookalikes");
-type Stage = (ctx: StageContext) => Promise<StageRunResult> | StageRunResult;
-/** The scripted sample play with some stages replaced; `seen` lists the stages whose agent ran. */
-function runner(over: Partial<Record<string, Stage>>, seen: string[] = []): Runner {
-  return { name: "scripted", runStage: async (ctx) => (seen.push(ctx.stage), over[ctx.stage] ? over[ctx.stage]!(ctx) : scripted.runStage(ctx)) };
-}
-const json = (dir: string, file: string) => JSON.parse(readFileSync(join(dir, file), "utf8"));
-const save = (dir: string, file: string, v: unknown) => writeFileSync(join(dir, file), JSON.stringify(v));
-
-/** The sample Plan with prereqs.json fields added. */
-const planWith = (extra: object, graph = true): Stage => async (ctx) => {
-  const r = await scripted.runStage(ctx);
-  save(ctx.dir, "prereqs.json", { ...json(ctx.dir, "prereqs.json"), ...extra });
-  if (graph) {
-    const plan = readFileSync(join(ctx.dir, "plan.md"), "utf8");
-    writeFileSync(join(ctx.dir, "plan.md"), plan.replace("| Find similar companies | tool | Suppression check |", `| ${SETTINGS_NODE} | code | Pick channel |\n| Pick channel | code | — |\n$&`));
-  }
-  return r;
-};
+const buildWithSettings = (edit: { code?: string; skip?: boolean } = {}) => buildSettings(() => t.f, edit);
 
 async function atGateA(plan: Stage, id = "p"): Promise<PlayRef> {
   const ref = createPlay(t.f, "acme", "lookalikes", { id });
@@ -60,45 +43,7 @@ const approveA = (ref: PlayRef, ackTodos?: string[]) => decideGate(t.f, ref, { g
 const channel = { key: "slack.channel", what: "The Slack channel id reviews go to", neededBy: "launch", setting: { name: "review_channel", where: "Slack > the channel > About", kind: "id" } };
 const cases = [{ id: "no-channel", holds: "review_channel", inputs: { domain: "northwind.example" }, expect: "is posted for review" }];
 const owed = { external: [channel], testCases: cases };
-const hubspot = { external: [{ key: "crm.hubspot", what: "Connect HubSpot in Clay", neededBy: "build", reason: "connection_missing", connection: "hubspot" }] };
-
-/** The sample Build, plus the settings step and a step that holds on it, as the Build prompt asks. */
-const buildWithSettings = (edit: { code?: string; skip?: boolean } = {}): Stage => async (ctx) => {
-  const again = existsSync(join(ctx.dir, "snapshot.json"));
-  const r = await scripted.runStage(ctx);
-  if (!r.ok) return r;
-  if (edit.skip) {
-    // Declared as a deviation, so only the settings check can catch it.
-    const b = json(ctx.dir, "build.json");
-    save(ctx.dir, "build.json", { ...b, planDeltas: [...b.planDeltas, ...[SETTINGS_NODE, "Pick channel"].map((node) => ({ kind: "node-dropped", node, reason: "the channel is typed into the post step instead" }))] });
-    return r;
-  }
-  const gw = (...args: string[]) => {
-    const x = clayx(args, { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ctx.play, mode: "twin" });
-    if (x.exitCode !== 0) throw new Error(`${args.join(" ")}: ${x.stderr}`);
-    return x.json as Record<string, any>;
-  };
-  const built = json(ctx.dir, "build.json");
-  const code = edit.code ?? readFileSync(join(ctx.dir, "settings.py"), "utf8");
-  if (again) {
-    const node = built.nodes.find((n: { name: string }) => n.name === SETTINGS_NODE);
-    gw("workflows", "nodes", "update", built.workflowId, node.id, "--input", JSON.stringify({ code }));
-    gw("workflows", "nodes", "get", built.workflowId, node.id);
-    return r;
-  }
-  const graph = gw("workflows", "graph", "get", built.workflowId, "--mode", "full");
-  const trigger = graph.nodes.find((n: { name: string }) => n.name === "Find similar companies").incomingEdges[0].sourceNode;
-  const id = gw("workflows", "nodes", "create", built.workflowId, "--input", JSON.stringify({ nodeType: "code", name: SETTINGS_NODE, code, outputSchema: { review_channel: "string", review_channel_missing: "string" }, incomingEdges: [{ sourceNode: trigger }] })).nodeId;
-  const pin = (o: string) => ({ type: "string", sourceNodeId: id, sourcePath: `$.${o}` });
-  const reader = gw("workflows", "nodes", "create", built.workflowId, "--input", JSON.stringify({
-    nodeType: "code", name: "Pick channel", inputSchema: { type: "object", properties: { channel: pin("review_channel"), why: pin("review_channel_missing") } }, outputSchema: { outcome: "string" },
-    code: 'def handler(context):\n    why = context.get_input("why")\n    return {"outcome": why or "routed"}', incomingEdges: [{ sourceNode: id }],
-  })).nodeId;
-  gw("workflows", "graph", "get", built.workflowId, "--mode", "full");
-  built.nodes.push({ id, name: SETTINGS_NODE, nodeType: "code" }, { id: reader, name: "Pick channel", nodeType: "code" });
-  save(ctx.dir, "build.json", built);
-  return r;
-};
+const hubspot = { external: [{ key: "crm.hubspot", what: "Connect HubSpot in Clay", neededBy: "build", reason: "connection_missing", connection: "hubspot", brings: "nothing" }] };
 
 describe("the two plays real models wrote", () => {
   for (const [name, id, todos] of [["inbound-routing", "inbound", 6], ["champion-change", "champion", 3]] as const) {
@@ -160,9 +105,10 @@ test("an old play's before-Build to-do doesn't stop Build, and Gate B and Publis
   expect(prompt).toContain("Not done yet, and not a reason to stop");
   expect(play.statusMessage).toContain("only you can supply form.sample, and nothing publishes without it: once it's done, gw todo done acme/p form.sample");
   const approve = () => decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
-  expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission): gw todo done acme/p form.sample");
+  expect(approve).toThrow("Gate B: one thing only you can supply is still missing: form.sample (Send a sample submission; the plan doesn't say whether it brings a value back: if it does, add --value '<your answer>'; if not, add --no-value; a password, key or token goes into a connection in Clay, never to gw or into chat): gw todo done acme/p form.sample");
   // Past Gate B by an older version: Publish itself refuses.
-  recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" });
+  expect(() => recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana" })).toThrow('form.sample: is there a value to give? It asks: "Send a sample submission"');
+  recordPersonTodoDone(t.f, ref, "form.sample", { by: "dana", noValue: true });
   approve();
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
 });
@@ -279,6 +225,12 @@ describe("a value a person owes", () => {
     play = await advance(t.f, ref, { runner: runner({}), maxSteps: 1 });
     expect(play).toMatchObject({ stage: "publish", status: "blocked" });
     expect(play.statusMessage).toContain('gw reopen acme/p --gate B --comment "use the values I supplied"');
+    // Every view names that way too, before Publish has run and after a retry stopped there again: a retry never gets past it.
+    const command = 'gw reopen acme/p --gate B --comment "use the values I supplied"';
+    expect(nextStep(t.f, play)).toMatchObject({ action: "reopen", command });
+    expect(inFlightReplans(t.f, [play])).toMatchObject([{ todo: true, summary: "needs one more build before it publishes", command }]);
+    expect(nextStep(t.f, resetForRetry(t.f, ref)).command).toBe(command);
+    expect(nextStep(t.f, await advance(t.f, ref, { runner: runner({}), maxSteps: 1 })).command).toBe(command);
     expect(existsSync(join(playDir(t.f, ref), "published.json"))).toBe(false);
     reopenGate(t.f, ref, { gate: "B", comment: "use the values I supplied" });
     expect(loadPlay(t.f, ref).stage).toBe("build");

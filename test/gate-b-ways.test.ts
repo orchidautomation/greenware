@@ -26,8 +26,8 @@ import { decideShown, tempFactory } from "./helpers.ts";
 setDefaultTimeout(120_000);
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 const REF: PlayRef = { client: "acme", id: "p-01" };
-const ORG = { key: "salesforce.org", what: "Confirm the connected Salesforce org is Acme's production one", neededBy: "launch" };
-const MOVES = { key: "gold.moves", what: "Load the past champion moves list", neededBy: "launch" };
+const ORG = { key: "salesforce.org", what: "Confirm the connected Salesforce org is Acme's production one", neededBy: "launch", brings: "nothing" };
+const MOVES = { key: "gold.moves", what: "Load the past champion moves list", neededBy: "launch", brings: "nothing" };
 const CHANNEL = { key: "slack.channel", what: "Name the Slack channel", neededBy: "launch", setting: { name: "slack_channel", where: "Slack", kind: "text" } };
 
 const made: string[] = [];
