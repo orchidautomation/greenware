@@ -1662,9 +1662,19 @@ Build then records the draft again, and needs no other change to pass.
 
 The step that holds an opt-out list only answers `clear`: yes for somebody it looked up and didn't find. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a rule step whose only route onward is for `clear`, and whose default route leads to a step of its own and to nothing that contacts them, writes to Audiences or gives their data back. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out.
 
+In a play an earlier Greenware built, the message reads `no later step uses what the step … finds`. Its list step has no `clear` yet. Run the command in the message: Build puts the current step in its place, with the rule step after it.
+
 ### "nothing is pinned to the input" or "is pinned to a step that doesn't run before it" (Build)
 
 An opt-out list step looks people up by its `email` or `domain` input. With nothing there, or with a value that comes from a later step, it clears nobody, and the play would stop for everyone. Build pins that input to the trigger, or to an earlier step that has the email or domain; the message shows how. If Build stops on it twice, the workflow may not have the email yet at that point: reject to Plan, and ask for the list check after the step that finds it.
+
+### "can't see that the list looked up everyone it contacts" (Gate B)
+
+A step after the opt-out list contacts another address than the one the list looked up, or one Greenware can't follow to it. The line names both, or says what is in the way: an address made by code or an agent, a CRM record or contact ID, a fixed address, or an agent or function that could contact anyone. It is a warning. When the two are different, somebody who opted out with the second address is still contacted: reject with "check the address that is sent to, after the last step that finds it". Build then moves the list step, or adds one for the second address.
+
+### "this may do nothing for anybody" or "No test row got to the step of the opt-out list" (Gate B)
+
+No test row got past the opt-out list. Read the counts in the line above it. `no email` or `no domain` on every row means that the list step takes its address from a field the rows don't have: reject with the step that has it. When every row is on the list, the test rows are people who opted out: reject to Verify with rows that aren't. When no row got to the step, an earlier step ended every run.
 
 ### "which doesn't give that, so it clears nobody" (Build), "an opt-out list step, reads … no earlier node gives that" (Plan)
 

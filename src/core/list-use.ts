@@ -1,18 +1,18 @@
 import { teamNote } from "../clay/action-reach.ts";
 import { type GraphNode, graphNodes } from "./function-contracts.ts";
 import { type GoLiveEdit, nodeFacts, nodeReach, withValueAt } from "./golive.ts";
+import { inputs, isRecord, type ListStep, lookedUp, type Pin, pinOf, pins, type Raw } from "./pins.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
+import { elsewhere, fieldText } from "./recipients.ts";
 
 /**
  * What a draft does with the people on an opt-out list (ORCHID-762). The generated list step answers `clear`: true only
  * for somebody it looked up and didn't find. Nobody is left out unless a later step acts on it. "Applies" is a claim a
- * person relies on at Gate B, so it is one question about paths, never about which steps exist: with the routes closed
- * that only somebody who was cleared can take, can a run still get to a step that reaches anybody? What code does with
- * the answer isn't read.
+ * person relies on at Gate B, so it is two questions, never one about which steps exist: with the routes closed that only
+ * somebody who was cleared can take, can a run still get to a step that reaches anybody? And does each step that does go
+ * to the very address that was cleared (recipients.ts)? What code does with the answer isn't read.
  */
 
-type Raw = Record<string, unknown>;
-const isRecord = (v: unknown): v is Raw => v !== null && typeof v === "object" && !Array.isArray(v);
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const word = (name: string) => new RegExp(`(?<![\\w])${escape(name)}(?![\\w])`);
 const refers = (v: unknown, name: string): boolean => (typeof v === "string" ? new RegExp(`\\{\\{\\s*${escape(name)}\\s*[}.[]`).test(v) : Array.isArray(v) ? v.some((x) => refers(x, name)) : isRecord(v) && Object.values(v).some((x) => refers(x, name)));
@@ -22,42 +22,6 @@ export const ANSWER = "clear";
 export const OLDER_ANSWER = "suppressed";
 /** What it says of the person without naming them. */
 const SAYS: readonly string[] = [ANSWER, OLDER_ANSWER, "reason"];
-
-/** An input taken from a step's output (`{sourceNodeId, sourcePath}`), under the name it is given. */
-export interface Pin {
-  name: string;
-  from: string;
-  /** `$` for all of the output, else the field its path starts with, and whether that is all of the path. `?`: a path nobody can read here. */
-  field: string;
-  exact: boolean;
-  path: string;
-}
-function pinOf(name: string, v: unknown): Pin | null {
-  if (!isRecord(v)) return null;
-  const from = edgeSource(v);
-  const path = typeof v.sourcePath === "string" ? v.sourcePath : typeof v.path === "string" ? v.path : null;
-  if (from === null || (path === null && v.sourceNodeId === undefined)) return null;
-  const m = /^\$?\.?(?:\[["'])?([A-Za-z0-9_]+)(?:["']\])?(.*)$/.exec(path ?? "$");
-  return { name, from, field: m ? m[1]! : /^\$?$/.test(path ?? "$") ? "$" : "?", exact: !m || m[2] === "", path: (path ?? "$").replace(/^\$?\.?/, "") };
-}
-/** Every input a step takes from another, wherever it keeps it; its edges are no inputs. */
-function pins(node: Raw): Pin[] {
-  const out: Pin[] = [];
-  const walk = (v: unknown, key: string): void => {
-    if (Array.isArray(v)) return v.forEach((x) => walk(x, key));
-    if (!isRecord(v)) return;
-    const pin = pinOf(key, v);
-    if (pin) out.push(pin);
-    for (const [k, x] of Object.entries(v)) if (!/Edges$/.test(k)) walk(x, k);
-  };
-  walk(node, "");
-  return out;
-}
-/** The named inputs of a step: `inputSchema.properties`, or `inputSchema` itself. */
-function inputs(node: Raw): Raw {
-  const schema = isRecord(node.inputSchema) ? node.inputSchema : {};
-  return isRecord(schema.properties) ? schema.properties : schema;
-}
 
 /** A Python handler without its comments and doc strings: a name only written there is not read. */
 const uncommented = (code: string) => code.replace(/("""|''')[\s\S]*?\1/g, '""').replace(/(^|\s)#.*$/gm, "");
@@ -158,9 +122,8 @@ export function listInput(graph: unknown, id: string, fields: readonly string[])
   const open = pinned.filter((p) => p.from === id || !before.has(p.from));
   return !open.length ? null : open.some((p) => nodes.has(p.from)) ? "late" : "unknown";
 }
-/** The inputs a list step looks people up by, as they are pinned. */
+/** The inputs one list step of a draft looks people up by. */
 export const lookups = (graph: unknown, id: string, fields: readonly string[]): Pin[] => lookedUp(byId(graph).get(id) ?? {}, fields);
-const lookedUp = (n: Raw, fields: readonly string[]): Pin[] => Object.entries(inputs(n)).flatMap(([name, v]) => (fields.includes(name) ? (pinOf(name, v) ?? []) : []));
 
 /** The steps that run, of a workflow or of the function `members` become, and what they hand on. */
 function world(graph: unknown, members?: readonly string[]) {
@@ -247,12 +210,10 @@ export interface ListPaths {
   blind?: string;
   /** Steps only somebody who wasn't cleared gets to. */
   aside: string[];
-}
-
-/** A step that holds a list, with the inputs its code looks people up by. */
-export interface ListStep {
-  id: string;
-  fields: readonly string[];
+  /** The fields the list steps look up, as a person reads them: `$.email of the trigger`. */
+  checked: string[];
+  /** Steps that may contact an address the list didn't look up, though only people it cleared get to them: the first one, and why. */
+  other?: { step: string; why: string };
 }
 
 /** The published version of a workflow function a draft calls, as `workflows snapshots get` shows it. Null: nobody can read it. */
@@ -426,12 +387,23 @@ export function listPaths(graph: unknown, lists: readonly ListStep[], o: { membe
     }
   }
   if (early) doubt ??= `the function's output ${JSON.stringify(early.name)} is bound to ${w.all.has(early.from) ? name(early.from) : "the trigger"}, so its caller gets it for them too`;
-  const applies = mine.length > 0 && doubt === undefined && !blind;
+  // The list cleared one address, and says nothing of another one that a step takes from somewhere else.
+  const others = (mine.length ? [...all] : []).filter((x) => w.nodes.has(x)).flatMap((x) => {
+    const { kind, by } = kindOf(w.nodes.get(x)!, called);
+    if (kind === "inside" || kind === "note") return [];
+    const why = kind === "unseen" ? `${name(x)} runs after it, and Greenware can't see whom it contacts`
+      : by !== undefined ? `${name(x)} contacts somebody in its step ${JSON.stringify(by)}, and Greenware can't see whom`
+      : elsewhere(x, w.all, mine, [...lists, ...every]);
+    return why === null ? [] : [{ step: x, why }];
+  });
+  const applies = mine.length > 0 && doubt === undefined && !blind && !others.length;
   if (blind) doubt = blind;
   return {
     applies,
     ...(doubt ? { doubt } : {}), ...(step === undefined ? {} : { step }),
     ...(contact === undefined ? {} : { contact: w.name(contact) }), ...(blind === undefined ? {} : { blind }),
     reaches: [...reaches], aside: [...w.nodes.keys()].filter((x) => all.has(x) && !anyone.has(x)),
+    checked: [...new Set(mine.flatMap((x) => lookedUp(w.nodes.get(x.id)!, x.fields).map((p) => fieldText(p, w.all))))].sort(),
+    ...(others.length ? { other: { step: others[0]!.step, why: [...others.slice(0, 3).map((x) => x.why), ...(others.length > 3 ? [`and ${others.length - 3} more`] : [])].join("; ") } } : {}),
   };
 }

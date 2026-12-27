@@ -22,7 +22,7 @@ import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from 
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
 import { withOutputs } from "./list-reads.ts";
-import { ListTests } from "./list-tests.ts";
+import { asideSteps, ListTests } from "./list-tests.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
 export { snapshotOf } from "./snapshot.ts";
 import { readFileSync } from "node:fs";
@@ -443,7 +443,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
   const tested = runIds.size ? [...runIds] : rowless ? [...validRuns] : [];
   // No row of a real source gets to a step that only people on an opt-out list reach. Gate B says it wasn't run.
-  const aside = new Set(Object.values(snap.appliedLists ?? {}).flatMap((x) => x.aside ?? []));
+  const aside = asideSteps(snap);
   const untested = target.nodeIds.filter((id) => !exercised.has(id));
   if (!tested.length || !untested.every((id) => aside.has(id))) {
     return [rowless

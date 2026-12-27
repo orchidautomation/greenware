@@ -164,8 +164,9 @@ function usedLists(graph: unknown, members?: readonly string[]) {
     // Its own code says what it looks people up by, and what it answers. Hidden, or somebody else's, it may be either.
     const kind = script === null ? null : listKind(script);
     const fields = kind ? [kind] : ["email", "domain"];
-    const says = kind === null ? undefined : isOlderCode(script!) ? [OLDER_ANSWER] : [ANSWER];
-    return lists.length ? [{ step: stepName(n), node: String(n.id), lists, fields, input: listInput(graph, String(n.id), fields), ...listUse(graph, String(n.id), members, says ?? [ANSWER, OLDER_ANSWER]) }] : [];
+    const older = kind !== null && isOlderCode(script!);
+    const says = kind === null ? undefined : older ? [OLDER_ANSWER] : [ANSWER];
+    return lists.length ? [{ step: stepName(n), node: String(n.id), lists, fields, older, input: listInput(graph, String(n.id), fields), ...listUse(graph, String(n.id), members, says ?? [ANSWER, OLDER_ANSWER]) }] : [];
   });
 }
 
@@ -177,20 +178,23 @@ export function idleLists(graph: unknown, members?: readonly string[], callers: 
   const inside = members ? " of the function (inside the group)" : "";
   return usedLists(graph, members).flatMap((x) => {
     const field = x.fields.join("` or `");
+    // An earlier gw's step answers only who is on the list: Build puts the current one in its place.
+    const none = x.older ? "finds nobody" : "clears nobody";
     const pin = `"${x.fields[0]}": {"type": "string", "sourceNodeId": "<the step or trigger that has it>", "sourcePath": "$.${x.fields[0]}"}`;
-    if (x.input === "none") return [`nothing is pinned to the input \`${field}\` of the step ${x.step}, so it clears nobody. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
-    if (x.input === "late") return [`the input \`${field}\` of the step ${x.step} is pinned to a step that doesn't run before it, so it clears nobody. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
+    if (x.input === "none") return [`nothing is pinned to the input \`${field}\` of the step ${x.step}, so it ${none}. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
+    if (x.input === "late") return [`the input \`${field}\` of the step ${x.step} is pinned to a step that doesn't run before it, so it ${none}. Pin it in its inputSchema to the trigger, or to an earlier step that has it: ${pin}`];
     const missing = read ? lookups(graph, x.node, x.fields).flatMap((p) => undeclared(graph, p, read) ?? []) : [];
     if (missing.length) return missing.map((m) => `the input \`${field}\` of the step ${x.step} is pinned to \`${m.path}\` of ${m.from}, which doesn't give that, so it clears nobody. ${m.from === "the trigger" ? "The trigger" : m.from} gives ${m.known.slice(0, 12).map((k) => `\`${k}\``).join(", ")}${m.known.length > 12 ? ` and ${m.known.length - 12} more` : ""}. Pin it to the one that holds one ${x.fields[0]}, or add a step before it that returns one`);
     if (x.used) return [];
-    if (members && x.lists.every((name) => callers.includes(name))) return x.handed ? [] : [`spec.md says the caller decides about the opt-out list ${x.lists.map(quoted).join(" and ")}, and the function doesn't give the answer back: pass \`clear\`, \`suppressed\` and \`reason\` of the step ${x.step} on in its last step`];
+    if (members && x.lists.every((name) => callers.includes(name))) return x.handed ? [] : [`spec.md says the caller decides about the opt-out list ${x.lists.map(quoted).join(" and ")}, and the function doesn't give the answer back: ${x.older ? "Build puts the current step in its place, and passes its answer on" : `pass \`clear\`, \`suppressed\` and \`reason\` of the step ${x.step} on in its last step`}`];
+    if (x.older) return [`no later step${inside} uses what the step ${x.step} finds, so whoever is on the list goes on like everyone else. Build puts the current step in its place, with a rule step after it that stops them`];
     return [`no later step${inside} uses whether the step ${x.step} cleared somebody, so whoever is on the list goes on like everyone else. Act on its \`clear\` output in a later step${inside}: a rules conditional that pins \`$.clear\`, with one rule on it (operator True) whose route goes on, and a default route to a step that reaches nothing outside Clay${members ? " and returns nothing of the person" : ""}`];
   });
 }
 
 /**
  * What Gate B says of each list the steps of a draft hold, on the graph as its go-live edits leave it: "applies" only
- * when no path lets anybody through whom it didn't clear (listPaths). `callers`: lists spec.md leaves to whoever calls the
+ * when no path lets anybody through whom it didn't clear, and nobody is contacted at another address (listPaths). `callers`: lists spec.md leaves to whoever calls the
  * function. `called`: what the functions it calls do.
  */
 export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], members?: readonly string[], callers: readonly string[] = [], called?: Called): ListVerdicts {
@@ -204,20 +208,25 @@ export function listVerdicts(draft: unknown, edits: readonly GoLiveEdit[] = [], 
     const mine = used.filter((x) => x.lists.includes(name));
     const p = listPaths(graph, steps(mine), { members, called, every: steps(used) });
     const more = p.reaches.length ? { reaches: p.reaches } : {};
+    const by = p.checked.length ? { checked: p.checked } : {};
+    // Whoever it stops is stopped: the steps only they get to need no test run, whatever else is open.
+    const aside = p.aside.length && p.doubt === undefined ? { aside: p.aside } : {};
     const lost = mine.find((x) => x.input !== null);
     const x = lost ?? mine[0]!;
     if (p.applies && !lost) {
-      applied[name] = { from: nameOf(x.node), by: [...new Set(mine.flatMap((y) => y.fields))], ...more, ...(p.aside.length ? { aside: p.aside } : {}) };
+      applied[name] = { from: nameOf(x.node), by: [...new Set(mine.flatMap((y) => y.fields))], ...by, ...more, ...aside };
       continue;
     }
-    const node = lost ? x.node : p.step ?? x.by ?? x.node;
+    const other = p.doubt === undefined ? p.other : undefined;
+    const node = lost ? x.node : other?.step ?? p.step ?? x.by ?? x.node;
     const step = node === x.node ? "any step" : quoted(nameOf(node));
     const caller = callers.includes(name);
     const told = "The caller must stop everyone it isn't `clear` for";
     checked[name] = lost ? { why: `Greenware can't see where the step ${x.step} gets its ${x.fields.join(" or ")}`, node }
-      : caller && !p.contact && !p.blind && mine.every((y) => y.handed) ? { why: told, node, caller: true, ...more }
-      : caller && !p.contact && !p.blind ? { why: `${told}, and Greenware can't see that the function gives them the answer`, node }
-      : { why: `Greenware can't see that ${step} stops whoever is on it${p.doubt ? `: ${p.doubt}` : ""}`, node };
+      : caller && !p.contact && !p.blind && mine.every((y) => y.handed) ? { why: told, node, caller: true, ...by, ...more }
+      : caller && !p.contact && !p.blind ? { why: `${told}, and Greenware can't see that the function gives them the answer`, node, ...by }
+      : other ? { why: `Greenware can't see that the list looked up everyone it contacts: ${other.why}`, node, ...by, ...more, ...aside }
+      : { why: `Greenware can't see that ${step} stops whoever is on it${p.doubt ? `: ${p.doubt}` : ""}`, node, ...by };
   }
   return { applied, onlyChecked: checked, steps: Object.fromEntries([...new Set(used.flatMap((x) => x.lists))].map((name) => [name, used.filter((x) => x.lists.includes(name)).map((x) => x.node)])) };
 }

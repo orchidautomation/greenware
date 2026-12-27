@@ -409,15 +409,18 @@ export const SnapshotRecord = z.object({
   uncheckedUnnamed: z.literal(true).optional(),
   /**
    * Lists whose answer a later step reads, while Greenware can't see that anything stops whoever is on them (list-use.ts):
-   * Gate B says "checks", never "applies", with why, and the step to look at. `caller`: spec.md leaves it to whoever calls the function.
+   * or anything that somebody it cleared is contacted at the address it looked up (recipients.ts). Gate B says "checks",
+   * never "applies", with why, and the step to look at. `caller`: spec.md leaves it to whoever calls the function. The rest
+   * is as in `appliedLists`.
    */
-  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional(), reaches: z.array(z.string()).optional() })).optional(),
+  onlyCheckedLists: z.record(z.string(), z.object({ why: z.string(), node: z.string(), caller: z.literal(true).optional(), checked: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
   /**
    * Lists nobody gets past whom they don't clear, on every path and with the go-live edits applied (list-use.ts): Gate B
-   * says "applies". `from`: the list step. `by`: what it looks people up by (email, domain). `reaches`: steps outside Clay
+   * says "applies". `from`: the list step. `by`: what it looks people up by (email, domain), and
+   * `checked`: the fields that come from (`$.email of the trigger`). `reaches`: steps outside Clay
    * that people it stops still get to, which only tell the client's own team. `aside`: the ids of the steps only they get to.
    */
-  appliedLists: z.record(z.string(), z.object({ from: z.string(), by: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
+  appliedLists: z.record(z.string(), z.object({ from: z.string(), by: z.array(z.string()).optional(), checked: z.array(z.string()).optional(), reaches: z.array(z.string()).optional(), aside: z.array(z.string()).optional() })).optional(),
   /** The ids of the steps that hold each list. */
   listSteps: z.record(z.string(), z.array(z.string())).optional(),
   /**

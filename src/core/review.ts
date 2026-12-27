@@ -29,7 +29,7 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { listTestText } from "./list-tests.ts";
+import { listTestText, nobodyCleared } from "./list-tests.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -305,7 +305,8 @@ function unusedSuppressionLines(f: Factory, play: PlayState): ReviewLine[] {
 /**
  * Which opt-out lists a play applies: by its spec at Gate A, and by what its steps hold and do at Gate B. Always said of a
  * function or routine; of a workflow, whose plan has them, at Gate B when it holds any. "Applies" is for a draft with no
- * path that lets anybody through whom the list didn't clear (list-use.ts); anything else "checks" it, with the step to
+ * path that lets anybody through whom the list didn't clear, and that contacts nobody at an address it didn't look up
+ * (list-use.ts); each names the field that was looked up. Anything else "checks" it, with the step to
  * look at. Then what the test rows showed, with the ones it couldn't check apart: those are stopped too.
  */
 function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
@@ -322,7 +323,7 @@ function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLi
   const hidden = recorded && !lists.length ? snap!.uncheckedLists ?? [] : unknown;
   const applies = (x: string) => (recorded && snap!.appliedLists && Object.hasOwn(snap!.appliedLists, x) ? snap!.appliedLists[x] : undefined);
   const still = (x: { reaches?: string[] }) => (x.reaches?.length ? [`people it stops still reach: ${x.reaches.map(quoted).join(", ")}`] : []);
-  const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true }]> => {
+  const loose = new Map(lists.flatMap((x): Array<[string, { why: string; node?: string; caller?: true; checked?: string[] }]> => {
     const kept = recorded ? snap!.onlyCheckedLists?.[x] : undefined;
     if (kept) return [[x, { ...kept, why: [kept.why, ...still(kept)].join("; ") }]];
     if (applies(x)) return [];
@@ -336,12 +337,18 @@ function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLi
   const missing = lists.filter((x) => !saved.includes(x)).map((x) => `"${x}" isn't saved yet: gw client suppression ${play.client} ${x} --csv <file>`);
   const start = `Opt-out lists this ${fn ? "function" : "workflow"}`;
   const more = [...missing, ...hidden];
-  const said = (x: string) => [x, ...still(applies(x) ?? {})].join("; ");
+  const byField = (x?: { checked?: string[] }) => (x?.checked?.length ? `, by ${x.checked.join(" and ")}` : "");
+  const said = (x: string) => [`${x}${byField(applies(x))}`, ...still(applies(x) ?? {})].join("; ");
   const plain = applied.filter((x) => said(x) === x);
   const named = applied.filter((x) => said(x) !== x);
   const first = plain.length ? [plain.join(", ")] : named.length ? [said(named.shift()!)] : [];
   const by = [...new Set(applied.flatMap((x) => applies(x)?.by ?? []))].sort().join(" or ");
-  const counts = lists.flatMap((x) => listTestText(x, snap?.listTests?.lists[x]) ?? []);
+  const tests = snap?.listTests;
+  const counts = lists.flatMap((x): ReviewLine[] => {
+    const text = listTestText(x, tests?.lists[x]);
+    const none = tests && snap.listSteps?.[x] ? nobodyCleared(x, tests) : null;
+    return [...(text ? [{ text }] : []), ...(none ? [{ text: none, tone: "warn" as const }] : [])];
+  });
   const untested = (snap?.listTests?.untested ?? []).map((id) => quoted(snap!.draftNodes?.[id]?.name || id));
   return [
     ...(applied.length || !loose.size ? [{
@@ -350,11 +357,11 @@ function optOutListLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLi
     }] : []),
     ...named.map((x) => ({ text: `${start} applies: ${said(x)}` })),
     ...(by ? [{ text: `Rows with no ${by}, or one that can't be read, are stopped too` }] : []),
-    ...counts.map((text) => ({ text })),
+    ...counts,
     ...(untested.length ? [{ text: `No test ran ${untested.join(" or ")}: only people an opt-out list stops get to ${untested.length === 1 ? "it" : "them"}` }] : []),
     ...[...loose].map(([name, x], i) => ({
       // The first line says the rest too, when no list is applied; the command is always last.
-      text: [`${start} checks: ${name}${i || applied.length ? "" : note}`, x.why, ...(i || applied.length ? [] : more), ...(x.node && !x.caller ? [`Look at it: gw clay --client ${play.client} workflows nodes get ${snap!.workflowId} ${x.node}`] : [])].join(". "),
+      text: [`${start} checks: ${name}${byField(x)}${i || applied.length ? "" : note}`, x.why, ...(i || applied.length ? [] : more), ...(x.node && !x.caller ? [`Look at it: gw clay --client ${play.client} workflows nodes get ${snap!.workflowId} ${x.node}`] : [])].join(". "),
       tone: "warn" as const,
     })),
   ];

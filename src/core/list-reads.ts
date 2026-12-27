@@ -1,5 +1,6 @@
 import { bareId, functionRef, type GraphNode, graphNodes } from "./function-contracts.ts";
-import type { Called, Pin } from "./list-use.ts";
+import type { Called } from "./list-use.ts";
+import type { Pin } from "./pins.ts";
 
 /**
  * What the rules about a draft's opt-out lists (list-use.ts) need from Clay besides its graph (ORCHID-762): what a step is

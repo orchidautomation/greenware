@@ -870,24 +870,41 @@ Gate B says "applies" only when that holds on every path a run can take, from ev
 - every path to the list step runs the step its email or domain comes from. With two triggers, that is one step both go through;
 - the only route onward is the one for `clear`, and the default route stops;
 - people who weren't cleared reach no step that can contact somebody, no Write to Audiences, and no `[GREENWARE] result`, which `gw export` puts in `results.csv`. In a function, they reach no result with their data in it, and no output is bound to a step before the check;
-- every step before the check is known not to contact anyone. Greenware reads the steps of a workflow function it calls. It can't see into an agent or a function made from a Clay table.
+- every step before the check is known not to contact anyone. Greenware reads the steps of a workflow function it calls. It can't see into an agent or a function made from a Clay table;
+- every step after it that contacts somebody, or writes to Audiences, uses the very address or domain the list looked up.
 
 People it stops end in a step of their own that says why: `[GREENWARE] stopped by the opt-out list` in a workflow, which isn't exported, and in a function a last step that returns `clear`, `suppressed` and `reason`.
 
 Under "applies", Gate B says who else is stopped and what the test rows showed:
 
 ```text
-Opt-out lists this workflow applies: customers
+Opt-out lists this workflow applies: customers, by $.email of "Find the work email"
 Rows with no email, or one that can't be read, are stopped too
 Opt-out list customers in 12 test rows: 8 cleared, 1 on the list, 3 it couldn't check (no email: 3)
 ```
 
 Read the last line before you approve. When many rows couldn't be checked, the play does nothing for them: reject with "find the email before the opt-out check". The plan's cost section says how many rows it expects to arrive without one.
 
+The first line names the address that was checked. A person can have two: a form gives a private email, the play finds the work email, and they opted out with the second. So when a step contacts another address than the one the list looked up, Gate B says "checks" and names both:
+
+```text
+Opt-out lists this workflow checks: customers, by $.email of the trigger. Greenware can't see that the list looked up everyone it contacts: "Send the email" goes to $.email of "Find the work email", and the list checked $.email of the trigger. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
+```
+
+You also get that line when Greenware can't follow the address: code or an agent makes it, the step takes a CRM record or a contact ID, somebody is in cc, or an agent or a function after the check could contact anyone. A list of domains with a step that sends to an email gives it too, since nobody looked up that email. To get "applies", reject with "check the address that is sent to, after the last step that finds it".
+
+When the list cleared nobody, Gate B warns you, because the play as it is built may do nothing for anybody:
+
+```text
+The opt-out list customers cleared none of the test rows: as it is built, this may do nothing for anybody. Look at where its step takes the address from before you approve
+```
+
+If no test row got as far as the list, it says `No test row got to the step of the opt-out list customers, so no test shows that it lets anybody through`. Most often the step reads a field the records don't have. After you publish, a webhook can still send a field under another name than the test rows did, and everybody is then stopped: look at the first live runs.
+
 A Slack or Teams message to your own team that only stopped people trigger doesn't take "applies" away, and the line names it. A CRM record does, because it can put somebody in a campaign:
 
 ```text
-Opt-out lists this function applies: customers; people it stops still reach: "Tell sales"
+Opt-out lists this function applies: customers, by $.email of the trigger; people it stops still reach: "Tell sales"
 ```
 
 The list compares whole addresses and domains, in any capitals, also when they are written as `Ann <ann@acme.com>`, in quotes, or as a link. It does not see that `ann+news@acme.com` is Ann, or that `mail.acme.com` belongs to `acme.com`. Add those to the list as entries of their own.
@@ -895,12 +912,12 @@ The list compares whole addresses and domains, in any capitals, also when they a
 For anything else, Gate B says "checks", names the step to look at, and gives the command that shows it:
 
 ```text
-Opt-out lists this function checks: customers. Greenware can't see that "Leave them out" stops whoever is on it. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
+Opt-out lists this function checks: customers, by $.email of the trigger. Greenware can't see that "Leave them out" stops whoever is on it. Look at it: gw clay --client acme workflows nodes get wf_7f2 nd_41
 ```
 
 You get this line when a code step leaves people out, since Greenware doesn't judge what code does. You also get it when there is a way round: the line then says which step `can still run for them`, which one `runs before it`, or which one can run without the step it needs before it. When it ends in `Greenware can't see what it does`, that step is an agent or a function it can't read: move the check in front of it. It is a warning, not a refusal. Look at the step. To get "applies", reject with "only let people on whom the list cleared, with a rule step".
 
-A play an earlier Greenware built says "checks" too: `An earlier gw built it. Its list step lets people on when it has no email or domain to look up`. You can approve it as it is. The command in the line builds it again with the current step, and Verify then tests it once more.
+A play an earlier Greenware built says "checks" too: `An earlier gw built it. Its list step lets people on when it has no email or domain to look up`. You can approve it like that when a later step uses what the list step finds. When none does, the list does nothing, so Gate B and Publish refuse it. Either way, the command in the message builds it again with the current step, and Verify then tests it once more.
 
 If Gate B says `not known`, Clay didn't show the code of some steps, so they may hold a list.
 

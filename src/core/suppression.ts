@@ -29,8 +29,6 @@ export interface SuppressionList {
 const NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** A code node runs in 1 s; a list much past this belongs in Audiences, or split across nodes (to verify). */
 export const MAX_SUPPRESSION_ENTRIES = 10_000;
-const DOMAIN = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
-const EMAIL = /^[^\s@,;]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/;
 const COLUMNS: Record<SuppressionKind, string[]> = {
   domain: ["domain", "company domain", "website", "company website", "url"],
   email: ["email", "email address", "work email"],
@@ -69,25 +67,37 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()));
 }
 
-/** Quotes and angle brackets around a value: `"Ann" <ann@acme.com>` in a cell is read word by word. */
-const QUOTES = /^[<"']+|[>"']+$/g;
-
-/** "https://www.Acme.com/pricing" → "acme.com"; null when it isn't a domain. */
-export function normalizeSuppressionDomain(v: string): string | null {
-  const d = v
-    .trim()
-    .toLowerCase()
-    .replace(QUOTES, "")
-    .replace(/^[a-z]+:\/\//, "")
-    .replace(/^www\./, "")
-    .replace(/[/?#:].*$/, "")
-    .replace(/\.+$/, ""); // "globex.com." (a fully qualified name) is globex.com
-  return DOMAIN.test(d) ? d : null;
-}
-
-export function normalizeSuppressionEmail(v: string): string | null {
-  const e = v.trim().toLowerCase().replace(QUOTES, "").replace(/^mailto:([^?]*).*$/, "$1").replace(/\.+$/, "");
-  return EMAIL.test(e) ? e : null;
+/**
+ * How one value is read, by kind: patterns applied in order, each taken out, or replaced by its group. Saving a list and
+ * the step that looks somebody up in it both use these, so the two always read a value alike: gw runs them here, and the
+ * step's code is written from them. Only what JavaScript and Python read the same way may be used.
+ */
+const READS: Record<SuppressionKind, ReadonlyArray<readonly [pattern: string, keep?: "group"]>> = {
+  email: [
+    ["^[^<>@]*<([^<>]*)>[^<>@]*$", "group"], // Ann <ann@acme.com>
+    ["^[\\s\\\"'<]+|[\\s\\\"'>]+$"],
+    ["^mailto:([^?]*)(?:[?].*)?$", "group"],
+    ["[.]+$"],
+  ],
+  domain: [
+    ["^[\\s\\\"'<]+|[\\s\\\"'>]+$"],
+    ["^[a-z]+://"], // only at the start: a link further on is part of the page's address
+    ["^www[.]"],
+    ["[/?#].*$"],
+    [":[0-9]*$"],
+    ["[.]+$"], // "globex.com." (a fully qualified name) is globex.com
+  ],
+};
+const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
+const HOST = `${LABEL}(?:[.]${LABEL})+`;
+/** What one readable value looks like after that. Anything else is never looked up, and never saved. */
+const SHAPE: Record<SuppressionKind, string> = { domain: HOST, email: `[a-z0-9_](?:[a-z0-9._%+'&=/~#-]*[a-z0-9_+-])?@${HOST}` };
+const compiled = (kind: SuppressionKind) => ({ steps: READS[kind].map(([p, keep]) => [new RegExp(p, "g"), keep ? "$1" : ""] as const), shape: new RegExp(`^(?:${SHAPE[kind]})$`) });
+const COMPILED: Record<SuppressionKind, ReturnType<typeof compiled>> = { domain: compiled("domain"), email: compiled("email") };
+/** One domain or email as it is looked up ("https://www.Acme.com/pricing" \u2192 "acme.com"); null when it isn't one. */
+export function readValue(kind: SuppressionKind, value: string): string | null {
+  const v = COMPILED[kind].steps.reduce((x, [p, to]) => x.replace(p, to), value.trim().toLowerCase());
+  return COMPILED[kind].shape.test(v) ? v : null;
 }
 
 /**
@@ -117,13 +127,12 @@ export function readSuppressionCsv(name: string, file: string, opts: { column?: 
     }
     if (col < 0) throw new FactoryError(`${basename(file)} has no domain or email column (${header.join(", ")}). Name one with --column.`);
   }
-  const norm = kind === "email" ? normalizeSuppressionEmail : normalizeSuppressionDomain;
   const values = new Set<string>();
   let skipped = 0;
   const skippedExamples: string[] = [];
   for (const r of rows) {
     // CRMs put several domains or emails in one cell ("initech.io, initech.com"): each one is suppressed.
-    const found = (r[col] ?? "").split(/[,;\s]+/).map(norm).filter((v): v is string => v !== null);
+    const found = (r[col] ?? "").split(/[,;\s]+/).map((v) => readValue(kind!, v)).filter((v): v is string => v !== null);
     for (const v of found) values.add(v);
     if (!found.length) {
       skipped++;
@@ -136,32 +145,6 @@ export function readSuppressionCsv(name: string, file: string, opts: { column?: 
   }
   return { name, kind: kind!, values: [...values].sort(), skipped, skippedExamples, source: basename(file) };
 }
-
-/** How a list's step reads the one value it is given, by kind. What isn't one plain address or domain is never looked up. */
-const READ: Record<SuppressionKind, string[]> = {
-  email: [
-    `    inside = re.findall(r"<([^<>]*)>", v)`,
-    `    if len(inside) == 1 and v.count("@") == 1:`,
-    `        v = inside[0]`,
-    `    v = v.strip(" \\t\\"'")`,
-    `    if v.startswith("mailto:"):`,
-    `        v = v[7:].split("?")[0]`,
-    `    v = v.rstrip(".")`,
-  ],
-  domain: [
-    `    v = v.strip(" \\t\\"'")`,
-    `    if "://" in v:`,
-    `        v = v.split("://", 1)[1]`,
-    `    if v.startswith("www."):`,
-    `        v = v[4:]`,
-    `    for sep in "/?#:":`,
-    `        v = v.split(sep)[0]`,
-    `    v = v.rstrip(".")`,
-  ],
-};
-const LABEL = "[a-z0-9](?:[a-z0-9-]*[a-z0-9])?";
-const HOST = `${LABEL}(?:\\.${LABEL})+`;
-const SHAPE: Record<SuppressionKind, string> = { domain: HOST, email: `[a-z0-9_](?:[a-z0-9._%+'&=/~#-]*[a-z0-9_+-])?@${HOST}` };
 
 /** The reasons a list step gives for whoever it doesn't clear. Fixed words: they say nothing about the person. */
 export const ON_THE_LIST = "on the list";
@@ -178,7 +161,7 @@ const handler = (kind: SuppressionKind): string =>
     "    if value is None or not str(value).strip():",
     `        return "", "${noValue(kind)}"`,
     `    v = value.strip().lower() if isinstance(value, str) else ""`,
-    ...READ[kind],
+    ...READS[kind].map(([p, keep]) => `    v = re.sub(r"${p}", ${keep ? 'r"\\1"' : '""'}, v)`),
     `    if not re.fullmatch(r"${SHAPE[kind]}", v):`,
     `        return "", "${unreadable(kind)}"`,
     `    return v, ""`,

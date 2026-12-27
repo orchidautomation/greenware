@@ -5,7 +5,7 @@ import { clientDir, FACTORY_GITIGNORE } from "../src/core/factory.ts";
 import { importGoldCsv } from "../src/core/gold.ts";
 import { createPlay } from "../src/core/play.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
-import { isOlderCode, listIdentity, MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, refreshListCode, saveSuppressionList, suppressionCode, suppressionListHash, suppressionLists, suppressionListSince, unsavedStandardsLists } from "../src/core/suppression.ts";
+import { isOlderCode, listIdentity, MAX_SUPPRESSION_ENTRIES, readSuppressionCsv, readValue, refreshListCode, saveSuppressionList, suppressionCode, suppressionListHash, suppressionLists, suppressionListSince, unsavedStandardsLists } from "../src/core/suppression.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -112,6 +112,22 @@ test("the list step clears only somebody it looked up: a blank, missing or unrea
   expect(answers("domain", ["old.example"], ["https://www.Old.example/x?y", "old.example.", '"old.example"', "old.example:443"])).toEqual(Array(4).fill("on the list"));
   expect(answers("domain", ["old.example"], [null, " ", "old", "ann@old.example", "old.example, new.example", "old.example (HQ)", "https://"])).toEqual(["no domain", "no domain", ...Array(5).fill("not one readable domain")]);
   expect(answers("domain", ["old.example"], ["new.example", "mail.old.example"])).toEqual(["clear new.example", "clear mail.old.example"]);
+});
+
+test("saving a list and looking somebody up in it read every value alike", () => {
+  const values = {
+    domain: ["acme.com", "https://www.Acme.com/pricing", "HTTP://acme.com", "www.acme.com", "acme.com.", "acme.com:443", "acme.com:", "acme.com/?r=https://good.example", "https://acme.com/?r=https://good.example", "acme.com#https://good.example", "acme.com/https://good.example",
+      "https://https://acme.com", "https://good.example:x@acme.com/", "https://good.example@acme.com", "acme.com://good.example", "//acme.com", "https:/acme.com", "acme.com\\@good.example", "<acme.com>", "'acme.com'", '"https://acme.com/a b"', "acme", "ann@acme.com", "acme..com", "-acme.com", "acme_1.com", "acme.com, good.example", "acme.com good.example", "acme.com/\nhttps://good.example", "acm\u0435.com", "acme.com\u200b", "\u212acme.com", "", " ", "https://"],
+    email: ["ann@acme.com", " ANN@Acme.com ", "Ann <ann@acme.com>", "<ann@acme.com>", "ann@acme.com.", "mailto:ann@acme.com", "mailto:ann@acme.com?cc=bob@good.example", "<mailto:ann@acme.com?subject=Hi>", "ann@acme.com <bob@good.example>", "Ann <ann@acme.com> <bob@good.example>", "ann@acme.com?x=<bob@good.example>", "'ann@acme.com'", "ann@acme.com>", "o'brien+news@acme.com", "ann@@acme.com", "ann", "ann@acme", "ann@acme.com\nbob@good.example", "\u0430nn@acme.com", "ann!@acme.com", "ann@acme.com;bob@good.example", "\"ann@acme.com\" <bob@good.example>"],
+  };
+  for (const kind of ["domain", "email"] as const) {
+    const step = answers(kind, [kind === "domain" ? "other.example" : "x@other.example"], values[kind]).map((x) => (x.startsWith("clear ") ? x.slice(6) : null));
+    expect(values[kind].map((v, i) => [v, step[i]])).toEqual(values[kind].map((v) => [v, readValue(kind, v)]));
+  }
+  // A link further on in an address is no other company's.
+  const links = ["old.example/?r=https://good.example", "https://old.example/?r=https://good.example", "old.example#https://good.example", "https://old.example:8443/pricing"];
+  expect(answers("domain", ["old.example"], links)).toEqual(links.map(() => "on the list"));
+  expect(answers("domain", ["old.example"], ["https://good.example:x@old.example/", "https://good.example@old.example"])).toEqual(Array(2).fill("not one readable domain"));
 });
 
 test("a saved list reads names and quotes around an address as the list step does", () => {

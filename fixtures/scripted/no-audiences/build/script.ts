@@ -38,13 +38,16 @@ const sup = node("suppress", {
   outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string", key: "string" },
   incomingEdges: [{ sourceNode: pick }],
 });
+// Every step after the check works on the very field the list looked up, never on the trigger's domain.
+const checked = { type: "string", sourceNodeId: pick, sourcePath: "$.domain" };
 const fit = node("fit", { nodeType: "conditional", name: "Not suppressed, hard ICP filters, fit >= 70", conditionalMode: "rules", inputSchema: { clear: { type: "boolean", sourceNodeId: sup, sourcePath: "$.clear" } }, rulesConditionalConfig: { rules: [{ id: "clear", name: "Not on the list", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["clear"], operator: "True" }] } }] }, incomingEdges: [{ sourceNode: sup }] });
-const ppl = node("people", { nodeType: "tool", name: "Find buyers by persona (max 3)", tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "clear" }] });
+const ppl = node("people", { nodeType: "tool", name: "Find buyers by persona (max 3)", inputSchema: { domain: checked }, tools: tool("find-people", { company_domain: ref("{{domain}}"), job_titles: lit(["VP Product", "Head of Product", "VP Engineering"]), limit: lit(3) }), incomingEdges: [{ sourceNode: fit, ruleId: "clear" }] });
 const res = node("result", {
   nodeType: "code",
   name: "[GREENWARE] result",
-  code: 'def handler(context):\n    return {"domain": context.get_input("domain"), "status": context.get_input("status"), "buyers": context.get_input("buyers") or []}\n',
-  outputSchema: { domain: "string", status: "string" },
+  code: 'def handler(context):\n    buyers = context.get_input("buyers") or []\n    return {"domain": context.get_input("domain"), "status": "buyers found" if buyers else "no buyers", "buyers": buyers}\n',
+  inputSchema: { domain: checked, buyers: { type: "array", sourceNodeId: ppl, sourcePath: "$.result.people" } },
+  outputSchema: { domain: "string", status: "string", buyers: "array" },
   incomingEdges: [{ sourceNode: ppl }],
 });
 // Whoever the list didn't clear ends here, with why: a step of its own, so the export never holds them.

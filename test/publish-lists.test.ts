@@ -19,6 +19,8 @@ import { idleLists, listEdits, listVerdicts, stepLists, stepScript, withCode } f
 import { listInbox } from "../src/core/inbox.ts";
 import { undeclared } from "../src/core/list-reads.ts";
 import { listInput, listPaths, listUse } from "../src/core/list-use.ts";
+import { ListTests } from "../src/core/list-tests.ts";
+import { docsFor } from "../src/cli/docs-links.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import type { GoLiveEdit } from "../src/core/golive.ts";
 import { approveGoingLive, draftCalls, ListGuard, PersonNeeded, publishProblem, rememberYes } from "../src/core/live-lists.ts";
@@ -337,6 +339,8 @@ const hidden: ListStep = { code: () => undefined, inGroup: true, then: earlyRetu
 const listStep = (step: Pick<ListStep, "code" | "name" | "inputs">, back: string) => ({ id: "nd_list", name: step.name ?? "[GREENWARE] suppress: customers", nodeType: "code", code: step.code(), inputSchema: step.inputs ?? { email: { type: "string", sourceNodeId: back, sourcePath: "$.email" }, domain: domainOf(back) }, outputSchema: { clear: "boolean", suppressed: "boolean", reason: "string", key: "string" }, incomingEdges: [{ sourceNode: back }] });
 /** The step before the list step: it returns the one email the list looks up. */
 const finds = (back: string, email = '"reader@" + domain') => ({ id: "nd_who", name: "Find the email", nodeType: "code", code: 'def handler(context):\n    domain = context.get_input("domain") or "new.example"\n    return {"email": EMAIL, "domain": domain}\n'.replace("EMAIL", email), outputSchema: { email: "string", domain: "string" }, inputSchema: { domain: domainOf(back) }, incomingEdges: [{ sourceNode: back }] });
+/** What Gate B says the list looked up, for a list step pinned to that one. */
+const BY = ', by $.email of "Find the email"';
 const ADDED = /^nd_(?:who|list|rule|act|out|fit|odd)$/;
 const inBuild = (n: { id: string; name: string; nodeType: string }) => ({ id: n.id, name: n.name, nodeType: n.nodeType });
 /** Build, and then the step it added for the list, before the engine checks the draft. */
@@ -975,8 +979,8 @@ test("Spec itself fails on such a line, and both gates always say which lists a 
   expect(next).toStartWith("gw reject acme/again --gate A --comment ");
   expect(said(() => decideGate(f, again, { gate: "A", decision: "approved" }))).toEndWith(`This sends it back: ${next}`);
   await functionAtGateB(holding, { names: true });
-  const applied = { text: "Opt-out lists this function applies: customers" };
-  expect([line("A"), line("B")]).toEqual([[applied], [applied]]);
+  const applied = { text: `Opt-out lists this function applies: customers${BY}` };
+  expect([line("A"), line("B")]).toEqual([[{ text: "Opt-out lists this function applies: customers" }], [applied]]);
 });
 
 /* Asked once. */
@@ -1123,7 +1127,7 @@ for (const kind of ["function", "routine", "workflow"] as const) for (const save
     const read = await said("read and not acted on");
     if (saved) {
       expect([kind, read.at]).toEqual([kind, "gate_b gate"]);
-      expect(listLine(kind === "workflow" ? mine : fn)).toEqual([{ text: `Opt-out lists this ${kind === "workflow" ? "workflow" : "function"} checks: customers. Greenware can't see that "Leave them out" stops whoever is on it${kind === "workflow" ? ': "Suppression check" can still run for them, and Greenware can\'t see what it does' : ""}. Look at it: gw clay --client acme workflows nodes get ${snapshotOf(f, kind === "workflow" ? mine : fn)!.workflowId} nd_act`, tone: "warn" }]);
+      expect(listLine(kind === "workflow" ? mine : fn)).toEqual([{ text: `Opt-out lists this ${kind === "workflow" ? "workflow" : "function"} checks: customers${BY}. Greenware can't see that "Leave them out" stops whoever is on it${kind === "workflow" ? ': "Suppression check" can still run for them, and Greenware can\'t see what it does' : ""}. Look at it: gw clay --client acme workflows nodes get ${snapshotOf(f, kind === "workflow" ? mine : fn)!.workflowId} nd_act`, tone: "warn" }]);
     } else expect([read.at, read.errors.includes(saveIt)]).toEqual(["build manual", true]);
 
     // Its code isn't shown: recorded as not known, asked at Gate B, and said when a list is saved later.
@@ -1147,11 +1151,11 @@ test("a hidden step named for a list that nothing reads is refused too; one that
     expect([kind, play.stage, play.attempts.at(-1)!.errors[0]]).toEqual([kind, "build", expect.stringContaining("uses whether the step")]);
   }
   const { ref } = await builtInto("function", { code }, true);
-  expect(listLine(ref)).toEqual([{ text: "Opt-out lists this function applies: customers" }]);
+  expect(listLine(ref)).toEqual([{ text: `Opt-out lists this function applies: customers${BY}` }]);
   expect(snapshotOf(f, ref)!.onlyCheckedLists).toBeUndefined();
   // In the workflow it is a branch of its own, next to the one that contacts people.
   await builtInto("workflow", { code }, true);
-  expect(listLine(mine)).toEqual([{ text: `Opt-out lists this workflow checks: customers. Greenware can't see that "Cleared by the opt-out list?" stops whoever is on it: "Suppression check" can still run for them, and Greenware can't see what it does. Look at it: gw clay --client acme workflows nodes get ${snapshotOf(f, mine)!.workflowId} nd_rule`, tone: "warn" }]);
+  expect(listLine(mine)).toEqual([{ text: `Opt-out lists this workflow checks: customers${BY}. Greenware can't see that "Cleared by the opt-out list?" stops whoever is on it: "Suppression check" can still run for them, and Greenware can't see what it does. Look at it: gw clay --client acme workflows nodes get ${snapshotOf(f, mine)!.workflowId} nd_rule`, tone: "warn" }]);
 });
 
 test("a draft an earlier gw built, whose list step leaves nobody out, is sent back at Gate B and at Publish for that, not for a change", async () => {
@@ -1203,17 +1207,17 @@ test("a list step pinned to a step that doesn't run before it is refused, and on
 test("a function that only answers whether somebody is on the list says so at both gates, when its spec leaves it to the caller", async () => {
   const scope = "Opt-out list: suppression/customers (the caller decides)";
   const line = (gate: "A" | "B") => gateReviewLines(f, loadPlay(f, fn), gate).filter((x) => x.text.startsWith("Opt-out lists this function"));
-  const says = (why: string) => [{ text: `Opt-out lists this function checks: customers. ${why}`, tone: "warn" as const }];
+  const says = (why: string, by = BY) => [{ text: `Opt-out lists this function checks: customers${by}. ${why}`, tone: "warn" as const }];
   // Its last step is the list step, so whoever calls it gets the answer.
   const { play } = await functionAtGateB({ ...holding, then: null }, { scope });
-  expect([play.stage, line("A"), line("B")]).toEqual(["gate_b", says("The caller must stop everyone it isn't `clear` for: the function itself won't stop anyone"), says("The caller must stop everyone it isn't `clear` for")]);
+  expect([play.stage, line("A"), line("B")]).toEqual(["gate_b", says("The caller must stop everyone it isn't `clear` for: the function itself won't stop anyone", ""), says("The caller must stop everyone it isn't `clear` for")]);
   // What a code step makes of the answer isn't read, so nothing says that the caller gets it.
   await functionAtGateB({ ...holding, then: passesOn }, { scope });
   const look = (id: string) => `. Look at it: gw clay --client acme workflows nodes get ${snapshotOf(f, fn)!.workflowId} ${id}`;
   expect(line("B")).toEqual(says(`The caller must stop everyone it isn't \`clear\` for, and Greenware can't see that the function gives them the answer${look("nd_act")}`));
   // One that stops them all the same applies it, and one without those words still has to.
   await functionAtGateB(holding, { scope });
-  expect(line("B")).toEqual([{ text: "Opt-out lists this function applies: customers" }]);
+  expect(line("B")).toEqual([{ text: `Opt-out lists this function applies: customers${BY}` }]);
   expect((await functionAtGateB({ ...holding, then: null }, { names: true })).play.stage).toBe("build");
   // The answer has to reach the caller.
   const kept = await functionAtGateB({ ...holding, then: inCode('def handler(context):\n    return {"domain": context.get_input("domain")}\n') }, { scope });
@@ -1231,7 +1235,11 @@ const pin = (from = "list", sourcePath = "$.clear", name = "listed") => ({ input
 type Item = [string[], string, unknown?];
 const rules = (...each: Array<{ id: string; items: Item[]; mode?: "And" | "Or" }>) => ({ nodeType: "conditional", conditionalMode: "rules", rulesConditionalConfig: { rules: each.map(({ id, items, mode = "And" }) => ({ id, condition: { type: "GroupOp", combinationMode: mode, items: items.map(([dataPath, operator, value]) => ({ type: "BinOp", dataPath, operator, value })) } })) } });
 const rule = (...items: Item[]) => rules({ id: "r", items });
-const send = { nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_x", actionKey: "send-email" }] };
+/** A reference to one field of one step, as an action's input holds it. */
+const goes = (from: string, sourcePath = "$.email") => ({ type: "reference", expression: "{{who}}", sourceBindings: { who: { sourceNodeId: from, sourcePath } } });
+const sends = (inputMappingConfig: Record<string, unknown>, actionKey = "send-email") => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_x", actionKey, inputMappingConfig }] });
+/** It mails the address the list step looks up. */
+const send = sends({ to: goes("start") });
 const py = (...body: string[]) => `def handler(context):\n${body.map((l) => `    ${l}`).join("\n")}\n`;
 /** The word Gate B uses for a graph around one list step, or "refused" when Build doesn't take it. */
 const wordFor = (steps: Parameters<typeof graphOf>[0], members?: string[]) => {
@@ -1246,7 +1254,7 @@ const cond = { ...rule([["listed"], "True"]), ...pin(), after: ["list"] };
 const emailFrom = (from: string) => ({ inputSchema: { properties: { email: { type: "string", sourceNodeId: from, sourcePath: "$.email" } } } });
 const action = (actionPackageId: string, actionKey: string) => ({ nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId, actionKey }] });
 const slack = action("ad402586-6ea0-418c-8f42-3eae964728e9", "slack-send-message-to-dm");
-const audiences = action("b1ab3d5d-b0db-4b30-9251-3f32d8b103c1", "upsert-audiences-record");
+const audiences = { nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "b1ab3d5d-b0db-4b30-9251-3f32d8b103c1", actionKey: "upsert-audiences-record", inputMappingConfig: { entityType: { type: "static", value: "CONTACT" }, "lookupFields|selectedLookupFields": { type: "static", value: ["email"] }, "lookupFields|email": goes("start"), "recordFields|job_title": goes("start", "$.title") } }] };
 const calls1 = { nodeType: "subworkflow_call", subworkflowId: "wf_resolve_company" };
 const flow = { cond, send: { ...send, after: ["cond:r"] }, skip: { after: ["cond:else"] } };
 
@@ -1316,7 +1324,7 @@ test("applies is for a rule whose onward route only `clear` being True opens, an
     "a second trigger that goes straight to the send": ["checks", { ...flow, send: { ...send, after: ["cond:r", "other"] } }],
     "a second trigger that is a step, too": ["checks", { ...flow, other: { nodeType: "trigger" }, send: { ...send, after: ["cond:r", "other"] } }],
     "a second trigger that goes to the check, without what it looks up": ["checks", { ...flow, list: { after: ["start", "other"] } }],
-    "two triggers, and one step that takes the email of either": ["applies", { ...flow, either: { after: ["start", "other"] }, list: { ...emailFrom("either"), after: ["either"] } }],
+    "two triggers, and one step that takes the email of either": ["applies", { ...flow, either: { after: ["start", "other"] }, list: { ...emailFrom("either"), after: ["either"] }, send: { ...sends({ to: goes("either") }), after: ["cond:r"] } }],
     "a send after the check, next to the rule": ["checks", { ...flow, other: { ...send, after: ["list"] } }],
     "a send before the rule": ["checks", { send: { ...send, after: ["list"] }, cond: { ...cond, after: ["send"] }, more: { after: ["cond:r"] } }],
     "a send before the check": ["checks", { send: { ...send, after: ["start"] }, list: { after: ["send"] }, cond, more: { after: ["cond:r"] } }],
@@ -1328,7 +1336,7 @@ test("applies is for a rule whose onward route only `clear` being True opens, an
     "a branch around the list step into the rule": ["checks", { ...flow, cond: { ...cond, after: ["list", "start"] } }],
     "a branch around the list step, by another rule": ["checks", { ...flow, fit: { ...rule([["fit"], "True"]), after: ["start"] }, list: { after: ["fit:r"] }, cond: { ...cond, after: ["list", "fit:else"] } }],
     "pinned to a step that runs on one branch only": ["checks", { ...flow, fit: { ...rule([["fit"], "True"]), after: ["start"] }, clean: { after: ["fit:r"] }, list: { ...emailFrom("clean"), after: ["clean", "fit:else"] } }],
-    "pinned to a step that runs on every branch": ["applies", { ...flow, clean: { after: ["start"] }, fit: { ...rule([["fit"], "True"]), after: ["clean"] }, extra: { after: ["fit:r"] }, list: { ...emailFrom("clean"), after: ["extra", "fit:else"] } }],
+    "pinned to a step that runs on every branch": ["applies", { ...flow, clean: { after: ["start"] }, fit: { ...rule([["fit"], "True"]), after: ["clean"] }, extra: { after: ["fit:r"] }, list: { ...emailFrom("clean"), after: ["extra", "fit:else"] }, send: { ...sends({ to: goes("clean") }), after: ["cond:r"] } }],
     // A result is what `gw export` reads, and Audiences is what other plays run on.
     "both routes lead to the workflow's result": ["checks", { ...flow, last: { name: "[GREENWARE] result", after: ["send", "cond:else"] } }],
     "their own result": ["applies", { ...flow, last: { name: "[GREENWARE] result", after: ["send"] }, skip: { name: "[GREENWARE] stopped by the opt-out list", after: ["cond:else"] } }],
@@ -1349,7 +1357,7 @@ test("applies is for a rule whose onward route only `clear` being True opens, an
     "a Pipedrive person for people on the list": ["checks", { ...flow, skip: { ...action("3e6c66d3-39f4-452a-bd6a-9614a1b38155", "pipedrive-oauth-create-person"), after: ["cond:else"] } }],
     "a web call before the list step": ["checks", { ...flow, look: { ...action("pkg_clay", "http-api"), after: ["start"] }, list: { after: ["look"] } }],
   });
-  expect(paths({ ...flow, skip: { ...slack, after: ["cond:else"] } })).toEqual({ applies: true, step: "cond", reaches: ["skip"], aside: ["skip"] });
+  expect(paths({ ...flow, skip: { ...slack, after: ["cond:else"] } })).toEqual({ applies: true, step: "cond", reaches: ["skip"], aside: ["skip"], checked: ["$.email of the trigger"] });
   expect(paths({ ...flow, cond: { ...cond, after: ["list", "start"] } }).doubt).toBe('it can run without "list" before it');
   expect(paths({ ...flow, list: { after: ["start", "other"] } }).doubt).toBe('"list" can run without the trigger before it, and then looks up nobody');
   // Several lists in one rule: only when every one of them has to clear somebody.
@@ -1358,6 +1366,84 @@ test("applies is for a rule whose onward route only `clear` being True opens, an
   // The step to look at, and what they can still get to.
   expect(listUse(graphOf(flow), "list")).toEqual({ used: true, handed: false, by: "cond" });
   expect(paths({ ...flow, other: { ...send, after: ["start"] } })).toMatchObject({ applies: false, step: "cond", doubt: '"other" can still run for them' });
+});
+
+test("applies needs each message to go to the very address the list looked up, and says which that is", () => {
+  const to = (inputMappingConfig: Record<string, unknown>, more: Record<string, unknown> = {}, actionKey?: string) => ({ ...flow, send: { ...sends(inputMappingConfig, actionKey), ...more, after: ["cond:r"] } });
+  const fixed = (value: unknown) => ({ type: "static", value });
+  const named = (expression: string) => ({ type: "reference", expression });
+  const copy = (...entries: string[]) => `def handler(context):\n    return {${entries.join(", ")}}\n`;
+  const via = (code: string, more: Record<string, unknown> = {}) => ({ ...to({ to: goes("mid") }, { after: ["mid"] }), mid: { ...emailFrom("start"), code, ...more, after: ["cond:r"] } });
+  const hop = (more: Record<string, unknown>, field = "$.email") => ({ ...to({ to: goes("mid", field) }, { after: ["mid"] }), mid: { ...more, after: ["cond:r"] } });
+  says({
+    "the same field, pinned as an input of the step": ["applies", to({ to: named("{{email}}") }, emailFrom("start"))],
+    "the same field, spelled another way": ["applies", to({ to: goes("start", '$["email"]') })],
+    "part of an input that is all of the trigger": ["applies", to({ to: named("{{lead.email}}") }, pin("start", "$", "lead"))],
+    "the key of the list step": ["applies", to({ to: goes("list", "$.key") })],
+    "with what it says and who it is from": ["applies", to({ to_email: goes("start"), subject: named("Hi {{first_name}}"), body: goes("start", "$.other_email"), from_email: fixed("ann@acme.example"), reply_to: goes("start", "$.owner_email"), campaignId: fixed("c_1"), skipIfEmailExists: fixed(true) })],
+    "a lead with its company's site": ["applies", to({ email: goes("start"), website: goes("start", "$.domain") }, {}, "add-lead-to-campaign")],
+    "a copy that a step hands on": ["applies", via(copy('"email": context.get_input("email")', '"n": context.get_input("email")'))],
+    "a merge of that field alone": ["applies", hop({ nodeType: "merge", mergeInputMappingConfig: { email: { type: "coalesce", candidates: [goes("start")] } } })],
+    "a message that is only written": ["applies", { ...flow, write: { nodeType: "tool", message: { subject: "Hi", body: "{{first_name}}" }, after: ["cond:r"] }, send: { ...send, after: ["write"] } }],
+    "a task to mail them": ["applies", { ...flow, send: { nodeType: "tool", repTask: { taskType: "email" }, inputSchema: { properties: { recipient_email: { type: "string", sourceNodeId: "start", sourcePath: "$.email" }, body_text: { type: "string", sourceNodeId: "start", sourcePath: "$.intro" } } }, after: ["cond:r"] } }],
+    // Another address.
+    "another field of the trigger": ["checks", to({ to: goes("start", "$.work_email") })],
+    "a field a later step found": ["checks", hop({ code: 'def handler(context):\n    return {"email": find(context)}\n' })],
+    "one more in copy": ["checks", to({ to: goes("start"), cc: goes("start", "$.boss_email") })],
+    "a fixed address": ["checks", to({ to: fixed("ann@old.example") })],
+    "one of two": ["checks", to({ to: { type: "coalesce", candidates: [goes("start"), goes("start", "$.work_email")] } })],
+    "a list of them": ["checks", to({ to: { type: "map", entries: { a: goes("start") } } })],
+    "all of the trigger": ["checks", to({ to: goes("start", "$") })],
+    "every address in a list": ["checks", to({ to: goes("start", "$.people[*].email") })],
+    "run once for each item": ["checks", to({ to: { type: "item", path: "$.email" } }, { listMode: true })],
+    "inside other text": ["checks", to({ to: named("{{email}}, bob@new.example") }, emailFrom("start"))],
+    "a name nothing is pinned to": ["checks", to({ to: named("{{email}}") })],
+    "another address under a name that says nothing": ["checks", to({ to: goes("start"), extra: goes("start", "$.work_email") })],
+    "another address inside a value with no telling name": ["checks", to({ to: goes("start"), payload: { type: "map", entries: { extra: goes("start", "$.work_email") } } })],
+    "another address in a text with no telling name": ["checks", to({ to: goes("start"), extra: named("also {{work}}") }, pin("start", "$.work_email", "work"))],
+    "a fixed address under a name that says nothing": ["checks", to({ to: goes("start"), extra: fixed("ann@old.example") })],
+    "the same address again, inside a value": ["applies", to({ to: goes("start"), fields: { type: "map", entries: { mail: goes("start"), first: goes("start", "$.first_name") } } })],
+    "in copy, from a field whose name says nothing": ["checks", to({ to: goes("start"), cc: goes("start", "$.boss") })],
+    "all that the checked field holds, when it is a list": ["checks", to({ to: goes("start", "$.email[*]") })],
+    "the checked field, in a step that runs for each item": ["checks", to({ to: goes("start") }, { listMode: true })],
+    "a web call with the address as an input": ["checks", to({ url: fixed("https://api.example/send"), email: goes("start") }, {}, "http-api-v2")],
+    "no address at all": ["checks", to({ subject: fixed("Hi") })],
+    "no inputs that can be seen": ["checks", { ...flow, send: { nodeType: "tool", tools: [{ toolType: "clay_action", actionPackageId: "pkg_x", actionKey: "send-email" }], after: ["cond:r"] } }],
+    "a web call, which holds it in its address": ["checks", to({ url: fixed("https://api.example"), "body|email": goes("start") }, {}, "http-api-v2")],
+    // Not an address.
+    "a contact of the CRM": ["checks", to({ contact_id: goes("start", "$.contact_id") }, {}, "hubspot-enroll-contact")],
+    "a contact of the CRM, with the address": ["checks", to({ contactId: goes("start", "$.contact_id"), email: goes("start") })],
+    "somebody's profile": ["checks", to({ linkedin_url: goes("start", "$.linkedin") })],
+    "a call task": ["checks", { ...flow, send: { nodeType: "tool", repTask: { taskType: "call" }, inputSchema: { properties: { phone_number: { type: "string", sourceNodeId: "start", sourcePath: "$.phone" } } }, after: ["cond:r"] } }],
+    "a company, when the list has emails": ["checks", to({ domain: goes("start", "$.domain") })],
+    // Changed on the way.
+    "a copy that is worked on": ["checks", via(copy('"email": context.get_input("email").lower()'))],
+    "a copy given twice": ["checks", via(copy('"email": context.get_input("email")', '"email": context.get_input("n")'))],
+    "a copy of an input that isn't pinned": ["checks", via(copy('"email": context.get_input("work_email")'))],
+    "a merge of two": ["checks", hop({ nodeType: "merge", mergeInputMappingConfig: { email: { type: "coalesce", candidates: [goes("start"), goes("start", "$.work_email")] } } })],
+    // Steps nobody can see into, and other plays' records.
+    "an agent after the check": ["checks", { ...flow, look: { nodeType: "agent", agentPrompt: "Find the work email and write to it", after: ["cond:r"] } }],
+    "a function nobody can read after the check": ["checks", { ...flow, look: { ...calls1, after: ["cond:r"] } }],
+    "another address written to Audiences": ["checks", { ...flow, write: { ...audiences, tools: [{ ...audiences.tools[0], inputMappingConfig: { "lookupFields|email": goes("start", "$.work_email") } }], after: ["cond:r"] } }],
+  });
+  const other = (steps: Parameters<typeof graphOf>[0]) => { const p = paths(steps); return [p.other?.step, p.other?.why, p.checked.join()]; };
+  expect(other(to({ to: goes("start", "$.work_email") }))).toEqual(["send", '"send" goes to $.work_email of the trigger, and the list checked $.email of the trigger', "$.email of the trigger"]);
+  expect(other(via(copy('"email": find(context)')))[1]).toBe('"send" goes to $.email of "mid", and the list checked $.email of the trigger');
+  expect(other(to({ contact_id: goes("start", "$.id") }))[1]).toBe('"send" goes to a record or profile (its input `contact_id`), not to an address, and the list checked $.email of the trigger');
+  expect(other(to({ to: fixed("ann@old.example") }))[1]).toBe('"send" goes to a fixed `to`, and the list checked $.email of the trigger');
+  expect(other(to({ to: named("{{email}}") }))[1]).toBe('Greenware can\'t find where "send" takes its `to` from, and the list checked $.email of the trigger');
+  expect(other(to({}))[1]).toBe('Greenware can\'t find in the inputs of "send" whom it goes to, and the list checked $.email of the trigger');
+  // Each address it sends to is looked up, one after the other.
+  const work = { list: { ...held }, other_list: { ...held, inputSchema: { properties: { email: { type: "string", sourceNodeId: "start", sourcePath: "$.work_email" } } }, after: ["cond:r"] } };
+  const both = { cond, cond2: { ...cond, ...pin("other_list"), after: ["other_list"] }, other_list: work.other_list, send: { ...send, after: ["cond2:r"] }, more: { ...sends({ to: goes("start", "$.work_email") }), after: ["send"] } };
+  expect(verdict(both).applied.customers).toMatchObject({ checked: ["$.email of the trigger", "$.work_email of the trigger"] });
+  // Two lists: what one of them looked up says nothing of the other.
+  const partners = { ...both, other_list: { ...both.other_list, name: "[GREENWARE] suppress: partners", code: suppressionCode({ ...list, name: "partners" }) } };
+  expect(verdict(partners)).toMatchObject({ applied: {}, onlyChecked: { customers: { node: "more" }, partners: { node: "send" } } });
+  // Read as a domain list looks things up.
+  const site = { nodeType: "code", name: "[GREENWARE] suppress: customers", code: suppressionCode({ ...list, kind: "domain", values: ["old.example"] }), inputSchema: { properties: { domain: { type: "string", sourceNodeId: "start", sourcePath: "$.domain" } } }, after: ["start"] };
+  expect(listVerdicts(graphOf({ ...to({ domain: goes("start", "$.domain") }), list: site })).applied.customers).toMatchObject({ checked: ["$.domain of the trigger"] });
+  expect(listVerdicts(graphOf({ ...to({ to: goes("start") }), list: site })).onlyChecked.customers!.why).toBe("Greenware can't see that the list looked up everyone it contacts: \"send\" goes to $.email of the trigger, and the list checked $.domain of the trigger");
 });
 
 test("in a function, no result with the person in it may be reached either", () => {
@@ -1428,7 +1514,7 @@ test("the caller is only told to stop people when nothing in the function can re
 
 test("the word at Gate B is for the draft as the go-live edits leave it, and no edit may touch the list step or the rule", () => {
   const rulePath = "rulesConditionalConfig.rules.0.condition.items.0.operator";
-  expect(verdict(flow).applied).toEqual({ customers: { from: "[GREENWARE] suppress: customers", by: ["email"], aside: ["skip"] } });
+  expect(verdict(flow).applied).toEqual({ customers: { from: "[GREENWARE] suppress: customers", by: ["email"], checked: ["$.email of the trigger"], aside: ["skip"] } });
   const turned = onListEdit("cond", rulePath, "True", "False");
   expect(verdict(flow, undefined, { edits: [turned] })).toMatchObject({ applied: {}, onlyChecked: { customers: { node: "cond" } } });
   // An edit elsewhere that makes a step reach somebody.
@@ -1480,9 +1566,9 @@ test("Gate B names whom people it stops still reach, what the test rows showed, 
   await functionAtGateB(holding);
   const lines = () => gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text).filter((x) => /opt-out list/i.test(x));
   expect(snapshotOf(f, fn)!.listTests).toEqual({ lists: { customers: { cleared: 3, listed: 0, unread: 0, unchecked: {} } }, untested: ["nd_out"] });
-  expect(lines()).toEqual(["Opt-out lists this function applies: customers", "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "Stopped by the opt-out list": only people an opt-out list stops get to it']);
+  expect(lines()).toEqual([`Opt-out lists this function applies: customers${BY}`, "Opt-out list customers in 3 test rows: 3 cleared, 0 on the list, 0 it couldn't check", 'No test ran "Stopped by the opt-out list": only people an opt-out list stops get to it']);
   signSnapshot(f, fn, (s) => void Object.assign(s.appliedLists!.customers!, { reaches: ["Tell sales"] }));
-  expect(lines()[0]).toBe('Opt-out lists this function applies: customers; people it stops still reach: "Tell sales"');
+  expect(lines()[0]).toBe(`Opt-out lists this function applies: customers${BY}; people it stops still reach: "Tell sales"`);
   // A step that others can get to still has to be run, however rarely they do.
   const { play } = await functionAtGateB({ ...holding, then: (from, back) => [...leavesOut(from, back),
     { id: "nd_fit", name: "One domain only", nodeType: "conditional", conditionalMode: "rules", inputSchema: { domain: domainOf("nd_act") }, incomingEdges: [{ sourceNode: "nd_act" }],
@@ -1550,8 +1636,50 @@ test("rows the list couldn't look up are stopped, and Gate B counts them apart f
   const said = gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text).filter((x) => /opt-out list|Rows with/i.test(x));
   expect([listTests, said]).toEqual([
     { lists: { customers: { cleared: 1, listed: 1, unread: 0, unchecked: { "no email": 1 } } } },
-    ["Opt-out lists this function applies: customers", "Rows with no email, or one that can't be read, are stopped too", "Opt-out list customers in 3 test rows: 1 cleared, 1 on the list, 1 it couldn't check (no email: 1)"],
+    [`Opt-out lists this function applies: customers${BY}`, "Rows with no email, or one that can't be read, are stopped too", "Opt-out list customers in 3 test rows: 1 cleared, 1 on the list, 1 it couldn't check (no email: 1)"],
   ]);
+});
+
+test("Gate B warns when the list let no test row through, and when no row got to its step", async () => {
+  const warned = (ref: PlayRef) => gateReviewLines(f, loadPlay(f, ref), "B").filter((x) => /^No test row got|this may do nothing/.test(x.text));
+  const nothing = (did: string) => [{ text: `The opt-out list customers ${did} of the test rows: as it is built, this may do nothing for anybody. Look at where its step takes the address from before you approve`, tone: "warn" as const }];
+  const { play } = await functionAtGateB(holding);
+  expect([play.stage, warned(fn)]).toEqual(["gate_b", []]);
+  const recorded = (lists: Record<string, unknown>) => (signSnapshot(f, fn, (s) => void (s.listTests = { lists } as never)), warned(fn));
+  // Everybody was on the list, or nobody could be looked up.
+  expect(recorded({ customers: { cleared: 0, listed: 3, unread: 0, unchecked: {} } })).toEqual(nothing("cleared none"));
+  expect(recorded({ customers: { cleared: 0, listed: 0, unread: 0, unchecked: { "no email": 3 } } })).toEqual(nothing("cleared none"));
+  expect(recorded({ customers: { cleared: 0, listed: 1, unread: 2, unchecked: {} } })).toEqual(nothing("wasn't seen to clear any"));
+  expect(recorded({ customers: { cleared: 1, listed: 8, unread: 0, unchecked: {} } })).toEqual([]);
+  // What Verify records when every test run ended before the list step.
+  const tests = new ListTests(snapshotOf(f, fn)!);
+  tests.add("row1", [{ nodeId: "nd_who", status: "completed", outputs: {} }]);
+  expect(recorded(tests.record().listTests!.lists)).toEqual([{ text: "No test row got to the step of the opt-out list customers, so no test shows that it lets anybody through", tone: "warn" }]);
+});
+
+test("a play that contacts another address than the list looked up says checks at Gate B, and names both", async () => {
+  const contacts = (path: string): Then => (from, back) => {
+    const send = sendStep("nd_odd", "Send the intro", { campaign_id: "c1" });
+    (send.tools as Array<{ inputMappingConfig: Record<string, unknown> }>)[0]!.inputMappingConfig.email = { type: "reference", expression: "{{to}}" };
+    return [...leavesOut(from, back), { ...send, inputSchema: { to: { type: "string", sourceNodeId: back, sourcePath: path } }, incomingEdges: [{ sourceNode: "nd_rule", ruleId: "clear" }] } as never];
+  };
+  const at = async (path: string) => {
+    const { play } = await functionAtGateB({ ...holding, then: contacts(path) });
+    return [play.stage, play.attempts.at(-1)!.errors, listLine(fn)];
+  };
+  expect(await at("$.email")).toEqual(["gate_b", [], [{ text: `Opt-out lists this function applies: customers${BY}` }]]);
+  expect(draftDrift(f, fn, "human")).toEqual([]);
+  const line = await at("$.domain");
+  expect(line).toEqual(["gate_b", [], [{ text: `Opt-out lists this function checks: customers${BY}. Greenware can't see that the list looked up everyone it contacts: "Send the intro" goes to $.domain of "Find the email", and the list checked $.email of "Find the email". Look at it: gw clay --client acme workflows nodes get ${snapshotOf(f, fn)!.workflowId} nd_odd`, tone: "warn" }]]);
+  // Whoever it stops is stopped all the same, so the step for them needs no test run.
+  expect(snapshotOf(f, fn)!.listTests!.untested).toEqual(["nd_out"]);
+  // Changed in Clay after Gate B showed "applies".
+  await at("$.email");
+  editTwin(f, (s) => {
+    const n = s.workflows[snapshotOf(f, fn)!.workflowId]!.nodes.find((x) => x.id === "nd_odd") as unknown as { inputSchema: { to: { sourcePath: string } } };
+    n.inputSchema.to.sourcePath = "$.domain";
+  });
+  expect(draftDrift(f, fn, "human").join()).toContain('the opt-out list "customers" was applied. Greenware can\'t see that the list looked up everyone it contacts: "Send the intro" goes to $.domain of "Find the email"');
 });
 
 test("a function whose output is bound to a step before the check, or whose outputs can't be read, never says applies", async () => {
@@ -1567,8 +1695,8 @@ test("a function whose output is bound to a step before the check, or whose outp
     await functionAtGateB({ ...holding, then });
     return listLine(fn)[0]!.text;
   };
-  expect(await line(binds(["domain", "nd_act", "$.domain"], ["cleared", "nd_list", "$.clear"]))).toBe("Opt-out lists this function applies: customers");
-  expect(await line(binds(["domain", "nd_act", "$.domain"], ["email", "nd_who", "$.email"]))).toContain('checks: customers. Greenware can\'t see that "Cleared by the opt-out list?" stops whoever is on it: "Find the email" can still run for them. Look at it');
+  expect(await line(binds(["domain", "nd_act", "$.domain"], ["cleared", "nd_list", "$.clear"]))).toBe(`Opt-out lists this function applies: customers${BY}`);
+  expect(await line(binds(["domain", "nd_act", "$.domain"], ["email", "nd_who", "$.email"]))).toContain(BY + '. Greenware can\'t see that "Cleared by the opt-out list?" stops whoever is on it: "Find the email" can still run for them. Look at it');
   // Read again when it goes live.
   await functionAtGateB(holding);
   const { workflowId } = snapshotOf(f, fn)!;
@@ -1587,11 +1715,11 @@ test("a called function is judged by its published steps: at Build, and again wh
     const { play } = await functionAtGateB({ ...holding, then: hands, prepare: () => nodes && addWorkflow(f, "wf_called", "Their steps", { fn: true, ...nodes }) });
     return [play.stage, play.attempts.at(-1)!.errors[0], listLine(fn)[0]?.text];
   };
-  expect(await line({ nodes: [inside] })).toEqual(["gate_b", undefined, "Opt-out lists this function applies: customers"]);
+  expect(await line({ nodes: [inside] })).toEqual(["gate_b", undefined, `Opt-out lists this function applies: customers${BY}`]);
   expect(draftDrift(f, fn, "human")).toEqual([]);
   editTwin(f, (s) => void s.workflows.wf_called!.publishedGraphs.snap_wf_called!.nodes.push(send));
   expect(draftDrift(f, fn, "human").join()).toContain('"Hand over" can still run for them, and its step "Send the intro" reaches outside Clay');
-  expect((await line({ nodes: [inside, send] }))[2]).toContain('checks: customers. Greenware can\'t see that "Cleared by the opt-out list?" stops whoever is on it: "Hand over" can still run for them, and its step "Send the intro" reaches outside Clay');
+  expect((await line({ nodes: [inside, send] }))[2]).toContain(BY + '. Greenware can\'t see that "Cleared by the opt-out list?" stops whoever is on it: "Hand over" can still run for them, and its step "Send the intro" reaches outside Clay');
   expect((await line(null))[2]).toContain('"Hand over" can still run for them, and Greenware can\'t see what it does');
 });
 
@@ -1656,6 +1784,22 @@ for (const kind of ["function", "workflow"] as const) {
     expect(snapshotOf(f, again.ref)!.listSteps).toEqual({ customers: ["nd_list"] });
   });
 }
+
+test("a play an earlier gw built, whose list step nothing uses, is refused at Gate B and Publish, in words that fit its step", async () => {
+  for (const at of ["Gate B", "Publish"]) {
+    const { ref, runner } = await builtInto("workflow", { code }, true);
+    builtEarlier(ref);
+    if (at === "Publish") approveB(ref);
+    // Nothing reads what it finds.
+    editTwin(f, (s) => void s.workflows[snapshotOf(f, ref)!.workflowId]!.nodes.forEach((n) => { if (["nd_rule", "nd_out"].includes(n.id)) (n as unknown as { inputSchema: unknown }).inputSchema = {}; }));
+    const x = at === "Publish" ? (await advance(f, ref, { runner })).statusMessage! : said(() => approveB(ref));
+    expect(x).toContain('no later step uses what the step "[GREENWARE] suppress: customers" finds, so whoever is on the list goes on like everyone else. Build puts the current step in its place, with a rule step after it that stops them');
+    expect(x).toContain(`gw ${at === "Publish" ? "reopen" : "reject"} acme/mine --gate B`);
+    // Its step has no `clear`, and nobody is told to look for one.
+    expect(x).not.toMatch(/clear(?!ed)/);
+    expect(docsFor(x)).toContain("#uses-whether-the-step");
+  }
+});
 
 test("Build refuses a list step with the code of an earlier gw, though the list in it is current", async () => {
   for (const kind of ["function", "workflow"] as const) {

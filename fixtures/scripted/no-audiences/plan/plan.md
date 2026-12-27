@@ -23,7 +23,7 @@
 5. Conditional (rules): `clear` is True goes on, and the default route stops at 11; then hard ICP filters. Default route → [GREENWARE] result with status rejected.
 6. Code: fit score (formula over firmographics).
 7. Conditional (rules): fit ≥ 70. Default route → [GREENWARE] result with status rejected.
-8. Tool (clay_action): find contacts by persona, max 3. [to verify]
+8. Tool (clay_action): find contacts by persona, max 3; inputs: `$.domain`, the field the list looked up. [to verify]
 9. Code: review card.
 10. Code: [GREENWARE] result: domain, status, fit, buyers, reviewing AE (the run export's columns).
 11. Code: [GREENWARE] stopped by the opt-out list: only why, for a company on the list or one without a domain to look up. It is not in the export.

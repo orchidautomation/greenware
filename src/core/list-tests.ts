@@ -26,6 +26,9 @@ function answerOf(outputs: unknown): Answer {
 /** Of two steps for one list, the one that stops the row says what became of it. */
 const RANK = (a: Answer) => (a === "cleared" ? 0 : a === "unread" ? 1 : a === "listed" ? 3 : 2);
 
+/** What a draft's lists say of the steps only people they stop get to. */
+export const asideSteps = (snap: SnapshotRecord): Set<string> => new Set([...Object.values(snap.appliedLists ?? {}), ...Object.values(snap.onlyCheckedLists ?? {})].flatMap((x) => x.aside ?? []));
+
 export class ListTests {
   private readonly ran = new Set<string>();
   private readonly rows = new Map<string, Map<string, Answer>>();
@@ -48,7 +51,7 @@ export class ListTests {
 
   /** Steps only people a list didn't clear get to, which no run got to. */
   get untested(): string[] {
-    return [...new Set(Object.values(this.snap.appliedLists ?? {}).flatMap((x) => x.aside ?? []))].filter((id) => !this.ran.has(id));
+    return [...asideSteps(this.snap)].filter((id) => !this.ran.has(id));
   }
 
   /** What snapshot.json keeps, or nothing for a draft without a list. */
@@ -73,4 +76,12 @@ export function listTestText(name: string, x: Tests["lists"][string] | undefined
   const unchecked = Object.values(x.unchecked).reduce((a, b) => a + b, 0);
   const total = x.cleared + x.listed + x.unread + unchecked;
   return `Opt-out list ${name} in ${rows(total)}: ${[`${x.cleared} cleared`, `${x.listed} on the list`, `${unchecked} it couldn't check${why ? ` (${why})` : ""}`, ...(x.unread ? [`${x.unread} whose answer Clay didn't show`] : [])].join(", ")}`;
+}
+
+/** What a person has to know before approving when no test row was seen to get past a list, or none got to it. */
+export function nobodyCleared(name: string, tests: Tests): string | null {
+  const x = tests.lists[name];
+  if (!x) return `No test row got to the step of the opt-out list ${name}, so no test shows that it lets anybody through`;
+  if (x.cleared) return null;
+  return `The opt-out list ${name} ${x.unread ? "wasn't seen to clear" : "cleared"} ${x.unread ? "any" : "none"} of the test rows: as it is built, this may do nothing for anybody. Look at where its step takes the address from before you approve`;
 }
