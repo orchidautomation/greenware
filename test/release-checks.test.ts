@@ -572,7 +572,8 @@ test("B10 speaks for every run on this commit: a charge stays until all of Part 
   await go("b", person([[/claygents/, "no"]]));
   expect(verdicts().B10).toBe("fail");
   const whole = await go("b");
-  expect([whole.code, verdicts().B10, saved().balance!.length], notPassed()).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
+  // This pretend Clay has no function to read, so B8 can't tell, and the run doesn't end with 0.
+  expect([whole.code, verdicts().B8, verdicts().B10, saved().balance!.length], notPassed()).toEqual([3, "couldn't tell", "pass", 1]);
 });
 
 const reads = () => sent("credits balance").length;
