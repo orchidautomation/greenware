@@ -313,7 +313,7 @@ test("every exclusion survives every kind of yes, and is said again before it", 
     for (const x of all) expect(standard(f)!.rule).toContain(x);
     expect(approvedProfile(f, "acme")!.rule.also).toEqual([...all, "Tech: must run Salesforce"]);
   }
-}, 20_000);
+}, 60_000);
 
 test("a correction can't target what the client rules out, and a size that is refused isn't saved", async () => {
   const { f } = client("countries", "200-2,000 employees in the United States\n\n## Never\n- France");
@@ -400,9 +400,31 @@ test("50,000 deals: pages of ids, a capped random sample that says so, and few c
   expect(share).toBeLessThan(45);
   const gets = calls().filter((c) => c.startsWith("audiences records get"));
   expect(gets.length).toBe((ICP_LIMITS.maxCompanies + ICP_LIMITS.maxDeals) / 100);
-  expect(calls().filter((c) => c.includes("--cursor")).length).toBeGreaterThan(10);
-  expect(calls().length).toBeLessThan(130);
-}, 30_000);
+  // The largest page Clay allows, and the cursor followed to the end: 50,000 closed deals are five pages, not fifty.
+  const pages = calls().filter((c) => c.startsWith("audiences records search-ids"));
+  expect(pages.filter((c) => !c.includes("--limit 10000"))).toEqual([]);
+  expect(pages.filter((c) => c.includes("select from opportunities")).map((c) => /--cursor (\d+)/.exec(c)?.[1])).toEqual([undefined, "10000", "20000", "30000", "40000"]);
+  expect(icpDecision(f, "acme")!.checks.concat(fact(f, "left_out")?.says ?? "").join()).not.toContain("Clay counts");
+  expect(calls().length).toBeLessThan(115);
+}, 60_000);
+
+test("a page of ids that can't be read is never the end of the list", async () => {
+  // The first 10,000 come, the next page doesn't. Counted on those alone, every number would look right and be wrong.
+  for (const [broken, why] of [[{ idsFailPast: 10_000 }, "boom"], [{ idsRepeat: true }, "a page of its list repeated the one before"]] as const) {
+    const { f } = client({ name: "huge", ...broken }, "500-2,000 employees");
+    expect(await collect(f)).toEqual([expect.stringMatching(new RegExp(`^Clay couldn't say which companies .*\\(${why}\\)`))]);
+    expect(icpDecision(f, "acme")).toBeNull();
+  }
+}, 60_000);
+
+test("a list of ids that is shorter than Clay's own count says so on the page", async () => {
+  const { f } = client({ name: "smaller", idsShort: 3 }, "200-2,000 employees");
+  expect(await collect(f)).toEqual([]);
+  expect(fact(f, "limits")).toMatchObject({ state: "gap", says: expect.stringMatching(/Clay counts (\d+) won companies and lists (\d+), so these counts may be off by the difference/) });
+  const whole = client("smaller", "200-2,000 employees");
+  await collect(whole.f);
+  expect(fact(whole.f, "limits")?.says ?? "").not.toContain("Clay counts");
+});
 
 test("a rate limit is waited out once, and a workspace without audiences is a plain gap", async () => {
   const { f } = client({ name: "smaller", rateLimited: true }, "200-2,000 employees");

@@ -252,26 +252,34 @@ const countOf = (r: ClayCallResult): number | null => {
   return r.exitCode === 0 && typeof c === "number" ? c : null;
 };
 
-/** Every id a query matches, in as few calls as Clay advises (about ten). `total` is Clay's own count. */
+/**
+ * Every id a query matches, in the largest pages Clay gives, up to `maxIds`. `total` is Clay's own count. A page that
+ * can't be read makes the whole list unread: the ids before it are never taken for all of them.
+ */
 async function idsOf(read: Read, query: string): Promise<{ ids: number[]; total: number } | { problem: string }> {
   const [counted] = await read([["audiences", "records", "search-count", "--query", query.replace(/^select/, "count")]]);
   const total = countOf(counted!);
   if (total === null) return { problem: clayError(counted!).message };
-  const limit = String(Math.min(10_000, Math.max(100, Math.ceil(total / 10))));
   const ids = new Set<number>();
   let cursor: string | undefined;
   while (total && ids.size < ICP_LIMITS.maxIds) {
-    const [page] = await read([["audiences", "records", "search-ids", "--query", query, "--limit", limit, ...(cursor ? ["--cursor", cursor] : [])]]);
+    const [page] = await read([["audiences", "records", "search-ids", "--query", query, "--limit", String(ICP_LIMITS.pageIds), ...(cursor ? ["--cursor", cursor] : [])]]);
     const body = page!.json as { data?: unknown; cursor?: unknown } | undefined;
-    if (page!.exitCode !== 0 || !Array.isArray(body?.data)) return { problem: clayError(page!).message };
+    if (page!.exitCode !== 0) return { problem: clayError(page!).message };
+    if (!Array.isArray(body?.data)) return { problem: "a page of its list held no ids" };
     const before = ids.size;
     for (const id of body.data) if (typeof id === "number") ids.add(id);
-    // A page with nothing new would repeat for ever.
-    if (typeof body.cursor !== "string" || !body.cursor || ids.size === before) break;
+    if (typeof body.cursor !== "string" || !body.cursor) break;
+    // More is promised, and nothing new came: asking on would repeat for ever.
+    if (ids.size === before && ids.size >= total) break;
+    if (ids.size === before) return { problem: "a page of its list repeated the one before" };
     cursor = body.cursor;
   }
   return { ids: [...ids], total };
 }
+/** Clay's count and its list disagree, in words. Null when they agree, or when gw stopped reading at its own limit. */
+const miscounted = (got: { ids: number[]; total: number }, what: string): string | null =>
+  got.ids.length === got.total || got.ids.length >= ICP_LIMITS.maxIds ? null : `Clay counts ${num(got.total)} ${what} and lists ${num(got.ids.length)}, so these counts may be off by the difference`;
 
 /**
  * At most `max` of them, picked at random but the same ones each time, so a second reading compares with the first. The
@@ -583,7 +591,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   if (won && !wonIds.total) lasting.push(`No won ${split ? "new-business " : ""}deal ${date ? "in the last 12 months " : ""}is linked to a company in Clay`);
   const winners = new Set(wonIds.ids);
   const all = [...new Set([...wonIds.ids, ...lostIds.ids])];
-  if (wonIds.total > wonIds.ids.length || lostIds.total > lostIds.ids.length) lasting.push(`Clay lists more companies than gw reads at once: only the first ${num(ICP_LIMITS.maxIds)} won and lost ones are in these counts`);
+  for (const x of [miscounted(wonIds, "won companies"), miscounted(lostIds, "lost companies")]) if (x) lasting.push(x);
+  if ([wonIds, lostIds].some((x) => x.ids.length >= ICP_LIMITS.maxIds && x.total > x.ids.length)) lasting.push(`Clay lists more companies than gw reads at once: only the first ${num(ICP_LIMITS.maxIds)} won and lost ones are in these counts`);
   const sampled = sample(all, ICP_LIMITS.maxCompanies);
   const { records, unread } = await recordsOf(read, "companies", sampled);
 
@@ -628,6 +637,8 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const closedDeals = closed ? await idsOf(read, `select from opportunities where ${[`${closed.id} = true`, ...since].join(" and ")}`) : null;
   if (closedDeals && "problem" in closedDeals) problems.push(`Clay couldn't list the closed deals (${closedDeals.problem}), so deals with no company are missing from these counts without a number`);
   else if (closedDeals?.total) {
+    const off = miscounted(closedDeals, "closed deals");
+    if (off) lasting.push(off);
     const checked = (await recordsOf(read, "deals", sample(closedDeals.ids, ICP_LIMITS.maxDeals))).records;
     amounts = amount && won ? checked.filter((r) => String(r.fields?.[won.id]) === "true").map((r) => Number(r.fields?.[amount.id])) : [];
     // Clay: "Older servers may omit relatedRecords; absence does not mean there are no relationships."

@@ -42,6 +42,8 @@ export const ICP_LIMITS = {
   maxDeals: 1_000,
   /** Ids listed per question to Clay. */
   maxIds: 50_000,
+  /** The most ids one page of `audiences records search-ids` holds (its --help). Each page waits for the one before it. */
+  pageIds: 10_000,
 } as const;
 
 export const PARTS = ["size", "countries", "industries"] as const;

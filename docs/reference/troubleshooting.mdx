@@ -2840,6 +2840,10 @@ It saves nothing yet. It shows the profile that makes, and `Neither a target nor
 
 Two things lead to this question, on the client sheet and in `gw client icp`. Either few or none of the companies the client won in the last 12 months fit the profile it states, or what it states only describes the client and limits nothing. The first line says which. Answer with the industries it does sell to: `gw client icp <id> --set "industries=Software, Retail"`, or `--correct "icp.industries=2"` on the sheet. gw lists where the wins are and picks none for you. If the client means what it stated (it is moving to a new market), choose `Target what was stated`. If nobody knows, a plain yes approves `Not known yet`. When the size or the country leaves the wins out, the question is about that.
 
+### "Clay counts … won companies and lists …"
+
+gw asks Clay how many companies or deals match, then reads their ids. The two numbers differ, so some are missing from the counts behind the profile, or came in between. A handful is a CRM that changed while it was read: `gw client icp <id> --refresh` reads it again. If the difference stays large, don't lean on the win rates. A page of ids that Clay can't give at all is different: then nothing is counted, and the last good reading stays.
+
 ### "The customer profile is not known yet"
 
 Somebody approved that with `gw client icp`. The `icp.company.default` standard says so, plays ask whom to target, and Gate A has no profile to compare a play with, so read whom it targets yourself. Run `gw client icp <id>` and answer the question to end it.

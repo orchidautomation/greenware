@@ -30,6 +30,12 @@ export interface Scenario {
   noContext?: true;
   /** Clay's filter count disagrees with its query count. */
   filterReadsWrong?: true;
+  /** Pages of ids past this many can't be read. */
+  idsFailPast?: number;
+  /** The list of ids leaves this many out, while the count has them. */
+  idsShort?: number;
+  /** Every page after the first is the first again. */
+  idsRepeat?: true;
   /** The first records read is refused with a rate limit. */
   rateLimited?: true;
   /** Every audiences call is refused, as on a plan without them. */
@@ -198,8 +204,11 @@ export function answer(argv: string[], s: Scenario, log: string): void {
   } else rows = data.companies.filter((c) => matches(JSON.parse(flag("--filter")!), c));
   if (command === "audiences records search-count") return ok({ count: rows.length + (s.filterReadsWrong && !query ? 5 : 0) });
   if (command === "audiences records search-ids") {
-    const at = Number(flag("--cursor") ?? 0);
     const size = Number(flag("--limit") ?? 50);
+    if (size > 10_000) return fail(2, "validation_error", "--limit must be less than or equal to 10000");
+    if (s.idsFailPast !== undefined && Number(flag("--cursor") ?? 0) >= s.idsFailPast) return fail(5, "server_error", "boom");
+    if (s.idsShort) rows = rows.slice(0, -s.idsShort);
+    const at = s.idsRepeat ? 0 : Number(flag("--cursor") ?? 0);
     return ok({ data: rows.slice(at, at + size).map((r) => r.id), ...(at + size < rows.length ? { cursor: String(at + size) } : {}) });
   }
   fail(2, "validation_error", `the fake doesn't model ${command}`);
