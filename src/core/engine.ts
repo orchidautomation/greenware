@@ -1192,13 +1192,13 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
       return passing ? waitOrStop(f, play, { passing, message, now, from, ran: false }) : setStatus(f, play, "blocked", message);
     }
     const owed = approved ? publishStop(f, play)?.problem : undefined;
-    if (owed && !earlierPublishes(f, play).workflowId) return setStatus(f, play, "blocked", `Publish: ${owed}. gw published nothing now`);
-    play = setStatus(f, { ...play, began: { stage: play.stage, ledger: from } }, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
+    if (owed && !earlierPublishes(f, play).workflowId) return setStatus(f, { ...play, publishSeen: undefined }, "blocked", `Publish: ${owed}. gw published nothing now`);
+    play = setStatus(f, { ...play, publishSeen: undefined, began: { stage: play.stage, ledger: from } }, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play, owed);
     if (!r.ok && r.backToGateB) return backToGateB(f, { ...loadPlay(f, ref), ...settled }, r.error);
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
     if (!r.ok && !r.draft && !r.unclear) {
-      play = { ...loadPlay(f, ref), ...(r.waits ? { refusalWaits: r.waits } : {}) };
+      play = { ...loadPlay(f, ref), publishSeen: r.seen, ...(r.waits ? { refusalWaits: r.waits } : {}) };
       // One that may have reached Clay, or that running again wouldn't continue, stops with the message that says what to do.
       // So does one after Clay refused the draft: what is left then can be a person's to settle, and gw retry goes on from the refusal.
       const passing = r.final || play.refusalWaits || unknownWrite(f, play, from) ? null : r.passing ?? clayTrouble(f, play, from);

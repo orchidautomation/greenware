@@ -10,7 +10,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
-import { nextStep, publishNeeds } from "../core/next.ts";
+import { nextStep, publishNeeds, retryPublishes } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
@@ -220,9 +220,11 @@ function gate(f: Factory, play: PlayState, opened?: NowOptions["opened"]): Detai
 function stopped(f: Factory, play: PlayState): DetailLine[] {
   const title = stageDef(play.stage, play.deliverable).title;
   const why = statusSummary(play) || play.status;
+  const first = retryPublishes(f, play);
   return [
     { text: `✗ ${title} ${play.status === "blocked" ? "is blocked" : "stopped"}: ${why}.`, tone: "bad" },
     ...(play.attention ? [{ text: `! ${play.attention}`, tone: "warn" as const }] : []),
+    ...(first ? [{ text: `First: ${first}.`, tone: "warn" as const }] : []),
     { text: `full reason: gw show ${refString(play)}`, tone: "dim" },
     { text: "" },
     { text: "Press r to retry once the cause is fixed.", tone: "dim" },

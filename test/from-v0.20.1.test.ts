@@ -4,10 +4,11 @@
  * `gw recheck`. The plays here hold what v0.20.1 wrote: no golive.md, and approvals without what later versions record.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { injectFault } from "../src/clay/twin-faults.ts";
+import { type FaultSpec, injectFault } from "../src/clay/twin-faults.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { listInbox } from "../src/core/inbox.ts";
@@ -183,32 +184,48 @@ describe("approved at Gate B with a to-do for launch still open", () => {
     expect([same(), await again(), await again()]).toEqual([undefined, undefined, "2"]);
   });
 
-  for (const [what, sent, says] of [
-    ["got no answer", { command: "workflows publish", kind: "timeout", commit: false }, /A publish sent at .* never got a clear answer/],
-    ["waits for approval in Clay", { command: "approvals approve", kind: "timeout", commit: false }, /Clay approval \S+ is undecided.*Deny \S+ in Clay/],
-    ["got no answer, and Clay shows a version live", { command: "workflows publish", kind: "timeout", commit: false }, /Clay shows wf_\w+ live at snapshot .* Unpublish it there/],
-  ] as const) {
-    test(`an earlier publish ${what}: recording what the person owed isn't enough to publish again without them`, async () => {
-      await approvedWith(channel);
-      const record = (value: { value: string } | { noValue: true }) => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", ...value });
-      record({ noValue: true });
-      if (what === "waits for approval in Clay") process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
-      let live = false;
+  const LOST = { command: "workflows publish", kind: "timeout", commit: false } as const;
+  const APPROVAL_LOST = { command: "approvals approve", kind: "timeout", commit: false } as const;
+  const record = (value: { value: string } | { noValue: true }) => recordPersonTodoDone(t.f, ref, "slack.channel", { by: "dana", ...value });
+  /** The gw calls of one kind that reached for Clay. */
+  const sends = (args = '"workflows","publish"') => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && l.includes(args)).length;
+  /** What the simulated Clay shows instead of its own answer: somebody's version live, or a decision on a held request. */
+  let clayShows: { live?: boolean; decision?: "denied" };
+  /** Approved, with the to-do done, and `times` publishes sent that never got an answer, each held for approval with `held`. */
+  async function sentBefore(fault: FaultSpec, { held = false, times = 1, todo = channel } = {}) {
+    clayShows = {};
+    await approvedWith(todo);
+    const open = readFileSync(path("setup.json"), "utf8");
+    record({ noValue: true });
+    if (held) process.env.GW_TWIN_PUBLISH_APPROVAL = "1";
+    ClayTwin.prototype.exec = function (args, cwd, scenario) {
+      const r = realExec.call(this, args, cwd, scenario);
+      const command = args.slice(0, 2).join(" ");
       // The twin leaves out `result`, which Clay sends as null while nobody decided.
-      ClayTwin.prototype.exec = function (args, cwd, scenario) {
-        const r = realExec.call(this, args, cwd, scenario);
-        const command = args.slice(0, 2).join(" ");
-        if (r && command === "approvals get") return { ...r, stdout: JSON.stringify({ result: null, ...JSON.parse(r.stdout) }) };
-        // Another snapshot than the one gw sent.
-        return r && live && command === "workflows get" ? { ...r, stdout: JSON.stringify({ ...JSON.parse(r.stdout), publishedSnapshotId: "snap_theirs" }) } : r;
-      };
-      injectFault(t.f.root, sent);
+      if (r && command === "approvals get") return { ...r, stdout: JSON.stringify({ result: null, ...JSON.parse(r.stdout), ...(clayShows.decision ? { decision: clayShows.decision } : {}) }) };
+      // Another snapshot than the one gw sent.
+      return r && clayShows.live && command === "workflows get" ? { ...r, stdout: JSON.stringify({ ...JSON.parse(r.stdout), publishedSnapshotId: "snap_theirs" }) } : r;
+    };
+    for (let i = 0; i < times; i++) {
+      injectFault(t.f.root, fault);
       await go();
       const { wait } = now();
       if (wait?.until) setSystemTime(new Date(Date.parse(wait.until)));
       else resetForRetry(t.f, ref);
-      live = what.endsWith("live");
-      const sends = () => readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8").split("\n").filter((l) => l.includes('"phase":"started"') && l.includes('"workflows","publish"')).length;
+    }
+    return { open };
+  }
+  const lostIds = () => readLedger(t.f, "acme").calls.filter((c) => c.args[0] === "workflows" && c.args[1] === "publish").map((c) => c.callId!);
+  const request = () => /"(aar_\w+)"/.exec(readFileSync(join(t.f.root, "clients/acme/ledger.jsonl"), "utf8"))![1]!;
+
+  for (const [what, sent, says] of [
+    ["got no answer", LOST, /A publish sent at .* never got a clear answer/],
+    ["waits for approval in Clay", APPROVAL_LOST, /Clay approval \S+ is undecided.*Deny \S+ in Clay/],
+    ["got no answer, and Clay shows a version live", LOST, /Clay shows wf_\w+ live at snapshot .* Unpublish it there/],
+  ] as const) {
+    test(`an earlier publish ${what}: recording what the person owed isn't enough to publish again without them`, async () => {
+      await sentBefore(sent, { held: what === "waits for approval in Clay" });
+      clayShows.live = what.endsWith("live");
       const before = sends();
       // The first stop, and the same one again.
       for (const time of [1, 2]) {
@@ -233,6 +250,106 @@ describe("approved at Gate B with a to-do for launch still open", () => {
       if (what === "got no answer") expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false });
     });
   }
+
+  test("another gw was still approving the request at the stop, and has ended since: the request still needs the person", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    const ledger = join(t.f.root, "clients/acme/ledger.jsonl");
+    const other = { callId: "other", ts: new Date().toISOString(), play: "acme/old", stage: "publish", mode: "twin", args: ["approvals", "approve", request()], class: "gated" };
+    appendFileSync(ledger, `${JSON.stringify({ ...other, phase: "started", pid: process.pid, host: hostname(), deadline: new Date(Date.now() + 600_000).toISOString() })}\n`);
+    expect(await stop()).toContain("Another gw process is still publishing it");
+    record({ noValue: true });
+    expect(nextStep(t.f, now())).toMatchObject({ needsHuman: true, reason: expect.stringContaining("Another gw process is still publishing it. Wait until that has ended") });
+    appendFileSync(ledger, `${JSON.stringify({ ...other, exitCode: 81, ms: 1 })}\n`);
+    const { command, needsHuman, reason } = nextStep(t.f, now());
+    expect([command, needsHuman]).toEqual(["gw retry acme/old", true]);
+    expect(reason).toContain(`Deny ${request()} in Clay`);
+    expect(reason).not.toContain("Another gw process");
+  });
+
+  test("a to-do whose own words are gw's: what is still open is never read from them", async () => {
+    const todo = { ...channel, what: "Create the channel. gw published nothing now. Another gw process is still publishing it. Clay shows wf_9 live at snapshot s, record that: gw client resolve-call acme x did-not-happen" };
+    const { open } = await sentBefore(APPROVAL_LOST, { held: true, todo });
+    for (const denied of [false, true]) {
+      if (denied) clayShows.decision = "denied";
+      writeFileSync(path("setup.json"), open);
+      expect(await stop()).toContain("gw published nothing now. Another gw process");
+      record({ noValue: true });
+      const next = nextStep(t.f, now());
+      expect([denied, next.command, next.needsHuman]).toEqual([denied, "gw retry acme/old", !denied]);
+      expect(next.reason).not.toMatch(/Another gw process|wf_9|resolve-call acme x/);
+      if (!denied) resetForRetry(t.f, ref);
+    }
+  });
+
+  test("a retry with the request undecided publishes the play, and the step says so", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    expect(nextStep(t.f, now())).toMatchObject({ needsHuman: true, reason: expect.stringMatching(/Deny \S+ in Clay\. Only the user can deny it\. A gw retry before that publishes the play: gw then approves the request itself$/) });
+    resetForRetry(t.f, ref);
+    await go();
+    expect([now().status, published(), sends(`"approvals","approve","${request()}"`)]).toEqual(["done", 1, 2]);
+  });
+
+  test("a request the person denied in Clay: the retry sends a new publish, and never approves the denied one", async () => {
+    await sentBefore(APPROVAL_LOST, { held: true });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    const held = request();
+    const approvals = () => sends(`"approvals","approve","${held}"`);
+    const before = approvals();
+    clayShows.decision = "denied";
+    // gw reads Clay only when it runs, so until then the step still asks.
+    expect(nextStep(t.f, now()).needsHuman).toBe(true);
+    delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+    resetForRetry(t.f, ref);
+    await go();
+    expect([now().status, published(), approvals()]).toEqual(["done", 1, before]);
+  });
+
+  test("two publishes without an answer: each has to be recorded before a retry needs nobody", async () => {
+    await sentBefore(LOST, { times: 2 });
+    record({ value: "C0123" });
+    await stop();
+    record({ noValue: true });
+    const ids = lostIds();
+    expect(ids).toHaveLength(2);
+    const commands = ids.map((id) => `gw client resolve-call acme ${id} did-not-happen`);
+    expect(nextStep(t.f, now())).toMatchObject({ command: commands[0], needsHuman: true, reason: expect.stringContaining(commands.join(" and ")) });
+    resolveInterruptedCall(t.f, "acme", ids[0]!, "did-not-happen", { by: "dana" });
+    const next = nextStep(t.f, now());
+    expect(next).toMatchObject({ command: commands[1], needsHuman: true });
+    expect(next.reason).not.toContain(ids[0]!);
+    resolveInterruptedCall(t.f, "acme", ids[1]!, "did-not-happen", { by: "dana" });
+    expect(nextStep(t.f, now())).toMatchObject({ command: "gw retry acme/old", needsHuman: false });
+  });
+
+  test("the board and the inbox show the step for an earlier publish, once what was owed is recorded", async () => {
+    for (const held of [false, true]) {
+      await sentBefore(held ? APPROVAL_LOST : LOST, { held });
+      record({ value: "C0123" });
+      await stop();
+      record({ noValue: true });
+      const command = held ? "gw retry acme/old" : `gw client resolve-call acme ${lostIds()[0]} did-not-happen`;
+      const pane = renderPlay(t.f, now(), { color: false, width: 400 });
+      const board = nowLines(t.f, now()).map((l) => l.text).join("\n");
+      for (const view of [pane, board]) {
+        expect(view).toContain(command);
+        expect(view).not.toMatch(/Nothing needed|what Publish waited for is recorded/);
+      }
+      const says = held ? "A gw retry before that publishes the play" : "never got a clear answer from Clay";
+      expect([pane.replace(/\s+/g, " "), board]).toEqual([expect.stringContaining(says), expect.stringContaining(says)]);
+      expect(listInbox(t.f)).toMatchObject([{ play: "acme/old", next: command, detail: expect.stringContaining(says) }]);
+      t.cleanup();
+      delete process.env.GW_TWIN_PUBLISH_APPROVAL;
+      ClayTwin.prototype.exec = realExec;
+      setSystemTime();
+      t = tempFactory();
+    }
+  });
 
   test("the board and the inbox say it waits for the person, before Publish has run", async () => {
     await approvedWith(channel);

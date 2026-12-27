@@ -7,7 +7,7 @@ import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { gateBNeeds } from "../core/owed.ts";
 import { isHeld } from "../core/hold.ts";
-import { nextStep, publishNeeds } from "../core/next.ts";
+import { nextStep, publishNeeds, retryPublishes } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -183,8 +183,10 @@ function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, d
       return [`Gate ${g}: review ${g === "A" ? "the plan and its cost" : "what was built and verified"}, then approve or reject.`, ...(maestro ? ["The maestro on the left walks you through it."] : [])];
     }
     case "manual":
-    case "blocked":
-      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, "The full reason is in gw show."];
+    case "blocked": {
+      const first = retryPublishes(f, play);
+      return [`Stopped: ${headline(play.statusMessage ?? "a stage failed", 100)}.`, ...(first ? [`First: ${first}.`] : []), "The full reason is in gw show."];
+    }
     case "done":
       return ["Done."];
     case "stopped":

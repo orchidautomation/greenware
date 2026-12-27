@@ -311,6 +311,12 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /**
+   * What Clay showed when Publish last stopped on what the person owes, after an earlier publish: the live version no play
+   * recorded, and each approval request it read. `gw next` reads it from here, never from the stop's words, which a to-do's
+   * own words are part of.
+   */
+  publishSeen: z.object({ live: z.string().nullable(), requests: z.record(z.string(), z.enum(["undecided", "unread", "approved", "denied", "refused"])) }).optional(),
   /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
   liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()), unsure: z.array(z.string()).optional() }).optional(),
   /** Publish came back to Gate B with this reason: said when the gate asks again, so a gw killed on the way there says it too. */

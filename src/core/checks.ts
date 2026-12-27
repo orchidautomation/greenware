@@ -737,7 +737,7 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
  * what the publish itself failed on, when that passes with time, whatever Clay answered since. `backToGateB`: Gate
  * B's approval doesn't cover what would go live now, so the person is asked again, and `error` is what they are told.
  */
-type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
+type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; seen?: PlayState["publishSeen"]; backToGateB?: true; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -1168,9 +1168,10 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   const waits = play.refusalWaits;
   if (waits && waits.about !== "access" && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
   /** What Clay may have live although gw published nothing: a version nobody recorded, or an earlier publish with no answer. */
+  const requests: NonNullable<PlayState["publishSeen"]>["requests"] = {};
   const elsewhere = (): string | null => {
     if (before.publishedSnapshotId) return `Clay shows ${snap.workflowId} live at snapshot ${before.publishedSnapshotId}${before.publishedSnapshotId === snap.snapshotId ? ", the draft as it was tested" : ""}, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run`;
-    const out = stillOut(f, play, "publish");
+    const out = stillOut(f, play, "publish", requests);
     return out && `${out.what}${/ still (?:go live|publish)/.test(out.what) ? "" : ", so a version may still go live"}. ${out.todo}`;
   };
   const known = () => elsewhere() ?? "Clay shows no version live";
@@ -1180,7 +1181,7 @@ function publishPlay(f: Factory, play: PlayState, owed?: string): PublishResult 
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
   if (owed) {
     const live = elsewhere();
-    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}` };
+    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}`, seen: { live: before.publishedSnapshotId, requests } };
   }
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   found = neverOnAtPublish(f, play);

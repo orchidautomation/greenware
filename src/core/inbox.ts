@@ -21,7 +21,7 @@ import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease, unrun
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
-import { nextStep, publishNeeds, showFirst } from "./next.ts";
+import { nextStep, publishNeeds, retryPublishes, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
 import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
@@ -125,8 +125,10 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
     case "manual":
-    case "blocked":
-      return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next }];
+    case "blocked": {
+      const first = retryPublishes(f, play);
+      return [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped: ${play.statusMessage ?? play.status}`, next, ...(first ? { detail: first } : {}) }];
+    }
     case "running": {
       // The process running it died: nothing moves until someone retries it.
       const run = inspectRun(f, play);
