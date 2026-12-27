@@ -730,7 +730,7 @@ gw run [<client>/<play>] [--detach] [--json]
 
 Advances every ready play, or one. Without a play it also goes on with plays whose [wait is over](/guides/running-plays#when-a-play-waits-by-itself), whose login works again, or whose [run died](/guides/running-plays#when-the-run-itself-died); one that has to wait doesn't hold up the others, and a background process sits its wait out. With a play that waits, it tries now. Under Herdr, makes sure every active play (or the one named) has a live tab. Exits `3` when a play lands `blocked` or `manual`, and `4` when the named play is already running in another process. `--detach` needs a play.
 
-Without a play, one that another `gw` already has is no failure, so several scheduled runs can overlap. It prints a line and the exit code stays `0`; in `--json` the play's result has `ok: true` and `alreadyRunning: true`:
+Without a play, one that another `gw` already has is no failure, so several scheduled runs can overlap. It prints a line and the exit code stays `0`; `--json` lists it in `alreadyRunning` (`ref`, `lease`), which is there only when there is one, and not in `results`, which holds what this run did:
 
 ```txt
 acme/lookalikes-01: another gw already has it (pid 48213 on studio), so this one leaves it alone.

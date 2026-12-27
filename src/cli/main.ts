@@ -1161,19 +1161,20 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
       const ready = listPlays(f).filter((x) => sound(x) && (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
-      /** A play another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. */
-      const driven = (x: PlayRef, lease: PlayBusyError["lease"]) => {
+      /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
+      const alreadyRunning: { ref: string; lease: PlayBusyError["lease"] }[] = [];
+      const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
         if (!io.json) io.print(`${refString(x)}: another gw already has it (pid ${lease.pid} on ${lease.host}), so this one leaves it alone.`);
-        return { command: "run", ref: refString(x), ok: true, alreadyRunning: true, to: playState(loadPlay(f, x)), lease };
+        alreadyRunning.push({ ref: refString(x), lease });
       };
-      const elsewhere = listPlays(f).filter((x) => sound(x) && !isHeld(x) && !ready.some((r) => refString(r) === refString(x))).flatMap((x) => {
-        const run = x.status === "running" ? inspectRun(f, x) : null;
-        return run?.state === "live" && run.lease ? [driven(x, run.lease)] : [];
-      });
-      if (!ready.length && !elsewhere.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      for (const x of listPlays(f).filter((p) => p.status === "running" && sound(p) && !isHeld(p) && !ready.some((r) => refString(r) === refString(p)))) {
+        const run = inspectRun(f, x);
+        if (run.state === "live" && run.lease) leave(x, run.lease);
+      }
+      if (!ready.length && !alreadyRunning.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
-      const results: Record<string, unknown>[] = [...missed("ready"), ...elsewhere];
-      let code = results.length > elsewhere.length ? 3 : 0;
+      const results: Record<string, unknown>[] = missed("ready");
+      let code = results.length ? 3 : 0;
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
@@ -1188,7 +1189,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } catch (e) {
           // Another process took it up first: nothing is wrong.
           if (e instanceof PlayBusyError) {
-            results.push(driven(x, e.lease));
+            leave(x, e.lease);
             continue;
           }
           const c = classify(e);
@@ -1204,7 +1205,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (!io.json && diedLongAgo(x, run)) io.print(`${refString(x)}: ${longDead(x, run)}. To go on: gw retry ${refString(x)}`);
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
+      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(damaged.length ? { damaged } : {}) });
       return code;
     }
     case "wait": {

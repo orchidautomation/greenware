@@ -130,7 +130,8 @@ test("a bare gw run leaves plays another gw already has, says so, and exits 0; t
   // Taken after gw run listed it as ready.
   const one = gw("run");
   expect([one.code, one.out.trim(), one.err.trim()]).toEqual([0, said, ""]);
-  expect(json(gw("run", "--json").out).results).toEqual([expect.objectContaining({ ref, ok: true, alreadyRunning: true, to: { stage: "decompose", status: "ready" }, lease: expect.objectContaining({ pid: process.pid }) })]);
+  // Not a result: this run did nothing with it.
+  expect(json(gw("run", "--json").out)).toEqual({ command: "run", results: [], held: [], alreadyRunning: [{ ref, lease: expect.objectContaining({ pid: process.pid }) }] });
   // Running already when gw run looked.
   const f = loadFactory(root);
   savePlay(f, { ...loadPlay(f, { client: "acme", id: "p-01" }), status: "running" });

@@ -127,7 +127,7 @@ acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
 - `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in (`gw status` exits `1` when a play is damaged), so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
-- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged). With a play named, they exit `4` when another process holds it; `gw run` without one leaves that play alone, exits `0`, and marks its result `alreadyRunning`.
+- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged). With a play named, they exit `4` when another process holds it; `gw run` without one leaves that play alone, exits `0`, and lists it in `alreadyRunning` instead of `results`.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
 ## The inbox digest
