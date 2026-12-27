@@ -67,3 +67,25 @@ export const buildSettings = (f: () => Factory, edit: { code?: string; skip?: bo
   save(ctx.dir, "build.json", built);
   return r;
 };
+
+const OUTPUT = "Run output: held:pending_ae_review";
+/**
+ * The sample Build of an older plan, whose to-dos bring a value only in words: it writes each value a person gave into a
+ * step's code, `as` they gave it or in another form.
+ */
+export const buildValues = (f: () => Factory, as: (value: string) => string = (v) => v): Stage => async (ctx) => {
+  const r = await scripted.runStage(ctx);
+  if (!r.ok) return r;
+  const values = (json(ctx.dir, "setup.json").external as { value: string | null }[]).flatMap((x) => (x.value ? [as(x.value)] : []));
+  const { workflowId, nodes } = json(ctx.dir, "build.json");
+  const node = nodes.find((n: { name: string }) => n.name === OUTPUT);
+  const code = `def handler(context):\n    given = ${JSON.stringify(values)}\n    return {"status": "${ctx.play.id}:held:pending_ae_review", "receipt": context.get_input("run_id") or ""}\n`;
+  for (const args of [["update", workflowId, node.id, "--input", JSON.stringify({ code })], ["get", workflowId, node.id]]) {
+    const x = clayx(["workflows", "nodes", ...args], { factory: f(), client: loadClient(f(), "acme"), stage: "build", play: ctx.play, mode: "twin" });
+    if (x.exitCode !== 0) throw new Error(`${args[0]}: ${x.stderr}`);
+  }
+  return r;
+};
+
+/** The prereqs.json to-dos as an older Plan wrote them, put in place once today's Plan is through. */
+export const olderPlan = (dir: string, external: object[]) => save(dir, "prereqs.json", { ...json(dir, "prereqs.json"), external });

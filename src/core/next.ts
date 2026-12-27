@@ -12,6 +12,7 @@ import { gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandard
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
+import { sendReplan } from "./send-to.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { pickUpStep } from "./pick-up.ts";
 import { gateReviewFiles } from "./review.ts";
@@ -554,7 +555,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           action: missing ? "record_todo" : "reject_gate", command: needs.command, needsHuman: true, review: gateReviewFiles(f, play, "B"),
           reason: missing
             ? `Gate B can't be approved yet: ${missing.key} (${missing.what}) is a value only the user can give. Once it is recorded, Build puts it in${lacks.length ? `, with ${lacks.map((x) => x.name).join(", ")}` : ""}, and Verify tests that draft`
-            : `${missingWords(lacks, "draft").join("; ")}. Gate B can't be approved on this draft: with the user's OK, Build puts ${lacks.length === 1 ? "it" : "them"} in and Verify tests that draft${owed.length ? `. ${owed.map((x) => x.key).join(", ")} still needs them too` : ""}`,
+            : `${missingWords(lacks, "draft").join("; ")}. Gate B can't be approved on this draft: with the user's OK, Build puts ${lacks.length === 1 ? "it" : "them"} in and Verify tests that draft${owed.length ? `. ${owed.map((x) => x.key).join(", ")} ${owed.length === 1 ? "is" : "are"} still open too` : ""}`,
           alternatives: [
             ...(missing ? [{ action: "reject_gate" as const, command: rebuildCommand(play), needsHuman: true, reason: "once every value is recorded: Build puts them in" }] : []),
             ...lacks.flatMap((x): Next[] => (x.notNeeded ? [{ action: "record_todo", command: x.notNeeded, needsHuman: true, reason: `only if the user says that ${notNeededWhen(x)}` }] : [])), reject,
@@ -693,6 +694,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       const lock = play.status === "blocked" && play.stage === "publish" ? /has been publishing since .*, delete (\S+\.lock), then gw retry/.exec(msg)?.[1] : undefined;
       if (lock) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `another machine was publishing for ${play.client} and stopped answering: once the user knows it no longer runs, they delete ${lock}, then retry publishes`, alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }] };
+      }
+      // The stop says the command that reopens it, with why (driftError): that one, whole. A retry repeats the same stop.
+      const says = play.status === "blocked" && play.stage === "publish" ? /^Publish: the reviewed draft can't go live as it is\..*?(gw reopen \S+ --gate B --comment "[^"]*")/.exec(msg)?.[1] : null;
+      if (says) {
+        return { action: "reopen", command: says, needsHuman: true, reason: msg.replace(/^Publish: /, "").replace(`: ${says}`, ""), review: existing(f, play, GATE_B_FILES) };
       }
       const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
       if (unconfirmed) {
@@ -845,6 +851,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       // A Gate B rejection, or a draft Clay won't publish, with no build loop left stops here: only a fresh budget (--from) lets Build go on.
       if (play.status === "manual" && /no build loop left/.test(msg)) {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
+      }
+      // Build was told twice that the plan and a send disagree: only a person can change the plan.
+      const replan = play.status === "manual" && play.stage === "build" ? sendReplan(ref, play.attempts.at(-1)?.errors ?? []) : null;
+      if (replan) {
+        return {
+          action: "reopen",
+          command: replan,
+          needsHuman: true,
+          reason: `${title} couldn't do what the plan says of who gets what (${firstError(play)}). If the plan is wrong: the user reopens Gate A so Plan changes it, then approves again. If it is right, retry`,
+          review: existing(f, play, ["plan.md"]),
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when the plan is right: Build tries again" }, { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" }],
+        };
       }
       if (play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
         // The agent was shown these errors and still couldn't clear them, so a bare retry repeats the same run.

@@ -25,7 +25,7 @@ import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, p
 import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
-import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd } from "../cli/read-to-end.ts";
+import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
@@ -934,7 +934,11 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     if (proposedStandards(f, id).length) {
       const { reviewSheet } = await import("../cli/client-sheet.ts");
       console.log("");
-      if (!(await reviewSheet(f, id, (q) => r.question(q), console.log))) console.log(dim(`Read it again and approve it later: gw client sheet ${id}`));
+      if (!(await reviewSheet(f, id, (q) => r.question(q), console.log, undefined, opts.asker ? undefined : terminalSize))) console.log(dim(`Read it again and approve it later: gw client sheet ${id}`));
+    } else {
+      const { unapprovedLine } = await import("../cli/client-sheet.ts");
+      const line = unapprovedLine(f, id);
+      if (line) console.log(dim(line));
     }
     const ideas = recommendedIdeas(f, id);
     if (ideas.length) console.log(`\nRecommended first plays (prefix+i to start one):\n${ideas.map((x, n) => `  ${n + 1}. ${x}`).join("\n")}`);

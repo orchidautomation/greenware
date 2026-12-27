@@ -94,7 +94,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
   const needs = play.status === "ready" ? publishNeeds(f, play) : null;
   const lines: DetailLine[] = [
-    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : needs ? { text: `${title} waits for you: ${needs}`, tone: "warn" } : { text: pendingWait(play) ? play.statusMessage! : `${title} is next. Nothing needed from you.`, tone: "work" },
+    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : needs ? { text: `${title} waits for you: ${needs}`, tone: "warn" } : { text: (pendingWait(play) && play.statusMessage) || `${title} is next. Nothing needed from you.`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });

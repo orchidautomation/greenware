@@ -32,6 +32,6 @@ export function bringsOf(x: Asked & { engine?: unknown; savedLists?: unknown }):
 /** What a printed command takes the person's answer with. */
 export const ANSWER = "--value '<your answer>'";
 /** Where a credential goes. gw records none, whatever the plan says. */
-export const SECRET_PLACE = "a password, key or token goes into a connection in Clay (Settings > Connections), never to gw or into chat";
+export const SECRET_PLACE = "a password, key or token goes into a connection in Clay, never to gw or into chat";
 /** Said beside a to-do whose plan doesn't say whether it brings a value back. */
-export const UNSAID = `the plan doesn't say whether it brings a value back: if it does, add ${ANSWER}; if not, add --no-value (${SECRET_PLACE})`;
+export const UNSAID = `the plan doesn't say whether it brings a value back: if it does, add ${ANSWER}; if not, add --no-value; ${SECRET_PLACE}`;

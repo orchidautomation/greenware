@@ -76,6 +76,16 @@ const PACKAGES: ReadonlyMap<string, string[]> = catalog.actions.reduce((all, a) 
 /** The packages that have an action, for a place where Clay shows only its key: a tool of a saved Claygent. Empty when nobody knows it. Only simulated Clay (`twin`) has the made-up ones. */
 export const packagesWith = (actionKey: string, twin = false): readonly string[] => PACKAGES.get(actionKey) ?? (twin && TWIN_INSIDE.has(actionKey) ? [TWIN_PACKAGE] : []);
 
+/** Whether a text names a Clay action that is known to send or write outside Clay, by its key alone: `hubspot-create-object`, or an HTTP action with a method that writes. */
+export function namesSend(text: string): boolean {
+  const said = text.toLowerCase().replaceAll("_", "-");
+  if (/(?:^|[^a-z0-9])http(?![a-z0-9])/.test(said) && /\b(?:post|put|patch|delete)\b/.test(said)) return true;
+  return (said.match(/[a-z0-9]+(?:-[a-z0-9]+)+/g) ?? []).some((key) => {
+    const of = HTTP.test(key) ? [] : catalog.actions.filter((a) => a.key === key && a.labels.length);
+    return of.length > 0 && of.every((a) => actionReach(a.package, a.key).reach === "outside");
+  });
+}
+
 const inside = (why: string): ActionReach => ({ reach: "inside", why });
 const outside = (why: string): ActionReach => ({ reach: "outside", why });
 
