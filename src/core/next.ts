@@ -180,7 +180,7 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
 /** The commands a stop's own text names as ways on, whole, in its order. One named without its play or comment gets them. */
 export function waysNamed(play: PlayState, message = play.statusMessage ?? ""): string[] {
   const ref = refString(play);
-  return [...message.matchAll(/\bgw (?:(retry)\b(?:(?: [\w-]+\/[\w-]+)?( --looked \w+))?|(reopen)(?: [\w-]+\/[\w-]+)?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value (?:"[^"]*"|'[^']*')| --no-value)?|client resolve-call \S+ \S+ (?:did-not-happen|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
+  return [...message.matchAll(/\bgw (?:(retry)\b(?:(?: [\w-]+\/[\w-]+)?( --looked \w+))?|(reopen)(?: [\w-]+\/[\w-]+)?(?: --gate ([AB]))(?: --comment ("[^"]*"))?|todo done \S+ [^\s;,]*[^\s;,.](?: --value (?:"[^"]*"|'[^']*')| --no-value)?|client resolve-call \S+ \S+ (?:did-not-happen|happened|"<[^"]*>")|client login [\w-]+)/g)].map((m) =>
     m[1] ? `gw retry ${ref}${m[2] ?? ""}` : m[3] ? `gw reopen ${ref} --gate ${m[4]} --comment ${m[5] ?? '"<what to re-check>"'}` : m[0]);
 }
 

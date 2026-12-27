@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { resetForRetry } from "../src/core/engine.ts";
 import { reopenGate, voidGateB } from "../src/core/gates.ts";
 import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
-import { nextStep } from "../src/core/next.ts";
+import { listInbox } from "../src/core/inbox.ts";
+import { nextStep, waysNamed } from "../src/core/next.ts";
 import { type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { earlierPublishes } from "../src/core/publish-refusal.ts";
 import type { PlayState } from "../src/core/schemas.ts";
@@ -184,6 +185,9 @@ test("a function made long after the conversion had ended is asked about, and re
   const command = next.command!;
   expect(command).toMatch(/^gw client resolve-call acme \S+ happened$/);
   expect(next).toMatchObject({ action: "resolve_call", needsHuman: true, alternatives: [{ action: "retry" }, { action: "stop" }] });
+  // Every view prints that command: a retry alone only stops there again.
+  expect(waysNamed(w.play)).toContain(command);
+  expect(listInbox(w.f)).toMatchObject([{ next: command }]);
   expect(() => reopenGate(w.f, w.ref, { gate: "B", comment: "Make the function trim the domain too" })).toThrow("gw can't tell whether this play's conversion made it");
   resolveInterruptedCall(w.f, "acme", command.split(" ")[4]!, "happened", { by: "dana" });
   await retry(w);
