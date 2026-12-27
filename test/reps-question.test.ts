@@ -779,26 +779,26 @@ test("more than one play waiting with the question: each is named, and every own
  * Every flag of the commands that keep a person's words in git, with an address in the shape the flag takes. `says`: the
  * refusal of a flag that takes only gw's own ids. A flag that isn't here fails the test: add it, with a value it would take.
  */
-const RILEY = "riley@acme.example";
+const RILEY_AT = "riley@acme.example";
 const NEVER = "a client's rules never hold one";
 const FLAGS: Record<string, { there?: () => void; line: (flags: string) => string; flags: Record<string, { value: string; says?: string }> }> = {
   "client standard": {
     line: (flags) => `gw client standard acme alerts.rule${flags.includes("--rule") ? "" : ' --rule "Send alerts to the owner"'}${flags}`,
     flags: {
-      rule: { value: `Send alerts to ${RILEY}`, says: NEVER }, impl: { value: `to ${RILEY}`, says: NEVER }, golden: { value: `companies:7=goes to ${RILEY}`, says: NEVER },
-      "requires-input": { value: `t_abc123:Owner email=${RILEY}`, says: NEVER }, "requires-input-regex": { value: `t_abc123:Owner email=${RILEY}`, says: NEVER },
-      precedes: { value: `t_abc123 before ${RILEY}`, says: NEVER }, "write-switch": { value: `wf_crmsave:${RILEY}=true`, says: NEVER }, uses: { value: RILEY, says: NEVER },
+      rule: { value: `Send alerts to ${RILEY_AT}`, says: NEVER }, impl: { value: `to ${RILEY_AT}`, says: NEVER }, golden: { value: `companies:7=goes to ${RILEY_AT}`, says: NEVER },
+      "requires-input": { value: `t_abc123:Owner email=${RILEY_AT}`, says: NEVER }, "requires-input-regex": { value: `t_abc123:Owner email=${RILEY_AT}`, says: NEVER },
+      precedes: { value: `t_abc123 before ${RILEY_AT}`, says: NEVER }, "write-switch": { value: `wf_crmsave:${RILEY_AT}=true`, says: NEVER }, uses: { value: RILEY_AT, says: NEVER },
     },
   },
-  "client decide": { line: (flags) => `gw client decide acme alerts.to "Riley"${flags}`, flags: { note: { value: `Riley is ${RILEY}` }, entity: { value: RILEY } } },
-  accept: { there: atAudit, line: (flags) => `gw accept acme/p-01 --no-run${flags.includes("--comment") ? "" : ' --comment "Send the alerts to the owner"'}${flags}`, flags: { comment: { value: `Send them to ${RILEY}` }, fix: { value: RILEY, says: "isn't one" } } },
-  "todo done": { there: withTodo, line: (flags) => `gw todo done acme/p-01 slack.alerts${flags}`, flags: { value: { value: `Riley is ${RILEY}` } } },
+  "client decide": { line: (flags) => `gw client decide acme alerts.to "Riley"${flags}`, flags: { note: { value: `Riley is ${RILEY_AT}` }, entity: { value: RILEY_AT } } },
+  accept: { there: atAudit, line: (flags) => `gw accept acme/p-01 --no-run${flags.includes("--comment") ? "" : ' --comment "Send the alerts to the owner"'}${flags}`, flags: { comment: { value: `Send them to ${RILEY_AT}` }, fix: { value: RILEY_AT, says: "isn't one" } } },
+  "todo done": { there: withTodo, line: (flags) => `gw todo done acme/p-01 slack.alerts${flags}`, flags: { value: { value: `Riley is ${RILEY_AT}` } } },
   approve: {
     line: (flags) => `gw approve acme/p-01 --no-run${flags.includes("--gate") ? "" : " --gate A"}${flags.includes("--comment") ? "" : ' --comment "1: champions; 2: hold-their-accounts"'}${flags}`,
     flags: {
-      gate: { value: RILEY }, comment: { value: `Build it, and tell ${RILEY}` }, "waive-field-budget": { value: `${RILEY} said so` }, "waive-field-map": { value: `${RILEY} said so` }, "waive-gold": { value: `${RILEY} said so` },
-      "accept-unverified": { value: `${RILEY} said so` }, "accept-failed": { value: `${RILEY} said so` }, confirm: { value: RILEY }, expect: { value: RILEY }, "max-fanout": { value: RILEY },
-      "allow-table": { value: RILEY }, "ack-live": { value: RILEY }, "ack-todo": { value: RILEY }, "update-audience": { value: RILEY },
+      gate: { value: RILEY_AT }, comment: { value: `Build it, and tell ${RILEY_AT}` }, "waive-field-budget": { value: `${RILEY_AT} said so` }, "waive-field-map": { value: `${RILEY_AT} said so` }, "waive-gold": { value: `${RILEY_AT} said so` },
+      "accept-unverified": { value: `${RILEY_AT} said so` }, "accept-failed": { value: `${RILEY_AT} said so` }, confirm: { value: RILEY_AT }, expect: { value: RILEY_AT }, "max-fanout": { value: RILEY_AT },
+      "allow-table": { value: RILEY_AT }, "ack-live": { value: RILEY_AT }, "ack-todo": { value: RILEY_AT }, "update-audience": { value: RILEY_AT },
     },
   },
 };
@@ -818,7 +818,7 @@ test.each(Object.keys(FLAGS))("gw %s: no flag it takes saves an address unasked"
 });
 
 test("a flag that is added later is read for an address before anybody lists it", () => {
-  const vouched = { typed: [["added-later", `Riley is ${RILEY}`]] as const };
+  const vouched = { typed: [["added-later", `Riley is ${RILEY_AT}`]] as const };
   const o = { nothing: "Nothing was saved", again: "gw", vouched };
   expect(() => refuseClientAddresses(t.f, "acme", [], o)).toThrow("has an email address");
   expect(() => approve({ comment: "1: champions; 2: hold-their-accounts", vouched })).toThrow("has an email address");

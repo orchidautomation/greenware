@@ -376,7 +376,7 @@ test("Gate B says how many companies Clay gave with each tested person, and that
   // The step got only one of two owners, or somebody neither company has: that person goes to the wrong rep.
   for (const used of [[RILEY], [RILEY, DEFAULT], [DEFAULT], [RILEY, SAM, DEFAULT], []]) {
     const line = (await tested([2, { owners: [RILEY, SAM], used }], 2))!;
-    expect([used, line.tone, line.text.includes("The run of 1 tested person used another owner than Clay has on their companies"), line.text.includes(NOT_PROVEN), wrong?.includes("may give a person to the wrong rep")]).toEqual([used, "bad", true, true, true]);
+    expect([used, line.tone, line.text.includes("The run of 1 tested person used another owner than Clay has on their companies"), line.text.includes(NOT_PROVEN), String(wrong).includes("may give a person to the wrong rep")]).toEqual([used, "bad", true, true, true]);
   }
   // Clay lists a company the run didn't get, or has another owner on it: Verify fails, naming the step.
   for (const [person, says] of [[[1, { companies: 3 }], "Clay lists 2 companies of 1 tested person that the run didn't get"], [[1, { owners: [SAM] }], "The run of 1 tested person used another owner than Clay has on their companies, not all of them, or none"]] as [[number, InClay], string][]) {
