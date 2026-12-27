@@ -143,6 +143,9 @@ describe("nothing is guessed", () => {
     }
     // The plan's text has no mark, so any recommendation that doesn't start with the yes is shown.
     for (const [question, recommended] of [["For EU leads: which list?", "the EU list"], ["Seed from the ICP or from closed-won?", "closed-won"], ["Mail customers?", "yes, but only the US ones"]] as const) expect([question, say("yes to all", text(question, recommended))]).toEqual([question, expect.stringContaining(back(question, recommended))]);
+    // On its own: a yes with a condition is no plain yes, and one with what comes along is.
+    expect(say("yes to all", "1. Mail customers? Recommended: yes, but only the US ones.\n")).toContain('1. Mail customers? → "as recommended: yes, but only the US ones"');
+    expect(say("yes to all", "1. Mail customers? Recommended: yes, with an opt-out.\n")).toEqual(["as recommended: yes, with an opt-out"]);
     // On the plan's options, its own mark says what a yes means.
     const customers = (yes?: string) => [decision("customers", "Should we leave customers out?", yes, ["include", "Include them"], ["drop", "Leave them out"]), DATA[2]!];
     for (const yes of [undefined, "drop"]) expect([yes, say("yes to all", customers(yes))]).toEqual([yes, expect.stringContaining(`1. Should we leave customers out? → as recommended: Include them; 2. Which time zone? → as recommended: ${ZONE}`)]);
