@@ -188,6 +188,21 @@ test("B7 skips an agent that is gone from Clay, says so, and judges on the rest"
   expect(await alone("B7")).toEqual(["couldn't tell", expect.stringContaining("Clay gave no usable answer")]);
 });
 
+test("B8 knows a published function by what Clay calls it, in either form of its id, and a table function is none", async () => {
+  const table = { id: "t_theirs1", kind: "table_function", name: "Ptarmigan table" };
+  const steps = ["pass", "All 1 tool steps say what they run; 0 of 1 steps are in the draft too."];
+  // The bare id is what live Clay lists.
+  for (const id of ["wf_theirs1", "workflow:wf_theirs1"]) {
+    clay({ others: 1, functions: [table, { id, kind: "workflow_function", name: "Ptarmigan check" }] });
+    expect([id, ...(await alone("B8"))]).toEqual([id, ...steps]);
+    // `workflows get` finds a workflow only by its bare id.
+    expect(sent("workflows get")).toEqual([["workflows", "get", "wf_theirs1"]]);
+  }
+  clay({ others: 1, functions: [table, { ...table, id: "function:t_theirs2" }] });
+  expect(await alone("B8")).toEqual(["couldn't tell", "This client has no published workflow function."]);
+  expect(sent("workflows get")).toEqual([]);
+});
+
 /** Part B with a yes to nothing but its counts. */
 const counts = (pick: string | null = "") => {
   const io = person();

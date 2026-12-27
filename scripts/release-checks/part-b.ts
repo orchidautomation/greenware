@@ -1,6 +1,7 @@
 /** Part B: live Clay, read only. Each check settles something an open pull request had to guess. */
 import catalog from "../../src/clay/action-catalog.json" with { type: "json" };
 import { type EntityType, matchFilter, runQuery } from "../../src/clay/twin-records.ts";
+import { bareId, isWorkflowFunction } from "../../src/core/function-contracts.ts";
 import type { Balance } from "./balance.ts";
 import { type Answer, type Clay, data, list, need, type Obj, obj, refusedBy, said, shown, SOQL, within } from "./clay.ts";
 import { type Check, NotRun, type Outcome, type Ran, type Recorder, saw, Skipped } from "./record.ts";
@@ -352,7 +353,9 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
 
   await check(C.published, async (ran): Promise<Outcome> => {
     const [functions] = await clay.asked(ran, [["functions", "list", "--filter", "source=custom", "--limit", "100"]]);
-    const wf = data(need(functions!, "list its functions")).map(id).find((x) => x.startsWith("workflow:"))?.slice("workflow:".length);
+    // Clay lists a workflow function by its bare id and says what it is in `kind`. `workflows get` takes only the bare id.
+    const found = data(need(functions!, "list its functions")).find((f) => isWorkflowFunction({ id: id(f), ...(typeof f.kind === "string" ? { kind: f.kind } : {}) }));
+    const wf = found && bareId(id(found));
     if (!wf) return { verdict: "couldn't tell", why: "This client has no published workflow function." };
     const [workflow] = await clay.asked(ran, [["workflows", "get", wf]]);
     const snapshot = obj(need(workflow!, "show the function").json).publishedSnapshotId;
