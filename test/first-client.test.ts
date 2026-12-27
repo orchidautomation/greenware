@@ -151,7 +151,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
   };
 
   test("every line gw suggests is taken when it is typed as printed, and stray words are never a rule, whatever is open", async () => {
-    const typed = ["help", "research", "1", "option 2", "9", RILEY, "300-900", "HVAC companies with 300-900 employees", "no idea", "ask Dana, 200-2000 employees"];
+    const typed = ["help", "research", "1", "option 2", "9", RILEY, "300-900", "HVAC companies with 300-900 employees", "no idea", "wait for Dana, 200-2000 employees"];
     const suggested = new Set<string>();
     for (const [size, rep, rule] of [[1, 1, 1], [1, 1, 0], [1, 0, 1], [1, 0, 0], [0, 1, 1], [0, 1, 0], [0, 0, 1], [0, 0, 0]].map((x) => x.map(Boolean))) {
       fresh({ size, rep, rule });
@@ -172,7 +172,7 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     }
     // While the prompt names a question, a bare number is its answer: what is asked back is which line the others are for.
     expect([...suggested].map((x) => x.replace(/=Research: .*/, "=Research: …")).sort()).toEqual([
-      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}=HVAC companies with 300-900 employees`, `${SIZE}="ask Dana, 200-2000 employees"`, `${SIZE}=research`,
+      `${REP}=1`, `${REP}=${RILEY}`, `${SIZE}="HVAC companies with 300-900 employees"`, `${SIZE}="wait for Dana, 200-2000 employees"`, `${SIZE}=research`,
       "rules.customer.definition=1", "rules.customer.definition=Research: …",
     ].sort());
   });
@@ -190,8 +190,8 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     expect(loadStandards(g, "initech").find((x) => x.key === "icp.company.default")!.rule).toStartWith(CLAY);
   });
 
-  test("the size question takes a source's name and a whole rule, and a line about the reading isn't shown for either", async () => {
-    for (const [words, rule] of [["Clay", CLAY], ["research", "Field service businesses in North America"], ["HVAC companies with 300-900 employees", "HVAC companies with 300-900 employees"]] as const) {
+  test("the size question takes a source's name and a whole rule in double quotes, and a line about the reading isn't shown for either", async () => {
+    for (const [words, rule] of [["Clay", CLAY], ["research", "Field service businesses in North America"], ['"HVAC companies with 300-900 employees"', "HVAC companies with 300-900 employees"]] as const) {
       fresh({ size: true });
       const r = await prompt([words, ""]);
       expect([words, r.done, /icp\.check_\d was:/.test(r.said), r.said.includes("Changed with it")]).toEqual([words, true, false, false]);
@@ -203,13 +203,13 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     for (const words of ["help", RILEY, "300-900"]) expect(approve(g, "initech", { expect: hash, corrections: [`${SIZE}=${words}`] })).rejects.toThrow(`next: gw client approve initech --expect ${hash} --correct "${SIZE}=<1 or 2>"`);
   });
 
-  test("a sentence that asks or doubts is no rule until it is in double quotes, and gw prints that line", async () => {
-    const DOUBT = "ask Dana, 200-2000 employees";
+  test("a size with other words around it is no rule until it is in double quotes, and gw prints that line", async () => {
+    const DOUBT = "wait for Dana, 200-2000 employees";
     const saved = () => loadStandards(g, "initech").find((x) => x.key === "icp.company.default")?.rule;
     // The one open question: asked again, and the words in quotes are taken as they are.
     fresh({ size: true });
     const one = await prompt([DOUBT, `"${DOUBT}"`, ""]);
-    expect(one.said).toMatch(/Not taken: .*reads as a question or a doubt.*Which company size is right\?.*put them in double quotes/);
+    expect(one.said).toMatch(/Not taken: .*has other words around the size.*Which company size is right\?.*put them in double quotes/);
     expect([one.done, one.said.includes(`now: ${DOUBT}`), saved()]).toEqual([true, true, DOUBT]);
     // Beside others gw prints the line whole.
     fresh({ size: true, rep: true });
@@ -222,11 +222,25 @@ describe("a first client on the twin, from gw start to the live workflow", () =>
     const { hash } = buildSheet(g, "initech");
     const said = await approve(g, "initech", { expect: hash, corrections: [`${SIZE}=${DOUBT}`] }).then(() => "", (e: Error) => e.message);
     expect([saved(), said]).toEqual([undefined, expect.stringContaining(`next: gw client approve initech --expect ${hash} --correct "${SIZE}=<1 or 2>"`)]);
-    const command = /With your exact words as the rule:\n {2}gw (.*)/.exec(said)![1]!;
-    const args = Bun.spawnSync(["bash", "-c", `printf '%s\\0' ${command}`]).stdout.toString().split("\0").slice(0, -1);
-    expect(args.at(-1)).toBe(`${SIZE}="${DOUBT}"`);
-    await approve(g, "initech", { expect: hash, corrections: [args.at(-1)!] });
-    expect(saved()).toBe(DOUBT);
+    expect(said).toContain("With your exact words as the rule:\n  gw client approve");
+  });
+
+  test("the lines gw prints with a person's exact words are safe to paste, whatever signs the words hold", async () => {
+    const SIGNS = "hold on, \"Dana\" said $HOME, $(echo ran) and `echo ran` aren't \\ it! 200-2000 employees";
+    const saved = () => loadStandards(g, "initech").find((x) => x.key === "icp.company.default")?.rule;
+    // At gw's own prompt no shell reads the line.
+    fresh({ size: true, rep: true });
+    const { lines } = await prompt([SIGNS, null]);
+    expect(lines).toEqual([`${SIZE}="${SIGNS}"`]);
+    expect([(await prompt([lines[0]!, ""])).done, saved()]).toEqual([true, SIGNS]);
+    // In a shell, the command as the CLI prints it, with the shell's own `!` on.
+    fresh({ size: true });
+    const { hash } = buildSheet(g, "initech");
+    const { err } = gwIn(g.root, "client", "approve", "initech", "--expect", hash, "--correct", `${SIZE}=${SIGNS}`);
+    const command = /With your exact words as the rule:\n {2}(gw .*)/.exec(err)?.[1] ?? err;
+    const shell = `gw() { bun "$MAIN" "$@"; }\nset -o history -o histexpand\n${command}\n`;
+    const r = Bun.spawnSync(["bash"], { stdin: Buffer.from(shell), env: { ...process.env, MAIN: join(import.meta.dir, "..", "src", "cli", "main.ts"), GW_HOME: g.root, NO_COLOR: "1" } });
+    expect([command, r.exitCode, saved()]).toEqual([command, 0, SIGNS]);
   });
 
   test("no email address reaches a client's standards: not typed, not from Clay, not proposed", async () => {
@@ -439,19 +453,15 @@ describe("two sources for one size", () => {
     for (const typed of [options[0]!, "200-2,000", "200 to 2000 employees"]) expect(answer(typed)).toEqual({ rule: CLAY, clays: true });
     for (const typed of [options[1]!, "50-1000"]) expect(answer(typed)).toEqual({ rule: RESEARCH, clays: false });
     expect(answer("300-900")).toEqual({ alone: "Field service businesses, mid-market (about 300–900 employees)" });
-    for (const typed of ["1", "1.", "Option 1", "Clay", "clay's business context", "I think Clay's 200-2,000 employees is right"]) expect([typed, answer(typed)]).toEqual([typed, { rule: CLAY, clays: true }]);
+    for (const typed of ["1", "1.", "Option 1", "Clay", "clay's business context", "I think Clay's is right"]) expect([typed, answer(typed)]).toEqual([typed, { rule: CLAY, clays: true }]);
     for (const typed of ["2", "2)", "research", "the research", "use research's size"]) expect([typed, answer(typed)]).toEqual([typed, { rule: RESEARCH, clays: false }]);
-    for (const typed of ["help", "3", "yes", "both", RILEY, "Riley Novak", "not Clay", "Clay or research", "research's 200-2,000", "Clay 50-1,000", "mid-market", "I don't know", "HVAC", "HVAC 7", "not 200-2,000 employees", "?"]) expect([typed, answer(typed)]).toEqual([typed, null]);
-    for (const typed of ["Market research firms with 50-200 employees", "Companies in Canada with 200-2,000 employees"]) expect([typed, answer(typed)]).toEqual([typed, { rule: typed, clays: false }]);
-    for (const typed of ["not sure, maybe 200-2000 employees?", "ask Dana, 200-2000 employees", "neither, 100-500 employees", "HVAC companies with 300-900 employees?", "I don’t know, HVAC with 300-900 employees", "both, 100-500 employees", "none of these, 100-500 employees", "Dana says 200-2000 employees", "could be 200-2000 employees, need to check"]) {
-      expect([typed, answer(typed)]).toEqual([typed, { unsettled: true }]);
+    for (const typed of ["help", "3", "yes", "both", RILEY, "Riley Novak", "not Clay", "Clay or research", "research's 200-2,000", "Clay 50-1,000", "mid-market", "I don't know", "HVAC", "HVAC 7", "?"]) expect([typed, answer(typed)]).toEqual([typed, null]);
+    // Any other word around a size: only double quotes say that all of it is the rule.
+    for (const typed of ["HVAC companies with 300-900 employees", "Companies in Canada with 200-2,000 employees", "Market research firms with 50-200 employees", "hold on, 200-2000 employees", "wait for Dana, 200-2000 employees", "not sure, maybe 200-2000 employees?", "neither, 100-500 employees", "not 200-2,000 employees", "about 200-2,000 employees", "I think Clay's 200-2,000 employees is right", '"Growing" firms with 300-900 employees in "tech"', '5" pipe makers with 300-900 employees']) {
+      expect([typed, answer(typed)]).toEqual([typed, { worded: true }]);
       expect([typed, answer(`"${typed}"`)]).toEqual([typed, { rule: typed, clays: false }]);
     }
-    expect(answer('ask "Dana", 200-2000 employees')).toEqual({ unsettled: true });
-    expect(answer('"ask "Dana", 200-2000 employees"')).toEqual({ rule: 'ask "Dana", 200-2000 employees', clays: false });
+    expect(answer('"200-2,000 employees"')).toEqual({ rule: CLAY, clays: true });
     for (const typed of ["200-2,000 employees?", "Clay?", "maybe Clay's", "maybe?", '"help"', '"not sure"']) expect([typed, answer(typed)]).toEqual([typed, null]);
-    expect(answer('"200-2,000 employees?"')).toEqual({ rule: CLAY, clays: true });
-    for (const typed of ["Task management companies with 300-900 employees, not retail", "Either HVAC or plumbing companies with 300-900 employees", '"Growing" firms with 300-900 employees in "tech"']) expect([typed, answer(typed)]).toEqual([typed, { rule: typed, clays: false }]);
-    expect(answer("HVAC companies with 300-900 employees")).toEqual({ rule: "HVAC companies with 300-900 employees", clays: false });
   });
 });

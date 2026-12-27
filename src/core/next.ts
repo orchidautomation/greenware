@@ -342,7 +342,6 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
   // A kill between a decision's record and the play's move left it half-way (pick-up.ts).
   const pick = pickUpStep(f, play, run);
   if (pick) return pick;
-
   // A list in the plan stops the play before each stage, so a retry would stop in the same place.
   const listed = play.status === "blocked" || play.status === "manual" ? listedAfterGateA(f, play) : null;
   if (listed) {
