@@ -2737,7 +2737,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       goLive: undefined,
       testedDraft: undefined,
       verifiedReportHash: undefined,
-      auditedFiles: undefined,
+      auditedHashes: undefined,
       ...(d.gate === "A" || replans ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
       gateFeedback: feedbackCheckpoint(state, approval, rows),
       buildLoops: loops,
@@ -2856,7 +2856,7 @@ export function replanByItself(f: Factory, ref: PlayRef, why: string, errors: st
   // The failed Builds were of a plan that no Build could finish on, so the next one starts with all its tries.
   const attempts = state.attempts.filter((a) => (a.stage !== "plan" && a.stage !== "build") || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
-  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined, auditedFiles: undefined }, "ready", `Back to Plan by itself: ${why}`);
+  return setStatus(f, { ...state, stage: "plan", attempts, autoApprove: undefined, planAsks: undefined, replanned, gateFeedback: feedbackCheckpoint(state, reopened), testedDraft: undefined, verifiedReportHash: undefined, auditedHashes: undefined }, "ready", `Back to Plan by itself: ${why}`);
 }
 
 const FunctionJournal = z.object({ receipt: z.unknown().optional(), requestId: z.string().optional(), refused: z.boolean().optional() });
@@ -3009,7 +3009,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const refused = waits && snapshotOf(f, state);
   if (refused) clayList(f, state, "publish", "a person reopened a gate", waits.reasons);
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing, decided: decidedAsShown(f, state) } : undefined;
-  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, auditedFiles: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, ...decidedSince(state), stage: back, attempts: kept, buildLoops: 0, autoApprove, refusalWaits: undefined, ...(refused ? { publishRefused: refusedDraft(refused, waits.reasons) } : {}), planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, auditedHashes: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

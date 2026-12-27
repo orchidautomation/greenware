@@ -13,7 +13,7 @@ import type { PlayState } from "./schemas.ts";
 const AUDITED = ["audit.json", "audit.md", "build.json"] as const;
 
 /** Each audited file's own hash as it is on disk now, so a refusal can name the one that changed. A file that can't be read has none. */
-export function auditedFiles(f: Factory, ref: PlayRef): Record<string, string> {
+export function auditedHashes(f: Factory, ref: PlayRef): Record<string, string> {
   return Object.fromEntries(AUDITED.flatMap((file) => {
     try {
       return [[file, sha256([readFileSync(join(playDir(f, ref), file), "utf8")])]];
@@ -25,9 +25,9 @@ export function auditedFiles(f: Factory, ref: PlayRef): Record<string, string> {
 
 /** The audited files that aren't as they were when Audit passed; null when the play has no record of that. */
 export function auditedChanges(f: Factory, play: PlayState): string[] | null {
-  if (!play.auditedFiles) return null;
-  const now = auditedFiles(f, play);
-  return AUDITED.filter((file) => !now[file] || now[file] !== play.auditedFiles![file]);
+  if (!play.auditedHashes) return null;
+  const now = auditedHashes(f, play);
+  return AUDITED.filter((file) => !now[file] || now[file] !== play.auditedHashes![file]);
 }
 
 /**

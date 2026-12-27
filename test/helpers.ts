@@ -7,7 +7,7 @@ import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
-import { auditedFiles } from "../src/core/audited.ts";
+import { auditedHashes } from "../src/core/audited.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { refusalPrinted } from "../src/core/printed.ts";
@@ -211,5 +211,5 @@ export function auditedPlay(f: Factory, play: PlayState): PlayState {
   const dir = playDir(f, play);
   const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n", "build.json": "{}" };
   for (const [name, text] of Object.entries(made)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), text);
-  return { ...play, auditedFiles: auditedFiles(f, play) };
+  return { ...play, auditedHashes: auditedHashes(f, play) };
 }

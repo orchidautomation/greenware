@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from 
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { killedAt } from "./kill.ts";
-import { auditedFiles, auditProblem } from "../src/core/audited.ts";
+import { auditedHashes, auditProblem } from "../src/core/audited.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import { approvalPath, decideGate, gateReview, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
@@ -61,7 +61,7 @@ const auditing = (audit: AuditRecord): Runner => ({
   },
 });
 /** The play as a gw that kept no record of the audit leaves it. */
-const fromOlder = (play: PlayState = now()) => savePlay(t.f, { ...play, auditedFiles: undefined });
+const fromOlder = (play: PlayState = now()) => savePlay(t.f, { ...play, auditedHashes: undefined });
 /** Types a printed line into a shell, as a person pastes it. */
 function paste(line: string) {
   const r = Bun.spawnSync(["sh", "-c", `gw() { bun "${MAIN}" "$@"; }\n${line}`], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1" } });
@@ -71,7 +71,7 @@ function paste(line: string) {
 describe("a file Gate B rests on changes", () => {
   test("nothing changed: approved, and published", async () => {
     t = await factoryAt("gate_b");
-    expect(Object.keys(now().auditedFiles!).sort()).toEqual(["audit.json", "audit.md", "build.json"]);
+    expect(Object.keys(now().auditedHashes!).sort()).toEqual(["audit.json", "audit.md", "build.json"]);
     show();
     approve();
     expect(await advance(t.f, REF, { runner: scripted })).toMatchObject({ status: "done" });
@@ -183,7 +183,7 @@ describe("what an audit asks for is never approved unruled, whoever wrote it", (
     t = await factoryAt("gate_b");
     for (const audit of [ASKS, { ...ASKS, verdict: "pass" } as AuditRecord]) {
       put("audit.json", audit);
-      savePlay(t.f, { ...now(), auditedFiles: auditedFiles(t.f, REF) });
+      savePlay(t.f, { ...now(), auditedHashes: auditedHashes(t.f, REF) });
       show();
       expect(refused()).toContain("because audit.json asks for changes that nobody has ruled on (F1: [safety] It messages people who opted out). To have");
     }
@@ -215,12 +215,12 @@ describe("between Audit passing and Gate B opening", () => {
     // Audit's result is on record, and gw is stopped before the gate opens.
     await killedAt(t.f, REF, "p-01/state.json audit·running success", () => advance(t.f, REF, { runner: scripted, maxSteps: 1 }));
     expect(now()).toMatchObject({ stage: "audit", attempts: expect.arrayContaining([expect.objectContaining({ stage: "audit", outcome: "success" })]) });
-    expect(now().auditedFiles).toBeDefined();
-    const kept = now().auditedFiles;
+    expect(now().auditedHashes).toBeDefined();
+    const kept = now().auditedHashes;
     change("audit.json", { findings: [] });
     savePlay(t.f, { ...now(), stage: "gate_b", status: "ready" });
     const play = await advance(t.f, REF, { runner: scripted });
-    expect(play).toMatchObject({ stage: "gate_b", status: "gate", auditedFiles: kept });
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate", auditedHashes: kept });
     expect(play.statusMessage).toContain("the audit on file can't be approved (gw show says why, with the command)");
     expect(nextStep(t.f, play)).toMatchObject({ action: "reject_gate", needsHuman: true, command: COMMAND });
     show();
@@ -257,7 +257,7 @@ describe("the record goes with the draft it is about", () => {
     refused();
     expect(paste(`${COMMAND} --no-run`)).toMatchObject({ code: 0 });
     expect(now()).toMatchObject({ stage: "verify", status: "ready" });
-    expect(now().auditedFiles).toBeUndefined();
+    expect(now().auditedHashes).toBeUndefined();
     expect(await advance(t.f, REF, { runner: scripted, maxSteps: 10 })).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(auditProblem(t.f, now())).toBeNull();
     show();
@@ -281,7 +281,7 @@ describe("the record goes with the draft it is about", () => {
     approve();
     savePlay(t.f, { ...now(), stage: "publish", status: "blocked" });
     reopenGate(t.f, REF, { gate: "B", comment: "call the sender Sam in every message" });
-    expect(now().auditedFiles).toBeUndefined();
+    expect(now().auditedHashes).toBeUndefined();
     const stop = await advance(t.f, REF, { runner: scripted, maxSteps: 10 });
     expect(stop).toMatchObject({ stage: "gate_b", status: "gate" });
     expect(auditProblem(t.f, stop)).toBeNull();

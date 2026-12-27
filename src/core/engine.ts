@@ -91,7 +91,7 @@ import { closePersonRows, notePersonRows } from "./person-rows.ts";
 import { guardPersonRows, inventedRows, personRowFiles, rememberedInvented, rememberInvented, testCaseErrors, type TestRowFile, writeTestRows } from "./test-rows.ts";
 import { createApprovedSignals, keptSignalsPrompt, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { gateBLiveNote } from "./live-workflows.ts";
-import { auditedChanges, auditedFiles, auditProblem, filesSaid } from "./audited.ts";
+import { auditedChanges, auditedHashes, auditProblem, filesSaid } from "./audited.ts";
 import { confirmGuide, datasetRows, needsSignalEvents, reportHash, verifyRows, verifySources, verifyRunEvidence } from "./verify-evidence.ts";
 import { noteDraftSteps } from "./gate-steps.ts";
 import { addMadeEvents, MADE_EVENTS_STOP, madeEventsPrompt, madeEventsText, noteEvidence, noteMadeInOps } from "./made-events.ts";
@@ -1137,7 +1137,7 @@ function acceptFindingsLocked(f: Factory, ref: PlayRef, d: { comment: string; by
     ...(standing.length ? { accepted: [...standing, ...(rulings.accepted ?? [])] } : {}),
     unruled: unruled.length ? unruled : undefined,
     // Its Audit ran under an older gw, which kept no record: the person's ruling is on the files as they are.
-    ...(play.stage === "audit" && !play.auditedFiles ? { auditedFiles: auditedFiles(f, play) } : {}),
+    ...(play.stage === "audit" && !play.auditedHashes ? { auditedHashes: auditedHashes(f, play) } : {}),
   });
   const ruling = `A person ruled on what ${title} stopped on (${by}): ${comment}`;
   const outcome = (next: PlayState): RulingOutcome => ({
@@ -1157,7 +1157,7 @@ function leaveOldGoLivePass(f: Factory, play: PlayState): PlayState {
     "# Restore the tested draft\n\nAn older Greenware applied golive.md to the draft before Gate B. Go-live edits now apply at Publish, after Gate B approves, and the draft must hold the tested values. Set every value golive.md changes back to its tested value (the left side of each edit), read each node back, and change nothing else.\n",
   );
   appendEvent(f, play, "note", { goLive: "left the pre-Gate B go-live pass; Build restores the tested values" }, play.stage);
-  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, auditedFiles: undefined });
+  return savePlay(f, { ...play, stage: "build", goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, auditedHashes: undefined });
 }
 
 /** A deterministic engine stage (no agent). */
@@ -1529,7 +1529,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     ],
     attemptSeq: totalAttempt,
     // What an earlier Audit passed says nothing once one of the stages it rests on runs again.
-    ...(["build", "verify", "audit"].includes(play.stage) ? { auditedFiles: undefined } : {}),
+    ...(["build", "verify", "audit"].includes(play.stage) ? { auditedHashes: undefined } : {}),
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),
   });
   const round = play.stage === "clarify" ? ` round ${play.clarifyRounds + 1} of ${f.config.maxClarifyRounds}` : "";
@@ -1726,7 +1726,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // Judged on what the agent left, before the engine writes anything: its own write must never make a stale file look fresh.
   // Taken before the result is checked, and saved with its success: whatever writes to one of these files later is seen.
-  const audited = play.stage === "audit" ? { auditedFiles: auditedFiles(f, play) } : {};
+  const audited = play.stage === "audit" ? { auditedHashes: auditedHashes(f, play) } : {};
   const unrewritten = unrewrittenOutputs(ctx.dir, stamped);
   // Research's agent writes its judgment; the engine writes what it can compute from it (ORCHID-731). What only the
   // agent can put right comes back as errors, in place of the ones the validator would find in the uncompleted file.
