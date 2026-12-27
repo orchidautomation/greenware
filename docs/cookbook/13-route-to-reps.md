@@ -134,7 +134,7 @@ The graph below is the part that finds each record's owner. In a play that hands
 3. **`[GREENWARE] who gets this`** holds the client's list and reads the CRM's answer. It gives `send_to` (their CRM owner ID) and `send_to_email`, or leaves both empty and gives the reason.
 4. **A check** lets a row through only when `send_to` isn't empty. The others end held, with the reason.
 
-The plan says for every step who gets what it sends or writes outside Clay, and Gate A shows it:
+The plan says for every step who gets what it sends or writes outside Clay, and Gate A shows it under `WHO`:
 
 ```txt
 Once live, this acts outside Clay:

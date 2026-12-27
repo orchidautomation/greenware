@@ -154,7 +154,9 @@ function olderGw(play: PlayState): ReviewLine[] {
  * first: the client's decisions the play was made without and, at Gate B, the plan's audiences that hold another number
  * than at Gate A. None of it is in `shownAtGate`'s "warnings", which has the decisions and the numbers by name.
  */
-export const sincePlanLines = (f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] => [...decidedSinceLines(f, play, gate), ...olderGw(play), ...(gate === "B" ? movedAudienceLines(f, play) : [])];
+export const sincePlanLines = (f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] => [...decidedSinceLines(f, play, gate), ...otherSinceLines(f, play, gate)];
+/** Those that are about no decision. */
+export const otherSinceLines = (f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] => [...olderGw(play), ...(gate === "B" ? movedAudienceLines(f, play) : [])];
 
 /**
  * What makes decisions count that came after the play was planned: another yes only says the person has seen them. ""

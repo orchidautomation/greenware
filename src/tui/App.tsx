@@ -5,11 +5,11 @@ import { VERSION } from "../version.ts";
 import type { Factory } from "../core/factory.ts";
 import { listClients } from "../core/factory.ts";
 import { approvalWords, approveWith, decideGate, type HeldWords, holdRulings, holdWords, type OpenedReview, openReview, WordsRefused } from "../core/gates.ts";
-import { askLines, type Consents, withConsents } from "../core/gate-asks.ts";
+import { type Consents, withConsents } from "../core/gate-asks.ts";
 import { wrapColumns } from "../cli/format.ts";
-import { pageOf, rowsOf } from "../cli/read-to-end.ts";
-import { sincePlanLines } from "../core/decided.ts";
-import { gateSummary, plainText } from "../core/review.ts";
+import { pageOf } from "../cli/read-to-end.ts";
+import { type GateBlock, gateBlock } from "../core/gate-block.ts";
+import { type GateLine, gateLines, gateRows, problemRows } from "../cli/gate-view.ts";
 import { approvalSteps, givenWith, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { StepNeeded } from "../core/fsutil.ts";
@@ -125,7 +125,7 @@ interface Taken {
   keys: string[];
   gives: ReturnType<ApprovalStep["gives"]>;
 }
-type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; summary: string[]; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[] } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
+type Mode = { kind: "normal" } | { kind: "answer"; ref: string; qid: string; /** The question as it read when the box opened. */ print: string } | { kind: "reject"; ref: string; gate: "A" | "B"; /** The questions as they read when the box opened (questionsPrint). */ print: string | null; /** Where a replan goes. */ to?: string } | { kind: "approve"; ref: string; gate: "A" | "B"; /** The gate block, and its details once they are asked for. */ summary: GateLine[]; details: GateLine[]; more: boolean; /** What it is about, for the row beside the prompt. */ block: GateBlock; hash: string; /** As on a rejection: typing reject here sends the words back. */ print: string | null; /** The review this step is about, kept as shown once approve is typed at its end. */ review: OpenedReview; /** The consents on the list this step showed: typing approve gives exactly these. */ consents: Consents; /** What was typed after "approve", kept until the person chooses what to do with it. */ held?: HeldWords; taken?: Taken } | { /** One thing the approval needs them to take on, asked after "approve" was typed on the review `of` holds. */ kind: "step"; ref: string; of: Extract<Mode, { kind: "approve" }>; stands: boolean; steps: ApprovalStep[] } | { kind: "idea"; client: string } | { /** An idea that names other clients: which one it is for. */ kind: "whose"; client: string; idea: string; others: NamedClient[] };
 
 /**
  * The board. With `client` it is that client's board (`gw board --client <id>`, the first tab of a Herdr
@@ -144,6 +144,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   const [flash, setFlash] = createSignal("");
   /** What a person must read in full (a refusal and its command, which answers changed): it stays until the next key. */
   const [notice, setNotice] = createSignal("");
+  /** The notice that says to read to the end first: gone with the first key that reads on. */
+  let refusal = "";
   /** The first row on screen of what approving does, and whether its last row has been on screen: approve isn't taken before that. */
   const [top, setTop] = createSignal(0);
   const [readAll, setReadAll] = createSignal(false);
@@ -389,7 +391,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       settled.length ? `Your rulings so far: "${settled.join("; ")}"` : "",
       means.length ? `That is: ${means.join("; ")}` : "",
       replaced.length ? `Replaced, and only on record: "${oneLine(replaced.join("; "))}"` : "",
-      words ? `Your words: "${oneLine(words)}"` : "",
+      words && !e.why.includes(oneLine(words)) ? `Your words: "${oneLine(words)}"` : "",
       `${canStand && held.needed ? "Type as is to approve with exactly these words, or another answer to replace them; " : canStand ? "Type as is to approve what this gate shows, your words on record; approve to set them aside and approve; " : open.length ? `Type your ruling on ${open.join(", ")} (${open[0]}: …), or rest as recommended; ` : "Type "}reject to send it back${words || settled.length ? " with them" : ""}; cancel to leave it.`,
     ].filter(Boolean).join("\n"));
   };
@@ -472,6 +474,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       const [client, id] = m.ref.split("/") as [string, string];
       const typed = text.toLowerCase();
       const { held } = m;
+      if (["d", "details"].includes(typed)) {
+        setMode({ ...m, more: !m.more });
+        // Never past a part of the review nobody has read yet.
+        return readAll() ? void setTop(m.more ? 0 : gateRows(m.summary, dims().width - 2).length) : undefined;
+      }
       if (held && ["r", "reject"].includes(typed)) return held.said ? reject(m.ref, m.gate, held.said, m.print) : void setMode({ kind: "reject", ref: m.ref, gate: m.gate, print: m.print });
       if (held && ["c", "cancel"].includes(typed)) return say(`Nothing was decided: ${m.ref} stays at Gate ${m.gate}.`);
       // Words that rule on something without deciding it can't be set aside, here or in the popup. What is still open, the engine refuses.
@@ -497,7 +504,9 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       }
       if (!readAll()) {
         setMode(m);
-        return setNotice(rowsShown() ? "Not approved yet: what approving does goes on below what you see. Press ↓ or PgDn to its end, then type approve." : `Not approved: this terminal is too small to show what approving does. Make it larger, or read it with gw show ${m.ref}, which ends with the command that approves it.`);
+        // The word that will count then: approve alone doesn't settle words that need as is. What they typed stays with it, and on screen.
+        const kept = held ? oneLine([...held.settled, ...held.waiting].join("; ")) : "";
+        return setNotice(refusal = fitsAlone() ? `Not approved yet: what approving does goes on below what you see. Press ↓ or PgDn to its end, then type ${stands ? "as is" : held?.open.length ? `your ruling on ${held.open.join(", ")}` : "approve"}.${kept ? ` Your words are kept: "${kept.length > 160 ? `${kept.slice(0, 160)}…` : kept}"` : ""}` : `Not approved: this terminal is too small to show what approving does. Make it larger, or read it with gw show ${m.ref}, which ends with the command that approves it.`);
       }
       m.review.printed();
       let steps: ApprovalStep[] = [];
@@ -622,11 +631,11 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       } catch (e) {
         return say(`Gate ${gate} can't be approved here: ${(e as Error).message}`);
       }
-      // What is newer than the plan first: on a small screen the Review tab gives way to this step.
-      const summary = [...sincePlanLines(f, row.play, gate).map((l) => plainText(l.text)), gateSummary(f, row.play, gate, now.steps), ...(now.list ? askLines(now.list).map((l) => plainText(l.text)) : [])];
+      const block = gateBlock(f, row.play, gate, now);
+      const summary: GateLine[] = [...gateLines(block), { text: "For every check, setting and id: type d and press Enter", tone: "dim" }];
       setTop(0);
       setReadAll(false);
-      return setMode({ kind: "approve", ref: row.ref, gate, summary, hash: now.hash, review: now, print: questionsPrint(loadQuestions(f, row.play)), consents: now.list ? withConsents(now.list.asks) : {} });
+      return setMode({ kind: "approve", ref: row.ref, gate, summary, details: gateLines(block, "details"), more: false, block, hash: now.hash, review: now, print: questionsPrint(loadQuestions(f, row.play)), consents: now.list ? withConsents(now.list.asks) : {} });
     }
     if (k === "x" && gate && row.play.status === "gate") {
       setDraft(unsent.get(`${row.ref} ${gate}`) ?? "");
@@ -649,7 +658,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
     const all = parts.map((p) => p[1]).join("  ");
     // A narrow pane drops the zero counts: what is there is what you read.
     const stats = name.length + 1 + all.length <= dims().width ? all : parts.filter((p) => p[0]).map((p) => p[1]).join("  ") || "nothing running";
-    const credits = `${m.damaged.length ? "without the damaged plays: " : ""}${m.creditsAtLeast ? "at least " : ""}~${m.creditsEstimatedPerRun} cr/run · ${m.creditsSpent} cr spent in tests `;
+    const credits = `${m.damaged.length ? "without the damaged plays: " : ""}${m.creditsPerRun ? `${m.creditsPerRun} · ` : ""}${m.creditsSpent} cr spent in tests `;
     // A narrow pane keeps the counts and drops the credits (the Cost tab has them).
     return { text: name, stats, credits: name.length + stats.length + credits.length + 2 <= dims().width ? credits : "" };
   };
@@ -686,18 +695,27 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
 
   // The confirm step draws what approving does row by row, so it always knows which rows are on screen.
-  const summaryRows = createMemo((): string[] => {
+  const summaryRows = createMemo(() => {
     const m = mode();
-    return m.kind === "approve" ? rowsOf(m.summary.map((text) => ({ text, style: (row) => ` ${row}` })), dims().width - 2) : [];
+    return m.kind === "approve" ? gateRows([...m.summary, ...(m.more ? m.details : [])], dims().width - 2).map((x) => ({ ...x, text: ` ${x.text}` })) : [];
   });
   const damagedLine = () => (model().damaged.length ? ` ✗ ${model().damaged.length === 1 ? "1 damaged play" : `${model().damaged.length} damaged plays`}, not listed: ${model().damaged.slice(0, 3).map((d) => d.ref).join(", ")}${model().damaged.length > 3 ? ", …" : ""}. next: gw doctor` : "");
   const height = (text: string) => (text ? text.split("\n").reduce((n, line) => n + wrapColumns(line, dims().width).length, 0) : 0);
+  /** What is wrong, beside the prompt: by the end of the review it is off the screen. */
+  const problems = () => { const m = mode(); return m.kind === "approve" ? problemRows(m.block, dims().width - 2) : []; };
   /** Rows left for it beside the header, the tabs, a notice, the line that says where you are in it, and the prompt. The panels above it give way first. */
-  const room = () => dims().height - 3 - height(damagedLine()) - height(notice()) - height(`${prompt()} ${draft()}▏`);
+  const room = () => dims().height - 3 - height(damagedLine()) - height(notice()) - problems().length - height(`${prompt()} ${draft()}▏`);
   /** How many of its rows are on screen: none when so few fit that nobody could read it. */
   const page = () => pageOf(summaryRows(), summaryRows().length <= room() ? room() : room() - 1, top());
   const rowsShown = () => page().rows.length;
-  const scrollSummary = (by: number) => setTop((at) => Math.max(0, Math.min(summaryRows().length - rowsShown(), at + by)));
+  /** Whether it can be read once the notice above it is gone: long words take that place, and only until the next key that scrolls. */
+  const fitsAlone = () => rowsShown() > 0 || pageOf(summaryRows(), room() + height(notice()) - 1, top()).rows.length > 0;
+  const scrollSummary = (by: number) => {
+    if (!rowsShown() && fitsAlone()) return void setNotice("");
+    // It says to read on, and that is what this key does: its rows are the review's again.
+    if (notice() && notice() === refusal) setNotice("");
+    setTop((at) => Math.max(0, Math.min(summaryRows().length - rowsShown(), at + by)));
+  };
   /** The panels stay only where all of it fits under them. */
   const panels = () => mode().kind !== "approve" || room() - summaryRows().length >= LEAST_PANEL;
   // A new width wraps it anew, so a place in it means nothing any more: what isn't read to its end starts over.
@@ -907,14 +925,15 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
       </Show>
       <Show when={mode().kind === "approve"}>
         <box flexDirection="column" flexShrink={0}>
-          <For each={page().rows}>{(row) => <text fg={C.warn} wrapMode="none" height={1}>{row || " "}</text>}</For>
+          <For each={page().rows}>{(row) => <text fg={toneColor(row.tone)} attributes={row.tone === "heading" ? BOLD : 0} wrapMode="none" height={1}>{row.text || " "}</text>}</For>
           <Show when={rowsShown() < summaryRows().length}>
-            <text fg={C.dim} wrapMode="none" height={1}>{fit(rowsShown() ? ` rows ${page().from + 1}-${page().from + rowsShown()} of ${summaryRows().length} · ↓ ↑ PgDn PgUp${readAll() ? "" : " · read to the end to approve"}` : ` too small to show it: gw show ${(mode() as Extract<Mode, { kind: "approve" }>).ref}`, dims().width)}</text>
+            <text fg={C.dim} wrapMode="none" height={1}>{fit(rowsShown() ? ` ${page().from + 1}-${page().from + rowsShown()} of ${summaryRows().length} · ${readAll() ? "↓ ↑ PgDn PgUp" : "PgDn · read to the end to approve"}` : fitsAlone() ? " press ↓ to read what approving does" : ` too small to show it: gw show ${(mode() as Extract<Mode, { kind: "approve" }>).ref}`, dims().width)}</text>
           </Show>
         </box>
         <Show when={!panels()}>
           <box flexGrow={1} />
         </Show>
+        <For each={problems()}>{(p) => <text fg={C.warn} wrapMode="none" height={1}>{` ${p}`}</text>}</For>
       </Show>
       <Show when={mode().kind !== "normal"} fallback={<text fg={C.dim} wrapMode="none" truncate flexShrink={0 /* a long inbox must not squeeze the footer off the screen */}>{footer()}</text>}>
         <box flexDirection="row" height={1}>

@@ -2,12 +2,12 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
-import { costCapWarnings } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
+import { gateWarnings } from "../src/core/gate-block.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -79,8 +79,8 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: false });
   expect(showJson(t.f, play).credits).toMatchObject({ measured: null, data: 7, action: 11, estimated: 18, atLeast: false });
   let text = flat(gw("show", "acme/gates").out);
-  expect(text).toContain("~18/run (7 data + 11 action) estimated");
-  expect(text).toContain("measured credits per run: not measured");
+  expect(text).toContain("Clay's estimate, which no test checked: ~18/run (7 data + 11 action)");
+  expect(text).toContain("One scheduled pass: not known, because no whole test run of this draft has completed");
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: true });
@@ -91,27 +91,41 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 }, 30_000);
 
-test("Gate B and ops.md show what test runs measured: data and action credits, how many runs, and a month at the plan's volume (ORCHID-740)", async () => {
+test("Gate B and ops.md show what test runs measured: data and action credits, how many runs, and a month only at the draft's own pace (ORCHID-740, ORCHID-784)", async () => {
   const ref = await gateB();
   const play = loadPlay(t.f, ref);
   const m = showJson(t.f, play).credits.measured!;
   expect(m.data).toBeGreaterThan(0);
-  expect(m.perMonth).toBeGreaterThan(0);
+  // The same as on the screen, never the plan's runs times the average.
+  expect([m.perMonth, showJson(t.f, play).credits.live!.month]).toEqual([null, { unknown: expect.stringContaining("Greenware can't tell whether the draft starts as often") }]);
   expect(m.runs).toBeGreaterThan(1);
   const line = `${m.perRun} credits (${m.data} data + ${m.action} action), the mean of ${m.runs} completed test runs`;
   const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain(line);
-  expect(text).toContain(`about ${m.perMonth} credits a month at the plan's`);
+  // Simulated Clay's draft has no schedule, so the plan's runs a month aren't known to be its own.
+  expect(text).toContain("A month, once it is on: can't be told, because Greenware can't tell whether the draft starts as often, and for the same records, as the plan counted on");
+  expect(text).not.toContain("credits a month at the plan's");
 
   // A cap a person set below what was measured is said at Gate B; it doesn't stop the play or ask for --accept-failed.
   const contract = join(playDir(t.f, ref), "contract.json");
-  expect(costCapWarnings(t.f, ref)).toEqual([]);
+  expect(gateCreditWarning(t.f, play, "B")).toBeNull();
   const saved = readFileSync(contract, "utf8");
   const c = JSON.parse(saved) as { assertions: Record<string, unknown>[] };
   c.assertions.push({ ...c.assertions[0], id: "A99", statement: "cost:1/run", goldRef: null });
   writeFileSync(contract, JSON.stringify(c));
-  expect(gateCreditWarning(t.f, play, "B")).toContain(`A99: measured ${m.perRun} credits a run`);
+  const limit = flat(gw("show", "acme/gates").out).match(/Over a cost limit a person set: A99: .*? a person set/)![0];
+  expect(limit).toContain("credits a run, above the 1 a person set");
+  expect(gateCreditWarning(t.f, play, "B")).toContain(limit);
+  expect(showJson(t.f, play).gate!.creditWarning).toContain(limit);
   expect(gateCreditWarning(t.f, play, "B")).toContain("It doesn't stop the play");
+  // Between the average of the tests and the most a run can cost: the review and the JSON say the same.
+  const { average, most, atLeast } = showJson(t.f, play).credits.live!.run;
+  expect([average, most > average, atLeast]).toEqual([m.perRun, true, []]);
+  Object.assign(c.assertions.at(-1)!, { statement: `cost:${average}/run` });
+  writeFileSync(contract, JSON.stringify(c));
+  expect(showJson(t.f, play).gate!.creditWarning).toStartWith(`Warning: May go over a cost limit a person set: A99: about ${average} to ${most} credits a run. Only the lower figure is within the ${average} a person set. It doesn't stop the play`);
+  // The other views give the average, and call it that.
+  expect(flat(gw("show", "acme/gates", "--details").out)).toContain(`${m.perRun}/run, the average of the tests (${m.data} data + ${m.action} action, ${m.runs} runs)`);
   writeFileSync(contract, saved);
 
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Pilot without a backtest", ackNoStandards: true });
@@ -123,7 +137,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   const ref = await gateA();
   const play = loadPlay(t.f, ref);
   const json = showJson(t.f, play);
-  expect(json.gate?.summary.join("\n")).toContain("~40/run · ");
+  expect(json.gate?.summary.join("\n")).toContain("A month, once it is on: about 1,300 credits a month and 40 a run, by the plan");
   expect(json.gate?.summary.join("\n")).toMatch(/creates, in the client's Clay workspace[\s\S]*\d+ fields?: \[GREENWARE\]/);
   for (const file of ["spec.md", "contract.json", "plan.md", "workflow.mmd", "prereqs.json", "requirements.json"]) {
     expect(json.gate?.review).toContain(file);
@@ -131,9 +145,9 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   }
   writeFileSync(join(playDir(t.f, ref), "golive.md"), "# Go-live edits\n- node Send: dry_run true → false\n");
   expect(nextStep(t.f, loadPlay(t.f, ref)).review).toContain("golive.md");
-  const text = flat(gw("show", "acme/gates").out);
+  const text = flat(gw("show", "acme/gates", "--details").out);
   expect(text).toContain("Approving Gate A creates");
-  expect(text).toContain("500 metered credits for the whole play");
+  expect(text).toContain("up to 500 metered credits for all of this play's tests");
 });
 
 test("Gate B is rendered from verification.json, contract.json and audit.json, and prose that disagrees is flagged (GREE-14 #13)", async () => {
@@ -148,9 +162,9 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
   expect(report.assertions[0]!.statement).toBeTruthy();
   expect(report.audit?.verdict).toBe(JSON.parse(readFileSync(join(dir, "audit.json"), "utf8")).verdict);
   expect(report.mismatches).toEqual([]);
-  const text = flat(gw("show", "acme/gates").out);
-  expect(text).toContain("Verification (verification.json):");
-  expect(text).toContain("Audit (audit.json):");
+  const text = flat(gw("show", "acme/gates", "--details").out);
+  expect(text).toMatch(new RegExp(`VERDICT .{0,500}(?:All ${verification.verdicts.length} checks passed|Verify passed ${verification.verdicts.length} checks)`));
+  expect(text).toContain("Audit: passed");
   expect(text).toContain(first.evidence.slice(0, 40));
 
   // The agent's prose says one thing, the engine's record another: the person sees the engine's verdict, and the clash.
@@ -169,7 +183,7 @@ test("Gate B is rendered from verification.json, contract.json and audit.json, a
     console.log = log;
   }
   const popup = lines.join("\n");
-  expect(popup).toContain("Verification (verification.json)");
+  expect(popup).toContain("VERDICT");
   expect(popup).toContain("the engine's record");
   expect(popup).not.toContain("## Summary");
 }, 30_000);
@@ -180,7 +194,7 @@ test("an audit that says pass with a blocker is shown as a problem, not as a cle
   writeFileSync(p, JSON.stringify({ verdict: "pass", findings: [{ area: "safety", severity: "blocker", finding: "writes to prod CRM", fix: "dry run" }] }));
   const report = showJson(t.f, loadPlay(t.f, ref)).gate!.report!;
   expect(report.problems.join("\n")).toContain("audit.json says pass but lists a blocker");
-  expect(flat(gw("show", "acme/gates").out)).toContain("F1 blocker [safety] writes to prod CRM");
+  expect(flat(gw("show", "acme/gates").out)).toContain("Audit F1 blocker (safety): writes to prod CRM");
 }, 30_000);
 
 test("the maestro offers accept or --fix only where the engine takes them (GREE-14 #16, GREE-17 #9)", async () => {
@@ -230,8 +244,7 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   expect(loadPlay(t.f, ref).stage).toBe("gate_a");
   // The recorded spec cites Q1 (so validation passes) but states the default the person overrode.
   const summary = showJson(t.f, loadPlay(t.f, ref)).gate!.summary.join("\n");
-  expect(summary).toContain("Your answers, and how spec.md and plan.md say they apply them:");
-  expect(summary).toContain("Q1 you: US + UK, 100-500 employees");
+  expect(summary).toContain("Check what became of your answer to Q1: US + UK, 100-500 employees");
   expect(summary).toMatch(/spec\.md: Q1, hard filters: US \+ Canada, 50-1000 employees.*doesn't repeat your answer/);
   expect(summary).toContain("Q4 you: Route by territory: AMER to Dana, EMEA to Sam");
   expect(summary).toMatch(/spec\.md: Q4, the person's answer: Route by territory: AMER to Dana, EMEA to Sam\n/);
@@ -242,19 +255,15 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   expect(flat(gw("show", "acme/answers").out)).toContain("doesn't repeat your answer: check it applies it");
 }, 30_000);
 
-/** Every line the terminal marks as a warning is in gate.warnings: the same words, whole where the screen shortens them. */
+/** Every line the terminal marks is in gate.warnings, word for word. */
 function missingWarnings(ref: { client: string; id: string }, gate: "A" | "B"): string[] {
-  const play = loadPlay(t.f, ref);
-  const warnings = showJson(t.f, play).gate!.warnings;
-  const shown = gateReviewLines(t.f, play, gate).filter((l) => l.tone === "warn" || l.tone === "bad");
+  const { warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), gate).filter((l) => l.tone === "warn" || l.tone === "bad");
   expect(shown.length).toBeGreaterThan(0);
-  return shown.map((l) => l.text.trim()).filter((line) => !warnings.some((w) => {
-    let at = 0;
-    return line.split("…").every((part) => (at = w.indexOf(part, at)) >= 0);
-  }));
+  return shown.map((l) => l.text.trim()).filter((text) => !warnings.some((w) => w.endsWith(text)));
 }
 
-test("gate.warnings has every warning Gate A shows, whole, with the line it hangs under (ORCHID-764)", async () => {
+test("gate.warnings has every line Gate A marks, whole, with the line it hangs under", async () => {
   t = tempFactory({ gold: true });
   const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
   await advance(t.f, ref, { runner: scripted });
@@ -264,33 +273,30 @@ test("gate.warnings has every warning Gate A shows, whole, with the line it hang
   await advance(t.f, ref, { runner: scripted });
   const dir = playDir(t.f, ref);
   const file = join(dir, "prereqs.json");
-  const long = `${"many reasons ".repeat(20)}and the last word`;
-  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: long }));
-  expect(missingWarnings(ref, "A")).toEqual([]);
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: `${"many reasons ".repeat(20)}and the last word` }));
   t.f.config.maxNewFieldsPerPlay = 0;
+  expect(missingWarnings(ref, "A")).toEqual([]);
   const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
-  // What a yes accepts without a question is no warning on the list, so it is named here, whole as on the gate's list.
-  expect(warnings.find((w) => w.startsWith("Approving also accepts: "))).toMatch(/over this factory's limit of 0: .*and the last word$/);
-  expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain(long);
-  const mine = warnings.filter((w) => w.startsWith("Q1 you: Only Canada"));
-  expect(mine.length).toBeGreaterThan(0);
-  // Whoever explains the answer sees what was asked; the terminal's line stays as it was.
-  expect(summary.join("\n")).not.toContain(theirs);
-  for (const w of mine) expect(w).toContain(theirs);
-  for (const w of mine) expect(w).toContain("(asked: Which hard ICP filters must every lookalike pass (geography, headcount band)?)");
-  expect(summary.join("\n")).not.toContain("(asked:");
+  expect(warnings.find((w) => w.includes("over this factory's limit of 0"))).toEndWith("and the last word");
+  expect(warnings.filter((w) => w.startsWith("Check what became of your answer to Q1: Only Canada")).length).toBeGreaterThan(0);
+  expect(summary.join("\n")).toContain("and the last word");
+  // Whole, as on the gate's list, for whoever explains it.
+  expect(nextStep(t.f, loadPlay(t.f, ref)).gate!.accepts.find((x) => x.kind === "field_budget")?.what).toContain("and the last word");
+  expect(warnings.some((w) => w.includes(theirs))).toBe(true);
 
   writeFileSync(join(dir, "requirements.json"), "{");
   expect(showJson(t.f, loadPlay(t.f, ref)).gate!.warnings[0]).toStartWith("requirements.json can't be read");
 }, 60_000);
 
-test("gate.warnings has every warning Gate B shows, and the build differences the text leaves out (ORCHID-764)", async () => {
+test("gate.warnings has every line Gate B marks, and each planned step the draft left out by name", async () => {
   const ref = await gateB();
   expect(missingWarnings(ref, "B")).toEqual([]);
-  const { summary, warnings, report } = showJson(t.f, loadPlay(t.f, ref)).gate!;
-  expect(report!.planGraph!.differences.length).toBeGreaterThan(6);
-  for (const d of report!.planGraph!.differences) expect(warnings).toContain(`Δ ${d}`);
-  expect(summary.join("\n")).not.toContain('"Rep task: seed AE"');
-  // Building them leaves the text as it was: shortened, and six at most.
-  expect(gateReviewLines(t.f, loadPlay(t.f, ref), "B").filter((l) => l.text.startsWith("  Δ"))).toHaveLength(6);
+  const { block, summary, warnings, report } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  const differences = report!.planGraph!.differences;
+  const dropped = differences.flatMap((d) => /has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
+  expect(dropped.length).toBeGreaterThan(0);
+  for (const name of dropped) expect(warnings.filter((w) => (w.startsWith(`Not built, though you approved it: "${name}"`) || w.startsWith(`Not built: "${name}": `)) && w.includes("Build says: ")), name).toHaveLength(1);
+  // The other differences stand in the details, all of them and whole.
+  for (const d of differences.filter((x) => !x.includes("does not build"))) expect(summary.map((l) => l.trim())).toContain(`Δ ${d}`);
+  expect(warnings).toEqual(gateWarnings(block));
 }, 60_000);

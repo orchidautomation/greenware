@@ -5,6 +5,7 @@ import type { Factory } from "./factory.ts";
 import { type Approved, approvedOf, expectedStopLines, type StopLine, stopReview } from "./expected-stops.ts";
 import { failedBefore } from "./failed-checks.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
+import { firstRuns, publishStarts } from "./first-run.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -237,6 +238,8 @@ function untestedLine(f: Factory, play: PlayState, c: Confirmed): string | null 
   return `Greenware runs no test through the whole draft, because ${u.steps.map((x) => cut(errorShown(x), 300)).join("; ")}.${sent ? " Build was sent this once, and it is still so." : ""}`;
 }
 
+/** What `confirmedInShort` says first when it is so. */
+export const NOTHING = "nothing was confirmed on real records";
 /** The same warning, that nothing was confirmed on real records, and the checks nobody can vouch for, in the few words the popup has room for beside its prompt. */
 export function confirmedInShort(c: Confirmed): string[] {
   const s = c.stopped;
@@ -246,7 +249,7 @@ export function confirmedInShort(c: Confirmed): string[] {
   };
   const weak = (proof: Weakest, words: string) => (c.by[proof].length ? [`${checks(c.by[proof].length)} ${words}`] : []);
   return [
-    ...(c.by.records.length ? [] : ["nothing was confirmed on real records"]),
+    ...(c.by.records.length ? [] : [NOTHING]),
     ...(s ? [failed(s.failed ?? s.rows, s.of, s.kind ? "test row" : "real record", (s.passedLater ?? 0) + (s.morePassedLater ?? 0))] : []),
     ...(s?.others ? [failed(s.others.rows, s.others.of, "other test row", s.others.passedLater)] : []),
     ...(c.runsUnread ? [`${c.runsUnread} test run${c.runsUnread === 1 ? "" : "s"} couldn't be read`] : []),
@@ -267,8 +270,18 @@ function turnsOn(f: Factory, play: PlayState): string | null {
   const triggers = v.triggers.map((t) => `${t.type}${t.audience ? ` on ${t.audience}` : ""}${t.schedule ? `, ${t.schedule}` : ""}`);
   const edits = v.edits.slice(0, 3).map((e) => cut(e, 160));
   if (!triggers.length && !edits.length) return null;
+  const runs = firstRuns(f, play) ?? [];
+  const off = runs.every((r) => r.starts === "hand" || r.starts === "later") ? publishStarts(runs) : null;
+  if (off) return `${off.text}.${edits.length ? ` Publishing changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}.` : ""}`;
   const starts = triggers.length ? `Publishing turns on ${triggers.length === 1 ? "its trigger" : `its ${triggers.length} triggers`} (${triggers.join("; ")})` : "Publishing";
   return `${starts}${edits.length ? `${triggers.length ? " and" : ""} changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}` : ""}.`;
+}
+
+/** When nothing was confirmed on real records: what the checks do rest on. Null when Gate B's first line says all there is. */
+export function otherwiseConfirmed(c: Confirmed): string | null {
+  const others = otherCounts(c, false);
+  // "0 of 10" already says that every check is unconfirmed.
+  return c.by.records.length || !others.length || c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
 }
 
 /** Verify's report and the approved files, when it says that a step was meant to stop. */
@@ -299,9 +312,7 @@ export function confirmedLines(f: Factory, play: PlayState, opts: { published?: 
   if (!c) return [];
   const opening = confirmedOpening(f, play, opts);
   if (c.by.records.length) return opening;
-  const others = otherCounts(c, false);
-  // "0 of 10" already says that every check is unconfirmed.
-  const rest = !others.length || c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
+  const rest = otherwiseConfirmed(c);
   const why = (!c.stopped || allPassedLater(c.stopped)) && !untestedLine(f, play, c) && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
   return [...opening, rest, why, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
 }
