@@ -257,8 +257,8 @@ function acceptRules(f: Factory, clientId: string, corrections: Record<string, s
         if (typed === undefined) continue;
         const said = answeredSize(typed, fact.ask.options, inClay, withoutGuessMark(next.rule));
         if (!said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" doesn't answer this. ${fact.ask.question} ${sizeTakes(inClay)}`);
-        if ("alone" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" says only a size, and this rule says who the client sells to. ${fact.ask.question} Answer 1 or 2, or write all of it, for example: ${shown(said.alone)}`);
-        if ("unsettled" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" reads as a question or a doubt, and the answer becomes the rule every play targets by. ${fact.ask.question} ${sizeTakes(inClay)}. To save your exact words anyway, put them in double quotes`);
+        if ("alone" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" says only a size, and this rule says who the client sells to. ${fact.ask.question} Answer 1 or 2, or write all of it in double quotes, for example: "${shown(said.alone)}"`);
+        if ("worded" in said) throw new FactoryError(`rules.${key}: "${shownBack(typed)}" has other words around the size, and what is saved here is the rule every play targets by. ${fact.ask.question} ${sizeTakes(inClay)}. If your words are the rule, put them in double quotes`);
         // The client's own text may hold a stand-in: its address was left out when it was read. A person's may not.
         if (![inClay, withoutGuessMark(next.rule)].includes(said.rule)) refuseStandIn(key, said.rule);
         setStandard(f, clientId, { key, rule: said.rule, implementation: said.clays ? "" : withoutGuessMark(next.implementation), uses: said.clays ? [] : uses.get(key) ?? [], by, vouched: { notASecret: true } });

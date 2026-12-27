@@ -507,7 +507,7 @@ export async function reviewSheet(f: Factory, client: string, ask: (q: string) =
       if (takes(f, sheet, line, beside)) lines.push(line);
       else exact ??= insisted(f, sheet, line, beside);
     }
-    const insist = exact ? [...wrap("To save your exact words as the rule anyway:", width), `  ${exact}`] : [];
+    const insist = exact ? [...wrap("If your words are the rule, type them in double quotes:", width), `  ${exact}`] : [];
     // Every line that takes the words is named: the one they are for may be the fourth.
     const more = lines.slice(3).map((l) => l.slice(0, l.indexOf("=")));
     if (lines.length) return [...warn(`gw can't tell which line that is for. Type it with the line's name${lines.length > 1 ? ", one of these" : ""}:`), ...lines.slice(0, 3).map((l) => `  ${l}`), ...(more.length ? wrap(`${count(more.length, "more line")} ${more.length === 1 ? "takes" : "take"} it too: ${more.join(", ")}. If it is for ${more.length === 1 ? "that one" : "one of those"}, type it the same way: ${more[0]}=<your answer>`, width) : []), ...insist];
