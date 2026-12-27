@@ -96,7 +96,7 @@ export interface TwinWorld {
   /** The simulated CRM's tables, where the workspace has its own (twin-crm.ts holds the small one's). */
   crm?: Record<string, () => Record<string, Value>[]>;
 }
-const SMALL: TwinWorld = { records: SMALL_RECORDS, dealFields: SMALL_DEAL_FIELDS, deals: smallDeals, calls: SMALL_CALLS, signals: [] };
+export const SMALL: TwinWorld = { records: SMALL_RECORDS, dealFields: SMALL_DEAL_FIELDS, deals: smallDeals, calls: SMALL_CALLS, signals: [] };
 let world = SMALL;
 
 /** The records and deal fields of the workspace in use: bindings that follow `enterWorld`, the small workspace outside a call. */

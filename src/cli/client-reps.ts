@@ -1,6 +1,6 @@
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
-import { type AffectedPlay, candidatesLine, changedReps, dealsOf, doubtOf, handsTo, heldReps, loadReps, namelessLine, ownerKey, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen } from "../core/reps.ts";
+import { type AffectedPlay, candidatesLine, changedReps, dealsOf, doubtOf, handsTo, heldReps, loadReps, namelessLine, ownerKey, ownsOf, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen } from "../core/reps.ts";
 import { refuseSecrets } from "../core/secrets.ts";
 import { nextCommand, table } from "./format.ts";
 
@@ -61,7 +61,7 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
 
 export function renderReps(clientId: string, v: RepsView): string {
   const { reps, found } = v.record;
-  const deals = (id: string) => { const o = found?.owners.find((x) => ownerKey(x.ownerId) === ownerKey(id)); return found ? dealsOf(o ?? { won: 0, open: 0 }) : ""; };
+  const deals = (id: string) => { const o = found?.owners.find((x) => ownerKey(x.ownerId) === ownerKey(id)); return !found ? "" : o || !found.source ? dealsOf(o ?? { won: 0, open: 0 }) : ownsOf(found, id); };
   const lines: string[] = [];
   if (v.saved.length) lines.push(`✓ Saved ${v.saved.length} rep${v.saved.length === 1 ? "" : "s"} of ${clientId}. Every play that hands work to a rep uses this list.`, "");
   const gets = (id: string): string => {
@@ -71,13 +71,13 @@ export function renderReps(clientId: string, v: RepsView): string {
   };
   const unknown = unknownOwners(v.record);
   if (reps.length || unknown.length) {
-    lines.push(table(["OWNER ID", "NAME", "WORK EMAIL", "NOW", "DEALS", "CONFIRMED"], [
+    lines.push(table(["OWNER ID", "NAME", "WORK EMAIL", "NOW", found?.source ? "OWNS" : "DEALS", "CONFIRMED"], [
       ...reps.map((r) => [r.ownerId, r.name ?? "", r.email ?? "", gets(r.ownerId), deals(r.ownerId), `${r.by}, ${r.at.slice(0, 10)}`]),
       // The mark is in a column that is never cut: --accept below would save them as active.
       ...unknown.map((o) => [o.ownerId, o.name ?? partlySaid(o)?.name ?? "?", o.email ?? partlySaid(o)?.email ?? "?", o.name && o.email && !o.active ? "held *" : "held", dealsOf(o), o.name && o.email ? `no: from ${o.from}` : partlySaid(o) ? "no: from Clay" : "no"]),
     ]));
-  } else lines.push(found ? `No won or open deal of ${clientId} has an owner.` : `${clientId} has no rep list yet.`);
-  if (found) lines.push("", `Deals read ${found.at.slice(0, 10)}${found.partial ? "; there are more, so the counts are partial" : ""}${found.noOwner ? `. ${found.noOwner} have no owner: a play holds those, with that reason` : ""}.`);
+  } else lines.push(found ? `No ${found.source ? "company" : "won or open deal"} of ${clientId} has an owner.` : `${clientId} has no rep list yet.`);
+  if (found) lines.push("", `${found.source ? `${clientId}'s deals in Clay have no owner, so the owners come from the company field ${found.source.label} (${found.source.field}), read ${found.at.slice(0, 10)}. The counts are companies, not deals` : `Deals read ${found.at.slice(0, 10)}`}${found.partial ? (found.source ? "; there are more owners than these" : "; there are more, so the counts are partial") : ""}${found.noOwner ? `. ${found.noOwner.toLocaleString("en-US")} ${found.source ? "companies " : ""}have no owner: a play holds those, with that reason` : ""}.`);
   for (const p of v.problems) lines.push(`! ${p}.`);
   for (const h of heldReps(reps)) lines.push(`! ${h.why}, so what they own is held. Who takes over? gw client reps ${clientId} --rep '${h.rep.ownerId} = left, <who> takes over'`);
   for (const o of unknown) { const all = doubtOf(o); if (all.length) lines.push(`! Clay ${all.length > 1 ? `names ${all.length} people for owner ${o.ownerId}` : `has who owns ${o.ownerId} as not active`}: ${candidatesLine(all)}. What they own is held until you say who it is.`); }
@@ -99,5 +99,6 @@ export const repsJson = (clientId: string, v: RepsView) => ({
   command: "client reps", client: clientId, saved: v.saved.map((s) => s.ownerId), problems: v.problems, settled: v.settled, plays: v.plays,
   reps: v.record.reps.map((r) => { const h = handsTo(v.record.reps, r); return { ...r, summary: repLine(v.record.reps, r), receives: "to" in h ? h.to.ownerId : null, held: "held" in h ? h.held : null }; }),
   changed: changedReps(v.record).map((x) => ({ ownerId: x.rep.ownerId, now: x.now })),
-  unconfirmed: unknownOwners(v.record), dealsReadAt: v.record.found?.at ?? null, dealsWithoutOwner: v.record.found?.noOwner ?? null,
+  unconfirmed: unknownOwners(v.record), dealsReadAt: v.record.found?.at ?? null, dealsWithoutOwner: v.record.found?.source ? null : v.record.found?.noOwner ?? null,
+  source: v.record.found?.source ? { field: v.record.found.source.field, label: v.record.found.source.label, companiesWithoutOwner: v.record.found.noOwner } : null,
 });

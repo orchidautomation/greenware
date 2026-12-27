@@ -190,7 +190,7 @@ test("simulated Clay: owners of won and open deals with their counts, and a gap 
   expect(loadReps(t.f, "acme").found!.owners).toEqual([{ ownerId: RILEY, won: 2, open: 0 }]);
   const s = repsPart.section(t.f, "acme")!;
   expect(s.facts).toMatchObject([{ key: RILEY, state: "gap", evidence: "Clay doesn't say who it is; 2 won and 0 open deals" }]);
-  expect(s.facts[0]!.ask!.question).toContain(`Who is owner ${RILEY}?`);
+  expect(s.facts[0]!.ask!.question).toContain(`Who is owner ${RILEY} (2 won and 0 open deals)?`);
 });
 
 /** A client whose Clay links its users to their Salesforce owner IDs, as `users external-ids --help` documents. */

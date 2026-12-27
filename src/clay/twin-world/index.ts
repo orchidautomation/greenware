@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { type Factory, loadClient } from "../../core/factory.ts";
 import { type Deal, enterWorld, type TwinWorld } from "../twin-records.ts";
 import { AUDIENCES, DEAL_FIELDS, FIELDS } from "./audiences.ts";
+import { COMPANY_OWNERS, companyOwnersWorld, OWNER_FIELD, usersRead } from "./company-owners.ts";
 import { crmOf } from "./crm.ts";
 import { type Company, generated, type Person, STATED } from "./generate.ts";
 
@@ -12,6 +13,7 @@ import { type Company, generated, type Person, STATED } from "./generate.ts";
  * crm.ts gives the simulated CRM the same accounts, and key.ts holds the right answers. twin.ts loads it through the functions below and needs nothing else from here.
  */
 export const REALISTIC = "realistic";
+export { COMPANY_OWNERS };
 
 const DAY = 24 * 3600_000;
 const midnight = (now: number) => Math.floor(now / DAY) * DAY;
@@ -52,7 +54,7 @@ export function realisticWorld(now = Date.now()): TwinWorld {
 }
 
 /** The world a saved workspace answers from; undefined for the small one, which twin-records.ts holds itself. */
-export const worldOf = (workspace: string): TwinWorld | undefined => (workspace === REALISTIC ? realisticWorld() : undefined);
+export const worldOf = (workspace: string): TwinWorld | undefined => (workspace === REALISTIC ? realisticWorld() : workspace === COMPANY_OWNERS ? companyOwnersWorld() : undefined);
 
 /**
  * Which workspace a saved state began with. A damaged file still answers from its own workspace where its text says which,
@@ -64,7 +66,7 @@ export function savedWorkspace(path: string): string {
     text = readFileSync(path, "utf8");
     return String((JSON.parse(text) as { workspace?: unknown }).workspace);
   } catch {
-    return /"workspace"\s*:\s*"(\w+)"/.exec(text)?.[1] ?? "";
+    return /"workspace"\s*:\s*"([\w-]+)"/.exec(text)?.[1] ?? "";
   }
 }
 
@@ -88,18 +90,21 @@ export function inClientsWorkspace<T>(f: Factory, client: string, read: () => T)
 
 /** What a new state of this workspace starts with, in the twin's own shapes: later calls read, change and archive them as any other. */
 export function startingState(workspace: string): object {
+  if (workspace === COMPANY_OWNERS) return { fields: [OWNER_FIELD] };
   if (workspace !== REALISTIC) return {};
   const at = new Date(midnight(Date.now()) - 200 * DAY).toISOString();
   return { fields: FIELDS, audiences: AUDIENCES.map(({ standing: _s, why: _w, ...a }) => ({ ...a, createdAt: at, updatedAt: at })) };
 }
 
 export const AUDIENCE_PAGE = 50;
+/** The reads that a workspace other than the small one answers itself. */
+export const ownRead = (workspace: string, key: string, read: Read): object | undefined => (workspace === REALISTIC ? worldRead(key, read) : workspace === COMPANY_OWNERS ? usersRead(key) : undefined);
 interface Read { flag: (name: string) => string | undefined; audiences: () => readonly ({ entityType: string; filter: unknown } | null)[] }
 /**
  * The reads twin.ts answers from a recording of the small workspace, answered from this one. Undefined for every other
  * call, and for one with an input Clay refuses, so twin.ts gives the error.
  */
-export function worldRead(key: string, { flag, audiences }: Read): object | undefined {
+function worldRead(key: string, { flag, audiences }: Read): object | undefined {
   const entity = flag("entity-type");
   if (key === "knowledge-hub business-context get") return businessContext();
   if (key === "audiences activities summary") {

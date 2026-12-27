@@ -2503,13 +2503,25 @@ Nothing was approved: acme's rep list hands work to nobody yet. Fill it in with 
 Nothing was approved: question 1 doesn't offer "hold-their-accounts" now, because acme's rep list changed. gw show acme/reps-01 shows what it offers.
 ```
 
-### "Clay gave no name for … deal owners"
+### "reads the deal field `owner_id`, and … deals in Clay have no such field"
+
+```txt
+plan.md reads the deal field `owner_id`, and acme's deals in Clay have no such field. A record's owner is its company's: the company field `sfdc_owner_id` ("Salesforce Owner ID")
+```
+
+This client's deals don't say who owns them, and the plan or a built step filters on a deal owner. It would find nobody, so every row would be held. The stage is told and tries again. At Gate A the line ends with the `gw reject` command that sends the plan back.
+
+### "Who owns …'s accounts: neither deals nor companies have a field for the owner's ID"
+
+Clay holds no owner for this client, so nobody can be proposed. Sync the owner's ID from the CRM to a company or deal field in Clay, then run `gw client reps <client> --refresh`. `more than one company field could hold the owner's ID` means that Greenware doesn't choose between them: add each rep with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
+
+### "Clay gave no name for … owners"
 
 ```txt
 Clay gave no name for 6 deal owners: the deals it holds have only the owner's ID, and it couldn't say whether one of its users is linked to those IDs. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you.
 ```
 
-Greenware asked Clay's own users too, and none could be matched to these owner IDs. Simulated Clay has no users to ask, so it always says this about deals that hold only the ID. Look the IDs up in the CRM, or ask someone who knows the team, and give each a name with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
+The line says `account owners` when the owner IDs come from the companies. Greenware asked Clay's own users too, and none could be matched to these owner IDs. Simulated Clay has no users to ask, so it always says this about deals that hold only the ID. Look the IDs up in the CRM, or ask someone who knows the team, and give each a name with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
 
 At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and what happened to the others:
 

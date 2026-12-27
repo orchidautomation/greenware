@@ -5,17 +5,21 @@ import { join } from "node:path";
 import { PACKAGE_ROOT } from "../src/core/factory.ts";
 import { FIND_NODE, WHO_NODE } from "../src/core/reps.ts";
 
+/** The record's owner where only its company says it. */
+const COMPANY_OWNER = `const record = node("record", { nodeType: "tool", name: "Company record", tools: tool("lookup-audiences-record", { entity_type: lit("companies"), domain: ref("{{domain}}") }), inputSchema: { type: "object", properties: { domain: pin(trig.workflowNodeId, "$.domain") } }, incomingEdges: [{ sourceNode: ppl }] });
+const owner = code("owner", "Account owner", { sfdc_owner_id: pin(record, "$.result.records[0].fields.sfdc_owner_id") }, 'def handler(context):\\n    return {"owner_id": context.get_input("sfdc_owner_id") or ""}\\n', { owner_id: "string" }, [{ sourceNode: record }]);`;
+
 /** One more step, right behind the live-run gate: its settings as source text, which may use pin, ref, lit, owner, who and trig. */
 export interface Extra { name: string; gets: string; spec: string; type?: string }
 
 /**
  * The sample play with its review handed to the account's rep, in the steps knowledge 07 prints: the scenario's own Plan
  * and Build, with them in. `extra` adds steps behind the live-run gate, `big` a check in front of it that stops every
- * row, `between` puts
+ * row, `companyOwner` reads the owner from the company's own record, `between` puts
  * something between that gate and the message, or into the gate itself. `slack: false` leaves the two Slack steps out, and `noRep` those and the steps that say who the rep is.
  * `task: false` leaves the sample's own Clay rep task out, `files` are more that a stage writes (`build/build/notes.md`), and `swaps` changes the text of the scenario's files.
  */
-export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep, between, task = true, files = {}, swaps = [] }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone"; task?: boolean; files?: Record<string, string>; swaps?: readonly (readonly [file: string, from: string, to: string])[] } = {}): string {
+export function handoffPlay({ extra = [], big = false, companyOwner = false, noRep = false, slack = !noRep, between, task = true, files = {}, swaps = [] }: { extra?: Extra[]; big?: boolean; companyOwner?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone"; task?: boolean; files?: Record<string, string>; swaps?: readonly (readonly [file: string, from: string, to: string])[] } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "gw-reps-"));
   const from = join(PACKAGE_ROOT, "fixtures", "scripted", "lookalikes");
   const edit = (path: string, ...swaps: [string, string][]) => {
@@ -35,7 +39,8 @@ export function handoffPlay({ extra = [], big = false, noRep = false, slack = !n
   const also = between === "row" ? 'owner, "$.owner_id"' : between === "someone" ? 'who, "$.send_to"' : null;
   const gate = big ? "Big enough?" : "Live handoff?";
   edit("plan/plan.md", [row("Code: review card", "code", after), [
-    row("Code: review card", "code", "Account owner"),
+    row("Code: review card", "code", companyOwner ? "Company record" : "Account owner"),
+    ...(companyOwner ? [row("Company record", "tool", "Account owner", "nobody")] : []),
     row("Account owner", "code", noRep ? "Live handoff?" : FIND_NODE),
     ...(noRep ? [] : [
       row(FIND_NODE, "code", "Look them up"), row("Look them up", "tool", WHO_NODE, "nobody"), row(WHO_NODE, "code", "Anyone to get it?"),
@@ -67,14 +72,14 @@ const pin = (node: string, path: string) => ({ type: "string", sourceNodeId: nod
 const who_py = readFileSync(".greenware/context/client/reps/who.py", "utf8");
 const outputs = { send_to: "string", send_to_email: "string", rep_name: "string", took_over_from: "string", look_up: "string", reason: "string" };
 const code = (key: string, name: string, properties: object, body: string, outputSchema: object, incomingEdges: object[]): string => node(key, { nodeType: "code", name, code: body, inputSchema: { type: "object", properties }, outputSchema, incomingEdges });
-const owner = code("owner", "Account owner", { domain: pin(trig.workflowNodeId, "$.domain") }, \`def handler(context):\\n    return {"Owner": {"Email": "last.owner@acme.example"}, "owner_id": \${process.env.TEST_OWNERS ?? "{}"}.get(context.get_input("domain"), \${JSON.stringify(process.env.TEST_OWNER ?? "")})}\\n\`, { owner_id: "string", Owner: { type: "object" } }, [{ sourceNode: ppl }]);
+${companyOwner ? COMPANY_OWNER : `const owner = code("owner", "Account owner", { domain: pin(trig.workflowNodeId, "$.domain") }, \`def handler(context):\\n    return {"Owner": {"Email": "last.owner@acme.example"}, "owner_id": \${process.env.TEST_OWNERS ?? "{}"}.get(context.get_input("domain"), \${JSON.stringify(process.env.TEST_OWNER ?? "")})}\\n\`, { owner_id: "string", Owner: { type: "object" } }, [{ sourceNode: ppl }]);`}
 ${noRep ? "" : first}${big ? bigger : ""}const live = node("live-handoff", { nodeType: "conditional", name: "Live handoff?", conditionalMode: "rules", inputSchema: { type: "object", properties: { run_mode: pin(settings, "$.run_mode")${also ? `, also: pin(${also})` : ""} } }, rulesConditionalConfig: { rules: [{ id: "live", name: "Live run", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["run_mode"], operator: "Equal", value: "live" }${also ? ', { type: "BinOp", dataPath: ["also"], operator: "NotEqual", value: "" }' : ""}] } }] }, incomingEdges: [${noRep ? "{ sourceNode: owner }" : big ? '{ sourceNode: big, ruleId: "big" }' : '{ sourceNode: any, transitionId: "someone" }'}] });
 ${slack ? then : ""}${extra.map((x, i) => `node("extra${i}", { nodeType: "${x.type ?? "tool"}", name: "${x.name}", ${x.spec}, incomingEdges: [{ sourceNode: live, ruleId: "live" }] });`).join("\n")}
 const own = new Set(made.map((x) => x.name).filter((x) => !before.has(x)));
 const terminals:`],
     ['"held:pending_ae_review", { sourceNode: ppl }]', '"held:pending_ae_review", { sourceNode: live, isDefaultRoute: true }]'],
     ["...terminals,", "...made.filter((x) => own.has(x.name)),\n...terminals,"],
-    ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the owner" },`]);
+    ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "${companyOwner ? "Company record" : "Account owner"}", reason: "the review card is left out, so the buyers go straight to the owner" },`]);
   if (!task) {
     edit("plan/plan.md", [`${row("Rep task: seed AE", "rep task", "—", "a Clay user")}\n`, ""], ["| Rep task: seed AE, Run output", "| Run output"]);
     edit("build/script.ts", ['{ kind: "node-dropped", node: "Rep task: seed AE", reason: "deferred to the approval re-entry workflow (agreed at Gate A)" },', ""]);

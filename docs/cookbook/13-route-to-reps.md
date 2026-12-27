@@ -48,6 +48,25 @@ Write it in full like this and it is saved. Anything shorter or less clear is sh
 
 Where the deals hold their owner's name and email, or Clay's own users are linked to the CRM's, it also fills in names and emails for you to check, and prints the command that saves them. If they name different people for one owner, it shows each with the deals that say so and picks nobody. A name without an email, or the other way round, is shown as `no: from Clay`: it helps you to say who it is, and is never taken as confirmed. Nobody receives anything until a person has confirmed them.
 
+#### When the deals don't say who owns them
+
+Some workspaces have no owner on their deals: they hold only Clay's own deal fields. Greenware then reads the owner from the companies, when exactly one company field holds it, such as `Salesforce Owner ID`:
+
+```text
+OWNER ID            NAME  WORK EMAIL  NOW   OWNS                                                   CONFIRMED
+005SIM000000002AAA  ?     ?           held  1 company, 1 with a won deal and 1 with an open one    no
+005SIM000000001AAA  ?     ?           held  3 companies, 1 with a won deal and 0 with an open one  no
+
+acme's deals in Clay have no owner, so the owners come from the company field Salesforce Owner ID (sfdc_owner_id), read 2026-12-27. The counts are companies, not deals. 3 companies have no owner: a play holds those, with that reason.
+```
+
+- The numbers are companies. Clay counts them, so Greenware reads no company itself, and the reads are free.
+- Companies with a won or an open deal are counted for the 100 owners with the most companies. The others show only how many companies they own.
+- Clay gives at most 1,000 owners here. With more, the page says that the list isn't complete, and what the others own is held.
+- A play for this client takes each record's owner from its company, and Gate A names the field. A plan or a built step that filters on a deal owner these deals don't have is sent back.
+
+Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`.
+
 | The record's owner | What happens |
 |---|---|
 | On the list, active | They get it |

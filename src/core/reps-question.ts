@@ -57,7 +57,7 @@ export function followReps(f: Factory, ref: PlayRef): boolean {
       savePlay(f, { ...loadPlay(f, play), planAsks, ...(says ? { statusMessage: open ? says.replace(REVIEW_SAYS, NEEDS_RULING_SAYS) : says.replace(NEEDS_RULING_SAYS, REVIEW_SAYS) } : {}) });
       // Owner IDs stay in the question itself: the log says how many.
       const n = Array.isArray(change.now?.owners) ? change.now.owners.length : 0;
-      appendEvent(f, play, "note", { message: `The client's rep list changed, and Gate A's question about it with it: ${!change.now ? "every deal owner is on the list, so it isn't asked" : n ? `it asks about ${n} deal owner${n === 1 ? "" : "s"}` : "it asks who the reps are"}` }, play.stage);
+      appendEvent(f, play, "note", { message: `The client's rep list changed, and Gate A's question about it with it: ${!change.now ? "every owner is on the list, so it isn't asked" : n ? `it asks about ${n} ${n === 1 ? "owner" : "owners"}` : "it asks who the reps are"}` }, play.stage);
       return true;
     });
   } catch (e) {

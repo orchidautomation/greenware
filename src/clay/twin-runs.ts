@@ -518,7 +518,13 @@ function storedValue(name: string, company: Fields, dealFields: Fields[]): { val
   if (own) return { value: company[own] };
   const bare = key.replace(/^(?:deal|opportunity|opp)_/, "");
   const known = deals()[0]!.fields;
-  const field = /(?:^|_)owner(?:_id)?$/.test(key) ? "owner_id" : [key, bare, `${bare}_id`, `is_${bare}`, `opportunity_${bare}`].find((k) => Object.hasOwn(known, k));
+  const owner = /(?:^|_)owner(?:_id)?$/.test(key);
+  // Deals without an owner have none to give. Asked for the account's, it is the company's own.
+  if (owner && !Object.hasOwn(known, "owner_id")) {
+    const at = /^(?:deal|opportunity|opp)_/.test(key) ? undefined : Object.keys(company).find((k) => /_owner_id$/.test(k));
+    return { value: at ? company[at] : null };
+  }
+  const field = owner ? "owner_id" : [key, bare, `${bare}_id`, `is_${bare}`, `opportunity_${bare}`].find((k) => Object.hasOwn(known, k));
   return field ? { value: dealFields[0]?.[field] ?? null } : undefined;
 }
 

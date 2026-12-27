@@ -449,3 +449,20 @@ test("a retest of a tool needs only the values that come from the bad run typed,
     expect({ given, bad: marked(test(alone, "--inputs", JSON.stringify(given))) }).toEqual({ given, bad });
   }
 });
+
+test("where the deals have no owner, an account agent gives the company's own, and none for a deal's", () => {
+  const was = process.env.GW_TWIN_WORKSPACE;
+  process.env.GW_TWIN_WORKSPACE = "company-owners";
+  try {
+    const d = draft({ triggerType: "audience_scheduled", entityType: "ACCOUNT", inputSchema: inputs({ domain: { type: "string" } }) });
+    const agent = d.node({ nodeType: "agent", name: "Read the account", incomingEdges: [{ sourceNode: d.start }] });
+    clay("workflows", "nodes", "create-account-agent", d.wf, agent, "--name", "Reader");
+    const text = { type: "string", description: "A CRM user ID" };
+    clay("workflows", "nodes", "update", d.wf, agent, "--input", JSON.stringify({ outputSchema: { deal_owner: text, account_owner_id: text, owner_id: text } }));
+    const [northwind, initech] = run(d.wf, [{ recordId: 101 }, { recordId: 103 }]) as [string, string];
+    expect(steps(d.wf, northwind, "--node-id", agent)[0]!.stepOutputs).toEqual({ deal_owner: null, account_owner_id: OWNER_ID, owner_id: OWNER_ID });
+    expect(steps(d.wf, initech, "--node-id", agent)[0]!.stepOutputs).toEqual({ deal_owner: null, account_owner_id: null, owner_id: null });
+  } finally {
+    if (was === undefined) delete process.env.GW_TWIN_WORKSPACE; else process.env.GW_TWIN_WORKSPACE = was;
+  }
+});

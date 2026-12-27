@@ -73,6 +73,8 @@ const FoundOwner = z.object({
   ownerId: OwnerId,
   won: Count,
   open: Count,
+  /** How many companies have them as the owner, where that is what Clay holds (`found.source`), and how many of those have a won or an open deal, where that was counted. Companies, never deals: `won` and `open` are 0 then. */
+  companies: z.object({ all: Count, won: Count.optional(), open: Count.optional() }).optional(),
   /** Who Clay says this is, when all it says agrees: a proposal until a person confirms it. */
   name: z.string().min(1).optional(),
   email: z.string().min(3).optional(),
@@ -87,7 +89,9 @@ export type FoundOwner = z.infer<typeof FoundOwner>;
 export const RepsRecord = z.object({
   reps: z.array(Rep),
   /** What the last read of the client's deals found. Null before one worked. */
-  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional() }).nullable(),
+  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional(),
+    /** The company field the owners were read from, for a client whose deals in Clay have no owner. `dealFields`: the fields those deals do have. */
+    source: z.object({ field: z.string().min(1), label: z.string().min(1), dealFields: z.array(z.string()) }).optional() }).nullable(),
   /** Every version of who.py, oldest first, with whose work goes to whom in it, so a draft built on an older one can be judged. */
   versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, to: OwnerId, name: z.string().min(1), email: z.string().min(3) })) })),
   mac: z.string().optional(),
@@ -133,7 +137,7 @@ export const heldReps = (reps: readonly Rep[]): { rep: Rep; why: string }[] => r
 
 /** Owners of won or open deals that no entry covers, the busiest first. What Clay calls one counts only when it reads as a name: "Sam Idris (left)" is a question for a person. */
 export const unknownOwners = (r: RepsRecord): FoundOwner[] => (r.found?.owners ?? []).filter((o) => !repOf(r.reps, o.ownerId))
-  .map((o) => (o.name && notAName(o.name) ? { ownerId: o.ownerId, won: o.won, open: o.open, ...(o.says ? { says: o.says } : {}) } : o));
+  .map((o) => (o.name && notAName(o.name) ? { ownerId: o.ownerId, won: o.won, open: o.open, ...(o.companies ? { companies: o.companies } : {}), ...(o.says ? { says: o.says } : {}) } : o));
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What Clay says of who an owner is
@@ -196,8 +200,11 @@ export function namelessLine(r: RepsRecord): string | null {
   const n = unknownOwners(r).filter((o) => !candidatesOf(o).length);
   if (!n.length) return null;
   const them = n.length === 1 ? "that ID" : "those IDs";
-  return `Clay gave no name for ${n.length === 1 ? `owner ${n[0]!.ownerId}` : `${n.length} deal owners`}: the deals it holds have only the owner's ID, and ${r.found!.users ? `none of its users is linked to ${them}` : `it couldn't say whether one of its users is linked to ${them}`}. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you`;
+  return `Clay gave no name for ${n.length === 1 ? `owner ${n[0]!.ownerId}` : `${n.length} ${ownerWord(r.found)}s`}: ${r.found!.source ? "Greenware reads only the owner's ID from a company" : "the deals it holds have only the owner's ID"}, and ${r.found!.users ? `none of its users is linked to ${them}` : `it couldn't say whether one of its users is linked to ${them}`}. The CRM has the names, but Clay reads them only in a workflow step, and running one isn't free, so Greenware asks you`;
 }
+
+/** What an owner owns in Clay, as the person is asked about them. */
+export const ownerWord = (found: RepsRecord["found"]): string => (found?.source ? "account owner" : "deal owner");
 
 const whoKey = (c: Candidate): string => `${flat(c.name)}|${c.email ?? ""}`;
 /** What stands behind a person Clay names: deals, most of the deals that name anybody, a Clay user, one it has as not active, or a user that is gone. */
@@ -515,22 +522,24 @@ const rows = (r: ClayCallResult | undefined): Raw[] | null => {
 const text = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? visible(String(v)).trim() : "");
 const words = (s: string) => s.replaceAll("HubSpot", "Hubspot").replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/[\W_]+/g, " ").trim().toLowerCase();
 
-interface DealFields { owner: string; name?: string; email?: string }
+interface OwnerFields { owner: string; label: string; name?: string; email?: string }
+/** What a field calls the record it is on, before "owner": an "Account Owner ID" on a deal may be somebody else's, and on a company it is the owner's own. */
+const OWN = { deal: "deal|opportunity|opp", company: "account|company" };
 /** The person a field is about: "Opportunity Owner ID" and "Deal Owner Name" are both the deal's own owner, and "Previous Owner Name" or "HubSpot Owner Email" may be somebody else. */
-const whose = (label: string) => label.replace(/^(?:deal|opportunity|opp) (?=.*\bowner\b)/, "").replace(/^sfdc /, "salesforce ").replace(/ (?:id|(?:full )?name|email(?: address)?)$/, "");
-/** The deal field that holds the owner's ID, and those with that same owner's name and email if the client has them. A choice between several is a person's. */
-function ownerFields(fields: readonly Raw[]): DealFields | string {
-  const named = fields.flatMap((x) => { const id = text(x.id); return id ? [{ id, says: [words(id), words(text(x.name))] }] : []; });
+const whose = (label: string, own: string) => label.replace(new RegExp(`^(?:${own}) (?=.*\\bowner\\b)`), "").replace(/^sfdc /, "salesforce ").replace(/ (?:id|(?:full )?name|email(?: address)?)$/, "");
+/** The field of a deal, or of a company, that holds the owner's ID, and those with that same owner's name and email if the client has them. Null when none does. A choice between several is a person's. */
+function ownerFields(fields: readonly Raw[], on: keyof typeof OWN): OwnerFields | string | null {
+  const named = fields.flatMap((x) => { const id = text(x.id); return id ? [{ id, label: text(x.name) || id, says: [words(id), words(text(x.name))] }] : []; });
   const pick = (re: RegExp) => named.filter((x) => x.says.some((s) => re.test(s)));
-  const ids = pick(/^(?:hubspot |crm |deal |opportunity |opp |sfdc |salesforce )?owner id$/);
-  const owner = ids.length ? ids : pick(/^(?:deal |opportunity )?owner$/);
-  if (!owner.length) return "deals have no field for the owner's ID";
-  if (owner.length > 1) return `more than one deal field could hold the owner's ID (${owner.map((x) => x.id).join(", ")})`;
-  const about = (x: { says: string[] }) => x.says.filter((s) => /\bowner\b/.test(s)).map(whose);
+  const ids = pick(new RegExp(`^(?:(?:hubspot|crm|${OWN[on]}|sfdc|salesforce) )?owner id$`));
+  const owner = ids.length ? ids : pick(on === "deal" ? /^(?:deal |opportunity )?owner$/ : /^(?:account |company )?owner$/);
+  if (!owner.length) return null;
+  if (owner.length > 1) return `more than one ${on} field could hold the owner's ID (${owner.map((x) => x.id).join(", ")})`;
+  const about = (x: { says: string[] }) => x.says.filter((s) => /\bowner\b/.test(s)).map((s) => whose(s, OWN[on]));
   const mine = new Set(about(owner[0]!));
   // Both its ID and its label must be about the owner whose ID this is, and the label must say so: "owner_name" that people now read as "Original AE" was renamed. When that can't be told, or two fit, none is read.
   const one = (re: RegExp) => { const x = pick(re).filter((y) => re.test(y.says[1] || y.says[0]!) && about(y).every((w) => mine.has(w))); return x.length === 1 ? x[0]!.id : undefined; };
-  return { owner: owner[0]!.id, name: one(/\bowner (?:full )?name$/), email: one(/\bowner email(?: address)?$/) };
+  return { owner: owner[0]!.id, label: owner[0]!.label, name: one(/\bowner (?:full )?name$/), email: one(/\bowner email(?: address)?$/) };
 }
 
 /** An owner with everything Clay says of them. Named only when all of it agrees. */
@@ -541,26 +550,22 @@ function settled(o: FoundOwner & { says: OwnerSays[] }): FoundOwner {
   return { ...bare, ...(c && !inDoubt(all) && c.name && c.email ? { name: c.name, email: c.email, from: [c.won + c.open ? `the deals themselves${c.won + c.open < o.won + o.open ? ` (${c.won + c.open} of ${o.won + o.open} say who)` : ""}` : "", c.users ? "Clay's users" : ""].filter(Boolean).join(" and "), ...(c.active ? { active: true as const } : {}) } : {}), ...(says.length ? { says } : {}) };
 }
 
-/** Read who owns the client's won and open deals, and who they are where Clay can say. Free, read-only calls. */
-async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
-  const problems: string[] = [];
-  const read = (calls: string[][]) => clayxReads(calls, { factory: f, client, stage: "human", mode: f.config.clay });
-  const [fieldsResult] = await read([["audiences", "fields", "list", "--entity-type", "deals", "--include-system"]]);
-  const fields = rows(fieldsResult);
-  const picked = fields ? ownerFields(fields) : "the deal fields couldn't be read";
-  if (typeof picked === "string") return [`Who owns ${client.id}'s deals: ${picked}`];
+type Read = (calls: string[][]) => Promise<ClayCallResult[]>;
+/** Owners as Clay holds them, before anything says who they are. */
+interface Owners { owners: Map<string, FoundOwner & { says: OwnerSays[] }>; noOwner: number; partial: boolean; source?: NonNullable<Found>["source"]; problems: string[] }
 
-  const owners = new Map<string, FoundOwner & { says: OwnerSays[] }>();
+/** The owners of the client's won and open deals, from the deals themselves. Why it couldn't, when it couldn't. */
+async function ownersOnDeals(clientId: string, picked: OwnerFields, read: Read): Promise<Owners | string> {
+  const owners: Owners["owners"] = new Map();
   let noOwner = 0;
   let partial = false;
-  let everyUser = false;
   for (const [kind, where] of [["won", "is_won = true"], ["open", "is_closed = false"]] as const) {
     const ids: string[] = [];
     let cursor = "";
     do {
       const [page] = await read([["audiences", "records", "search-ids", "--query", `select from opportunities where ${where}`, "--limit", String(PAGE), ...(cursor ? ["--cursor", cursor] : [])]]);
       const body = page?.json as { data?: unknown; cursor?: unknown } | undefined;
-      if (page?.exitCode !== 0 || !Array.isArray(body?.data)) return [...problems, `Who owns ${client.id}'s deals: Clay couldn't list the ${kind} deals`];
+      if (page?.exitCode !== 0 || !Array.isArray(body?.data)) return `Clay couldn't list the ${kind} deals`;
       ids.push(...body.data.map(text).filter(Boolean));
       const next = text(body.cursor);
       cursor = next !== cursor ? next : "";
@@ -569,7 +574,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     const batches = Array.from({ length: Math.ceil(ids.length / PAGE) }, (_, i) => ids.slice(i * PAGE, (i + 1) * PAGE));
     for (const answer of batches.length ? await read(batches.map((b) => ["audiences", "records", "get", "--entity-type", "deals", "--ids", b.join(",")])) : []) {
       const deals = rows(answer);
-      if (!deals) return [...problems, `Who owns ${client.id}'s deals: Clay couldn't read the ${kind} deals`];
+      if (!deals) return `Clay couldn't read the ${kind} deals`;
       for (const deal of deals) {
         const values = (deal.fields ?? {}) as Raw;
         const id = text(values[picked.owner]);
@@ -591,7 +596,75 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
       }
     }
   }
-  if (partial) problems.push(`${client.id} has more than ${MAX_DEALS} won or open deals: owners were counted on the first ${MAX_DEALS} of each`);
+  return { owners, noOwner, partial, problems: partial ? [`${clientId} has more than ${MAX_DEALS} won or open deals: owners were counted on the first ${MAX_DEALS} of each`] : [] };
+}
+
+/** Owner IDs read from companies: Clay gives the ones that most companies have first. */
+export const MAX_OWNERS = 1_000;
+/** Owners whose companies with a won or an open deal are counted: two reads each. */
+export const MAX_COUNTED = 100;
+
+/**
+ * The owners of the client's companies, for a client whose deals in Clay have no owner. A workspace can hold a hundred
+ * thousand companies, so no company is read: Clay counts them for each owner, and those with a won or an open deal.
+ */
+async function ownersOnCompanies(clientId: string, picked: OwnerFields, dealFields: readonly Raw[], read: Read): Promise<Owners | string> {
+  const [answer] = await read([["audiences", "fields", "list-values", picked.owner, "--entity-type", "companies", "--limit", String(MAX_OWNERS)]]);
+  const values = rows(answer);
+  if (!values) return `Clay couldn't list who is in the company field ${picked.label} (${picked.owner})`;
+  // Anything but a clear "that is all of them" is not all of them.
+  const partial = (answer!.json as { truncated?: unknown }).truncated !== false;
+  const owners: Owners["owners"] = new Map();
+  /** An owner's ID in each way it is written in Clay, for the counts. */
+  const written = new Map<string, string[]>();
+  let noOwner = 0;
+  for (const v of values) {
+    const id = text(v.value);
+    const n = Number.isSafeInteger(v.count) && (v.count as number) > 0 ? (v.count as number) : 0;
+    if (!OwnerId.safeParse(id).success) {
+      noOwner += n;
+      continue;
+    }
+    const o = owners.get(ownerKey(id)) ?? { ownerId: id, won: 0, open: 0, companies: { all: 0 }, says: [] };
+    o.companies!.all += n;
+    owners.set(ownerKey(id), o);
+    written.set(ownerKey(id), [...(written.get(ownerKey(id)) ?? []), id]);
+  }
+  const problems = partial ? [`Clay gave only the first ${MAX_OWNERS} owners of ${clientId}'s companies, those with the most: the list isn't complete, and what the others own is held`] : [];
+  const has = (id: string) => dealFields.some((x) => text(x.id) === id);
+  const most = [...owners.entries()].sort((a, b) => b[1].companies!.all - a[1].companies!.all).slice(0, MAX_COUNTED);
+  if (/^\w+$/.test(picked.owner) && has("is_won") && has("is_closed") && most.length) {
+    const counts = most.flatMap(([key]) => ["is_won = true", "is_closed = false"].map((where) => ["audiences", "records", "search-count", "--query", `count from companies where ${picked.owner} in (${written.get(key)!.map((id) => `"${id}"`).join(", ")}) and opportunities.exists(${where})`]));
+    const answers = (await read(counts)).map((r) => { const n = (r.json as { count?: unknown } | undefined)?.count; return r.exitCode === 0 && Number.isSafeInteger(n) ? (n as number) : null; });
+    // Both or neither: half a count would read as "none".
+    most.forEach(([, o], i) => { const [won, open] = [answers[i * 2], answers[i * 2 + 1]]; if (typeof won === "number" && typeof open === "number") o.companies = { ...o.companies!, won, open }; });
+    if (most.some(([, o]) => o.companies!.won === undefined)) problems.push(`Clay couldn't count which companies of ${most.every(([, o]) => o.companies!.won === undefined) ? "these" : "some"} owners have a won or an open deal`);
+    if (owners.size > most.length) problems.push(`Which companies have a won or an open deal was counted for the ${MAX_COUNTED} owners with the most companies`);
+  } else if (most.length) problems.push("Which companies have a won or an open deal wasn't counted: Clay's deals don't say whether they are won or closed");
+  return { owners, noOwner, partial, problems, source: { field: picked.owner, label: picked.label, dealFields: dealFields.map((x) => text(x.id)).filter(Boolean) } };
+}
+
+/** Read who owns the client's won and open deals, or their companies where the deals don't say, and who they are where Clay can say. Free, read-only calls. */
+async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
+  const read: Read = (calls) => clayxReads(calls, { factory: f, client, stage: "human", mode: f.config.clay });
+  const fieldsOf = async (entity: string) => rows((await read([["audiences", "fields", "list", "--entity-type", entity, "--include-system"]]))[0]);
+  const fields = await fieldsOf("deals");
+  if (!fields) return [`Who owns ${client.id}'s deals: the deal fields couldn't be read`];
+  const onDeal = ownerFields(fields, "deal");
+  if (typeof onDeal === "string") return [`Who owns ${client.id}'s deals: ${onDeal}`];
+  let got: Owners | string;
+  if (onDeal) got = await ownersOnDeals(client.id, onDeal, read);
+  else {
+    const companies = await fieldsOf("companies");
+    const onCompany = companies && ownerFields(companies, "company");
+    got = !companies ? "deals have no field for the owner's ID, and the company fields couldn't be read"
+      : !onCompany ? "neither deals nor companies have a field for the owner's ID"
+      : typeof onCompany === "string" ? `deals have no field for the owner's ID, and ${onCompany}`
+      : await ownersOnCompanies(client.id, onCompany, fields, read);
+  }
+  if (typeof got === "string") return [`Who owns ${client.id}'s ${onDeal ? "deals" : "accounts"}: ${got}`];
+  const { owners, noOwner, partial, source, problems } = got;
+  let everyUser = false;
 
   // Asked whatever the deals say: a deal keeps the name it was given, and only this link is about the ID itself.
   if (owners.size) {
@@ -624,10 +697,11 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
       });
     }
   }
-  const sorted = [...owners.values()].map(settled).sort((a, b) => b.won + b.open - (a.won + a.open) || (a.ownerId < b.ownerId ? -1 : 1));
+  const dealt = (o: FoundOwner) => (o.companies ? (o.companies.won ?? 0) + (o.companies.open ?? 0) : o.won + o.open);
+  const sorted = [...owners.values()].map(settled).sort((a, b) => dealt(b) - dealt(a) || (b.companies?.all ?? 0) - (a.companies?.all ?? 0) || (a.ownerId < b.ownerId ? -1 : 1));
   withClientLock(f, client.id, () => {
     const before = loadReps(f, client.id);
-    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}) } }, before);
+    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}), ...(source ? { source } : {}) } }, before);
   });
   return problems;
 }
@@ -642,7 +716,18 @@ export const DECIDE_LATER = "decide later";
 const settlesNothing = (words: string): boolean => [HOLD_FOR_NOW, DECIDE_LATER].includes(words.trim().toLowerCase());
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-export const dealsOf = (o: Pick<FoundOwner, "won" | "open"> | undefined): string => (o ? `${o.won} won and ${plural(o.open, "open deal")}` : "no won or open deals");
+/** What an owner owns, in the unit it was counted in: deals, or companies where the deals don't say who owns them. */
+export function dealsOf(o: Pick<FoundOwner, "won" | "open" | "companies"> | undefined): string {
+  if (!o) return "no won or open deals";
+  if (!o.companies) return `${o.won} won and ${plural(o.open, "open deal")}`;
+  const { all, won, open } = o.companies;
+  return `${all === 1 ? "1 company" : `${all.toLocaleString("en-US")} companies`}${won === undefined ? "" : `, ${won.toLocaleString("en-US")} with a won deal and ${open!.toLocaleString("en-US")} with an open one`}`;
+}
+/** The same for an owner ID, which the last read may not have met. */
+export function ownsOf(found: Found, ownerId: string): string {
+  const o = found?.owners.find((x) => sameOwner(x.ownerId, ownerId));
+  return o || !found?.source ? dealsOf(o) : found.partial ? "not among the owners Clay gave" : "no companies";
+}
 
 /** What happens to the work of a confirmed rep whom Clay now calls someone else, for as long as nobody answers. */
 export function untilChosen(reps: readonly Rep[], rep: Rep): string {
@@ -687,7 +772,7 @@ const wordsOf = (reps: readonly Rep[], rep: Rep): string => {
 function section(f: Factory, clientId: string): SheetSection | null {
   const r = loadReps(f, clientId);
   if (!r.found && !r.reps.length) return null;
-  const counts = (id: string) => dealsOf(r.found?.owners.find((o) => sameOwner(o.ownerId, id)));
+  const counts = (id: string) => ownsOf(r.found, id);
   const noneLeft = heldReps(r.reps);
   const changed = changedReps(r);
   const keys = keysOf(r);
@@ -709,12 +794,12 @@ function section(f: Factory, clientId: string): SheetSection | null {
       const doubt = doubtOf(o);
       if (doubt.length) {
         const why = doubt.length > 1 ? `Clay names ${doubt.length} people` : "Clay has them as not active";
-        return { key, says: `${o.ownerId} isn't on the list, and ${why}: ${doubt.map(personOf).sort().join("; ")}. What they own is held`, evidence: `Clay says: ${candidatesLine(doubt)}; ${dealsOf(o)} in all`, state: "gap", asOf: r.found!.at,
+        return { key, says: `${o.ownerId} isn't on the list, and ${why}: ${doubt.map(personOf).sort().join("; ")}. What they own is held`, evidence: `Clay says: ${candidatesLine(doubt)}; ${dealsOf(o)}${o.companies ? "" : " in all"}`, state: "gap", asOf: r.found!.at,
           ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
       }
       if (o.name && o.email) return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at };
       const said = candidatesOf(o);
-      return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId}? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
+      return { key, says: `${o.ownerId} isn't on the list, so what they own is held`, evidence: `${said.length ? `Clay says only: ${candidatesLine(said)}` : "Clay doesn't say who it is"}; ${dealsOf(o)}`, state: "gap", asOf: r.found!.at, ask: { question: `Who is owner ${o.ownerId} (${dealsOf(o)})? Write ${REP_FORM}`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM } };
     }),
   ];
   // Counts and dates move on their own; what a person approves is who each owner is.
