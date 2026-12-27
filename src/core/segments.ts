@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { clayx, type ClayCallOptions, ClayUnavailableError, definitelyNotAccepted, throwIfClayUnavailable } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
+import { listConditions, listError } from "./filter-lists.ts";
 import { badFileError, nowIso, readJson, sha256, writeJson } from "./fsutil.ts";
 import { canonical, signRecord, verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
@@ -23,8 +24,8 @@ function readContract(dir: string) {
 
 export function validateSegmentContract(dir: string): string[] {
   try {
-    readContract(dir);
-    return [];
+    // Kept with the play, so the people in the filter aren't named.
+    return listConditions(readContract(dir).contract.filter).map((c) => listError("segment.json: the filter", c, false));
   } catch (e) {
     return [(e as Error).message];
   }

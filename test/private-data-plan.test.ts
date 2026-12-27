@@ -3,13 +3,15 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { AUDIENCES_FILE, TARGETS_FILE } from "../src/core/audience-resolution.ts";
 import { lostRecipes, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
-import { advance } from "../src/core/engine.ts";
+import { advance, gateBMessage } from "../src/core/engine.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { matchFilter, RECORDS } from "../src/clay/twin-records.ts";
 import { listValueErrors } from "../src/core/filter-lists.ts";
 import { decideGate, gateHash, isGateApproved, reopenGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { audienceLines } from "../src/core/filter-words.ts";
+import { gateReplan, inFlightReplans } from "../src/core/gate-replan.ts";
+import { nextStep } from "../src/core/next.ts";
 import { hideFilter } from "../src/core/kept-filter.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -66,6 +68,7 @@ describe("gw show says what each audience's filter says, and what follows only w
   const or = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", items });
 
   const UNKNOWN = "Fit: gw can't say whom this reaches or leaves out, because Clay's help doesn't say what a list of values does there";
+  const odd = (...values: string[]) => `Fit: gw can't say whom this reaches or leaves out by ${values.map((v) => JSON.stringify(v)).join(", ")}, because only a whole address or domain says who it is`;
   const CASES: ReadonlyArray<[what: string, role: string | undefined, filter: unknown, said: string[]]> = [
     ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", b), leaf("email", "NotContain", "c@x.example")), [`Fit, left out: ${a}`, `Fit, left out where email contains: ${b}, c@x.example`, 'Fit: country is "United States"']],
     ["only who it leaves out", "source", group(not(a)), [`Fit, left out: ${a}`]],
@@ -79,7 +82,16 @@ describe("gw show says what each audience's filter says, and what follows only w
     ["a suppression list that passes someone over", "suppression", group(not(a)), [`Fit: email is not "${a}"`]],
     ["someone who also has to be somewhere", "source", group(us, leaf("email", "Equal", a)), [`Fit: country is "United States" and email is "${a}"`]],
     ["an owner, who is on many records", "source", group(leaf("owner_email", "NotEqual", a), leaf("Account owner", "NotEqual", "Jo Smith")), [`Fit: owner_email is not "${a}" and Account owner is not "Jo Smith"`]],
-    ["a part of a name", "source", group(leaf("domain", "NotContain", "acme")), ['Fit: domain does not contain "acme"']],
+    ["a part of a name", "source", group(leaf("domain", "NotContain", "acme")), ['Fit: domain does not contain "acme"', odd("acme")]],
+    ["a company's name, which may be two", "source", group(leaf("company_name", "NotEqual", "Globex, Initech")), ['Fit: company_name is not "Globex, Initech"', odd("Globex, Initech")]],
+    ["a name beside an address", "source", group(not(a), not(`Bo <${b}>`), leaf("email", "NotContain", `${b}/${a}`)), [`Fit, left out: ${a}`, `Fit: email is not "Bo <${b}>" and email does not contain "${b}/${a}"`, odd(`Bo <${b}>`, `${b}/${a}`)]],
+    ["two domains that read as a page", "source", group(leaf("domain", "NotEqual", "x.example/y.example")), ['Fit: domain is not "x.example/y.example"', odd("x.example/y.example")]],
+    ["a space beside an address", "source", group(not(` ${a}`)), [`Fit: email is not " ${a}"`, odd(` ${a}`)]],
+    ["a domain where emails are", "source", group(not("x.example")), ['Fit: email is not "x.example"', odd("x.example")]],
+    ["a page of one person", "source", group(leaf("linkedin_url", "NotEqual", "https://linkedin.com/in/bo-smith")), ["Fit, left out: https://linkedin.com/in/bo-smith"]],
+    ["several in one text", "source", group(us, not(`${a}, ${b}`)), [`Fit: country is "United States" and email is not "${a}, ${b}"`, UNKNOWN]],
+    ["several in one text to reach", "source", group(leaf("email", "Equal", `${a}; ${b}`)), [`Fit: email is "${a}; ${b}"`, UNKNOWN]],
+    ["a suppression audience that is one text", "suppression", group(leaf("domain", "Equal", "x.example|y.example")), ['Fit: domain is "x.example|y.example"', UNKNOWN]],
     ["a company in a field of the client's", "source", group(leaf("f_0abc123", "NotEqual", "Globex")), ['Fit: Parent company [f_0abc123] is not "Globex"']],
     ["a record by number", "source", group(leaf("id", "NotEqual", 48151623)), ["Fit: id is not 48151623", "Fit: gw can't say who record 48151623 is; look in Clay"]],
     ["a group with a property of its own", "source", { ...group(not(a)), negated: true }, [`Fit: ${JSON.stringify({ ...group(not(a)), negated: true })}`]],
@@ -115,7 +127,7 @@ describe("gw show says what each audience's filter says, and what follows only w
     expect(said).toContain(`[GREENWARE] fit (source), left out where email contains: ${many.join(", ")}`);
     expect(said).toContain('[GREENWARE] fit (source): country is "United States"');
     expect(said).toContain("Said no, recipe audience.suppression.no (suppression), left out: initech.example");
-    expect(said).toContain("Fit, recipe audience.source.fit (source), left out: Globex");
+    expect(said).toContain('Fit, recipe audience.source.fit (source): company_name is not "Globex"');
     // What names nobody takes no line: Greenware's own status field, and every record.
     expect(said.filter((l) => /every record|Status is/.test(l))).toEqual([]);
     expect(said).toContain("saved audience audseg_gone999 (source): gw can't read whom it names here; run gw client refresh acme, or look in Clay");
@@ -139,13 +151,44 @@ describe("a list under an operator Clay's help doesn't give one", () => {
     }
   });
 
+  test("several addresses in one text are a list, however they are set apart; one name with a comma isn't", () => {
+    const emails = RECORDS.people.slice(0, 2).map((r) => String(r.fields.email)) as [string, string];
+    const own = (operator: string, value: unknown) => ({ type: "BinOp", key: "email", dataPath: ["contact_entity_field_values", "field", "email"], operator, value, entityType: "CONTACT" });
+    const all = matchFilter("people", group()).length;
+    const [x, y] = emails;
+    for (const text of [`${x}, ${y}`, `${x},${y}`, `${x};${y}`, `${x} | ${y}`, `${x} ${y}`, `${x}\n${y}`, `"${x}" "${y}"`, JSON.stringify(emails), `(${x}) (${y})`, `<${x}>, <${y}>`]) {
+      for (const operator of ["NotEqual", "NotContain"]) {
+        const listed = group(own(operator, text));
+        expect(matchFilter("people", listed)).toHaveLength(all);
+        const [error] = errorsOf(listed);
+        expect(error).toContain(`with a list under ${operator} (several values in one text)`);
+        expect(matchFilter("people", group(...(JSON.parse(`[${/other conditions: (.*)$/.exec(error!)![1]}]`) as unknown[])))).toHaveLength(all - 2);
+      }
+      expect(errorsOf(group(own("Equal", text)))).toHaveLength(1);
+    }
+    expect(errorsOf(group(leaf("domain", "NotEqual", "globex.example, https://initech.example/about")))).toHaveLength(1);
+    expect(errorsOf(group(leaf("email", "NotEqual", { values: OUT })))).toHaveLength(1);
+    // ContainAny takes a list, and one text is none.
+    expect(errorsOf(group(leaf("email", "ContainAny", OUT.join(", "))))[0]).toEndWith(JSON.stringify(leaf("email", "ContainAny", OUT)));
+    expect(errorsOf(group(leaf("email", "ContainAny", [OUT.join(", ")])))).toHaveLength(1);
+    for (const one of ["Globex, Inc.", "Booking.com, Inc.", "Jo Smith", OUT[0], "o'brien@globex.example", "https://globex.example/a?b=1", "VP, Sales", ""]) expect([one, errorsOf(group(leaf("name", "NotEqual", one)))]).toEqual([one, []]);
+  });
+
+  test("a signal's input: its filters are checked, its ids and settings aren't", () => {
+    const signal = (input: unknown) => listValueErrors({ signals: [{ name: "News", input }] }, true);
+    expect(signal({ segmentIds: ["a", "b"], filters: { topics: ["x", "y"] }, conditions: [{ fieldId: "f_1", operator: "changes_to", value: ["a", "b"] }] })).toEqual([]);
+    expect(signal({ audience: { filter: group(leaf("email", "NotEqual", OUT)) } })).toHaveLength(1);
+  });
+
   test("each operator, at any depth; ContainAny and topic intent take a list", () => {
     const refused = ["Equal", "NotEqual", "Contain", "NotContain", "StartsWith", "NotStartsWith", "EndsWith", "GreaterThan", "WithinLast", "NotContainAny", "Empty"];
     for (const operator of refused) {
       expect([operator, errorsOf(group(leaf("email", operator, OUT))).length]).toEqual([operator, 1]);
       expect([operator, errorsOf(group({ type: "ColOp", dataPath: ["activities", "x"], operator: "AnyItems", condition: { ...group(leaf("email", operator, OUT)), combinationMode: "Or" } })).length]).toEqual([operator, 1]);
     }
-    expect(errorsOf(group(leaf("title", "ContainAny", OUT), { ...leaf("signal_PersonTopicIntent_tier", "NotContainAny", ["low"]) }, leaf("email", "NotEqual", OUT[0])))).toEqual([]);
+    expect(errorsOf(group(leaf("title", "ContainAny", OUT), { ...leaf("signal_PersonTopicIntent_tier", "NotContainAny", ["low"]), dataPath: ["tier"] }, leaf("email", "NotEqual", OUT[0])))).toEqual([]);
+    // The key alone isn't a reading of topic intent: Clay reads the field at the path.
+    expect(errorsOf(group({ ...leaf("signal_PersonTopicIntent_tier", "NotContainAny", OUT), dataPath: ["contact_entity_field_values", "field", "email"] }))).toHaveLength(1);
     expect(errorsOf("field:Owner=x")).toEqual([]);
     expect(errorsOf(group(leaf("email", "NotEqual", [OUT[0]])))[0]).toContain(`Write the value itself: ${JSON.stringify(leaf("email", "NotEqual", OUT[0]))}`);
     expect(errorsOf(group(leaf("email", "Equal", OUT)))[0]).toMatch(/joined with or, for "any of these", in a group of their own .*or use ContainAny/);
@@ -179,19 +222,51 @@ describe("a list under an operator Clay's help doesn't give one", () => {
     const approval = JSON.parse(read("approvals/A.json")) as Record<string, unknown>;
     writeFileSync(path("approvals/A.json"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
     expect(isGateApproved(t.f, ref, "A")).toBe(true);
+    const again = 'gw reopen acme/p-01 --gate A --comment "write one condition per value, or use ContainAny"';
     let ran = false;
     for (const stage of ["publish", "verify", "build"] as const) {
       savePlay(t.f, { ...loadPlay(t.f, ref), stage, status: "ready" });
       const play = await advance(t.f, ref, { runner: watching(() => (ran = true)) });
       expect(play).toMatchObject({ stage, status: "blocked" });
-      expect([stage, play.statusMessage]).toEqual([stage, expect.stringContaining('gw reopen acme/p-01 --gate A --comment "write one condition per value, or use ContainAny"')]);
+      expect([stage, play.statusMessage]).toEqual([stage, expect.stringContaining(again)]);
+      // Retrying would stop in the same place, so the next step is the command in the message, and gw recheck lists it.
+      expect(nextStep(t.f, play)).toMatchObject({ action: "reopen", command: again, needsHuman: true });
+      expect(inFlightReplans(t.f, [play])).toMatchObject([{ ref: "acme/p-01", command: again, checks: [expect.stringContaining("with a list under NotContain")] }]);
     }
     expect(ran).toBe(false);
     for (const who of OUT) expect(read("state.json") + read("events.jsonl")).not.toContain(who);
-    expect(gateReviewLines(t.f, loadPlay(t.f, ref), "B").map((l) => l.text).join("\n")).toContain("gw reject acme/p-01 --gate B --to plan --comment");
     reopenGate(t.f, ref, { gate: "A", comment: "write one condition per value, or use ContainAny" });
     expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
   });
+});
+
+test("Gate B refuses a plan that Publish would stop on, before it asks for anything else, and offers no approval", async () => {
+  t = await factoryAtGateA();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  expect(await advance(t.f, ref, { runner: scripted })).toMatchObject({ stage: "gate_b", status: "gate" });
+  const show = () => Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "show", "acme/p-01"], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "4000" } }).stdout.toString();
+  expect(gateReplan(t.f, loadPlay(t.f, ref))).toBeNull();
+  expect(show()).toContain("gw approve acme/p-01 --gate B");
+  // As a gw that let a list through left it: approved at Gate A with one, then built and verified.
+  withAudiences(audience("fit", "source", group(leaf("email", "NotEqual", OUT.join(", ")))));
+  const approval = JSON.parse(read("approvals/A.json")) as Record<string, unknown>;
+  writeFileSync(path("approvals/A.json"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
+  const again = 'gw reject acme/p-01 --gate B --to plan --comment "write one condition per value, or use ContainAny"';
+  for (const comment of [undefined, "looks fine but wait until Monday"]) expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment })).toThrow(again);
+  expect(isGateApproved(t.f, ref, "B")).toBe(false);
+  const play = loadPlay(t.f, ref);
+  expect(gateReplan(t.f, play)).toMatchObject({ gate: "B", to: "plan", command: again, checks: [expect.stringContaining("with a list under NotEqual")] });
+  expect(nextStep(t.f, play)).toMatchObject({ action: "reject_gate", command: again, replan: true });
+  expect(inFlightReplans(t.f, [play])).toMatchObject([{ where: "at Gate B", command: again }]);
+  const shown = show();
+  expect(shown).toContain("Gate B can't be approved");
+  expect(shown).toContain(again);
+  expect(shown).not.toContain("gw approve acme/p-01");
+  // The summary on arrival says it too, and is saved with the play, so it names nobody.
+  expect(gateBMessage(t.f, play)).toContain("the plan compares with a list, which Publish refuses: reject to Plan");
+  for (const who of OUT) expect(gateBMessage(t.f, play)).not.toContain(who);
+  decideGate(t.f, ref, { gate: "B", decision: "rejected", to: "plan", comment: "write one condition per value, or use ContainAny" });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan", status: "ready" });
 });
 
 describe("a placeholder where a value belongs stops the play", () => {

@@ -91,7 +91,7 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
       [GREENWARE] Said no (suppression), left out: never@initech.example
   ```
 
-  It says "left out" or "reached" only where that is certain: one value in each condition, in a plain list of conditions that all have to hold. Anything else is printed as the filter says it, for you to judge. Recipes and saved audiences the plan reuses are listed the same way.
+  It says "left out" or "reached" only where that is certain: the value is exactly one address or one domain, in a plain list of conditions that all have to hold. Anything else is printed as the filter says it, for you to judge. Recipes and saved audiences the plan reuses are listed the same way.
 
   `gw doctor` names the files that can name people: these five, and a `setup.json`, `workspace.json`, `audiences.json` or `research.md` an older `gw` wrote. That is a note, not a failure, and git should keep them.
 - **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
