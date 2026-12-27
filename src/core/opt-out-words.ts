@@ -1,7 +1,8 @@
 /**
- * Whether a name or a value looks like it says somebody must not be contacted (ORCHID-746). It only suggests: it puts a
- * list or a field first on the client's page and preselects it. A person sees every one of them, so a word that is missing
- * here costs them a look, never an opt-out. Nothing here decides that somebody may be contacted.
+ * Whether a name or a value looks like it says somebody must not be contacted (ORCHID-746). `yes` is only for words that say
+ * a person asked, or that contact is forbidden: a field or a value with them is left out by proposal. Any other word that
+ * sounds like it makes a question of it. A person sees every list and field, so a word that is missing here costs them a
+ * look, never an opt-out. Nothing here decides that somebody may be contacted.
  */
 import { oneLine } from "./reasons.ts";
 
@@ -44,8 +45,8 @@ const any = (alternatives: string[]) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${alte
 const TOUCH = "(?:contact|e ?mail|mail|call|phone|text|sms|message|disturb|market|solicit)";
 
 const CLEAR = any([
-  `do not ${TOUCH}\\p{L}*`, `never ${TOUCH}`, "dn[cd]s?", "opt(?:s|ed|ing)? ?outs?", "unsub\\p{L}*", "suppress\\p{L}*", "(?:block|black|deny) ?list\\p{L}*",
-  "nicht (?:mehr )?kontakt\\p{L}*", "abgemeld\\p{L}*", "sperrliste\\p{L}*",
+  `do not ${TOUCH}\\p{L}*`, `never ${TOUCH}`, "dn[cd]s?", "opt(?:s|ed|ing)? ?outs?", "unsub\\p{L}*", "hard ?bounc\\p{L}*",
+  "nicht (?:mehr )?kontakt\\p{L}*", "abgemeld\\p{L}*",
   "ne (?:pas|plus) contact\\p{L}*", "desinscri\\p{L}*", "desabonn\\p{L}*",
   "no contact[ae]\\p{L}+", "dad[oa]s? de baja", "nao contat\\p{L}*", "non contatt\\p{L}*", "niet (?:meer )?(?:contact|benader)\\p{L}*", "uitgeschreven\\p{L}*",
 ]);
@@ -53,6 +54,8 @@ const LIKELY = any([
   // Also a name Clay cut short: "Do not cont…". "Do not use" and the like say what to do with the list, not with who is on it.
   "do not (?!(?:use|edit|delete|remove|touch|archive|change|sync|share|run|enrich)(?!\\p{L}))\\p{L}+", "do not$",
   `never ${TOUCH}\\p{L}+`,
+  // Who keeps such a list, and why, isn't said: it may hold competitors, customers, or everybody one campaign was done with.
+  "suppress\\p{L}*", "(?:block|black|deny) ?list\\p{L}*", "sperrliste\\p{L}*", "bounced?",
   "blocked", "gesperrt\\p{L}*", "exclu(?:de|des|ded|sions?)",
   "no (?:more |further )?(?:contact|outreach|marketing|mailings?|calls|emails)$",
   "(?:consent|permission) (?:withdrawn|revoked|refused|denied)", "complain\\p{L}*", "(?:gdpr|legal) (?:delet|eras|remov|object|request|hold)\\p{L}*",

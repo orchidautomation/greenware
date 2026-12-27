@@ -7,7 +7,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { normalizeDates } from "./audience-filter.ts";
 import { conceptAliases } from "./fields.ts";
+import { sha256 } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
+import { bareSaved, isSaved, LARGE_FILTER, savedIn } from "./large-filter.ts";
 import { saysOptOut, spaced } from "./opt-out-words.ts";
 import { oneLine } from "./reasons.ts";
 import { type AudienceMap, type AudienceMapEntry, AudienceMapSchema, type RefusedCut, type WorkspaceAudience } from "./schemas.ts";
@@ -65,8 +67,20 @@ export function conjuncts(filter: unknown): Node[] {
 /** True when a filter has no condition at all, so the audience holds every record. */
 export const holdsEverything = (filter: unknown): boolean => isNode(filter) && conjuncts(filter).length === 0;
 
-/** One key per cut: the same conditions in any order, and a relative date in any spelling, are the same cut. */
-export const filterKey = (filter: unknown): string => canonical(normalizeFilterForComparison(normalizeDates(filter)) ?? null);
+/** The keys of large filters, which take a while to work out. */
+const LARGE = new WeakMap<object, string>();
+/** One key per cut: the same conditions in any order, and a relative date in any spelling, are the same cut. A large one's is a hash, the same for the filter and for what stands in for it. */
+export function filterKey(filter: unknown): string {
+  if (isSaved(filter)) return `saved:${filter.hash}`;
+  const had = typeof filter === "object" && filter !== null ? LARGE.get(filter) : undefined;
+  if (had) return had;
+  const key = canonical(normalizeFilterForComparison(normalizeDates(bareSaved(filter))) ?? null);
+  if (key.length <= LARGE_FILTER) return key;
+  const hash = `saved:${sha256([key]).slice(0, 24)}`;
+  LARGE.set(filter as object, hash);
+  return hash;
+}
+export const isLarge = (filter: unknown): boolean => !isSaved(filter) && filterKey(filter).startsWith("saved:");
 
 const path = (n: Node): string[] => (Array.isArray(n.dataPath) ? n.dataPath.map(String) : []);
 const holds = (text: string, phrase: string) => ` ${text} `.includes(` ${phrase} `);
@@ -80,8 +94,9 @@ export function disjuncts(filter: unknown): unknown[] {
 
 /** Whether everyone a condition holds is held by another one: the same condition, or the same date with a window as long. */
 function implies(narrow: Node, wide: Node): boolean {
-  if (filterKey(narrow) === filterKey(wide)) return true;
+  // Asking about another field, it can't be the same condition: most of a long list ends here.
   if (canonical(path(narrow)) !== canonical(path(wide))) return false;
+  if (filterKey(narrow) === filterKey(wide)) return true;
   // Whoever has this very value has one, and not another one.
   if (narrow.operator === "Equal" && !listed(narrow) && valuesOf(narrow).length === 1) {
     if (wide.operator === "NotEmpty") return valuesOf(narrow)[0]!.trim() !== "";
@@ -96,9 +111,12 @@ function implies(narrow: Node, wide: Node): boolean {
 
 /** Whether `filters` together hold everyone `filter` holds, by their conditions alone. A filter with no condition covers nobody here. */
 export function covers(filters: readonly unknown[], filter: unknown): boolean {
+  const wholes = new Set(filters.map(filterKey).filter((key) => key.startsWith("saved:")));
+  if (conjuncts(filter).length && wholes.has(filterKey(filter))) return true;
   const wide = filters.flatMap(disjuncts).map(conjuncts).filter((c) => c.length > 0);
-  const parts = disjuncts(filter).map(conjuncts);
-  return parts.length > 0 && parts.every((d) => d.length > 0 && wide.some((c) => c.every((w) => d.some((x) => implies(x, w)))));
+  const parts = disjuncts(filter).filter((d) => !wholes.has(filterKey(d))).map(conjuncts);
+  if (!parts.length) return disjuncts(filter).length > 0;
+  return parts.every((d) => d.length > 0 && wide.some((c) => c.every((w) => d.some((x) => implies(x, w)))));
 }
 
 /** Conditions that stand together, by their keys. */
@@ -106,7 +124,7 @@ export const cutKeys = (cut: unknown): string[] => [...new Set(conjuncts(cut).ma
 /** Whether Clay refuses a filter: one set of conditions in it that Clay refuses is enough. */
 export const refuses = (refused: readonly RefusedCut[] | undefined, entityType: string, filter: unknown): boolean => {
   const bad = (refused ?? []).filter((r) => r.entityType === entityType);
-  return bad.length > 0 && disjuncts(filter).map(cutKeys).some((mine) => bad.some((r) => r.all.every((k) => mine.includes(k))));
+  return bad.length > 0 && [...disjuncts(filter).map(cutKeys), [filterKey(filter)]].some((mine) => bad.some((r) => r.all.every((k) => mine.includes(k))));
 };
 
 /** Whether a field or an audience is named for people who must not be contacted: surely, or likely. */
@@ -137,7 +155,7 @@ interface Leaf { tags: Tag[]; mapped: boolean }
 const NOTHING: Leaf = { tags: [], mapped: false };
 
 const CONTACTED = /\blast (?:contact(?:ed)?|touch(?:ed)?|outreach|emailed|email sent|called|reached|sequenced|activity)\b/;
-const IDENTITY = /^(?:id|record id|domain|company domain|website|org name|company name|name|full name|first name|last name|email|work email|linkedin(?: url)?|normalized (?:domain|email))$/;
+export const IDENTITY = /^(?:id|record id|domain|company domain|website|org name|company name|name|full name|first name|last name|email|work email|linkedin(?: url)?|normalized (?:domain|email))$/;
 const POSITIVE = new Set(["Equal", "Contain", "ContainAny", "StartsWith", "EndsWith", "True"]);
 
 /** Several values in one condition. Clay's help describes that for ContainAny alone, so what any other operator does with it isn't known. */
@@ -232,9 +250,14 @@ const OPS: Record<string, string> = {
 };
 
 const DEAL = "a deal's ";
+/** How the words for a list of records somebody named one by one start. */
+export const PICKED = "a list of ";
+/** Whom a cut holds, behind its size or its name. */
+export const whose = (says: string): string => (says.startsWith(PICKED) ? says : `where ${says}`);
 
 /** A condition as a person would say it. One it has no words for is shown as Clay stores it, so nothing is hidden. */
 export function inWords(n: Node, entity: string, names: FieldNames): string {
+  if (isSaved(n)) return n.says;
   if (isGroup(n)) {
     const parts = (n.items as unknown[]).filter(isNode).map((x) => inWords(x, entity, names));
     return parts.length === 1 ? parts[0]! : `(${parts.join(mode(n) === "or" ? " or " : " and ")})`;
@@ -265,6 +288,8 @@ export function inWords(n: Node, entity: string, names: FieldNames): string {
 
 /** What a filter is for: one role, or none when it says nothing gw knows, or says two things at once. */
 export function readFilter(filter: unknown, entity: string, names: FieldNames): Reading {
+  const [saved, another] = conjuncts(filter);
+  if (isSaved(saved) && !another) return { ...saved.reading, says: saved.says } as Reading;
   const nodes = conjuncts(filter);
   const leaves = nodes.map((n) => ({ n, ...read(n, entity, names) }));
   const has = (t: Tag) => leaves.some((l) => l.tags.includes(t));
@@ -302,7 +327,7 @@ export function asksOf(filter: unknown, entity: string, names: FieldNames): Arra
 const FIELD_ROOTS = new Set(["contact_entity_field_values", "account_entity_field_values", "opportunity"]);
 /** The fields a filter asks about, by `<whose>.<id>`, with what each is called. */
 export const usesOf = (filter: unknown, entity: string, names: FieldNames): Record<string, string> =>
-  Object.fromEntries(asksOf(filter, entity, names).filter((x) => FIELD_ROOTS.has(path(x.node)[0] ?? "")).map((x) => [`${x.owner}.${x.id}`, oneLine(x.name)]));
+  Object.assign({}, ...savedIn(filter).map((x) => x.uses), Object.fromEntries(asksOf(filter, entity, names).filter((x) => FIELD_ROOTS.has(path(x.node)[0] ?? "")).map((x) => [`${x.owner}.${x.id}`, oneLine(x.name)])));
 export const saidIn = (n: Node): string[] => [n.values ?? n.value].flat().flatMap((v) => (v === undefined || v === null ? [] : [String(v)]));
 
 const DAYS: Record<string, number> = { day: 1, week: 7, month: 30, quarter: 91, year: 365 };
@@ -318,13 +343,13 @@ export function windowDays(filter: unknown): number | null {
 
 const MOVES = /^(?:Not)?Within(?:Last|Next)$/;
 /** A list over a window that moves holds other people every day by itself. */
-export const moving = (filter: unknown): boolean => isNode(filter) && (MOVES.test(String(filter.operator)) || [filter.items, filter.condition].flat().some(moving));
+export const moving = (filter: unknown): boolean => (isSaved(filter) ? filter.moving : isNode(filter) && (MOVES.test(String(filter.operator)) || [filter.items, filter.condition].flat().some(moving)));
 /**
  * The same filter without the dates that move (`without`), and with any date in their place (`dated`). Who ages out of the
  * window is still held by both, so a fall in either is somebody's doing. Null when a date stands inside another condition.
  */
 export function undated(filter: unknown): { without: unknown; dated: unknown } | null {
-  let inside = false;
+  let inside = savedIn(filter).some((x) => x.moving);
   const turned = (x: unknown, drop: boolean): unknown => {
     if (!isNode(x)) return x;
     if (MOVES.test(String(x.operator))) {

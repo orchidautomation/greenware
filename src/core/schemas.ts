@@ -1254,6 +1254,8 @@ const mapCut = {
   countedAt: z.string().nullable(),
   /** Why this cut, from its filter, its count and who uses it. */
   why: z.string(),
+  /** Where Clay can't count all of it at once: at least and at most how many it holds. `count` is null then. */
+  between: z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]).optional(),
   /** For a field that is asked for everybody but its fine values: the same people by the values it has today. */
   today: z.unknown().optional(),
   /** The fields its filter asks about, by id, as they were called then: one that is deleted since has no other name. */
@@ -1422,7 +1424,7 @@ export const OptOuts = z
     refused: z.array(RefusedCut).optional(),
     /** Why Clay couldn't be asked that: then what was known stands. */
     unchecked: z.string().optional(),
-    settled: z.object({ by: z.string(), at: z.string(), leaves: OptOutSizes.optional(), none: z.string().optional(), items: z.array(OptOutAnswer), unread: z.array(z.string()), most: z.array(z.enum(["companies", "people"])).default([]), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
+    settled: z.object({ by: z.string(), at: z.string(), leaves: OptOutSizes.optional(), none: z.string().optional(), items: z.array(OptOutAnswer), unread: z.array(z.string()), /** What a person was asked about and has yet to answer by name. */ asked: z.array(z.string()).optional(), most: z.array(z.enum(["companies", "people"])).default([]), sameEmail: z.number().int().nonnegative().nullable().optional() }).strict().optional(),
   })
   .strict();
 export type OptOuts = z.infer<typeof OptOuts>;

@@ -49,7 +49,8 @@ export function normalizeFilterForComparison(filter: unknown): unknown {
   if (Array.isArray(filter)) return filter.map(normalizeFilterForComparison);
   if (!isRecord(filter)) return filter;
   if (filter.type === "GroupOp" && Array.isArray(filter.items)) {
-    const items = filter.items.map(normalizeFilterForComparison).sort((a, b) => canonical(a).localeCompare(canonical(b)));
+    // Each is written out once: a list of thousands of conditions would be written out for every comparison.
+    const items = filter.items.map(normalizeFilterForComparison).map((x) => ({ x, key: canonical(x) })).sort((a, b) => a.key.localeCompare(b.key)).map(({ x }) => x);
     const mode = typeof filter.combinationMode === "string" ? filter.combinationMode.toLowerCase() : filter.combinationMode;
     return { ...filter, combinationMode: mode, items };
   }

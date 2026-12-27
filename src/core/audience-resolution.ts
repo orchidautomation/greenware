@@ -14,7 +14,8 @@ import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { filterLines, normalizeDates } from "./audience-filter.ts";
 import { debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
-import { entryOf, usableEntries } from "./audience-roles.ts";
+import { entryOf, filterKey, usableEntries } from "./audience-roles.ts";
+import { isSaved, savedIn } from "./large-filter.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { oneLine } from "./reasons.ts";
 import { canonical } from "./integrity.ts";
@@ -58,6 +59,9 @@ function predicateLabel(node: unknown): string {
   if (isRecord(node) && typeof node.key === "string" && node.dataPath === undefined && node.type !== "GroupOp") return summarizeAudienceFilter(node);
   return filterLines(node).map((l) => l.trim()).join(" › ");
 }
+/** The most of one predicate that a play's files say: some saved audiences list thousands of records in one. */
+const LABEL = 2_000;
+const cutLabel = (label: string) => (label.length > LABEL ? `${label.slice(0, 200)}… (${label.length.toLocaleString("en-US")} characters in all)` : label);
 
 /**
  * The predicates a filter ANDs together: the items of its top-level And group (nested And groups flattened), or the
@@ -71,7 +75,7 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
       return;
     }
     const key = canonical(normalizeFilterForComparison(normalizeDates(node)) ?? null);
-    if (!out.has(key)) out.set(key, { key, label: predicateLabel(labels === "now" ? hideFilter(node) : node) });
+    if (!out.has(key)) out.set(key, { key, label: isSaved(node) ? `the filter of ${node.audience}` : labels === "now" ? cutLabel(predicateLabel(hideFilter(node))) : predicateLabel(node) });
   };
   visit(filter);
   return [...out.values()].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
@@ -79,6 +83,8 @@ export function filterPredicates(filter: unknown, labels: Labels = "now"): Predi
 
 /** The target's predicates the candidate lacks (`missing`) and the candidate's the target lacks (`extra`). */
 export function predicateDiff(target: unknown, candidate: unknown, labels: Labels = "now"): { missing: string[]; extra: string[]; shared: number } {
+  // A large filter is named by the audience that has it, and is that one or another.
+  if (isSaved(target)) return filterKey(target) === filterKey(candidate) ? { missing: [], extra: [], shared: 1 } : { missing: [`the filter of ${target.audience}`], extra: [], shared: 0 };
   const t = filterPredicates(target, labels);
   const c = filterPredicates(candidate, labels);
   const tk = new Set(t.map((p) => p.key));
@@ -191,7 +197,7 @@ export const isSuppression = (role: string): boolean => role.startsWith("suppres
  * reason this play may reach them. Judged by the filters: what a role is called, or a "whyNotMap", covers nobody.
  */
 function exclusionErrors(facts: WorkspaceFacts, map: AudienceMap | null, roles: readonly AudienceRole[], leftIn: readonly LeftIn[]): string[] {
-  const filters = roles.filter((r) => isSuppression(r.role) && r.chosen !== undefined).map((r) => ({ entityType: r.entityType, filter: r.chosen === "new" ? r.target : findAudience(facts, r.chosen!)?.audience.filter }));
+  const filters = roles.filter((r) => isSuppression(r.role) && r.chosen !== undefined).map((r) => ({ entityType: r.entityType, filter: r.chosen === "new" ? (savedIn(r.target).length ? undefined : r.target) : findAudience(facts, r.chosen!)?.audience.filter }));
   const applied = { filters, lists: [], source: roles.find((r) => r.role === "source")?.mapEntry, leftIn };
   return [...refusedErrors(map, applied, "audiences.json"), ...owedExclusions(map, applied).map((d) => debtError(d, "research"))];
 }

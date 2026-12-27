@@ -7,9 +7,10 @@
  * What counts Clay's records comes in as a `Reader`, so everything here is rules. The second half says which of these a
  * plan applies: Research, Plan and Gate A ask the same function.
  */
-import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, refuses, ROLE_TITLES, type Role, windowMismatch } from "./audience-roles.ts";
+import { conjuncts, covers, disjuncts, exclusionOf, filterKey, holdsEverything, markOf, refuses, ROLE_TITLES, type Role, whose, windowMismatch } from "./audience-roles.ts";
 import { FactoryError } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
+import { namedBy, savedIn } from "./large-filter.ts";
 import { isPlaceholder, oneLine } from "./reasons.ts";
 import type { AudienceMap, AudienceMapCut, AudienceMapEntry, AudienceMapPart, AudienceMapUnsure, LeftIn, RefusedCut } from "./schemas.ts";
 
@@ -21,11 +22,18 @@ export interface Takes {
   /** The fields a filter asks about that are no longer in Clay, by the names they had. */
   missing(cut: AudienceMapCut): string[];
 }
+/** What a cut says of its size when Clay can't count all of it at once. `count`: what is known already. */
+export const between = (reader: Reader, entity: Entity, filter: unknown, count: number | null | undefined): Pick<AudienceMapCut, "between"> => {
+  const known = (count === undefined ? reader.count(entity, filter) : count) === null ? reader.between?.(entity, filter) : null;
+  return known ? { between: known } : {};
+};
 const isRefused = (takes: Takes, c: AudienceMapCut): boolean => c.filter !== undefined && refuses(takes.refused, c.entityType, c.filter);
 
 export interface Reader {
   /** How many records a filter holds now. Null when Clay couldn't say, which the reader reports itself. */
   count(entity: Entity, filter: unknown): number | null;
+  /** Where that is null: at least and at most how many, when that much is known. */
+  between?(entity: Entity, filter: unknown): [number, number] | null;
   /** Two of the records `cut` holds and `others` don't, by name. */
   like(entity: Entity, cut: AudienceMapCut, others: AudienceMapCut[]): string[];
 }
@@ -49,7 +57,7 @@ const refusal = (c: AudienceMapCut, label: string, count = c.count) => ({ id: cu
 
 const anyOf = (filters: unknown[]) => {
   const items = [...new Map(filters.flatMap(disjuncts).map((d) => [filterKey(d), d])).values()];
-  return items.length === 1 ? filters[0] : { type: "GroupOp", combinationMode: "Or", items };
+  return items.length === 1 ? filters.find((x) => x !== undefined) : { type: "GroupOp", combinationMode: "Or", items };
 };
 
 /** Lists that add nothing by their own conditions: every condition of theirs is already one of the others'. */
@@ -104,7 +112,7 @@ export function together(reader: Reader, entity: Entity, parts: Held[], saved: A
     for (const x of group) x.same = { ids: group.map((g) => cutId(g.cut)), alone: count! - others };
     if (names.length) p.like = names;
   }
-  const cut: AudienceMapCut = whole ?? { source: { kind: "filter" }, entityType: entity, filter, says: `on any of these: ${list(cuts.map((c) => c.says))}`, count, countedAt: count === null ? null : at, why: "everyone on any of these lists; no saved audience holds them all" };
+  const cut: AudienceMapCut = whole ?? { source: { kind: "filter" }, entityType: entity, filter, says: `on any of these: ${list(cuts.map((c) => c.says))}`, count, countedAt: count === null ? null : at, ...between(reader, entity, filter, count), why: "everyone on any of these lists; no saved audience holds them all" };
   return { cut, parts: weighed };
 }
 
@@ -339,10 +347,10 @@ const without = (p: AudienceMapPart, parts: AudienceMapPart[]) => {
 
 export function partSays(p: AudienceMapPart): string {
   const c = p.cut;
-  const size = c.count === null ? "not counted" : n(c.count);
+  const size = c.count === null ? (c.between ? `between ${n(c.between[0])} and ${n(c.between[1])}` : "not counted") : n(c.count);
   if (c.source.kind !== "audience") return `${c.says} (${size})`;
   const odd = windowMismatch(c.source.name, c.filter);
-  return `${quoted(c.source.name)} (${size}, where ${c.says}${odd ? `; ${odd}` : ""})`;
+  return `${quoted(c.source.name)} (${size}, ${whose(c.says)}${odd ? `; ${odd}` : ""})`;
 }
 
 const letGo = (e: AudienceMapEntry) => (e.lost?.parts ?? []).map(({ cut }) => `without ${short({ cut, alone: null }, everyPart(e))}`);
@@ -363,7 +371,7 @@ export function exclusionSays(e: AudienceMapEntry, verb: string): string {
   const c = e.cut;
   const parts = e.parts ?? [];
   const seen = parts.filter((p) => p.cut.count !== 0);
-  const who = c.count === null ? `the ${e.entityType} (couldn't be counted)` : c.count === 0 ? "nobody today" : `the ${records(c.count, e.entityType)}`;
+  const who = c.count === null ? (c.between ? `between ${n(c.between[0])} and ${n(c.between[1])} ${e.entityType}` : `the ${e.entityType} (couldn't be counted)`) : c.count === 0 ? "nobody today" : `the ${records(c.count, e.entityType)}`;
   const main = seen.length === 1 && seen[0]!.cut.source.kind === "table" && c.count !== null ? `the ${n(c.count)} ${seen[0]!.cut.says}` : seen.length > 1 ? `${who} on any of these: ${seen.map(partSays).join("; ")}` : `${who} ${c.count === 0 ? "" : seen.length === 1 && parts.length === 1 ? on(seen[0]!) : seen[0] ? on(seen[0]) : ""}`.trim();
   return [
     `${e.title}: ${gone ? `${gone}. ` : ""}Greenware ${verb} ${main}.`,
@@ -374,7 +382,7 @@ export function exclusionSays(e: AudienceMapEntry, verb: string): string {
 function on(p: AudienceMapPart): string {
   const c = p.cut;
   const odd = c.source.kind === "audience" ? windowMismatch(c.source.name, c.filter) : null;
-  return c.source.kind === "audience" ? `in ${quoted(c.source.name)}, where ${c.says}${odd ? ` (${odd})` : ""}` : c.source.kind === "filter" ? `where ${c.says}` : c.says;
+  return c.source.kind === "audience" ? `in ${quoted(c.source.name)}, ${whose(c.says)}${odd ? ` (${odd})` : ""}` : c.source.kind === "filter" ? `where ${c.says}` : c.says;
 }
 export const sameEmailSays = (e: AudienceMapEntry): string =>
   e.sameEmail ? (e.sameEmail.count === null ? "Too many to check for a second record with the same email." : e.sameEmail.count ? `${records(e.sameEmail.count, "people")} more share${e.sameEmail.count === 1 ? "s" : ""} an email with somebody on these lists (${e.sameEmail.names.join(", ")}${e.sameEmail.count > e.sameEmail.names.length ? ", …" : ""}); Greenware can't leave them out by itself.` : "") : "";
@@ -585,10 +593,11 @@ export function notApplied(map: AudienceMap, applied: Applied): Debt[] {
   });
 }
 
+const cutText = (text: string) => (text.length > 2_000 ? `${text.slice(0, 200)}…` : text);
 /** One plain fix for a plan that leaves somebody out by a filter Clay refuses: Clay refuses the whole audience for it. */
 export function refusedErrors(map: AudienceMap | null, applied: Applied, file: string): string[] {
   const refused = map?.optOuts?.refused;
-  return applied.filters.filter((x) => x.filter !== undefined && refuses(refused, x.entityType, x.filter)).map((x) => `${file} leaves ${x.entityType} out by ${x.id ? `the saved audience ${x.id}, whose filter Clay refuses now` : `a filter that Clay refuses now: ${JSON.stringify(x.filter)}`}. It leaves nobody out: use the filters audience-map.md gives for each group, and none for a group it says can't be left out now`);
+  return applied.filters.filter((x) => x.filter !== undefined && refuses(refused, x.entityType, x.filter)).map((x) => `${file} leaves ${x.entityType} out by ${x.id ? `the saved audience ${x.id}, whose filter Clay refuses now` : `a filter that Clay refuses now: ${cutText(JSON.stringify(x.filter))}`}. It leaves nobody out: use the filters audience-map.md gives for each group, and none for a group it says can't be left out now`);
 }
 
 /** What Research or Plan owes: opt-outs, every other exclusion a person confirmed, and customers whenever the play starts from lost deals. */
@@ -606,14 +615,19 @@ export const titleOf = (e: AudienceMapEntry): string => (ROLE_TITLES[exclusionOf
 /** One plain fix per exclusion. */
 export function debtError(d: Debt, where: "research" | "plan" | "data plan"): string {
   const { entry, missing } = d;
-  const filters = missing.flatMap((p) => (p.cut.filter === undefined ? [] : [p.cut.filter]));
+  // One too large to copy is left out by its audience, never by a filter somebody writes again.
+  const large = missing.filter((p) => savedIn(p.cut.filter).length);
+  const filters = missing.flatMap((p) => (p.cut.filter === undefined || large.includes(p) ? [] : [p.cut.filter]));
   const names = missing.flatMap((p) => (p.cut.source.kind === "lists" ? p.cut.source.names : []));
-  const by = names.length ? `the saved list${names.length === 1 ? "" : "s"} ${names.map((x) => `suppression/${x}`).join(", ")}` : `the filter ${JSON.stringify(anyOf(filters))}`;
+  const by = names.length ? `the saved list${names.length === 1 ? "" : "s"} ${names.map((x) => `suppression/${x}`).join(", ")}` : filters.length ? `the filter ${JSON.stringify(anyOf(filters))}` : "";
+  const audiences = list(large.map((p) => (p.cut.source.kind === "audience" ? labelOf(p.cut) : savedIn(p.cut.filter).map((x) => x.audience).join(", "))));
   // A saved audience that already holds them is the shorter fix.
   const saved = missing.length === (entry.parts?.length ?? 1) && entry.cut!.source.kind === "audience" ? [entry.cut!] : missing.every((p) => p.cut.source.kind === "audience") ? missing.map((p) => p.cut) : [];
   const [file, how, reason] = where === "research"
     ? ["audiences.json", `add a suppression_${entry.key} role (${entry.entityType}) with its expected count and a one-sentence reason, whose target is ${by}${saved.length === 1 ? ` and whose chosen audience is ${labelOf(saved[0]!)}` : ""}`, "audiences.json"]
     : ['plan.md "## Audiences"', names.length ? `add a suppression row for ${by}` : where === "data plan" ? `this plan's rows are no audiences, so check ${by} on each record before anything reaches it` : saved.length ? `add an existing suppression row for ${list(saved.map(labelOf))}` : `add a new suppression row, and its prereqs.json audience (role "suppression", ${entry.entityType}) with its count query and ${by}`, "prereqs.json"];
+  const alone = `for ${audiences} ${where === "research" ? `a role of its own, whose chosen audience is that one and whose target is ${large.map((p) => savedIn(p.cut.filter).map(namedBy).join(" or ")).join(", ")}` : where === "data plan" ? "check that audience on each record" : "an existing suppression row"}`;
+  const fix = !large.length || (saved.length && where === "plan") ? how : by ? `${how}, and ${alone}` : `add ${alone}`;
   const says = d.today ? `leaves out ${entry.key} only by the values ${list(d.today)} has today, so whoever gets one added later is contacted` : `doesn't leave out ${entry.key} (${titleOf(entry)}: ${howMany(d)}), which the client's audience map says every play leaves out`;
-  return `${file} ${says}: ${how}. If this play may reach them${where === "data plan" ? ", or which node checks them" : ""}, say ${where === "data plan" ? "so" : "why"} in ${reason}: "leftIn": [{"entry":"${entry.key}","why":"…"}]`;
+  return `${file} ${says}: ${fix}. If this play may reach them${where === "data plan" ? ", or which node checks them" : ""}, say ${where === "data plan" ? "so" : "why"} in ${reason}: "leftIn": [{"entry":"${entry.key}","why":"…"}]`;
 }

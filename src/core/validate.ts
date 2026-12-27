@@ -32,6 +32,7 @@ import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolutio
 import { holdsMarker } from "./private-data.ts";
 import { listValueErrors } from "./filter-lists.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
+import { savedIn } from "./large-filter.ts";
 import { type Applied, debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
 import { mapIn } from "./audience-roles.ts";
 import { Assertion, type AudienceResolution, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification, type WorkspaceFacts } from "./schemas.ts";
@@ -513,7 +514,7 @@ export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <au
 export function planApplies(dir: string, facts: Pick<WorkspaceFacts, "audiences"> | null, prereqs: Prereqs | null): Applied {
   const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
   const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
-  const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string").map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
+  const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string" && !savedIn(a.filter).length).map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
   const reused = planExistingAudiences(plan).filter((a) => a.role === "suppression").flatMap((a) =>
     Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter, id: x.id }))),
   );

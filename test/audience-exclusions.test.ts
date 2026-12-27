@@ -66,10 +66,11 @@ describe("people opt out in more than one place", () => {
         ["audf_src", "Source", "text", (id) => (id === 24 ? "spring" : "web")],
       ],
     ));
-    // 4 + 12 + 1 + 1.
-    expect(entry(f, "never_contact").cut!.count).toBe(18);
+    // 4 + 12 + 1. The spring list only sounds like it, so a person says whether it is one.
+    expect(entry(f, "never_contact").cut!.count).toBe(17);
+    expect(fact(f, "never_contact.check").says).toEndWith('\n  "Unsubscribed - spring": 1 of 40 people, where "Source" is "spring".');
     expect(entry(f, "never_contact").notes).toContain('the saved audience "Opted out EU" (audseg_eu) adds nobody: its conditions are already in the others');
-    accept(f, { never_contact: "also Quiet period; without Email Opt Out" });
+    accept(f, { never_contact: "also Quiet period; also Unsubscribed - spring; without Email Opt Out" });
     // 4 + 1 + 1 + 7.
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", by: "dana", cut: { count: 13 } });
     await again(f);
@@ -83,7 +84,7 @@ describe("people opt out in more than one place", () => {
     for (const r of w.records.companies) r.fields.audf_block = r.id === 30;
     const { f } = await read(w);
     expect(entry(f, "never_contact_companies")).toMatchObject({ state: "proposed", cut: { count: 1 } });
-    expect(fact(f, "never_contact").says).toContain('Greenware leaves out 1 of 30 companies on any of these. By name: the field "Do Not Contact" (companies) (yes for 1 company).');
+    expect(fact(f, "never_contact").says).toContain('Greenware leaves out 1 of 30 companies, because a field or a filter says so: the field "Do Not Contact" (companies) (yes for 1 company).');
     expect(gate(f).join("\n")).toContain("Audience map: Opt-outs aren't settled");
     accept(f);
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", none: "nothing on the list says it of a person" });
@@ -93,7 +94,12 @@ describe("people opt out in more than one place", () => {
   test("a hand-picked never-contact list is one of the lists, though it is never a source", async () => {
     const { f } = await read(people([aud("hand", "Never contact (by hand)", and(person("email", "Equal", "p7@example.com")), "people")], [dnc(2)]));
     expect(map(f).setAside.map((a) => [a.id, a.kind])).toEqual([["audseg_hand", "single"]]);
+    // Its name says it and its filter only names somebody, so it is asked about before anybody is left out for it.
+    expect(entry(f, "never_contact").cut!.count).toBe(2);
+    expect(gate(f).join("\n")).toContain('can\'t tell whether this one means that somebody must not be contacted, and leaves nobody out for it until a person answers "also <name>" or "without <name>": "Never contact (by hand)"');
+    accept(f, { never_contact: "also Never contact (by hand)" });
     expect(entry(f, "never_contact").cut!.count).toBe(3);
+    expect(gate(f).join("\n")).not.toContain("can't tell");
     expect(audienceMapMarkdown(map(f))).toContain("A control group or an opt-out list here can still be a suppression audience.");
   });
 
@@ -124,7 +130,7 @@ function gate(f: Factory, audiences: unknown[] = []): string[] {
 describe("after the yes", () => {
   test('"none: nobody has opted out yet" ends when somebody has, and Gate A names it', async () => {
     const { f, clay } = await read(people([], [dnc(0)]));
-    expect(fact(f, "never_contact").says).toContain("Greenware leaves out whoever is (nobody today) on any of these.");
+    expect(fact(f, "never_contact").says).toContain("Greenware leaves out whoever is (nobody today), because a field or a filter says so: the field \"Do Not Contact\"");
     accept(f, { never_contact: "none: nobody has opted out yet" });
     await again(f);
     expect(fact(f, "never_contact")).toMatchObject({ state: "confirmed", says: "Never contact: Greenware leaves nobody out (dana said: nobody has opted out yet)." });
@@ -136,13 +142,13 @@ describe("after the yes", () => {
   });
 
   test("more people on a known list are left out without a word; a new one is left out until a person answers", async () => {
-    const { f, clay } = await read(people([aud("dnc", "Do not contact", DNC, "people")], [dnc(4), ["audf_src", "Source", "text", (id) => (id > 36 ? "form" : "web")]]));
-    accept(f);
+    const { f, clay } = await read(people([aud("dnc", "Do not contact", DNC, "people")], [dnc(4), ["audf_src", "Source", "text", (id) => (id > 36 ? "Opted out" : "web")]]));
+    accept(f, { never_contact: "without Source" });
     clay.edit((w) => { for (const r of w.records.people) r.fields.audf_dnc = r.id <= 6; });
     await again(f);
     expect(entry(f, "never_contact")).toMatchObject({ state: "confirmed", cut: { count: 6 } });
     expect(fact(f, "never_contact").ask).toBeUndefined();
-    clay.edit((w) => { w.audiences.push(aud("uns", "Unsubscribed", and(person("audf_src", "Equal", "form")), "people")); });
+    clay.edit((w) => { w.audiences.push(aud("uns", "Unsubscribed", and(person("audf_src", "Equal", "Opted out")), "people")); });
     for (let check = 0; check < 2; check++) {
       await again(f);
       expect(entry(f, "never_contact").cut!.count).toBe(10);

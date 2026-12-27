@@ -93,6 +93,34 @@ export function typedDeals(types: Record<number, string> = { 1: "New Business", 
   return w;
 }
 
+/** Lists of a large client that a name alone would get wrong, and those too large to copy. */
+export const LARGE = { target: "audseg_target", pilot: "audseg_pilot", picked: "audseg_picked", texts: "audseg_texts", optedOut: "audseg_oo" } as const;
+/**
+ * A large client's shape: 90 saved audiences and 240 fields. One audience called "exclusions" is everybody who is left
+ * after others were taken out, one names 1,250 records one by one, and one compares a field with whole JSON texts. A play
+ * written for one of these filters has more in it than one command may say.
+ */
+export function largeWorkspace(over: Partial<FakeWorkspace> = {}): FakeWorkspace {
+  const w = messyWorkspace();
+  const text = (i: number) => JSON.stringify({ run: i, steps: Array.from({ length: 700 }, (_, k) => ({ step: k, says: `Step ${k} of run ${i}` })) });
+  const ids = Array.from({ length: 1_250 }, (_, i) => i + 1);
+  const any = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", items });
+  w.records.people = Array.from({ length: 300 }, (_, i) => ({ id: i + 1, fields: { full_name: `Person ${i + 1}`, email: `p${i + 1}@example.com`, record_id: i + 1, audf_dnc: i < 4, audf_last: i < 10 ? new Date().toISOString().slice(0, 10) : "2020-01-01", p_partner: i >= 177, p_reseller: i >= 290, p_result: i < 40 ? "Finished" : null, p_enriched: i < 3 ? text(i) : null } }));
+  const more = (entity: "people" | "companies", k: number) => Array.from({ length: k }, (_, i) => ({ id: `${entity[0]}_x${i}`, name: `Attribute ${entity[0]}${i}`, dataType: ["text", "boolean", "number", "date"][i % 4]! }));
+  w.fields.people!.push({ id: "record_id", name: "Record ID", dataType: "number" }, { id: "p_partner", name: "Partner", dataType: "boolean" }, { id: "p_reseller", name: "Reseller", dataType: "boolean" }, { id: "p_result", name: "Spring Result", dataType: "text" }, { id: "p_enriched", name: "Enrichment", dataType: "text" }, ...more("people", 116));
+  w.fields.companies!.push(...more("companies", 111));
+  const names = ["Webinar", "Newsletter", "Region", "Event", "Topic"];
+  w.audiences.push(
+    aud("target", "Rough Draft - Partner Exclusions", and(person("p_partner", "False"), person("p_reseller", "False")), "people"),
+    aud("pilot", "First Wave | Partner-excluded", and(person("p_partner", "False"), person("p_result", "Equal", "Finished")), "people"),
+    aud("picked", "Spring invitations", any(...ids.map((id) => person("record_id", "Equal", id))), "people"),
+    aud("texts", "Same run as before", any(...Array.from({ length: 8 }, (_, i) => person("p_enriched", "Equal", text(i)))), "people"),
+    aud("oo", "Opted out by hand", and(person("audf_dnc", "True"), any(...ids.map((id) => person("record_id", "Equal", id)))), "people"),
+    ...Array.from({ length: 70 }, (_, i) => aud(`more${i}`, `${names[i % 5]} ${i}`, and(person(`p_x${(i * 4) % 116}`, "Equal", `Value ${i}`)), "people")),
+  );
+  return { ...w, ...over };
+}
+
 export interface FakeClay {
   bin: string;
   edit(change: (w: FakeWorkspace) => void): void;
