@@ -52,18 +52,28 @@ function isJson(text: string): boolean {
   }
 }
 
-/** How to get a cut-short file of the plan back: from git, or by planning again, with the command the play's stage takes. */
+/** How to get a cut-short file of the plan back: from git, or by planning again, with the command gw takes from where the play is now. */
 function againFrom(dir: string): string {
-  let state: { client?: unknown; id?: unknown; stage?: unknown } = {};
+  let state: { client?: unknown; id?: unknown; stage?: unknown; status?: unknown } = {};
   try {
     state = JSON.parse(readFileSync(join(dir, "state.json"), "utf8")) as typeof state;
   } catch {}
+  const { stage, status } = state;
   const ref = `${String(state.client)}/${String(state.id)}`;
+  // A published play is never planned again: that would only build a second workflow (gw reopen refuses it).
+  const over = status === "done" ? "finished" : status === "retired" ? "retired" : null;
+  if (over || stage === "document" || existsSync(join(dir, "published.json"))) {
+    return `Restore it from git${over ? "" : `, then gw retry ${ref}`}. ${ref} is ${over ?? "already published"}, so gw doesn't plan it again`;
+  }
   const again = '--comment "write the damaged file again"';
-  const way = state.stage === "gate_a" ? `gw reject ${ref} --gate A --to plan ${again}`
-    : state.stage === "gate_b" ? `gw reject ${ref} --gate B --to plan ${again}`
-    : ["build", "verify", "audit", "publish", "document"].includes(String(state.stage)) ? `gw reopen ${ref} --gate A ${again}`
-    : `gw retry ${ref}`;
+  // What gw retry and gw reopen take is a play that has stopped.
+  const stop = ["blocked", "manual", "stopped"].includes(String(status)) ? "" : `gw stop ${ref}${status === "running" ? " --force" : ""} --comment "a file of the plan is damaged" && `;
+  const way = stage === "gate_a" && status === "gate" ? `gw reject ${ref} --gate A --to plan ${again}`
+    : stage === "gate_b" && status === "gate" ? `gw reject ${ref} --gate B --to plan ${again}`
+    : stage === "gate_a" ? `${stop}gw retry ${ref} --from plan`
+    : ["build", "verify", "audit", "gate_b", "publish"].includes(String(stage)) ? `${stop}gw reopen ${ref} --gate A ${again}`
+    : status === "running" ? `${stop}gw retry ${ref}`
+    : `gw ${status === "ready" ? "run" : "retry"} ${ref}`;
   return `Restore it from git, or have it written again: ${way}`;
 }
 
