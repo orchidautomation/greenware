@@ -2,9 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Confirmed, confirmedChecks, confirmedCounts, confirmedInShort, confirmedLines, confirmedOpening, type Proof, type Weak } from "./confirmed.ts";
 import { adviseOnCredits, costCapWarnings, creditEstimate, creditLines, creditsShort } from "./credits.ts";
-import { type Factory, loadClient } from "./factory.ts";
+import { clientDir, type Factory, loadClient } from "./factory.ts";
 import { askLines, type GateAList, gateAList, riskLines } from "./gate-asks.ts";
-import { acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
+import { acceptanceWhy, chosenForLater, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, notCheckedLine, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
@@ -37,12 +37,15 @@ import { isAddress } from "./lookup-address.ts";
 import { readOnlyCommand, WRONG_DECLARATION } from "./read-only-functions.ts";
 import { declaredWriteSwitches, lateUses } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
+import { audienceLines, namesNobody } from "./filter-words.ts";
+import { recipeReviewEntries, rowAudienceIds } from "./audience-recipes.ts";
+import { readWorkspaceFacts } from "./workspace.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { decidedSincePlan, sincePlanLines } from "./decided.ts";
 import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
-import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
+import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
 import { leftSinceBuild, nothingHandedOff, nothingReachedARep, someHeld, repsChangedLine, repsGateLines, trustsListLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -126,6 +129,7 @@ function gateACreates(f: Factory, play: PlayState): ReviewLine[] {
   const lines: ReviewLine[] = [{ text: "Approving Gate A creates, in the client's Clay workspace (prereqs.json):", tone: "heading" }];
   lines.push({ text: `  ${prereqs.fields.length} field${prereqs.fields.length === 1 ? "" : "s"}${prereqs.fields.length ? `: ${names(prereqs.fields)}` : ""}` });
   lines.push({ text: `  ${prereqs.audiences.length} saved audience${prereqs.audiences.length === 1 ? "" : "s"}${prereqs.audiences.length ? `: ${prereqs.audiences.map((a) => `${a.name}${a.role ? ` (${a.role})` : ""}${a.id ? ` [existing ${a.id}: not created; changed only with --update-audience]` : ""}`).join(", ")}` : ""}` });
+  lines.push(...audienceReview(f, play, prereqs));
   if (prereqs.records.length) lines.push({ text: `  reads ${prereqs.records.length} named record${prereqs.records.length === 1 ? "" : "s"}: ${prereqs.records.map((r) => `${r.key}=${r.recordId}`).join(", ")}` });
   // What needs the person's yes (tables, duplicate fields, to-dos Build needs) is the list's (gate-asks.ts). Later to-dos
   // are listed here, so nothing a person owes comes as a surprise.
@@ -311,6 +315,36 @@ export function clayTarget(f: Factory, play: PlayState): string {
   return `Clay: ${f.config.clay === "live" ? "live (writes reach the client's real workspace)" : "twin (simulated; nothing reaches a real workspace)"} · ${where}`;
 }
 
+/**
+ * Whom each audience names, whole and never cut: approving is what reaches these people, or leaves them out. The plan's
+ * own audiences, the recipes it reuses, and any other saved audience its table cites by id.
+ */
+function audienceReview(f: Factory, play: PlayState, prereqs: NonNullable<ReturnType<typeof loadPrereqs>>): ReviewLine[] {
+  const facts = readWorkspaceFacts(join(clientDir(f, play.client), "workspace.json"));
+  const names = new Map(Object.values(facts?.fields ?? {}).flat().map((x) => [x.id, x.name]));
+  const say = (who: string, role: string | undefined, filter: unknown): ReviewLine[] => (namesNobody(filter) ? [] : audienceLines(`${who}${role ? ` (${role})` : ""}`, role, filter, (id) => names.get(id)).map((text) => ({ text: `    ${text}` })));
+  const lines = prereqs.audiences.flatMap((a) => say(a.name, a.role ?? a.key?.split(".")[1], a.filter));
+  let reused: typeof prereqs.audiences = [];
+  try {
+    reused = recipeReviewEntries(f, play, prereqs);
+  } catch (e) {
+    lines.push({ text: `    ${(e as Error).message}`, tone: "bad" });
+  }
+  lines.push(...reused.flatMap((a) => say(`${a.name}, recipe ${a.key}`, a.role, a.filter)));
+  const plan = join(playDir(f, play), "plan.md");
+  const shown = new Set([...prereqs.audiences, ...reused].map((a) => a.id));
+  for (const row of existsSync(plan) ? audienceTable(section(readFileSync(plan, "utf8"), "## Audiences")).rows : []) {
+    for (const id of rowAudienceIds(row).filter((x) => !shown.has(x))) {
+      shown.add(id);
+      const live = Object.values(facts?.audiences ?? {}).flat().find((a) => a.id === id);
+      const role = row.role.toLowerCase();
+      if (live?.filter) lines.push(...say(`${live.name}, saved audience ${id}`, role, live.filter));
+      else lines.push({ text: `    ${live?.name ?? "saved audience"} ${id} (${role}): gw can't read whom it names here; run gw client refresh ${play.client}, or look in Clay`, tone: "warn" });
+    }
+  }
+  return lines;
+}
+
 /** Whether every record a person is on is checked for an opt-out (ORCHID-792), at both gates of a play that may draft, send or enroll. */
 function optOutRecordLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
   const line = recordsLine(f, play, gate);
@@ -415,7 +449,10 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", op
   // Then that nobody was handed anything, then what is newer than the plan (ORCHID-766).
   const opening = confirmedOpening(f, play).length;
   const confirmed = confirmedLines(f, play).map((text, i): ReviewLine => ({ text, tone: i ? (i < opening ? "warn" : undefined) : report.confirmed?.by.records.length ? "heading" : "warn" }));
-  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutRecordLines(f, play, gate), ...unusedSuppressionLines(f, play, gate), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
+  // Approved at Gate A by an older gw: Gate B refuses it, so that is said before what was built (gw show has each check).
+  const listed = listedAfterGateA(f, play);
+  const replan: ReviewLine[] = listed ? [{ text: `Can't be published as planned: the plan compares with a list. To plan it again: ${listed.command}`, tone: "bad" }] : [];
+  return [...plainLines([...ledger, ...confirmed, ...(nobody ? [{ text: nobody, tone: "bad" as const }] : []), ...late, ...replan, ...(some ? [{ text: some, tone: "warn" as const }] : []), ...owedLines(f, play), ...laterLines(f, play), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...optOutRecordLines(f, play, gate), ...unusedSuppressionLines(f, play, gate), ...(others ? overlapLines(f, play) : [])]), ...gateBLines(report), ...plainLines(others ? heldAudienceLines(f, play) : [])];
 }
 
 /** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
