@@ -11,12 +11,13 @@ import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { gateApprovalProblem, loadApproval } from "../src/core/gates.ts";
-import { listInbox } from "../src/core/inbox.ts";
+import { listInbox, playDamage } from "../src/core/inbox.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { nowLines } from "../src/tui/now.ts";
+import { soundStep } from "../src/cli/views.ts";
 import { approveShown, decideShown, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
@@ -62,9 +63,8 @@ const CHANGES: { what: string; name: string; only?: Kind; undo?: true; hurt: (f:
   { what: "a line added to plan.md", name: "plan.md", only: "workflow", hurt: (f) => appendFileSync(file(f, "plan.md"), "\nWrite the result to another list.\n") },
   { what: "approvals/A.json edited", name: "approvals/A.json", undo: true, hurt: change("approvals/A.json", (t) => t.replace(/"by": *"[^"]*"/, '"by": "someone-else"')) },
   { what: "approvals/A.json cut short", name: "approvals/A.json", undo: true, hurt: change("approvals/A.json", (t) => t.slice(0, 40)) },
-  { what: "approvals/A.json gone", name: "approvals/A.json", hurt: (f) => rmSync(file(f, "approvals/A.json")) },
-  { what: "setup.json edited", name: "setup.json", only: "workflow", undo: true, hurt: change("setup.json", (t) => t.replace(/"appliedAt": *"20/, '"appliedAt": "19')) },
-  { what: "setup.json gone", name: "setup.json", only: "workflow", hurt: (f) => rmSync(file(f, "setup.json")) },
+  { what: "approvals/A.json gone", name: "approvals/A.json", undo: true, hurt: (f) => rmSync(file(f, "approvals/A.json")) },
+  { what: "setup.json gone", name: "setup.json", only: "workflow", undo: true, hurt: (f) => rmSync(file(f, "setup.json")) },
 ];
 
 /** Runs a line in a shell, as a person pastes it. */
@@ -103,7 +103,7 @@ for (const kind of Object.keys(KINDS) as Kind[]) {
         expect(found.map((x) => x.command)).toEqual([next.command!]);
         expect(next).toMatchObject({ needsHuman: true, replan: true });
         const board = nowLines(f, loadPlay(f, ref)).map((l) => l.text).join("\n");
-        for (const said of [refused, next.reason, found[0]!.checks.join(), board]) expect([said, /undo the edit|restore the file from git/i.test(said)]).toEqual([said, Boolean(c.undo)]);
+        for (const said of [refused, next.reason, found[0]!.checks.join(), board]) expect([said, /restore the file from git/i.test(said)]).toEqual([said, Boolean(c.undo)]);
         expect(listInbox(f).map((x) => x.title)).toEqual([expect.stringContaining(c.undo ? "a signed file was changed" : "replan needed")]);
         expect(board).toContain("Approving is refused");
 
@@ -127,5 +127,25 @@ for (const kind of Object.keys(KINDS) as Kind[]) {
         expect(existsSync(file(f, "published.json"))).toBe(true);
       });
     }
+  });
+}
+
+for (const [what, by] of [["edited", (t: string) => t.replace(/"appliedAt": *"20/, '"appliedAt": "19')], ["cut short", (t: string) => t.slice(0, 40)]] as const) {
+  // Only that file says which signals a person made, so planning again ends at a Gate A that refuses it too: no command is offered for it.
+  test(`setup.json ${what} at Gate B: the yes is refused, every view says to put the file back, and then it is taken`, async () => {
+    const f = copy(base.workflow);
+    const before = readFileSync(file(f, "setup.json"), "utf8");
+    change("setup.json", by)(f);
+    expect(readFileSync(file(f, "setup.json"), "utf8")).not.toBe(before);
+    expect(() => approveB(f, "workflow")).toThrow(/^Gate B: nothing was approved, because acme\/p is damaged .*Restore it from git.*next: gw doctor$/s);
+    expect(loadApproval(f, ref, "B")).toBeNull();
+    expect(soundStep(f, loadPlay(f, ref))).toMatchObject({ action: "repair", command: "gw doctor", needsHuman: true });
+    expect(inFlightReplans(f, listPlays(f))).toMatchObject([{ ref: "acme/p", damaged: true, command: "gw doctor", checks: [expect.stringContaining("Nothing is approved or created until that is settled")] }]);
+    expect(playDamage(f, loadPlay(f, ref))?.file).toBe("plays/acme/p/setup.json");
+
+    writeFileSync(file(f, "setup.json"), before);
+    expect(nextStep(f, loadPlay(f, ref)).action).toBe("approve_gate");
+    approveB(f, "workflow");
+    expect((await go(f, "workflow")).status).toBe("done");
   });
 }

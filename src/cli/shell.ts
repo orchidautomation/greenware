@@ -1,6 +1,6 @@
-import { quoted, shellArg } from "../core/printable.ts";
+import { shellArg } from "../core/printable.ts";
 import { type CommandSpec, PROSE } from "./args.ts";
-import { findSecrets, hideSecrets, NOT_A_SECRET } from "../core/secrets.ts";
+import { hideSecrets, NOT_A_SECRET } from "../core/secrets.ts";
 
 /**
  * `gw …` as it must be typed to run with exactly these arguments. A password or key is left out, never printed, and the
@@ -48,9 +48,4 @@ export function sameWordsAgain(command: string, spec: CommandSpec, args: readonl
   }
   out.splice(end < 0 ? out.length : end, 0, NOT_A_SECRET);
   return ["gw", command, ...out].join(" ");
-}
-
-/** `gw idea acme "<idea>"`, the idea quoted so the shell passes on every character of it. One that may hold a secret is not repeated. */
-export function ideaCommandLine(client: string, idea: string): string {
-  return findSecrets(idea).length ? `gw idea ${client} - ${NOT_A_SECRET}` : `gw idea ${client} ${quoted(idea)}`;
 }

@@ -145,13 +145,14 @@ describe("approved at Gate B with a to-do for launch still open", () => {
   test("Publish waits, names only commands that work there, and publishes once the to-do is done", async () => {
     await approvedWith(channel);
     expect(recheck()).toEqual([{ ref: "acme/old", where: "ready at Publish", summary: "still needs you before it publishes", command: "gw todo done acme/old slack.channel", todo: true, checks: [expect.stringContaining("slack.channel (Create the Slack channel the summary goes to; the plan doesn't say whether it brings a value back")] }]);
-    for (const _ of [1, 2]) {
+    for (const time of [1, 2]) {
       const said = await stop();
       expect(said).toContain("gw todo done acme/old slack.channel. Then gw retry acme/old. To publish without slack.channel instead, go back to Gate B and approve there with --ack-todo slack.channel: " + WITHOUT);
       expect(said).not.toContain("or publish without it: --ack-todo");
       const next = nextStep(t.f, now());
       expect(next).toMatchObject({ action: "record_todo", command: "gw todo done acme/old slack.channel", needsHuman: true });
-      expect(next.alternatives!.map((a) => a.command)).toEqual(["gw retry acme/old", WITHOUT]);
+      // Stopped the same way again, it can also be left there (same-stop.ts).
+      expect(next.alternatives!.map((a) => a.command)).toEqual(["gw retry acme/old", WITHOUT, ...(time === 2 ? ['gw stop acme/old --comment "<why>"'] : [])]);
       resetForRetry(t.f, ref); // a retry stops there again, and says the same
     }
     await stop();

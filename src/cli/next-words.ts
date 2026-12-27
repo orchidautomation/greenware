@@ -32,7 +32,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: ask the user whether they have that signal in Clay\. If not, /, ": look in Clay for that signal. If you don't have it, "],
   [/^if they have one: /, "if you have one: "],
   [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
-  [/\. The user undoes it, and then (Gate \w) can be approved; only if they can't is the play planned again with this, and then they approve both gates again$/, ". Undo it, and then you can approve $1; only if you can't, have the play planned again with this, and then approve both gates again"],
+  [/\. The user restores it, and then (Gate \w) can be approved; only if they can't is the play planned again with this, and then they approve both gates again$/, ". Restore it, and then you can approve $1; only if you can't, have the play planned again with this, and then approve both gates again"],
   [/\. Publish needs this from the user too: /, ". Publish needs this from you too: "],
   [/^what Publish still needs from the user, before or after they sign in$/, "what Publish still needs from you, before or after you sign in"],
   [/^tell the user what still needs them, because /, "what still needs you, because "],

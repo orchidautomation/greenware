@@ -321,7 +321,7 @@ describe("known needs every record to agree", () => {
     const won = fact("fields.closed_won")!;
     expect(won.says).toBe('Closed-won means the deal field "Stage" is "Closed Won".');
     expect(won.settled).toBeUndefined();
-    expect(won.evidence).toContain('"Is Won" is on for 1 of 30 "Negotiation" deals (blank for 29)');
+    expect(won.evidence).toContain('"Is Won" is on for 1 of 30 "Negotiation" deals (no, or not filled in, for 29)');
   });
 
   test("a name that says it isn't won, or whose competitor won, is not taken for won", async () => {

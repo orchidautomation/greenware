@@ -73,7 +73,8 @@ for (const [dataType, value, conditions] of SENT) {
     // Clay's own copy: the play's committed record leaves a person's address out.
     expect(JSON.stringify(inClay("audiences", "get", setup.audiences[list]!).filter)).toBe(JSON.stringify({ type: "GroupOp", combinationMode: "And", items: conditions.map((c) => leaf(id, c)) }));
     expect(JSON.stringify(setup.audienceFilters[list]).includes("ann@")).toBe(false);
-    expect(setup.audienceCounts[list]).toBe(0);
+    // Nobody was asked yet, and to Clay a yes/no field nobody filled in is a no.
+    expect(setup.audienceCounts[list]).toBe(value === "No" ? 3 : 0);
   });
 }
 
