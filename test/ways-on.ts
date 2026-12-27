@@ -119,10 +119,11 @@ const place = (f: Factory) => {
 
 interface Way { did: string; to: string; says: string; code: number; told: string }
 /** What a person is told to do first, when a command got the play no further: in its answer, and in the next step before they ran it. */
-const FIRST = [/undo(?:es)? the edit/i, /unpublish it/i, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after/, /still missing: |supplied after this draft was built/];
+const FIRST = [/undo(?:es)? the edit|setup\.json failed signature verification .*next: (?:gw doctor|restore \S+setup\.json from git)/i, /unpublish it/i, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after/, /still missing: |supplied after this draft was built/];
 /** The answer names something to do first, and the next step (`told`) had named the same thing. */
 const saidFirst = (w: Way): boolean => {
-  const first = FIRST.find((x) => x.test(w.says));
+  const says = w.says.replace(/\s+/g, " "); // gw doctor breaks its lines
+  const first = FIRST.find((x) => x.test(says));
   return first !== undefined && (!w.told || first.test(w.told));
 };
 
@@ -135,6 +136,16 @@ async function approve(f: Factory, play: PlayState, kind: Kind): Promise<{ code:
   } catch (e) {
     return { code: 1, text: (e as Error).message };
   }
+}
+
+/** A printed line as a person types it: each command after the one before went through. An approval among them is their own yes. */
+async function type(f: Factory, kind: Kind, line: string): Promise<{ code: number; text: string }> {
+  let last = { code: 0, text: "" };
+  for (const command of line.split(" && ")) {
+    last = /^gw approve /.test(command) ? await approve(f, loadPlay(f, ref), kind) : await gw(f, kind, typed(command));
+    if (last.code) return last;
+  }
+  return last;
 }
 
 /** Far more places than there are: two that are one place to a person were told apart. */
@@ -185,7 +196,7 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
         const named = [...refused.matchAll(/gw (?:todo done \S+ [\w.-]*\w(?: --value "[^"]*")?|reject \S+ --gate B --to build --comment "[^"]*")/g)].map((m) => m[0]).slice(0, 1);
         for (const command of new Set([...printed(f, play), ...named])) {
           if (/^gw (?:show|logs|questions|approve) |^gw reject .*<their words>/.test(command)) continue; // read only, or the gate's own decision, taken above
-          await go(command, (x) => gw(x, kind, typed(command)));
+          await go(command, (x) => type(x, kind, command));
         }
       } finally {
         running--;
