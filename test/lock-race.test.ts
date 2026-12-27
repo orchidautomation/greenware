@@ -418,6 +418,53 @@ test("a claim that names nobody, as a power cut leaves it, blocks for 10 seconds
   }
 });
 
+test("claims that name nobody, one after another, are followed to the end: nothing asks for ever", async () => {
+  const b = await proc("new");
+  const key = (l: { runId: string; pid: number; host: string; startedAt: string }) => JSON.stringify([l.runId, l.pid, l.host, l.startedAt]);
+  let claims = [leaveClaim(b)];
+  for (const n of [2, 3, 4]) {
+    for (const claim of claims) {
+      writeFileSync(claim, "");
+      utimesSync(claim, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    }
+    // The next to clear it is killed too, holding a claim of its own. Counted, so that asking for ever fails instead of hanging.
+    let ops = 0;
+    let killed = false;
+    stops.at = (who, op, paths) => {
+      if (++ops > 2_000) throw new Error("it asks for ever");
+      if (killed || (op === "rmSync" && paths === leaseFile(b))) {
+        killed = true;
+        throw new Error("killed");
+      }
+    };
+    expect(() => b.lib.acquireLease(f(), ref, "run-killed", { settleMs: 0 })).toThrow("killed");
+    ops = 0;
+    killed = false;
+    expect(b.lib.clearerOf(leaseFile(b), key(b.lib.readLease(f(), ref)!))).toMatchObject({ pid: process.pid });
+    stops.at = null;
+    rmSync(`${leaseFile(b)}.reclaim`);
+    claims = locks().filter((x) => x.endsWith(".gone")).map((x) => join(dirname(leaseFile(b)), x));
+    expect(claims).toHaveLength(n);
+  }
+  for (const claim of claims) writeFileSync(claim, "");
+  for (const claim of claims) utimesSync(claim, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  const l = b.lib.acquireLease(f(), ref, "run-c", { settleMs: 0 });
+  expect(l).not.toHaveProperty("busy");
+  (l as Lease).release();
+  expect(locks()).toEqual([]);
+});
+
+test("a claim still being written names no process: not the dead run, and no command to end one", async () => {
+  const b = await proc("new");
+  writeFileSync(leaveClaim(b), "");
+  const got = b.lib.acquireLease(f(), ref, "run-c", { settleMs: 0 });
+  if (!("busy" in got)) throw new Error("it was not refused");
+  const said = new PlayBusyError(ref, got.busy).message;
+  expect(said).toContain("another gw process began to clear an earlier run's lock");
+  expect(said).toContain("Wait 10 seconds, then run this again");
+  expect(said).not.toMatch(/pid|kill|gw (stop|wait)/);
+});
+
 test("a claim is on disk before it has its name, so a power cut can't leave it empty", async () => {
   const b = await proc("new");
   fresh();

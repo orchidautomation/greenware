@@ -773,7 +773,7 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
                         <span style={tint(C.fg)}>{` ${stageWords(r.play, r.cells, leftWidth() - 5 - r.cells.length)}`}</span>
                       </text>
                       <text fg={r.dead ? C.bad : (STATUS_COLOR[r.play.status] ?? C.dim)} wrapMode="none">
-                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.dead ? statusCell(r.play, null, { state: "stale", reason: "" }) : (r.play.attention ?? statusCell(r.play))}`, leftWidth() - 2)}
+                        {fit(`  ${r.waitingMin !== null ? `${ago(r.waitingMin)} · ` : ""}${r.dead ? statusCell(r.play, null, { state: "stale" }) : (r.play.attention ?? statusCell(r.play))}`, leftWidth() - 2)}
                       </text>
                     </box>
                   );

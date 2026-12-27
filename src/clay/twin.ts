@@ -2231,6 +2231,7 @@ export class ClayTwin {
         const before = source?.steps.find((x) => x.nodeId === n.id && x.status !== "skipped")?.inputs;
         if (source && given && !before) return bad(`The source step has no finished inputs to override: ${n.id} did not run in ${sourceRun}. Pass --source-run or --inputs, not both`);
         // A finished step's recorded inputs are reused; --from-here and a step that never ran take the draft's current mappings.
+        const typed = before && !fromHere ? { ...given } : undefined;
         if (before && !fromHere) given = { ...before, ...given };
         const est = estimate({ ...w, nodes: fromHere ? downstreamOf(w, n.id) : [n] });
         const runId = this.id(s, "wfr");
@@ -2238,7 +2239,7 @@ export class ClayTwin {
         const snapshotId = w.snapshots[0]?.id ?? "snap_none";
         s.runs[runId] = { id: runId, workflowId: w.id, rowId: "partial", snapshotId, startedAt: now, status: "completed", dataCreditsUsed: est.data, actionCreditsUsed: est.action, ...this.timing(s) };
         const sourceTrigger = w.triggers.find((t) => sourceRun !== undefined && t.id === s.runs[sourceRun]?.triggerId);
-        const job: Job = { outputs: source && sourceTrigger ? { [sourceTrigger.nodeId]: source.input } : {}, start: { nodeId: n.id, ...(given ? { given } : {}) }, saved: source?.steps ?? [] };
+        const job: Job = { outputs: source && sourceTrigger ? { [sourceTrigger.nodeId]: source.input } : {}, start: { nodeId: n.id, ...(given ? { given } : {}), ...(typed ? { typed } : {}) }, saved: source?.steps ?? [] };
         if (this.followsGraph()) {
           const [ran] = runGraph(this.world(s, w, { spent: 0 }), [job], new Set(fromHere ? downstreamOf(w, n.id).map((x) => x.id) : [n.id]));
           this.recordRun(s.runs[runId]!, source?.input ?? given ?? {}, ran!, est);

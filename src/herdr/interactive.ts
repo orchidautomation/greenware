@@ -12,6 +12,7 @@ import { approvalSteps, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
+import { ledgerNotes } from "../core/ledger-notes.ts";
 import { isHeld } from "../core/hold.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
@@ -649,6 +650,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         show(plainText(pending.needsRuling), undefined, 0);
       };
       if (play.deliverable !== "workflow") {
+        if (gate === "A") for (const l of ledgerNotes(f, play.client)) show(l, bold);
         show(plainText(play.statusMessage ?? ""));
         show(plainText(clayTarget(f, play)));
         if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);

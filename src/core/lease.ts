@@ -64,15 +64,22 @@ export class PlayBusyError extends FactoryError {
     const stuck = clearingHint(lease);
     super(
       stuck
-        ? `${refString(ref)} can't be taken yet: pid ${lease.pid} on ${lease.host} began to clear an earlier run's lock at ${lease.startedAt} and hasn't finished${unsure(lease)}. ${stuck}`
-        : `${refString(ref)} is being run by pid ${lease.pid} on ${lease.host} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`,
+        ? `${refString(ref)} can't be taken yet: ${holderName(lease)} began to clear an earlier run's lock at ${lease.startedAt} and hasn't finished${unsure(lease)}. ${stuck}`
+        : `${refString(ref)} is being run by ${holderName(lease)} since ${lease.startedAt} (heartbeat ${lease.heartbeatAt})${unsure(lease)}; ${hint}`,
     );
   }
 }
 
+/** Who has a lock, for a message. A process whose claim or lease was cut short, or is still being written, is not known. */
+export const holderName = (lease: LeaseInfo): string => (lease.pid ? `pid ${lease.pid} on ${lease.host}` : "another gw process");
+
+/** A process id for --json: null when it isn't known, never 0, which `kill` takes for the caller's own process group. */
+export const knownPid = (pid: number | null | undefined): number | null => pid || null;
+
 /** What a person does about a process that stopped part way through clearing a lock, or null when it is not that. */
 export function clearingHint(lease: LeaseInfo): string | null {
   if (!lease.clearing) return null;
+  if (!lease.pid) return `Wait ${RECLAIM_MS / 1000} seconds, then run this again`;
   if (!onThisHost(lease)) return `It is on another computer: wait ${STALE_MS / 60_000} minutes, then run this again`;
   const look = leaseDoubt(lease) ? `See whether it is gw first: ps -p ${lease.pid} -o command=. If it is, a` : "A";
   return `${look} person lets it go on with: kill -CONT ${lease.pid} (it may be suspended). If that doesn't help, end it with: kill -9 ${lease.pid}. Then run this again`;
@@ -514,17 +521,17 @@ function claimantMayAct(at: string, text: string): boolean {
   return age === null || age < (who ? STALE_MS : RECLAIM_MS);
 }
 
-const claimName = (path: string, key: string) => `${path}.${hash(key)}`;
+/** The first claim on the lock `key` names, then the one that follows `after` as number `nth`. The number is there because two claims cut short hold the same text. */
+const claimName = (path: string, key: string, nth = 0, after = "") => `${path}.${hash(key)}${nth ? `.${nth}.${hash(after)}` : ""}.gone`;
 
-/** The process that is part way through removing the lock `key` names, as a lease for the message about it; null when none is. */
+/** The process that is part way through removing the lock `key` names, as a lease for the message about it (pid 0 when its claim names nobody); null when none is. */
 export function clearerOf(path: string, key: string): LeaseInfo | null {
-  const base = claimName(path, key);
-  for (let at = `${base}.gone`; ; ) {
+  let at = claimName(path, key);
+  for (let nth = 1; ; nth++) {
     const text = textAt(at);
     if (text === null) return null;
-    const who = claimant(text);
-    if (claimantMayAct(at, text)) return who && clearing(at, who);
-    at = `${base}.${hash(text)}.gone`;
+    if (claimantMayAct(at, text)) return clearing(at, claimant(text) ?? { pid: 0, host: hostName() });
+    at = claimName(path, key, nth, text);
   }
 }
 
@@ -546,15 +553,14 @@ function clearing(at: string, { start, ...who }: ProcessRef): LeaseInfo {
 export function removeExactly(path: string, key: string, keyNow: () => string | null, durable = true): boolean {
   if (keyNow() !== key) return true;
   const mine = JSON.stringify({ pid: process.pid, host: hostName(), ...identityFields(), nonce: Math.random().toString(36).slice(2) });
-  const base = claimName(path, key);
-  const claims = [`${base}.gone`];
+  const claims = [claimName(path, key)];
   let before: string | null = null;
   while (!createExclusive(claims.at(-1)!, mine, durable)) {
     const theirs = textAt(claims.at(-1)!);
     if (theirs === null) continue; // let go this instant
     if (claimantMayAct(claims.at(-1)!, theirs)) return false;
     before = theirs;
-    claims.push(`${base}.${hash(theirs)}.gone`);
+    claims.push(claimName(path, key, claims.length, theirs));
   }
   let done = false;
   try {
@@ -770,7 +776,7 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   const lease = readLease(f, play) ?? undefined;
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {
-    if (lease && !expiry) return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is advancing it${unsure(lease, ps)}` };
+    if (lease && !expiry) return { state: "live", lease, reason: `${holderName(lease)} is advancing it${unsure(lease, ps)}` };
     // A play that waits by itself (wait-out.ts) has no run to miss: what a gw killed right after planning the wait left behind says nothing.
     const waits = play.status === "ready" && play.wait?.until;
     return { state: "idle", ...(waits ? {} : { lease }), reason: `${play.status}; no run in progress` };
@@ -781,7 +787,7 @@ export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: bo
   if (open?.runId && open.runId !== lease.runId) {
     return { state: "stale", lease, reason: `its open attempt belongs to run ${open.runId}, but the lease is ${lease.runId}` };
   }
-  return { state: "live", lease, reason: `pid ${lease.pid} on ${lease.host} is running it${unsure(lease, ps)}` };
+  return { state: "live", lease, reason: `${holderName(lease)} is running it${unsure(lease, ps)}` };
 }
 
 /**

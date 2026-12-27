@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clientDir, type Factory } from "./factory.ts";
-import { appendJsonl, FactoryError, readFile } from "./fsutil.ts";
+import { appendJsonl, FactoryError, readFile, requireReadable } from "./fsutil.ts";
 import { mayStillRun, onThisHost, readIdentity } from "./lease.ts";
 import { readMeter } from "./meter.ts";
 import type { Passing } from "./passing.ts";
@@ -176,13 +176,15 @@ export interface Ledger {
   inFlight: LedgerStart[];
   /** Interrupted calls a person has answered (ORCHID-450); they are no longer in `interrupted`. */
   resolved: ResolvedCall[];
+  /** The numbers of the lines that hold no record: cut short, a merge conflict, a hand edit. What they said isn't counted. */
+  unread: number[];
 }
 
 export const ledgerPath = (f: Factory, clientId: string): string => join(clientDir(f, clientId), "ledger.jsonl");
 
 /**
- * Reads the ledger. A line cut short by a killed process is skipped (appendJsonl starts the next record on a fresh
- * line). A started line without a call record is in flight until its deadline when the very process that wrote it
+ * Reads the ledger. A line cut short by a killed process, or broken any other way, is skipped and its number given in
+ * `unread` (appendJsonl starts the next record on a fresh line). A started line without a call record is in flight until its deadline when the very process that wrote it
  * still runs here (same boot and start time, so a recycled pid doesn't count), or when another machine sharing the
  * factory wrote it (its process can't be seen from here); otherwise it is interrupted, unless a person resolved it:
  * the first valid resolution line for a call wins, but for a publish a person corrected (`corrects`), and a resolution never hides a call that is still running. A
@@ -195,15 +197,21 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
   const answered = new Set<string>();
   const resolutions = new Map<string, LedgerResolution>();
   const corrections = new Map<string, LedgerResolution>();
-  for (const line of existsSync(path) ? readFile(path).split("\n") : []) {
+  const unread: number[] = [];
+  requireReadable(path); // a link whose file is gone is no empty ledger
+  for (const [at, line] of (existsSync(path) ? readFile(path).split("\n") : []).entries()) {
     if (!line.trim()) continue;
     let entry: unknown;
     try {
       entry = JSON.parse(line);
     } catch {
+      unread.push(at + 1);
       continue;
     }
-    if (!entry || typeof entry !== "object") continue;
+    if (!entry || typeof entry !== "object") {
+      unread.push(at + 1);
+      continue;
+    }
     const e = entry as Partial<LedgerStart> & Partial<LedgerCall>;
     if (e.phase === "started") {
       if (typeof e.callId === "string") started.set(e.callId, { ...(e as LedgerStart), ...readIdentity(e) });
@@ -238,7 +246,7 @@ export function readLedger(f: Factory, clientId: string, now = Date.now()): Ledg
     const resolution = c.callId ? ((isPublishCall(c) ? corrections.get(c.callId) : undefined) ?? resolutions.get(c.callId)) : undefined;
     if (resolution && resolvable(c)) c.resolution = resolution;
   }
-  return { calls, interrupted, inFlight, resolved };
+  return { calls, interrupted, inFlight, resolved, unread };
 }
 
 /** A person said a publish happened and Clay shows nothing live: the one answer that can be taken back, once, and only for a publish (ORCHID-770). */
