@@ -1654,7 +1654,7 @@ test("Verify still asks for a run of every step that a rule doesn't surely keep 
   // A step that contacts them.
   const mails = sendStep("nd_odd", "Mail them", { campaign_id: "c1", email: "a@new.example" });
   expect(await missing((from, back) => [...leavesOut(from, back), { ...mails, incomingEdges: [{ sourceNode: "nd_rule", isDefaultRoute: true }] } as never])).toEqual(not("Mail them"));
-});
+}, 180_000); // six plays, each built and tested
 
 /* Verify stopped on a step no test ran: a person keeps the step or has it changed, and each way gets to Gate B. */
 
