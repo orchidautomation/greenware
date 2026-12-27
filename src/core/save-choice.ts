@@ -1,20 +1,22 @@
 /**
  * Choosing where plays are saved (ORCHID-753), and what a choice sets up: the factory's repository, its first commit, the
- * private repository on GitHub, and the guide for agents. Also the two things a person asks for by name: bringing the
- * main branch up to date after merging, and sending the factory's own files (client context, blueprints) as a pull request.
+ * private repository on GitHub, and the guide for agents. Also what a person asks for by name: sending the factory's own
+ * files (client context, blueprints) as a pull request.
  */
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { parseDocument } from "yaml";
-import { addMissingIgnores, type Factory, FactoryError, missingIgnores } from "./factory.ts";
-import { writeFactoryGuide } from "./factory-guide.ts";
-import { writeAtomic } from "./fsutil.ts";
-import { loadPlay, playDirs, refString } from "./play.ts";
-import { writeIndexEntry } from "./play-card.ts";
+import { addMissingIgnores, type Factory, FactoryError, listClients, missingIgnores } from "./factory.ts";
+import { guideFiles, writeFactoryGuide } from "./factory-guide.ts";
+import { nowIso, readText, writeAtomic, writeJson } from "./fsutil.ts";
+import { lessonsPage, lessonsPath } from "./next-time.ts";
+import { loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
+import { indexPath, writeIndexEntry } from "./play-card.ts";
 import { printable, shellArg } from "./printable.ts";
-import { BASE_REF, check, commitFiles, fetchFrom, gather, headBranch, onlyGws, type PullRequest, pullRequest, push, readRepository, recordOnMain, rememberRepository, saveSettings, type SaveRecord, saveNow } from "./record-git.ts";
+import { check, commitFiles, commitTree, gather, type PullRequest, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
 import { FactoryGit, gh, ghApi, NoRepository, said, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig } from "./schemas.ts";
+import { deliver, fetchFrom, pullRequest, push, readRepository, type Remote, sharedMarks, treeAt } from "./send-save.ts";
 
 type Say = (line: string) => void;
 
@@ -29,10 +31,7 @@ export function parseRepository(typed: string): string | null {
 /** The repository `origin` names, as a suggestion only: gw never pushes to a remote because it is there. */
 export function originOf(root: string): string | null {
   try {
-    return withGit(root, (git) => {
-      const r = git.local(["config", "--local", "--get", "remote.origin.url"]);
-      return r.ok ? parseRepository(r.out) : null;
-    });
+    return withGit(root, (git) => parseRepository(git.setting("remote.origin.url") ?? ""));
   } catch {
     return null;
   }
@@ -75,60 +74,73 @@ function ensureRepository(f: Factory, say: Say): void {
 }
 
 function gitInit(root: string): string | null {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|TEMPLATE_DIR)$/.test(k)));
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE|OBJECT_DIRECTORY|COMMON_DIR|TEMPLATE_DIR|DEFAULT_REF_FORMAT)$/.test(k)));
   const r = Bun.spawnSync(["git", "init", "--quiet", "--initial-branch=main", "--template=", root], { env });
   return r.exitCode === 0 ? null : r.stderr.toString().trim().split("\n")[0] ?? "it gave no reason";
 }
 
-/** Drafts a person hasn't taken yet: what gw proposes beside their file, and a promoted blueprint nobody has reviewed. */
-const DRAFT = /\.proposed\.[^/]+$|\/(?:blueprint\.draft|scrub-report)\.md$/;
-const factoryFiles = (git: FactoryGit, f: Factory, plays: boolean) => check(f, gather(git, factoryPaths(f, plays)).filter((x) => !DRAFT.test(x.path)));
+// ---------------------------------------------------------------- what gw puts in git
 
-/** Everything in the factory that git may have, except hidden files (its .gitignore aside) and plays a stage is running. */
-function factoryPaths(f: Factory, plays: boolean): string[] {
-  const top = readdirSync(f.root).filter((x) => (!x.startsWith(".") || x === ".gitignore") && x !== "plays" && x !== "index");
-  if (!plays) return top;
-  const still = playDirs(f).filter((ref) => {
+/**
+ * The files Greenware itself writes outside the plays. Everything else in the folder is the person's and stays out:
+ * invoices, notes, a folder of another client. Lessons go with the play they came from.
+ */
+const CLIENT_FILES = ["client.yaml", "CLAUDE.md", "standards.json", "standards.md", "standards-history.jsonl", "decisions.jsonl", "decisions.md", "fields.yaml", "functions.json", "functions.md", "workspace.json", "resources.json"];
+const BLUEPRINT = "blueprint.md";
+
+/** Paths of the factory's own files, whether or not they are there. The guide counts only while it is gw's own. */
+function factoryPaths(f: Factory): string[] {
+  const blueprints = join(f.root, "blueprints");
+  return [
+    "factory.yaml", ".gitignore", ...guideFiles(f.root),
+    ...listClients(f).flatMap((c) => CLIENT_FILES.map((x) => `clients/${c}/${x}`)),
+    ...(existsSync(blueprints) ? readdirSync(blueprints).filter((x) => /^[a-z0-9][a-z0-9-]*$/.test(x)).map((x) => `blueprints/${x}/${BLUEPRINT}`) : []),
+  ];
+}
+
+interface First {
+  files: SavedFile[];
+  clients: string[];
+  plays: PlayRef[];
+}
+
+/** The factory as gw may put it in git the first time: its own files, and every play that no stage is running. */
+function firstFiles(f: Factory, git: FactoryGit): First {
+  const plays = playDirs(f).filter((ref) => {
     try {
-      return loadPlay(f, ref).status !== "running";
+      if (loadPlay(f, ref).status === "running") return false;
+      // Plays from before there was an index get their page now, so the commit is whole.
+      writeIndexEntry(f, ref);
+      return true;
     } catch {
       return false; // a damaged play isn't put in git as if it were whole
     }
   });
-  return [...top, ...still.flatMap((ref) => [`plays/${refString(ref)}`, `index/${refString(ref)}.md`])];
+  const clients = listClients(f);
+  const found = gather(git, [
+    ...factoryPaths(f),
+    ...clients.flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`)),
+    ...plays.flatMap((ref) => [`plays/${refString(ref)}`, indexPath(ref)]),
+  ]);
+  const lessons = plays.flatMap((ref) => {
+    const text = lessonsPage(f, ref);
+    return text === null ? [] : [{ path: lessonsPath(ref), bytes: Buffer.from(text) }];
+  });
+  return { files: check(f, [...found, ...lessons]), clients, plays };
 }
 
 /**
- * The first commit of a repository that has none: the factory as it is now, checked like every other. Null when there are
- * commits already, or something is staged: a repository a person has begun is theirs to commit to.
+ * The first commit of a folder's repository that has none, on the branch that is checked out: what gw may commit, and
+ * nothing else that lies there. False when there is a commit already or something is staged: that repository is a
+ * person's to commit to.
  */
-function firstCommit(f: Factory, git: FactoryGit, say: Say): string | null {
-  if (git.ref("HEAD")) return null;
-  const branch = headBranch(git)?.replace(/^refs\/heads\//, "") ?? "main";
-  const index = indexFile(git);
-  if (existsSync(index)) {
-    const staged = git.must("read what is staged", ["ls-files", "-z"], { env: { GIT_INDEX_FILE: index } });
-    if (staged) throw new SaveProblem("something is staged in this repository and it has no commit yet, so gw left it alone. Make the first commit yourself", `git -C ${shellArg(git.root)} commit -m "factory: initial"`);
-  }
-  // Plays from before there was an index get their page now, so the commit is whole.
-  for (const ref of playDirs(f)) {
-    try {
-      if (loadPlay(f, ref).status !== "running") writeIndexEntry(f, ref);
-    } catch {
-      /* a damaged play has no page, and factoryPaths leaves it out */
-    }
-  }
-  // On a branch of its own first: commitFiles never writes to the one that is checked out.
-  const made = commitFiles(git, { branch: "greenware-first", base: null, message: "factory: the first commit", files: () => factoryFiles(git, f, true) });
-  git.setRef(`refs/heads/${branch}`, made.commit!, null);
-  git.local(["update-ref", "-d", "refs/heads/greenware-first"]);
-  git.must("read the commit", ["read-tree", made.commit!], { env: { GIT_INDEX_FILE: index } });
-  for (const ref of playDirs(f)) if (git.own(["cat-file", "-e", `${made.commit}:plays/${refString(ref)}`]).ok) recordOnMain(f, ref, made.commit!);
-  say(`Committed the factory as it is now, on ${branch}`);
-  return made.commit;
+function firstCommitHere(git: FactoryGit, commit: string): boolean {
+  const branch = git.headBranch();
+  if (!branch || git.head() || (existsSync(git.index) && git.must("read what is staged", ["ls-files", "-z"], { env: { GIT_INDEX_FILE: git.index } }) !== "")) return false;
+  git.setRef(branch, commit, null);
+  git.must("read the commit", ["read-tree", commit], { env: { GIT_INDEX_FILE: git.index } });
+  return true;
 }
-
-const indexFile = (git: FactoryGit): string => git.local(["rev-parse", "--path-format=absolute", "--git-path", "index"]).out.trim();
 
 /** What every choice brings: the ignores that keep private files out, and the guide for agents. */
 function prepare(f: Factory, say: Say): void {
@@ -154,12 +166,21 @@ export function chooseComputer(f: Factory, say: Say): Factory {
     ensureRepository(f, say);
     prepare(f, say);
     const next = setSaves(f, { to: "computer" });
-    withGit(f.root, (git) => firstCommit(next, git, say));
+    withGit(f.root, (git) => {
+      if (git.head()) return;
+      const first = firstFiles(next, git);
+      const commit = commitTree(git, treeOf(git, first.files), [], "factory: the first commit");
+      if (!firstCommitHere(git, commit)) throw new SaveProblem("something is staged in this repository and it has no commit yet, so gw left it alone. Make the first commit yourself", `git -C ${shellArg(git.root)} commit -m "factory: initial"`);
+      for (const ref of first.plays) recordFirst(f, ref, commit);
+      say(`Committed the factory's own files and ${count(first.plays.length, "play")}, on ${git.headBranch()!.replace("refs/heads/", "")}`);
+    });
     return next;
   } catch (e) {
     throw asFactoryError(e);
   }
 }
+
+const count = (n: number, what: string) => `${n.toLocaleString("en-US")} ${what}${n === 1 ? "" : "s"}`;
 
 /** The repository isn't on GitHub, or this account can't see it. */
 export class NoSuchRepository extends FactoryError {
@@ -169,11 +190,47 @@ export class NoSuchRepository extends FactoryError {
   }
 }
 
+/** The person was shown what would be sent and hasn't said yes. */
+export class NotAgreed extends FactoryError {}
+
+/** What a person agrees to before the first thing is sent: what goes, where, and who can read it. */
+export interface Sending {
+  repository: string;
+  clients: string[];
+  /** Sent at once: only into an empty repository. */
+  now: { files: number; plays: number };
+  /** Plays here now, each sent at its next milestone. */
+  plays: number;
+  /** The accounts GitHub lets read it, or null when it doesn't say. */
+  readers: string[] | null;
+}
+
+function readersOf(to: Remote): string[] | null {
+  const { value } = ghApi<{ login?: unknown }[]>(gh, to.host, `repos/${to.owner}/${to.name}/collaborators?per_page=100`);
+  return Array.isArray(value) ? value.flatMap((x) => (typeof x.login === "string" ? [x.login] : [])) : null;
+}
+
+/** `Sending` as the lines a person reads before saying yes. */
+export function sendingLines(s: Sending): string[] {
+  const who = s.readers === null ? "everyone GitHub gives access to it (gw couldn't list them)" : `${s.readers.slice(0, 8).map((x) => printable(x)).join(", ")}${s.readers.length > 8 ? ` and ${s.readers.length - 8} more` : ""}`;
+  const some = `${s.clients.slice(0, 8).join(", ")}${s.clients.length > 8 ? ` and ${s.clients.length - 8} more` : ""}`;
+  return [
+    `Goes to:      ${s.repository}, private`,
+    `Can read it:  ${who}`,
+    s.now.files ? `Sent now:     ${count(s.now.files, "file")}: the factory's settings, ${s.clients.length ? `${count(s.clients.length, "client")} (${some})` : "no client yet"} and ${count(s.now.plays, "play")}` : `Sent now:     nothing${s.clients.length ? `. The clients here are ${some}` : ""}`,
+    `From then on: every play, when its idea is accepted, at both gates and when it is published${s.now.files || !s.plays ? "" : ` (${count(s.plays, "play")} here now)`}`,
+    "All clients share this one repository: whoever can read it reads every client's plays.",
+    "Only files Greenware writes are sent. Your other files in this folder stay here.",
+  ];
+}
+
 /**
- * Saves plays to a private repository from now on. Everything about the repository is checked before factory.yaml
- * changes, so a refused choice leaves saving as it was.
+ * Saves plays to a private repository from now on, once the person has seen what that sends and said yes. Everything
+ * about the repository is checked first, and a refused or declined choice leaves saving as it was, with nothing sent.
  */
-export function chooseGitHub(f: Factory, repository: string, opts: { create?: boolean }, say: Say): Factory {
+export async function chooseGitHub(f: Factory, repository: string, opts: { create?: boolean; agree: (s: Sending) => boolean | Promise<boolean> }, say: Say): Promise<Factory> {
+  const config = readFileSync(join(f.root, "factory.yaml"));
+  let done = false;
   try {
     const [host, owner, name] = repository.split("/");
     const seen = ghApi<{ id?: unknown }>(gh, host!, `repos/${owner}/${name}`);
@@ -183,28 +240,55 @@ export function chooseGitHub(f: Factory, repository: string, opts: { create?: bo
       if (!made.ok) throw new SaveProblem(`GitHub didn't create ${repository}: ${said(made)}`);
       say(`Created ${repository}, private`);
     }
-    const to = readRepository(gh, repository);
+    readRepository(gh, repository);
     ensureRepository(f, say);
     prepare(f, say);
     const next = setSaves(f, { to: "github", repository });
-    withGit(f.root, (git) => {
-      const { base } = fetchFrom(git, to);
-      if (!base) {
-        firstCommit(next, git, say);
-        const head = git.ref("HEAD")!;
-        // History gw didn't make may hold what its checks never saw: sending it is the person's to do.
-        if (!onlyGws(git, head, null)) throw new SaveProblem(`${repository} is empty, and this folder has commits of its own, which gw doesn't send for you. Push them once, then choose again`, `git -C ${shellArg(git.root)} push ${to.url} HEAD:refs/heads/${to.defaultBranch}`);
-        push(git, to, head, to.defaultBranch);
-        fetchFrom(git, to);
-        say(`Pushed it to ${repository}`);
+    const { first, sending } = withGit(f.root, (git) => {
+      const to = readRepository((a, o) => git.gh(a, o), repository);
+      const first = fetchFrom(git, to).base === null ? firstFiles(next, git) : null;
+      return { first, sending: { repository, clients: listClients(f), now: { files: first?.files.length ?? 0, plays: first?.plays.length ?? 0 }, plays: playDirs(f).length, readers: readersOf(to) } satisfies Sending };
+    });
+    if (!(await opts.agree(sending))) throw new NotAgreed("Nothing was sent, and nothing was chosen.");
+    if (first) withGit(f.root, (git) => {
+      // Asked again: the person may have taken an hour to answer. What goes is what they were shown.
+      const to = readRepository((a, o) => git.gh(a, o), repository);
+      // A commit of its own, on no other: this folder's history may hold what gw never looked at, and it stays here.
+      const own = git.head();
+      const tree = treeOf(git, first.files);
+      const commit = commitTree(git, tree, [], "factory: the first commit");
+      push(git, to, commit, to.defaultBranch);
+      const same = firstCommitHere(git, commit);
+      if (same && !git.setting("remote.origin.url")) {
+        git.setSetting("remote.origin.url", to.url);
+        git.setSetting("remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*");
       }
-      if (!git.local(["config", "--local", "--get", "remote.origin.url"]).ok) git.local(["remote", "add", "origin", to.url]);
+      recordSentFirst(next, git, first, commit);
+      say(`Sent ${count(first.files.length, "file")} to ${repository}`);
+      if (own) say("This folder's own git history stays here: none of its commits were sent");
     });
     rememberRepository(f.root, repository);
+    done = true;
     return next;
   } catch (e) {
     throw asFactoryError(e);
+  } finally {
+    if (!done) writeAtomic(join(f.root, "factory.yaml"), config.toString("utf8"));
   }
+}
+
+/** Notes what the first commit put on GitHub, so later saves know a change made there from their own. */
+function recordSentFirst(f: Factory, git: FactoryGit, first: First, commit: string): void {
+  const repository = f.config.saves!.repository!;
+  const at = treeAt(git, commit);
+  const own = [...at];
+  for (const ref of first.plays) {
+    recordFirst(f, ref, commit, repository);
+    const play = refString(ref);
+    const wrote = Object.fromEntries(own.filter(([p]) => p.startsWith(`plays/${play}/`) || p === indexPath(ref) || p === lessonsPath(ref) || sharedFiles().flat().some((x) => p === `clients/${ref.client}/${x}`)));
+    writeJson(sentPath(f, ref), { play, repository, at: nowIso(), of: commit, pushed: commit, onMain: true, wrote: { ...wrote, ...sharedMarks(git, at, ref) }, made: [commit] } satisfies Sent);
+  }
+  writeJson(filesPath(f), { play: FILES, repository, at: nowIso(), of: commit, wrote: Object.fromEntries(own.filter(([p]) => factoryPaths(f).includes(p))), made: [commit] } satisfies Sent);
 }
 
 export interface SavedAll {
@@ -213,11 +297,10 @@ export interface SavedAll {
   left: { play: string; why: string }[];
 }
 
-/** Saves every play that no stage is running, or only those with an open pull request. */
-export function saveAll(f: Factory, onlyOpen: (r: string) => boolean = () => true): SavedAll {
+/** Saves every play that no stage is running. */
+export function saveAll(f: Factory): SavedAll {
   const out: SavedAll = { saved: [], left: [] };
   for (const ref of playDirs(f)) {
-    if (!onlyOpen(refString(ref))) continue;
     try {
       out.saved.push(saveNow(f, ref));
     } catch (e) {
@@ -228,99 +311,52 @@ export function saveAll(f: Factory, onlyOpen: (r: string) => boolean = () => tru
 }
 
 const FILES_BRANCH = "greenware-files";
+/** Where a play's name stands, for the factory's own files. */
+const FILES = "the factory's files";
+const filesPath = (f: Factory) => join(savesDir(f), "files.json");
+
+export interface FilesSaved {
+  branch: string;
+  pullRequest?: PullRequest;
+  unchanged: boolean;
+  /** Files someone changed on GitHub, left there as they are. */
+  left: string[];
+}
 
 /** The factory's own files (settings, client context, blueprints) as they are now, on one branch with one pull request. */
-export function saveFactoryFiles(f: Factory): { branch: string; pullRequest?: PullRequest; unchanged: boolean } {
+export function saveFactoryFiles(f: Factory): FilesSaved {
   const s = saveSettings(f);
   if (!s.to) throw new FactoryError("Nobody has chosen where plays are saved yet, so nothing was saved.\nnext: gw save --to github --repo <owner/name>");
   if (s.to === "github" && !s.chosenHere) throw new FactoryError(`factory.yaml names ${s.repository}, and nobody chose it on this computer.\nnext: gw save --to github --repo ${s.repository}`);
+  const message = "factory: settings and client files";
   try {
     return withGit(f.root, (git) => {
-      const to = s.to === "github" ? readRepository((a, o) => git.gh(a, o), s.repository!) : null;
-      if (to) fetchFrom(git, to);
-      const base = to ? git.ref(BASE_REF) : git.ref("HEAD");
-      const saved = commitFiles(git, { branch: FILES_BRANCH, base, message: "factory: settings and client files", files: () => factoryFiles(git, f, false) });
-      if (saved.onMain) return { branch: FILES_BRANCH, unchanged: true };
-      if (!to) return { branch: FILES_BRANCH, unchanged: false };
-      push(git, to, saved.commit!, FILES_BRANCH);
-      const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
-      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false };
-    });
-  } catch (e) {
-    throw asFactoryError(e);
-  }
-}
-
-// ---------------------------------------------------------------- after a merge
-
-/** Files gw keeps writing: when they differ from the merged ones, the ones here are newer. */
-const GWS = /^(?:plays|index)\/|^clients\/[^/]+\/(?:lessons\/|(?:answers|audiences|audience-recipes|decisions|workspace|resources)\.)/;
-
-/**
- * Brings the checked-out main branch up to what GitHub has. `git pull` refuses here: a merged play's files are already in
- * the folder, untracked. This takes in what is missing, keeps what is there, and stops before anything when a file a
- * person changed would be replaced.
- */
-export function pullMain(f: Factory): { from: string | null; to: string; written: string[]; branch: string } {
-  const s = saveSettings(f);
-  if (s.to !== "github" || !s.repository) throw new FactoryError("Plays are saved on this computer only, so there is nothing to bring in from GitHub.\nnext: gw save");
-  if (!s.chosenHere) throw new FactoryError(`factory.yaml names ${s.repository}, and nobody chose it on this computer.\nnext: gw save --to github --repo ${s.repository}`);
-  try {
-    return withGit(f.root, (git) => {
-      const to = readRepository((a, o) => git.gh(a, o), s.repository!);
-      const { base } = fetchFrom(git, to);
-      if (!base) throw new SaveProblem(`${s.repository} has no ${to.defaultBranch} branch yet`);
-      const branch = headBranch(git);
-      if (branch !== `refs/heads/${to.defaultBranch}`) throw new SaveProblem(`this folder isn't on ${to.defaultBranch}`, `git -C ${shellArg(git.root)} switch ${to.defaultBranch}`);
-      const head = git.ref("HEAD");
-      if (head === base) return { from: head, to: base, written: [], branch: to.defaultBranch };
-      const byHand = `git -C ${shellArg(git.root)} status`;
-      if (head && !git.isAncestor(head, base)) throw new SaveProblem(`${to.defaultBranch} here has commits GitHub doesn't, so bringing it up to date is for you to do with git`, byHand);
-      const index = indexFile(git);
-      const real = { env: { GIT_INDEX_FILE: index } };
-      if (git.local(["config", "--type=bool", "--get", "core.sparseCheckout"]).out.trim() === "true") throw new SaveProblem("this is a sparse checkout, so bringing it up to date is for you to do with git", byHand);
-      if (existsSync(index) && (head ? !git.own(["diff-index", "--cached", "--quiet", head, "--"], real).ok : git.must("read what is staged", ["ls-files", "-z"], real) !== "")) throw new SaveProblem("you have staged changes, and gw doesn't touch them. Commit or unstage them first", byHand);
-      const plan = incoming(git, head, base);
-      // git's own rule for paths that would reach its folder on any disk, before a file is written.
-      git.must("take the main branch's file names", ["-c", "core.protectHFS=true", "-c", "core.protectNTFS=true", "read-tree", base]);
-      if (plan.clash.length) throw new SaveProblem(`${printable(plan.clash[0]!)}${plan.clash.length > 1 ? ` and ${plan.clash.length - 1} more` : ""} changed both here and on GitHub, so nothing was changed. Commit your version on a branch of its own, then switch back and run this again`, byHand);
-      for (const x of plan.write) {
-        const at = join(git.root, x.path);
-        mkdirSync(dirname(at), { recursive: true });
-        writeFileSync(at, x.bytes, { mode: x.mode === "100755" ? 0o755 : 0o644 });
+      const files = check(f, gather(git, factoryPaths(f)));
+      if (s.to === "computer") {
+        const saved = commitFiles(git, { branch: FILES_BRANCH, base: git.head(), message, files: () => files });
+        return { branch: FILES_BRANCH, unchanged: saved.onMain, left: [] };
       }
-      for (const path of plan.remove) rmSync(join(git.root, path));
-      git.must("read the main branch", ["read-tree", base], real);
-      git.setRef(`refs/heads/${to.defaultBranch}`, base, head);
-      git.local(["update-index", "-q", "--refresh"], { env: { GIT_OPTIONAL_LOCKS: "1" } });
-      return { from: head, to: base, written: plan.write.map((x) => x.path), branch: to.defaultBranch };
+      const to = readRepository((a, o) => git.gh(a, o), s.repository!);
+      const had = readFiles(f, s.repository!);
+      // A file that is here and not among them (a guide the person made their own) isn't one to take away there.
+      const kept = Object.entries(had?.wrote ?? {}).filter(([p]) => !files.some((x) => x.path === p) && existsSync(join(f.root, p)));
+      const d = deliver(f, git, to, { branch: FILES_BRANCH, message, files: treeAt(git, commitTree(git, treeOf(git, files), [], message)), wrote: Object.fromEntries(Object.entries(had?.wrote ?? {}).filter(([p]) => !kept.some(([k]) => k === p))), made: had?.made ?? [], asked: true });
+      const sent: Sent = { play: FILES, repository: s.repository!, at: nowIso(), of: "", wrote: { ...d.wrote, ...Object.fromEntries(kept) }, made: [...(had?.made ?? []), ...(d.commit ? [d.commit] : [])] };
+      writeJson(filesPath(f), sent);
+      if (d.onMain) return { branch: FILES_BRANCH, unchanged: true, left: d.left };
+      const pr = pullRequest(git, to, FILES_BRANCH, { title: "Factory settings and client files", body: "The factory's own files as they are on the computer that runs it: `factory.yaml`, the guide for agents, blueprints, and each client's context, standards, decisions and answers. Plays have pull requests of their own.\n\nGreenware opened this pull request because a person ran `gw save --files`. It never merges it.\n" });
+      return { branch: FILES_BRANCH, pullRequest: pr, unchanged: false, left: d.left };
     });
   } catch (e) {
     throw asFactoryError(e);
   }
 }
 
-/** What going from `head` to `base` writes and removes on disk, and the files where that would lose a person's change. */
-function incoming(git: FactoryGit, head: string | null, base: string): { write: { path: string; mode: string; bytes: Buffer }[]; remove: string[]; clash: string[] } {
-  const empty = git.must("start from nothing", ["hash-object", "-t", "tree", "-w", "--stdin"]).trim();
-  const cells = git.must("compare the main branch", ["diff-tree", "-r", "-z", "--no-renames", "--no-ext-diff", head ?? empty, base]).split("\0");
-  const out: ReturnType<typeof incoming> = { write: [], remove: [], clash: [] };
-  for (let i = 0; i + 1 < cells.length; i += 2) {
-    const [, mode = "", was = "", id = ""] = cells[i]!.slice(1).split(" ");
-    const path = cells[i + 1]!;
-    if (/^\.greenware(?:\/|$)/i.test(path) || path.split("/").some((x) => /^(?:\.git|git~\d+|\.\.?)$/i.test(x))) throw new SaveProblem(`the main branch on GitHub holds ${printable(path)}, which no factory's repository should, so nothing was changed`);
-    const linked = path.split("/").some((_, n, all) => n > 0 && lstatSync(join(git.root, all.slice(0, n).join("/")), { throwIfNoEntry: false })?.isSymbolicLink());
-    const at = lstatSync(join(git.root, path), { throwIfNoEntry: false });
-    const here = at?.isFile() ? git.must("read a file", ["hash-object", "--no-filters", "--", join(git.root, path)]).trim() : null;
-    if (/^0+$/.test(id)) {
-      if (here === was && !linked) out.remove.push(path);
-      continue; // changed here, or gone already: it stays as it is
-    }
-    if (here === id) continue;
-    // A link, a submodule or a folder in the way: git's own tools handle those.
-    if (linked || !/^100/.test(mode) || (at && !at.isFile())) out.clash.push(path);
-    else if (here === null || here === was) out.write.push({ path, mode, bytes: git.bytes(["cat-file", "blob", id]) });
-    else if (!GWS.test(path)) out.clash.push(path);
+function readFiles(f: Factory, repository: string): Sent | null {
+  try {
+    const v = JSON.parse(readText(filesPath(f)) ?? "null") as Sent | null;
+    return v?.play === FILES && v.repository === repository ? v : null;
+  } catch {
+    return null;
   }
-  return out;
 }

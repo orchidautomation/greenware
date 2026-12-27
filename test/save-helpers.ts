@@ -7,6 +7,9 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
+import type { PlayRef } from "../src/core/play.ts";
+import { readSave, type SaveRecord } from "../src/core/record-git.ts";
+import { chooseGitHub, type Sending } from "../src/core/save-choice.ts";
 
 export const REPOSITORY = "github.com/acme-gtm/factory";
 
@@ -14,6 +17,10 @@ export interface GitHubState {
   login: string | null;
   /** No network: every call fails the way gh says it. */
   offline?: boolean;
+  /** How long every call takes. */
+  slowMs?: number;
+  /** Who can read the repository, or null when GitHub doesn't say. */
+  readers?: string[] | null;
   /** GitHub's free plan: a private repository takes no draft. */
   noDrafts?: boolean;
   repos: Record<string, { private?: boolean; visibility?: string; full_name: string; default_branch: string }>;
@@ -22,14 +29,18 @@ export interface GitHubState {
 }
 
 const GH = `#!${process.execPath}
-const { readFileSync, writeFileSync, mkdirSync } = require("node:fs");
+const { readFileSync, writeFileSync, mkdirSync, rmdirSync } = require("node:fs");
 const { spawnSync } = require("node:child_process");
 const file = process.env.FAKE_GITHUB;
+// One call at a time: gw sends each play in a process of its own.
+for (;;) { try { mkdirSync(file + ".lock"); break; } catch { Bun.sleepSync(5); } }
+process.on("exit", () => rmdirSync(file + ".lock"));
 const s = JSON.parse(readFileSync(file, "utf8"));
 const args = process.argv.slice(2);
 const end = (code, out, err) => { writeFileSync(file, JSON.stringify(s, null, 2)); if (out) process.stdout.write(out); if (err) process.stderr.write(err + "\\n"); process.exit(code); };
 s.calls.push(args.join(" "));
 if (args[0] === "auth") end(0, "username=x\\npassword=fake\\n");
+if (s.slowMs) { rmdirSync(file + ".lock"); Bun.sleepSync(s.slowMs); mkdirSync(file + ".lock"); }
 if (s.offline) end(1, "", "error connecting to api.github.com\\ncheck your internet connection or https://githubstatus.com");
 if (!s.login) end(4, "", "To get started with GitHub CLI, please run:  gh auth login");
 if (args[0] === "repo" && args[1] === "create") {
@@ -48,6 +59,10 @@ const repo = m && s.repos[m[1]];
 if (!repo) end(1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)");
 if (!m[2]) end(0, JSON.stringify(repo));
 const body = args.includes("--input") ? JSON.parse(readFileSync(0, "utf8")) : null;
+if (method === "GET" && m[2].startsWith("collaborators")) {
+  if (s.readers === null) end(1, "", "gh: Must have push access to view repository collaborators. (HTTP 403)");
+  end(0, JSON.stringify((s.readers || ["sam"]).map((login) => ({ login }))));
+}
 if (method === "GET" && m[2].startsWith("pulls?")) {
   const head = new URLSearchParams(m[2].slice(6)).get("head").split(":")[1];
   end(0, JSON.stringify(s.pulls.filter((p) => p.head === head)));
@@ -139,6 +154,18 @@ export class PretendGitHub {
       else process.env[k] = v;
     }
     if (existsSync(this.dir)) rmSync(this.dir, { recursive: true, force: true });
+  }
+}
+
+/** The person chose GitHub and said yes to what that sends. */
+export const onGitHub = (f: Factory, agree: (s: Sending) => boolean = () => true): Promise<Factory> => chooseGitHub(f, REPOSITORY, { agree }, () => {});
+
+/** The play's record once the process that sends it is done. */
+export async function sent(f: Factory, ref: PlayRef): Promise<SaveRecord> {
+  for (const until = Date.now() + 40_000; ; await Bun.sleep(50)) {
+    const r = readSave(f, ref);
+    if (r && !r.waiting) return r;
+    if (Date.now() > until) throw new Error(`still being sent: ${JSON.stringify(r)}`);
   }
 }
 

@@ -6,14 +6,17 @@
  * - an audience the play ran on: audiences.md (recordRecipes);
  * - a choice made for this play, a correction, a problem and how it was solved: clients/<id>/lessons/<play>.md, here.
  *
- * One lessons file per play, so two plays saved at once never change the same one. It is markdown a person may edit: a
- * line taken out is a lesson withdrawn. Everything here is read from what the play already records; no model writes it.
+ * One lessons file per play, so two plays saved at once never change the same one. What a person accepted is in a record
+ * gw signs, `plays/<client>/<play>/next-time.json`; the markdown is what people and agents read. Only a line that is in
+ * both counts as a lesson: one somebody added to the markdown was never accepted, and one a person took out stays out.
+ * Everything here is read from what the play already records; no model writes it.
  */
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { RECIPES_FILE, readRecipesFile } from "./audience-recipes.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { readText, writeAtomic } from "./fsutil.ts";
+import { signRecord, verifyRecord } from "./integrity.ts";
 import { loadPlay, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
 import { loadQuestions } from "./questions.ts";
@@ -40,6 +43,11 @@ export const lessonsPath = (ref: PlayRef): string => `clients/${ref.client}/less
 const short = (text: string, max = 400): string => {
   const line = oneLine(hidePrivate(text));
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+};
+/** An answer as answers.md keeps it. Where it is too long for the list, the list says it was cut. */
+const whole = (text: string, max = 400): string => {
+  const line = oneLine(text);
+  return line.length > max ? `${line.slice(0, max).trimEnd()}… (cut here: the whole answer is ${line.length.toLocaleString("en-US")} characters, and answers.md keeps all of it)` : line;
 };
 const quote = (text: string): string => `"${short(text)}"`;
 
@@ -108,17 +116,67 @@ export function audiencesUsed(f: Factory, ref: PlayRef): { role: string; name: s
   });
 }
 
+/** What approving Gate B accepted, signed by gw. */
+interface Accepted {
+  play: string;
+  by: string;
+  at: string;
+  lessons: { n: number; line: string }[];
+  /** Lessons a person took out of the markdown. They aren't written again. */
+  withdrawn: { n: number; line: string }[];
+  /** The other files that keep something from this play, as the markdown lists them. */
+  pointers: string[];
+}
+
+const acceptedPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), "next-time.json");
+
+/** The signed record, with only the lessons the markdown still has. Null when Gate B accepted none, or the record isn't one gw signed. */
+function accepted(f: Factory, ref: PlayRef): Accepted | null {
+  let rec: Accepted & { mac: string };
+  try {
+    rec = JSON.parse(readText(acceptedPath(f, ref)) ?? "null") as typeof rec;
+    if (!rec || rec.play !== refString(ref) || !verifyRecord(f.root, rec as unknown as Record<string, unknown>)) return null;
+  } catch {
+    return null;
+  }
+  const there = new Set((readText(join(f.root, lessonsPath(ref))) ?? "").split("\n"));
+  const kept = rec.lessons.filter((x) => there.has(lessonRow(x)));
+  return { ...rec, lessons: kept, withdrawn: [...rec.withdrawn, ...rec.lessons.filter((x) => !kept.includes(x))] };
+}
+
+const lessonRow = (x: { n: number; line: string }): string => `- **#${x.n}** ${x.line}`;
+
+const page = (id: string, a: Accepted): string => `# For next time: ${a.play}
+
+Accepted with Gate B by ${oneLine(a.by)} on ${a.at.slice(0, 10)}. Use what fits a later play, and name it there as \`lesson ${id}#<number>\`. A line that no longer holds can be deleted, and stays deleted.
+
+${a.lessons.length ? a.lessons.map(lessonRow).join("\n") : "- Nothing beyond what is kept elsewhere."}
+${a.pointers.length ? `\nAlso kept from this play:\n\n${a.pointers.join("\n")}\n` : ""}`;
+
+/** The play's lessons as a person accepted them, less those taken out since. Null when nobody accepted any at Gate B. */
+export function lessonsPage(f: Factory, ref: PlayRef): string | null {
+  const a = accepted(f, ref);
+  return a && existsSync(join(f.root, lessonsPath(ref))) ? page(ref.id, a) : null;
+}
+
 /** Everything this play leaves for the next one, each with the file that keeps it. Gate B shows this list before it is approved. */
 export function nextTime(f: Factory, ref: PlayRef, approvals: { a: Approval | null; b: Approval | null }): Lesson[] {
   const play = loadPlay(f, ref);
   const client = `clients/${ref.client}`;
-  const kept: Lesson[] = precedentOf(f, ref).map((x) => ({ kind: "choice", text: `${x.key}: ${short(x.answer)}`, home: `${client}/answers.md` }));
+  const kept: Lesson[] = precedentOf(f, ref).map((x) => ({ kind: "choice", text: `${x.key}: ${whole(x.answer)}`, home: `${client}/answers.md` }));
   for (const x of audiencesUsed(f, ref)) {
     kept.push({ kind: "audience", text: `${x.role}: ${short(x.name, 160)}${x.why ? ` (${short(x.why, 240)})` : ""}`, home: /^audience\.(?:source|suppression)\./.test(x.key) ? `${client}/audiences.md` : lessonsPath(ref) });
   }
   const own = [...choices(f, ref, approvals.a, approvals.b), ...corrections(f, ref), ...problems(f, play)].map((x): Lesson => ({ ...x, home: lessonsPath(ref) }));
-  let n = 0;
-  return [...kept, ...own].map((x) => (x.home === lessonsPath(ref) ? { ...x, n: ++n } : x));
+  // Approved again: a lesson keeps the number later plays name it by, and one a person took out stays out.
+  const had = accepted(f, ref);
+  const numbers = new Map(had?.lessons.map((x) => [x.line, x.n]));
+  let n = Math.max(0, ...[...(had?.lessons ?? []), ...(had?.withdrawn ?? [])].map((x) => x.n));
+  return [...kept, ...own].flatMap((x) => {
+    if (x.home !== lessonsPath(ref)) return [x];
+    const line = lessonLine(x);
+    return had?.withdrawn.some((w) => w.line === line) ? [] : [{ ...x, n: numbers.get(line) ?? ++n }];
+  });
 }
 
 export const lessonLine = (x: Lesson): string => `${x.kind}: ${x.text}${x.then ? ` → ${x.then}` : ""}`;
@@ -140,31 +198,36 @@ export function recordNextTime(f: Factory, ref: PlayRef, approvals: { a: Approva
   const elsewhere = [...new Set(all.filter((x) => x.n === undefined).map((x) => x.home))];
   const recipes = readRecipesFile(join(clientDir(f, ref.client), RECIPES_FILE)).recipes.filter((r) => r.play === refString(ref)).map((r) => r.key);
   const pointers = elsewhere.map((home) => `- ${all.filter((x) => x.home === home).length} in \`${home}\`${home.endsWith("audiences.md") && recipes.length ? `: ${recipes.map((k) => `\`${k}\``).join(", ")}` : ""}`);
-  const by = approvals.b;
-  writeAtomic(
-    join(f.root, lessonsPath(ref)),
-    `# For next time: ${refString(ref)}
-
-Accepted with Gate B by ${oneLine(by.by)} on ${by.at.slice(0, 10)}. Use what fits a later play, and name it there as \`lesson ${ref.id}#<number>\`. A line that no longer holds can be deleted.
-
-${own.length ? own.map((x) => `- **#${x.n}** ${lessonLine(x)}`).join("\n") : "- Nothing beyond what is kept elsewhere."}
-${pointers.length ? `\nAlso kept from this play:\n\n${pointers.join("\n")}\n` : ""}`,
-  );
+  const { by, at } = approvals.b;
+  const rec: Accepted = {
+    play: refString(ref), by, at,
+    lessons: own.map((x) => ({ n: x.n!, line: lessonLine(x) })),
+    withdrawn: accepted(f, ref)?.withdrawn ?? [],
+    pointers,
+  };
+  // The markdown last: until it is there, nothing reads as accepted.
+  writeAtomic(acceptedPath(f, ref), `${JSON.stringify(signRecord(f.root, { ...rec }), null, 2)}\n`);
+  writeAtomic(join(f.root, lessonsPath(ref)), page(ref.id, rec));
   return all.length;
 }
 
-const LESSON = /^- \*\*#(\d+)\*\* (.+)$/gm;
 /** `lesson lookalikes-01#2`, also as `lesson acme/lookalikes-01#2`. */
 const CITED = /\blesson\s+`?(?:([a-z0-9][a-z0-9-]*)\/)?([a-z0-9][a-z0-9-]*)#(\d{1,3})\b/gi;
 
-/** Every lesson the client's plays left, as their files hold them now. */
-export function clientLessons(f: Factory, client: string): { id: string; play: string; n: number; text: string }[] {
+/** The client's plays whose lessons a person accepted, with the page of each as it stands now. */
+export function lessonsPages(f: Factory, client: string): { ref: PlayRef; text: string }[] {
   const dir = join(clientDir(f, client), "lessons");
   if (!existsSync(dir)) return [];
   return readdirSync(dir).filter((x) => /^[a-z0-9][a-z0-9-]*\.md$/.test(x)).sort().flatMap((file) => {
-    const play = file.slice(0, -3);
-    return [...(readText(join(dir, file)) ?? "").matchAll(LESSON)].map((m) => ({ id: `${play}#${m[1]}`, play: `${client}/${play}`, n: Number(m[1]), text: m[2]! }));
+    const ref = { client, id: file.slice(0, -3) };
+    const text = lessonsPage(f, ref);
+    return text === null ? [] : [{ ref, text }];
   });
+}
+
+/** Every lesson the client's plays left that a person accepted and nobody has taken out. */
+export function clientLessons(f: Factory, client: string): { id: string; play: string; n: number; text: string }[] {
+  return lessonsPages(f, client).flatMap(({ ref }) => accepted(f, ref)!.lessons.map((x) => ({ id: `${ref.id}#${x.n}`, play: refString(ref), n: x.n, text: x.line })));
 }
 
 /** The lessons of earlier plays this one says it used, in its research, spec or plan. One that doesn't exist isn't listed. */

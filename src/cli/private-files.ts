@@ -10,7 +10,7 @@ import { PlayBusyError, withPlayLease } from "../core/lease.ts";
 import type { PlayRef } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { hideFilter, hideQuery } from "../core/kept-filter.ts";
-import { hideClay, hideCredentials, hideEvent, hidePeople, hidePrivate } from "../core/private-data.ts";
+import { hideClay, hideCredentials, hideEvent, hidePeople, hidePrivate, markPeople } from "../core/private-data.ts";
 import { decided, git } from "./git-asked.ts";
 
 export interface PrivateFile {
@@ -44,6 +44,33 @@ const listed = (text: string, rule: RegExp) => {
   for (const m of text.matchAll(rule)) if (seen.add(m[0].toLowerCase()).size >= A_LIST) return true;
   return false;
 };
+
+/** A person's name under a name of its own, or under `name` beside something only a person has. */
+const PERSON_NAME = /^(?:first_?name|full_?name|person_?name|contact_?name)$/i;
+const PERSON_DETAIL = /^(?:(?:work_?|personal_?)?email|phone|mobile|linkedin(?:_?(?:url|profile))?|job_?title|title)$/i;
+
+/** Whether a text lists people by phone number or profile, or (in JSON) by name. One written down is a contact; A_LIST of them is a list. */
+function listsPeople(text: string, value: unknown): boolean {
+  if (listed(text, /linkedin\.com(?:\/|%2F)(?:in|pub)(?:\/|%2F)[\w%.-]{1,200}/gi)) return true;
+  const reached = { email: new Set<string>(), "phone number": new Set<string>() };
+  markPeople(text.replace(/\\u0040/gi, "@"), (kind, said) => {
+    reached[kind].add(kind === "email" ? said.toLowerCase() : said.replace(/\D/g, ""));
+    return said;
+  });
+  if (reached.email.size >= A_LIST || reached["phone number"].size >= A_LIST) return true;
+  const names = new Set<string>();
+  const look = (v: unknown): void => {
+    if (names.size >= A_LIST || !v || typeof v !== "object") return;
+    if (!Array.isArray(v)) {
+      const said = Object.entries(v).filter((x): x is [string, string] => typeof x[1] === "string" && x[1].trim() !== "");
+      const name = said.find(([k]) => PERSON_NAME.test(k)) ?? (said.some(([k]) => PERSON_DETAIL.test(k)) ? said.find(([k]) => /^name$/i.test(k)) : undefined);
+      if (name) names.add(JSON.stringify([name[1], said.find(([k]) => /^last_?name$/i.test(k))?.[1]]));
+    }
+    for (const x of Object.values(v)) look(x);
+  };
+  look(value);
+  return names.size >= A_LIST;
+}
 
 /** A play's files that say which audience it runs on. An older gw wrote who opted out in them, by name. */
 const NAMES_OPT_OUTS = /^plays\/[^/]+\/[^/]+\/(?:audiences\.json|research\.md)$/;
@@ -79,8 +106,8 @@ function holdsPrivate(path: string, text: string): Exclude<PrivateFile["why"], "
     if (value !== undefined && hideClay(value) !== value) return "a key";
   }
   if (NAMES_OPT_OUTS.test(path) && namesOptOuts(value, text)) return "opt-outs";
-  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g)) return "people's contacts";
-  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !path.startsWith("plays/") && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
+  if (listed(text, /[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,5}/g) || listsPeople(text, value)) return "people's contacts";
+  if (/\.(?:json|jsonl|txt|bak)$/i.test(path) && !NOT_LISTS.test(path) && listed(text, /"(?:[a-z_]{0,20}domain|website|linkedin(?:_?url)?)"\s{0,4}:\s{0,4}"[^"\n]{4,200}"/gi)) return "a list of companies";
   return null;
 }
 
@@ -248,8 +275,20 @@ export function hideOldLogs(f: Factory): string[] {
   return lines;
 }
 
-/** Pictures and PDFs a play may hold. Any other file that isn't text can't be read for private data, so gw doesn't commit it by itself. */
-const PICTURE = /\.(?:png|jpe?g|gif|webp|pdf)$/i;
+/** Pictures, PDFs, documents and archives. gw writes none, and can't read what is in one. */
+const UNREADABLE = /\.(?:png|jpe?g|gif|webp|bmp|tiff?|heic|ico|pdf|rtf|docx?|pptx?|key|pages|odt|ods|odp|zip|gz|tgz|tar|7z|rar|sqlite3?|db|mp[34]|mov|wav|eml|msg|mbox)$/i;
+const utf8 = new TextDecoder("utf-8", { fatal: true });
+
+/** A file's text, or null when it isn't all text: another encoding, a PDF under any name, a picture inside a page. */
+function wholeText(path: string, bytes: Buffer): string | null {
+  if (UNREADABLE.test(path) || bytes.includes(0)) return null;
+  try {
+    const text = utf8.decode(bytes);
+    return /^\s{0,20}(?:%PDF-|\{\\rtf)/.test(text) || /data:[\w.+/-]{1,80};base64,/i.test(text) ? null : text;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * The same rules for files gw is about to commit by itself (core/record-git.ts), on the very bytes it will commit.
@@ -267,12 +306,11 @@ export function readyToCommit(files: readonly { path: string; bytes: Buffer }[])
       refused.push({ path, why: "is too large to check for private data" });
       continue;
     }
-    if (bytes.includes(0)) {
-      if (PICTURE.test(path)) ready.push({ path, bytes });
-      else refused.push({ path, why: "isn't text, so it can't be checked for private data" });
+    const text = wholeText(path, bytes);
+    if (text === null) {
+      refused.push({ path, why: "isn't plain text (a PDF, a picture or a document), so it can't be checked for private data" });
       continue;
     }
-    const text = bytes.toString("utf8");
     if (log) {
       const clean = cleanLog(text).text;
       ready.push({ path, bytes: clean === text ? bytes : Buffer.from(clean) });

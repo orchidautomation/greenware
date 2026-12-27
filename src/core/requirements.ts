@@ -272,10 +272,13 @@ const AnswerLine = z.object({ key: z.string().min(1), answer: z.string(), source
 /** Answers in force for each key (the latest), and the lines of answers.jsonl that couldn't be read (named by line). */
 export function readAnswers(f: Factory, clientId: string): { answers: Answer[]; skipped: string[] } {
   const p = answersPath(f, clientId);
-  if (!existsSync(p)) return { answers: [], skipped: [] };
+  return existsSync(p) ? parseAnswers(readFileSync(p, "utf8"), p) : { answers: [], skipped: [] };
+}
+
+function parseAnswers(text: string, p: string): { answers: Answer[]; skipped: string[] } {
   const latest = new Map<string, Answer>();
   const skipped: string[] = [];
-  for (const [i, l] of readFileSync(p, "utf8").split("\n").entries()) {
+  for (const [i, l] of text.split("\n").entries()) {
     if (!l.trim()) continue;
     try {
       const a = AnswerLine.parse(JSON.parse(l));
@@ -378,11 +381,15 @@ export function forgetPrecedent(f: Factory, clientId: string, key: string): numb
 
 /** Rewrite answers.md from answers.jsonl; returns the unreadable lines it skipped. */
 export function renderAnswers(f: Factory, clientId: string): string[] {
-  const { answers: all, skipped } = readAnswers(f, clientId);
+  const read = readAnswers(f, clientId);
+  writeAtomic(join(clientDir(f, clientId), "answers.md"), answersMarkdown(read));
+  return read.skipped;
+}
+
+/** answers.md for the text of an answers.jsonl that isn't on disk (the one a play's commit holds). */
+export const answersPage = (jsonl: string): string => answersMarkdown(parseAnswers(jsonl, "answers.jsonl"));
+
+function answersMarkdown({ answers: all, skipped }: ReturnType<typeof parseAnswers>): string {
   const body = all.length ? all.map((a) => `- \`${a.key}\`: ${a.answer} (${a.source}${a.evidence ? `; ${a.evidence}` : ""}; ${a.play}, ${a.at.slice(0, 10)})${isPlayScopedEntry(a) ? " [play-scoped: recorded for one play, not a client default; reuse it only if it still applies to this play]" : ""}`).join("\n") : "- none yet";
-  writeAtomic(
-    join(clientDir(f, clientId), "answers.md"),
-    `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`,
-  );
-  return skipped;
+  return `# Precedent: answered requirements\n\nWhat earlier plays established for this client, by key: requirements their Verify stood behind, and answers a person marked standing. Reuse them, citing the play; re-check a field still exists before relying on it. Generated from answers.jsonl; don't edit.\n\n${body}\n${skipped.length ? `\n> Skipped unreadable lines (fix or delete them): ${skipped.join(", ")}\n` : ""}`;
 }

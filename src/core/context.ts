@@ -7,6 +7,7 @@ import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.t
 import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { writeAtomic, writeJson } from "./fsutil.ts";
 import { goldIndex } from "./gold.ts";
+import { lessonsPages } from "./next-time.ts";
 import { playDir } from "./play.ts";
 import { wholePlan } from "./plan-people.ts";
 import { holdsMarker } from "./private-data.ts";
@@ -68,6 +69,9 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     if (login && name === login) continue;
     cpSync(join(src, name), join(dirs.client, name), { recursive: true, filter: (path) => !PROPOSED.test(basename(path)) });
   }
+  // Lessons as a person accepted them at Gate B: a file somebody put there doesn't read as one.
+  rmSync(join(dirs.client, "lessons"), { recursive: true, force: true });
+  for (const { ref, text } of lessonsPages(f, play.client)) writeAtomic(join(dirs.client, "lessons", `${ref.id}.md`), text);
   writeJson(join(dirs.client, "gold-index.json"), { note: "The client's gold sets: names, entity types and record counts only. Holdout assertions name one as gold/<name>.jsonl; the rows are read by Verify alone.", sets: goldIndex(src) });
   // A stage compares filters, so it reads them as Clay has them. This folder is never committed.
   const facts = readWorkspaceFacts(join(src, "workspace.json"));

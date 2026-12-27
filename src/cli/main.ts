@@ -14,7 +14,7 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { oneLine } from "../core/reasons.ts";
-import { offerOnce } from "../core/record-git.ts";
+import { newlyNotSent, offerOnce } from "../core/record-git.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
 import { inspectRun } from "../core/lease.ts";
@@ -144,15 +144,16 @@ Run and watch
       where plays are saved, and each play's pull request
       with a play: save it now, as gw does by itself when its idea is accepted,
       at Gate A, at Gate B and when it is published; --all: every play
-  gw save --to github --repo <owner/name> [--create]
-      choose a private GitHub repository to save plays to
-      a branch per play and a draft pull request from Gate A on, which gw never
-      merges. --create makes the repository, private
+  gw save --to github --repo <owner/name> [--create] [--confirm]
+      choose a private GitHub repository to save plays to: a branch per play and
+      a draft pull request from Gate A on, which gw never merges
+      first shows what is sent, where to and who can read it, and asks once;
+      without a terminal, --confirm says yes. --create makes the repository
   gw save --to computer
       choose to save plays to git on this computer only
-  gw save --pull | --files
-      bring the main branch up to date after merging, or save the factory's own
-      files (factory.yaml, blueprints, client files) as one pull request
+  gw save --files
+      save the factory's own files (factory.yaml, blueprints, client files) as
+      one pull request
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
       one reader's brief of the play, opening with its data flow
@@ -1441,7 +1442,7 @@ async function main(argv: string[], io: Io): Promise<number> {
     case "save": {
       // Where plays are saved, and saving one by hand (ORCHID-753).
       const { cmdSave } = await import("./save.ts");
-      return cmdSave(f, io, { play: p.positional[0] ? existingPlay(f, p.positional[0]) : undefined, to: p.str("to"), repo: p.str("repo"), create: p.bool("create"), all: p.bool("all"), pull: p.bool("pull"), files: p.bool("files") });
+      return cmdSave(f, io, { play: p.positional[0] ? existingPlay(f, p.positional[0]) : undefined, to: p.str("to"), repo: p.str("repo"), create: p.bool("create"), confirm: p.bool("confirm"), all: p.bool("all"), files: p.bool("files") });
     }
     case "brief": {
       // One reader's brief of a play (ORCHID-279).
@@ -2552,12 +2553,26 @@ function reportError(e: unknown, io: Io): number {
   return c.exit;
 }
 
+/**
+ * A play goes to GitHub after the command that approved it is over, so when that didn't work the next command says so,
+ * once. Not from inside a stage, not to a hook, and not after `gw save`, which says it itself.
+ */
+function tellNotSent(argv: string[]): void {
+  if (process.env.GW_STAGE || process.env.GW_PLAY || !argv[0] || /^(?:-|help$|init$|clay|save$|version$|update$)/.test(argv[0]) || argv.includes("--hook")) return;
+  try {
+    for (const l of newlyNotSent(loadFactory())) console.error(yellow(`! ${l}`));
+  } catch {
+    /* no factory here, or one that can't be read: the command has said so */
+  }
+}
+
 // The daily newer-release check runs alongside the command and prints after it (only in a terminal).
 const argv = process.argv.slice(2);
 const io = makeIo(argv);
 const updateNotice = startUpdateNotice(argv);
 main(argv, io).then(
   async (code) => {
+    tellNotSent(argv);
     await finishUpdateNotice(updateNotice);
     process.exit(code);
   },

@@ -141,7 +141,12 @@ export async function onClientBranch<T>(
     result = await run();
   } catch (e) {
     if (!unfinished(git, root).length) backToBase();
-    else onFailure(`The command failed on branch ${branch}, and its partial changes are there (git status). ${base} is as it was. To drop them and go back: git checkout -- . && git clean -fd && git switch ${base} && git branch -D ${branch}`);
+    else {
+      const dir = `clients/${change.client}`;
+      // Only this command's own changes: plays that aren't merged yet lie in the folder untracked, and stay.
+      const others = unfinished(git, root).map((l) => l.slice(3)).filter((p) => !p.replace(/^"/, "").startsWith(`${dir}/`));
+      onFailure(`The command failed on branch ${branch}, and its partial changes are there (git status). ${base} is as it was. To drop what it changed for ${change.client} and go back: git checkout -- ${dir} && git clean -fd -- ${dir} && git switch ${base} && git branch -D ${branch}${others.length ? `. It also left ${others.slice(0, 3).join(", ")}${others.length > 3 ? ` and ${others.length - 3} more` : ""}: look at ${others.length === 1 ? "that" : "those"} first, the commands above don't touch ${others.length === 1 ? "it" : "them"}` : ""}`);
+    }
     throw e;
   }
   git(["add", "--all", "--", `clients/${change.client}`]);

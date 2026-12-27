@@ -2,7 +2,7 @@
  * The map a factory carries for any agent that opens it (ORCHID-753): AGENTS.md, and a CLAUDE.md that points to it. Each
  * is written once and never replaced: a file that is there is the person's.
  */
-import { lstatSync } from "node:fs";
+import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeAtomic } from "./fsutil.ts";
 
@@ -47,10 +47,16 @@ Never commit what \`.gitignore\` keeps out: Clay logins, \`.greenware/\` (the si
 
 ## Commits and pull requests
 
-\`gw save\` shows whether plays are saved to git, and where. When they are, gw commits each play to its own branch, \`greenware/<client>/<play>\`, when its idea is accepted, at Gate A, at Gate B and when it is published, and keeps one draft pull request per play up to date. Don't commit play files yourself, and don't add commits to those branches. People merge the pull requests. After one is merged, \`gw save --pull\` brings the main branch up to date here.
+\`gw save\` shows whether plays are saved to git, and where. When they are, gw commits each play to its own branch, \`greenware/<client>/<play>\`, when its idea is accepted, at Gate A, at Gate B and when it is published, and keeps one draft pull request per play up to date. Don't commit play files yourself, and don't add commits to those branches. People merge the pull requests. gw never undoes a change made on GitHub: it leaves that file as it is there and says so.
 
 For anything else (a client's \`CLAUDE.md\`, a blueprint): make a branch, commit only the files you changed with a plain message ("acme: correct the ICP"), and open a pull request. \`gw client decide\` and \`gw client standard\` do that for you with \`--branch\`.
 `;
+
+/** The guide files that are gw's: a person's own AGENTS.md or CLAUDE.md isn't. */
+export function guideFiles(root: string): string[] {
+  const starts = (name: string, with_: string) => lstatSync(join(root, name), { throwIfNoEntry: false })?.isFile() === true && readFileSync(join(root, name), "utf8").startsWith(with_);
+  return [...(starts(GUIDE_FILE, FACTORY_GUIDE.slice(0, FACTORY_GUIDE.indexOf("\n"))) ? [GUIDE_FILE] : []), ...(starts(GUIDE_POINTER, `Read [${GUIDE_FILE}](${GUIDE_FILE})`) ? [GUIDE_POINTER] : [])];
+}
 
 const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
 

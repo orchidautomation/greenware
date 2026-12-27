@@ -4,11 +4,11 @@ import { type Factory, FactoryError, loadFactory } from "../core/factory.ts";
 import { type PlayRef, playDirs, refString } from "../core/play.ts";
 import { printable } from "../core/printable.ts";
 import { refuseInStage } from "../core/questions.ts";
-import { answeredOffer, offerAnswered, readSave, type SaveRecord, saveLine, saveNow, saveSettings } from "../core/record-git.ts";
-import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, originOf, parseRepository, pullMain, saveAll, saveFactoryFiles } from "../core/save-choice.ts";
+import { answeredOffer, leftLine, offerAnswered, readSave, type SaveRecord, saveLine, saveNow, saveSettings } from "../core/record-git.ts";
+import { chooseComputer, chooseGitHub, githubLogin, NoSuchRepository, NotAgreed, originOf, parseRepository, saveAll, saveFactoryFiles, type Sending, sendingLines } from "../core/save-choice.ts";
 import { UsageError } from "./args.ts";
 import type { Io } from "./drive.ts";
-import { dim, green, nextLine, yellow } from "./format.ts";
+import { dim, green, nextLine, wrap, yellow } from "./format.ts";
 import { yesOr } from "./yes.ts";
 
 export interface SaveFlags {
@@ -16,8 +16,8 @@ export interface SaveFlags {
   to?: string;
   repo?: string;
   create: boolean;
+  confirm: boolean;
   all: boolean;
-  pull: boolean;
   files: boolean;
 }
 
@@ -30,11 +30,11 @@ function repositoryArg(typed: string): string {
   return r;
 }
 
-export function cmdSave(f: Factory, io: Io, o: SaveFlags): number {
+export async function cmdSave(f: Factory, io: Io, o: SaveFlags): Promise<number> {
   refuseInStage("Saving plays");
-  const asked = [o.play && "a play", o.to !== undefined && "--to", o.all && "--all", o.pull && "--pull", o.files && "--files"].filter(Boolean);
+  const asked = [o.play && "a play", o.to !== undefined && "--to", o.all && "--all", o.files && "--files"].filter(Boolean);
   if (asked.length > 1) throw new UsageError(`gw save does one thing at a time, not ${asked.join(" and ")} together`);
-  if ((o.repo !== undefined || o.create) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : "--create"} goes with --to github: gw save --to github --repo <owner/name>`);
+  if ((o.repo !== undefined || o.create || o.confirm) && o.to !== "github") throw new UsageError(`${o.repo !== undefined ? "--repo" : o.create ? "--create" : "--confirm"} goes with --to github: gw save --to github --repo <owner/name>`);
   const say = (line: string) => io.json || io.print(`${green("✓")} ${line}`);
   if (o.to !== undefined) return choose(f, io, o, say);
   if (o.play) {
@@ -49,21 +49,8 @@ export function cmdSave(f: Factory, io: Io, o: SaveFlags): number {
     if (io.json) io.emit({ command: "save --files", ok: true, ...r });
     else if (r.unchanged) say("The factory's own files are in git as they are now");
     else say(`Saved the factory's settings and client files: ${r.pullRequest ? `pull request ${r.pullRequest.url}` : `git branch ${r.branch} on this computer`}`);
+    if (!io.json && r.left.length) io.print(yellow(`! But ${leftLine(r.left)}`));
     return 0;
-  }
-  if (o.pull) {
-    const r = pullMain(f);
-    // Open pull requests are brought up to what the main branch holds now, so none conflicts with a play just merged.
-    const again = saveAll(f, (ref) => {
-      const [client = "", id = ""] = ref.split("/");
-      return readSave(f, { client, id })?.pullRequest?.state === "open";
-    });
-    if (io.json) {
-      io.emit({ command: "save --pull", ok: !again.saved.some((x) => x.problem), ...r, plays: again.saved, left: again.left });
-      return again.saved.some((x) => x.problem) ? 1 : 0;
-    }
-    say(r.from === r.to ? `${r.branch} is up to date` : `${r.branch} is up to date: ${r.written.length ? `${plural(r.written.length, "file")} brought in` : "every file was here already"}`);
-    return again.saved.length || again.left.length ? many(f, io, again) : 0;
   }
   return show(f, io);
 }
@@ -85,7 +72,7 @@ function many(f: Factory, io: Io, all: ReturnType<typeof saveAll>, command?: str
   return bad ? 1 : 0;
 }
 
-function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void): number {
+async function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void): Promise<number> {
   if (o.to !== "github" && o.to !== "computer") throw new UsageError(`--to takes github or computer, not "${printable(o.to!)}"`);
   let next: Factory;
   if (o.to === "computer") next = chooseComputer(f, say);
@@ -94,7 +81,35 @@ function choose(f: Factory, io: Io, o: SaveFlags, say: (l: string) => void): num
       const origin = originOf(f.root);
       throw new UsageError(`--to github needs the private repository to save to: gw save --to github --repo ${origin ? shown(origin) : "<owner/name>"}`);
     }
-    next = chooseGitHub(f, repositoryArg(o.repo), { create: o.create }, say);
+    const repository = repositoryArg(o.repo);
+    let sending: Sending | undefined;
+    const agree = async (s: Sending): Promise<boolean> => {
+      sending = s;
+      if (!io.json) for (const l of sendingLines(s)) io.print(l);
+      if (o.confirm) return true;
+      if (io.json || !process.stdin.isTTY) return false;
+      const { ttyAsker } = await import("./tty.ts");
+      const asker = ttyAsker();
+      try {
+        return yesOr(await asker.question("Send it? [y/N]"), false);
+      } finally {
+        asker.close();
+      }
+    };
+    try {
+      next = await chooseGitHub(f, repository, { create: o.create, agree }, say);
+    } catch (e) {
+      if (!(e instanceof NotAgreed) || o.confirm) throw e;
+      if (!io.json && process.stdin.isTTY) throw e;
+      // An agent asked: the person reads the same lines first, and this command again says their yes.
+      const command = `gw save --to github --repo ${shown(repository)} --confirm`;
+      if (io.json) io.emit({ command: "save", ok: false, needsConfirm: true, sending, next: command });
+      else {
+        io.print("Nothing was sent, and nothing was chosen yet. When the person has read this and agrees:");
+        io.print(nextLine(command));
+      }
+      return 1;
+    }
   }
   offerAnswered(f.root);
   const waiting = notSaved(next);
@@ -185,16 +200,20 @@ export async function askWhereToSave(f: Factory, ask: (q: string) => Promise<str
     if (typed === null) return f;
     const repository = parseRepository(typed || fallback);
     if (!repository) throw new FactoryError(`"${printable(typed)}" isn't a repository; one looks like ${login}/factory.\nnext: gw save --to github --repo <owner/name>`);
+    const agree = async (s: Sending): Promise<boolean> => {
+      for (const l of sendingLines(s)) for (const x of wrap(l, 76)) log(`  ${x}`);
+      return yesOr(await ask("  Send it? [y/N]"), false);
+    };
     let next: Factory;
     try {
-      next = chooseGitHub(f, repository, {}, say);
+      next = await chooseGitHub(f, repository, { agree }, say);
     } catch (e) {
       if (!(e instanceof NoSuchRepository)) throw e;
       if (!yesOr(await ask(`  ${shown(repository)} isn't there. Create it, private? [Y/n]`), true)) {
         later();
         return f;
       }
-      next = chooseGitHub(f, repository, { create: true }, say);
+      next = await chooseGitHub(f, repository, { create: true, agree }, say);
     }
     chosenLines(next).forEach(say);
     return next;

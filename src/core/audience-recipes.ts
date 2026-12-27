@@ -156,7 +156,16 @@ export function saveRecipes(f: Factory, clientId: string, recipes: AudienceRecip
 
 /** Rewrite clients/<id>/audiences.md from the recipes and the latest workspace inventory. */
 export function renderAudiencesMd(f: Factory, clientId: string): void {
-  const { recipes: raw, problem } = loadRecipes(f, clientId);
+  writeAtomic(join(clientDir(f, clientId), AUDIENCES_MD), audiencesMarkdown(f, clientId, loadRecipes(f, clientId)));
+}
+
+/** audiences.md for recipes that aren't what the disk holds (the ones a play's commit holds). */
+export function audiencesPage(f: Factory, clientId: string, recipes: unknown): string {
+  const read = AudienceRecipesFile.parse({ recipes });
+  return audiencesMarkdown(f, clientId, { recipes: read.recipes.map((r) => rawRecipe(f.root, r)), problem: null });
+}
+
+function audiencesMarkdown(f: Factory, clientId: string, { recipes: raw, problem }: Pick<ReadRecipes, "recipes" | "problem">): string {
   const recipes = raw.map((r) => ({ ...r, ...shownCut(f.root, r) }));
   const recorded = new Map(raw.map((r) => [r.key, r]));
   const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
@@ -185,10 +194,7 @@ export function renderAudiencesMd(f: Factory, clientId: string): void {
     active.length ? active.map(line).join("\n") : "- none yet",
     ...(superseded.length ? ["", "## Superseded (don't reuse)", "", superseded.map(line).join("\n")] : []),
   ].join("\n");
-  writeAtomic(
-    join(clientDir(f, clientId), AUDIENCES_MD),
-    `# Audience recipes\n\nThe source and suppression cuts earlier plays of this client ran on, recorded when a person approved their Gate B. To reuse one, name its saved audience as an existing row and cite it in the row's Justification (\`recipe <slug>\`), with the recipe's key as the row's Key: Gate A reviews the saved audience against the recipe's filter and DSL, so don't re-type them in prereqs.json. Generated from ${RECIPES_FILE}; don't edit.\n\n${body}\n${problem ? `\n> ${problem}: Gate A won't reuse these recipes until Gate B records them again.\n` : ""}`,
-  );
+  return `# Audience recipes\n\nThe source and suppression cuts earlier plays of this client ran on, recorded when a person approved their Gate B. To reuse one, name its saved audience as an existing row and cite it in the row's Justification (\`recipe <slug>\`), with the recipe's key as the row's Key: Gate A reviews the saved audience against the recipe's filter and DSL, so don't re-type them in prereqs.json. Generated from ${RECIPES_FILE}; don't edit.\n\n${body}\n${problem ? `\n> ${problem}: Gate A won't reuse these recipes until Gate B records them again.\n` : ""}`;
 }
 
 /**

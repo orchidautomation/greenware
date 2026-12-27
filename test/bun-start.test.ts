@@ -403,6 +403,8 @@ const STARTS_IN: Record<string, string> = {
   // Maintainers' scripts.
   "scripts/setup.ts: spawnSync(\"bun\")": "root",
   "scripts/clay-cli-watch.ts: spawnSync(bun)": "dir",
+  // Greenware's own state folder.
+  "src/core/send-save.ts: spawn(process.execPath)": "cwd",
   // The factory folder, or the throwaway checkout or temp folder it made.
   "scripts/upgrade-check.ts: spawn(argv[0]!)": "o.cwd",
 };
