@@ -162,12 +162,27 @@ test("missing, broken, other-install and retired links are reported with the fix
   expect(skillLinksCheck(o).ok).toBe(true);
 });
 
-test("a name the user took is a note once the rest is linked", () => {
+test("a name the user took is a problem once the rest is linked, with what to do about it", () => {
   mkdirSync(join(o.target, "greenware-idea"), { recursive: true });
+  // Never linked at all: still optional.
+  expect(gwSkills(["status"])).toMatchObject({ code: 0 });
   linkSkills(o);
-  const check = skillLinksCheck(o);
-  expect(check.ok).toBeNull();
-  expect(check.detail).toContain("greenware-idea");
+  const fix = "gw skills link   # after you move or rename what is there";
+  const status = gwSkills(["status"]);
+  expect(status.code).toBe(1);
+  expect(status.out).toStartWith("✗ The skills your agents see don't match this gw");
+  expect(status.out).not.toContain("optional");
+  expect(status.out.replace(/\s+/g, " ")).toContain("greenware-idea in ~/.agents/skills isn't Greenware's, so agents don't see Greenware's skill of that name");
+  expect(status.out).toContain(`next: ${fix}`);
+  const { code, json } = gwSkills(["status", "--json"]);
+  expect(code).toBe(1);
+  expect(json).toMatchObject({ ok: false, linked: true, problems: [{ detail: expect.stringContaining("greenware-idea"), fix }] });
+  // With another one missing too, linking alone doesn't settle it.
+  rmSync(join(o.target, "greenware"));
+  expect(skillLinksCheck(o)).toMatchObject({ ok: false, fix });
+  // Moved away and linked again, as it says.
+  rmSync(join(o.target, "greenware-idea"), { recursive: true });
+  expect(gwSkills(["link"]).code).toBe(0);
   expect(gwSkills(["status"]).code).toBe(0);
 });
 

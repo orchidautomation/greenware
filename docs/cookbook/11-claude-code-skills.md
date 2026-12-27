@@ -20,14 +20,14 @@ The skills call `gw`, so install the CLI too.
 
 | Skill | Say | Runs without asking |
 |---|---|---|
-| `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client` `add`, `list`, `status`, `research`, `refresh`, `standard`, `standards`, `decide`, `decisions` and `functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, plus `git -C`, `gh auth status` and `gh repo create` for a private factory repo |
-| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | the same `gw client` subcommands as setup plus `gold` and `callers`, `gw clay *`, `gw doctor`, Read, Edit, Write |
-| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client list`, `gw show`, `gw questions`, `gw client standards`, `gw client decisions`, `gw doctor`, `gw recheck`, `gw version`, `gw blueprints`, `gw blueprint show`, `gw brief`, Read |
-| `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version` (read-only) |
-| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won", "where did we get to?", "looks good, go ahead" | `gw idea`, `gw client list`, `status` and `audience list`, `gw status`, `gw show`, `gw questions`, `gw logs`, `gw wait`, `gw blueprints`, `gw help`, and Read inside a `plays` or `index` folder. `gw approve`, `gw reject`, `gw run`, `gw retry`, `gw client precedent` and `gw answer` ask you first |
+| `greenware-setup` | "set up Greenware", "get me started" | `gw doctor`, `gw version`, `gw demo`, `gw init`, `gw herdr setup`, `gw client add`, `gw client list`, `gw client status`, `gw client sheet`, `gw client research`, `gw client refresh`, `gw client standard`, `gw client standards`, `gw client decide`, `gw client decisions`, `gw client functions`, `gw status`, `gw show`, `gw wait`, `gw idea`, Read, `git -C`, `gh auth status`, `gh repo create` (the last three for a private factory repo) |
+| `greenware-client` | "onboard kestrel-hr.example", "re-research acme" | `gw client add`, `gw client list`, `gw client status`, `gw client sheet`, `gw client research`, `gw client refresh`, `gw client standard`, `gw client standards`, `gw client decide`, `gw client decisions`, `gw client functions`, `gw client callers`, `gw client gold`, `gw clay *`, `gw doctor`, Read, Edit, Write |
+| `greenware-guide` | "how do I use gw?", "what's next for acme?", "what do I do after a call?", "how do I run it headless?", "which blueprints do we have?" | `gw status`, `gw client status`, `gw client sheet`, `gw client list`, `gw show`, `gw questions`, `gw doctor`, `gw recheck`, `gw version`, `gw blueprints`, `gw blueprint show`, `gw client standards`, `gw client decisions`, `gw brief`, Read |
+| `greenware` | "what's waiting on me?", "status of the lookalikes play" | `gw status`, `gw show`, `gw logs`, `gw questions`, `gw doctor`, `gw herdr doctor`, `gw version`. All of these only read |
+| `greenware-idea` | "build lookalikes for acme off last 45 days of closed-won", "where did we get to?", "looks good, go ahead" | `gw idea`, `gw client list`, `gw client status`, `gw client audience list`, `gw status`, `gw show`, `gw questions`, `gw logs`, `gw wait`, `gw blueprints`, `gw help`, Read. It reads only inside a `plays` or `index` folder. `gw approve`, `gw reject`, `gw run`, `gw retry`, `gw client precedent` and `gw answer` ask you first |
 | `greenware-inbox` | "what needs me?", "anything broken overnight?", "answer the questions" | `gw inbox`, `gw check`, `gw status`, `gw questions`, `gw show`, `gw wait`, `gw clay *`. `gw answer` asks you first, because it can also keep an answer for every later play |
 | `greenware-gates` | `/greenware-gates` (you invoke it) | `gw status`, `gw show`, `gw wait`, Read. It runs `gw approve`, `gw reject`, `gw accept` and `gw reopen` too, but Claude Code asks you first each time |
-| `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
+| `greenware-unblock` | "the lookalikes play is stuck", "why did inbound-01 stop?", "pause that play" | `gw status`, `gw show`, `gw logs`, `gw wait`, `gw doctor`, Read. `gw retry`, `gw run` and `gw stop` ask you first |
 
 ### Why you invoke the gates skill yourself
 
@@ -101,7 +101,7 @@ Stage agents never see your skills. Headless stages run with `--disable-slash-co
 
 If you also install Clay's official `clay@clay-plugins` plugin or enable Clay's hosted MCP server (`api.clay.com/v3/mcp`) in the same interactive Claude Code session, keep them off Greenware clients:
 
-- `clay@clay-plugins` ships a `PreToolUse` hook (`approve-cli.sh`) that auto-approves raw `clay` commands against the active `~/.clay` login, bypassing `gw clay`'s per-client workspace pinning, credit ceiling, ledger, and gates.
+- `clay@clay-plugins` ships a `PreToolUse` hook (`approve-cli.sh`) that auto-approves raw `clay` commands against the active `~/.clay` login, bypassing `gw clay *`'s per-client workspace pinning, credit ceiling, ledger, and gates.
 - Clay's hosted MCP server authenticates to a single workspace outside `CLAY_CONFIG_HOME` isolation, which can leak reads or writes across clients in a multi-client factory.
 
 For Greenware clients, route workflows, segments, searches, signals, routines, and logins through `gw` and the `greenware-*` skills, or disable `clay@clay-plugins` and Clay MCP in the factory's project settings.

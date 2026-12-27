@@ -172,15 +172,17 @@ export function skillLinksCheck(o: SkillFolders = skillFolders()): Check {
   if (neverLinked(links)) return { name, ok: null, detail: "not linked (optional: only Codex and OpenCode need it)", fix: "gw skills link" };
   const of = (state: SkillLinkState) => links.filter((l) => l.state === state).map((l) => l.name);
   const conflicts = of("conflict");
-  const yours = conflicts.length ? `${conflicts.join(", ")} in ${o.target} isn't Greenware's, so agents don't see Greenware's skill of that name` : "";
+  const yours = conflicts.length ? `${conflicts.join(", ")} in ${o.target} ${conflicts.length === 1 ? "isn't Greenware's, so agents don't see Greenware's skill of that name" : "aren't Greenware's, so agents don't see Greenware's skills of those names"}` : "";
+  // Linking never replaces what is there, so with one in the way it is no fix by itself.
+  const fix = yours ? commented("gw skills link", "after you move or rename what is there") : "gw skills link";
   const wrong = [
     [of("missing"), "missing"],
     [of("broken"), "broken"],
     [of("other-install"), "from another Greenware install"],
   ] as const;
   const problems = wrong.filter(([names]) => names.length).map(([names, what]) => `${names.length} ${what} (${names.join(", ")})`);
-  if (problems.length) return { name, ok: false, detail: `${o.target} doesn't match this gw: ${[...problems, yours].filter(Boolean).join("; ")}`, fix: "gw skills link" };
-  if (yours) return { name, ok: null, detail: yours, fix: "move or rename it, then gw skills link" };
+  if (problems.length) return { name, ok: false, detail: `${o.target} doesn't match this gw: ${[...problems, yours].filter(Boolean).join("; ")}`, fix };
+  if (yours) return { name, ok: false, detail: yours, fix };
   return { name, ok: true, detail: `${count(links.length, "skill")} linked in ${o.target}` };
 }
 
