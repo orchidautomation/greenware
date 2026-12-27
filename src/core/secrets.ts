@@ -16,7 +16,7 @@
  */
 import { FactoryError } from "./fsutil.ts";
 import { printable } from "./printable.ts";
-import { oneLine } from "./reasons.ts";
+import { ESCAPES, oneLine } from "./reasons.ts";
 import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
@@ -564,7 +564,8 @@ const withoutLogins = (text: string) => text.replace(/[^\s"'<>]+/g, (word) => {
  * something that looks like a secret is left even so, or when nothing is left to read.
  */
 export function masked(text: string): string | null {
-  const said = withoutLogins(plain(text))
+  // The escape codes go first, whole: without its escape character, a window title in one would read as words.
+  const said = withoutLogins(plain(text.replace(ESCAPES, "")))
     .replace(COOKIES, `$1 ${HIDDEN}`)
     .replace(QUOTED_FIELD, (_all, name: string, _q, quote?: string) => `${name}${quote ?? ""}${HIDDEN}${quote ?? ""}`)
     .replace(BARE_FIELD, `$1${HIDDEN}`)
