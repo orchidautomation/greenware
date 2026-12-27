@@ -7,6 +7,7 @@ import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { type Next, nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
@@ -73,6 +74,25 @@ test("a stop that names what to do first keeps its command, and says it was the 
   expect([again.command, SAME.exec(again.reason)?.[1]]).toEqual([first.command, "2"]);
   // What it asks for is the headline; that it was the same stop comes after.
   expect(again.reason).toStartWith(first.reason.replace(/\.$/, ""));
+  expect(others(again)).toEqual(others(first));
+});
+
+test("a to-do the stop asks for, once recorded done, makes the next retry a new one", async () => {
+  const runner = new ScriptedRunner("blocked-build");
+  const ref = await start(runner);
+  approveShown(t.f, ref, { ackTodos: ["crm.attio"] });
+  const again = async () => {
+    resetForRetry(t.f, ref);
+    await advance(t.f, ref, { runner });
+    return SAME.exec(next(ref).reason)?.[1];
+  };
+  await advance(t.f, ref, { runner });
+  expect(await again()).toBe("2");
+  recordPersonTodoDone(t.f, ref, "crm.attio", { by: "dana", value: null });
+  expect(next(ref)).toMatchObject({ command: "gw retry acme/p", reason: expect.not.stringMatching(SAME) });
+  // Build isn't held up by it any more: it fails on something else, which is new too.
+  expect(await again()).toBeUndefined();
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "manual" });
 });
 
 test("a reopening that leads back to the same Build stop asks for other words than the ones gw wrote", async () => {

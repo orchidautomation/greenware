@@ -1,6 +1,10 @@
+import { BUILD_BLOCKED } from "./blocked-build.ts";
+import type { Factory } from "./factory.ts";
+import { readLedger } from "./ledger.ts";
 import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
 import type { Outcome, PlayState } from "./schemas.ts";
+import { loadSetup } from "./setup.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
@@ -44,6 +48,19 @@ export function startedAgain(before: PlayState, by: StartedBy): Pick<PlayState, 
   return { startedAgain: [...others, { stage: before.stage, key, by, times: again ? again.times + 1 : 1, ...(passed ? { passed } : {}), ...(by === "gw reopen" || again?.reopened ? { reopened: true } : {}) }] };
 }
 
+/**
+ * Whether what the stop asks the person for is on record by now: their to-do done, or that a call Clay never answered did
+ * not happen. gw doesn't stop on either once it is, so the next try is not the last one again.
+ */
+function onRecord(f: Factory, play: PlayState): boolean {
+  const said = play.statusMessage ?? "";
+  if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
+  const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
+  if (!call) return false;
+  const { calls, resolved } = readLedger(f, play.client);
+  return [...calls, ...resolved].some((c) => c.callId === call && c.resolution?.outcome === "did-not-happen");
+}
+
 /** How often in a row the play has stopped here the same way, what started it last, and whether a reopening was among them; null the first time. */
 export function sameStop(play: PlayState): { by: StartedBy; times: number; reopened: boolean } | null {
   const key = stopKey(play);
@@ -72,9 +89,9 @@ const planMayHelp = (play: PlayState): boolean =>
   play.stage === "build" || ((play.stage === "verify" || play.stage === "audit") && (play.attempts.at(-1)?.errors ?? []).some((e) => ABOUT_PLAN.test(e)));
 
 /** The step of a play that stopped the same way again: it says so, and leads with the errors instead of the command that led back here. */
-export function notAgain(play: PlayState, n: Next): Next {
+export function notAgain(f: Factory, play: PlayState, n: Next): Next {
   const same = n.command ? sameStop(play) : null;
-  if (!same) return n;
+  if (!same || onRecord(f, play)) return n;
   const ref = refString(play);
   const said = `${same.by} ended in the same stop as last time (${same.times} times now)`;
   const likely = "so the same again will most likely end here too";
@@ -93,6 +110,7 @@ export function notAgain(play: PlayState, n: Next): Next {
     const again: Next = { action: "retry", command: n.command, needsHuman: true, reason: "to try once more, best after a change in what the stage reads" };
     return { ...n, ...logs, reason: `${said}, ${likely}. ${n.reason}`, alternatives: [again, ...others, ...(planMayHelp(play) ? [reopening(play, "A")] : []), stop] };
   }
-  // The stop names what it needs (a to-do, a login, a limit): that comes first, and its command stays.
-  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first`, alternatives: [...(n.alternatives ?? []), stop] };
+  // The stop names what it needs (a to-do, a login, a limit): that comes first, and its commands stay as they are. Ending
+  // the play isn't offered: at Publish, a version sent earlier may still go live.
+  return { ...n, needsHuman: true, reason: `${n.reason.replace(/\.$/, "")}. ${said}, ${likely} unless that is done first` };
 }

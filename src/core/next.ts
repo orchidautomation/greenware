@@ -152,7 +152,7 @@ function snapshotId(f: Factory, play: PlayState): string {
 const CALLS_CLAY: ReadonlySet<NextAction> = new Set(["approve_gate", "rule", "run", "open_tab"]);
 
 export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next {
-  const n = notAgain(play, stepFor(f, play, run));
+  const n = notAgain(f, play, stepFor(f, play, run));
   if ((play.status !== "gate" && play.status !== "ready") || !CALLS_CLAY.has(n.action) || !loginExpired(f, play.client)) return n;
   const { alternatives = [], ...held } = n;
   return {
