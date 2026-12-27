@@ -77,6 +77,7 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
     const out = record(dir, "published.json");
     lines = [
       `- Search: ${out.searchId}, ${out.count} records, stopped because ${out.stoppedBecause}`,
+      ...(out.mayBeMissing ? [`- Up to ${out.mayBeMissing} records may be missing: Clay gave no answer to a page of that size, so it may count against the quota without its records.`] : []),
       `- ${approved}; ran at ${out.ranAt}`,
       "- Nothing was written to Clay. The records are in this play's folder only.",
       "",

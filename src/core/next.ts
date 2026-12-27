@@ -24,6 +24,8 @@ import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, loadQuestions, openQuestions } from "./questions.ts";
 import { BuildRecord, type PlayState } from "./schemas.ts";
+import { SEARCH_ENDED } from "./searches.ts";
+import { ideaCommandLine } from "./secrets.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { planListsMissing } from "./suppression.ts";
 import { owedSummary, owedTodos } from "./owed.ts";
@@ -74,6 +76,8 @@ export type NextAction =
   | "fix_findings"
   | "reopen"
   | "reword"
+  /** This play can't go on; the same words start another. */
+  | "new_play"
   | "logs"
   | "resume"
   /** Sign the client in to Clay again: the step it holds up is the first alternative. */
@@ -576,8 +580,12 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
-      if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
-        return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
+      if (play.status === "blocked" && play.deliverable === "one_off_search" && play.stage === "publish") {
+        const said = (play.statusMessage ?? "").replace(/^Publish: /, "");
+        const logs: Next = { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" };
+        // A new play pages from the first record, which costs the quota again: the user's call.
+        if (said.startsWith(SEARCH_ENDED)) return { action: "new_play", command: ideaCommandLine(play.client, play.idea), needsHuman: true, reason: oneLine(said), alternatives: [logs] };
+        if (/gw retry (goes on|starts|runs)/.test(said)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: oneLine(said), alternatives: [logs] };
       }
       if (play.status === "blocked" && play.stage === "build" && msg.startsWith(BUILD_BLOCKED)) {
         // Build stopped on a to-do only a person can do: retrying before it's done only stops again.
@@ -759,7 +767,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable === "segment") return { action: "none", command: null, needsHuman: false, reason: "saved audience; read segment-saved.json for its ID and segment-count.json for its measured membership" };
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
-      if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause" };
+      if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause, and mayBeMissing if it is there" };
       return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : play.liveNotes.lines.length ? "read which steps stay off" : "read what couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
   }
 }

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
 import { writeJson } from "../src/core/fsutil.ts";
-import { decideGate, reopenGate } from "../src/core/gates.ts";
+import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { runSearch, validateSearchContract } from "../src/core/searches.ts";
@@ -36,7 +36,7 @@ async function toGate() {
   expect(p).toMatchObject({ stage: "gate_a", status: "gate", deliverable: "one_off_search" });
 }
 
-test("the run stops at the approved cap, and a finished or interrupted run is never paged again", async () => {
+test("the run stops at the approved cap, and a finished run is never paged again", async () => {
   await toGate();
   const text = readFileSync(join(dir, "search.json"), "utf8");
   writeJson(join(dir, "search.json"), { ...JSON.parse(text), maxResults: 2 });
@@ -51,8 +51,13 @@ test("the run stops at the approved cap, and a finished or interrupted run is ne
 
   savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
   expect(runSearch(t.f, ref)).toBeNull();
-  rmSync(join(dir, "published.json"));
-  expect(runSearch(t.f, ref)).toContain("already started without finishing");
+  // Stopped before its last files: they are written from what was saved.
+  for (const files of [["ops.md"], ["published.json", "ops.md"], ["published.json", "ops.md", "deliverables/results.csv"]]) {
+    for (const file of files) rmSync(join(dir, file));
+    expect(runSearch(t.f, ref)).toBeNull();
+    for (const file of files) expect(existsSync(join(dir, file))).toBe(true);
+  }
+  expect(JSON.parse(readFileSync(join(dir, "published.json"), "utf8"))).toMatchObject({ count: 2, stoppedBecause: "max_results" });
   expect(pages()).toHaveLength(2);
 });
 
@@ -159,22 +164,17 @@ test("a rate-limited create releases the journal and the play waits; the next tr
   expect(JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8")).count).toBe(1);
 });
 
-test("a create whose outcome is unknown keeps the journal; gw next names reopening Gate A, and a new approval clears it", async () => {
+test("a create whose outcome is unknown used nothing: gw retry starts the search again, without another approval", async () => {
   liveSearch(`if [[ ! -f ${t.f.root}/lost ]]; then touch ${t.f.root}/lost; echo 'connection lost' >&2; exit 5; fi; ${handle}`, oneRecord);
   await toGate();
   const first = await approvedAfterGate();
   expect(first.status).toBe("blocked");
-  expect(existsSync(journal())).toBe(true);
+  expect(first.statusMessage).toContain("No page was asked for, so nothing was used");
+  expect(nextStep(t.f, first)).toMatchObject({ action: "retry", command: "gw retry acme/search-01" });
   resetForRetry(t.f, ref);
-  const again = await advance(t.f, ref, { runner: runner() });
-  expect(again.statusMessage).toContain("may have been accepted");
-  expect(creates()).toBe(1);
-  expect(nextStep(t.f, again)).toMatchObject({ action: "reopen", command: "gw reopen acme/search-01 --gate A --comment \"<what Clay shows>\"", needsHuman: true });
-  reopenGate(t.f, ref, { gate: "A", comment: "Checked Clay: no search was started" });
-  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "gate_a", status: "gate" });
-  decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
   expect(creates()).toBe(2);
+  expect(pages()).toHaveLength(1);
 });
 
 test("a refused first page leaves the handle unspent: the play waits, then pages the same search and creates nothing", async () => {
@@ -188,18 +188,146 @@ test("a refused first page leaves the handle unspent: the play waits, then pages
   expect(pages()).toHaveLength(2);
 });
 
-test("a run that paged and then failed is never repeated, and gw next says so instead of offering a retry", async () => {
-  liveSearch(handle, `if [[ ! -f ${t.f.root}/first ]]; then touch ${t.f.root}/first; echo '{"data":[{"clay_company_id":1}],"hasMore":true,"sourceType":"companies"}'; else ${refuse("rate_limited", 4)}; fi`);
-  await toGate();
-  t.f.config.maxSearchResultsPerPlay = 1000;
-  const first = await approvedAfterGate();
-  expect(first.status).toBe("blocked");
-  expect(first.statusMessage).toContain("partial results are saved");
-  expect(first.wait).toBeUndefined(); // waiting can't help: the page it has was paid for, and Clay's iterator only goes forward
-  expect(goesOnByItself(t.f, first)).toBe(false);
+/** Pages of a live search that knows its place, as Clay's iterator does: `answers[n]` is a bash snippet run instead of the nth request's answer (from 1). */
+function iterator(total: number, answers: Record<number, string> = {}) {
+  const [count, at] = [join(t.f.root, "requests"), join(t.f.root, "iterator")];
+  return `n=$(( $(cat ${count} 2>/dev/null || echo 0) + 1 )); echo $n > ${count}
+      page() { p=$(cat ${at} 2>/dev/null || echo 0); to=$(( p + $1 )); [[ $to -gt ${total} ]] && to=${total}; echo $to > ${at}
+        rows=""; for (( i = p + 1; i <= to; i++ )); do rows="$rows{\\"clay_company_id\\":$i},"; done
+        more=true; [[ $to -ge ${total} ]] && more=false; echo "{\\"data\\":[\${rows%,}],\\"hasMore\\":$more,\\"sourceType\\":\\"companies\\"}"; }
+      case $n in ${Object.entries(answers).map(([n, does]) => `${n}) ${does};;`).join(" ")} *) page $6;; esac`;
+}
+const results = () => JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8")) as { count: number; stoppedBecause: string; mayBeMissing?: number; records: { clay_company_id: number }[] };
+const ids = () => results().records.map((r) => r.clay_company_id);
+const asked = () => pages().map((e) => Number(e.args.at(-1)));
+
+/** The approved search, wanting up to `max` records. */
+async function approvedFor(max: number) {
+  const p = await advance(t.f, ref, { runner: runner(), maxSteps: 1 });
+  expect(p.stage).toBe("spec");
+  const spec = runner();
+  const run = spec.runStage.bind(spec);
+  spec.runStage = async (ctx) => {
+    const done = await run(ctx);
+    const path = join(dir, "search.json");
+    writeJson(path, { ...JSON.parse(readFileSync(path, "utf8")), maxResults: max });
+    return done;
+  };
+  expect(await advance(t.f, ref, { runner: spec })).toMatchObject({ stage: "gate_a", status: "gate" });
+  return approvedAfterGate();
+}
+const retry = () => {
   resetForRetry(t.f, ref);
-  const again = await advance(t.f, ref, { runner: runner() });
-  expect(again.statusMessage).toContain("already started without finishing");
-  expect(pages()).toHaveLength(2);
-  expect(nextStep(t.f, again)).toMatchObject({ action: "none", command: null, needsHuman: true });
+  return advance(t.f, ref, { runner: runner() });
+};
+
+test("a later page Clay refuses is not used: the play waits, then goes on from there with nothing missing", async () => {
+  liveSearch(handle, iterator(700, { 3: refuse("rate_limited", 4) }));
+  const first = await approvedFor(1000);
+  expect(first).toMatchObject({ status: "ready", wait: { kind: "rate_limit", source: "clay" } });
+  expect(results()).toMatchObject({ count: 501, stoppedBecause: "unfinished" });
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+  expect(ids()).toEqual(Array.from({ length: 700 }, (_, i) => i + 1));
+  expect(results().mayBeMissing).toBeUndefined();
+  expect(creates()).toBe(1);
+}, 20_000);
+
+test("a page that got no answer is never asked for again: what came before is kept, and gw retry goes on after it and says what may be missing", async () => {
+  liveSearch(handle, iterator(1200, { 2: "page $6 >/dev/null; echo 'connection lost' >&2; exit 5" }));
+  const first = await approvedFor(1000);
+  expect(first.status).toBe("blocked");
+  expect(first.wait).toBeUndefined();
+  expect(goesOnByItself(t.f, first)).toBe(false);
+  expect(first.statusMessage).toContain("1 record is saved in deliverables/results.json and results.csv. The search used 1 of the workspace's results quota, and up to 500 more");
+  expect(nextStep(t.f, first)).toMatchObject({ action: "retry", command: "gw retry acme/search-01", needsHuman: true });
+  expect(ids()).toEqual([1]);
+  expect(await retry()).toMatchObject({ stage: "publish", status: "done" });
+  // 1 + 500 lost + 1 + 498: never past the 1000 approved.
+  expect(asked()).toEqual([1, 500, 1, 498]);
+  expect(ids()).toEqual([1, ...Array.from({ length: 499 }, (_, i) => i + 502)]);
+  expect(results()).toMatchObject({ stoppedBecause: "max_results", mayBeMissing: 500 });
+  expect(readFileSync(join(dir, "ops.md"), "utf8")).toContain("Up to 500 records may be missing");
+  expect(creates()).toBe(1);
+}, 20_000);
+
+test("a lost page that may have used up what was approved ends the search: what was kept, what it cost, and the command for a new play", async () => {
+  liveSearch(handle, iterator(700, { 2: `echo '{"oops":1}'` }));
+  const first = await approvedFor(25);
+  expect(first.status).toBe("blocked");
+  const n = nextStep(t.f, first);
+  expect(n).toMatchObject({ action: "new_play", command: 'gw idea acme "Find financial services companies"', needsHuman: true });
+  expect(n.reason).toContain("1 record is saved");
+  expect(n.reason).toContain("used 1 of the workspace's results quota, and up to 24 more");
+  expect((await retry()).statusMessage).toBe(first.statusMessage!);
+  expect(asked()).toEqual([1, 24]);
+  expect(ids()).toEqual([1]);
+});
+
+test("a search Clay no longer has starts again only if no page was used", async () => {
+  liveSearch(handle, iterator(700, { 1: refuse("not_found", 6), 3: refuse("not_found", 6) }));
+  expect((await approvedFor(1000)).statusMessage).toContain("No page was used; gw retry starts it again");
+  const second = await retry();
+  expect(creates()).toBe(2);
+  expect(nextStep(t.f, second)).toMatchObject({ action: "new_play" });
+  expect(second.statusMessage).toContain("Clay no longer has it. 1 record is saved");
+  await retry();
+  expect(creates()).toBe(2);
+  expect(asked()).toHaveLength(3);
+});
+
+/** The play as a gw killed in the middle of the search leaves it, with its journal and saved pages changed by `cut`. */
+async function killedAfterFirstPage(cut: (journal: Record<string, unknown>, ledger: string) => Record<string, unknown> | string) {
+  liveSearch(handle, iterator(700, { 2: "echo lost >&2; exit 5" }));
+  await approvedFor(1000);
+  const path = join(clientDir(t.f, "acme"), "ledger.jsonl");
+  const now = JSON.parse(readFileSync(journal(), "utf8")) as Record<string, unknown>;
+  const next = cut({ ...now, lost: 0 }, path);
+  writeFileSync(journal(), typeof next === "string" ? next : JSON.stringify(next));
+}
+
+test("killed before a page was sent: nothing is lost", async () => {
+  await killedAfterFirstPage((j) => ({ ...j, asking: 500, askedAfter: 2 }));
+  expect(await retry()).toMatchObject({ status: "done" });
+  expect(ids()).toHaveLength(700);
+  expect(results().mayBeMissing).toBeUndefined();
+}, 20_000);
+
+test("killed while a page was on its way: it counts as used, and the search goes on after it", async () => {
+  await killedAfterFirstPage((j) => ({ ...j, asking: 500, askedAfter: 1 }));
+  expect(await retry()).toMatchObject({ status: "done" });
+  expect(results()).toMatchObject({ mayBeMissing: 500 });
+}, 20_000);
+
+test("killed after a page was saved and before that was noted: the page counts once", async () => {
+  await killedAfterFirstPage((j) => ({ ...j, paged: 0, asking: 1, askedAfter: 0 }));
+  expect(await retry()).toMatchObject({ status: "done" });
+  expect(ids()).toHaveLength(700);
+  expect(results().mayBeMissing).toBeUndefined();
+}, 20_000);
+
+test("results.json changed or gone since: what the search used stays used, and a file that can't be read is named", async () => {
+  await killedAfterFirstPage((j) => ({ ...j, paged: 999 }));
+  writeFileSync(join(dir, "deliverables", "results.json"), "{");
+  const bad = await retry();
+  expect(bad.statusMessage).toMatch(/results\.json is not valid JSON.*Move it aside, and gw retry goes on/);
+  expect(nextStep(t.f, bad)).toMatchObject({ action: "retry" });
+  rmSync(join(dir, "deliverables", "results.json"));
+  expect(await retry()).toMatchObject({ status: "done" });
+  expect(asked()).toEqual([1, 500, 1]);
+});
+
+test("an empty record of the search, as a full disk leaves it, stands for nothing asked: gw retry runs the search", async () => {
+  await toGate();
+  decideGate(t.f, ref, { gate: "A", decision: "approved" });
+  mkdirSync(dirname(journal()), { recursive: true });
+  writeFileSync(journal(), "");
+  expect(await advance(t.f, ref, { runner: runner() })).toMatchObject({ stage: "publish", status: "done" });
+});
+
+test("a search an older gw left half-way is not paged again, and its next step is a new play", async () => {
+  await killedAfterFirstPage((j) => ({ review: j.review, approvedAt: j.approvedAt, searchId: j.searchId }));
+  const p = await retry();
+  expect(p.statusMessage).toContain("How much of the workspace's results quota it used isn't known");
+  expect(nextStep(t.f, p)).toMatchObject({ action: "new_play" });
+  expect(asked()).toEqual([1, 500]);
 });

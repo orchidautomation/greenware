@@ -2846,13 +2846,32 @@ A workflow play's Publish never trusts Clay's answer to `workflows publish`: it 
 
 ### Publish says "may have been accepted by Clay"
 
-A function, routine or one-off search publish sent its request and Clay's answer never came back clean (a network error, a timeout, or a reply Greenware couldn't read). Greenware journals the request first and won't send it again on its own, because a second send could convert the group twice or spend more of the search quota. `gw show` names the way out: check Clay for the function, the routine or the search, and if it isn't there, reopen the gate and approve again. A new approval clears a journal that holds no receipt and no search handle.
+A function or routine publish sent its request and Clay's answer never came back clean (a network error, a timeout, or a reply Greenware couldn't read). Greenware journals the request first and won't send it again on its own, because a second send could convert the group twice. `gw show` names the way out: check Clay for the function or the routine, and if it isn't there, reopen the gate and approve again. A new approval clears a journal that holds no receipt.
 
 ```bash
 gw reopen acme/function-01 --gate B --comment 'Checked Clay: the group is still a group'
 ```
 
-A refusal that clearly changed nothing (a rate limit, a validation or auth error, a clayx denial) releases the journal at once, so `gw retry` is the whole fix: wait out the rate limit, then retry. If a search already paged records and then failed, it is never repeated: read the partial records in `deliverables/results.json`, or start a new play.
+A refusal that clearly changed nothing (a rate limit, a validation or auth error, a clayx denial) releases the journal at once, so `gw retry` is the whole fix: wait out the rate limit, then retry.
+
+### A one-off search stopped before its end
+
+Every page of a search counts against the workspace's results quota, and Clay's search only goes forward. So Greenware saves each page as it arrives, in `deliverables/results.json`, and never asks for one twice. What a stopped search says decides what comes next:
+
+| Message | What it means | Next |
+|---|---|---|
+| `Clay refused the next page of the search (rate_limited), and that page was not used` | Nothing is missing. A rate limit, an outage or a lost login is waited out by itself. | `gw retry` goes on from there |
+| `Clay didn't confirm that it started the search` | No page was asked for, so nothing was used. | `gw retry` starts it again |
+| `Clay gave no usable answer to a page of 500 (network_error). 501 records are saved …` | Clay may have run that page without its records arriving. It counts against the maximum you approved, so the search never uses more than that. | `gw retry` goes on with the page after it |
+| `This search ended early and can't go on: …` | The unanswered page may have used up the maximum you approved, Clay no longer has the search, or an older `gw` left it half-way. The message says what was kept and what it used of the quota. | Read `deliverables/results.json`, or start a new play with the command `gw show` prints. A new play pages from the first record and uses the quota again. |
+
+The same holds when `gw` was killed or the computer restarted in the middle of a page. When records may be missing, `mayBeMissing` in `results.json` and `published.json`, and a line in `ops.md`, say how many at most:
+
+```txt
+- Up to 500 records may be missing: Clay gave no answer to a page of that size, so it may count against the quota without its records.
+```
+
+`results.json` and Greenware's own record of the search (`.greenware/search-runs/<client>/<play>.json`) are never in git. If either can't be read, the message says what moving it aside does.
 
 ### Saving a segment at Gate A was cut short, or Clay's answer never came
 

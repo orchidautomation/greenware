@@ -1,14 +1,16 @@
 import { writeSignedRecord } from "./artifacts.ts";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import { clayx, type ClayCallOptions, definitelyNotAccepted } from "../clay/clayx.ts";
+import { clayx, type ClayCallOptions, definitelyNotAccepted, notFound } from "../clay/clayx.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
-import { badFileError, nowIso, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { badFileError, nowIso, readFile, readJson, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { isGateApproved, loadApproval } from "./gates.ts";
 import { hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
 import { writeNativeOps } from "./handoff.ts";
-import { sameApproval, unconfirmedMessage } from "./journal.ts";
+import { sameApproval } from "./journal.ts";
+import { createExclusive } from "./lease.ts";
+import { type LedgerCall, type LedgerStart, readLedger } from "./ledger.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { type FactoryConfig, SearchContract, SearchSize } from "./schemas.ts";
 
@@ -113,19 +115,49 @@ const Page = z.object({
 });
 const searchJournal = (f: Factory, ref: PlayRef): string => join(f.root, ".greenware", "search-runs", ref.client, `${ref.id}.json`);
 
-/** resumable: the first page was refused outright, so the handle's forward-only iterator hasn't moved and the same search can be paged again. */
-const Journal = z.object({ review: z.string(), approvedAt: z.string().optional(), searchId: z.string().optional(), resumable: z.boolean().optional() });
-
 /**
- * Whether running this search again after a failure continues it: nothing was started, or Clay refused the first page and
- * the same handle is still unspent. Once a page came back its records were paid for, and Clay's iterator can't be read again.
+ * How far a search got, written before each request so a run cut short says what it had asked for. `paged`: records
+ * received and saved. `lost`: the most records that requests without an answer can have used. `asking`: the size of a
+ * page asked for and not saved yet. `ended`: why it can't go on. An older gw wrote no `paged`, so how far its search
+ * got isn't known, unless it says `resumable`: its first page was refused, so nothing was used.
  */
-export function searchGoesOn(f: Factory, ref: PlayRef): boolean {
-  const journal = searchJournal(f, ref);
-  if (!existsSync(journal)) return true;
-  const { resumable, searchId } = readJson(journal, Journal);
-  return Boolean(resumable && searchId);
+const Journal = z.object({
+  review: z.string(),
+  approvedAt: z.string().optional(),
+  searchId: z.string().optional(),
+  resumable: z.boolean().optional(),
+  paged: z.number().int().nonnegative().optional(),
+  lost: z.number().int().nonnegative().default(0),
+  asking: z.number().int().positive().optional(),
+  /** How many requests for this search the ledger held before that one. */
+  askedAfter: z.number().int().nonnegative().optional(),
+  ended: z.string().optional(),
+});
+type Journal = z.infer<typeof Journal>;
+
+/** The record of an earlier start of this search, or null. An empty file is one a full disk cut short, before Clay was asked anything. */
+function readJournal(path: string): Journal | null {
+  if (!existsSync(path) || !readFile(path).trim()) return null;
+  return readJson(path, Journal, "It is never in git. Look at deliverables/results.json for what the search found; then move this file aside, and gw retry starts the search again from its first page, which counts against the results quota again.");
 }
+
+/** Whether running this search again after a failure loses nothing: no page was asked for without an answer, and it hasn't ended. */
+export function searchGoesOn(f: Factory, ref: PlayRef): boolean {
+  const at = readJournal(searchJournal(f, ref));
+  return !at?.searchId || (at.asking === undefined && !at.ended && (at.paged !== undefined || at.resumable === true));
+}
+
+/** Starts the message of a search that is over before its end: next.ts names a new play for it. */
+export const SEARCH_ENDED = "This search ended early and can't go on";
+
+const Results = z.object({
+  searchId: z.string(),
+  stoppedBecause: z.string(),
+  periodQuota: Quota.nullable(),
+  records: z.array(z.record(z.string(), z.unknown())),
+});
+/** `stoppedBecause` while there is more to page. */
+const UNFINISHED = "unfinished";
 
 function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : typeof v === "object" ? JSON.stringify(v) : String(v);
@@ -134,11 +166,11 @@ function csvCell(v: unknown): string {
 
 /**
  * After Gate A (a system stage): page the approved query once, up to its approved cap, stopping before the
- * period's results quota falls under 15%. Clay reports that quota only on a page, so the first page is a one-record
- * probe and the guard applies from the second page on, to everything past the probe. Clay's iterator is forward-only and every page counts against
- * the quota, so a run that paged is never repeated automatically. The journal is released when Clay definitely
- * refused the create and kept when the answer is ambiguous; a new Gate A approval supersedes a journal that holds
- * no handle (or a handle whose first page was refused).
+ * period's results quota falls under 15%. Clay reports that quota only on a page, so the first page of each run is a
+ * one-record probe and the guard applies from the next one on, to everything past the probe. Clay's iterator is
+ * forward-only and every page counts against the quota, so each page is saved as it arrives and none is asked for twice:
+ * a run cut short goes on from the page after the last one asked for. A page that got no answer may have been used, so it
+ * counts against the cap in full and the results say how many records may be missing.
  */
 export function runSearch(f: Factory, ref: PlayRef): string | null {
   const play = loadPlay(f, ref);
@@ -147,76 +179,145 @@ export function runSearch(f: Factory, ref: PlayRef): string | null {
   checkSearchSize(f, ref, "publish");
   const approval = loadApproval(f, play, "A")!;
   const cap = Math.min(contract.maxResults, f.config.maxSearchResultsPerPlay);
-  const journal = searchJournal(f, play);
-  let searchId: string | undefined;
-  if (existsSync(journal)) {
-    const prior = readJson(journal, Journal);
-    if (prior.review === approval.artifactHash && existsSync(join(dir, "published.json"))) return null;
-    if (prior.resumable && prior.searchId && prior.review === approval.artifactHash) {
-      searchId = prior.searchId;
-      writeJson(journal, { review: approval.artifactHash, approvedAt: approval.at, searchId });
-    }
-    else if ((!prior.searchId || prior.resumable) && !sameApproval(prior, approval)) rmSync(journal);
-    else if (!prior.searchId) return unconfirmedMessage("Starting this search", "A", "the create ended without a confirmed handle");
-    else return "A run of this search already started without finishing. Greenware won't page it again (pages count against the results quota); the partial records are in deliverables/results.json (stoppedBecause says why it stopped). To run the search again, start a new play.";
+  const path = searchJournal(f, play);
+  const stamp = { review: approval.artifactHash, approvedAt: approval.at };
+  let at = readJournal(path);
+  if (at && at.review === approval.artifactHash && existsSync(join(dir, "published.json"))) {
+    if (!existsSync(join(dir, "ops.md"))) writeNativeOps(f, play);
+    return null;
   }
-  if (!searchId) {
-    mkdirSync(dirname(journal), { recursive: true });
-    writeFileSync(journal, JSON.stringify({ review: approval.artifactHash, approvedAt: approval.at }), { flag: "wx", mode: 0o600 });
+  if (at?.ended) return at.ended;
+  if (at?.resumable) at = { ...at, resumable: undefined, paged: 0 };
+  const unused = !at?.searchId || (at.paged === 0 && !at.lost && !at.asking);
+  // Without a handle no page can have been asked for, and a new approval may be for another query.
+  if (at && unused && (!at.searchId || !sameApproval(at, approval))) at = null;
+
+  if (!at) {
+    mkdirSync(dirname(path), { recursive: true });
+    rmSync(path, { force: true });
+    if (!createExclusive(path, JSON.stringify(stamp))) return "Another run of this play is starting its search. Nothing was started; gw retry goes on from it.";
     const created = clayx(["searches", "query-mode", "create", "--query", contract.query], options);
     const handle = Handle.safeParse(created.json);
     if (created.exitCode !== 0 && definitelyNotAccepted(created)) {
-      rmSync(journal);
+      rmSync(path);
       return `Clay did not start the search (${errorCode(created.stderr)}). Nothing was started or paged; gw retry runs it again.`;
     }
     if (created.exitCode !== 0 || !handle.success || handle.data.sourceType !== contract.entityType) {
-      return unconfirmedMessage("Starting this search", "A", created.exitCode ? `${errorCode(created.stderr)}, exit ${created.exitCode}` : "an unexpected response");
+      return `Clay didn't confirm that it started the search (${created.exitCode ? `${errorCode(created.stderr)}, exit ${created.exitCode}` : "an unexpected response"}). No page was asked for, so nothing was used; gw retry starts it again.`;
     }
-    searchId = handle.data.searchId;
-    writeJson(journal, { review: approval.artifactHash, approvedAt: approval.at, searchId });
+    at = { ...stamp, searchId: handle.data.searchId, paged: 0, lost: 0 };
+    writeJson(path, at);
   }
-  const records: Record<string, unknown>[] = [];
-  let quota: z.infer<typeof Quota> | undefined;
-  let pages = 0;
-  let stoppedBecause = "max_results";
-  let failure: string | null = null;
-  while (records.length < cap) {
-    const limit = Math.min(pages ? PAGE_MAX : PROBE_LIMIT, cap - records.length);
-    if (quota && quota.remaining - limit < QUOTA_FLOOR * quota.limit) {
+
+  const searchId = at.searchId!;
+  const file = join(dir, "deliverables", "results.json");
+  const saved = savedResults(file, searchId);
+  const records = saved?.records ?? [];
+  let quota = saved?.periodQuota ?? undefined;
+  // "error" is what a stop writes just before the journal says the search ended.
+  let stoppedBecause = !saved || saved.stoppedBecause === "error" ? UNFINISHED : saved.stoppedBecause;
+  let lost = at.lost;
+  // The journal's count stands when results.json was changed or removed since: what was used stays used.
+  let paged = Math.max(at.paged ?? 0, records.length);
+  const note = (more: Partial<Journal> = {}) => {
+    at = { ...at!, ...stamp, paged, lost, asking: undefined, askedAfter: undefined, ...more };
+    writeJson(path, at);
+  };
+  const save = () => writeJson(file, {
+    query: contract.query, entityType: contract.entityType, searchId, maxResults: cap, count: records.length, stoppedBecause,
+    ...(lost ? { mayBeMissing: lost } : {}), periodQuota: quota ?? null, ranAt: nowIso(), records,
+  });
+  const saveAll = () => {
+    save();
+    const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
+    writeAtomic(join(dir, "deliverables", "results.csv"), [columns, ...records.map((r) => columns.map((c) => r[c]))].map((row) => row.map(csvCell).join(",")).join("\n") + "\n");
+  };
+  /** What a person has, and what it cost them. */
+  const kept = () => `${records.length ? `${records.length} record${records.length === 1 ? " is" : "s are"} saved in deliverables/results.json and results.csv` : "No record was saved"}. ${at!.paged === undefined ? "How much of the workspace's results quota it used isn't known" : `The search used ${paged} of the workspace's results quota`}${lost ? `, and up to ${lost} more if Clay did run the page that got no answer` : ""}`;
+  const end = (why: string): string => {
+    stoppedBecause = "error";
+    saveAll();
+    const ended = `${SEARCH_ENDED}: ${why}. ${kept()}. gw won't run it again; to get the rest, start a new play. It pages from the first record, and that counts against the quota again.`;
+    note({ ended });
+    return ended;
+  };
+
+  if (at.paged === undefined) return end("an older gw began it and didn't record how far it got");
+  if (at.review !== approval.artifactHash) return end("the plan was approved again after its first page, and one play runs one search");
+  if (at.asking !== undefined) {
+    // The page asked for last arrived if its records were saved. If not, it counts as used, unless it never left this machine.
+    if (records.length <= at.paged && stoppedBecause === UNFINISHED && mayHaveRun(f, play, searchId, at.askedAfter)) lost += at.asking;
+    note();
+  }
+
+  const probe = paged + lost;
+  while (stoppedBecause === UNFINISHED) {
+    const used = paged + lost;
+    if (used >= cap) {
+      if (lost) return end(`a page got no answer from Clay, and with it the search may have reached the ${cap} records you approved`);
+      stoppedBecause = "max_results";
+      break;
+    }
+    const limit = Math.min(used === probe ? PROBE_LIMIT : PAGE_MAX, cap - used);
+    if (used !== probe && quota && quota.remaining - limit < QUOTA_FLOOR * quota.limit) {
       stoppedBecause = "quota_guard";
       break;
     }
+    note({ asking: limit, askedAfter: requests(f, play, searchId).length });
     const r = clayx(["searches", "query-mode", "run", searchId, "--limit", String(limit)], { ...options, engineSearchId: searchId });
     const page = Page.safeParse(r.json);
-    if (r.exitCode !== 0 || !page.success || page.data.sourceType !== contract.entityType) {
-      if (!records.length && r.exitCode !== 0 && definitelyNotAccepted(r)) {
-        writeJson(journal, { review: approval.artifactHash, approvedAt: approval.at, searchId, resumable: true });
-        return `Clay refused the first page of the search (${errorCode(r.stderr)}); no page was used. gw retry pages the same search again.`;
+    if (r.exitCode !== 0 && definitelyNotAccepted(r)) {
+      note();
+      if (notFound(r)) {
+        if (used) return end("Clay no longer has it");
+        rmSync(path);
+        return "Clay no longer has this search. No page was used; gw retry starts it again.";
       }
-      failure = `Clay stopped the search after ${records.length} records (${r.exitCode ? errorCode(r.stderr) : "unexpected page"}); the partial results are saved and the search is not repeated.`;
-      stoppedBecause = "error";
-      break;
+      return `Clay refused the next page of the search (${errorCode(r.stderr)}), and that page was not used. ${used ? `${kept()}. ` : ""}gw retry goes on from there.`;
     }
-    records.push(...page.data.data.slice(0, limit));
-    pages++;
+    if (r.exitCode !== 0 || !page.success || page.data.sourceType !== contract.entityType) {
+      lost += limit;
+      note();
+      saveAll();
+      const what = `Clay gave no usable answer to a page of ${limit} (${r.exitCode ? errorCode(r.stderr) : "unexpected page"})`;
+      if (used + limit >= cap) return end(`${what}, and with it the search may have reached the ${cap} records you approved`);
+      return `${what}. ${kept()}. gw retry goes on with the page after it: no page is paid for twice, and the results will say that up to ${lost} records may be missing.`;
+    }
+    const got = page.data.data.slice(0, limit);
+    records.push(...got);
+    paged += got.length;
     quota = page.data.periodQuota ?? quota;
-    if (!page.data.hasMore || !page.data.data.length) {
-      stoppedBecause = page.data.exhaustionReason ?? "no_more_results";
-      break;
-    }
+    if (!page.data.hasMore || !page.data.data.length) stoppedBecause = page.data.exhaustionReason ?? "no_more_results";
+    else if (paged + lost >= cap) stoppedBecause = "max_results";
+    save();
+    note();
   }
-  const ranAt = nowIso();
-  writeJson(join(dir, "deliverables", "results.json"), {
-    query: contract.query, entityType: contract.entityType, searchId, maxResults: cap, count: records.length, stoppedBecause,
-    periodQuota: quota ?? null, ranAt, records,
-  });
-  const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
-  writeAtomic(join(dir, "deliverables", "results.csv"), [columns, ...records.map((r) => columns.map((c) => r[c]))].map((row) => row.map(csvCell).join(",")).join("\n") + "\n");
-  if (failure) return failure;
+  saveAll();
   writeJson(join(dir, "published.json"), {
-    deliverable: "one_off_search", results: "deliverables/results.json", count: records.length, stoppedBecause, searchId,
-    approvedBy: approval.by, approvedAt: approval.at, ranAt,
+    deliverable: "one_off_search", results: "deliverables/results.json", count: records.length, stoppedBecause, searchId, ...(lost ? { mayBeMissing: lost } : {}),
+    approvedBy: approval.by, approvedAt: approval.at, ranAt: nowIso(),
   });
   writeNativeOps(f, play);
   return null;
+}
+
+/** Every request for a page of this search that was on its way to Clay, answered or not. */
+function requests(f: Factory, ref: PlayRef, searchId: string): (LedgerCall | LedgerStart)[] {
+  const { calls, interrupted, inFlight, resolved } = readLedger(f, ref.client);
+  return [...calls, ...interrupted, ...inFlight, ...resolved].filter((c) => c.callId && c.args.slice(0, 4).join(" ") === `searches query-mode run ${searchId}`);
+}
+
+/** Whether Clay may have run a page asked for just before gw was stopped: not when the ledger has no such request, or a person looked and says it didn't. */
+function mayHaveRun(f: Factory, ref: PlayRef, searchId: string, before: number | undefined): boolean {
+  const all = requests(f, ref, searchId);
+  if (all.length === before) return false;
+  const last = all.sort((a, b) => a.ts.localeCompare(b.ts)).at(-1) as { resolution?: { outcome: string } } | undefined;
+  return last?.resolution?.outcome !== "did-not-happen";
+}
+
+/** What this search has saved so far; null when there is nothing of it. */
+function savedResults(file: string, searchId: string): z.infer<typeof Results> | null {
+  if (!existsSync(file)) return null;
+  const saved = readJson(file, Results.partial(), "It is never in git. Move it aside, and gw retry goes on with the search's next page; the records in it aren't paged again.");
+  return saved.searchId === searchId ? readJson(file, Results) : null;
 }
