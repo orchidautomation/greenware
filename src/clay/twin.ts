@@ -76,6 +76,8 @@ const Workflow = z.object({
   publishedSnapshotId: z.string().nullable().default(null),
   // Clay may leave publishedSnapshotId out when the server doesn't know it: in the list only, or wherever it is asked.
   publicationUnknown: z.enum(["list", "everywhere"]).optional(),
+  // For tests: a server that doesn't say when it was made.
+  createdUnknown: z.boolean().optional(),
   versions: z.number().default(0),
   budgetId: z.string().nullable().default(null),
   onNodeFailure: z.string().nullable().default(null),
@@ -790,7 +792,7 @@ export class ClayTwin {
         if (!["text", "number", "email", "url", "date", "boolean"].includes(dataType)) return invalid("--data-type must be one of: text, number, email, url, date, boolean.");
         let unique = name!;
         for (let n = 2; fields.some(f => f?.name === unique); n++) unique = `${name} (${n})`;
-        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false };
+        const field = { id: `audf_twin_${s.fields.length || "new"}`, name: unique, entityType: entity!, dataType, hidden: false, fieldType: "scalar", description: "", isDefaultField: false, isSystemField: false, createdAt: new Date().toISOString() };
         s.fields.push(field);
         return commit(field);
       }
@@ -1615,7 +1617,7 @@ export class ClayTwin {
     const confirmingFunction = key === "approvals approve" && approval;
     switch (confirmingFunction ? "workflows groups publish-as-function" : key) {
       case "workflows list":
-        return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, ...(w.publicationUnknown ? {} : { publishedSnapshotId: w.publishedSnapshotId }) })) });
+        return ok({ data: Object.values(s.workflows).map((w) => ({ id: w.id, name: w.name, ...(w.createdUnknown ? {} : { createdAt: w.createdAt }), ...(w.publicationUnknown ? {} : { publishedSnapshotId: w.publishedSnapshotId }) })) });
       case "workflows create": {
         const name = flag(args, "name");
         if (name === undefined) return bad("required option '--name <name>' not specified");
@@ -1648,7 +1650,7 @@ export class ClayTwin {
       case "workflows get": {
         const w = getWf(pos[0]);
         if ("exitCode" in w) return w;
-        return ok({ id: w.id, name: w.name, createdAt: w.createdAt, type: w.type, ...(w.publicationUnknown === "everywhere" ? {} : { publishedSnapshotId: w.publishedSnapshotId }), budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
+        return ok({ id: w.id, name: w.name, ...(w.createdUnknown ? {} : { createdAt: w.createdAt }), type: w.type, ...(w.publicationUnknown === "everywhere" ? {} : { publishedSnapshotId: w.publishedSnapshotId }), budgetId: w.budgetId, onNodeFailure: w.onNodeFailure, url: `https://app.clay.com/workflows/${w.id}` });
       }
       case "workflows update": {
         const budget = flag(args, "budget-id");

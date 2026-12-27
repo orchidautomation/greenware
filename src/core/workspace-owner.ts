@@ -20,6 +20,25 @@ export function otherClientsPinning(f: Factory, workspaceId: string, clientId: s
   });
 }
 
+/**
+ * The same words for a play's own files, which go to git and to whoever the play is shared with: another client's id is
+ * in none of them. `withOtherClients` puts it back for the screen.
+ */
+export function withoutOtherClients(text: string): string {
+  const others = /already pinned to client ([^;]+); one workspace/.exec(text)?.[1];
+  const said = text.replace(/Clay answered for workspace \S+, and/g, "Clay answered for another workspace, and");
+  if (!others) return said;
+  return said.replaceAll(`pinned to client ${others};`, `${OTHER};`).replaceAll(`was copied from ${others.split(", ")[0]},`, "was copied from it,")
+    .replaceAll(`If ${others} is the stale one, fix that client's client.yaml`, "If the other one is stale, fix its client.yaml");
+}
+const OTHER = "pinned to another client (gw doctor names it)";
+/** What a person reads on their own screen: which client it is, as the factory stands now. */
+export function withOtherClients(f: Factory, clientId: string, text: string): string {
+  const workspace = /Clay workspace (\S+) is already pinned to another client/.exec(text)?.[1];
+  const others = workspace && text.includes(OTHER) ? otherClientsPinning(f, workspace, clientId) : [];
+  return others.length ? text.replaceAll(OTHER, `pinned to client ${others.join(", ")}`) : text;
+}
+
 /** Why a client may not use a workspace another client pins, with the fix. */
 export function sharedWorkspaceMessage(clientId: string, workspaceId: string, others: string[], adding = false): string {
   const list = others.join(", ");

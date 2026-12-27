@@ -16,12 +16,13 @@ import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { cutShort, inspectRun } from "./lease.ts";
+import { cutShort, inspectRun, leasePath, type RunInspection, unreadLease, unrun } from "./lease.ts";
 import { liveItems } from "./opt-outs.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
 import { nextStep, showFirst } from "./next.ts";
 import { stageDef } from "./pipeline.ts";
+import { knownSilent, silentTitle, stopCommand } from "./silent.ts";
 import { listPlaysWithProblems, playDir, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
@@ -69,7 +70,8 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
     // list asks this of every play.
     requireReadable(join(playDir(f, play), "plan.md"));
     requireReadable(ledgerPath(f, play.client));
-    nextStep(f, play);
+    // Every refresh of the board asks this of every play, so it starts no `ps`.
+    nextStep(f, play, play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined);
     return null;
   } catch (e) {
     return damageFrom(f, play, e);
@@ -98,6 +100,12 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   const step = showFirst(nextStep(f, play));
   const next = step.command ?? undefined;
   const title = stageDef(play.stage).title;
+  /** A process has it and was found not to answer (silent.ts), one whose lock file can't be read included. */
+  const silentItem = (run: RunInspection): InboxItem[] => {
+    const lease = run.state === "live" ? run.lease : run.lease ? null : unreadLease(leasePath(f, play));
+    const stop = lease && stopCommand({ ref: play, lease });
+    return lease && knownSilent(f, play, lease) ? [{ ...base, key: `stopped:${ref}:silent`, kind: "stopped", title: `${title}: ${silentTitle(lease)}`, facts: `${lease.runId}:${lease.heartbeatAt}`, ...(stop ? { next: stop } : {}) }] : [];
+  };
   switch (play.status) {
     case "waiting_human": {
       if (isHeld(play)) {
@@ -121,10 +129,16 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     case "running": {
       // The process running it died: nothing moves until someone retries it.
       const run = inspectRun(f, play);
+      const silent = silentItem(run);
+      if (silent.length || run.state === "live") return silent;
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
-    case "ready":
-      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+    case "ready": {
+      const run = inspectRun(f, play);
+      const silent = silentItem(run);
+      if (silent.length || run.state === "live") return silent;
+      return cutShort(f, play, run) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : unrun(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} hasn't started, and nothing is running it`, next }] : [];
+    }
     default:
       return [];
   }
