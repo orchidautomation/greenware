@@ -141,6 +141,8 @@ test("the gate says every record is checked only when the built steps prove it",
   expect(why(but(g.draft, (n) => { n.agentPrompt = "Write to {{work_email}}"; }))).toContain("the draft doesn't show which step gives it");
   expect(why(but(g.check, (n) => { n.code = n.code.replace("EMAIL_FOUND = False", "EMAIL_FOUND = True"); }))).toContain("no step checks the one on the person's own record");
   expect(why(but(g.check, nothing, [step("Enroll", "subworkflow_call", g.draft, { subworkflowId: "wf_other" })]))).toContain("calls a function");
+  expect(why(but(g.check, nothing, [step("Enroll", "subworkflow_call", g.draft)]))).toContain("calls a function");
+  expect(why(but(g.check, nothing, [step("Enroll", "tool", g.draft, { tools: [{ toolType: "clay_function", tableId: "function:t_enroll", inputMappingConfig: {} }] })]))).toContain("calls a function");
   expect(why(recordsCheck(null))).toBe("the draft's steps can't be read");
   const bound = send(g.draft, { message: undefined, tools: [{ toolType: "clay_action", actionPackageId: "p", actionKey: "send-email", inputMappingConfig: { to: { type: "reference", expression: "{{x}}", sourceBindings: { x: { sourceNodeId: g.start, sourcePath: "$.other" } } } } }] });
   expect(why(but(g.check, nothing, [bound]))).toContain("may use an email from the trigger");
