@@ -23,6 +23,7 @@ gh repo create "<you>/<agency>-factory" --private --source . --push
 | `clients/*/ledger.jsonl` | the spend and call ledger: large and operational |
 | `.greenware/` | the engine's signing secret, cache, locks and shim, and the twin's simulated workspace |
 | `plays/*/*/.greenware/` | per-stage context snapshots (copies) |
+| the files listed in `plays/<client>/<play>/.gitignore` | files a stage's agent wrote that name [one of the client's sales reps](/cookbook/route-to-reps#the-clients-rep-list), such as the code of the step that decides who gets a row. gw writes that list, the gates and `gw show` say which files and which words, and deleting a line commits that file. A file that a gate or a later stage needs is never on it, such as `verification.md`: without it the play couldn't go on from a clone, so it is committed even when it names a rep, and the gate says so |
 | `plays/*/*/deliverables/*.csv`, `plays/*/*/deliverables/results.json`, `plays/*/*/results.json`, `plays/*/*/.table-export-*/` | the people and companies a play found: client data. The rest of `deliverables/` is committed |
 | `plays/*/*/test-rows/`, `plays/*/*/evidence/` | the rows you gave to test with, and what Verify read back |
 | `plays/*/*/build/*`, except `build/graph.json` | the payloads Build sent to Clay. They can hold a whole suppression list, and Build sends them again when it runs again, so nothing can be taken out of them. `graph.json` is the committed record of what was built |
@@ -42,7 +43,7 @@ In a folder that already has a `.gitignore`, `gw init` keeps it and adds only th
 
 In a git repository, a login or the signing secret that git would commit is a failure (`✗`), not a note. When a line in another `.gitignore` is at fault, adding lines can't help, so `gw doctor` names that file and line for you to delete ([every case](/reference/troubleshooting#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins)).
 
-An ignore line doesn't take out a file git already tracks. `gw doctor` names tracked files that hold a login, a key, client data or a list of contacts, and prints the command that stops tracking them. The files stay on your disk:
+An ignore line doesn't take out a file git already tracks. `gw doctor` names tracked files that hold a login, a key, client data or a list of contacts, and prints the command that stops tracking them. The files stay on your disk until that commit is pulled or merged back: then git deletes them, on this computer too. Copy the ones you want to keep first, and never do it to a play file that a gate or a later stage needs, such as `verification.md`: the play couldn't go on.
 
 ```text
   · factory .gitignore         git already has a file with private data in:
@@ -79,7 +80,7 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
 
 - **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
 - **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
-- **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. No stage can edit it. Go-live edits come later and are in `golive.md`.
+- **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers, the names of the client's reps and the companies and people on the client's suppression lists are taken out. No stage can edit it. Go-live edits come later and are in `golive.md`.
 - **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, run `gw client refresh <id>` to read it again, or copy `.greenware/filters/` with the secret.
 - **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.

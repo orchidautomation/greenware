@@ -39,8 +39,12 @@ export interface SheetFact {
    * words, so the page's code covers them and a change to them is a change.
    */
   words?: string;
-  /** The one question it needs, when the evidence disagrees with what was stated. `words`: as above, for an option that isn't shown word for word. */
-  ask?: { question: string; options: string[]; recommended: string; words?: string };
+  /**
+   * The one question it needs, when the evidence disagrees with what was stated. Without `recommended` nothing is
+   * approved until a person picks. `words`: as above, for an option that isn't shown word for word. `form`: how an answer
+   * in their own words is written, for a hint that would else show only the option numbers.
+   */
+  ask?: { question: string; options: string[]; recommended?: string; words?: string; form?: string };
 }
 
 /**
@@ -67,9 +71,9 @@ export interface ClientPart {
   /**
    * Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. `shown` is the section
    * exactly as it was on the page the person approved: a part saves nothing that isn't in it, and saves it from the data
-   * the section was made from (`MADE_FROM`).
+   * the section was made from (`MADE_FROM`). `after`: what to print once it is saved.
    */
-  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection): void;
+  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection): { after: string[] } | void;
   /**
    * Fact keys whose correction makes everything read so far out of date (which deals are new business). The sheet hands
    * such a correction over alone, collects this part and those after it again, and shows the new page; nothing is
