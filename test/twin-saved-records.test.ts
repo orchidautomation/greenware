@@ -103,13 +103,54 @@ test("a save follows Clay's write modes, creates a record it can't match, and a 
   // The row was added when the title was VP Finance. Its next run hands on what the record says now.
   run(lit("CFO"));
   expect(run(ref("{{job_title}}")).inputs["recordFields|job_title"]).toBe("CFO");
-  expect(run(ref("{{nothing}}")).savedNothing).toContain('it saved nothing on people record 101: "job_title" was blank');
+  expect(run(ref("{{nothing}}")).unprovenSave).toContain('it saved nothing on people record 101: "job_title" was blank');
   expect(title()).toBe("CFO");
-  expect(run(ref("{{nothing}}"), mode("always_write_including_blanks")).savedNothing).toBeUndefined();
-  expect(title()).toBeNull();
   const created = run(lit("New"), { "lookupFields|selectedLookupFields": lit(["email"]), "lookupFields|email": lit("new@northwind.example") });
   expect(created.outputs.result).toMatchObject({ created: true, recordId: "104" });
   expect(clay("audiences", "records", "get", "--entity-type", "people", "--ids", "104").data[0].fields).toEqual({ email: "new@northwind.example", job_title: "New" });
+});
+
+test("a save to a field the workspace doesn't have fails, and one Clay's help leaves open is kept nowhere and proves nothing", () => {
+  const field = (name: string, type: string) => clay("audiences", "fields", "create", "--entity-type", "people", "--name", name, "--data-type", type).id as string;
+  const [score, seen, vip] = [field("Score", "number"), field("Seen", "date"), field("VIP", "boolean")] as const;
+  const wf = clay("workflows", "create", "--name", "Saves").id as string;
+  const trigger = clay("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "audience_segment", entityType: "CONTACT", inputSchema: { type: "object", properties: { id: { type: "number" } } } }));
+  const node = clay("workflows", "nodes", "create", wf, "--input", JSON.stringify({ name: "Save", ...save(lit("CFO"), "job_title"), incomingEdges: [{ sourceNode: trigger.workflowNodeId }] })).nodeId as string;
+  const row = clay("workflows", "test-data", "add", wf, "--rows", '[{"recordId":101}]').data[0].id as string;
+  const run = (name: string, value: unknown, more: object = {}) => {
+    clay("workflows", "nodes", "update", wf, node, "--input", JSON.stringify(save(lit(value), name, more)));
+    return clay("workflows", "runs", "get", clay("workflows", "test-data", "run", wf, "--rows", row).runs[0].workflowRunId as string, "--verbose").nodes[0] as Json;
+  };
+  const people = () => clay("audiences", "records", "get", "--entity-type", "people", "--ids", "101,102,103,104").data as Json[];
+  const before = people();
+  const failed = run("briefed_onn", "2026-12-27");
+  expect([failed.status, JSON.stringify(failed)]).toEqual(["failed", expect.stringContaining("this workspace has no people field")]);
+
+  const open: [string, unknown, object, string][] = [
+    [score, "about ten", {}, `the value for "${score}" isn't one a number field holds`],
+    [seen, "last week", {}, `the value for "${seen}" isn't one a date field holds`],
+    [vip, "maybe", {}, `the value for "${vip}" isn't one a boolean field holds`],
+    ["job_title", "CFO", { "recordFields|writeMode|job_title": lit("overwrite") }, `"job_title" has a write mode Clay's help doesn't name`],
+    ["job_title", null, { "recordFields|writeMode|job_title": lit("always_write_including_blanks") }, `it clears "job_title"`],
+    ["job_title", "CFO", { "lookupFields|id": lit("9001") }, "no people record has the id it looks up"],
+    ["linkedin_url", "https://linkedin.com/in/ada", {}, `"linkedin_url" is Clay's own field`],
+  ];
+  for (const [name, value, more, why] of open) {
+    const n = run(name, value, more);
+    expect([n.status, n.unprovenSave], why).toEqual(["completed", expect.stringContaining("what real Clay does with this save is not recorded: ")]);
+    expect(n.unprovenSave).toContain(why);
+    expect(JSON.stringify(n.unprovenSave)).not.toContain("about ten");
+    const { proven, unproven } = provenNodes([n]);
+    expect([proven, unproven.size], why).toEqual([[], 1]);
+  }
+  expect(people()).toEqual(before);
+
+  // What the field holds is saved, and proves the step.
+  for (const [name, value] of [[score, "12.5"], [score, 3], [seen, "2026-12-27"], [seen, "2026-12-27T09:00:00Z"], [vip, true]] as const) {
+    const n = run(name, value);
+    expect(n.unprovenSave).toBeUndefined();
+    expect(people()[0]!.fields[name]).toBe(value);
+  }
 });
 
 test("a save on a record reaches neither the CRM nor the company directory", () => {
@@ -139,7 +180,7 @@ test("a saving step that completes and saves nothing is no proof at Verify, and 
       expect(nodes.find((n) => n.nodeId === step)!.status).toBe("completed");
       const { proven, unproven } = provenNodes(nodes);
       expect(proven.some((n) => n.nodeId === step)).toBe(!broken);
-      const why = '"Save briefed on" completed, but it saved nothing on companies record 101: "industry" was blank, and Clay keeps what a record holds when the new value is blank';
+      const why = '"Save briefed on" completed, but it saved nothing on companies record 101: "industry" was blank, and Clay keeps what a record holds when the new value is blank. Whatever reads that record later finds no trace of this step';
       expect(unproven.get(step)).toBe(broken ? why : undefined);
       expect(unprovenNodeTest(d.t.f, step, [run], () => nodes)).toEqual(broken ? expect.stringContaining("completed, but it saved nothing") : undefined);
       const named = draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text).filter((l) => l.includes("Save briefed on"));

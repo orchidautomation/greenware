@@ -1273,6 +1273,11 @@ export class ClayTwin {
         return known && { outputSchema: known.outputSchema };
       },
       claygent: (id) => (Object.hasOwn(s.claygents, id) ? s.claygents[id] : undefined),
+      fieldTypes: (entity) => {
+        const types = new Map<string, string>();
+        for (const r of RECORDS[entity]) for (const [k, v] of Object.entries(r.fields)) if (!types.has(k) || typeof v === "number") types.set(k, typeof v === "number" ? "number" : "text");
+        return new Map([...types, ...this.fieldTypes(s, entity)]);
+      },
       saveRecord: (entity, id, fields) => {
         this.saved.changed = true;
         return saveOnRecord(this.saved.records, entity, id, fields);

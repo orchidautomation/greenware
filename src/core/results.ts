@@ -1,19 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { type ClayCallOptions, clayx } from "../clay/clayx.ts";
 import { FactoryError, type Factory, loadClient } from "./factory.ts";
 import { loadPlay, type PlayRef, playDir, refString } from "./play.ts";
-import { BuildRecord, type PlayState, type SnapshotRecord } from "./schemas.ts";
+import { BuildRecord, type SnapshotRecord } from "./schemas.ts";
 import { RESULT_NODE } from "./validate.ts";
 import { currentApproval } from "./gates.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { parseCsv } from "./suppression.ts";
-import { isUnread, livePlay } from "./live-plays.ts";
-import { readLedger } from "./ledger.ts";
+import { sortedRuns } from "./run-sorting.ts";
 import { readmeColumns } from "./result-columns.ts";
 
-/** The column --test-runs adds: which rows came from a test. */
+/** The column --test-runs adds: whether a row came from a test, "yes", "no" or "unknown". No result field may have its name. */
 export const TEST_COLUMN = "greenware_test_run";
 /** Clay takes at most 10000 run ids in one export; fewer keep the command line short. */
 const RUNS_PER_EXPORT = 2000;
@@ -39,63 +38,22 @@ function resultCells(raw: string, nodeId: string, runs: number): unknown[] {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** One column per field, in the order the results give them. A list or an object inside a result stays JSON in its cell. */
-function columnsCsv(records: Record<string, unknown>[]): { csv: string; columns: string[] } {
-  const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
-  const line = (cells: unknown[]) => cells.map((v) => `"${(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? "")).replaceAll('"', '""')}"`).join(",");
-  return { columns, csv: `${[line(columns), ...records.map((r) => line(columns.map((c) => (Object.hasOwn(r, c) ? r[c] : null))))].join("\r\n")}\r\n` };
-}
-
-interface SortedRuns {
-  live: string[];
-  tests: string[];
-  published: boolean;
-  /** Test calls since it went live whose answer never named their runs: some may be among the live ones. */
-  unnamed: number;
-}
-
-/** Starts a run to test a draft. `triggers csv run` isn't one: it runs the published workflow on real rows. */
-const TESTS = ["test-data run", "runs test", "nodes test"];
+/** A number or a phone number that starts with a sign: a spreadsheet reads both as what they are. */
+const SIGNED_NUMBER = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$|^\+\d[\d ().-]*$/;
+/** The starts a spreadsheet takes for a formula, the full-width ones some versions take too. */
+const FORMULA = /^[=+\-@\t\r\n\uFF1D\uFF0B\uFF0D\uFF20]/;
+/** Text a spreadsheet would run as a formula, with a ' in front so that it shows it as text. The values come from strangers. */
+const asText = (v: string): string => (FORMULA.test(v) && !SIGNED_NUMBER.test(v) ? `'${v}` : v);
 
 /**
- * The workflow's runs with this status, tests apart. Clay's help names nothing that marks a test run, so Greenware's
- * own records tell: a run from before the workflow went live is a test, and so is one a test through gw started.
+ * One column per field, in the order the results give them. A list or an object inside a result stays JSON in its cell.
+ * `toOpen`: a person opens the file in a spreadsheet, so no cell or header may run there. Clay imports the other kind as it is.
  */
-function sortedRuns(f: Factory, play: PlayState, workflowId: string, status: string, options: ClayCallOptions): SortedRuns {
-  const found = livePlay(f, play);
-  if (found && isUnread(found)) throw new FactoryError(`${refString(play)}: ${found.problem}, so its test runs can't be told from live ones. No CSV was written.`);
-  if (found && found.workflowId !== workflowId) throw new FactoryError(`${refString(play)} published ${found.workflowId}, and its signed snapshot names ${workflowId}, so its test runs can't be told from live ones. No CSV was written.`);
-  const since = found ? Date.parse(found.publishedAt) : Infinity;
-
-  const { calls, interrupted } = readLedger(f, play.client);
-  const isTest = (args: string[]) => args[0] === "workflows" && TESTS.includes(args.slice(1, 3).join(" "));
-  const ours = (e: { play: string | null; mode: string; args: string[] }) => e.mode === f.config.clay && (e.play === refString(play) || e.args.includes(workflowId));
-  const started = new Set<string>();
-  let unnamed = 0;
-  for (const e of calls.filter(ours)) {
-    if (!isTest(e.args) && !e.held) continue;
-    for (const id of [...(e.started ?? []), ...(e.testRuns ?? []).map((r) => r.runId)]) started.add(id);
-    if (e.started === null && Date.parse(e.ts) >= since) unnamed++;
-  }
-  unnamed += interrupted.filter((e) => ours(e) && isTest(e.args) && Date.parse(e.ts) >= since).length;
-
-  const out: SortedRuns = { live: [], tests: [], published: !!found, unnamed };
-  const seen = new Set<string>();
-  for (let cursor: string | undefined; ; ) {
-    const r = clayx(["workflows", "runs", "list", workflowId, "--status", status, "--limit", "100", ...(cursor ? ["--cursor", cursor] : [])], options);
-    if (r.exitCode !== 0) throw new FactoryError(`clay workflows runs list failed (exit ${r.exitCode}): ${r.stderr.trim().slice(0, 300)}`);
-    const page = r.json as { data?: { runId?: string; createdAt?: string }[]; cursor?: string | null } | undefined;
-    if (!Array.isArray(page?.data)) throw new FactoryError(`Clay listed no runs of ${workflowId}. No CSV was written.`);
-    for (const run of page.data) {
-      const at = Date.parse(run.createdAt ?? "");
-      if (!run.runId || Number.isNaN(at)) throw new FactoryError(`Clay listed a run of ${workflowId} without its id or when it started, so test runs can't be told from live ones. No CSV was written.`);
-      if (!seen.has(run.runId)) (at < since || started.has(run.runId) ? out.tests : out.live).push(run.runId);
-      seen.add(run.runId);
-    }
-    if (!page.cursor || !page.data.length) return out;
-    if (page.cursor === cursor) throw new FactoryError(`Clay repeated a page of the runs of ${workflowId}, so they can't all be exported. No CSV was written.`);
-    cursor = page.cursor;
-  }
+function columnsCsv(records: Record<string, unknown>[], toOpen: boolean): { csv: string; columns: string[] } {
+  const columns = [...new Set(records.flatMap((r) => Object.keys(r)))];
+  const text = (v: unknown) => (typeof v === "number" ? String(v) : toOpen ? asText(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? "")) : typeof v === "object" && v !== null ? JSON.stringify(v) : String(v ?? ""));
+  const line = (cells: unknown[]) => cells.map((v) => `"${text(v).replaceAll('"', '""')}"`).join(",");
+  return { columns, csv: `${[line(columns), ...records.map((r) => line(columns.map((c) => (Object.hasOwn(r, c) ? r[c] : null))))].join("\r\n")}\r\n` };
 }
 
 /**
@@ -106,7 +64,6 @@ function signedWorkflow(f: Factory, ref: PlayRef, build: BuildRecord): SnapshotR
   const none = "so Greenware can't tell which workflow holds its results. No CSV was written.";
   const snap = snapshotOf(f, ref);
   if (!snap) throw new FactoryError(`${refString(ref)} ${existsSync(join(playDir(f, ref), "snapshot.json")) ? "has a snapshot.json that isn't as this factory signed it" : "has no signed snapshot (snapshot.json) of what Build made"}, ${none}`);
-  if (snap.play !== undefined && snap.play !== refString(ref)) throw new FactoryError(`${refString(ref)}'s snapshot.json is ${snap.play}'s, not its own, ${none}`);
   if (snap.workflowId !== build.workflowId) throw new FactoryError(`${refString(ref)}: build.json names the workflow ${build.workflowId}, and the signed snapshot names ${snap.workflowId}, ${none}`);
   return snap;
 }
@@ -119,21 +76,39 @@ export interface Exported {
   columns: string[];
   /** Test runs with this status: in the file and marked with --test-runs, left out without it. */
   tests: number;
+  /** Runs that may be tests, marked as unknown. Only with --test-runs: without it, one is enough to write no file. */
+  unknown: number;
   /** Runs that ended before the result step, so they have no row. */
   withoutResult: number;
-  /** Test calls since it went live that never named their runs. */
-  unnamed: number;
   /** Columns the README names and the file doesn't have. */
   missing: string[];
 }
 
+interface ExportOptions { status?: string; waitSeconds?: number; table?: string; testRuns?: boolean }
+
 /**
  * `gw export <play>`: the play's results as a CSV. On a workspace without Audiences this is where a play's
  * output lands: one row per live run, one column per field the `[GREENWARE] result` node returned, from Clay's own run
- * export (a read). Test runs are left out, or marked with `testRuns`. Written to deliverables/results.csv in the play
- * folder.
+ * export (a read). Written to deliverables/results.csv in the play folder, and only when every run in it is known to be
+ * live. With `testRuns`, every run goes into results-with-tests.csv, each marked.
  */
-export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string; waitSeconds?: number; table?: string; testRuns?: boolean } = {}): Exported {
+export function exportResults(f: Factory, ref: PlayRef, opts: ExportOptions = {}): Exported {
+  if (process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF) {
+    throw new FactoryError("gw export writes the file a client gets, so a person runs it, outside a play stage: run it from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
+  }
+  const folder = join(playDir(f, ref), "deliverables");
+  if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new FactoryError(`${folder} is a link, so the results would land wherever it points. No CSV was written: replace it with a folder.`);
+  const path = join(folder, opts.table !== undefined ? `${opts.table}.csv` : opts.testRuns ? "results-with-tests.csv" : "results.csv");
+  try {
+    return writeResults(f, ref, opts, path);
+  } catch (e) {
+    const old = e instanceof FactoryError && !(opts.table !== undefined && !/^t_\w+$/.test(opts.table)) ? statSync(path, { throwIfNoEntry: false }) : undefined;
+    if (!old) throw e;
+    throw new FactoryError(`${(e as Error).message}\nThe older ${basename(path)} is still there, from ${old.mtime.toISOString().slice(0, 16).replace("T", " ")} UTC.`);
+  }
+}
+
+function writeResults(f: Factory, ref: PlayRef, opts: ExportOptions, path: string): Exported {
   const play = loadPlay(f, ref);
   const dir = playDir(f, ref);
   const buildFile = join(dir, "build.json");
@@ -166,14 +141,18 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
   const status = opts.status ?? "completed";
   const runs = sortedRuns(f, play, workflowId, status, options);
   const tests = runs.tests.length;
-  if (!runs.live.length && !(opts.testRuns && tests)) {
+  const every = `gw export ${refString(ref)}${opts.status ? ` --status ${status}` : ""} --test-runs`;
+  if (runs.unknown.length && !opts.testRuns) {
+    const [n, all] = [runs.unknown.length, runs.unknown.length + runs.live.length];
+    throw new FactoryError(`Greenware can't tell test runs from live ones for ${n} of the ${all} ${status} run${all === 1 ? "" : "s"} since ${refString(ref)} went live: ${runs.why.join("; ")}. No CSV was written${table === undefined ? "" : " for the table"}. To export every run all the same, each of these marked "unknown" in ${TEST_COLUMN}: ${every}`);
+  }
+  if (!runs.live.length && !(opts.testRuns && tests + runs.unknown.length)) {
     const why = runs.published ? `${refString(ref)} has no ${status} live run yet` : `${refString(ref)} isn't published, so it has no live runs`;
-    const left = tests ? ` Its ${tests} ${status} test run${tests === 1 ? " was" : "s were"} left out${table === undefined ? `: to see ${tests === 1 ? "it" : "them"}, marked, gw export ${refString(ref)} --test-runs` : ""}.` : "";
+    const left = tests ? ` Its ${tests} ${status} test run${tests === 1 ? " was" : "s were"} left out${table === undefined ? `: to see ${tests === 1 ? "it" : "them"}, marked, ${every}` : ""}.` : "";
     throw new FactoryError(`${why}. No CSV was written.${left}`);
   }
 
-  mkdirSync(join(dir, "deliverables"), { recursive: true });
-  const path = join(dir, "deliverables", table === undefined ? "results.csv" : `${table}.csv`);
+  mkdirSync(dirname(path), { recursive: true });
   const scratch = mkdtempSync(join(dir, ".table-export-"));
   const read = (ids: string[]): unknown[] => {
     const out: unknown[] = [];
@@ -189,7 +168,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
   try {
     const records: Record<string, unknown>[] = [];
     let withoutResult = 0;
-    for (const [ids, test] of [[runs.live, false], ...(opts.testRuns ? [[runs.tests, true] as const] : [])] as const) {
+    for (const [ids, test] of [[runs.live, "no"], ...(opts.testRuns ? [[runs.unknown, "unknown"], [runs.tests, "yes"]] as const : [])] as const) {
       for (const result of read([...ids])) {
         if (result === null) {
           withoutResult++;
@@ -198,15 +177,17 @@ export function exportResults(f: Factory, ref: PlayRef, opts: { status?: string;
         if (table !== undefined && (!isRecord(result) || !Object.keys(result).length || Object.values(result).some((v) => v !== null && typeof v === "object"))) {
           throw new FactoryError(`Table import needs flat result objects from ${node.id}; no CSV was written.`);
         }
-        records.push({ ...(opts.testRuns ? { [TEST_COLUMN]: test ? "yes" : "no" } : {}), ...(isRecord(result) ? result : { result }) });
+        const taken = isRecord(result) ? Object.keys(result).find((k) => k.trim().toLowerCase() === TEST_COLUMN) : undefined;
+        if (taken !== undefined) throw new FactoryError(`A result has a field named "${taken}", the name of the column that marks test runs. No CSV was written: rename the field in "${name}".`);
+        records.push({ ...(opts.testRuns ? { [TEST_COLUMN]: test } : {}), ...(isRecord(result) ? result : { result }) });
       }
     }
     if (!records.length) throw new FactoryError(table === undefined ? `None of the ${withoutResult} ${status} runs reached "${name}", so there are no results. No CSV was written.` : "No completed runs have a table result to import.");
-    const { csv, columns } = columnsCsv(records);
+    const { csv, columns } = columnsCsv(records, table === undefined);
     writeAtomic(path, csv);
     const readme = join(dir, "deliverables", "README.md");
     const promised = table === undefined && existsSync(readme) ? (readmeColumns(readFileSync(readme, "utf8")) ?? []) : [];
-    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, withoutResult, unnamed: runs.unnamed, missing: promised.filter((c) => !columns.includes(c)) };
+    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, unknown: runs.unknown.length, withoutResult, missing: promised.filter((c) => !columns.includes(c)) };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

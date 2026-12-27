@@ -84,18 +84,18 @@ export function confirmGuide(f: Factory, play: PlayState): string {
   return lines.length ? `\n\n## How each check can be confirmed\n\n${lines.join("\n")}\n` : "";
 }
 
-/** A node of `runs get --nodes`. `clayWouldFail` is simulated Clay's own: why real Clay would fail this step, which it completed. So is `savedNothing`: why a save that completed changed nothing on its record. */
-export interface RunNode { nodeId?: string; nodeName?: string; status?: string; clayWouldFail?: string; savedNothing?: string; errors?: unknown }
+/** A node of `runs get --nodes`. `clayWouldFail` is simulated Clay's own: why real Clay would fail this step, which it completed. So is `unprovenSave`: why a save that completed proves nothing. */
+export interface RunNode { nodeId?: string; nodeName?: string; status?: string; clayWouldFail?: string; unprovenSave?: string; errors?: unknown }
 
 /**
  * The nodes of a run that prove something, and those that only simulated Clay got to: the first step real Clay would fail,
  * and every one listed after it, since a run lists its steps in the order it takes them and a failed step ends it. A
- * save that changed nothing proves nothing either; the steps after it ran all the same.
+ * save that changed nothing, or that Clay's help leaves open, proves nothing either; the steps after it ran all the same.
  */
 export function provenNodes<N extends RunNode>(nodes: readonly N[]): { proven: N[]; unproven: Map<string, string> } {
   const all = nodes.filter((n) => n.status === "completed");
-  const completed = all.filter((n) => n.savedNothing === undefined);
-  const empty = all.flatMap((n) => (n.savedNothing !== undefined && n.nodeId ? [[n.nodeId, `"${n.nodeName ?? n.nodeId}" completed, but ${n.savedNothing}`] as const] : []));
+  const completed = all.filter((n) => n.unprovenSave === undefined);
+  const empty = all.flatMap((n) => (n.unprovenSave !== undefined && n.nodeId ? [[n.nodeId, `"${n.nodeName ?? n.nodeId}" completed, but ${n.unprovenSave}`] as const] : []));
   const at = nodes.findIndex((n) => n.clayWouldFail !== undefined);
   if (at < 0) return { proven: completed, unproven: new Map(empty) };
   const stop = nodes[at]!;
@@ -126,7 +126,7 @@ export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<st
     const n = read(runId).find((x) => x.nodeId === nodeId && ["completed", "failed"].includes(x.status ?? ""));
     // Its error can hold a row's own values, so it is named by its run and never repeated.
     if (n?.status === "failed") return `its latest node test on this draft failed (gw clay workflows runs get ${runId} --nodes says why), so an earlier one that passed no longer counts`;
-    if (n) return n.clayWouldFail !== undefined ? `only simulated Clay completed its node test. ${n.clayWouldFail}` : n.savedNothing !== undefined ? `its latest node test on this draft completed, but ${n.savedNothing}` : undefined;
+    if (n) return n.clayWouldFail !== undefined ? `only simulated Clay completed its node test. ${n.clayWouldFail}` : n.unprovenSave !== undefined ? `its latest node test on this draft completed, but ${n.unprovenSave}` : undefined;
   }
   return undefined;
 }

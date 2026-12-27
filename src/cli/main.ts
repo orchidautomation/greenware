@@ -157,7 +157,8 @@ Run and watch
   gw export <client>/<play> [--status completed] [--test-runs] [--table t_ID]
       the play's results as deliverables/results.csv: a row per live run, a
       column per field its [GREENWARE] result node returned
-      --test-runs: test runs too, marked in a column greenware_test_run
+      --test-runs: every run, tests marked in a column greenware_test_run,
+        as deliverables/results-with-tests.csv
   gw brief <client>/<play> --for decision-maker|crm-admin|reps [--flow]
         [--refresh] [--json]
       one reader's brief of the play, opening with its data flow
@@ -1609,9 +1610,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       const s = (n: number) => (n === 1 ? "" : "s");
       console.log(`✓ Results of ${r.workflowId} (node ${r.nodeId}) → ${r.path}`);
       console.log(`  ${r.rows} row${s(r.rows)}: ${r.columns.join(", ")}`);
-      if (r.tests) console.log(p.bool("test-runs") ? `  Test runs are in it too: greenware_test_run says which. Don't hand it to a client` : `  ${r.tests} test run${s(r.tests)} left out (--test-runs adds ${r.tests === 1 ? "it" : "them"}, marked)`);
+      if (p.bool("test-runs")) console.log(yellow(`  ⚠ ${r.tests} test run${s(r.tests)}${r.unknown ? ` and ${r.unknown} that may be tests` : ""} in it too: greenware_test_run says which. Don't hand it to a client`));
+      else if (r.tests) console.log(`  ${r.tests} test run${s(r.tests)} left out (--test-runs writes them too, marked, to results-with-tests.csv)`);
+      if (p.str("table")) console.log(yellow("  ⚠ This file is for importing into Clay, not for opening: a value from a stranger can run as a formula in a spreadsheet"));
       if (r.withoutResult) console.log(`  ${r.withoutResult} run${s(r.withoutResult)} ended before the result step, so ${r.withoutResult === 1 ? "it has" : "they have"} no row`);
-      if (r.unnamed) console.log(yellow(`  ⚠ ${r.unnamed} test${s(r.unnamed)} started since it went live never named ${r.unnamed === 1 ? "its" : "their"} runs, so a test row may be in the file: check it before you hand it over`));
       if (r.missing.length) console.log(yellow(`  ⚠ deliverables/README.md names ${r.missing.join(", ")}, which no result has`));
       return 0;
     }

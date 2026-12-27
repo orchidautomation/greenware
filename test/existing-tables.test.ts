@@ -7,6 +7,7 @@ import { previewCuts } from "../src/core/cuts.ts";
 import { applyAutoApprove, decideGate, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { exportResults } from "../src/core/results.ts";
 import { Prereqs } from "../src/core/schemas.ts";
@@ -111,7 +112,7 @@ test("only the approved source and running Build/Verify may read; scoped consent
 test("an Audiences-enabled play exports only the approved destination node's flat columns; no automatic import", () => {
   const { ref, dir, approve, call } = atGate([destination]);
   t.f.config.clay = "live";
-  const csv = 'run_id,n_output,inputs\nr1,"{""company"":""Acme, Inc."",""count"":2}",private\n';
+  const csv = 'run_id,n_output,inputs\nr1,"{""company"":""Acme, Inc."",""count"":2,""note"":""=1+1""}",private\n';
   const raw = join(t.f.root, "test-export.csv");
   writeFileSync(raw, csv);
   process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, `
@@ -135,10 +136,13 @@ test("an Audiences-enabled play exports only the approved destination node's fla
   expect(() => exportResults(t.f, ref, { table })).toThrow(/isn't published, so it has no live runs/);
   expect(() => exportResults(t.f, ref, { table, testRuns: true })).toThrow(/live runs only/);
   writeFileSync(join(dir, "published.json"), JSON.stringify({ workflowId: "wf_output", publishedAt: "2026-12-01T00:00:00.000Z" }));
+  // A run that may be a test stops a table's file too.
+  expect(() => exportResults(t.f, ref, { table })).toThrow(/has no record of the publish.*No CSV was written for the table/);
+  appendFileSync(ledgerPath(t.f, "acme"), `${JSON.stringify({ ts: "2026-12-01T00:00:00.000Z", play: "acme/table-play", stage: "publish", mode: "live", args: ["workflows", "publish", "wf_output"], class: "gated", exitCode: 0, denied: null })}\n`);
   const out = exportResults(t.f, ref, { table });
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8")).toMatch(/export start wf_output --node n_output --run-id wfr_1 --wait/);
   expect(out.path).toBe(join(dir, "deliverables", `${table}.csv`));
-  expect(readFileSync(out.path, "utf8")).toBe('"company","count"\r\n"Acme, Inc.","2"\r\n');
+  expect(readFileSync(out.path, "utf8")).toBe('"company","count","note"\r\n"Acme, Inc.","2","=1+1"\r\n'); // for Clay to import, so nothing is added to a value
   expect(readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n").filter((s) => s.startsWith("tables"))).toEqual([`tables get ${table}`]);
   appendFileSync(join(dir, "prereqs.json"), " ");
   expect(() => exportResults(t.f, ref, { table })).toThrow(/not a Gate A-approved destination/);

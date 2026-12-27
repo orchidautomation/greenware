@@ -2358,13 +2358,13 @@ Plays that end in a `[GREENWARE] result` node (every play on a workspace without
 
 ```bash
 gw export acme/lookalikes-csv                       # → deliverables/results.csv
-gw export acme/lookalikes-csv --test-runs           # test runs too, marked
+gw export acme/lookalikes-csv --test-runs           # every run, tests marked → deliverables/results-with-tests.csv
 ```
 
 ```txt
 ✓ Results of wf_twin2 (node nd_twin18) → …/plays/acme/lookalikes-csv/deliverables/results.csv
   10 rows: domain, status, buyers
-  3 test runs left out (--test-runs adds them, marked)
+  3 test runs left out (--test-runs writes them too, marked, to results-with-tests.csv)
 ```
 
 The file has a row per live run and a column per field the result node returned, and the play's `deliverables/README.md` names those columns. If a result has no field the README names, the command says which. Before the play is published it has no live runs, so the export stops and names the `--test-runs` form:
@@ -2373,7 +2373,17 @@ The file has a row per live run and a column per field the result node returned,
 gw: acme/lookalikes-csv isn't published, so it has no live runs. No CSV was written. Its 3 completed test runs were left out: to see them, marked, gw export acme/lookalikes-csv --test-runs
 ```
 
-Don't hand a file with test runs to a client: `greenware_test_run` says which rows they are.
+Don't hand `results-with-tests.csv` to a client: `greenware_test_run` says which rows are tests.
+
+`results.csv` holds only runs Greenware knows are live. When its record of the tests has a gap, it writes no file and says what is missing, for example in a copy of the factory, which has no ledger:
+
+```txt
+gw: Greenware can't tell test runs from live ones for 10 of the 10 completed runs since acme/lookalikes-csv went live: clients/acme/ledger.jsonl here has no record of the publish, as in a copy of the factory, so it may lack its tests too. No CSV was written. To export every run all the same, each of these marked "unknown" in greenware_test_run: gw export acme/lookalikes-csv --test-runs
+```
+
+Run it in the factory that published the play, or go through the rows marked `unknown` before you use them.
+
+The file is safe to open in a spreadsheet: text that would run there as a formula, such as `=HYPERLINK(…)`, gets a `'` in front. Numbers and phone numbers stay as they are.
 
 A play that writes its results elsewhere (an audience, a CRM), like the sample `acme/lookalikes-01`, says so, points at `deliverables/README.md` and exits `1`:
 

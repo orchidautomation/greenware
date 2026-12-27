@@ -73,7 +73,7 @@ export interface GateStep {
   /** Those tests were run by a gw that didn't keep what the step was. */
   unrecorded?: true;
   /** It saves to Audiences, and in the tests it completed without changing anything on a record: why. */
-  savedNothing?: string;
+  unprovenSave?: string;
   /** It is known to send or write outside Clay now, and wasn't when a test was last checked. */
   began?: true;
   /** What it was when it ran, when that is worth saying: it sent then, or it isn't listed now. */
@@ -139,7 +139,7 @@ function testsOf(f: Factory, play: PlayState): { runs: Map<string, TestRun>; unn
 }
 
 /** What Clay said of one finished run, kept in the play's events: it doesn't change. */
-interface SeenRun { workflowId: string; /** Each step it got to, true when the step completed. */ nodes: Record<string, boolean>; names?: Record<string, string>; /** The saves that completed and changed nothing on their record: why. */ nothing?: Record<string, string> }
+interface SeenRun { workflowId: string; /** Each step it got to, true when the step completed. */ nodes: Record<string, boolean>; names?: Record<string, string>; /** The saves that completed and prove nothing on their record: why. */ unproven?: Record<string, string> }
 const SETTLED: ReadonlySet<string> = new Set(["completed", "failed", "cancelled"]);
 
 /** What a run did, and whether it is over. Undefined when it can't be read. */
@@ -152,7 +152,7 @@ function runSeen(read: ReadJson, runId: string, names: boolean): (SeenRun & { ov
     workflowId: isRecord(run.workflow) ? text(run.workflow.id) : "", over: SETTLED.has(text(run.status)),
     nodes: Object.fromEntries(got.map((n) => [text(n.nodeId), n.status === "completed"])),
     // Simulated Clay's own word. Real Clay finishes such a step without a word, and shows no more than that it completed.
-    ...(got.some((n) => text(n.savedNothing)) ? { nothing: Object.fromEntries(got.filter((n) => text(n.savedNothing)).map((n) => [text(n.nodeId), text(n.savedNothing)])) } : {}),
+    ...(got.some((n) => text(n.unprovenSave)) ? { unproven: Object.fromEntries(got.filter((n) => text(n.unprovenSave)).map((n) => [text(n.nodeId), text(n.unprovenSave)])) } : {}),
     // An older gw kept nothing of what its tests could run, so a step that isn't in the draft any more is told by this.
     ...(names ? { names: Object.fromEntries(got.filter((n) => !nodeReach(text(n.nodeType), []).inside).map((n) => [text(n.nodeId), text(n.nodeName) || text(n.nodeId)])) } : {}),
   };
@@ -301,8 +301,8 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
   };
   /** Of each step a test ran inside Clay: whether one ran it as it is now, else what has changed since the last. */
   const compared = new Map<string, { same?: true; why?: string; unrecorded?: true }>();
-  /** The saves that changed nothing on their record in a test, and why. One that another test proved is not told. */
-  const savedNothing = new Map<string, string>();
+  /** The saves that completed in a test and prove nothing, and why. One that another test proved is not told. */
+  const unprovenSave = new Map<string, string>();
   // What was known to send when it ran is told as that, whatever it is now. So is what couldn't be judged then, of a step known to send now.
   const isPast = (x: LeavingStep) => !listed.has(x.id) || !!x.sends;
   const unseen = (leaves: readonly LeavingStep[] | undefined, reached?: Readonly<Record<string, boolean>>) => {
@@ -318,7 +318,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
       if (mayLeave(leaves)) unknownRuns++, unseen(leaves);
       continue;
     }
-    if (got.over && !Object.hasOwn(seen, runId)) fresh[runId] = { workflowId: got.workflowId, nodes: got.nodes, ...(got.names ? { names: got.names } : {}), ...(got.nothing ? { nothing: got.nothing } : {}) };
+    if (got.over && !Object.hasOwn(seen, runId)) fresh[runId] = { workflowId: got.workflowId, nodes: got.nodes, ...(got.names ? { names: got.names } : {}), ...(got.unproven ? { unproven: got.unproven } : {}) };
     // A test of an earlier draft counts for what was recorded of it then.
     if (got.workflowId && got.workflowId !== workflowId && !leaves) continue;
     const could = leaves ? leaves.map((x) => x.id) : [...listed.keys()];
@@ -335,9 +335,9 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
       add(tested, id, rowId);
       const then = judged?.find((x) => x.id === id);
       const differs = then && step ? changedSince(then, step) : null;
-      const nothing = got.nothing?.[id];
-      if (nothing) savedNothing.set(id, nothing);
-      if (then && !differs && completed && !nothing) compared.set(id, { same: true });
+      const why = got.unproven?.[id];
+      if (why) unprovenSave.set(id, why);
+      if (then && !differs && completed && !why) compared.set(id, { same: true });
       else if (!compared.get(id)?.same) compared.set(id, then ? { ...differs } : { unrecorded: true });
     }
   }
@@ -364,7 +364,7 @@ function readSteps(f: Factory, play: PlayState, workflowId: string, before: Draf
     const moved = since?.why ? undefined : last_ ? sinceWhen(last_, "it was last checked for a test") : here ? sinceWhen(here, "the play reached Gate B") : undefined;
     return [{
       id: x.id, name: line(x.name), why: oneLineOf(x.audiences && starts ? `${x.why}, and ${starts.why}` : x.why), live: x.live, ...(x.writes ? { writes: true } : {}), ...(x.audiences ? { audiences: true } : {}), ...(x.audiences && starts && !starts.failed ? { starts: true } : {}), ...(x.off ? { off: true } : {}), ...(x.testBody ? { testBody: oneLineOf(x.testBody) } : {}),
-      ...history(x.id), ...(since?.why ? { changed: since.why } : {}), ...(moved ? { moved } : {}), ...(since?.unrecorded ? { unrecorded: true } : {}), ...(!since?.same && savedNothing.has(x.id) ? { savedNothing: oneLineOf(savedNothing.get(x.id)!) } : {}), ...(began ? { began: true } : {}),
+      ...history(x.id), ...(since?.why ? { changed: since.why } : {}), ...(moved ? { moved } : {}), ...(since?.unrecorded ? { unrecorded: true } : {}), ...(!since?.same && unprovenSave.has(x.id) ? { unprovenSave: oneLineOf(unprovenSave.get(x.id)!) } : {}), ...(began ? { began: true } : {}),
     }];
   });
   // What ran and is no longer there, or sent then and writes nothing now: what it sent is still sent. One that only an older gw couldn't judge, and that reads as harmless now, is no news.
@@ -672,7 +672,7 @@ function saidOf(s: GateStep, isFunction = false, published = false): string {
     ...(s.ran ? [`Already ran in tests, for ${times(s.ran)}: ${sent ? "whatever it sent has already gone out" : "if it sends or changes anything, that has already happened"}`] : s.maybe ? ["May have run in a test Greenware can't see"] : []),
     ...(s.past?.why && s.past.why !== s.why ? [`As it was then, it ${s.past.why}`] : []),
     ...(s.tested && s.why ? [`Tests ran it for ${times(s.tested)}${s.changed ? `, but ${s.changed}` : s.unrecorded ? ", but Greenware kept no record of what it was then" : s.audiences ? "" : ", when the draft or Clay showed that it sent nothing"}`] : []),
-    ...(s.savedNothing ? [`It completed there, but ${s.savedNothing}. Whatever reads that record later finds no trace of this step`] : []),
+    ...(s.unprovenSave ? [`It completed there, but ${s.unprovenSave}`] : []),
     ...(s.moved && s.why ? [s.moved] : []),
     ...(fate ? [fate] : []),
     ...(s.why && s.testBody && !s.off && s.live !== false ? [`Its body says ${s.testBody}, so ${published || isFunction ? "it may send only tests" : "after go-live it may send only tests"}`] : []),

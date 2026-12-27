@@ -508,7 +508,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, tests.detail]);
-      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), nodeName: z.string().optional().catch(undefined), status: z.string(), clayWouldFail: z.string().optional(), savedNothing: z.string().optional(), outputs: z.unknown().optional() })) }).safeParse(result.json);
+      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), nodeName: z.string().optional().catch(undefined), status: z.string(), clayWouldFail: z.string().optional(), unprovenSave: z.string().optional(), outputs: z.unknown().optional() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
       const { proven, unproven: beyond } = provenNodes(run.data.nodes);
       if (beyond.size) unproven.set(rowId, beyond);
