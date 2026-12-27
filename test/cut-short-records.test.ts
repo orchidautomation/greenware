@@ -107,10 +107,8 @@ for (const [what, change] of [
 ] as const) {
   test(`a setup.json that is valid JSON and not what gw signed (${what}): Gate A is refused with the same steps, and nothing is created`, () => {
     from("gateB");
-    const setup = readFileSync(at("setup.json"), "utf8");
-    t.cleanup();
-    from("gateA");
-    writeFileSync(at("setup.json"), change(setup));
+    savePlay(t.f, { ...loadPlay(t.f, ref), stage: "gate_a", status: "gate" }); // planned again
+    writeFileSync(at("setup.json"), change(readFileSync(at("setup.json"), "utf8")));
     const made = madeNow();
     const play = loadPlay(t.f, ref);
     expect(playDamage(t.f, play)?.problem).toMatch(/^plays\/acme\/la-01\/setup\.json (failed signature verification|isn't a setup record).*can't know any more which signals/);

@@ -10,7 +10,7 @@ import { isNumberName } from "./open-decisions.ts";
 import { neverOnCommand } from "./gate-steps.ts";
 import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
-import { gateReplan, replanSummary } from "./gate-replan.ts";
+import { gateReplan, hadGateA, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
 import { sendReplan } from "./send-to.ts";
 import { NO_SNAPSHOT, reportHash } from "./verify-evidence.ts";
@@ -116,10 +116,6 @@ function firstError(play: PlayState): string {
   const last = [...play.attempts].reverse().find((a) => a.stage === play.stage && a.outcome && a.outcome !== "interrupted" && a.outcome !== "success");
   return cut(last?.errors[0] ?? play.statusMessage ?? `${stageDef(play.stage).title} stopped`);
 }
-
-/** Whether Gate A was approved, by its record or, when that file is gone, by the play's history. */
-const hadGateA = (f: Factory, play: PlayState): boolean =>
-  existsSync(join(playDir(f, play), "approvals", "A.json")) || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
 
 /** When the stage stopped on a call gw holds back for a known time (an earlier test run Clay hasn't listed yet): until when. Null for any other stop. */
 function heldUntil(play: PlayState, now = Date.now()): string | null {

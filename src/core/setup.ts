@@ -283,7 +283,8 @@ const unsettledSetup = (path: string, ref: PlayRef, problem: string) =>
 
 /**
  * Gate A writes setup.json anew, from what the last one says the play has in Clay. So one the engine won't read stops
- * the play there, however it was damaged: read as "nothing made", approving would make a second signal.
+ * the play there, however it was damaged: read as "nothing made", approving would make a second signal. Only for a play
+ * whose Gate A was approved before: until then nothing is recorded in it.
  */
 export function requireSetupAtGateA(f: Factory, ref: PlayRef): void {
   const problem = hasFactorySecret(f.root) ? setupProblem(f, ref) : null; // without the secret no record can be read, and the gate says so

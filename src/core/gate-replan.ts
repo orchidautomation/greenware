@@ -134,6 +134,10 @@ export function damageFrom(f: Factory, ref: PlayRef, e: unknown, path?: string):
   return { ref: refString(ref), client: ref.client, id: ref.id, file, problem: file && !said.includes(file) ? `${file}: ${said}` : said };
 }
 
+/** Whether Gate A was approved, by its record or, when that file is gone, by the play's history. */
+export const hadGateA = (f: Factory, play: PlayState): boolean =>
+  existsSync(join(playDir(f, play), "approvals", "A.json")) || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
+
 /**
  * Throws when a file every view of the play relies on can't be read. A play still in flight needs its client's client.yaml: without it the client's standards and decisions read as
  * "none", so a view must say the client can't be read, not offer the play's next step.
@@ -146,7 +150,7 @@ export function requireFiles(f: Factory, play: PlayState): void {
   if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
   loadClient(f, play.client);
   loadSetup(f, play); // what this play has in Clay already: no gate opens and nothing is made without it
-  if (play.stage === "gate_a") requireSetupAtGateA(f, play);
+  if (play.stage === "gate_a" && hadGateA(f, play)) requireSetupAtGateA(f, play);
 }
 
 /** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */
