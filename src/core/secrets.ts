@@ -15,7 +15,7 @@
  * text and no faster, and a rule runs only when the text holds one of its cues.
  */
 import { FactoryError } from "./fsutil.ts";
-import { printable } from "./printable.ts";
+import { printable, quoted } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
 import type { TypedFlag } from "./typed-flags.ts";
 
@@ -556,4 +556,9 @@ export function hideSecrets(args: readonly string[]): (string | null)[] {
   const first = start < 0 ? args.length : start;
   const safe = holdsSecret(args.slice(0, first)) ? 0 : first;
   return args.map((a, i) => (i < safe || a.replace(FLAG, "") === "" || /^(?:[AB]|Q\d{1,3})$/.test(a) ? a : null));
+}
+
+/** `gw idea acme "<idea>"`, the idea quoted so the shell passes on every character of it. One that may hold a secret is not repeated. */
+export function ideaCommandLine(client: string, idea: string): string {
+  return findSecrets(idea).length ? `gw idea ${client} - ${NOT_A_SECRET}` : `gw idea ${client} ${quoted(idea)}`;
 }

@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { BRIEF_HEADINGS, BRIEF_ROLES, briefInputs, briefPath, flowBlock, parseMermaid, readStamp, renderBrief, renderFlow, staleBriefs, validateBriefs } from "../src/core/briefs.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { setStandard } from "../src/core/standards.ts";
@@ -12,7 +11,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 /** ORCHID-279: every published workflow play gets three role briefs, each opening with a flow, stamped with its inputs. */
 

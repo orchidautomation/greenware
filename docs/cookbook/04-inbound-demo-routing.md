@@ -131,9 +131,9 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `Q7
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/inbound-01 --gate A --waive-gold 'practice run'
+gw approve acme/inbound-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/inbound-01
-gw approve acme/inbound-01 --gate B --accept-unverified 'practice run'
+gw approve acme/inbound-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2'
 ```
 
 After publish, point your form backend at the published webhook URL. A live webhook runs the **published** version only, so a draft you're still editing never takes production traffic.

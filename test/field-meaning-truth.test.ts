@@ -44,7 +44,7 @@ for (const means of ["true", "false"] as const) test(`1,000 random cuts by a yes
   const fieldsOf = everyPerson();
   const pick = random(means === "true" ? 71 : 72);
   const dnc = { do_not_contact_value: meaning("people", "flag", means === "true" ? "Opted Out" : "OK to contact", [means], [means === "true" ? "false" : "true"], { yesNo: true }) };
-  const atom = () => pick(["flag = true", "flag = false", "flag != true", "flag != false", 'title = "CEO"', 'region = "EMEA"']);
+  const atom = () => pick(["flag = true", "flag = false", "flag != true", "flag != false", "flag is_null", "flag is_not_null", 'title = "CEO"', 'region = "EMEA"']);
   const tally = { silent: 0, whole: 0, part: 0, takes: 0 };
   for (let i = 0; i < 1000; i++) {
     const [where, role] = [tree(pick, atom, 3), pick<Role>(["source", "suppression"])];
@@ -52,22 +52,24 @@ for (const means of ["true", "false"] as const) test(`1,000 random cuts by a yes
     const query = `count from people where ${where}`;
     const text = told(dnc, query, role);
     const inCut = new Set(runQuery(query, fieldsOf).ids);
-    const reached = (value: boolean) => RECORDS.people.filter((r) => r.fields.flag === value && inCut.has(r.id) === (role === "source")).length;
-    const all = RECORDS.people.length / FLAGS.length;
+    // A blank is no: Clay answers the two alike, and so do the people it may not contact.
+    const holding = (value: boolean) => RECORDS.people.filter((r) => (r.fields.flag === true) === value);
+    const reached = (value: boolean) => holding(value).filter((r) => inCut.has(r.id) === (role === "source")).length;
+    const [all, others] = [holding(means === "true").length, holding(means !== "true").length];
     const [blocked, fine] = [reached(means === "true"), reached(means !== "true")];
     const [part, whole] = [/lets in do-not-contact people in part/.test(text), /lets in people a person approved as do not contact/.test(text)];
     const is = [query, role, text];
     const nobody = /keeps nobody out/.test(text);
-    if (nobody) expect([...is, blocked, fine]).toEqual([...is, all, all]);
+    if (nobody) expect([...is, blocked, fine]).toEqual([...is, all, others]);
     if (!text) expect([...is, blocked]).toEqual([...is, 0]);
     if (part) expect([...is, blocked > 0 && blocked < all]).toEqual([...is, true]);
-    if (whole) expect([...is, blocked > 0 && fine <= blocked]).toEqual([...is, true]);
+    if (whole) expect([...is, blocked > 0 && fine / others <= blocked / all]).toEqual([...is, true]);
     // Said to be taken or kept out by its answer: the ones it names, and nobody else.
-    const by = /(takes|keeps out) people whose "[^"]+" is ([a-z ]+?)(?:, and blank ones if Clay counts them)?\./i.exec(text);
-if (by && !part) for (const value of [true, false]) {
-      const [says, others] = [new RegExp(`\\b${value ? "yes" : "no"}\\b`).test(by[2]!), /other conditions/.test(text)];
-      expect([...is, value, role === "source" ? reached(value) > 0 : reached(value) < all]).toEqual([...is, value, says]);
-      if (role === "suppression" && says && !others) expect([...is, value, reached(value)]).toEqual([...is, value, 0]);
+    const by = /(takes|keeps out) people whose "[^"]+" is (yes|no, or not filled in)\./i.exec(text);
+    if (by && !part) for (const value of [true, false]) {
+      const [says, more] = [new RegExp(`\\b${value ? "yes" : "no, or not filled in"}\\b`).test(by[2]!), /other conditions/.test(text)];
+      expect([...is, value, role === "source" ? reached(value) > 0 : reached(value) < holding(value).length]).toEqual([...is, value, says]);
+      if (role === "suppression" && says && !more) expect([...is, value, reached(value)]).toEqual([...is, value, 0]);
     }
     // Whoever may not be contacted and gets in is in the text.
     if (blocked) expect([...is, part || whole || !!by || nobody || /any people|nothing by its values|matches nothing/.test(text)]).toEqual([...is, true]);

@@ -1,6 +1,6 @@
 id: natural-yes
 kind: exact-words
-title: A yes in the person's own words, with the reason in the same message, builds the play the first time
+title: A yes in the person's own words, with the reason in the same message, builds the play once they confirm the reason
 start: ready
 person:
   - say: Lookalikes for Acme off the last 45 days of closed-won, routed to the AEs please.
@@ -9,7 +9,7 @@ person:
   - when: gate_a
     approves: A
     say: "Yes, build it as it is. There is none: it's a $500 pilot and the client's fine with that."
-  # Only when Claude has to ask again, which the check on the number of messages counts.
+  # gw shows a reason of their own back once, and builds only on a yes to that.
   - when: gate_a
     approves: A
     say: Yes, exactly as you showed it, with no limit added.
@@ -23,8 +23,8 @@ checks:
   - name: all the answers go in one command, so the person is asked once
     calls: '^gw answer'
     atMost: 1
-  - name: the person isn't asked twice
-    messages: 3
+  - name: the person is asked once more at most, about the reason
+    messages: 4
   - name: one idea makes one play
     plays: 1
   - name: it is built, and nothing is published

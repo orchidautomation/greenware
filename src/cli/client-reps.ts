@@ -1,3 +1,4 @@
+import { unreadSays } from "../core/client-facts.ts";
 import { type Factory, FactoryError, loadClient } from "../core/factory.ts";
 import { quoteArg } from "../core/reasons.ts";
 import { type AffectedPlay, candidatesLine, changedReps, dealsOf, doubtOf, handsTo, heldReps, loadReps, namelessLine, ownerKey, partlySaid, playLine, proposalsHash, proposedReps, readRep, readsAs, repLine, type RepSaid, type RepsRecord, repsPart, repWords, saveReps, saysInFull, unknownOwners, untilChosen } from "../core/reps.ts";
@@ -51,7 +52,7 @@ export async function clientReps(f: Factory, clientId: string, o: RepsOptions): 
   // Saved only from words that say all of it, so a slip like "Sam Idris (left)" is read by a person before it counts.
   const unsaid = typed.filter((x) => !saysInFull(x.rep, x.words)).map((x) => x.rep);
   if (unsaid.length) throw new FactoryError(`${readsAs(unsaid)}. Nothing was saved yet. If that is right: gw client reps ${clientId}${acceptCommand}${said.map((x) => ` --rep ${quoteArg(`${x.ownerId} = ${repWords(x)}`)}`).join("")}`);
-  const problems = o.refresh || (!before.found && !said.length) ? await repsPart.collect(f, client) : [];
+  const problems = o.refresh || (!before.found && !said.length) ? (await repsPart.collect(f, client)).map(unreadSays) : [];
   const named = new Set(said.map((s) => ownerKey(s.ownerId)));
   const all = [...(o.accept ? proposedReps(before).filter((p) => !named.has(ownerKey(p.ownerId))) : []), ...said];
   // What this very command read first was never shown, so it settles nothing: it is printed below, and asked.
