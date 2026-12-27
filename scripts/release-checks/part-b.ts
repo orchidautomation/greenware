@@ -358,15 +358,17 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const rest = answers.filter((a) => !isGone(a));
     const skipped = skips(answers.length - rest.length, agents.length);
     const read = rest.filter((a) => a.exitCode === 0);
+    // A key gw doesn't know is an answer, whatever became of the others.
+    const keys = read.flatMap(tools).map((t) => String(t.key));
+    const known = new Set((catalog.actions as { key: string }[]).map((a) => a.key));
+    const strange = keys.filter((k) => !known.has(k)).length;
+    if (strange) return { verdict: "fail", why: `${strange} of ${keys.length} tool keys aren't in gw's copy of Clay's action list.${skipped}` };
     const bad = refusedBy(rest);
     if (bad) return read.length ? { verdict: "couldn't tell", why: `Clay wouldn't show one of them (${said(bad)}).${skipped}` } : { verdict: "fail", why: `Clay wouldn't show one (${said(bad)}).${skipped}` };
     if (!read.length) return { verdict: "couldn't tell", why: `No Claygent could be read.${skipped}` };
     if (read.some((a) => !Array.isArray(obj(a.json).tools))) return { verdict: "fail", why: "A Claygent came back without its list of tools." };
-    const keys = read.flatMap(tools).map((t) => String(t.key));
     if (!keys.length) return { verdict: "couldn't tell", why: `None of the ${read.length} Claygents read has an integration tool, so no key was seen.${skipped}` };
-    const known = new Set((catalog.actions as { key: string }[]).map((a) => a.key));
-    const strange = keys.filter((k) => !known.has(k)).length;
-    return strange ? { verdict: "fail", why: `${strange} of ${keys.length} tool keys aren't in gw's copy of Clay's action list.${skipped}` } : { verdict: "pass", why: `All ${keys.length} tool keys are in gw's copy of Clay's action list.${skipped}` };
+    return { verdict: "pass", why: `All ${keys.length} tool keys are in gw's copy of Clay's action list.${skipped}` };
   });
 
   await check(C.published, async (ran): Promise<Outcome> => {

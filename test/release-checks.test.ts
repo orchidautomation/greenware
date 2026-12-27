@@ -201,6 +201,9 @@ test("B7 skips an agent that is gone from Clay, says so, and judges on the rest"
   expect(await alone("B7")).toEqual(["couldn't tell", "None of the 1 Claygents read has an integration tool, so no key was seen. 1 of the 2 listed is gone from Clay and was skipped."]);
   clay({ agents: ["gone", "gone"] });
   expect(await alone("B7")).toEqual(["couldn't tell", "No Claygent could be read. 2 of the 2 listed are gone from Clay and were skipped."]);
+  // A key gw doesn't know fails it, also when Clay can't show another one.
+  clay({ agents: ["busy", "strange"] });
+  expect(await alone("B7")).toEqual(["fail", "1 of 1 tool keys aren't in gw's copy of Clay's action list."]);
   // Any other error settles nothing, also beside an agent with a tool.
   clay({ agents: ["gone", "busy", true] });
   expect(await alone("B7")).toEqual(["couldn't tell", expect.stringContaining("Clay gave no usable answer")]);
