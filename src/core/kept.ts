@@ -1,11 +1,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { writeSignedRecord } from "./artifacts.ts";
+import { writeArtifact, writeSignedRecord } from "./artifacts.ts";
 import type { Factory } from "./factory.ts";
-import { writeAtomic, writeJson } from "./fsutil.ts";
+import { writeAtomic } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { appendEvent, type PlayRef, playDir } from "./play.ts";
-import { KeptAgreed, type PlayState, type Question, QuestionsFile, type StageId } from "./schemas.ts";
+import { Breakdown, KeptAgreed, type PlayState, type Question, QuestionsFile, type StageId } from "./schemas.ts";
 
 /**
  * What gw itself saved of everything a play's person agreed to (ORCHID-744): how the idea was read when Decompose ended,
@@ -93,7 +93,7 @@ const statedIn = (dir: string, stage: Stated): unknown => {
 function adopted(dir: string): Kept {
   const reading = read(dir, "breakdown.json");
   const agreed = (stage: Stated) => statedIn(dir, stage);
-  return { ...(parsed(reading) ? { reading: reading! } : {}), questions: settled(questionsIn(dir)), stated: { research: agreed("research"), spec: agreed("spec") } };
+  return { ...(Breakdown.safeParse(parsed(reading)).success ? { reading: reading! } : {}), questions: settled(questionsIn(dir)), stated: { research: agreed("research"), spec: agreed("spec") } };
 }
 
 const shown = (x: unknown) => (x === undefined ? "nothing" : JSON.stringify(x));
@@ -129,7 +129,7 @@ export function keptChanges(dir: string, play: Pick<PlayState, "stage" | "clarif
     const how = text === null ? "was deleted" : !now ? "can't be read any more" : fieldChanges(was ?? {}, now);
     if (how) {
       out.push({ what: "breakdown.json", how });
-      if (write) writeAtomic(join(dir, "breakdown.json"), kept.reading);
+      if (write) writeArtifact(dir, "breakdown.json", was);
     }
   }
   if (kept.questions.length && !asksAfresh(play)) {
@@ -141,7 +141,7 @@ export function keptChanges(dir: string, play: Pick<PlayState, "stage" | "clarif
       return how ? [{ what: was.id, how }] : [];
     });
     out.push(...changed);
-    if (write && changed.length) writeJson(join(dir, "questions.json"), { round: file?.round ?? Math.max(1, play.clarifyRounds), questions: settledAsKept(dir, kept) });
+    if (write && changed.length) writeArtifact(dir, "questions.json", { round: file?.round ?? Math.max(1, play.clarifyRounds), questions: settledAsKept(dir, kept) });
   }
   return out;
 }

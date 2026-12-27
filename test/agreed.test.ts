@@ -248,11 +248,11 @@ describe("how the idea was read, which the person agreed to", () => {
   test("a stage that is stopped after it changed or deleted the file leaves it as it was", async () => {
     const ref = await clarified();
     const dir = playDir(t.f, ref);
-    const was = readFileSync(join(dir, "breakdown.json"), "utf8");
+    const was = read(dir, "breakdown.json");
     for (const leave of [() => writeFileSync(join(dir, "breakdown.json"), "{}"), () => rmSync(join(dir, "breakdown.json"))]) {
       await run(ref, { name: "scripted", runStage: async () => (leave(), { ok: false, interrupted: true, error: "stopped" }) });
       expect(loadPlay(t.f, ref).attempts.at(-1)!.outcome).toBe("interrupted");
-      expect(readFileSync(join(dir, "breakdown.json"), "utf8")).toBe(was);
+      expect(read(dir, "breakdown.json")).toEqual(was);
     }
   }, 60_000);
 

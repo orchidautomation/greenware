@@ -1,9 +1,11 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { testRender } from "@opentui/solid";
+import { KEPT_FILE } from "../src/core/kept.ts";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
-import { createPlay, loadPlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, loadQuestions, questionsPath } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
@@ -183,6 +185,8 @@ test("the board keeps what was typed for a rejection gw refused: the next x open
   const asked = q.questions[0]!.question;
   q.questions[0]!.question = "Which domains must never be emailed?";
   writeFileSync(questionsPath(t.f, p), JSON.stringify(q));
+  // What gw saved of the settled questions goes with them: Clarify asked these afresh.
+  rmSync(join(playDir(t.f, p), KEPT_FILE));
   await type("Q1: US and Canada");
   await untilRendered(s, () => s.captureCharFrame().includes("Your words are kept"));
   expect(await open()).toContain("Q1: US and Canada");

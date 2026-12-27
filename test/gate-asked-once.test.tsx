@@ -7,6 +7,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
+import { KEPT_FILE } from "../src/core/kept.ts";
 import { settledItems } from "../src/core/blocked-build.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
@@ -169,6 +170,9 @@ test("an approval is bound to the Clarify answers the plan names", async () => {
   const before = gateHash(t!.f, REF, "A");
   const file = join(dir, "questions.json");
   writeFileSync(file, readFileSync(file, "utf8").replace("If that deal has no owner", "Unless the deal has no owner"));
+  // The answer gw saved is the one shown and approved, whatever the file says; without it, the file's is.
+  expect(gateHash(t!.f, REF, "A")).toBe(before);
+  rmSync(join(dir, KEPT_FILE));
   expect(gateHash(t!.f, REF, "A")).not.toBe(before);
 });
 
