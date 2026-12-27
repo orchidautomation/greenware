@@ -634,7 +634,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   if (split && [otherWon, otherLost, untypedWon, untypedLost].includes(null)) problems.push("Clay refused to count some deals that aren't new business, so their number is unknown");
   let deals: Reading["counted"]["deals"] = null;
   let amounts: number[] = [];
-  const closedDeals = closed ? await idsOf(read, `select from opportunities where ${[`${closed.id} = true`, ...since].join(" and ")}`) : null;
+  const closedDeals = closed ? await idsOf(read, `select from opportunities where ${[`${closed.id} = true`, ...newOnly, ...since].join(" and ")}`) : null;
   if (closedDeals && "problem" in closedDeals) problems.push(`Clay couldn't list the closed deals (${closedDeals.problem}), so deals with no company are missing from these counts without a number`);
   else if (closedDeals?.total) {
     const off = miscounted(closedDeals, "closed deals");
@@ -926,7 +926,7 @@ function leftOut(r: Reading): string[] {
     ...(c.duplicates ? [`${count(c.duplicates, "duplicate record")} of a company already counted`] : []),
     ...(c.unreadable ? [`${count(c.unreadable, "company", "companies")} Clay didn't return`] : []),
     ...(c.otherWins ? [`${count(c.otherWins, "company", "companies")} won only through renewals, expansions or deals of no known type`] : []),
-    ...(c.deals?.unlinked ? [`${count(c.deals.unlinked, "closed deal")} linked to no company${c.deals.checked < c.deals.closed ? `, in a random sample of ${num(c.deals.checked)} of ${num(c.deals.closed)}` : ` (of ${num(c.deals.closed)})`}`] : []),
+    ...(c.deals?.unlinked ? [`${count(c.deals.unlinked, `closed ${r.dealTypes.counts ? "new-business " : ""}deal`)} linked to no company${c.deals.checked < c.deals.closed ? `, in a random sample of ${num(c.deals.checked)} of ${num(c.deals.closed)}` : ` (of ${num(c.deals.closed)})`}`] : []),
   ];
 }
 
@@ -951,7 +951,7 @@ export interface Option {
 /** The one decision a reading leaves, for a person to read in under a minute. Everything behind it is in the section's facts. */
 export interface IcpDecision {
   title: string;
-  /** Two lines. */
+  /** Two lines, and a third while renewals can't be told from new business. */
   evidence: string[];
   /** The recommended one first; at most two. Empty when there is nothing to choose between. */
   options: Option[];
@@ -1062,8 +1062,9 @@ function whichOf(r: Reading): Which | null {
   // The limit that leaves most wins out is the one to ask about.
   const [part] = parts.filter((p) => top(p).length && (!missed || r.stated!.rule[p])).sort((a, b) => (missed ? share(a) - share(b) : 0));
   if (!part) return null;
-  const of = r.counted.companies.won;
-  return { part, asks: `Which ${{ industries: "industries", countries: "countries", size: "company sizes" }[part]} does the client sell to?`, choices: top(part).map((g) => ({ says: `${g.label} (${num(g.won)} of ${num(of)} past wins)`, value: g.label })) };
+  const known = knownWins(r, part);
+  const of = known === null ? `${num(r.counted.companies.won)} past wins` : `${num(known)} past wins with ${WHAT[part].named}`;
+  return { part, asks: `Which ${{ industries: "industries", countries: "countries", size: "company sizes" }[part]} does the client sell to?`, choices: top(part).map((g) => ({ says: `${g.label} (${num(g.won)} of ${of})`, value: g.label })) };
 }
 /** What was typed, with an answer to the question as the correction it stands for. */
 function answersOf(v: View, given: Record<string, string>): Record<string, string> {
@@ -1190,8 +1191,13 @@ function remember(f: Factory, clientId: string): void {
   if (v.reading.seen[0]?.hash !== hash) writeJson(join(clientDir(f, clientId), READING_FILE), { ...v.reading, seen: seenWith(v.reading.seen, { hash, says: linesOf(f, clientId, v) }) });
 }
 
-/** Two lines a person can decide on. */
+/** What a person decides on: two lines, and whether the wins in them are all new business. */
 function evidenceOf(v: View): string[] {
+  const { reading: r } = v;
+  const mixed = v.open && !v.stale && !r.dealTypes.counts && r.counted.companies.won > 0;
+  return [...countedIn(v), ...(mixed ? ["Renewals and expansions are in these wins too, because nothing says yet which deals are new business."] : [])];
+}
+function countedIn(v: View): string[] {
   const { reading: r, approved } = v;
   const { change } = r;
   const window = r.windowDays ? "in the last 12 months" : "over all time";
@@ -1411,10 +1417,17 @@ function factsOf(f: Factory, clientId: string, v: View): SheetFact[] {
 
 /** Where the wins really are, part by part: what a person answers the question with. */
 const winsIn = (r: Reading): string => ((parts) => (parts.length ? `The wins, most first: ${parts.join("; ")}.` : ""))((["industries", "countries", "size"] as const).flatMap((p) => ((top) => (top ? [top.replace("Most won: ", `${{ size: "employees", countries: "countries", industries: "industries" }[p]} `).replace(/\.$/, "")] : []))(topWords(r, p))));
-/** The groups most wins came from: "Most won: 51–200 (40), 201–500 (21)". */
+/** How many wins hold a usable value of this part, when so many don't that the groups alone would mislead. Null otherwise. */
+function knownWins(r: Reading, p: Part): number | null {
+  const known = r.groups[p].reduce((n, g) => n + g.won, 0);
+  const { won } = r.counted.companies;
+  return won - known > ICP_LIMITS.maxBlank * won ? known : null;
+}
+/** The groups most wins came from: "Most won: 51–200 (40), 201–500 (21), known for 70 of 100 wins". */
 function topWords(r: Reading, p: Part): string {
   const top = [...r.groups[p]].filter((g) => g.won && g.label !== "all others").sort((a, b) => b.won - a.won).slice(0, 3);
-  return top.length ? `Most won: ${top.map((g) => `${g.label} (${num(g.won)})`).join(", ")}.` : "";
+  const known = knownWins(r, p);
+  return top.length ? `Most won: ${top.map((g) => `${g.label} (${num(g.won)})`).join(", ")}${known === null ? "" : `, known for ${num(known)} of ${num(r.counted.companies.won)} wins`}.` : "";
 }
 
 export interface EvidenceTable {

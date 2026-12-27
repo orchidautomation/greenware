@@ -2860,6 +2860,10 @@ Somebody approved that with `gw client icp`. The `icp.company.default` standard 
 
 Who the client sells to is still a question, and research's proposal would answer it with a guess. The other standards were adopted; this one goes on waiting. Run `gw client icp <id>` and answer there.
 
+### `gw client icp`: "Renewals and expansions are in these wins too"
+
+Nothing says yet which of the client's deals are new business, so every won deal counts. A client that mostly renews one kind of company looks as if it wins there. Say which deal types are new business on the client sheet: `gw client approve <id> --expect <code> --correct 'fields.new_business=<types>'`. gw reads the deals again and counts only those. If Clay's deals have no type field, read the shares as customers the client keeps, not as customers it wins.
+
 ### `gw client icp`: "Those are Salesforce record type ids"
 
 The CRM keeps the kind of each deal as an id, 15 or 18 characters that start with `012`, and Clay doesn't have the names. They are in Salesforce Setup, under Object Manager, Opportunity, Record Types: open one, and its id is in the page's address. Give the id that means new business on the client sheet: `gw client approve <id> --expect <code> --correct 'fields.new_business=<record type id>'`.

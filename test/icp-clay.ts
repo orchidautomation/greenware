@@ -97,6 +97,7 @@ export const SCENARIOS = {
     }
     deal(c, 1, { is_won: false }); // lost once, won since: won
     for (let i = 0; i < 7; i++) deal(c, null, {});
+    for (let i = 0; i < 3; i++) deal(c, null, { opportunity_type: "Renewal" }); // no new business, so never among those
     c.companies.push({ id: 701, domain: "old.example", employees: 20, country: "United States", industry: "Field Services" });
     deal(c, 701, { close_date: -400 });
     c.companies.push({ id: 702, domain: "open.example", employees: 20, country: "United States", industry: "Field Services" });

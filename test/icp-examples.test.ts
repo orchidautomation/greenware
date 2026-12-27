@@ -8,7 +8,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { approveSheet, buildSheet, collectSheet, recordShown } from "../src/core/client-sheet.ts";
 import { clientDir, type Factory, loadClient } from "../src/core/factory.ts";
-import { approvedProfile, ICP_STANDARD, icpDecision, icpPart, keepAgentReading, notKnown, previewCorrections, profileLine } from "../src/core/icp.ts";
+import { evidenceTables, approvedProfile, ICP_STANDARD, icpDecision, icpPart, keepAgentReading, notKnown, previewCorrections, profileLine } from "../src/core/icp.ts";
 import { AgentReading, readTogether } from "../src/core/icp-reading.ts";
 import { parseStated, sentencesIn, type Stated } from "../src/core/icp-read.ts";
 import { createPlay, loadPlay } from "../src/core/play.ts";
@@ -355,6 +355,39 @@ test("every market it also wins in is one line, with one command that adds them 
   expect(previewCorrections(c.f, "acme", { industries: set! }).targets).toMatch(/^51–500 employees; United States; Construction, .* or /);
 });
 
+const MIXED = "Renewals and expansions are in these wins too, because nothing says yet which deals are new business.";
+
+test("while nothing says which deals are new business, the wins are said to hold renewals; once it is said, only new business counts", async () => {
+  const types = [g(40, 20, 120, "United States", "Software"), g(35, 5, 120, "Canada", "Retail")].map((x, i) => ({ ...x, type: ["Alpha", "Beta"][i]! }));
+  // A description, a profile no win fits, one that fits, and none: whatever is asked, the wins are the same mix.
+  for (const says of [ACME, "Music", "Software", undefined]) {
+    const c = stated(says ?? "", undefined, types);
+    await collectSheet(c.f, "acme");
+    expect(icpDecision(c.f, "acme")!.evidence).toContain(MIXED);
+    expect(printed(c.f, "icp", "acme")).toContain(MIXED);
+    expect(line(c.f, "icp.rule")!.evidence).toContain(MIXED);
+    expect(approve(c.f, "fields.new_business=Alpha").kind).toBe("reread");
+    await collectSheet(c.f, "acme");
+    expect(icpDecision(c.f, "acme")!.evidence).not.toContain(MIXED);
+    expect(evidenceTables(c.f, "acme").find((t) => t.title === "Industry")!.rows).toMatchObject([{ label: "Software", won: 40, lost: 20 }]);
+  }
+});
+
+test("a field that is blank on many wins says how many it is known for, beside its groups and in the choices", async () => {
+  const half = [g(20, 10, 120, "United States", "Software"), g(10, 10, 400, "Canada", "Software"), { ...g(45, 10, 0, "United States", "Software"), size: null }];
+  const c = stated(ACME, undefined, half);
+  const d = await c.page();
+  expect(d.evidence.join(" ")).toContain("employees 51–200 (20), 201–500 (10), known for 30 of 75 wins.");
+  // Every win has these two.
+  expect(d.evidence.join(" ")).toContain("industries Software (75); countries United States (65), Canada (10); employees");
+  // Asked about the size, the choices are of the wins that have one.
+  const sizes = (await stated("1,001-5,000 employees", undefined, half).page()).which!;
+  expect([sizes.part, sizes.choices]).toEqual(["size", ["51–200 (20 of 30 past wins with a size)", "201–500 (10 of 30 past wins with a size)"]]);
+  // A few blanks change nothing, and aren't said.
+  const few = await stated(ACME, undefined, [g(60, 10, 120, "United States", "Software"), { ...g(10, 0, 0, "United States", "Software"), size: null }]).page();
+  expect(few.evidence.join(" ")).not.toContain("known for");
+});
+
 test("the part that leaves the wins out is the one asked about", async () => {
   const c = stated("Software companies in Canada", undefined, [g(60, 40, 120, "United States", "Software"), g(2, 2, 120, "Canada", "Software"), g(5, 5, 120, "United States", "Retail")]);
   await collectSheet(c.f, "acme");
@@ -374,7 +407,8 @@ test("deal types that are Salesforce record type ids are said to be that, with w
   expect(line(c.f, "fields.new_business")!.evidence).toContain(`${where} To say so, correct fields.new_business to the id that means new business`);
   expect(line(c.f, "icp.deal_type")!.evidence).toContain("correct the line fields.new_business, which says what these ids are");
   expect(icpDecision(c.f, "acme")!.nameTypes).toEqual([mine, renewals]);
-  expect(printed(c.f, "icp", "acme")).toContain(`${where}\nTo say which deal types are new business ("${mine}", "${renewals}"), correct fields.new_business on the client sheet to the id that means it:  gw client sheet acme`);
+  // The ids first, and then what they are.
+  expect(printed(c.f, "icp", "acme")).toContain(`To say which deal types are new business ("${mine}", "${renewals}"), correct fields.new_business on the client sheet to the id that means it:  gw client sheet acme\n${where}`);
   // As the page's address shows it, three characters short.
   expect(approve(c.f, `fields.new_business=${mine.slice(0, 15)}`).kind).toBe("reread");
   await collectSheet(c.f, "acme");

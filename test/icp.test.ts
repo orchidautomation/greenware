@@ -172,7 +172,7 @@ test("companies are counted once; blanks, duplicates, unlinked deals, renewals a
   expect(fact(f, "rule").ask).toBeUndefined();
   const out = fact(f, "left_out");
   expect(out.state).toBe("gap");
-  for (const part of ["8 companies with no usable employee count", "3 companies with no usable country", "2 duplicate records", "50 companies won only through renewals, expansions", "7 closed deals linked to no company (of 131)"]) expect(out.says).toContain(part);
+  for (const part of ["8 companies with no usable employee count", "3 companies with no usable country", "2 duplicate records", "50 companies won only through renewals, expansions", "7 closed new-business deals linked to no company (of 81)"]) expect(out.says).toContain(part);
   expect(fact(f, "deal_type").evidence).toContain("renewals and expansions 50 won, 0 lost");
 });
 

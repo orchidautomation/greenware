@@ -488,7 +488,7 @@ The wins open the decision; you make it. Copy the command under the option you w
 
 - **Is the gap on purpose?** A client moving upmarket has old wins below its profile. Keep the stated one: gw remembers the answer and doesn't ask again for the same change.
 - **Why is nothing recommended?** When the deals can't settle something, gw keeps what the client said and says why in one line under `Check first`: too few companies, one bad quarter, no lost deals recorded, much of the money there.
-- **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
+- **Is it new business?** When Clay's deal types don't say, the wins hold renewals and expansions too. The output says so and names the types. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
 
 ```bash
 gw client approve acme --expect <code> --correct 'fields.new_business=New Logo, Outbound'
@@ -559,6 +559,8 @@ gw client icp acme --set "industries=Software, Retail"
 ```
 
 On the client sheet it is the same one question, with the same choices by number: `--correct 'icp.industries=2'`, or `--correct 'icp.industries=Software, Retail'` for several. When it is the size or the country that leaves the wins out, gw asks about that instead.
+
+A field that is blank on more than one win in five says how many wins it is known for: `employees 51–200 (20), 201–500 (10), known for 30 of 75 wins`.
 
 A plain yes approves "not known yet". The `icp.company.default` standard then says so in those words, in place of what it said before, every play asks whom to target, and what the client rules out stays ruled out. Answer whenever you know, or with `--set rule=stated` if the client means what it stated.
 

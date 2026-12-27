@@ -148,8 +148,9 @@ function show(f: Factory, cid: string, d: IcpDecision, s: SheetSection, read: st
     console.log(d.options.length > 1 ? `Option 1:  ${d.accept}` : `To approve:  ${d.accept}`);
     d.options.slice(1).forEach((o, i) => console.log(`Option ${i + 2}:  ${chooseCommand(cid, d.hash, o)}`));
   } else if (d.state === "proposed" || d.options.length) d.options.filter((o) => !o.recommended).forEach((o) => console.log(`${o.label}:  ${chooseCommand(cid, d.hash, o)}`));
-  if (d.nameTypes && d.typesAre) say(d.typesAre);
   if (d.nameTypes) console.log(`To say which deal types are new business (${d.nameTypes.slice(0, 6).map((x) => `"${printable(x)}"`).join(", ")}), correct fields.new_business on the client sheet${d.typesAre ? " to the id that means it" : ""}:  gw client sheet ${cid}`);
+  // After the ids it is about.
+  if (d.nameTypes && d.typesAre) say(d.typesAre);
   if (d.notKnown && d.options.length) {
     say(d.which ? "To answer with one or more of them, or others, and see what that saves:" : 'To say who it sells to ("any" where there is no limit), and see what that saves:');
     console.log(`  ${d.which ? `gw client icp ${cid} --set ${shellArg(`${d.which.part}=${d.which.example}`)}` : d.notKnown.answer}`);
