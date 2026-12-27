@@ -13,6 +13,7 @@ import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recor
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
+import { printable } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -70,7 +71,7 @@ Get started
       gw remembers it (uses it from any folder) unless another factory is
       remembered already; --remember replaces that one (gw init <existing>
       --remember just switches)
-  gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach]
+  gw idea <client> '<raw idea>' [--id <play-id>] [--no-run | --detach]
         [--not-a-secret] [--json]
   gw idea [<client>] --from <client>/<play> [--id <play-id>]
         [--no-run | --detach] [--json]
@@ -103,7 +104,7 @@ Run and watch
       arrive
   gw inbox --hook
       internal: the Claude Code plugin's line at session start
-  gw inbox ack|snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
+  gw inbox ack|snooze <key> --reason '<why>' [--for 3d] [--not-a-secret]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
       --for (h, d or w; default 1d). Keys: gw inbox --json
@@ -145,7 +146,7 @@ Run and watch
       --for) from the play's current files. Before publish: drawn from the plan
 
 Decide
-  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
+  gw answer <client>/<play> <Qn> '<answer>' [--standing] | --defaults
         [--not-a-secret] [--no-run | --detach] [--json]
       answer a play's questions
       "-", "default", "skip" or "you decide" take the question's default;
@@ -156,18 +157,18 @@ Decide
       and on every command that keeps your words): you read what gw took for a
       password, and it isn't one; a known key is always refused. A dash-leading
       answer goes after --:
-      gw answer <ref> Q2 -- "-5 only"
-  gw answer <client>/<play> reading "<what it should be>"
+      gw answer <ref> Q2 -- '-5 only'
+  gw answer <client>/<play> reading '<what it should be>'
         [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, so the
       deliverable, blueprint and destinations are recomputed
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is]
+  gw approve <client>/<play> --gate A|B [--comment '...'] [--as-is]
         [--allow-table source:t_ID | destination:t_ID]
         [--update-audience <audseg_ID>]...
         [--waive-field-budget <token>] [--waive-field-map <token>]
-        [--waive-gold "<reason>" | --reuse-waive-gold |
-        --accept-unverified "<reason>" | --accept-failed "<reason>"]
+        [--waive-gold '<reason>' | --reuse-waive-gold |
+        --accept-unverified '<reason>' | --accept-failed '<reason>']
         [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
@@ -179,7 +180,7 @@ Decide
       and the reasons go on record and change nothing. A person's to add, never
       an agent's
       When the planner asked for rulings (needs-ruling.md) or a requirement is
-      blocked, --comment "<your rulings>" is required and goes to Build: one
+      blocked, --comment '<your rulings>' is required and goes to Build: one
       per line (or ; between them), each starting with its number or key
       --update-audience <id> (workflow A): change that saved audience, named by
       the plan, to the reviewed filter as you approve; prints the diff and both
@@ -192,7 +193,7 @@ Decide
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
       both hashes and the changed files, if the artifacts moved since
-  gw reject <client>/<play> --gate A|B --comment "what to change"
+  gw reject <client>/<play> --gate A|B --comment 'what to change'
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
@@ -205,7 +206,7 @@ Decide
       takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
       only, never a prose ruling or a validation retry. Any other line is
       refused with it, unless --as-is leaves it on record, changing nothing
-  gw accept <client>/<play> --comment "..." [--fix all|<ids>]
+  gw accept <client>/<play> --comment '...' [--fix all|<ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
       Without --fix, accepts every needs-a-human finding as it is and
@@ -220,7 +221,7 @@ Decide
       Recorded in your name and tied to the snapshot it was made on; Gate B
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
-  gw reopen <client>/<play> --gate A|B --comment "..."
+  gw reopen <client>/<play> --gate A|B --comment '...'
         [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
@@ -234,7 +235,7 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
-  gw todo done <client>/<play> <key> [--value "<value>"] [--not-a-secret]
+  gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
         [--json]
       record a to-do of yours as done
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
@@ -244,7 +245,7 @@ Decide
       have a signal you deleted in Clay created again, paused
       (one the plan describes): refused unless Clay says it is gone. A Build
       that stopped on it carries on; at Gate A, approve next
-  gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
+  gw stop <client>/<play> --comment 'why' [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
 
@@ -290,8 +291,8 @@ Clients
       audience recipes (the cuts approved plays ran on)
   gw client audience forget <id> <key>
       remove one audience recipe and re-render audiences.md
-  gw client standard <id> <key> --rule "..." [--impl "..."]
-        [--golden "companies:123=excluded as customer;people:456=…"]
+  gw client standard <id> <key> --rule '...' [--impl "..."]
+        [--golden 'companies:123=excluded as customer;people:456=…']
         [--requires-input "t_abc123:Persona buckets=A, B, C"]
         [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
         [--precedes "t_freecheck before findymail"]
@@ -302,7 +303,7 @@ Clients
   gw client standards <id> [--accept [--branch] [--not-a-secret]]
       the client's standards
       in force, and any that onboarding proposed; --accept adopts those
-  gw client decide <id> <key> "<value>" [--note "..."] [--branch]
+  gw client decide <id> <key> '<value>' [--note '...'] [--branch]
         [--not-a-secret]
       record a client decision
       (latest per key wins; agents read decisions.md)
@@ -310,7 +311,7 @@ Clients
       requiresInput, precedes or writeSwitch (the shapes a standard uses)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
-      fields.<concept> "<field name or id>" [--writable] [--entity <type>]:
+      fields.<concept> '<field name or id>' [--writable] [--entity <type>]:
       the client's own field for a concept (clients/<id>/fields.yaml);
       read-only unless --writable. "none" records there is no such field
       --branch (here and on research, functions, refresh, standard,
@@ -321,7 +322,7 @@ Clients
   gw client decisions <id>
       the decisions in force
   gw client resolve-call <id> <call-id> happened|did-not-happen
-        [--note "..."] [--not-a-secret] [--json]
+        [--note '...'] [--not-a-secret] [--json]
       record what a Clay call that never answered did, once you have
       checked Clay (gw show and gw doctor print the call id and this
       command); appended to the ledger once, and the call is no longer
@@ -1486,6 +1487,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       let recorded: string[] = [];
       let said: string;
       let then: string | null = null;
+      /** What was saved, read back whole: a shell changes some characters before gw runs ("$50M" in double quotes). */
+      let kept: { label: string; text: string } | null = null;
       try {
         if (p.bool("defaults")) {
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
@@ -1500,6 +1503,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           try {
             correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
             said = done(`Recorded your correction of how the agent read ${name}`);
+            kept = { label: "correction", text: p.text().trim() };
             then = "Decompose reads the idea again with it.";
           } catch (e) {
             if (!(e instanceof ReadingConfirmed)) throw e;
@@ -1512,6 +1516,8 @@ async function main(argv: string[], io: Io): Promise<number> {
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
           answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref) });
           recorded = [id];
+          const stored = loadQuestions(f, ref)?.questions.find((q) => q.id === id);
+          if (stored?.answeredBy === "human" && stored.answer) kept = { label: "answer", text: stored.answer };
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
       } catch (e) {
@@ -1520,8 +1526,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
-      const lines = then ? [said, then] : [said];
-      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
+      const lines = [said, ...(kept ? [dim(`  ${kept.label}: `) + printable(kept.text)] : []), ...(then ? [then] : [])];
+      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open, ...(kept ? { words: kept.text } : {}) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
     }
     case "retire": {
       const { retirePlay } = await import("../core/actions.ts");

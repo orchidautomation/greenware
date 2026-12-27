@@ -64,7 +64,7 @@ Claude: (greenware-gates) acme/inbound-01 at Gate A. The graph: … Suppression 
         persona step. Contract: 6 assertions, 2 scored on the inbound_history holdout. Paid steps: … One
         blocked requirement: routing.roster (recommended: the RevOps weights). Approve with that ruling?
 You:    approve, roster as recommended
-Claude: gw approve acme/inbound-01 --gate A --comment "routing.roster: as recommended"   ← Claude Code asks you to confirm
+Claude: gw approve acme/inbound-01 --gate A --comment 'routing.roster: as recommended'   ← Claude Code asks you to confirm
 You:    acme/lookalikes-01 passed Gate B last week. Can we reuse it for other clients?
 Claude: (greenware-guide) It used the shipped lookalikes blueprint. gw blueprint show lookalikes lists 2 plays on
         it, no deviations. Here is the draft from gw blueprint promote acme/lookalikes-01: 3 values were
@@ -91,7 +91,7 @@ Paste the notes and it:
 1. reads the client's status and the decisions already in force;
 2. splits the notes into **asks** (one play each, in the client's words) and **decisions** (dotted keys like `outreach.handoff` or `budget.credits`);
 3. shows you both lists and changes nothing until you pick;
-4. records the decisions with `gw client decide … --note "call, <date>"` and queues the asks with `gw idea … --no-run`.
+4. records the decisions with `gw client decide … --note 'call, <date>'` and queues the asks with `gw idea … --no-run`.
 
 It runs `gw client list`, `gw client status`, `gw client decisions`, `gw client decide`, `gw idea` and `gw status` without asking. Its steps queue work but never answer questions or approve gates, and anything else it tried would prompt you. Queued plays then run from Herdr, a `gw run`, or a schedule ([Headless in cron and CI](/cookbook/headless-cron-and-ci)).
 

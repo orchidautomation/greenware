@@ -171,7 +171,7 @@ export function showJson(f: Factory, play: PlayState) {
       blocked: pending.blocked.map((b) => ({ key: b.key, need: b.need, ...(b.recommendation ? { recommendation: b.recommendation } : {}) })),
       review: gateReviewFiles(f, play, gate),
       summary: gateReviewLines(f, play, gate).map((l) => l.text),
-      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate)],
+      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       ...(gate === "B" ? { report: gateBReport(f, play) } : {}),
       replan: replanJson(f, play),
     };

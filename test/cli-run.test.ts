@@ -198,9 +198,14 @@ test("answer says what's still open, and the gate's next step is the user's deci
   const one = gw("answer", ref, "Q1", "-");
   expect(one.code).toBe(0);
   expect(one.out).toContain("✓ Answered Q1 for acme/p-01 (its default)\nStill open: Q2.");
+  // A shell can change words before gw runs, so what was saved is read back whole (ORCHID-764).
+  const words = `over $50M ARR, not the client's own list${", and no agencies".repeat(20)}`;
+  const typed = gw("answer", ref, "Q1", words);
+  expect(typed.out).toContain(`✓ Answered Q1 for acme/p-01\n  answer: ${words}\nStill open: Q2.`);
+  expect(json(gw("questions", ref, "--json").out).questions[0].answer).toBe(words);
   const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
   const r = json(last.out);
-  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
+  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], words: "AEs in Salesforce", to: { stage: "gate_a", status: "gate" } });
   // Q2 was answered in the person's own words, so Clarify's second round follows up on it first.
   expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["clarify", "research", "spec", "plan"]);
   expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A --waive-gold "<the user's reason>"`, needsHuman: true });

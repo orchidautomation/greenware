@@ -7,7 +7,7 @@
 Greenware is an open-source, local-first factory for GTM engineers. You drop in a raw ask the way a client said it on a call. Agents take it the rest of the way, the way a software factory works, except the output is a **Clay Workflow** instead of code.
 
 ```bash
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs in Salesforce"
+gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs in Salesforce'
 ```
 
 ```

@@ -10,7 +10,7 @@ One signal is weak evidence. Three correlated signals justify outreach. This pla
 ## The raw idea
 
 ```bash
-gw idea acme "only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner" --id heat-01
+gw idea acme 'only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner' --id heat-01
 ```
 
 The graph, cost and contract on this page come from that blueprint: they are what to expect, not a recorded run. With real agents, Decompose reads the idea like this:
@@ -29,7 +29,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first) the reading s
 |---|---|
 | `icp.company.default` and `persona.default` standards | Copy `~/.greenware/app/examples/client/standards.sh`, change the rules to match your client, then `bash standards.sh acme` |
 | `reach.company.cooldown` standard | "Skip accounts this play or any rep touched in the last 30 days" (it's in the same script) |
-| `alerts.slack.connection` decision | `gw client decide acme alerts.slack.connection "<connection id>, client tenant confirmed"`. First check that the connection sits on the client's Slack, not your agency's: `gw clay --client acme app-accounts list --filter type=slack` |
+| `alerts.slack.connection` decision | `gw client decide acme alerts.slack.connection '<connection id>, client tenant confirmed'`. First check that the connection sits on the client's Slack, not your agency's: `gw clay --client acme app-accounts list --filter type=slack` |
 | Two holdouts | Closed-won accounts with their opp-created dates, and a random ICP control set |
 
 ```bash
@@ -39,7 +39,7 @@ gw client gold acme icp_control --audience "<id of a random ICP sample segment>"
 
 ## What Clarify asks, and good answers
 
-Question numbers come from Clarify, so match by meaning, not by number. A real Clarify with no standards set asked three questions (which accounts to watch, who the draft is written to, what to suppress) and answered eight itself. Read the ones it answered: it took "3 buying signals" literally as "all 3 distinct types, each within 30 days" and cited the idea. If you want weighted points instead, overwrite that answer with yours (`gw answer acme/heat-01 Qn "…"`, where `Qn` is the question `gw questions` shows about the threshold).
+Question numbers come from Clarify, so match by meaning, not by number. A real Clarify with no standards set asked three questions (which accounts to watch, who the draft is written to, what to suppress) and answered eight itself. Read the ones it answered: it took "3 buying signals" literally as "all 3 distinct types, each within 30 days" and cited the idea. If you want weighted points instead, overwrite that answer with yours (`gw answer acme/heat-01 Qn '…'`, where `Qn` is the question `gw questions` shows about the threshold).
 
 | Question | Good answer |
 |---|---|
@@ -106,10 +106,10 @@ Verify replays the holdouts through the scoring logic: for each closed-won accou
 ```bash
 gw client gold acme won_with_opp_dates --audience "<audience-id>"
 gw client gold acme icp_control --audience "<audience-id>" --limit 200
-gw idea acme "only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner" --id heat-01
+gw idea acme 'only reach out when an account shows 3 buying signals in 30 days: hiring SDRs, new sales leader, funding. Draft the why-now and give it to the owner' --id heat-01
 gw questions acme/heat-01
-gw answer acme/heat-01 Q1 "Tier 1 and 2 ICP accounts, about 4,000"        # the watched-accounts question
-gw answer acme/heat-01 Q6 "SDR job post 2, new sales leader 3, funding 3, intent 1; threshold 6 in a rolling 30 days; half the points after 14 days"   # the threshold question
+gw answer acme/heat-01 Q1 'Tier 1 and 2 ICP accounts, about 4,000'        # the watched-accounts question
+gw answer acme/heat-01 Q6 'SDR job post 2, new sales leader 3, funding 3, intent 1; threshold 6 in a rolling 30 days; half the points after 14 days'   # the threshold question
 gw answer acme/heat-01 --defaults
 gw show acme/heat-01
 gw approve acme/heat-01 --gate A          # the signals are created paused; you resume them after Gate B
@@ -121,8 +121,8 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the two
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/heat-01 --gate A --waive-gold "practice run"
-gw approve acme/heat-01 --gate B --accept-unverified "practice run" --ack-no-standards
+gw approve acme/heat-01 --gate A --waive-gold 'practice run'
+gw approve acme/heat-01 --gate B --accept-unverified 'practice run' --ack-no-standards
 ```
 
 ## Cost levers

@@ -27,10 +27,10 @@ The factory folder can have any name without `[`, `]` or `\` in its path: agents
 gw client add acme --domain acme.com
 ```
 
-The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits and single dashes, starting and ending with a letter or digit (`beta-corp`, not `Beta Corp` or `beta--corp`). Afterwards you can type it in any case: `gw idea ACME "…"` finds `acme`. An id that can't be used is refused with the closest one that can:
+The id (`acme`) becomes part of paths and Herdr names: lowercase letters, digits and single dashes, starting and ending with a letter or digit (`beta-corp`, not `Beta Corp` or `beta--corp`). Afterwards you can type it in any case: `gw idea ACME '…'` finds `acme`. An id that can't be used is refused with the closest one that can:
 
 ```txt
-$ gw client add "Beta Corp"
+$ gw client add 'Beta Corp'
 gw: "Beta Corp" can't be a client id: ids are lowercase letters, digits and dashes, starting with a letter or digit.
 next: gw client add beta-corp --domain <company.com>
 ```
@@ -41,7 +41,7 @@ An id that an earlier client used is refused while that client's files or plays 
 
 Options:
 
-- `--name "Acme Corp"`: display name (defaults to the id).
+- `--name 'Acme Corp'`: display name (defaults to the id).
 - `--domain acme.com`: the primary web domain research starts from. A domain with accents (`münchen.de`) is saved in the form browsers use (`xn--mnchen-3ya.de`).
 - `--workspace-id <id>`: pin a Clay workspace id up front. In twin mode `--workspace-id ws_demo` is all the first client needs; a second one uses `gw client login <id>` to get its own twin workspace.
 - `--clay-config-home <path>`: where this client's isolated Clay login lives (default `clients/<id>/.clay`). Inside the factory only a folder git ignores is accepted, so name it `.clay-<something>`, or give a path outside the factory. A link counts as the folder it leads to.
@@ -72,7 +72,7 @@ Connect the client's other tools (the CRM, the sequencer) in that Clay workspace
 A known key, a private key or a link with a login in it is always refused. A word like "password" with a value after it may be a mistake, so gw names the line and, when it holds no secret, lets you go on: at a terminal it asks (only `y` or `yes` saves it), and elsewhere it prints the command.
 
 ```text
-$ gw idea acme "Subject line for IT directors - password: goodbye"
+$ gw idea acme 'Subject line for IT directors - password: goodbye'
 gw: This idea looks like it holds a password on line 1, so nothing was saved. Take it out and send the rest again; connect the tool in Clay instead, because agents never need its login. If you have read it there and it is no secret, go on with --not-a-secret.
 next: gw idea acme - --not-a-secret
 ```
@@ -188,9 +188,9 @@ Set or change one yourself. Each change makes a new version:
 
 ```bash
 gw client standard acme customer.definition \
-  --rule "A company with a Closed Won opportunity in the last 24 months" \
+  --rule 'A company with a Closed Won opportunity in the last 24 months' \
   --impl "Salesforce Opportunity.StageName = 'Closed Won'" \
-  --golden "companies:123=excluded as customer;companies:456=kept"
+  --golden 'companies:123=excluded as customer;companies:456=kept'
 ```
 
 `--golden` adds golden records: real records every play must handle right, as `<entity>:<record id>=<expected>` pairs separated by `;`. Plans map each standard in `## Standards`, and the contract needs an assertion tagged `std:<key>` that runs its golden records.
@@ -200,12 +200,12 @@ Some rules are exact enough for the engine to check, so they don't rest on a rev
 ```bash
 # Every call to the person-verification function passes the client's persona buckets (blank means every bucket).
 gw client standard acme persona.buckets \
-  --rule "Pass the persona buckets to person verification; blank widens the audience to every bucket" \
+  --rule 'Pass the persona buckets to person verification; blank widens the audience to every bucket' \
   --requires-input "t_abc123:Persona buckets=A, B, C"
 
 # The free read-only check runs before the paid enrichment, on every path.
 gw client standard acme enrich.free-first \
-  --rule "A free read-only check runs before any paid enrichment" \
+  --rule 'A free read-only check runs before any paid enrichment' \
   --precedes "t_freecheck before findymail"
 ```
 
@@ -224,7 +224,7 @@ A function that saves to the client's CRM usually has a kill switch: it writes o
 
 ```bash
 gw client standard acme crm.writes \
-  --rule "CRM writes only behind the save function's switch; plays start in dry run" \
+  --rule 'CRM writes only behind the save function'\''s switch; plays start in dry run' \
   --write-switch "wf_crmsave01:Production=true,Dry Run=false"
 ```
 
@@ -271,8 +271,8 @@ gw client research acme --accept-proposal     # or --discard-proposal
 Map the rest, or fix a proposal, yourself:
 
 ```bash
-gw client decide acme fields.icp_score "Fit Score (Salesforce)"
-gw client decide acme fields.owner "Account Owner" --entity companies --writable
+gw client decide acme fields.icp_score 'Fit Score (Salesforce)'
+gw client decide acme fields.owner 'Account Owner' --entity companies --writable
 gw client decide acme fields.tier none
 gw client status acme
 ```
@@ -300,7 +300,7 @@ Fields are read-only unless you say `--writable`. A play writes a writable one o
 Settled choices every stage should know: the sequencer, read-backs, a budget, the alert channel.
 
 ```bash
-gw client decide acme outreach.sequencer "instantly" --note "AEs already use it"
+gw client decide acme outreach.sequencer 'instantly' --note 'AEs already use it'
 gw client decisions acme
 ```
 
@@ -317,7 +317,7 @@ gw client decide acme constraint.persona-input \
 
 ### Precedent
 
-`clients/<id>/answers.md` is what earlier plays established for the client, and every stage reads it so the next play doesn't ask again. A play adds to it only when you approve its **Gate B**, never at Gate A and never from Clarify on its own: the verified requirements that are facts about the client (who counts as a customer, who is off-limits, ICP and persona defaults, what a region means, consent), and the answers you marked as standing with `gw answer <play> <Qn> "…" --standing`. Guesses, inferences, every other answer, and a verified requirement that only describes this play (its seed audience, its cut, its holdout) stay with the play, so "EMEA only for this campaign" never becomes the client's ICP and one play's seed audience never becomes the next play's. Entries from before this rule stay in the file, marked `[play-scoped]`; `gw client precedent` and `gw doctor` point them out so you can forget the ones that aren't client defaults.
+`clients/<id>/answers.md` is what earlier plays established for the client, and every stage reads it so the next play doesn't ask again. A play adds to it only when you approve its **Gate B**, never at Gate A and never from Clarify on its own: the verified requirements that are facts about the client (who counts as a customer, who is off-limits, ICP and persona defaults, what a region means, consent), and the answers you marked as standing with `gw answer <play> <Qn> '…' --standing`. Guesses, inferences, every other answer, and a verified requirement that only describes this play (its seed audience, its cut, its holdout) stay with the play, so "EMEA only for this campaign" never becomes the client's ICP and one play's seed audience never becomes the next play's. Entries from before this rule stay in the file, marked `[play-scoped]`; `gw client precedent` and `gw doctor` point them out so you can forget the ones that aren't client defaults.
 
 ```bash
 gw client precedent acme                         # list what's recorded: key, answer, source, play
@@ -351,7 +351,7 @@ docs: https://docs.greenware.sh/reference/troubleshooting#a-mistyped-command-or-
 A client with no history to hold out (new to Clay, no CRM yet) records that once instead of waiving at every gate:
 
 ```bash
-gw client decide acme verify.holdouts "none: first quarter on Clay, no closed-won history yet"
+gw client decide acme verify.holdouts 'none: first quarter on Clay, no closed-won history yet'
 ```
 
 Gates then stop asking for `--waive-gold` and `--accept-unverified` for missing holdouts, and still show the decision when you approve. `gw client decide acme verify.holdouts required` takes it back. See [Golden records and holdouts](/cookbook/golden-records-and-holdouts).

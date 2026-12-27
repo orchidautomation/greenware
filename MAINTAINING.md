@@ -67,7 +67,7 @@ It only reads the play folder. It replaces Clay ids with same-shape synthetic id
 
 ```bash
 bun scripts/real-plans.ts check                       # every entry: ok, known (an open fix), or CHANGED with the diff
-bun scripts/real-plans.ts accept <entry> --reason "<why this plan's verdict should change>"
+bun scripts/real-plans.ts accept <entry> --reason '<why this plan'\''s verdict should change>'
 ```
 
 `accept` rewrites the entry's expected errors to what the code reports now; when the verdict changes it needs `--reason` and appends it to `verdictChanges`. An entry can carry a `knownFailure` (an issue, a PR and today's errors) for a fix that isn't merged yet: until then either result passes, and once the fix lands the block can go. The folder name is the play id the scrubbed contract names, so don't rename an entry.

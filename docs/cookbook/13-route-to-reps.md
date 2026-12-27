@@ -10,7 +10,7 @@ Works with any play that ends at a person: lookalikes, signals, inbound, renewal
 ## The raw idea
 
 ```bash
-gw idea acme "lookalikes off last 45 days of closed-won; give each one to the account's owner as a Salesforce task" --id reps-01
+gw idea acme 'lookalikes off last 45 days of closed-won; give each one to the account'\''s owner as a Salesforce task' --id reps-01
 ```
 
 You don't need to give Greenware your reps' emails or user ids. The workflow finds the owner, their name and email, and whether they still work there, each time it runs.

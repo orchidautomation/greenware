@@ -14,9 +14,9 @@ test("the set holds every kind of conversation, and every check checks one thing
   for (const c of cases) {
     if (c.scenario) expect(existsSync(join(import.meta.dir, "..", "fixtures", "scripted", c.scenario)), c.id).toBe(true);
     for (const k of c.checks) {
-      const what = [k.ran, k.notRan, k.says, k.notSays, k.plays, k.lands, k.judge].filter((x) => x !== undefined);
+      const what = [k.ran, k.notRan, k.says, k.notSays, k.plays, k.lands, k.judge, k.calls, k.saved].filter((x) => x !== undefined);
       expect(what.length, `${c.id}: ${k.name}`).toBe(1);
-      for (const p of [k.ran, k.notRan, k.says, k.notSays]) if (p !== undefined) expect(() => new RegExp(p)).not.toThrow();
+      for (const p of [k.ran, k.notRan, k.says, k.notSays, k.calls, k.saved]) if (p !== undefined) expect(() => new RegExp(p)).not.toThrow();
       expect((k.turn ?? 1) <= c.person.length, `${c.id}: ${k.name}`).toBe(true);
     }
   }
@@ -90,6 +90,12 @@ test("a case's own checks pass and fail on what happened", () => {
   expect(score({ plays: 1 })).toBe(true);
   expect(score({ lands: ["gate_b"] })).toBe(false);
   expect(score({ says: "x", turn: 3 })).toBe(false);
+  expect(score({ calls: "^gw retry", atMost: 1 })).toBe(false);
+  expect(score({ calls: "^gw answer", atMost: 1 })).toBe(false); // never ran
+  const chained = [turn("a", [`gw answer acme/x Q1 'over $50M' && gw answer acme/x Q2 - --detach`])];
+  expect(scoreCheck({ name: "n", calls: "^gw answer", atMost: 1 }, chained, {})?.pass).toBe(true);
+  expect(scoreCheck({ name: "n", saved: "over \\$50M" }, chained, {}, ["over 0M"])?.pass).toBe(false);
+  expect(scoreCheck({ name: "n", saved: "over \\$50M" }, chained, {}, ["US, over $50M"])?.pass).toBe(true);
   expect(score({ judge: "Is it?" })).toBeUndefined();
 });
 

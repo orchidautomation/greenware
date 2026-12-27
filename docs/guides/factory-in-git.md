@@ -79,7 +79,7 @@ Many orgs protect a repo's `main` with a rule like "Changes must be made through
 Add `--branch` to the command. gw makes a `client/<id>/<change>` branch, writes and commits the change there, and switches you back, so `main`'s working tree is as it was. It prints the push and pull-request commands and never runs them:
 
 ```text
-$ gw client decide acme outreach.sequencer "instantly" --note "AEs already use it" --branch
+$ gw client decide acme outreach.sequencer 'instantly' --note 'AEs already use it' --branch
 acme: outreach.sequencer = instantly (human, 2026-12-24). Every stage reads it from decisions.md.
 
 ✓ Committed on client/acme/decide-outreach.sequencer (f0586fc): clients/acme/decisions.jsonl, clients/acme/decisions.md

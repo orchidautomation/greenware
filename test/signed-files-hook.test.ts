@@ -38,7 +38,7 @@ test("Write, Edit, MultiEdit and NotebookEdit of an engine file are denied with 
   const { root, play } = factory();
   const setup = decide({ tool_name: "Edit", tool_input: { file_path: join(play, "setup.json") }, cwd: root });
   expect(setup).toBe(
-    'plays/acme/p-01/setup.json is written only by the Greenware engine, which signs it: a hand edit makes the engine ignore it, and that voids the play\'s Gate A approval. To record a person\'s to-do as done (and its value, such as a sig_ id), the person runs: gw todo done acme/p-01 <key> --value "<value>". Then gw retry acme/p-01.',
+    'plays/acme/p-01/setup.json is written only by the Greenware engine, which signs it: a hand edit makes the engine ignore it, and that voids the play\'s Gate A approval. To record a person\'s to-do as done (and its value, such as a sig_ id), the person runs: gw todo done acme/p-01 <key> --value \'<value>\'. Then gw retry acme/p-01.',
   );
   expect(decide({ tool_name: "Write", tool_input: { file_path: "approvals/A.json" }, cwd: play })).toContain("gw approve, gw reject or gw reopen acme/p-01 --gate A|B");
   expect(decide({ tool_name: "MultiEdit", tool_input: { file_path: join(play, "state.json") }, cwd: root })).toContain("gw retry, gw stop or gw reopen acme/p-01");

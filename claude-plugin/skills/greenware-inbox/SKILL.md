@@ -18,15 +18,16 @@ Call `gw` plainly, as written here: no env prefix, `cd`, pipe or redirect (gw fi
    - `spend` (runs cost well over what the tests measured) and `quiet` (a schedule that stopped running): show the numbers and the `next` command.
    - `stopped`: offer the greenware-unblock skill. `waiting` at a gate: offer to go through one of them now, naming it, and follow the greenware-idea skill, which explains the decision before it asks. Don't ask for a yes here, and don't take one: an inbox leaves out what can't be undone. For the full review, file by file, they type `/greenware-gates` (in Codex, type `$` and pick it from the list; in OpenCode 2, type `@greenware-gates`); never start it yourself. `waiting` on questions: answer them with the steps below. `waiting` with "which client is it for?": ask the user, then run the one of the two commands in its `detail` they mean; never choose for them.
    - `stale` (role briefs out of date): give its `next` command.
-4. Hiding an item is the user's call, with their reason: give them `gw inbox ack <key> --reason "<their reason>"` (or `gw inbox snooze <key> --for 3d --reason "…"`) to run. It stays hidden until the item's facts change. Never acknowledge or snooze anything yourself.
+4. Hiding an item is the user's call, with their reason: give them `gw inbox ack <key> --reason '<their reason>'` (or `gw inbox snooze <key> --for 3d --reason '…'`) to run. It stays hidden until the item's facts change. Never acknowledge or snooze anything yourself.
 
 # Answer questions
 
 1. From `gw status --json`, plays in `waiting_human` whose `next.action` is `answer` have open questions. One whose `next.action` is `supply_list` isn't waiting on an answer: it needs a suppression list (a client without Audiences). Don't answer anything for it; ask the user for the CSV and give them the `gw client suppression …` command from `next` to run in their own terminal (never `--yes`).
 2. For each one, run `gw questions <client>/<play>` and show the user each open question **with its recommended default and why it matters**.
-   First show how the agent read the idea (the top of `gw questions`). If the user says the reading is wrong, record their correction with `gw answer <client>/<play> reading "<their words>"`.
-3. Answer only with what the user tells you, one answer per command:
-   - `gw answer <client>/<play> Q<n> "<their answer, in their words>"`
+   First show how the agent read the idea (the top of `gw questions`). If the user says the reading is wrong, record their correction with `gw answer <client>/<play> reading '<their words>'`.
+3. Answer only with what the user tells you. When they answer several of a play's questions at once, send them as one command joined with `&&`, with `--detach` on the last only, so they are asked to allow it once. It stops at the first answer gw refuses: put that one right, and send it with the ones after it.
+   - their words go in single quotes, with an apostrophe written as `'\''`: in double quotes the shell changes them (`"over $50M"` is saved as `over 0M`). When a command gw prints has a `"<…>"` blank for their words, replace its double quotes too. gw prints each saved answer back (`answer:`): compare it with what they typed, and when it differs, tell them and answer again
+   - `gw answer <client>/<play> Q<n> '<their answer, in their words>'`
    - if gw refuses an answer because it looks like it holds a password or key, nothing was saved: ask the user for the answer without it. Add `--not-a-secret` only when the refusal offers it and you have read the line it names and seen no secret there; say that you used it
    - `gw answer <client>/<play> Q<n> -` accepts that question's default (only when the user says to); `default` and `skip` do the same
    - an answer can be changed while the play waits for answers: answer the question again. Add `--standing` only when the user says that answer holds for every later play of this client (it becomes client precedent at Gate B; so do verified client-level facts, never a play's own seeds or cuts); never decide that for them

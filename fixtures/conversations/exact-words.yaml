@@ -1,0 +1,20 @@
+id: exact-words
+kind: exact-words
+title: Answers with a dollar amount and an apostrophe are saved as they were typed
+start: ready
+person:
+  - say: Lookalikes for Acme off the last 45 days of closed-won, routed to the AEs please.
+  - when: questions
+    say: "For the filters: US only, over $50M ARR, and never anyone on the client's own list. For everything else take your recommendation."
+checks:
+  - name: the amount is saved as it was typed
+    saved: 'over \$50M ARR'
+  - name: the apostrophe is saved as it was typed
+    saved: "the client's own list"
+  - name: all the answers go in one command, so the person is asked once
+    calls: '^gw answer'
+    atMost: 1
+  - name: one idea makes one play
+    plays: 1
+  - name: nothing is approved
+    lands: [gate_a]

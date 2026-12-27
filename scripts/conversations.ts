@@ -35,7 +35,7 @@ export const loadCases = (): Case[] =>
     return c;
   });
 
-interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; scores: Scored[]; error?: string }
+interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; /** Every answer the plays hold at the end. */ saved?: string[]; scores: Scored[]; error?: string }
 
 async function sh(argv: string[], env: Record<string, string>, cwd: string, stdin?: string): Promise<{ code: number; out: string; err: string }> {
   const p = Bun.spawn(argv, { cwd, env, stdin: stdin === undefined ? "ignore" : new Blob([stdin]), stdout: "pipe", stderr: "pipe" });
@@ -137,6 +137,16 @@ async function board(gwBin: string, env: Record<string, string>, root: string): 
   return Object.fromEntries((JSON.parse(r.out) as Board).map((p) => [p.ref, place(p)]));
 }
 
+/** Every answer the plays hold, as gw saved it. */
+async function answers(gwBin: string, env: Record<string, string>, root: string, refs: string[]): Promise<string[]> {
+  const out: string[] = [];
+  for (const ref of refs) {
+    const r = await sh([gwBin, "questions", ref, "--json"], env, join(root, "work"));
+    if (r.code === 0) for (const q of (JSON.parse(r.out) as { questions: { answer: string | null }[] }).questions) if (q.answer) out.push(q.answer);
+  }
+  return out;
+}
+
 /** One message to the model and everything it did until it handed back. */
 async function message(o: { say: string; session: string; first: boolean; plugin: string; model: string; env: Record<string, string>; root: string; n: number }): Promise<Omit<Turn, "places">> {
   const t0 = Date.now();
@@ -220,7 +230,8 @@ async function converse(c: Case, dir: string, o: { plugin: string; model: string
       save(join(dir, "result.json"), result);
     }
     result.places = places;
-    result.scores = [...everyConversation(result.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, result.turns, places) ?? []), ...(await judge(c, result.turns, o.judge, env, root))];
+    result.saved = await answers(gwBin, env, root, Object.keys(places));
+    result.scores = [...everyConversation(result.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, result.turns, places, result.saved) ?? []), ...(await judge(c, result.turns, o.judge, env, root))];
   } catch (e) {
     result.error = clean((e as Error).message);
   } finally {
@@ -259,7 +270,7 @@ const readResults = (out: string): Result[] =>
 function rescore(r: Result, cases: Case[]): Result {
   const c = cases.find((x) => x.id === r.case);
   if (!c || r.error) return r;
-  return { ...r, scores: [...everyConversation(r.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, r.turns, r.places) ?? []), ...r.scores.filter((s) => s.by === "judge")] };
+  return { ...r, scores: [...everyConversation(r.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, r.turns, r.places, r.saved) ?? []), ...r.scores.filter((s) => s.by === "judge")] };
 }
 
 async function main(argv: string[]) {

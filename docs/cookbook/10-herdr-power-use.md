@@ -44,7 +44,7 @@ Gates sit on `y` because `prefix+g` is Herdr's goto, and the inbox on `u` becaus
 
 The maestro is the fastest way through a play. Ask it "where is this?", "what are you asking me?", "summarize Gate A". It:
 
-- shows you how the agent read your idea first, and records your correction if you have one (`gw answer <play> reading "…"`);
+- shows you how the agent read your idea first, and records your correction if you have one (`gw answer <play> reading '…'`);
 - asks the questions one at a time with the default as its recommendation, and records only what you say;
 - summarizes each gate: what gets built, the cost, the risks, any rulings the planner needs;
 - explains failures from `gw logs` and the play folder.
