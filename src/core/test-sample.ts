@@ -121,8 +121,10 @@ export function roundOf(f: Factory, play: PlayState, snap: SnapshotRecord): Roun
 
 /** The test rows a `test-data run` names. */
 export function rowsNamed(args: readonly string[]): string[] {
-  const i = args.indexOf("--rows");
-  return (args.find((a) => a.startsWith("--rows="))?.slice(7) ?? (i < 0 ? undefined : args[i + 1]))?.split(",").map((x) => x.trim()).filter(Boolean) ?? [];
+  // As one word with its value, or as two.
+  const [flag, value] = args.flatMap((a, i): [string, string | undefined][] => (/^--rows(?:=|$)/.test(a) ? [[a, args[i + 1]]] : []))[0] ?? [];
+  const given = flag === undefined ? undefined : flag.includes("=") ? flag.slice(flag.indexOf("=") + 1) : value;
+  return given?.split(",").map((x) => x.trim()).filter(Boolean) ?? [];
 }
 
 interface Price { credits: number; from: "measured" | "listed"; atLeast?: true }

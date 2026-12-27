@@ -22,10 +22,10 @@ import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
-import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd } from "../cli/read-to-end.ts";
+import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
 import { inboxFooter, inboxItemLines } from "../cli/inbox-view.ts";
 import { listInbox } from "../core/inbox.ts";
 import { FACTORY, type KeyScope, scopeClient } from "./keys.ts";
@@ -523,6 +523,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       const files = reviewedHash(f, play, gate);
       // The approval is bound to more than the files: to Gate A's list, and to Gate B's steps as Clay shows them now. Both are the ones printed below.
       const opened = tryReview(f, play, gate);
+      /** The questions behind this review: an answer typed here is for these, whatever is asked by the time it is sent. */
+      const readFrom = { print: questionsPrint(loadQuestions(f, play)) };
       /** What stays beside a prompt that approves. */
       const about: Drawn = () => {
         const { does, warnings } = gateInShort(f, play, gate, opened?.steps);
@@ -588,7 +590,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           return leave();
         };
         try {
-          decideGate(f, play, { report: (line) => say(line), vouched, ...d, ...(d.decision === "approved" && opened ? { expectedArtifactHash: opened.hash } : {}) });
+          decideGate(f, play, { report: (line) => say(line), vouched, readFrom, ...d, ...(d.decision === "approved" && opened ? { expectedArtifactHash: opened.hash } : {}) });
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           if (e instanceof WordsRefused) return onWords(e, before);
@@ -676,7 +678,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (assumed.length) {
           show("Assumed answers (defaults and the agent's own answers)", bold, 0);
           for (const x of assumed) show(plainText(`  ${assumedLine(x)}`));
-          show(`  change one: ${changeAssumed(play)}`, dim);
+          markShown(f, play, assumed);
+          show(`  change one: ${changeAssumed(f, play)}`, dim);
         }
         questions();
         if (pending.blocked.length) {
@@ -934,7 +937,11 @@ export async function clientPopup(f: Factory, opts: { asker?: Asker; login?: (co
     if (proposedStandards(f, id).length) {
       const { reviewSheet } = await import("../cli/client-sheet.ts");
       console.log("");
-      if (!(await reviewSheet(f, id, (q) => r.question(q), console.log))) console.log(dim(`Read it again and approve it later: gw client sheet ${id}`));
+      if (!(await reviewSheet(f, id, (q) => r.question(q), console.log, undefined, opts.asker ? undefined : terminalSize))) console.log(dim(`Read it again and approve it later: gw client sheet ${id}`));
+    } else {
+      const { unapprovedLine } = await import("../cli/client-sheet.ts");
+      const line = unapprovedLine(f, id);
+      if (line) console.log(dim(line));
     }
     const ideas = recommendedIdeas(f, id);
     if (ideas.length) console.log(`\nRecommended first plays (prefix+i to start one):\n${ideas.map((x, n) => `  ${n + 1}. ${x}`).join("\n")}`);

@@ -11,8 +11,8 @@ import type { RowSource } from "./row-source.ts";
 import { nowIso, readJson, writeAtomic } from "./fsutil.ts";
 import { inventedRecord, inventor } from "./invented.ts";
 import { signalEventRowIds } from "./ledger.ts";
-import { sendBackCommand } from "./untested.ts";
-import { CANT_READ, draftFacts, NO_ANSWER, type ReadJson, signalTriggers } from "./draft-reach.ts";
+import { correctFunctions, sendBackCommand, testAgain } from "./untested.ts";
+import { draftFacts, NO_ANSWER, type ReadJson, signalTriggers, wrongFields } from "./draft-reach.ts";
 import { digestOf, type EventRule, eventRule, loadMadeEvents, MADE_LABEL, type MadeEvent, type MadeEvents, saveMadeEvents as save, stricter } from "./made-guard.ts";
 import { oneLineOf, rawPrereqs } from "./open-settings.ts";
 import { appendEvent, playDir, refString } from "./play.ts";
@@ -280,7 +280,7 @@ function addOnce(f: Factory, play: PlayState, workflowId: string, floor: EventRu
   const people = digestOf([audience.watched, golden]);
   const key = digestOf({ use: rule.use, cases, signals, need: need - theirs, paths: triggers.map((id) => [id, [...paths.get(id)!].sort()]), people });
   if (rule.use === "none") {
-    save(f, play, { at: nowIso(), workflowId, key, source: "none", why: rule.why!, events: [], earlier });
+    save(f, play, { at: nowIso(), workflowId, key, source: "none", why: rule.why!, ...(rule.say ? { say: rule.say } : {}), events: [], earlier });
     appendEvent(f, play, "note", { madeEvents: { count: 0, source: "none", why: rule.why } }, "verify");
     return null;
   }
@@ -574,18 +574,21 @@ export function noteMadeInOps(f: Factory, play: PlayState): void {
   writeAtomic(file, `${rest}\n${block("Not yet seen on a real event", body)}\n`);
 }
 
-/** Without what stands in quotes: a step's or a column's own name. The address in Greenware's own command stays. */
-const unquoted = (why: string) => why.replace(/(gw client read-only [\w-]+ )?"[^"]*"/g, (whole, command?: string) => (command ? whole : '""'));
-/** The command that declares what stood in the way. A step's or a column's own name is never read as one. */
-const declareCommand = (why: string) => /gw client read-only [\w-]+ (?:[\w-]+|"https:\/\/[^"]+")(?: --play [\w-]+)?/.exec(unquoted(why))?.[0];
-/** How to have Greenware test what it couldn't, for the person at Gate B. None when nothing they can type would get it tested. */
-export function testableCommand(ref: string, why = ""): string | undefined {
+/** Without what stands in quotes: a step's or a column's own name. */
+const unquoted = (why: string) => why.replace(/"[^"]*"/g, '""');
+/**
+ * How to have Greenware test what it couldn't, for the person at Gate B. None when nothing they can type would get it
+ * tested. `why` only picks which: the commands are built from data (`say`), never cut out of it. A record of an earlier
+ * gw has no `say`, and its `why` names the command.
+ */
+export function testableCommand(ref: string, why = "", say?: string): string | undefined {
   const said = unquoted(why);
-  const again = `gw reject ${ref} --gate B --to verify --comment`;
-  if (declareCommand(why)) return `only if it changes nothing: ${declareCommand(why)} && ${again} "test it now"`;
-  if (said.includes(NO_ANSWER)) return `${again} "test it now"`;
-  if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${again} "test on new events"`;
-  if (said.includes(CANT_READ)) return sendBackCommand(ref, ["field"]);
+  const field = wrongFields(why);
+  if (say || said.includes("say so with gw client read-only ")) return `only if it changes nothing: ${say ? `${say} && ` : "say so with the command above, then "}${testAgain(ref)}`;
+  if (said.includes(NO_ANSWER)) return testAgain(ref);
+  if (why.includes(FULL)) return `gw test-data ${ref} delete --rows <ids> --confirm && ${testAgain(ref, "test on new events")}`;
+  if (field.functions.length) return `${correctFunctions(field.functions)}, then: ${field.own ? sendBackCommand(ref, ["field"]) : testAgain(ref)}`;
+  if (field.own) return sendBackCommand(ref, ["field"]);
   // A step nobody can judge needs no live-run check, and Build leaves it without one, so asking for one gets nothing tested.
   return /Greenware can't (?:tell|prove)/.test(said) ? undefined : sendBackCommand(ref, ["gate"]);
 }

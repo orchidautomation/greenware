@@ -242,11 +242,19 @@ Restart Claude Code or run `/reload-plugins`. The installer skips the plugin whe
 
 ### "Q1 changed since you last saw it"
 
-Clarify asked something else under that number since `gw` last showed you the questions, usually because you corrected how the idea was read. Nothing was recorded. The message has the question as it reads now and the command that answers it; `gw questions <client>/<play>` shows them all, and after that a plain `gw answer` works again. "Q1 is a question you haven't been shown" and "Your comment answers Q1, which changed since you last saw it" (`gw reject`, `gw reopen`) mean the same.
+Clarify asked something else under that number since `gw` last showed you the questions, usually because you corrected how the idea was read. Nothing was recorded. The message has the question as it reads now and the command that answers it; `gw questions <client>/<play>` shows them all, with the print to answer them with. "Your comment answers Q1, which changed since you last saw it" (`gw reject`, `gw reopen`) means the same.
+
+"Q1 is a question you haven't been shown" and "Your comment answers Q1, which you haven't been shown yet" mean that `gw` never put that question in front of you on this computer, for example because you answered it from a script or started the play on another one. A comment at a gate is refused for that only when the idea was read again, because only then can a question have been replaced. Read `gw questions <client>/<play>` and send your answer again.
+
+"This play's idea was read again since its questions were first asked, and gw can't tell which ones you read" (or "which Q1 you read") comes from any answer without `--expect`: `gw answer`, `--defaults`, or `Q1: …` in a comment at Gate A. Another window may have shown the new questions, so `gw` can't tell that you saw them. Nothing was saved. Read the questions in the message, then run the command it ends with: it has `--expect` and the print of those questions. Write your answer in place of `<your answer>`: `gw` doesn't repeat what you typed, because it may have been for the old question. "This play's questions changed since you read them" means that the print you sent is of older ones.
+
+### "holds advice they agreed to, and that is the assistant's words, not theirs"
+
+An assistant passed on something it had advised as if it were your reason, your yes or your answer. Nothing was recorded. Give your own words. Only `gw reject` takes the note "(they agreed to this advice: …)", because it asks for a change. "The advice they agreed to must come last, in one pair of brackets" means that a rejection had words after that note, or no closing bracket.
 
 ### "Its idea is being read again, so its questions may change"
 
-You corrected the reading, and Clarify hasn't asked again yet. No answer or default is taken meanwhile. Run `gw wait <client>/<play>`, read `gw questions <client>/<play>`, then answer.
+You corrected the reading, or ran `gw retry --from decompose` or `--from clarify`, and Clarify hasn't asked again yet. No answer or default is taken meanwhile. Run `gw wait <client>/<play>`, read `gw questions <client>/<play>`, then answer.
 
 ### "No gw command removes a client"
 
@@ -382,7 +390,7 @@ The first command finishes the move. The second stops both plays.
 - "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line. It changes nothing else but older event logs that hold private data (below).
 - "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
-- "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.
+- "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`. Until then gw also refuses to show what a correction on the client sheet would save, because it works that out on a copy of the folder and never copies a login.
 - "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
 - "git already has … with private data in": each file is named with why: `client data` (a kind of file a new factory ignores), `people's contacts` (five or more addresses), or `a list of companies`. The command stops tracking them and leaves them on disk.
 - "files hold a key git has or would commit": this comes first and lists every file. Revoke each key where it was made and put a new one in Clay: Greenware never rewrites git history. Don't take it out of a file in a play folder by hand. `gw` signs its own records and an approval covers the play's files, so an edited one stops the play. `gw doctor` says which files you can edit.
@@ -427,9 +435,9 @@ prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqu
 An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead. Several addresses or domains in one text (`"stop@globex.example, never@initech.example"`) are a list too, and the message then says `(several values in one text)`. A name with a comma, such as `Globex, Inc.`, is one value.
 
 - **At Plan,** the next attempt gets the message and corrects the plan. The message is saved with the play, so it says `<value 1>` in place of each value.
-- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment "write one condition per value, or use ContainAny"`.
-- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment "…"`.
-- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment "…"`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
+- **At Gate A,** the message ends with the command that plans it again: `gw reject <client>/<play> --gate A --to plan --comment 'write one condition per value, or use ContainAny'`.
+- **At Gate B,** for a plan an older `gw` approved: the approval is refused, because Publish would stop. `gw show` leads with `gw reject <client>/<play> --gate B --to plan --comment '…'`.
+- **At Build, Verify, Audit or Publish,** for such a plan: the stage stops with `gw reopen <client>/<play> --gate A --comment '…'`, which is also the play's next step. `gw retry` would stop again in the same place. A play whose publish was already sent to Clay finishes.
 
 Before you send a play back from Gate B or later, know what it costs: the play is planned, built and verified again, and the tests are run and paid for again. `gw recheck` lists every play in flight that this stops.
 
@@ -924,9 +932,11 @@ Verify declared a test in which a step was [meant to stop](/guides/running-plays
 |---|---|
 | `stopped with another error` | The step failed, but not in the way declared. That is a failure of the step |
 | `didn't stop in that run` | The step finished, so what the plan asks for didn't happen |
-| `"line" must quote, word for word, …` | The plan's text about that step, or the contract's check of it, has no such words, or they don't ask for a stop |
+| `"line" must quote, word for word, …` | The plan's text about that step, or the contract's check of it, has no such words, they don't ask for a stop, or they ask for the opposite ("must never stop the run", "leave it blank and go on") |
 | `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
 | `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
+
+A declaration that holds is still only the agent's claim. Gate B shows it under "To check:", with the whole line and the real error, because Greenware can't tell whether that error is the stop the plan means.
 
 Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
@@ -1015,7 +1025,7 @@ The message can also name a gate that is there and proves nothing, because its v
 the step "Find account" (wfn_…) has no "toolType" in its tools entry (it has "type": "clay_action" instead). "toolType" must be "clay_action" (a Clay action) or "clay_function" (a table function). Correct it with `nodes update` and read the step back
 ```
 
-A step in the draft has a field under a name that Clay's documentation doesn't use, or doesn't have the field at all. Greenware then can't tell what the step runs, so no test could run through it. The message names the step, the field, what is there instead and what to write. Build gets it with its normal retry, so there is usually nothing to do. If the retry leaves it as it was, the play stops in `manual`: `gw retry <client>/<play>` starts Build again.
+A step in the draft has a field under a name that Clay's documentation doesn't use, or doesn't have the field at all. Greenware then can't tell what the step runs, so no test could run through it. The message names the step, the field, what is there instead and what to write. It never repeats what the field holds, because that could be a key or a password; only a tool type (`clay_action`, `clay_function`) is shown. Build gets it with its normal retry, so there is usually nothing to do. If the retry leaves it as it was, the play stops in `manual`: `gw retry <client>/<play>` starts Build again.
 
 Build checks these fields:
 
@@ -1026,7 +1036,8 @@ Build checks these fields:
 | A `clay_action` entry | `actionKey` and `actionPackageId` |
 | A `clay_function` entry | `tableId` |
 | Each input of a tool | a `type`, such as `static` or `reference` |
-| A `waterfall` with a `waterfallConfig` | `providers`, each with `actionKey` and `actionPackageId` |
+| A `waterfall` step | `waterfallConfig` with `providers`, each with `actionKey` and `actionPackageId` |
+| Any step or tool | its inputs under `inputMappingConfig`, never `inputMapping`, and a waterfall's settings under `waterfallConfig`, never `waterfall` |
 | A `subworkflow_call` step | `subworkflowId` |
 | An `agent` step | `agentPrompt` or `agentClaygentId` |
 
@@ -1051,6 +1062,14 @@ When Build can fix the cause (a wrongly named field, or a write with no live-run
 ```txt
 To have Build correct this and the steps tested before you publish: gw reject acme/lookalikes-01 --gate B --to build --comment "Correct the wrongly named field of each step Greenware can't read"
 ```
+
+When the wrongly named field is in a step inside a function the play calls, Build of this play can't correct it. The review says which function, and how to go on:
+
+```txt
+Build can't change a function this play calls. Correct the wrongly named field in wf_123 in Clay, publish that function, then have its steps tested: gw reject acme/lookalikes-01 --gate B --to verify --comment "test it now"
+```
+
+When Clay didn't show the draft, Gate B says "Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records." To test again: `gw reject <client>/<play> --gate B --to verify --comment 'test it now'`.
 
 When no command is printed, Build can't change what stands in the way. A table function, a Claygent or a `GET` to a fixed address may be one you can [vouch for](/reference/cli#gw-client-read-only), and the review prints that command beside the step. For anything else, approve with your reason, then try it on [a few records first](/guides/running-plays#steps-no-test-proves).
 
@@ -1382,7 +1401,7 @@ this test would run the step "Find account" (wfn_…), which is a step Greenware
 it has no "toolType" in its tools entry (it has "type": "clay_action" instead). …
 ```
 
-That is a wrongly named field, which [Build is told to correct](#build-fails-the-step--has-no-tooltype). "Runs the action "…", and Greenware can't tell whether it only reads" is about an action that Greenware's list of Clay actions doesn't have, or that Clay gives no type.
+That is a wrongly named field, which [Build is told to correct](#build-fails-the-step--has-no-tooltype). When the step is inside a function (`calls the function wf_…, whose step "…"`), [you correct it there](#gate-b-greenware-runs-no-test-through-the-whole-draft). "Runs the action "…", and Greenware can't tell whether it only reads" is about an action that Greenware's list of Clay actions doesn't have, or that Clay gives no type.
 
 Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
 
@@ -2605,12 +2624,12 @@ The client has no standards in `standards.json` (or none apply to this plan). Ei
 
 A factory suppression list was re-saved after Build embedded the earlier list into the workflow's code node. Reject Gate B to Build (`gw reject <client>/<play> --gate B --to build --comment 'rebuild with updated <name> suppression list'`) so the workflow is rebuilt and re-verified with the updated list.
 
-### Gate A or Gate B says nothing will be, or was, handed off
+### Gate A or Gate B says that nobody gets anything
 
 ```txt
 Without this, nothing will be handed off: no deal owner of acme has a confirmed rep. Answer question 1, or fill in the list: gw client reps acme
-Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
-Handed off in testing: 1 of 3 real rows. The others: 2: the record has no owner. The rep list is in gw client reps acme
+Nobody gets any of the 3 real rows tested (2: the record has no owner; 1: the CRM says the rep isn't active), so no check shows that a rep gets anything.
+Greenware can't tell who gets the 3 real rows tested (3: Clay didn't show what the step decided).
 Greenware couldn't read who owns acme's deals while planning (…), so an owner who isn't on the rep list wasn't asked about, and what they own would be held.
 ```
 
@@ -2618,11 +2637,64 @@ At Gate A, every row would be held or dropped until the thing named is done. For
 
 When the owners couldn't be read, run `gw client reps <client> --refresh`. It shows owners nobody has confirmed.
 
-At Gate B, every check can pass while every row was held. The line counts the rows and says why. A row counts as handed off when it had an active rep and reached the step that sends, or the live-run gate in front of it. Fix the reason, then use the `gw reject … --to verify` command shown.
+At Gate B, every check can pass while every row was held. So Gate B always says who the tested rows go to, and what happened to the others:
 
-### "This factory has no rep list for …"
+```txt
+Who gets the 3 real rows tested: 1 to Riley Novak (owner 005SIM000000001AAA). The others: 1: the record has no owner; 1: stopped by a later step, "Big enough?". The rep list is in gw client reps acme
+```
 
-The plan hands work to the client's reps, and the list isn't on this machine. Git ignores it, so a fresh clone doesn't have it. Copy `clients/<client>/reps/` from the machine that does, or confirm the reps again with `gw client reps <client>`. Then `gw retry <client>/<play>`.
+A row counts for a rep when it got as far as the step that sends, or the check that keeps tests from sending. The sends themselves only run live. `stopped by a later step` names the step that kept the row from the rep. When nobody gets anything, fix the reason, then use the `gw reject … --to verify` command shown.
+
+When Greenware "can't tell", the line says why:
+
+- `Clay didn't show what the step decided`: Clay didn't answer when Greenware read the test runs. Use the command shown to test and read them again.
+- `only a live run shows whether they pass "Fit?"`: that step looks at the row, and it stands behind the check that keeps tests from sending, or is that check. Another test ends at the same place. A live-run check with a second rule that looks at the row counts too, because nobody has seen which rule Clay follows when two are true.
+- `Greenware can't tell whether "Email the rep" sends to the rep`: neither Greenware nor the plan knows which of the tool's fields says who gets it.
+- `Greenware can't see who "Notify by table" sends to`: a function or an agent sends it, and Clay doesn't show to whom.
+
+Only a new plan settles the last three, so the line ends with the command that asks for it:
+
+```txt
+Greenware can't tell who gets the 3 real rows tested (3: only a live run shows whether they pass "Fit?"). To settle it, change the plan: gw reject acme/p-01 --gate B --to plan --comment 'ask what "Fit?" asks of the row in a step before the live-run check, and let that check ask only for the live run'
+```
+
+### "Clay names 2 people for owner …", or "Changed: the list says …"
+
+```txt
+Clay names 2 people for owner 005SIM000000001AAA: Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal). What they own is held until you say who it is
+```
+
+The client's deals, or the deals and Clay's own users, don't agree on who has that owner ID. Often one deal kept the name of an earlier owner. Greenware picks nobody. Look the ID up in the CRM, then use `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`. `Clay has who owns … as not active` asks the same about one person.
+
+`Changed: the list says …, and Clay now says …` is about a rep you confirmed earlier. That person keeps getting the work until you choose. Write who it is, or the same rep again to keep them. The save prints what it settled (`Kept as you said: …`). It asks again only when more in Clay says so, such as Clay's own user list or most of the deals.
+
+### "The rep list changed since you approved the plan"
+
+```txt
+The rep list changed since you approved the plan: what owner 005SIM000000001AAA has goes to Pat Osei instead of Riley Novak. This play was built with the new list
+```
+
+Someone changed the list after you approved Gate A. When `reps.json` was deleted in between, the line says that the approved list isn't on record: check every rep with `gw client reps <client>`. If the line ends with "This play was built with the new list", check that the change is right and go on. Otherwise the draft still holds the earlier list, and the line has the command that builds it again.
+
+### "This computer has no rep list for …"
+
+```txt
+This computer has no rep list for acme (git ignores clients/acme/reps/), so Greenware can't tell who gets what this play hands over. Copy that folder from the computer that has it, or read the deal owners again with gw client reps acme --refresh and confirm them. Then: gw retry acme/p-01
+```
+
+The plan hands work to the client's reps, and a fresh clone doesn't have the list. Copied from another computer, it also needs that factory's secret (`.greenware/secret`). `Nobody on acme's rep list on this computer is confirmed` means that the deal owners were read again here and nobody has said who they are yet: every row would be held, so the play stops first.
+
+### "Greenware keeps 2 files of this play out of git, because they name the client's reps"
+
+```txt
+Greenware keeps 2 files of this play out of git, because they name the client's reps: build/who.json (riley@acme.example); build/notes.md ("Will" beside owner 005SIM000000002AAA). Nothing else changes. To commit one anyway, delete its line in plays/acme/p-01/.gitignore
+```
+
+Nothing is wrong, and nothing stopped. After each stage from Build on, gw looks through the files its agent just wrote for the client's reps: a work email, or a name close to that person's owner ID. It lists each such file in the play folder's own `.gitignore`, between a first and a last comment line, and never moves or changes the file. Your own lines above and below that list stay as they are. A file that the factory's own `.gitignore` leaves out anyway isn't listed. The words in brackets are the ones it means. "Will" may just be a word: delete the file's line, and it stays off the list until an agent writes the file again.
+
+A file that a gate or a later stage needs always goes into git, or the play would be stuck on the next computer: the spec and the plan, `verification.md`, `audit.md`, `build.md`, `snapshot.json`, `deliverables/README.md` and the like. When one that an agent wrote names a rep, the plan's files included, the line says so: `verification.md (riley@acme.example) names the client's reps and is saved to git all the same`. That is one more reason to keep the factory's repository private. A line of your own in the play's `.gitignore` still counts, and then the message says so: `Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (riley@acme.example) out of git, and this play can't go on from another computer without it`. Delete that line if you want to go on somewhere else.
+
+It isn't exact. A name without an owner ID nearby isn't noticed, and neither is one that is escaped or encoded, such as `\u0040` for the `@`, `%40` in a link, or base64. Files that you or Greenware wrote aren't looked at: your idea, answers and test rows, `settings.py`, `setup.json`, `ops.md` and the approvals. When git had the file before, an ignore line doesn't take it out: it is still in the repository, on GitHub too if it was pushed. The message then ends with the `git … rm --cached` command that takes it out. **Copy the file first.** The command leaves it on disk, but once you commit that, the next pull deletes it from every computer that had it from git, and from this one too when the commit is merged. It also stays in the history. The command is never printed for a file that a gate or a later stage needs.
 
 ### "reps.json was edited by hand or isn't this factory's"
 
@@ -2632,13 +2704,88 @@ Deleting `reps.json` is the last resort, because it costs more than the file. Ev
 
 Only plays that hand work to reps stop for this. Once it is right, use `gw retry <client>/<play>`. A list copied between machines needs the same factory secret (`.greenware/secret`).
 
-### Build is `flawed`: "hands off without asking the CRM whether the rep still works there"
+### "Once live, this acts outside Clay" says "Greenware didn't check it"
 
-The draft uses Salesforce or HubSpot, and sends work to a rep on the list alone. Someone may have left since a person confirmed the list. Every step that may send or save counts when it comes after a step that reads the rep, also when a code step in between passes the rep on. Build retries once with this message. The fix is a lookup of `rep_id` after `[GREENWARE] reps`, and a held route unless that rep is active.
+```txt
+Once live, this acts outside Clay:
+  Handoff → rep, `recipient` = `send_to_email`.
+  Set coverage → a system: Salesforce, `Coverage__c` = the record's owner (`$.owner_id` of "Account owner"). Not checked against your rep list.
+  Notify by table → a system: the notify table, `domain` = `$.domain` of "the trigger". Greenware can't see who it writes to.
+  Email the prospect → the prospect, `to` = `$.email` of "Find buyers", `subject` = a fixed value, not shown. Greenware can't tell which field says who gets it.
+  Email the rep → rep, `to` = `send_to_email`. It also holds `cc` = ops@acme.example: check whether they get it too.
+  Call them → a Clay user, not checked against your rep list, `assigneeId` = `$.user` of "Pick a caller".
+  Create the task → `OwnerId` = the record's owner (`$.owner_id` of "Account owner"). The plan doesn't say who gets it, and Greenware didn't check it.
+```
+
+Both gates list each step that sends or writes outside Clay. Gate A shows what the plan says, and Gate B adds what the built step uses. Only a step marked `rep` is checked against [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list). A warning means:
+
+| Line | What to do |
+|---|---|
+| `Not checked against your rep list` | The step uses the record's owner, who may have left. That is fine for a field that only records something. If somebody gets work from it, reject to Plan and ask for `rep` |
+| `Greenware can't see who it writes to` | A table function or an agent decides by itself. Open it in Clay and look |
+| `Greenware can't tell which field says who gets it` | Greenware knows that field only for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names it (`rep, in to`), and this one didn't. Check that the right field holds the right person, or reject to Plan and ask for the field |
+| `It also holds …: check whether they get it too` | Another field of the step holds an address or the record's owner, or is named for a recipient, such as a `cc` or a sender. If they shouldn't get it, reject to Build |
+| `Also changes by row: …` | Not a warning. The plan named the field that says who gets it, and these are the step's other fields that change by row. If one of them is where it really goes, the plan named the wrong field: reject to Plan. When the named field doesn't look like one for a recipient and another does, the line warns too, and no tested row counts for the rep |
+| `a fixed value, not shown` | It may be a password or key, so neither the gate nor the play's files repeat it. Greenware shows only email addresses, channel and user ids, and a web address up to its host. Open the step in Clay to read it |
+| `a Clay user, not checked against your rep list` | A Clay rep task goes to a Clay user, and the rep list holds CRM owners. Check who that is in Clay |
+| `Greenware can't tell whether that is the person the plan names` | The plan names a person, and Clay knows them by an ID. Look the ID up in Clay |
+| `As built, it sends nothing outside Clay` | The plan says that somebody gets something from this step, and the step sends nothing. If they should, reject to Build |
+| `The plan doesn't say who gets it` | The play was planned before plans said so, or it is a function. Nothing is blocked. Read each line, or reject to Plan for a plan that says it |
+| `owner: whoever connected Salesforce` | The new record belongs to that person until somebody changes it |
+| `nobody, says the plan, … Greenware can't tell whether it only reads` | The step holds somebody's address or the record's owner, and Clay doesn't show what it does with it. Check that it sends nothing |
+| `nobody, says the plan, and the plan's own words for it say that it may send` | Gate A: the step's name or type talks of sending, or two rows have its name. Open the plan and check what it does, or reject and ask for who gets it |
+| `nobody itself, says the plan` | Nothing to do. A loop, map or fork sends nothing by itself, and the steps in it have lines of their own |
+| `nobody: the plan says these only read or save in Clay` | Nothing to do. Gate A says it, and Build refuses a step it can see sending |
+| `NOT CHECKED, look in Clay before you approve: … → nobody, says the plan` | Gate B: only the plan says that these steps send nothing. Greenware can't see inside them, for example a table function or a tool it has no record of, whatever they are called. Open each one in Clay and look before you approve. Saying that a function or an agent only reads, with [`gw client read-only`](/reference/cli#gw-client-read-only), doesn't take the line away at this gate: the line is from the last Build, and your word counts there from the next one |
+
+### Plan is `flawed`: "doesn't say who gets what this step sends or writes outside Clay"
+
+```txt
+plan.md "## Graph" doesn't say who gets what this step sends or writes outside Clay. The table's header is `| Node | Type | Goes to | Who gets it |`. Write in the last cell `rep`, `the prospect`, `a system: <name>`, `fixed: <channel or person>`, `a Clay user` for a rep task, or `nobody` when it only reads or saves in Clay. For a tool that isn't Slack, Salesforce, HubSpot, Outreach or Smartlead, add the field that holds it: `rep, in to`. Every step another step leads to needs a row; where nothing follows, "Goes to" is `End` or `—`:
+| Create the task | tool | — | <who gets it> |
+```
+
+Every tool, agent and called workflow in a new plan has to say it. So does a loop, map, repeat or fork, for everything in it, and any step whose type says more than its kind, such as `conditional: email the big ones`. So does a step that others lead to but that has no row or no type of its own. Plan retries once with the rows to add. `has two rows for "…"` means that two steps share a name, so nobody can tell whose answer is whose. `sends or writes outside Clay, and its row says nobody` means that the step's name or type names an action that sends, such as `tool: send-email`. `goes to a rep with no "[GREENWARE] who gets this" step before it` means that the plan marks a `rep` and lacks [the steps that decide who the rep is](/cookbook/route-to-reps#where-the-list-goes-in).
+
+### Build is `flawed`: "takes … from …. Pin … to $.send_to"
+
+```txt
+"Create the task" takes object_fields|OwnerId from the record's owner (`$.owner_id` of "Find the account"). Pin object_fields|OwnerId to $.send_to of "[GREENWARE] who gets this", with nothing in between
+```
+
+The plan says that a rep gets this step's work, and only Greenware's own step may say which rep. It knows who left and who takes over, and it has asked the CRM. Build retries once, with this message and everything else that is wrong with the draft. The other forms:
+
+| Message | What to change |
+|---|---|
+| `doesn't take who gets it from "[GREENWARE] who gets this"` | The same, for a tool whose recipient field Greenware doesn't know |
+| `can run with nobody in …` | Put a conditional on `send_to` not empty on the step's only way in. A CRM gives a record with no owner to whoever connected it, and nobody has seen what Clay does with an empty Slack recipient |
+| `makes a record with no owner` | Bind the owner field. If nobody in particular should own it, reject to Plan so the plan says `owner: whoever connected Salesforce` |
+| `gives … the wrong one of the two` | Slack and email take `send_to_email`, a CRM owner field takes `send_to` |
+| `calls the function …, which gets this wrong` | The function finds or picks the person itself. Let it take `send_to` as an input |
+| `needs Outreach's own number` | The list holds no Outreach numbers. Hand it over in Slack or the CRM, or have the plan name one Outreach user |
+| `is a Clay rep task` | A Clay rep task goes to a Clay user, whom the list doesn't hold. Hand it over in Slack or the CRM, or have the plan say `a Clay user` or name one: `fixed: <person>` |
+| `isn't a Clay rep task` | The plan says a Clay user gets it, and only a rep task goes to one |
+| `sends to …, and the plan says fixed: …` | The step has to send to exactly the value the plan names |
+| `holds what the plan names in no field` | The same, for a tool whose recipient field Greenware doesn't know |
+| `has no field …, where the plan says who gets it is` | The plan names a field the action doesn't have. Fill in the right one, or change the plan |
+| `leaves … empty` | The field the plan names holds nothing |
+| `takes who gets it in …, and the plan says in …` | Greenware knows this tool's field, and the plan names another |
+| `always sends to …, whatever the row` | A message to the prospect takes their own address from the row |
+| `the plan's "Who gets it" column doesn't say who gets it` | Build added a step that sends. Take it out, or reopen Gate A so the plan names it |
+| `the plan says nobody gets anything from it` | The step sends or writes outside Clay after all. Same as above |
+| `To change the plan, a person runs: gw reopen …` | The end of any message whose cause may be the plan. When Build stops, `gw show` offers the same command, with `gw retry` for when the plan is right |
+| `doesn't hold the code Greenware wrote` | The step was changed. Only a person changes who gets what, with `gw client reps` |
+| `doesn't get the CRM's own answer` | Pin its input `crm` to the whole output (`$`) of the CRM lookup |
 
 ### "the draft still hands work to a rep who left after it was built"
 
-The rep list changed after Build, and the draft would still send to that person. The same goes for "still sends work to the earlier address of a rep corrected after it was built", and for "was built with a rep list that … has no record of", which is what deleting the list leads to. Use the `gw reject … --to build` command shown: Build takes the current list, and Verify tests that draft.
+The rep list changed after Build, and the draft would still send to that person. The same goes for:
+
+- "still sends owner …'s work to owner …, which was corrected after it was built": someone else takes over now, or the owner never left.
+- "still sends owner …'s work under an earlier name or address": you corrected only the name or the email.
+- "was built with a rep list that … has no record of": the list was deleted.
+
+Use the command shown, `gw reject … --to build` at Gate B or `gw reopen … --gate B` when Publish stopped: Build takes the current list, and Verify tests that draft.
 
 ### Gate B: "audience changed since Plan" (or "which the plan doesn't name")
 
@@ -2784,17 +2931,39 @@ The sample play reuses a saved closed-won audience that only the seeded twin has
 
 Nothing is wrong. A correction is shown before it is saved. Copy the command under `To save exactly this`.
 
-### `gw client icp`: "gw couldn't tell what … rules in or out"
+### `gw client icp`: "Which of these are targets, and which never?"
 
-The quoted words name something gw can't match, or put a word it doesn't know beside a market ("Canada is a stretch", "HVAC and construction contractors in the US"). They may be a limit, so gw targets nothing in them, and marks nothing `(recommended)` or `(suggested)` until they are settled. They are kept in the rule for every play to read. Say what you mean: `gw client icp <id> --set countries="United States, Canada"`, or reword the conditions with `--set also="never Canada"`.
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌. gw can't tell which of the markets are wanted, so it targets none of them, recommends nothing and refuses a plain yes (`These lines aren't settled: …`). Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
-A line like `It also wins in Canada (45 of 75). If that isn't ruled out:` is a count, not advice. The command under it shows the profile with that market in it, and saves nothing yet.
+```bash
+gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
+```
+
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
+
+### `gw client icp`: "How the onboarding agent read the client's lines"
+
+Nothing is wrong. The research agent read lines gw can't be sure of. Each is shown whole, with what the agent made of it. Check that it is what the client means; your yes approves them all. If one is wrong, correct the part it sets with `--set`. `in words only` names what no play filters by, and `left out, and kept in words only` is a line with no target and no "never" in it.
+
+### `gw client icp`: "… is a target only because the agent read this line so"
+
+The line says more than gw can read, so the target rests on the agent alone. Read the whole line: does the client still want that market? "Canada was a push for us through 2024 and we have since handed it to a reseller" doesn't. If the target is right, your yes covers it. If not, correct the part: `gw client icp <id> --set countries="United States"`.
+
+### `gw client icp`: "No company in Clay has an industry by the name in …"
+
+The client wants an industry, a country or a size that no company in its Clay goes by, or that goes by another name there. gw never picks one that is only close. Give Clay's name for it (`gw client icp <id> --details` lists the ones its wins are in): `gw client icp <id> --set industries="Medical Practice"`, or `any`.
+
+### `gw client icp`: "The onboarding agent read the client's words again since this reading"
+
+`gw client research` ran after you last looked. Run `gw client icp <id> --refresh`, read the page again and approve that one.
+
+### `gw client research`: "The agent's reading of the customer profile isn't used"
+
+The agent's `icp-reading.json` can't be used, even after one more try: it quotes words that aren't in the profile word for word, or it isn't the JSON gw asked for. The line names the first problems. The rest of the research stands, and `gw client icp` asks you about the lines it can't read alone. When the quotes are right and a part doesn't hold (a "no" beside a target that the reading doesn't account for), research says `some of it is a question for you` and the page asks about those lines. Run `gw client research <id>` again for a new reading. `The customer profile wasn't read` gives its reason in the same line: a person approved the profile already, or it looks like it holds a password.
 
 ### `gw client icp`: "Not saved: nothing here can be approved as it stands"
 
-gw couldn't read which sizes, countries or industries the client means, or it shows options and recommends none. In the first case approving would quietly target all of them, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the second, copy the command of the option you want.
-
-A line that says gw doesn't know what "Tier 3" says is the same for a heading, a label or a table column. Rename it to something plain (`Target`, `Not a fit`) where the profile is stated, then `gw client icp <id> --refresh`.
+The client's lines aren't settled, gw found no such size, country or industry in Clay, or it shows options and recommends none. In the first two, approving would quietly target everything, so give each part the message names, or `any`: `gw client icp <id> --set countries="United States" --set industries=any`. In the third (`Choose one of the options`), copy the command of the option you want.
 
 ### `gw client icp`: "What was stated can't be kept as it is"
 
@@ -2808,9 +2977,22 @@ Your correction targets a country, industry or size that the client's own words 
 
 Someone changed the rule, the filter or the "how to apply it" text of the `icp.company.default` standard after a profile was approved. Plays follow the standard as it is now, without the approval behind it, and Gate A no longer compares them with a profile. Run `gw client icp <id>` and approve one again.
 
-### "Nobody can say whether this play departs from …'s approved customer profile"
+### "Not fully checked against the approved profile"
 
-The play's own copy of the approved profile, which the line names, is damaged. The client's profile is fine, and the rest of the Gate A review stands. A replan (`gw reject <client>/<play> --gate A --comment '…'`) writes the copy again.
+A line at Gate A, not a warning. gw couldn't tell for every source of the play whether it keeps to the client's approved customer profile, and the line says where to look and what is missing:
+
+- `look at audience "…" in plan.md yourself. gw can't see which sizes or countries it takes`: open that file, find the audience, and judge whether its companies fit the profile. Its filter or search doesn't limit those parts, or limits them in a way gw can't follow (a negation, a part match). Or gw has no filter for it: a CSV, a webhook, a table, a net-new search whose query isn't in its row, or a saved audience that `gw client refresh <id>` hasn't read.
+- `which only a trigger names`: a trigger runs on an audience that the plan's Audiences table doesn't list. Ask for the row: `gw reject <client>/<play> --gate A --comment '…'`.
+- `plan.md names no source in its Audiences table`: same remedy.
+- `prereqs.json can't be read` (or another file of the play): the file is damaged. Have the play replanned the same way.
+- `The play names no source to compare`: a function or routine takes whatever it is called with, so there is no filter to compare.
+- `this play was planned before the profile was last approved`: it was planned under another profile, or none. Have it replanned: `gw reject <client>/<play> --gate A --comment '…'`.
+- `this play's copy of it can't be read`: the play's own copy of the profile, which the line names, is damaged or from an older Greenware. A replan writes it again. If the line says to approve the profile again, do that first with `gw client icp <id>`.
+- `clients/<id>/icp.json can't be read`: the client's own file is damaged at the line it names. Fix that line, or restore the file from git.
+
+### "Not checked: …" in the line about the approved profile
+
+What gw compared with nothing, so it is yours to judge. A quoted condition, such as `"exclude Retail"`, is what the client said beyond size, country and industry limits: look for it in the plan's filters or steps. `what the profile rules out` stands there when the file with those conditions can't be read. `any companies the workflow finds itself` means the play adds, or may add, companies or people beyond the list it starts from: check that the plan filters them on the profile before it writes or contacts anyone.
 
 ### `gw client icp`: "Not saved: a play couldn't run this profile"
 
@@ -2837,6 +3019,18 @@ With nothing read, there is no profile to show and the exit code is 1. The line 
 
 `gw client approve` takes the code of the page you read. Something on it reads differently now (a refresh moved a count, a rule somebody set, a file edited by hand), so your yes would have covered a line you never saw. The command prints each change as `was` and `now`, and ends with the same command for the page as it is, your corrections included: read the changes, then run it. "isn't the code of …'s sheet as it stands" is the same refusal for a page this factory has no record of showing; the current page is printed under it. "Nothing was approved again" means somebody already said yes to the sheet; send a correction with the new code if you still want one.
 
+`Not kept: reps.005SIM000000001AAA=Riley Novak, riley@acme.example, active. The page doesn't ask that any more, or no longer has that answer` means that the answer you picked isn't among the new page's answers, so the printed command leaves it out: answer that question again. `A number says something only on the page it was read on, and that one isn't known here` is the same for a number sent with a code this computer has no page for.
+
+### "Nothing is saved yet. Your words would save this"
+
+A correction to the client sheet leaves something open: how many companies a new size or country matches, or whether a rep still works there. The lines under it are what gw would save. If they are right, run the command it ends with, as it is; its code says yes to exactly those lines. If not, change the words and send them with the page's code. `this isn't what you read` means that the reading differs from the one the code was printed for: read the new one.
+
+"Its reps changed while this was being approved" and the like mean that somebody saved that part between your page and your yes. Nothing was saved: read the page again.
+
+### "Not saved: which deals are new business is a line of the client sheet"
+
+The customer profile no longer has a `deal_type` to set. Correct `fields.new_business` with `gw client approve`, and the profile's counts follow. "These counts are by other deal types than the sheet now calls new business" is the same thing seen from the profile: run `gw client refresh <client>`, then approve.
+
 ### "Nothing was saved: the sheet has no line …" or "… holds no value …"
 
 A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) couldn't be taken, so none was. The message says what is wrong and ends with your words in the command to fix and send again:
@@ -2846,25 +3040,70 @@ A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-an
 - `… aren't among the values of "Stage" that were read`: the field holds more values than gw reads. Put a value in double quotes to use it exactly as typed (`closed_won=Closed Won, "Signed"`).
 - `"Signed" can't be both closed-won and closed-lost`: two corrections name the same stage. Name it in one.
 - `"DNC Code" is a number field, and gw doesn't read which of its values count` (on the page): name the values yourself in double quotes, such as `--correct 'fields.do_not_contact_value="1"'`, or give a yes/no or text field.
+- `say yes or no, whichever of the two means do not contact`: the field holds yes or no, so the correction is one of those. If the field is about something else, correct `fields.do_not_contact` to the right one, or to `none`.
 - `rules.persona.default still has the blank <what is right> in it`: the printed command was sent without filling it in.
 - `Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it` (on the page): take it out of `clients/<client>/standards.proposed.json`, or correct that line in your own words. If you have read it there and it is no secret, `gw client standards <client> --accept --not-a-secret` adopts it with the other proposals.
-- `"Email Status" is a field of companies and people; say which`: use the correction it prints, such as `--correct "fields.do_not_contact=people: Email Status"`.
+- `"Email Status" is a field of companies and people; say which`: use the correction it prints, such as `--correct 'fields.do_not_contact=people: Email Status'`.
 - `"(email left out)" stands for an address this page doesn't show`: leave that line as it is, or write the rule without the address. `gw client standard <client> <key> --rule '…'` changes one that has to name it.
 - `… is somebody's contact detail`: the sheet's files are committed. Put people to leave out on a list with `gw client suppression`.
 
 ### A plan fails with "leaves out …, but the client's closed-won is …"
 
-The plan cuts by part of a field meaning a person approved, or counts a value that isn't part of it (`counts "…" as closed-won too`). `gw retry` plans again with the error in front of the agent. If this play really means something else, the plan says so with the line the error prints, ``- Departs from `fields.closed_won`: <why>`` under `## Risks`, and you read it at Gate A next to what the cut leaves out. Naming the meaning in `spec.md` or in passing changes nothing. A segment or a search says it as `departsFrom` in `segment.json` or `search.json`. If the meaning itself is wrong, fix it for every later play with `gw client sheet <client>` and `gw client approve … --correct "fields.closed_won=…"`; a play already running keeps the version it started with.
+The plan cuts by part of a field meaning a person approved, or counts a value that isn't part of it (`counts "…" as closed-won too`). `gw retry` plans again with the error in front of the agent. If this play really means something else, the plan says so with the line the error prints, ``- Departs from `fields.closed_won`: <why>`` under `## Risks`, and you read it at Gate A next to what the cut leaves out. Naming the meaning in `spec.md` or in passing changes nothing. A segment or a search says it as `departsFrom` in `segment.json` or `search.json`. If the meaning itself is wrong, fix it for every later play with `gw client sheet <client>` and `gw client approve … --correct 'fields.closed_won=…'`; a play already running keeps the version it started with.
 
 `writes "closed won", but the stored value is "Closed Won"` and `matches nothing` are the same failure: the cut wouldn't find the records. `cuts by "Is Won", which doesn't pick the same deals` is the one for the CRM's own flag, with the counts that differ, and `questions.json: Q1 asks what closed-won means, which the client's sheet already settles` is Clarify asking what you have already answered.
 
+### "Nothing was approved: fields.… needs your answer: 1 or 2"
+
+The [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) asks which of yes and no a field's meaning is, because its counts disagree with yes: "OK to contact" is yes for nearly everybody, so yes can't well mean "do not contact". gw doesn't guess here. Look at the field in the CRM, then put the number in the command it prints, `--correct 'fields.do_not_contact_value=2'`, or type it in `gw start`. If the field is about something else, correct which field it is: `--correct 'fields.do_not_contact=<the right field, or none>'`.
+
+`Not kept: fields.customer_value=No means a current customer` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
+
+### "couldn't read it: acme's Clay login has expired"
+
+The page couldn't read the client's fields. Run the `gw client login <client>` it names, then open the page again with `gw client sheet <client>`. "couldn't read how many companies …" is one count that failed: the next `gw client sheet` tries it again. What you approved earlier stands in both cases.
+
+### "You stopped before the end of the page"
+
+A yes to the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) covers every line, so its code is only shown after the last one. Open the page again with `gw client sheet <client>` and press Enter to the end. What you had typed is in the command gw prints: put the code where it says `<code>`. "This window is too small to show what a yes covers" means there is no room to read: make the window at least 7 rows high.
+
+### Setup says "Kept, but nothing can be approved yet"
+
+Before a yes, setup works out what your correction would save on a copy of the client's folder. It can't make that copy when `client.yaml` keeps the client's Clay login loose among its other files (`clayConfigHome`), because a login is never copied. Your correction is kept, and Enter approves nothing meanwhile. Give the login a folder of its own, such as `.clay`, sign in again, and press Enter to try again. `drop` leaves the correction out, and `n` stops and prints it in a command to run later.
+
+### Setup says "acme's sheet isn't approved yet"
+
+`gw start` goes on without showing the [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) when nothing new is proposed, and names the command that opens it. Plays work without a yes, but they ask what the sheet would have settled. `gw client sheet <client>` shows the page and the command that approves it. "reads differently since it was approved" is the same for a page that changed after somebody's yes.
+
+If you stop on the page itself, with `n` or Ctrl-C, the last line is the `gw client approve … --correct` command with everything you typed so far.
+
 ### "An approval by … was cut short"
 
-`gw client approve` stopped partway, because its process was killed or the computer went off. Some of its lines may be saved, and nothing records that anybody approved them. The page under the message is what holds now: read it, correct it and approve it. The message goes away once an approval goes through.
+`gw client approve` stopped partway, because its process was killed or the computer went off. Some of its lines may be saved, and nothing records that anybody approved them. The page under the message is what holds now: read it, correct it and approve it. `gw client status` and `gw idea` say it too. The message goes away once an approval goes through; one that is refused doesn't count.
 
-### Gate A says "… so gw can't tell whether it uses the values a person approved"
+### Gate A says "… so gw can't tell whether it uses the approved values"
 
-Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the play's `client-facts.md`. Other lines of the same kind: `"Won" is not a value "Stage" held when it was read` (a typo, or a stage added since: `gw client refresh <client>`), and `cuts by "Is Won" … but not every deal could be compared`. Approve if the cut is right, or `gw reject … --gate A --comment '…'` with what it should say.
+Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a function, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the file the message names: the play's `client-facts.md`, or, when nobody has approved a sheet, `field-meanings.json` (the values saved so far) or `fields.yaml` (a field map alone). `"Won" is not a value "Stage" held when it was read` is a line of the same kind: a typo, or a stage added since (`gw client refresh <client>`).
+
+Only a [few exact shapes](/guides/onboarding#what-a-play-does-with-a-field-meaning) pass without a line, so a line doesn't mean the cut is wrong:
+
+- `cuts by "Stage": takes "Proposal" only`: check that this is what the play is for. `keeps out` is the same for a cut that leaves companies out, and `in one of 2 separate conditions on deals` means that the cut asks about deals more than once, each time about any deal of the company.
+- `"Is Won" fitted exactly the client's closed-won deals (counted 2026-12-20)`: the cut leans on the CRM's own flag, which fitted on that date. `gw client refresh <client>` counts again for the next play.
+- `"Is Won" doesn't fit the client's closed-won deals (counted 2026-12-20): on for 6 of 20 "Demo" deals, changed since approval`: somebody has set or cleared the flag since the sheet was approved. Without the last three words, it never fitted. Have the plan use the stage values instead, or correct the sheet.
+- `uses "Is Closed Won" (…), which nobody compared with the approved values`: another deal field (any but the close date, created date, amount and owner), or another record's field compared with an approved value or a deal's outcome (`last_deal_status = "won"`). It may say how a deal stands in its own way. Have the plan use the approved stage values, unless you know that the field is right.
+- `a deal field gw doesn't know the name of`: the field wasn't in the client's last reading. Run `gw client refresh <client>`, then plan again.
+- `lets in "Signed" (9 deals): nobody has said whether that is won, lost or open`: a play that keeps customers out lets these in. If they were won, `gw client approve … --correct 'fields.closed_won=Closed Won, Signed'`, then start the play again. `lets in "Do Not Email" (7 people): nobody has said what that value means` is the same for another field, for a value that is new since you approved the sheet: `gw client sheet <client>` shows the line to correct.
+- A line that starts with `also, by "Stage":` goes on from the first line about the same cut and field, above it. `more of those marked won:` is the rest of a list of stages where every deal is marked won.
+- `lets in "Closed Won" in part: … decides who`: another condition stands beside the values, so customers who don't meet it are reached. Have the plan leave that condition out, unless this is what the play is for.
+- `lets in people a person approved as do not contact`: the audience holds people who opted out. If the play is meant to leave them out, its row in the plan has the role `suppression`, which has no such line.
+- `… decides who is left out, and everyone else still gets in`: a list the play leaves out stops early (`limit 10`) or asks for more than the approved values (`region = "EMEA"`, beside the values or anywhere else in the cut). Have the plan take that out.
+- `keeps nobody out, because its conditions never hold together`: the list is empty whatever the client's records say (`region = "EMEA" and not region = "EMEA"`). Have the plan write the cut again.
+- `and nobody has confirmed whether yes or no means "do not contact"`, or `which of its values mean …`: the client's map names this field, and nobody has approved what it means, so gw doesn't say who gets in. Open the page with `gw client sheet <client>` and approve the line `fields.do_not_contact_value`, with `--correct 'fields.do_not_contact_value=no'` if it is the other way round, or `--correct 'fields.do_not_contact_value="1"'` for a code. Then start the play again.
+- `takes people whose "Opted Out" is no, and blank ones if Clay counts them`: Clay doesn't document whether a blank counts as a no.
+- `leaves values out by "Email Preference", blank for 4,000 of 4,935 people: Greenware doesn't know whether Clay lets a blank through`: compare the audience's count with what you expect before you approve.
+- `lets in every value of "DNC Code" that gw didn't read`: the field holds numbers, or more values than gw reads, so a new code that means the same wouldn't be noticed.
+
+Approve if the cut is right, or `gw reject … --gate A --comment '…'` with what it should say.
 
 `plan.md reuses "…" (audseg_…), whose filter compares "Stage" …` is the same for a saved audience: the line holds its filter, to compare with `client-facts.md`. If gw hasn't read the filter, open the audience in Clay, or run `gw client refresh <client>` and plan again.
 

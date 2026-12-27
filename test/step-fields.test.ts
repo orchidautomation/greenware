@@ -1,11 +1,11 @@
 /** A wrongly named field in a built step is caught at Build, and a test refused for one names it (ORCHID-796). */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { confirmedOpening } from "../src/core/confirmed.ts";
-import { type DraftFacts, draftWrites, leavesClay } from "../src/core/draft-reach.ts";
+import { type DraftFacts, draftWrites, leavesClay, wrongFields } from "../src/core/draft-reach.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { nodeFacts, nodeReach } from "../src/core/golive.ts";
@@ -13,12 +13,12 @@ import { decideGate, gateReview } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import { testableCommand } from "../src/core/made-events.ts";
 import { gateReviewLines } from "../src/core/review.ts";
-import { sendBackCommand } from "../src/core/untested.ts";
+import { sendBackCommand, untestedBecause } from "../src/core/untested.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { fieldProblems, stepFieldErrors, TOOL_TYPES } from "../src/core/step-fields.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;
@@ -34,13 +34,18 @@ const tool = (entry: Body, over: Body = {}): Body => ({ id: "wfn_1", name: "Find
 const problems = (body: Body) => stepFieldErrors({ nodes: [body] });
 
 test("the names are the ones in Clay's own documentation", () => {
-  const skills = join(PACKAGE_ROOT, "knowledge/clay-official/agent-plugins/clay/skills");
-  const docs = (readdirSync(skills, { recursive: true }) as string[]).map((x) => join(skills, x)).filter((x) => x.endsWith(".md") && statSync(x).isFile()).map((x) => readFileSync(x, "utf8")).join("\n");
-  expect([...new Set([...docs.matchAll(/"?toolType"?: ?"([^"]+)"/g)].map((m) => m[1]!))].sort()).toEqual(Object.keys(TOOL_TYPES).sort());
-  for (const [type, { needs }] of Object.entries(TOOL_TYPES)) for (const field of needs) expect(docs).toMatch(new RegExp(`toolType"?: ?"${type}"[^}]*"?${field}"?|"?${field}"?[^}]*toolType"?: ?"${type}"`));
-  for (const field of ["subworkflowId", "agentClaygentId", "agentPrompt", "inputMappingConfig"]) expect(docs).toContain(field);
-  const help = readFileSync(join(PACKAGE_ROOT, "fixtures/clay-cli/cli-reference-1.39.0.md"), "utf8");
-  for (const field of ["waterfallConfig", "providers", "actionPackageId", "actionKey"]) expect(help).toContain(field);
+  // Clay's skills are downloaded by the installer and not in this repository, so the lines that name each field are kept in a fixture.
+  const { toolTypes, lines } = JSON.parse(readFileSync(join(PACKAGE_ROOT, "fixtures/clay-cli/step-fields.json"), "utf8")) as { toolTypes: string[]; lines: { file: string; line: string; names: string[] }[] };
+  expect(Object.keys(TOOL_TYPES).sort()).toEqual(toolTypes);
+  for (const [type, { needs }] of Object.entries(TOOL_TYPES)) expect(lines.some((x) => x.line.includes(`"toolType": "${type}"`) && needs.every((n) => x.names.includes(n)))).toBe(true);
+  for (const { line, names } of lines) for (const name of names) expect(line).toContain(name);
+  // Every field the check can name is in one of those lines.
+  const bodies: Body[] = [{ nodeType: "" }, { nodeType: "tool" }, tool({}), tool({ toolType: "clay_action", inputMapping: { a: 1 } }), tool({ toolType: "clay_function" }), { nodeType: "subworkflow_call" }, { nodeType: "agent" }, { nodeType: "waterfall" }, { nodeType: "waterfall", waterfallConfig: {} }, tool({ toolType: "clay_action", ...SOQL, inputMappingConfig: { a: {} } })];
+  const named = new Set(bodies.flatMap(fieldProblems).map((x) => x.field));
+  expect([...named].sort()).toEqual(["actionKey", "actionPackageId", "agentPrompt", "inputMappingConfig", "nodeType", "providers", "subworkflowId", "tableId", "toolType", "tools", "type", "waterfallConfig"]);
+  for (const name of named) expect([name, lines.some((x) => x.names.includes(name))]).toEqual([name, true]);
+  const kept = (file: string) => join(PACKAGE_ROOT, file.startsWith("cli-") ? "fixtures/clay-cli" : "knowledge/clay-official/agent-plugins", file);
+  for (const { file, line } of lines.filter((x) => existsSync(kept(x.file)))) expect(readFileSync(kept(file), "utf8")).toContain(line);
 });
 
 test("a wrong field is named with the step and what is there instead", () => {
@@ -48,17 +53,23 @@ test("a wrong field is named with the step and what is there instead", () => {
     'the step "Find account" (wfn_1) has no "toolType" in its tools entry (it has "type": "clay_action" instead). "toolType" must be "clay_action" (a Clay action) or "clay_function" (a table function). Correct it with `nodes update` and read the step back',
   ]);
   for (const [body, says] of [
-    [tool({ toolType: "action", ...SOQL }), 'has "toolType": "action" in its tools entry. "toolType" must be "clay_action"'],
+    [tool({ toolType: "action", ...SOQL }), 'has a "toolType" in its tools entry that isn\'t one Clay documents. "toolType" must be "clay_action"'],
     [tool({ ...SOQL }), 'has no "toolType" in its tools entry (it has only "actionKey", "actionPackageId")'],
     [tool({ tool_type: "clay_action", ...SOQL }), '(it has "tool_type": "clay_action" instead)'],
-    [tool({ toolType: "clay_action", action: "enrich-company", actionPackageId: "pkg_clay" }), 'has no "actionKey" in its tools entry (it has "action": "enrich-company" instead)'],
-    [tool({ toolType: "clay_action", actionKey: "enrich-company", packageId: "pkg_clay" }), 'has no "actionPackageId" in its tools entry (it has "packageId": "pkg_clay" instead)'],
-    [tool({ toolType: "clay_function", functionId: "t_1" }), 'has no "tableId" in its tools entry (it has "functionId": "t_1" instead)'],
+    [tool({ toolType: "clay_action", action: "enrich-company", actionPackageId: "pkg_clay" }), 'has no "actionKey" in its tools entry (it has "action" instead)'],
+    [tool({ toolType: "clay_action", actionKey: "enrich-company", packageId: "pkg_clay" }), 'has no "actionPackageId" in its tools entry (it has "packageId" instead)'],
+    [tool({ toolType: "clay_function", functionId: "t_1" }), 'has no "tableId" in its tools entry (it has "functionId" instead)'],
     [{ name: "Find account", nodeType: "tool", tool: SOQL }, 'has no "tools" (it has "tool" instead)'],
-    [{ name: "Score", nodeType: "subworkflow_call", workflowId: "wf_fn" }, 'has no "subworkflowId" (it has "workflowId": "wf_fn" instead)'],
-    [{ name: "Research", nodeType: "agent", claygentId: "c_1" }, 'has no "agentPrompt" and no "agentClaygentId" (it has "claygentId": "c_1" instead)'],
-    [{ name: "Find account", type: "tool", tools: [] }, 'has no "nodeType" (it has "type": "tool" instead)'],
-    [{ name: "Find email", nodeType: "waterfall", waterfallConfig: { providers: [{ id: "a", ...SOQL }, { id: "b", key: "find-email", actionPackageId: "p" }] } }, 'has no "actionKey" in provider 2 of its waterfallConfig (it has "key": "find-email" instead)'],
+    [{ name: "Score", nodeType: "subworkflow_call", workflowId: "wf_fn" }, 'has no "subworkflowId" (it has "workflowId" instead)'],
+    [{ name: "Research", nodeType: "agent", claygentId: "c_1" }, 'has no "agentPrompt" and no "agentClaygentId" (it has "claygentId" instead)'],
+    [{ name: "Find account", type: "tool", tools: [] }, 'has no "nodeType" (it has "type" instead)'],
+    [{ name: "Find email", nodeType: "waterfall", waterfallConfig: { providers: [{ id: "a", ...SOQL }, { id: "b", key: "find-email", actionPackageId: "p" }] } }, 'has no "actionKey" in provider 2 of its waterfallConfig (it has "key" instead)'],
+    [{ name: "Find account", nodeType: "tool", tools: [] }, 'the step "Find account" has an empty "tools". Give it one "tools" entry'],
+    [{ name: "Find email", nodeType: "waterfall", waterfallConfig: { providers: [] } }, 'has an empty "providers" in its waterfallConfig. List'],
+    [{ name: "Find email", nodeType: "waterfall", waterfall: { providers: [{ id: "a", ...SOQL }] } }, 'the step "Find email" has "waterfall" where "waterfallConfig" belongs. Write what it holds under "waterfallConfig"'],
+    [{ name: "Find email", nodeType: "waterfall" }, 'has no "waterfallConfig"'],
+    [tool({ toolType: "clay_action", ...SOQL, inputMapping: { domain: lit("a.example") } }), 'has "inputMapping" in its tools entry where "inputMappingConfig" belongs'],
+    [{ name: "Score", nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMapping: { a: lit("x") } }, 'has "inputMapping" where "inputMappingConfig" belongs'],
     [tool({ toolType: "clay_action", ...SOQL, inputMappingConfig: { domain: { kind: "static", value: "a.example" } } }), 'has no "type" for the input "domain" in its tools entry'],
   ] as [Body, string][]) expect(problems(body).join("\n")).toContain(says);
 });
@@ -67,7 +78,7 @@ test("a value that could be a secret or a text is never repeated", () => {
   const key = `sk_live_${"51H8xYzAbCdEfGhIjKlMnOpQr"}`;
   for (const value of [key, "call Pat Doe at home"]) {
     const [said] = problems(tool({ toolType: value, ...SOQL }));
-    expect(said).toContain('has a "toolType" that isn\'t one');
+    expect(said).toContain('has a "toolType" in its tools entry that isn\'t one');
     expect(said).not.toContain(value);
   }
 });
@@ -100,6 +111,15 @@ describe("why a test is refused", () => {
     expect(why({ nodeType: "tool", tools: [{ toolType: "clay_action", ...SOQL }] })).toEqual([]);
     const { nodeType, tools } = nodeFacts({ nodeType: "tool", tools: [{ type: "clay_action", ...SOQL }] });
     expect(nodeReach(nodeType!, tools)).toEqual({ inside: false, why: "holds a tool with no type or name that Greenware knows: Greenware can't tell what it reaches" });
+  });
+
+  test("a setting under a name Clay doesn't document is never read as a harmless lookup", () => {
+    for (const body of [{ nodeType: "waterfall", waterfall: { providers: [{ id: "a", ...SOQL }] } }, { nodeType: "tool", tools: [{ toolType: "clay_action", ...SOQL, inputMapping: { domain: lit("a.example") } }] }]) {
+      const found = why(body);
+      expect(found).toMatchObject([{ kind: "unsure", field: true }]);
+      expect(found[0]!.why).toContain(" belongs");
+      expect(leavesClay(found[0]!)).toBe(true);
+    }
   });
 
   test("one good provider doesn't clear a waterfall whose other one can't be read", () => {
@@ -255,7 +275,7 @@ describe("a play already past Build", () => {
     const [sent, ...more] = lists(playDir(t!.f, REF));
     expect(more).toEqual([]);
     expect(sent).toContain(`No test could run on a real record, because of this: the step "${STEP}"`);
-    expect(sent).toContain('has no "actionKey" in provider 1 of its waterfallConfig (it has "key": "enrich-company" instead)');
+    expect(sent).toContain('has no "actionKey" in provider 1 of its waterfallConfig (it has "key" instead)');
     expect(sent).toContain("is sent once");
     // The second time it goes on.
     expect((await spoiled()).stage).toBe("audit");
@@ -273,6 +293,116 @@ describe("a play already past Build", () => {
     expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "build", status: "ready" });
     // A play that says nothing of it (one an older Greenware brought here) opens as before.
     expect(confirmedOpening(t!.f, { ...play, untested: undefined }).join("\n")).not.toContain("runs no test");
+  }, 90_000);
+
+  test("a key, a random token or a password under a wrong name is repeated nowhere: not in the refusal, the play's files, Build's list or Gate B", async () => {
+    await atGateA();
+    const header = "q7Zt2mK9vXbR4nLwP8sD1fGh";
+    const key = "3f9c1e7ab24d4c0f9d5e6a7b8c9d0e1f";
+    const login = "pat.doe:Passw0rd";
+    const inWaterfall = (node: Body) => { Object.assign(node, { nodeType: "waterfall", waterfallConfig: { providers: [{ id: "a", actionPackageId: "pkg_clay", actionHeader: header }, { id: "b", actionPackageId: "pkg_clay", apiKey: key }] } }); delete node.tools; };
+    const inPrompt = (node: Body) => { Object.assign(node, { nodeType: "agent", prompt: login }); for (const k of ["tools", "code", "inputSchema"]) delete node[k]; };
+    const dir = playDir(t!.f, REF);
+    let other = "";
+    let builds = 0;
+    const run: Runner = { name: "refused", runStage: async (ctx) => {
+      if (ctx.stage === "verify") return nothingTested(ctx.dir);
+      const r = await scripted.runStage(ctx);
+      if (ctx.stage !== "build") return r;
+      const wf = builtIn(dir).workflowId;
+      const { nodes } = clay("human", ["workflows", "graph", "get", wf, "--mode", "full"]).json as { nodes: (Body & { name: string })[] };
+      other ||= nodes.find((n) => n.nodeType === "code")!.name;
+      // Simulated Clay refuses an agent with no prompt, so that one is met at Build, and again at Gate B.
+      if (++builds === 1) leftBehind(wf, other, inPrompt);
+      return r;
+    } };
+    const places: Record<string, string> = {};
+    const refusal = (name: string) => {
+      const wf = builtIn(dir).workflowId;
+      const { nodes } = clay("human", ["workflows", "graph", "get", wf, "--mode", "full"]).json as { nodes: { id: string; name: string }[] };
+      const r = clay("verify", ["workflows", "nodes", "test", wf, nodes.find((n) => n.name === name)!.id, "--inputs", "{}"]);
+      expect(r.exitCode).not.toBe(0);
+      return (r.stderr + r.stdout).replaceAll('\\"', '"');
+    };
+    /** What was said there names the field, so what is checked at the end is really the message. */
+    const names = (place: string, said: string, ...fields: string[]) => {
+      for (const field of fields) expect([place, said]).toEqual([place, expect.stringContaining(`it has "${field}" instead`)]);
+      places[place] = said;
+    };
+    await advance(t!.f, REF, { runner: run, maxSteps: 1 });
+    expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "build", status: "ready" });
+    names("Build's errors", loadPlay(t!.f, REF).attempts.at(-1)!.errors.join("\n"), "prompt");
+    names("a refusal for the agent", refusal(other), "prompt");
+    await advance(t!.f, REF, { runner: run, maxSteps: 1 });
+    expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "verify" });
+    leftBehind(builtIn(dir).workflowId, STEP, inWaterfall);
+    names("a refusal for the waterfall", refusal(STEP), "actionHeader", "apiKey");
+    expect(await advance(t!.f, REF, { runner: run, maxSteps: 1 })).toMatchObject({ stage: "build", buildLoops: 1 });
+    names("Build's list", lists(dir).join("\n"), "actionHeader", "apiKey");
+    leftBehind(builtIn(dir).workflowId, STEP, rightTool);
+    expect(await advance(t!.f, REF, { runner: run, maxSteps: 1 })).toMatchObject({ stage: "verify" });
+    leftBehind(builtIn(dir).workflowId, STEP, inWaterfall);
+    const play = await advance(t!.f, REF, { runner: run });
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    names("state.json's steps", play.untested!.steps.join("\n"), "actionHeader", "apiKey");
+    names("Gate B's opening", confirmedOpening(t!.f, play).join("\n"), "actionHeader", "apiKey");
+    leftBehind(builtIn(dir).workflowId, other, inPrompt);
+    names("Gate B's review", review(), "actionHeader", "apiKey", "prompt");
+    names("Gate B's opening for the agent", confirmedOpening(t!.f, { ...play, untested: untestedBecause(t!.f, play)! }).join("\n"), "prompt");
+    for (const x of readdirSync(dir, { recursive: true, withFileTypes: true })) if (x.isFile()) places[join(x.parentPath, x.name)] = readFileSync(join(x.parentPath, x.name), "utf8");
+    expect(Object.keys(places)).toEqual(expect.arrayContaining([join(dir, "state.json"), join(dir, "events.jsonl")]));
+    expect(places[join(dir, "events.jsonl")]).toContain("actionHeader");
+    for (const [place, said] of Object.entries(places)) for (const secret of [header, key, login, "Passw0rd"]) expect([place, said.includes(secret)]).toEqual([place, false]);
+  }, 90_000);
+
+  test("when the wrong field is inside a function the play calls, Gate B prints a way on that Build isn't asked to take", async () => {
+    await atGateA();
+    await advance(t!.f, REF, { runner: scripted });
+    const wf = builtIn(playDir(t!.f, REF)).workflowId;
+    const at = join(t!.f.root, ".greenware/twin/state.json");
+    const state = JSON.parse(readFileSync(at, "utf8")) as { workflows: Record<string, Body & { nodes: Body[]; snapshots: Body[] }> };
+    const own = state.workflows[wf]!;
+    const inner = [{ ...own.nodes[0], id: "nd_inner", name: "Look up owner", nodeType: "tool", tools: [{ type: "clay_action", ...SOQL }], incomingEdges: [] }];
+    state.workflows.wf_fn = { ...structuredClone(own), id: "wf_fn", name: "Owner of", nodes: inner, triggers: [], snapshots: [{ ...own.snapshots[0], id: "snap_fn" }], publishedSnapshotId: "snap_fn", publishedGraphs: { snap_fn: { nodes: inner, triggers: [] } } };
+    writeFileSync(at, JSON.stringify(state));
+    leftBehind(wf, STEP, (node) => { Object.assign(node, { nodeType: "subworkflow_call", subworkflowId: "wf_fn" }); delete node.tools; });
+    const text = review();
+    expect(text).toContain('calls the function wf_fn, whose step "Look up owner" is a step Greenware can\'t read, so it can\'t tell what it does: it has no "toolType" in its tools entry');
+    expect(text).toContain("Build can't change a function this play calls. Correct the wrongly named field in wf_fn in Clay, publish that function, then have its steps tested: gw reject acme/wrong-field --gate B --to verify --comment \"test it now\"");
+    expect(text).not.toContain("--to build --comment \"Correct the wrongly named field");
+    const refused = clay("verify", ["workflows", "nodes", "test", wf, stepOf(wf).id, "--inputs", "{}"]);
+    expect(refused.stderr).toContain("Build can't correct a field inside a function (wf_fn)");
+    expect(refused.stderr).not.toContain("is Build's to correct");
+    // The way on works: Verify starts, and once the function is corrected and published nothing keeps a test off it.
+    decideGate(t!.f, REF, { gate: "B", decision: "rejected", to: "verify", comment: "test it now" });
+    expect(loadPlay(t!.f, REF)).toMatchObject({ stage: "verify", status: "ready" });
+    const fixed = JSON.parse(readFileSync(at, "utf8")) as { workflows: Record<string, { nodes: Body[]; publishedSnapshotId: string; publishedGraphs: Record<string, unknown>; snapshots: Body[] }> };
+    const fn = fixed.workflows.wf_fn!;
+    const right = inner.map((n) => ({ ...n, tools: [{ toolType: "clay_action", ...SOQL }] }));
+    Object.assign(fn, { nodes: right, publishedSnapshotId: "snap_fn2", snapshots: [{ ...fn.snapshots[0], id: "snap_fn2" }, ...fn.snapshots], publishedGraphs: { ...fn.publishedGraphs, snap_fn2: { nodes: right, triggers: [] } } });
+    writeFileSync(at, JSON.stringify(fixed));
+    expect(untestedBecause(t!.f, loadPlay(t!.f, REF))).toBeNull();
+  }, 90_000);
+
+  test("when Clay doesn't show the draft, Gate B says it can't tell why nothing was tested, never that nothing is wrong", async () => {
+    await atGateA();
+    const run: Runner = { name: "refused", runStage: async (ctx) => (ctx.stage === "verify" ? nothingTested(ctx.dir) : scripted.runStage(ctx)) };
+    const play = await advance(t!.f, REF, { runner: run });
+    expect(play).toMatchObject({ stage: "gate_b", status: "gate" });
+    // A read that Clay answers with an error, one that gets no answer, and one that throws, because the client's file can't be read.
+    const settings = join(t!.f.root, "clients/acme/client.yaml");
+    const sound = readFileSync(settings, "utf8");
+    for (const answer of ["exit 1", "echo 'fetch failed' >&2; exit 5", null]) {
+      process.env.GW_CLAY_BIN = fakeClayBin(t!.f.root, `"workflows graph") ${answer ?? "exit 1"};;`);
+      if (answer === null) writeFileSync(settings, "{");
+      t!.f.config.clay = "live";
+      const why = untestedBecause(t!.f, play);
+      t!.f.config.clay = "twin";
+      delete process.env.GW_CLAY_BIN;
+      writeFileSync(settings, sound);
+      expect(why).toMatchObject({ unread: true, steps: [], fixes: [] });
+      expect(confirmedOpening(t!.f, { ...play, untested: why! }).join("\n")).toContain("Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records.");
+    }
   }, 90_000);
 
   test("with no build loop left, it goes on to Gate B, which says why", async () => {
@@ -308,6 +438,11 @@ test("the command printed for a signal's untested events is one that can work, o
   const ref = "acme/p";
   expect(testableCommand(ref, `The step "Look up" is a step Greenware can't read, so it can't tell what it does: it has no "toolType" in its tools entry`)).toBe(sendBackCommand(ref, ["field"]));
   expect(testableCommand(ref, 'The step "Tell sales" writes or sends outside Clay (slack-send), and the tested draft doesn\'t hold it off, so a test would really do it')).toBe(sendBackCommand(ref, ["gate"]));
+  // One inside a function isn't Build's, and a step's own name decides nothing.
+  const inside = (name: string) => `The step "Owner" calls the function wf_fn, whose step "${name}" is a step Greenware can't read, so it can't tell what it does: it has an empty "tools"`;
+  expect(testableCommand(ref, inside("Look up"))).toBe('Build can\'t change a function this play calls. Correct the wrongly named field in wf_fn in Clay, publish that function, then: gw reject acme/p --gate B --to verify --comment "test it now"');
+  expect(wrongFields(`${inside("Look up")}\n${inside("X").replace("wf_fn", "wf_b")}\nis a step Greenware can't read`)).toEqual({ own: true, functions: ["wf_fn", "wf_b"] });
+  expect(wrongFields('runs "x is a step Greenware can\'t read", which only reads')).toEqual({ own: false, functions: [] });
   // Nobody can settle these, and a live-run check before one gets nothing tested.
   for (const why of ['runs the action "acme-lookup", and Greenware can\'t tell whether it only reads: it isn\'t in the list', "may write or send (use-ai): Greenware can't prove it only reads"]) expect(testableCommand(ref, `The step "X" ${why}`)).toBeUndefined();
 });

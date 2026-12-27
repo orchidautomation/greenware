@@ -1,3 +1,4 @@
+import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
@@ -21,7 +22,7 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsAsked, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -80,7 +81,8 @@ import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
 import { blockedBuildStop, buildStopBeforeAgent, failedRulings, readAsLaunch, reopenedIds, reopenedLine, ruledBefore, settledIds, settledItems, settledPrompt, todoCannotStop, todoNamedIn, underRuling, untrueReasons } from "./blocked-build.ts";
 import { asidePrompt, decisionErrors, decisionsFile, gateDecisions, PLANNER_FILE, plannerWrote, putAside, putBackDecisions, renderDecisions } from "./gate-decisions.ts";
-import { askForReps, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread } from "./play-reps.ts";
+import { beforeRun } from "./kept-out.ts";
+import { askForReps, keepRepsOut, leadPlan, repsMissing, repsPlanErrors, repsPrompt, repsUnread, takeOffNeeded } from "./play-reps.ts";
 import { loginLinkErrors } from "./login-links.ts";
 import { openPlanErrors, SETTINGS_FILE, SETTINGS_NODE, settingsCode, settingsGraphErrors, settingsOutputs } from "./open-settings.ts";
 import { plannedUnder } from "./gate-replan.ts";
@@ -921,7 +923,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     // So it does, once for each plan, of what it can fix when that kept every test off the real records (ORCHID-796).
     const untested = readJson(join(dir, "verification.json"), Verification).realRecordsTested ? null : untestedBecause(f, play);
     const send = !!untested?.causes.length && !noBuildLoopLeft(f, play) && play.untestedSent !== planHash(f, play);
-    play = savePlay(f, { ...play, untested: untested ? { snapshotId: untested.snapshotId, steps: untested.steps, fixes: untested.fixes } : undefined, ...(send ? { untestedSent: planHash(f, play) } : {}) });
+    play = savePlay(f, { ...play, untested: untested ? { snapshotId: untested.snapshotId, steps: untested.steps, fixes: untested.fixes, ...(untested.unread ? { unread: true } : {}) } : undefined, ...(send ? { untestedSent: planHash(f, play) } : {}) });
     const causes = send ? untested!.causes.map((x) => `No test could run on a real record, because of this: ${x}`) : [];
     const note = [firstStep?.note, ...(send ? ["What kept the tests off the real records is sent once: if a test is still refused after this, Gate B says that nothing was tested on real records, and why."] : [])].filter(Boolean).join("\n\n");
     if (fixable.length || firstStep || send) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...causes, ...fixable], note || undefined, Boolean(firstStep) && !fixable.length && !send);
@@ -1029,6 +1031,7 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
   refuseSecrets(d.comment, "--comment", d.vouched);
+  refuseAdvice(d.comment, "--comment");
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 
@@ -1476,6 +1479,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       return setStatus(f, play, "blocked", missing.message);
     }
   }
+  takeOffNeeded(f, play);
   if (def.system) {
     const system = () => {
       run.lease.heartbeat(); // a system stage runs synchronously: start it with a fresh heartbeat
@@ -1684,7 +1688,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     for (const name of stamped.keys()) stamped.set(name, sha256([readFileSync(join(dir, name), "utf8")]));
   }
   agentRan = !recheck;
+  const filesBefore = beforeRun(ctx.dir);
+  // A run that was killed left files nobody looked at.
+  const killed = play.attempts.slice(0, -1).reverse();
+  const unseen = killed.slice(0, Math.max(0, killed.findIndex((a) => a.outcome !== "interrupted"))).at(-1)?.startedAt;
   const result: StageRunResult = recheck ? { ok: true } : await runner.runStage(ctx);
+  // However the run ended, what it wrote is on disk, and the person may commit it now.
+  const keepOut = () => keepRepsOut(f, play, filesBefore, unseen ? Date.parse(unseen) : undefined);
   // Holdouts are Verify's while its agent runs, and no longer: however the run ended, the copy leaves the play folder
   // (a stopped Verify can wait days on a person while another play of the client builds next to it).
   if (play.stage === "verify") rmSync(join(dirs.client, "gold"), { recursive: true, force: true });
@@ -1694,10 +1704,12 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     const cur = loadPlay(f, ref);
     const i = findAttempt(cur, key);
     if (i < 0 || cur.attempts[i]!.endedAt || !run.lease.held()) return cur;
+    keepOut();
     const why = run.signal.reason instanceof Error ? run.signal.reason.message : typeof run.signal.reason === "string" ? run.signal.reason : (result.error ?? "the run was stopped");
     return closeInterrupted(f, cur, why, false);
   }
   play = ownedPlay(f, ref, run, key);
+  keepOut();
   if (play.attention) play = savePlay(f, { ...play, attention: undefined });
   // Before anything else, so a tampered file is put back even when the run itself failed.
   const answerErrors = [...guardPersonAnswers(play.stage, ctx.dir, questionsBefore), ...guardPersonRows(ctx.dir, personRows), ...guardDecisions(play, ctx.dir, decisionsBefore)];
@@ -1864,7 +1876,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
-  if (play.stage === "clarify") questionsAsked(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
@@ -1920,7 +1931,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
-    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
+    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(f, play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
   const waiting = from ? [] : awaitingRuling(f, play);
@@ -1955,14 +1966,17 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
     if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
     if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
-    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(play)}`);
+    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(f, play)}`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
   if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
-  // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
+  // Starting over at Clarify (or before it) gives Clarify a fresh round budget, and it may ask something else.
   const freshRounds = from === "decompose" || from === "clarify";
-  if (freshRounds) clearRounds(playDir(f, play));
+  if (freshRounds) {
+    clearRounds(playDir(f, play));
+    questionsMayChange(f, play);
+  }
   const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};

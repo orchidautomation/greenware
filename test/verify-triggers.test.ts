@@ -9,7 +9,9 @@ import { createPlay, loadPlay, playDir, refString } from "../src/core/play.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { holdsTestDataset, TEST_DATASET_TRIGGERS } from "../src/core/trigger-plan.ts";
 import { everyPage, readTriggerType, verifyRows, verifyRunEvidence } from "../src/core/verify-evidence.ts";
+import { confirmedChecks, confirmedInShort, confirmedLines } from "../src/core/confirmed.ts";
 import { expectedStopLines, lineThatAsks } from "../src/core/expected-stops.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 /** ORCHID-410: Verify reads test rows only from the triggers Clay gives a test dataset, and skips the rest. */
@@ -229,8 +231,12 @@ async function stepPass(cite: "Enrich" | "Score", enrich: object, by: "rows" | "
     { id: "A2", status: "unverified", evidence: "x" },
     { id: "A3", status: "unverified", evidence: "x" },
   ] }));
-  return (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
+  const errors = (await verifyRunEvidence(f, loadPlay(f, ref))).join("\n");
+  /** What Gate B shows of the play, in its opening and in the review file. */
+  lastGateB = () => ({ opening: confirmedLines(f, loadPlay(f, ref)), review: gateReviewLines(f, loadPlay(f, ref), "B"), short: confirmedInShort(confirmedChecks(f, ref)!) });
+  return errors;
 }
+let lastGateB: () => { opening: string[]; review: { text: string; tone?: string }[]; short: string[] };
 /** Gives back an input it never declares: `v` is empty, which real Clay refuses, unless a test types one in. */
 const BLIND = { code: 'def handler(context):\n    return {"v": context.get_input("v")}\n', outputSchema: { v: "string" } };
 const SOUND = { code: 'def handler(context):\n    return {"v": "x"}\n', outputSchema: { v: "string" } };
@@ -272,8 +278,8 @@ test("a node test that failed last is no proof, whatever an earlier one said (OR
   expect(await stepPass("Enrich", divides, "node test", (test) => { test(...crash!); test(...good!); })).toBe("");
 }, 60_000);
 
-/** Stops on a failed lookup, crashes on a zero, and otherwise works. */
-const GUARDED = { code: 'def handler(context):\n    if context.get_input("failed"):\n        raise ValueError("the account lookup failed, so nothing goes on")\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: "string" } };
+/** Stops on a failed lookup, crashes on a zero or on a lookup without an owner, and otherwise works. */
+const GUARDED = { code: 'def handler(context):\n    if context.get_input("found") is not None:\n        return {"v": context.get_input("found")["owner"]}\n    if context.get_input("said"):\n        raise ValueError("the call was refused: " + "".join(context.get_input("said")))\n    if context.get_input("failed"):\n        raise ValueError("the account lookup failed, so nothing goes on")\n    return {"v": str(1 / context.get_input("n"))}\n', outputSchema: { v: "string" } };
 const PLAN = "# Plan\n\n17. Code: `Score`. Never stops the run.\n18. Code: `Enrich`. Reads the lookup.\n   A failed lookup stops the run here, with the reason.\n19. Tool: `Send it`. An error here is held.\n";
 const ASKS = "A failed lookup stops the run here";
 const SAYS = "the account lookup failed";
@@ -296,11 +302,23 @@ test("a stop the plan asks for, declared by Verify, doesn't count against the st
   expect(await pass([STOPS], STOPS)).toContain("A1 can't pass: the only tests of it on this draft are ones it was meant to stop in, and no test shows it working");
 }, 100_000);
 
-test("Gate B says which step was meant to stop, and the line must be about that step (ORCHID-796)", () => {
-  const stop = { nodeId: "nd_1", says: SAYS, line: ASKS };
-  expect(expectedStopLines({ expectedStops: [{ ...stop, runId: "wfr_1" }, { ...stop, runId: "wfr_2" }] }, new Map([["nd_1", "Enrich"]]))).toEqual([
-    `"Enrich" was meant to stop in 2 tests on made-up inputs, and did, as the approved plan asks: "${ASKS}".`,
+const CLAIM = "That the two belong together is the agent's claim: Greenware can't tell whether this error is the stop the plan means.";
+
+test("the line that asks for a stop must be about that step, and must not ask for the opposite (ORCHID-796)", () => {
+  const stop = { nodeId: "nd_1", says: SAYS, line: ASKS, error: "ValueError: the account lookup failed" };
+  const names = new Map([["nd_1", "Enrich"]]);
+  expect(expectedStopLines({ expectedStops: [{ ...stop, runId: "wfr_1" }, { ...stop, runId: "wfr_2" }] }, names)).toEqual([
+    `To check: "Enrich" stopped in 2 tests on made-up inputs, and Verify says it was meant to. The line it quotes from the approved plan or contract: "${ASKS}". The error it stopped with: "ValueError: the account lookup failed". ${CLAIM}`,
   ]);
+  // Two errors under one line are two things to check, and a long line is shown whole.
+  const long = `${"When the lookup of the account gives no answer at all, ".repeat(12)}the run stops here`;
+  const two = expectedStopLines({ expectedStops: [{ ...stop, line: long, runId: "wfr_1" }, { ...stop, line: long, error: undefined, runId: "wfr_2" }] }, names);
+  expect(two).toHaveLength(2);
+  for (const l of two) expect(l).toContain(`"${long}"`);
+  expect(two[1]).toContain("Greenware kept no error of it: gw clay workflows runs get wfr_2 --nodes shows it.");
+  const about = (line: string) => lineThatAsks(line, "Enrich", `1. Code: \`Enrich\`. ${line}.`, { assertions: [] });
+  for (const line of ["A failed lookup must never stop the run", "If the lookup fails, leave the owner blank and go on", "An error here doesn't end the run", "A failed lookup is not an error", "When it fails, the run continues"]) expect([line, about(line)]).toEqual([line, null]);
+  for (const line of ["A failed lookup stops the run here, and nothing goes on", "When the lookup does not answer, the step fails", "An empty list ends the run", "Without an owner the step stops"]) expect([line, about(line)]).toEqual([line, "plan.md"]);
   const none = { assertions: [] };
   expect(lineThatAsks(ASKS, "Enrich", PLAN, none)).toBe("plan.md");
   expect(lineThatAsks(ASKS, "Send it", PLAN, none)).toBeNull();
@@ -324,6 +342,41 @@ test("a declared stop holds only when the step stopped that way and the plan ask
     expect(all[i]).toMatch(says);
     expect(all[i]).not.toContain("division");
   }
+}, 100_000);
+
+test("Gate B shows each declared stop with the whole line and the real error, as the agent's claim for a person to check (ORCHID-796)", async () => {
+  const [KEY_ERROR, ZERO] = ['{"found":{}}', '{"n":0}'];
+  const declared = async (line: string, input: string, says: string) => {
+    let runId = "";
+    const errors = await stepPass("Enrich", GUARDED, "node test", (test) => { runId = test("--inputs", input); test("--inputs", WORKS!); },
+      () => ({ plan: `# Plan\n\n1. Code: \`Enrich\`. ${line}.\n`, expectedStops: [{ runId, says, line, error: "written by the agent" }] }));
+    return { errors, ...(errors ? {} : lastGateB()) };
+  };
+  const never = "A failed lookup must never stop the run";
+  const goOn = "If the lookup fails, leave the owner blank and go on";
+  // Plainly the opposite: refused, so it never reaches Gate B.
+  for (const line of [never, goOn]) expect((await declared(line, KEY_ERROR!, "KeyError")).errors).toContain("It isn't there, or it says the opposite");
+  // The word check passes these, and the person sees that the line and the error have nothing to do with each other.
+  for (const [line, input, says, real] of [[ASKS, ZERO!, "division by zero", "division by zero"], ["If the lookup fails, leave the owner blank", KEY_ERROR!, "KeyError", "KeyError: 'owner'"]] as const) {
+    const { errors, opening, review } = await declared(line, input, says);
+    expect(errors).toBe("");
+    const shown = opening!.filter((l) => l.startsWith("To check: "));
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toContain(`To check: "Enrich" stopped in 1 test on made-up inputs, and Verify says it was meant to. The line it quotes from the approved plan or contract: "${line}". The error it stopped with: "`);
+    expect(shown[0]).toContain(real);
+    expect(shown[0]).toEndWith(CLAIM);
+    expect(opening!.join("\n")).not.toContain("written by the agent");
+    expect(review!.find((l) => l.text === shown[0])).toMatchObject({ tone: "warn" });
+  }
+  // Had the word check missed those two as well, Gate B would show them the same way.
+  for (const line of [never, goOn]) expect(expectedStopLines({ expectedStops: [{ nodeId: "nd_1", runId: "wfr_1", says: "KeyError", line, error: "KeyError: 'owner'" }] }, new Map([["nd_1", "Enrich"]]))[0])
+    .toBe(`To check: "Enrich" stopped in 1 test on made-up inputs, and Verify says it was meant to. The line it quotes from the approved plan or contract: "${line}". The error it stopped with: "KeyError: 'owner'". ${CLAIM}`);
+  expect(lastGateB().short).toContain("1 failed step test to check: Verify says it was meant to stop");
+  // A secret in the error is never kept.
+  const secret = await declared(ASKS, JSON.stringify({ said: ["sk_live", "_51H8xYzAbCdEf", "GhIjKlMnOpQr"] }), "the call was refused");
+  expect(secret.errors).toBe("");
+  expect(secret.opening!.join("\n")).toContain("its error holds what looks like a secret, so it isn't shown here");
+  expect(JSON.stringify(secret)).not.toContain("51H8xYz");
 }, 100_000);
 
 test("a list whose cursors go round is read once and ends (ORCHID-782)", () => {
