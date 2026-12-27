@@ -363,6 +363,9 @@ const assumedPart = (n = 0): string => (round(n) ? `, ${round(n)} of them assume
 
 export const testMoreCommand = (ref: PlayRef, add?: number): string => `gw test-more ${refString(ref)}${add ? ` --credits ${add}` : ""}`;
 
+/** One of `sampleLines`, in a message that joined them with others. */
+export const isSampleLine = (part: string): boolean => /^(?:Tested on|Testing stopped at) /.test(part);
+
 /** How many records were tested, of how many. Only a record shown to be in the source counts as one of it. */
 function testedLine(s: Sample, tested: number, fromSource: number | undefined): string[] {
   if (!tested) return [];

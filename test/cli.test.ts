@@ -328,7 +328,11 @@ test("gw approve --gate B refuses while v1 of the same workflow stays published,
   expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Pilot without a backtest", "--ack-no-standards").out).toContain("done");
   gw("idea", "acme", "change Closed-won lookalikes to the last 30 days", "--id", "p-02");
   gw("answer", "acme/p-02", "--defaults");
-  expect(gw("approve", "acme/p-02", "--gate", "A", "--waive-gold", "No labels for this pilot").out).toContain("--ack-live wf_twin1");
+  // All that approving needs is there, before how much was tested, and never counted under "n more" (ORCHID-799).
+  const landed = gw("approve", "acme/p-02", "--gate", "A", "--waive-gold", "No labels for this pilot").out;
+  const places = ["--accept-unverified", "--ack-no-standards", "--ack-live wf_twin1", "Tested on"].map((x) => landed.indexOf(x));
+  expect(places.every((x) => x > 0)).toBe(true);
+  expect(Math.max(...places.slice(0, 3))).toBeLessThan(places[3]!);
   const show = gw("show", "acme/p-02");
   expect(show.out.replace(/\n +/g, " ")).toContain("stays published next to the new workflow");
   const refused = gw("approve", "acme/p-02", "--gate", "B", "--accept-unverified", "Pilot without a backtest");

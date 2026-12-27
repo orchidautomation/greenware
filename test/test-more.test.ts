@@ -1,9 +1,11 @@
-import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { cpSync, existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clayxTestData } from "../src/clay/clayx.ts";
-import { advance } from "../src/core/engine.ts";
+import { confirmedChecks, confirmedInShort, confirmedOpening } from "../src/core/confirmed.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
+import * as fsutil from "../src/core/fsutil.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { creditLimit } from "../src/core/meter.ts";
@@ -135,4 +137,51 @@ test("the command says how much more it may spend, and in which workspace, befor
   const out = await new Response(proc.stdout).text() + await new Response(proc.stderr).text();
   expect(out).toContain("These tests may spend up to 360 more credits in the Clay workspace ");
   expect(out).toContain(clayWorkspaceId!);
+});
+
+test("a check that failed is still said to have failed at Gate B when a later report only calls it unproven, until a run proves it", async () => {
+  const FAILED = "A4 failed in an earlier test, and no test has shown it working since.";
+  // A retry goes on in the same round, which has no rows left to run here: its report proves nothing new.
+  for (const [goOn, passes] of [[() => testMore(t.f, ref, { credits: 100 }), ["A1", "A3"]], [() => resetForRetry(t.f, ref), []]] as [() => void, string[]][]) {
+    t?.cleanup();
+    ({ t, ref } = await approved(13));
+    t.f.config.maxBuildLoops = 0;
+    expect(where(await verify(["A1", "A3"], { fails: ["A4"], says: "the row of pat.doe@example.com finished the step" }))).toBe("verify manual");
+    goOn();
+    const seen: Seen[] = [];
+    let play = await verify(passes, {}, seen);
+    expect([where(play), report().verdicts.find((v) => v.id === "A4")!.status]).toEqual(["gate_b gate", "unverified"]);
+    expect(seen[0]!.prompt).toContain("## Failed in an earlier test\n\nA4 failed");
+    expect(confirmedOpening(t.f, play)).toContain(FAILED);
+    expect(play.statusMessage).toContain(FAILED);
+    expect(confirmedInShort(confirmedChecks(t.f, play)!)).toContain("1 check failed in an earlier test and isn't proven since");
+    expect(file("state.json")).not.toContain("pat.doe");
+    // Once more without a proof: it stays. With one: it is gone.
+    testMore(t.f, ref, { credits: 100 });
+    play = await verify(["A1", "A3"]);
+    expect(confirmedOpening(t.f, play)).toContain(FAILED);
+    testMore(t.f, ref, { credits: 100 });
+    play = await verify(["A1", "A3", "A4"]);
+    expect([where(play), play.failedChecks]).toEqual(["gate_b gate", undefined]);
+    expect(confirmedOpening(t.f, play).join(" ")).not.toContain("A4 failed");
+  }
+}, 180_000);
+
+test("from Gate B, the play is saved once: at no moment does it say it waits at a gate it has left", async () => {
+  ({ t, ref } = await approved(13));
+  await verify(["A1", "A3"]);
+  const states = new Set<string>();
+  const look: PlayRef = { client: ref.client, get id() {
+    const { stage, status } = JSON.parse(file("state.json"));
+    states.add(`${stage} ${status}`);
+    return ref.id;
+  } } as PlayRef;
+  const write = spyOn(fsutil, "writeAtomic");
+  try {
+    testMore(t.f, look, { credits: 100 });
+    for (const [path, text] of write.mock.calls) if (String(path).endsWith("state.json")) { const { stage, status } = JSON.parse(String(text)); states.add(`${stage} ${status}`); }
+  } finally {
+    write.mockRestore();
+  }
+  expect([...states].sort()).toEqual(["gate_b gate", "verify ready"]);
 });

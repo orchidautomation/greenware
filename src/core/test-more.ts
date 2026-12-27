@@ -2,7 +2,7 @@ import { resetHeld } from "./engine.ts";
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso } from "./fsutil.ts";
 import { withPlayLease } from "./lease.ts";
-import { appendEvent, assertNotRetired, loadPlay, type PlayRef, refString, savePlay, setStatus } from "./play.ts";
+import { appendEvent, assertNotRetired, loadPlay, type PlayRef, refString, setStatus } from "./play.ts";
 import { refuseInStage } from "./questions.ts";
 import { oneLine } from "./reasons.ts";
 import { awaitingRuling } from "./rulings.ts";
@@ -52,7 +52,8 @@ export function testMore(f: Factory, ref: PlayRef, d: { credits?: number; by?: s
       verifiedReportHash: undefined,
     };
     const proven = kept.proven.length;
-    return setStatus(f, savePlay(f, next), "ready", `Testing goes on${d.credits ? ` with ${d.credits} more credits` : ""}: ${proven ? `${proven} check${proven === 1 ? "" : "s"} proven so far ${proven === 1 ? "stays" : "stay"} proven` : "nothing was proven yet"}`);
+    // Saved once, with its message: a play cut off between two saves would say it is at a gate it has left.
+    return setStatus(f, next, "ready", `Testing goes on${d.credits ? ` with ${d.credits} more credits` : ""}: ${proven ? `${proven} check${proven === 1 ? "" : "s"} proven so far ${proven === 1 ? "stays" : "stay"} proven` : "nothing was proven yet"}`);
   });
 }
 

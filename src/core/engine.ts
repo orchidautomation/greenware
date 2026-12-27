@@ -103,6 +103,7 @@ import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { untestedBecause } from "./untested.ts";
+import { failedPrompt, failedSoFar } from "./failed-checks.ts";
 import { endSample, samplePrompt, startSample, stillProven } from "./test-sample.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -910,7 +911,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     });
   }
   if (play.stage === "verify") {
-    play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play), testSample: endSample(f, play) });
+    play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play), testSample: endSample(f, play), failedChecks: failedSoFar(f, play) });
     applyVerification(f, play);
     const ruled = carryRulings(f, play, humanFindings(f, play), loadApproval(f, play, "A")?.artifactHash, reopenedIds(f, play));
     play = ruled.play;
@@ -1339,7 +1340,7 @@ function stageAddendum(f: Factory, play: PlayState): string {
     // A signal trigger's rows are the events the engine already added (made-events.ts); the agent adds the others.
     const signals = play.stage === "verify" && needsSignalEvents(f, play) ? (loadPrereqs(dir)?.triggers ?? []).filter((t) => t.type === SIGNAL_EVENT_TRIGGER).map((t) => t.name) : [];
     const rows = play.stage === "verify" && play.deliverable === "workflow" ? testRowsPrompt(testRowsFor(f, play).filter((x) => !signals.includes(x.trigger)), "verify") + madeEventsPrompt(f, play) : "";
-    return (play.stage === "verify" ? confirmGuide(f, play) + samplePrompt(f, play) : "") + rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
+    return (play.stage === "verify" ? confirmGuide(f, play) + samplePrompt(f, play) + failedPrompt(f, play) : "") + rows + keptSignalsPrompt(f, play) + settledPrompt(settledItems(f, play), play.stage);
   }
   if (play.stage === "document") {
     const tested = testedOnMade(f, play);

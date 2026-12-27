@@ -1169,7 +1169,7 @@ Testing stopped at the credits this round of tests could use (240 of 260), with 
 it too and keep what is proven: gw test-more acme/lookalikes-01 --credits 100
 ```
 
-[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice, and rows you required with `--rows` stay required until a report with them is accepted. A check whose test rows were deleted meanwhile is tested again. Before it starts, it says what it may spend, and where:
+[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice, and rows you required with `--rows` stay required until a report with them is accepted. A check whose test rows were deleted meanwhile is tested again. One that failed earlier is tested first, and until a run proves it, Gate B says so, also after a `gw retry`: `A4 failed in an earlier test, and no test has shown it working since.` Before it starts, it says what it may spend, and where:
 
 ```txt
 These tests may spend up to 360 more credits in the Clay workspace "Acme" (ws_123).

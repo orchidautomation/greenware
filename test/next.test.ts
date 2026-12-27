@@ -227,4 +227,10 @@ test("a long gate message is shortened, but never by a line that names a flag th
   const p = play("gate_b", "gate", ["Gate B: nothing confirmed", ...facts, "still live next to this one: approve with --ack-live wf_1", "one more fact"].join(" · "));
   const lines = detailLines(p, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim());
   expect(lines).toEqual([...facts.slice(0, 3).map((x) => `· ${x}`), "· still live next to this one: approve with --ack-live wf_1", `· 2 more: gw show acme/${p.id}`]);
+  // What approving needs stands before how much was tested, however late the message says it; the way to test more stays too.
+  const [tested, stopped] = ["Tested on a sample: 9 of the 4,000 people in the source.", "Testing stopped at the most records one round may test, with A4 not proven. To test it too and keep what is proven: gw test-more acme/x --credits 20"];
+  const at = play("gate_b", "gate", ["Gate B: 2 of 4 checks", "It stopped at \"Enrich\"", tested, stopped, ...facts, '--accept-unverified "<reason>" required', "still live next to this one: approve with --ack-live wf_1"].join(" · "));
+  expect(detailLines(at, 200, 3).map((l) => l.replace(/\x1b\[\d+m/g, "").trim())).toEqual([
+    '· It stopped at "Enrich"', '· --accept-unverified "<reason>" required', "· still live next to this one: approve with --ack-live wf_1", `· ${stopped}`, `· 5 more: gw show acme/${at.id}`,
+  ]);
 });
