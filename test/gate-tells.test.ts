@@ -28,8 +28,9 @@ import type { Runner } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
 import { factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
 
-const runner = new ScriptedRunner("lookalikes");
+/** That no tested row reached a rep, where Gate B says so; who got them comes after these lines. */
 const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };
+const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };
 const A: GateDecision = { gate: "A", decision: "approved" };
 const B: GateDecision = { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true };

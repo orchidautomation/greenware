@@ -67,6 +67,13 @@ cd ~/agency-practice
 gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example
 gw client login kestrel                 # simulated: pins a workspace without a sign-in
 gw client research kestrel
+```
+
+That ends with kestrel's page. In a terminal it stops at each screenful: press Enter until you are back at the prompt. Then paste the rest:
+
+<!-- walkthrough: two-clients-rest -->
+
+```bash
 gw client standards kestrel --accept
 gw client add orbitly --name 'Orbitly' --domain orbitly.example
 gw client login orbitly

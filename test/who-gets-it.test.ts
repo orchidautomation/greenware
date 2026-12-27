@@ -11,7 +11,6 @@ import { readRep, saveReps } from "../src/core/reps.ts";
 import { confirmedOpening } from "../src/core/confirmed.ts";
 import { gateReviewLines, gateSummary, type ReviewLine } from "../src/core/review.ts";
 import { planSendErrors } from "../src/core/send-to.ts";
-import { renderPlay } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type Extra, handoffPlay } from "./handoff-play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -78,7 +77,7 @@ async function toGateB(shape: Parameters<typeof handoffPlay>[0]) {
 }
 
 test("the Slack play: both gates say who gets each message, and Build passes the first time", async () => {
-  const { atA, atB, lines, built } = await toGateB({});
+  const { atA, atB, lines } = await toGateB({});
   expect(atA).toEqual([{ text: "Handoff → rep, as the client's rep list says, or nobody" }, { text: "Tell the team → fixed: C0SALES" }, SEED, LOOKS]);
   expect(atB).toEqual([
     { text: "Handoff → rep, `recipient` = `send_to_email`." }, { text: "Tell the team → fixed: C0SALES, `targetSlackChannel` = C0SALES." },

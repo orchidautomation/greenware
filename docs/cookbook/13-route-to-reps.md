@@ -122,17 +122,29 @@ A command you copied before the list changed is refused once. The refusal shows 
 gw: Gate A changed since you reviewed it. acme's rep list changed, and with it what Gate A asks about their reps or who gets the work. Review it again with gw show acme/reps-01, then approve with the hash it prints (…). Nothing was approved.
 ```
 
+Under it stands everyone the new command saves or hands work to, in full: name, work email, and who takes over from someone who left. What changed since the review you read has the earlier version beside it:
+
+```text
+Who gets the work, and whom a yes saves:
+  Clay says owner 005SIM000000101AAA is Ana Novak, ana@acme.example, active (was Riley Novak, riley@acme.example, active) (17 won and 8 open deals); nobody has confirmed it. A yes saves them as active
+  Pat Osei left, so every account they own goes to Ana Novak, ana@acme.example (was Pat Osei, left. Riley Novak, riley@acme.example, takes over) (3 won and 1 open deal there), before any split or other rule of the plan. To change it: gw client reps acme
+```
+
+The same goes for a first approval without `--expect`: if a yes saves names from Clay, or the list changed since the plan was made, you see the names first and approve with the command under them.
+
 What you typed with it is repeated there, so you don't lose an answer to another question. The other questions keep their numbers.
 
 When the list sends the accounts of someone who left to one person, Gate A says that too, because it goes ahead of a split or any other rule in the plan:
 
 ```text
-owner 005SIM000000103AAA left, so every account they own goes to Riley Novak (17 won and 8 open deals there), before any split or other rule of the plan. To change it: gw client reps acme
+owner 005SIM000000103AAA left, so every account they own goes to Riley Novak, riley@acme.example (17 won and 8 open deals there), before any split or other rule of the plan. To change it: gw client reps acme
 ```
 
 To have those accounts split like the ones nobody owns, change the list or the plan before you approve.
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
+
+A rejection saves nobody on the list, and its comment is kept in the play, which is committed. So `gw reject` leaves out an answer that says who the reps are, says so, and keeps your reason. The `gw reject` command a refusal prints never has the names in it.
 
 ### When the list changes later
 

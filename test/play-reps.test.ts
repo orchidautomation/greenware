@@ -6,13 +6,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { clientReps, renderReps } from "../src/cli/client-reps.ts";
-import { addClient, clientDir, type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
+import { addClient, clientDir, type Factory, FACTORY_GITIGNORE, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { draftDrift } from "../src/core/freeze.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { advance } from "../src/core/engine.ts";
 import { askLines, gateAList } from "../src/core/gate-asks.ts";
 import { decisionErrors } from "../src/core/gate-decisions.ts";
-import { approvalWords, approveWith, decideGate, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, reviewGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
+import { approvalWords, approveWith, decideGate, gateReview, holdRulings, gateArtifacts, holdWords, loadApproval, reopenGate, reviewGate, ruledAtGateA, WordsRefused } from "../src/core/gates.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { askForReps, nothingHandedOff, readRepAnswer, repsUnread, repsChangedLine, repsDecision, repsGraphErrors, keepRepsOut, keptRepsLine, repsMissing, repsPlanErrors, repsPrompt, REPS_DECISION, noteHandoffs, takeOffNeeded, whoGotRows } from "../src/core/play-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
@@ -72,6 +72,8 @@ beforeEach(() => {
 afterEach(() => { t.cleanup(); delete process.env.TEST_OWNER; delete process.env.TEST_OWNERS; });
 
 const dir = () => playDir(t.f, REF);
+/** A factory's .gitignore from before gw left the `build/` and `evidence/` folders out: there, a file that names a rep gets its own line. */
+const olderIgnores = () => writeFileSync(join(t.f.root, ".gitignore"), "clients/*/reps/\nclients/*/gold/\n.greenware/\n");
 const prereqs = () => JSON.parse(readFileSync(join(dir(), "prereqs.json"), "utf8"));
 const edit = (file: string, fn: (text: string) => string) => writeFileSync(join(dir(), file), fn(readFileSync(join(dir(), file), "utf8")));
 const approve = (comment: string, report?: (l: string) => void) => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment, asIs: true, report });
@@ -264,7 +266,8 @@ test("the names Clay has are confirmed at the gate by one answer, and only the o
   expect(() => approve("1: accept-the-matches")).toThrow("acme's rep list changed, and with it what Gate A asks");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   found([riley, sam]);
-  approve("1: accept-the-matches");
+  expect(() => approve("1: accept-the-matches")).toThrow(`Riley Novak, ${EMAIL}`);
+  approveRead("1: accept-the-matches");
   expect(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.email, r.by])).toEqual([[RILEY, EMAIL, "dana"]]);
   expect(everything()).not.toContain(EMAIL);
 });
@@ -278,6 +281,7 @@ test("a client with many owners is asked about every one of them, the busiest fi
   const names = ["Ana", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hana"];
   const inOrder = names.map((n) => `${n} Novak, ${n}@acme.example, active`).join(" | ");
   // Who is who by the order alone is shown back first, each with its owner ID.
+  reviewGate(t.f, REF, "A");
   expect(() => approve(`1: ${inOrder}`)).toThrow(`${owners[1]!.ownerId} = Ben Novak, ben@acme.example, active | `);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   approve(`1: ${names.map((n, i) => `${owners[i]!.ownerId} = ${n} Novak, ${n}@acme.example, active`).join(" | ")}`);
@@ -486,8 +490,6 @@ test("a published workflow still sends to the earlier rep, and saving the change
 });
 
 const git = (...args: string[]) => spawnSync("git", args, { cwd: t.f.root, encoding: "utf8" }).stdout;
-/** A factory whose own .gitignore is from before it kept Build's and Verify's private files out. */
-const olderIgnores = () => { const path = join(t.f.root, ".gitignore"); writeFileSync(path, readFileSync(path, "utf8").split("\n").filter((l) => !/^!?plays\/\*\/\*\/(?:build|evidence)\//.test(l)).join("\n")); };
 const atGateB = (more: object = {}) => decideShown(t.f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true, ...more });
 
 test("a file an agent wrote that names a rep stays out of git, and the play goes on to done with every file as it was", async () => {
@@ -495,9 +497,10 @@ test("a file an agent wrote that names a rep stays out of git, and the play goes
   // Words that are names too: nobody can tell for sure, so gw says which it means and stops nothing.
   const GRANT = "005SIM000000004AAA";
   confirm([SAM, "Will, will@acme.example"], [PAT, "May, may@acme.example"], [GRANT, "Grant Thornton, grant@acme.example"]);
+  reviewGate(t.f, REF, "A");
   approve(`1: Riley Novak, ${EMAIL}, active`);
-  olderIgnores();
   git("init", "-q", ".");
+  olderIgnores();
   const files = {
     "build/build/will.md": `Rows of ${SAM} will be held.`,
     "build/build/may.md": `Rows of ${PAT} may be held.`,
@@ -536,7 +539,7 @@ test("a file an agent wrote that names a rep stays out of git, and the play goes
 
 test("a file that the factory's own rules keep out of git gets no line and no word, unless git has it already", async () => {
   process.env.TEST_OWNER = RILEY;
-  const rules = "plays/*/*/build/*\n!plays/*/*/build/keep.json\nplays/*/*/evidence/\n";
+  const rules = `${FACTORY_GITIGNORE}!plays/*/*/build/extra.json\n`;
   const said = () => keptRepsLine(t.f, loadPlay(t.f, REF));
   const ignores = (text: string) => writeFileSync(join(t.f.root, ".gitignore"), text);
   const put = (file: string, text: string) => { mkdirSync(join(dir(), file, ".."), { recursive: true }); writeFileSync(join(dir(), file), text); };
@@ -550,27 +553,27 @@ test("a file that the factory's own rules keep out of git gets no line and no wo
   expect(readFileSync(join(dir(), "build", "who.json"), "utf8")).toContain(EMAIL);
   expect([existsSync(join(dir(), ".gitignore")), said(), gateB(built).filter((l) => l.includes("out of git"))]).toEqual([false, null, []]);
   // The rules decide file by file: one they let in gets its line, and its line works as the message says.
-  expect(agent("build/keep.json", "build/x.json", "evidence/run.json", "notes.md")).toEqual(["build/keep.json", "notes.md"]);
-  expect(said()).toStartWith("Greenware keeps 2 files of this play out of git, because they name the client's reps: build/keep.json (");
+  expect(agent("build/extra.json", "build/x.json", "evidence/run.json", "notes.md")).toEqual(["build/extra.json", "notes.md"]);
+  expect(said()).toStartWith("Greenware keeps 2 files of this play out of git, because they name the client's reps: build/extra.json (");
   edit(".gitignore", (x) => x.replace("/notes.md\n", ""));
-  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/notes.md", "plays/acme/p-01/build", "plays/acme/p-01/evidence")).toBe("?? plays/acme/p-01/notes.md\n");
+  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/notes.md", "plays/acme/p-01/build", "plays/acme/p-01/evidence")).toBe("?? plays/acme/p-01/build/graph.json\n?? plays/acme/p-01/notes.md\n");
 
   // Older rules leave these folders to git, so each file gets its line. Newer rules make it needless, and it isn't said any more.
   ignores("plays/*/*/.greenware/\n");
-  expect(agent("build/x.json", "evidence/run.json")).toEqual(["build/keep.json", "build/x.json", "evidence/run.json"]);
+  expect(agent("build/x.json", "evidence/run.json")).toEqual(["build/extra.json", "build/x.json", "evidence/run.json"]);
   expect(said()).toContain("Greenware keeps 3 files");
   ignores(rules);
-  expect(said()).toContain("Greenware keeps 1 file of this play out of git, because it names the client's reps: build/keep.json (");
-  expect(agent("build/x.json")).toEqual(["build/keep.json", "evidence/run.json"]);
+  expect(said()).toContain("Greenware keeps 1 file of this play out of git, because it names the client's reps: build/extra.json (");
+  expect(agent("build/x.json")).toEqual(["build/extra.json", "evidence/run.json"]);
 
   // Git goes on taking a file it has, whatever a rule says.
   git("add", "-f", "plays/acme/p-01/build/x.json", "plays/acme/p-01/evidence/run.json");
-  expect(agent("build/x.json", "evidence/run.json", "build/y.json")).toEqual(["build/keep.json", "build/x.json", "evidence/run.json"]);
+  expect(agent("build/x.json", "evidence/run.json", "build/y.json")).toEqual(["build/extra.json", "build/x.json", "evidence/run.json"]);
   expect(said()).toContain(`Git has build/x.json, evidence/run.json already, so they are still in the repository, on GitHub too if it was pushed. Taking them out deletes the copies on disk at the next pull, on this computer too once the commit is merged. Copy the files first, then run: git -C "${dir()}" rm --cached -- "build/x.json" "evidence/run.json"`);
 
   // No repository, or no git at all: nobody to ask, so every file gets its line, and nothing stops.
   rmSync(join(t.f.root, ".git"), { recursive: true });
-  expect(agent("build/y.json", "evidence/run.json")).toEqual(["build/keep.json", "build/x.json", "build/y.json", "evidence/run.json"]);
+  expect(agent("build/y.json", "evidence/run.json")).toEqual(["build/extra.json", "build/x.json", "build/y.json", "evidence/run.json"]);
   const path = process.env.PATH;
   process.env.PATH = "/nonexistent";
   try {
@@ -627,17 +630,14 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   const yes = (f: Factory) => decideShown(f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
   const go = (f: Factory, maxSteps?: number) => advance(f, REF, { runner: naming(), ...(maxSteps ? { maxSteps } : {}) });
   const stands = (f: Factory) => { const p = loadPlay(f, REF); return [p.stage, p.status]; };
-  olderIgnores();
   git("init", "-q", ".");
   confirm([RILEY, `Riley Novak, ${EMAIL}`]);
   const atA = clone();
   approveShown(t.f, REF, { by: "dana" });
   await go(t.f);
   expect(stands(t.f)).toEqual(["gate_b", "gate"]);
-  const line = gateB(loadPlay(t.f, REF)).find((l) => l.startsWith("Greenware keeps"))!;
-  expect(line).toContain("build/notes.md (");
-  expect(line).toContain(`. build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are saved to git all the same, because this play can't go on from another computer without them. Nothing else changes.`);
-  expect(line).not.toContain("rm --cached");
+  // The factory's own rules leave build/notes.md out, so only the reports are named.
+  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("to git"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are saved to git all the same, because this play can't go on from another computer without them`]);
   const atB = clone();
   yes(t.f);
   const approved = clone();
@@ -679,7 +679,7 @@ test("a list from an earlier gw gives up the files a play needs, and loses no li
   expect(keptRepsLine(t.f, loadPlay(t.f, REF))).not.toContain("verification.md");
   expect(keptRepsLine(t.f, loadPlay(t.f, REF))).not.toContain("rm --cached");
   // Gate B, shown on the first computer, puts it right.
-  reviewGate(t.f, REF, "B");
+  expect(gateReview(t.f, REF, "B")).not.toBeNull();
   const now = `/scratch/\n${head}\n/build/find.json\n/build/who.json\n${end}\n/build/private.json\n/build/other.json\n`;
   expect(list()).toBe(now);
   // From then on gw's lines are the ones between its marks: an agent that writes the person's file gets it no line, and takes none.
@@ -818,34 +818,35 @@ test("what the person or the engine wrote names whom it likes: the play gets to 
 test("which files stay out of git: only what the agent just wrote, whatever it does to the list", async () => {
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
+  olderIgnores();
   const play = { ...loadPlay(t.f, REF), stage: "build" as const };
   const put = (file: string, text: string) => { mkdirSync(join(dir(), file, ".."), { recursive: true }); writeFileSync(join(dir(), file), text); };
   const agent = (write: () => void, from?: number) => { const before = beforeRun(dir()); write(); keepRepsOut(t.f, play, before, from); return keptOutOfGit(dir()).sort(); };
   put("notes/mine.md", EMAIL);
-  put(".gitignore", "/scratch/\n!/build/a.json\n");
-  expect(agent(() => put("build/a.json", EMAIL))).toEqual(["build/a.json"]);
+  put(".gitignore", "/scratch/\n!/notes/a.json\n");
+  expect(agent(() => put("notes/a.json", EMAIL))).toEqual(["notes/a.json"]);
   git("init", "-q", ".");
-  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/build", "plays/acme/p-01/notes")).toBe("?? plays/acme/p-01/notes/mine.md\n");
-  expect(readFileSync(join(dir(), ".gitignore"), "utf8")).toStartWith("/scratch/\n!/build/a.json\n# Files gw keeps out");
+  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/notes")).toBe("?? plays/acme/p-01/notes/mine.md\n");
+  expect(readFileSync(join(dir(), ".gitignore"), "utf8")).toStartWith("/scratch/\n!/notes/a.json\n# Files gw keeps out");
   // The same bounds as before: whole words, an owner ID nearby, and nothing the idea says itself.
-  const x = (text: string) => agent(() => put("build/x.md", text)).includes("build/x.md");
+  const x = (text: string) => agent(() => put("notes/x.md", text)).includes("notes/x.md");
   expect(x(`id,to\n1,${EMAIL.toUpperCase()}\n`)).toBe(true);
   expect(x(JSON.stringify([{ owner: RILEY.slice(0, 15), rep: "riley novak" }]))).toBe(true);
   for (const text of ["Routes Riley Novak's accounts", `Riley Novak covers for ${PAT}`, `Riley Novak${" x".repeat(300)} ${RILEY}`]) expect([text, x(text)]).toEqual([text, false]);
   // An agent can't take one off, by the line, the file or a link in its place, without writing the file itself.
-  expect(agent(() => rmSync(join(dir(), ".gitignore")))).toEqual(["build/a.json"]);
-  expect(agent(() => { rmSync(join(dir(), ".gitignore")); symlinkSync(join(t.f.root, "factory.yaml"), join(dir(), ".gitignore")); })).toEqual(["build/a.json"]);
-  expect(readFileSync(join(t.f.root, "factory.yaml"), "utf8")).not.toContain("build/a.json");
+  expect(agent(() => rmSync(join(dir(), ".gitignore")))).toEqual(["notes/a.json"]);
+  expect(agent(() => { rmSync(join(dir(), ".gitignore")); symlinkSync(join(t.f.root, "factory.yaml"), join(dir(), ".gitignore")); })).toEqual(["notes/a.json"]);
+  expect(readFileSync(join(t.f.root, "factory.yaml"), "utf8")).not.toContain("notes/a.json");
   // A run that was killed: what it left is looked at after the next one.
   const since = Date.now() - 1000;
-  put("build/left.json", EMAIL);
-  expect(agent(() => {}, since)).toContain("build/left.json");
+  put("notes/left.json", EMAIL);
+  expect(agent(() => {}, since)).toContain("notes/left.json");
   // The log is committed, so it names the files and nobody.
-  expect(everything().includes("Greenware keeps build/a.json out of git: it names the client's reps")).toBe(true);
+  expect(everything().includes("Greenware keeps notes/a.json out of git: it names the client's reps")).toBe(true);
   expect(readFileSync(join(dir(), "events.jsonl"), "utf8")).not.toContain(EMAIL);
   // With no list on this computer there is nothing to look for, and nothing stops.
   rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true });
-  expect(agent(() => put("build/b.json", EMAIL))).not.toContain("build/b.json");
+  expect(agent(() => put("notes/b.json", EMAIL))).not.toContain("notes/b.json");
 });
 
 test("on another computer, without the list, nothing is built or published for nobody, and it says how to get the list", async () => {

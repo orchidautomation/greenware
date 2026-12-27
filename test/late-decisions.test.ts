@@ -22,8 +22,9 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { readBy, tempFactory, wsFacts } from "./helpers.ts";
 
-const ref: PlayRef = { client: "acme", id: "p-01" };
+/** That no tested row reached a rep, where Gate B says so; who got them comes after these lines. */
 const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };
+const ref: PlayRef = { client: "acme", id: "p-01" };
 const YES = { A: { gate: "A", decision: "approved" }, B: { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true } } as const satisfies Record<string, GateDecision>;
 const scripted = new ScriptedRunner("lookalikes");
 const made: string[] = [];
