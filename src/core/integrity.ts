@@ -62,6 +62,17 @@ export function hasFactorySecret(root: string): boolean {
   return readFactorySecret(root) !== null;
 }
 
+/** Runs `work` with this factory's key in use for `copy`, a scratch copy of it: the key itself is never written there. */
+export function withKeyOf<T>(root: string, copy: string, work: () => T): T {
+  const key = readFactorySecret(root);
+  if (key) cache.set(copy, key);
+  try {
+    return work();
+  } finally {
+    cache.delete(copy);
+  }
+}
+
 export const COPY_ORIGINAL = "copy the original .greenware/secret over from the machine that ran these plays, by a secure channel and never through git";
 export const MISSING_SECRET_HINT =
   `the factory's signing secret (.greenware/secret) is missing. The secret is gitignored, so a factory moved through git doesn't carry it: ${COPY_ORIGINAL}`;

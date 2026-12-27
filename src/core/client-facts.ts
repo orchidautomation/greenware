@@ -1,5 +1,6 @@
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
+import type { AffectedPlay } from "./reps.ts";
 import type { ClientConfig } from "./schemas.ts";
 
 /**
@@ -7,6 +8,14 @@ import type { ClientConfig } from "./schemas.ts";
  * (its ideal customers, audiences, reps, field meanings and rules) lives in its own module and keeps its own file in the
  * client's folder, so a fact has one home and the sheet only shows it.
  */
+
+/** One count that speaks against a line. `what` names it from one reading to the next, and `count` is how many records it is about. */
+export interface Against {
+  what: string;
+  count: number;
+  /** `off for 12 of 40 companies with a closed-won deal` */
+  says: string;
+}
 
 /** `confirmed`: a person said yes. `proposed`: a guess with evidence. `gap`: it couldn't be read, and counts as nothing. */
 export type FactState = "confirmed" | "proposed" | "gap";
@@ -32,6 +41,10 @@ export interface SheetFact {
    * client leaves out, or that a person has to act on.
    */
   detail?: boolean;
+  /** What gw counted that speaks against the line, as the evidence has it too. The page shows it whatever the line's standing. */
+  against?: Against[];
+  /** Set on a rep nobody has confirmed and Clay doesn't show as active: who that is. A yes says they still work there, so the page says that beside it. */
+  stillThere?: string;
   /** The rest of a list the line shortens: every value a field holds, with its count. `--all` shows it, and the page's code covers it. */
   rest?: string;
   /**
@@ -39,13 +52,21 @@ export interface SheetFact {
    * words, so the page's code covers them and a change to them is a change.
    */
   words?: string;
-  /** The one question it needs, when the evidence disagrees with what was stated. `words`: as above, for an option that isn't shown word for word. */
-  ask?: { question: string; options: string[]; recommended: string; words?: string };
+  /**
+   * The one question it needs, when the evidence disagrees with what was stated. Without `recommended`, nothing is
+   * approved until a person has picked an option. `words`: as above, for an option that isn't shown word for word. `form`:
+   * how an answer in a person's own words is written, for a hint that would otherwise show only the option numbers.
+   * `meanwhile`: what happens to an owner's work while nobody answers: nobody gets it, or whoever had it keeps it.
+   * `counted`: the question repeats counts of the evidence, which move on their own, so `says` and the options tell it from another.
+   */
+  ask?: { question: string; options: string[]; recommended?: string; words?: string; form?: string; meanwhile?: "held" | "kept"; counted?: true };
 }
 
 /**
  * Where a section keeps the data it was made from, for `accept`: files can change between the page and the yes, so a part
- * saves from this and never reads them a second time. A symbol, so it is never printed, logged or hashed.
+ * saves from this and never reads them a second time. It holds what the page leaves out (an address in a rule), so it is
+ * set by `madeFrom`: not enumerable, and read through a getter, because Bun prints what isn't enumerable too. A spread
+ * leaves it behind (`reworded` doesn't), and the page rewords every section, so no sheet shows it when printed.
  */
 export const MADE_FROM: unique symbol = Symbol("the data a sheet section was made from");
 
@@ -58,6 +79,21 @@ export interface SheetSection {
   [MADE_FROM]?: unknown;
 }
 
+/** The section with the data it was made from. */
+export const madeFrom = (section: SheetSection, data: unknown): SheetSection => Object.defineProperty(section, MADE_FROM, { get: () => data, enumerable: false });
+/** The section with other words, still holding the data it was made from. */
+export const reworded = (section: SheetSection, over: Partial<SheetSection>): SheetSection => madeFrom({ ...section, ...over }, section[MADE_FROM]);
+
+/** What a person's words would save, worked out before the yes, for words that don't say all of it themselves. */
+export interface ReadBack {
+  /** What saving it would mean, in plain lines a person can say yes to. */
+  lines: string[];
+  /** The corrections that save exactly that, by fact key: the words to send with the yes. */
+  say: Record<string, string>;
+  /** What `accept` gets as `corrections.expect` in place of the section's hash, when the part tells this reading apart itself. */
+  expect?: string;
+}
+
 export interface ClientPart {
   id: SheetSection["id"];
   /** Reads the client's Clay with free, read-only calls. Returns what it couldn't read, in plain words. */
@@ -67,15 +103,30 @@ export interface ClientPart {
   /**
    * Records a person's yes, with their corrections by fact key. Throws on a key it doesn't have. `shown` is the section
    * exactly as it was on the page the person approved: a part saves nothing that isn't in it, and saves it from the data
-   * the section was made from (`MADE_FROM`).
+   * the section was made from (`MADE_FROM`). A part whose section has none is handed the yes only while its section still
+   * has the hash that was shown. `preview`: nothing of the client's is saved, this is the copy a person is shown first, and
+   * it has no Clay login. What Clay says now is then what the page read (`shown`); only the yes itself asks Clay again. Returns the plays it means
+   * something for, and what Clay says otherwise that it settled, to tell once it is saved.
    */
-  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection): void;
+  accept(f: Factory, clientId: string, corrections: Record<string, string>, by: string, shown?: SheetSection, preview?: boolean): { plays: readonly AffectedPlay[]; settled?: readonly string[] } | void;
+  /**
+   * What these corrections would save, when the words alone don't say it (a count Clay has to make, a name that was
+   * guessed at). Null when they do. The sheet shows it and takes the yes afterwards. It saves nothing a play reads, may
+   * make free reads the first time, and answers the same words on the same page with the same reading and no call.
+   */
+  readBack?(f: Factory, clientId: string, corrections: Record<string, string>, shown: SheetSection): ReadBack | null;
+  /** Its lines hold names or addresses of people (the client's reps): the page shows them, and no file a person commits keeps them. */
+  private?: true;
   /**
    * Fact keys whose correction makes everything read so far out of date (which deals are new business). The sheet hands
    * such a correction over alone, collects this part and those after it again, and shows the new page; nothing is
    * approved on the old counts.
    */
   rereads?: readonly string[];
+  /** More of them, by what was typed: the keys whose correction makes counts of this page out of date (which stages are won, for a customer field). */
+  rereadsFor?(shown: SheetSection, corrections: Record<string, string>): string[];
+  /** Whether what was read no longer covers what the client's files name (another field mapped since), so the page reads it again first. */
+  stale?(f: Factory, clientId: string): boolean;
   /** Standards this part writes itself (`icp.company.default`). The rules never adopt or show research's proposal for one. */
   standards?: readonly string[];
   /** The part checks what was approved itself: the page passes back the `hash` of the section it showed, as `corrections.expect`. */
