@@ -101,7 +101,7 @@ import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungat
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
-import { startedAgain } from "./same-stop.ts";
+import { attemptEnded, startedAgain } from "./same-stop.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
@@ -428,7 +428,7 @@ function finishAttempt(f: Factory, ref: PlayRef, run: Run, k: AttemptKey, outcom
   const i = findAttempt(play, k);
   attempts[i] = { ...attempts[i]!, endedAt: nowIso(), outcome, errors, sessionId: sessionId ?? attempts[i]!.sessionId };
   appendEvent(f, ref, "stage.ended", { outcome, errors }, play.stage);
-  return savePlay(f, { ...play, ...also, attempts, ...(outcome === "interrupted" ? {} : settled), autoApprove: outcome === "flawed" && k.stage === "plan" ? undefined : play.autoApprove });
+  return savePlay(f, { ...play, ...attemptEnded(play, outcome), ...also, attempts, ...(outcome === "interrupted" ? {} : settled), autoApprove: outcome === "flawed" && k.stage === "plan" ? undefined : play.autoApprove });
 }
 
 /**
@@ -575,7 +575,7 @@ const withoutGold = (gold: readonly string[]): string => `no gold data (${gold.j
 /** Move to the next stage; gates and unimplemented stages stop the play with a clear status. */
 function moveOn(f: Factory, play: PlayState): PlayState {
   const next = nextStage(play.stage, play.deliverable);
-  // The stage passed: what it stopped on before is settled, so the same error another day is a new stop.
+  // The play is past this stage: whatever stopped it here is settled, so the same stop another day is a new one.
   play = { ...play, startedAgain: play.startedAgain?.filter((x) => x.stage !== play.stage) };
   if (!next) {
     refreshOwedDocs(f, play);

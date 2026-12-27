@@ -2358,10 +2358,10 @@ The cause is rarely the agent's output. Read every error with `gw logs <client>/
 
 ### "ended in the same stop as last time (2 times now)"
 
-You ran `gw retry` or `gw reopen`, and the stop reads the same as last time: the same stage, with the same errors or the same message. gw can't tell what you changed in between, only that it made no difference to this stop. The next step leads with the errors:
+The play was started again (`gw retry`, `gw reopen`, or a sign-in to Clay that carries it on), and the stop reads the same as last time: the same stage, with the same errors or the same message. gw can't tell what you changed in between, only that it made no difference to this stop. The next step leads with the errors:
 
 ```text
-next: gw retry ended in the same stop as last time (2 times now), so the same again will most likely
+next: This play ended in the same stop as last time (2 times now), so the same again will most likely
       end here too. Research failed validation after the agent saw the errors (research.md is
       missing the heading "## Client context"). Read them all with gw logs; if the cause is in the
       client's files or settings (standards, decisions, gw client refresh), fix that first, then
@@ -2374,10 +2374,10 @@ next: gw retry ended in the same stop as last time (2 times now), so the same ag
 ```
 
 - **Read the errors,** change what they come from (the client's files or settings), then `gw retry`. Before Gate A, an earlier stage can run again too: `gw retry <client>/<play> --from <stage>`.
-- **The last way, once Gate A is approved:** `gw reopen <client>/<play> --gate A --comment '<what to do differently this time>'`. This ends your Gate A approval: Plan, Build and the tests run again, and you approve again. gw offers it at Build, and at Verify and Audit only when an error is about the plan. Where gw had written the comment for you, write your own: the same words lead to the same plan.
+- **The last way, once Gate A is approved:** `gw reopen <client>/<play> --gate A --comment '<what to do differently this time>'`. This ends your Gate A approval: Plan, Build and the tests run again, and you approve again. It also clears what you ruled with `gw accept`, and gw says so when there is any. gw offers it at Build, and at Verify and Audit only when an error is about the plan. Where gw had written the comment for you, write your own: the same words lead to the same plan.
 - **When the stop asks for something first** (a to-do, a login, an unpublish in Clay) or names a limit, it says that first, and the command stays the same.
 
-Nothing is refused: the command you ran is still listed under `or`. The count starts again once the stage passes, or stops for another reason.
+Nothing is refused: the command you ran is still listed under `or`. The count starts again once the stage's output passes its checks, the play moves on, or it stops for another reason. A stop that comes after those checks, such as a spent loop budget, counts until the play moves on.
 
 ### A play is `blocked` with "The contract names no pathNode"
 

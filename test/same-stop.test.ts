@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { type Next, nextStep } from "../src/core/next.ts";
-import { createPlay, loadPlay, type PlayRef, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
+import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
@@ -48,7 +49,8 @@ test("a retry that fails with the same errors: the errors come first, and a retr
     await advance(t.f, ref, { runner });
     const again = next(ref);
     expect([SAME.exec(again.reason)?.[1], again.command, again.needsHuman]).toEqual([times, "gw logs acme/p --errors", true]);
-    expect(again.reason).toContain("gw retry ended in");
+    // No command is named: signing in to Clay starts a play again too, and nobody typed gw retry then.
+    expect(again.reason).toStartWith("This play ended in the same stop");
     expect(again.reason).toContain("research.md is missing the heading");
     expect(others(again)).toEqual(["gw retry acme/p", 'gw stop acme/p --comment "<why>"']);
   }
@@ -73,6 +75,25 @@ test("a stop that names what to do first keeps its command, and says it was the 
   expect([again.command, SAME.exec(again.reason)?.[1]]).toEqual([first.command, "2"]);
   // What it asks for is the headline; that it was the same stop comes after.
   expect(again.reason).toStartWith(first.reason.replace(/\.$/, ""));
+  expect(others(again)).toEqual([...others(first)!, 'gw stop acme/p --comment "<why>"']);
+});
+
+test("a to-do the stop asks for, once recorded done, makes the next retry a new one", async () => {
+  const runner = new ScriptedRunner("blocked-build");
+  const ref = await start(runner);
+  approveShown(t.f, ref, { ackTodos: ["crm.attio"] });
+  const again = async () => {
+    resetForRetry(t.f, ref);
+    await advance(t.f, ref, { runner });
+    return SAME.exec(next(ref).reason)?.[1];
+  };
+  await advance(t.f, ref, { runner });
+  expect(await again()).toBe("2");
+  recordPersonTodoDone(t.f, ref, "crm.attio", { by: "dana", value: null });
+  expect(next(ref)).toMatchObject({ command: "gw retry acme/p", reason: expect.not.stringMatching(SAME) });
+  // Build isn't held up by it any more: it fails on something else, which is new too.
+  expect(await again()).toBeUndefined();
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "manual" });
 });
 
 test("a reopening that leads back to the same Build stop asks for other words than the ones gw wrote", async () => {
@@ -104,24 +125,26 @@ test("a reopening that leads back to the same Build stop asks for other words th
   await advance(t.f, ref, { runner });
   const again = next(ref);
   expect([SAME.exec(again.reason)?.[1], again.command]).toEqual(["2", "gw logs acme/p --errors"]);
-  expect(again.reason).toStartWith("gw reopen ended in");
+  expect(again.reason).toStartWith("This play ended in the same stop");
   // gw retry is refused at this stop, so it isn't offered.
   expect(() => resetForRetry(t.f, ref)).toThrow("retrying it changes nothing");
   expect(others(again)).toEqual([REOPEN, first.command, 'gw stop acme/p --comment "<why>"']);
   expect(again.alternatives![0]!.reason).toBe(PRICE);
 });
 
-/** The play stopped at a stage after Gate A on these errors, twice in a row. */
-function stoppedTwice(ref: PlayRef, stage: "build" | "verify" | "audit", errors: string[]): Next {
-  const stop = () => {
-    const play = loadPlay(t.f, ref);
-    const attempt = { ...play.attempts.at(-1)!, stage, outcome: "flawed" as const, errors };
-    savePlay(t.f, { ...play, stage, status: "manual", statusMessage: `failed validation 2 times: ${errors[0]}`, attempts: [...play.attempts.filter((a) => a.stage !== stage), attempt] });
-  };
-  stop();
-  resetForRetry(t.f, ref);
-  stop();
+/** The play stopped at a stage after Gate A on these errors. */
+function stopAt(ref: PlayRef, stage: "build" | "verify" | "audit", errors: string[]): Next {
+  const play = loadPlay(t.f, ref);
+  const attempt = { ...play.attempts.at(-1)!, stage, outcome: "flawed" as const, errors };
+  savePlay(t.f, { ...play, stage, status: "manual", statusMessage: `failed validation 2 times: ${errors[0]}`, attempts: [...play.attempts.filter((a) => a.stage !== stage), attempt] });
   return next(ref);
+}
+
+/** The same, twice in a row. */
+function stoppedTwice(...stop: Parameters<typeof stopAt>): Next {
+  stopAt(...stop);
+  resetForRetry(t.f, stop[0]);
+  return stopAt(...stop);
 }
 
 test("after Gate A: the errors, then the retry, then reopening Gate A with its price, where another plan could help", async () => {
@@ -165,4 +188,118 @@ test("a retry that worked settles the stop: the same error later is a new one", 
   await advance(t.f, ref, { runner });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "spec", status: "manual" });
   expect(next(ref)).toEqual(first);
+});
+
+/** The sample play with an audit.json of the test's own; null leaves none, which fails Audit's check. */
+function auditing(report: () => object | null): Runner {
+  const sample = new ScriptedRunner("lookalikes");
+  return {
+    name: "audits",
+    runStage: async (ctx) => {
+      const r = await sample.runStage(ctx);
+      const file = join(ctx.dir, "audit.json");
+      const said = ctx.stage === "audit" ? report() : undefined;
+      if (said === null) rmSync(file, { force: true });
+      else if (said) writeFileSync(file, JSON.stringify(said));
+      return r;
+    },
+  };
+}
+const FOUND = { verdict: "changes_requested", findings: [{ area: "prompts", severity: "blocker", finding: "The prompt has no output schema", fix: "add one" }] };
+
+test("a retry whose stage sends a finding to Build settles the failed check too", async () => {
+  // Two attempts fail, the retry finds something for Build, and the next two attempts fail the first way.
+  const reports = [null, null, FOUND, null, null];
+  const runner = auditing(() => reports.shift()!);
+  const ref = await start(runner);
+  approveShown(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "audit", status: "manual", buildLoops: 0 });
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect([reports, loadPlay(t.f, ref)]).toMatchObject([[], { stage: "audit", status: "manual", buildLoops: 1 }]);
+  expect(next(ref)).toMatchObject({ command: "gw retry acme/p", reason: expect.not.stringMatching(SAME) });
+});
+
+test("a spent loop budget found again is the same stop, though Audit's own output passed", async () => {
+  const runner = auditing(() => FOUND);
+  const ref = await start(runner);
+  t.f.config.maxBuildLoops = 0;
+  approveShown(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  const spent = loadPlay(t.f, ref).statusMessage;
+  expect(spent).toStartWith("0 build loops without passing audit");
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect(loadPlay(t.f, ref).statusMessage).toBe(spent);
+  expect(SAME.exec(next(ref).reason)?.[1]).toBe("2");
+});
+
+test("a reopening gw asked for stays the step until it was tried, also when a retry comes after it", async () => {
+  const runner = new ScriptedRunner("lookalikes");
+  const ref = await start(runner);
+  approveShown(t.f, ref);
+  const errors = ['"Send" goes to nobody the plan names. To change the plan, a person runs: gw reopen acme/p --gate A'];
+  const n = stoppedTwice(ref, "build", errors);
+  expect(n.command).toStartWith("gw reopen acme/p --gate A --comment ");
+  expect([n.command!.includes("<"), SAME.exec(n.reason)?.[1]]).toEqual([false, "2"]);
+  expect(others(n)).toContain("gw retry acme/p");
+
+  // Tried, and back at the same stop: the errors lead, and still do after another plain retry.
+  reopenGate(t.f, ref, { gate: "A", comment: "Send it to the account's own rep" });
+  await advance(t.f, ref, { runner });
+  approveShown(t.f, ref);
+  const tried = stopAt(ref, "build", errors);
+  resetForRetry(t.f, ref);
+  const later = stopAt(ref, "build", errors);
+  expect([tried, later].map((x) => [x.command, SAME.exec(x.reason)?.[1]])).toEqual([["gw logs acme/p --errors", "3"], ["gw logs acme/p --errors", "4"]]);
+  expect(others(later)).toEqual(expect.arrayContaining(["gw retry acme/p", n.command]));
+
+  // Another stop is a new one, where no reopening was tried.
+  const other = stoppedTwice(ref, "build", ["Another cause. To change the plan, a person runs: gw reopen acme/p --gate A"]);
+  expect(other.command).toBe(n.command);
+});
+
+test("the price of reopening names the person's gw accept rulings, when there are any", async () => {
+  const ref = await start(new ScriptedRunner("lookalikes"));
+  approveShown(t.f, ref);
+  const price = () => stoppedTwice(ref, "build", ["build.json is missing"]).alternatives!.find((a) => a.command === REOPEN)!.reason;
+  expect(price()).toBe(PRICE);
+  const ruling = { finding: "F1", stage: "audit" as const, text: "Audit F1: fine (sam: fine)", snapshotId: null };
+  for (const ruled of [{ accepted: [ruling] }, { fixed: [{ ...ruling, state: "sent" as const }] }]) {
+    savePlay(t.f, { ...loadPlay(t.f, ref), accepted: undefined, fixed: undefined, ...ruled });
+    expect(price()).toBe(`${PRICE} It also clears what you ruled with gw accept.`);
+  }
+  // Which is what reopening does.
+  reopenGate(t.f, ref, { gate: "A", comment: "Leave out the companies the AEs already work" });
+  const reopened = loadPlay(t.f, ref);
+  expect([reopened.accepted, reopened.fixed]).toEqual([undefined, undefined]);
+});
+
+test("gw's own error after a passing audit, met again by a retry, is the same stop", async () => {
+  // Audit's findings go to feedback/, where a file is in the way.
+  const sample = auditing(() => FOUND);
+  const runner: Runner = {
+    name: "in the way",
+    runStage: async (ctx) => {
+      const r = await sample.runStage(ctx);
+      const folder = join(ctx.dir, "feedback");
+      if (ctx.stage === "audit") {
+        rmSync(folder, { recursive: true, force: true });
+        writeFileSync(folder, "");
+      }
+      return r;
+    },
+  };
+  const ref = await start(runner);
+  approveShown(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  const stopped = loadPlay(t.f, ref);
+  expect([stopped.status, stopped.statusMessage, stopped.attempts.at(-1)]).toMatchObject(["blocked", expect.stringContaining("Audit stopped on an engine error: "), { stage: "audit", outcome: "success" }]);
+  // The person clears the way, and it is blocked again.
+  rmSync(join(playDir(t.f, ref), "feedback"));
+  resetForRetry(t.f, ref);
+  await advance(t.f, ref, { runner, maxSteps: 20 });
+  expect(loadPlay(t.f, ref).statusMessage).toBe(stopped.statusMessage);
+  expect(next(ref)).toMatchObject({ needsHuman: true, reason: expect.stringContaining("(2 times now)") });
 });
