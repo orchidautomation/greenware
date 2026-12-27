@@ -1,0 +1,52 @@
+import type { GraphNode } from "./function-contracts.ts";
+import { edgeSource } from "./plan-graph.ts";
+
+/** How a step takes a value from another one (ORCHID-762): its pinned inputs, by the step or trigger and the field they name. */
+
+export type Raw = Record<string, unknown>;
+export const isRecord = (v: unknown): v is Raw => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** An input taken from a step's output (`{sourceNodeId, sourcePath}`), under the name it is given. */
+export interface Pin {
+  name: string;
+  from: string;
+  /** `$` for all of the output, else the field its path starts with, and whether that is all of the path. `?`: a path nobody can read here. */
+  field: string;
+  exact: boolean;
+  path: string;
+}
+export function pinOf(name: string, v: unknown): Pin | null {
+  if (!isRecord(v)) return null;
+  const from = edgeSource(v);
+  const path = typeof v.sourcePath === "string" ? v.sourcePath : typeof v.path === "string" ? v.path : null;
+  if (from === null || (path === null && v.sourceNodeId === undefined)) return null;
+  const m = /^\$?\.?(?:\[["'])?([A-Za-z0-9_]+)(?:["']\])?(.*)$/.exec(path ?? "$");
+  return { name, from, field: m ? m[1]! : /^\$?$/.test(path ?? "$") ? "$" : "?", exact: !m || m[2] === "", path: (path ?? "$").replace(/^\$?\.?/, "") };
+}
+/** Every input a step takes from another, wherever it keeps it; its edges are no inputs. */
+export function pins(node: Raw): Pin[] {
+  const out: Pin[] = [];
+  const walk = (v: unknown, key: string): void => {
+    if (Array.isArray(v)) return v.forEach((x) => walk(x, key));
+    if (!isRecord(v)) return;
+    const pin = pinOf(key, v);
+    if (pin) out.push(pin);
+    for (const [k, x] of Object.entries(v)) if (!/Edges$/.test(k)) walk(x, k);
+  };
+  walk(node, "");
+  return out;
+}
+/** The named inputs of a step: `inputSchema.properties`, or `inputSchema` itself. */
+export function inputs(node: Raw): Raw {
+  const schema = isRecord(node.inputSchema) ? node.inputSchema : {};
+  return isRecord(schema.properties) ? schema.properties : schema;
+}
+/** The inputs a list step looks people up by, as they are pinned. */
+export const lookedUp = (n: Raw, fields: readonly string[]): Pin[] => Object.entries(inputs(n)).flatMap(([name, v]) => (fields.includes(name) ? (pinOf(name, v) ?? []) : []));
+
+/** A step that holds a list, with the inputs its code looks people up by. */
+export interface ListStep {
+  id: string;
+  fields: readonly string[];
+}
+export type Nodes = ReadonlyMap<string, GraphNode>;
