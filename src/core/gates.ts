@@ -24,7 +24,7 @@ import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeComman
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
 import { gateReviewLines } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
@@ -34,7 +34,7 @@ import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
-import { couldBeWithout, isNoReason, saysWithout } from "./no-data.ts";
+import { isNoReason, saysNoPastResults } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
 import { validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
@@ -616,20 +616,24 @@ export function gateBCoverage(f: Factory, ref: PlayRef) {
   const verdictFor = (id: string) => report.verdicts.find((v) => v.id === id);
   // Gate A went ahead without gold data: on a person's reason, on their plain yes, or on the client's standing decision.
   const gateAWaived = Boolean(gateA?.waiveGold || gateA?.holdoutsDecision || gateA?.acceptedByYes?.some((x) => x.kind === "gold"));
-  const notPassedWaived = gateAWaived ? holdouts.filter((a) => verdictFor(a.id)?.status !== "passed").map((a) => a.id) : [];
+  // Only the holdouts whose data was missing then. Another one's check ran, so its own result is what counts. An approval from before that was recorded covers all of them.
+  const waived = gateAWaived ? holdouts.filter((a) => gateA!.missingGold?.includes(a.id) ?? true) : [];
+  const notPassedWaived = waived.filter((a) => verdictFor(a.id)?.status !== "passed").map((a) => a.id);
   // While the client's decision stands, those holdouts alone need no reason; revoked, they need one again. They
   // still count toward maxUnverifiedShare, and a failed one still needs --accept-failed.
   const standing = notPassedWaived.length ? holdoutsDecision(f, ref.client) : null;
   const waivedHoldoutIds = standing ? [] : notPassedWaived;
-  const notChecked = gateA?.waiveGold && notPassedWaived.length ? { ids: notPassedWaived, because: gateA.waiveGold } : null;
+  // Data that came in since, or a failed verdict, means that a check did run.
+  const lacking = gateA?.waiveGold && notPassedWaived.length ? withoutGold(f, ref) : [];
+  const notCheckedIds = notPassedWaived.filter((id) => lacking.includes(id) && verdictFor(id)?.status !== "failed");
+  const notChecked = notCheckedIds.length ? { ids: notCheckedIds, because: gateA!.waiveGold! } : null;
   // ORCHID-244: any holdout that did not verify (even when gold was supplied at Gate A, e.g. thin gold) still
   // needs a person's reason on record before publishing. Failed holdouts are already gated by --accept-failed.
-  const unverifiedHoldouts = gateAWaived
-    ? []
-    : holdouts
-        .map((a) => ({ id: a.id, verdict: verdictFor(a.id) }))
-        .filter(({ verdict }) => verdict?.status !== "passed" && verdict?.status !== "failed")
-        .map(({ id, verdict }) => ({ id, evidence: verdict?.evidence ?? "no verdict recorded" }));
+  const unverifiedHoldouts = holdouts
+    .filter((a) => !waived.includes(a))
+    .map((a) => ({ id: a.id, verdict: verdictFor(a.id) }))
+    .filter(({ verdict }) => verdict?.status !== "passed" && verdict?.status !== "failed")
+    .map(({ id, verdict }) => ({ id, evidence: verdict?.evidence ?? "no verdict recorded" }));
   const unverifiedHoldoutIds = unverifiedHoldouts.map((h) => h.id);
   return {
     ...coverage,
@@ -787,7 +791,7 @@ export class WordsRefused extends FactoryError {
     /** Whether the person can approve with these words on record: not while a decision they don't answer is open. */
     readonly canStand: boolean,
     /** What the popup and the board keep of the words: the rulings that hold and what they pick, the words that don't, those among them shown back as an answer, and the decisions still open. */
-    readonly parts: { settled: string[]; means: string[]; left: string[]; asked: string[]; open: string[]; /** One question is asked back, and the next words typed answer it. */ which?: boolean } = { settled: [], means: [], left: linesOf(words), asked: [], open: [] },
+    readonly parts: { settled: string[]; means: string[]; left: string[]; asked: string[]; open: string[]; } = { settled: [], means: [], left: linesOf(words), asked: [], open: [] },
     /** A reason, or an answer in the person's own words, that the approval can't do without: it can't be set aside. */
     readonly isReason = false,
   ) {
@@ -1370,70 +1374,42 @@ const mayBeEmpty = (f: Factory, state: PlayState, recorded: PendingRulings): Ope
 const goldReason = (flag: string | undefined, without: readonly string[]): string => [...new Set([...(flag?.trim() ? [flag.trim()] : []), ...without])].join("; ");
 
 /** The checks of this plan that need past results the client doesn't have, by id. */
-function withoutGold(f: Factory, state: PlayState): string[] {
-  return existsSync(join(playDir(f, state), "contract.json")) ? goldGaps(f, state).map((g) => g.slice(0, g.indexOf(":"))) : [];
+function withoutGold(f: Factory, ref: PlayRef): string[] {
+  return existsSync(join(playDir(f, ref), "contract.json")) ? goldGaps(f, ref).map((g) => g.slice(0, g.indexOf(":"))) : [];
+}
+
+/** The lines of an approval that say the person has no past results (no-data.ts), taken out of its words: they are the reason that data is missing. */
+function wordsWithout(f: Factory, state: PlayState, words: string): { without: string[]; words: string } {
+  const lines = linesOf(words);
+  const without = lines.filter(saysNoPastResults);
+  if (!without.length || !withoutGold(f, state).length) return { without: [], words };
+  return { without, words: lines.filter((line) => !without.includes(line)).join("\n") };
 }
 
 /**
- * Words that say in any ordinary way that the person has no past results, or goes on without them (no-data.ts), taken out
- * of an approval's words: they are the reason that data is missing. When they only say "it" or "the list" and Gate A's
- * list holds more than that, gw asks which they mean instead of picking one.
+ * A refusal of the words beside a reason for missing past results keeps that reason. Where none was given, the refusal
+ * says what to type and ends in the command that goes ahead without that data, so whatever a person wrote about it, one
+ * more step takes them on. Their own words are the reason in it, unless they ask something, or say no or wait.
  */
-function wordsWithout(f: Factory, state: PlayState, words: string, flags: ApprovalFlags): { without: string[]; words: string } {
-  const lines = linesOf(words).map((line) => ({ line, says: saysWithout(line) }));
-  const ids = lines.some((x) => x.says) ? withoutGold(f, state) : [];
-  if (!ids.length) return { without: [], words };
-  const named = lines.some((x) => x.says === "past");
-  const about = lines.filter((x) => x.says && (named || !letStand(flags.asIs, x.line))).map((x) => x.line);
-  if (!about.length) return { without: [], words };
-  const rest = lines.filter((x) => !about.includes(x.line)).map((x) => x.line).join("\n");
-  if (!named) askWhich(f, state, about, rest, ids, flags);
-  return { without: about, words: rest };
-}
-
-/** Throws the one question "Go ahead without it" leaves, when more than the past results could be meant: each thing it could be, and what to type for it. */
-function askWhich(f: Factory, state: PlayState, about: string[], rest: string, ids: string[], flags: ApprovalFlags): void {
-  const pending = pendingRulings(f, state);
-  const open = openDecisions(f, state, pending);
-  const left = unanswered(open, sortWords(state, isGateYes(rest, "A") ? "" : rest, pending, open, flags.asIs));
-  const { waits, accepts } = gateAList(f, state);
-  const things = [...missingConsents(consentAsks(f, state), flags).map((a) => a.text), ...waits.map((x) => x.text), ...accepts.filter((x) => x.kind !== "gold").map((x) => x.what)];
-  if (!left.length && !things.length) return;
-  refuseUnapprovable(f, state, "A");
-  const said = about.join("; ");
-  const all = withMissingConsents(f, state, "A", flags);
-  const answers = [rest, ...left.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].filter(Boolean).join("\n");
-  throw new WordsRefused(
-    [
-      `Nothing was approved yet: "${said}" could be about more than one thing here. Which do you mean?`,
-      `- the past results to check the play against (${ids.join(", ")}): type "go ahead without past results"`,
-      ...left.map((d) => `- ${decisionLine(d)}: type "${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}"`),
-      ...things.map((x) => `- ${x}: reject, and say to plan it without this`),
-      // The commands below carry the gate's hash, so what a yes covers is printed with them.
-      ...(all.also ? [all.also.trim()] : []),
-    ].join("\n"),
-    [
-      `\nThe past results: ${approveCommand(state, "A", { ...all.flags, waiveGold: goldReason(flags.waiveGold, about) }, answers || undefined, flags.asIs === true)}`,
-      ...(left.length ? [`A question: ${approveCommand(state, "A", all.flags, answers, flags.asIs === true)}`] : []),
-      `Something else, or to send it back: ${rejectCommand(state, "A", "", flags)}`,
-    ].join("\n"),
-    joinWords(rest, said),
-    !left.length,
-    { settled: [], means: [], left: linesOf(joinWords(rest, said)), asked: [], open: left.map((d) => d.name), which: true },
-  );
-}
-
-/** A refusal of the words beside a reason for missing past results keeps that reason; one that could be about them says what to type if it is. */
 function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string, without: string[], flags: ApprovalFlags): WordsRefused {
-  if (!without.length) {
-    const ids = !flags.waiveGold && e.parts.left.some(couldBeWithout) && !holdoutsDecision(f, state.client) ? withoutGold(f, state) : [];
-    return ids.length ? new WordsRefused(`${e.why} ${aboutGold(ids)}`, e.message.slice(e.why.length + 1), e.words, e.canStand, e.parts, e.isReason) : e;
-  }
   const ids = withoutGold(f, state);
-  return new WordsRefused(e.why, e.message.slice(e.why.length + 1), typed, e.canStand, { ...e.parts, settled: [...without, ...e.parts.settled], means: [goldMeans(ids), ...e.parts.means] }, e.isReason);
+  const commands = e.message.slice(e.why.length + 1);
+  if (without.length) return new WordsRefused(e.why, commands, typed, e.canStand, { ...e.parts, settled: [...without, ...e.parts.settled], means: [goldMeans(ids), ...e.parts.means] }, e.isReason);
+  if (!ids.length || flags.waiveGold || holdoutsDecision(f, state.client)) return e;
+  const why = `${e.why}${e.why.endsWith("\n") ? "" : " "}${aboutGold(ids)}`;
+  // Words that are, or could be, a ruling are not about this data.
+  const about = e.parts.left.filter((line) => !numberedAs(line));
+  if (!about.length || about.length < e.parts.left.length || e.parts.asked.length) return new WordsRefused(why, commands, e.words, e.canStand, e.parts, e.isReason);
+  const said = about.join("; ");
+  const reason = isNoReason(said) || about.some((x) => isNoReason(x) || asksToWait(x)) || isBareAcknowledgement(said) || isPlaceholder(said) ? null : said;
+  const open = openDecisions(f, state).filter((d) => e.parts.open.includes(d.name));
+  const comment = [...e.parts.settled, ...open.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].join("\n");
+  const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_PAST_RESULTS }, comment || undefined, flags.asIs === true);
+  return new WordsRefused(why, `${commands} ${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them"}: ${go}`, e.words, e.canStand, e.parts, e.isReason);
 }
 
-const aboutGold = (ids: readonly string[]): string => `This plan would check itself against a list of past results (${ids.join(", ")}), and none is on file. If you have none, say so: type "We have no past results".`;
+const NO_PAST_RESULTS = "We have no past results";
+const aboutGold = (ids: readonly string[]): string => `This plan would check itself against a list of past results (${ids.join(", ")}), and none is on file. If you have none, say so: type "${NO_PAST_RESULTS}".`;
 const goldMeans = (ids: readonly string[]): string => `the past results to check the play against (${ids.join(", ")}) → it goes ahead without them, and Gate B says why`;
 
 /** A `--waive-gold` that asks something, or says no or wait, is no reason: nothing goes ahead on it. */
@@ -1461,7 +1437,7 @@ function refuseNoGoldReason(f: Factory, state: PlayState, d: GateDecision, flags
  */
 function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: string | undefined, given: ApprovalFlags): SortedWords & { open: OpenDecision[]; live: ReturnType<typeof liveCuts>; without: string[]; words: string } {
   const typed = comment?.trim() ?? "";
-  const { without, words } = gate === "A" && !given.byRuling ? wordsWithout(f, state, typed, given) : { without: [], words: typed };
+  const { without, words } = gate === "A" && !given.byRuling ? wordsWithout(f, state, typed) : { without: [], words: typed };
   const flags = without.length ? { ...given, waiveGold: goldReason(given.waiveGold, without) } : given;
   const yes = !words || isGateYes(words, gate);
   const sort = (pending: PendingRulings, maybe: OpenDecision[] = []): SortedWords & { open: OpenDecision[] } => {
@@ -2200,6 +2176,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let tableConsent: Approval["tableConsent"];
   let acknowledgedLive: Approval["acknowledgedLive"];
   let standingHoldouts: HoldoutsDecision | null = null;
+  let lackingGold: string[] = [];
   let undoAudienceUpdates: (() => string | null) | undefined;
   if (d.decision === "approved") refuseUnapprovable(f, state, d.gate);
   let acknowledgedTodos: string[] | undefined;
@@ -2221,6 +2198,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   if (d.gate === "A" && d.decision === "approved" && state.deliverable === "one_off_search") checkSearchSize(f, ref, "gate_a");
   if (d.gate === "A" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable))) {
     const gaps = goldGaps(f, ref);
+    lackingGold = withoutGold(f, ref);
     standingHoldouts = gaps.length && !waiveGold ? holdoutsDecision(f, ref.client) : null;
     if (gaps.length && !waiveGold && !standingHoldouts && !accepted.some((x) => x.kind === "gold")) throw new FactoryError(`Gate A needs gold data: ${gaps.join("; ")}. Only your own approval of this plan goes ahead without it.`);
     // Before setup writes anything: a duplicate of a mapped field is created only on the person's say.
@@ -2347,6 +2325,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     fieldMapWaiver,
     waiveGold: waiveGold?.trim() ?? (d.gate === "A" && d.decision === "rejected" ? priorGateAApproval?.waiveGold : undefined),
     acceptedByYes: accepted.length ? accepted : undefined,
+    missingGold: lackingGold.length ? lackingGold : undefined,
     holdoutsDecision: standingHoldouts ?? undefined,
     acceptUnverified: d.acceptUnverified?.trim(),
     acceptFailed: d.acceptFailed?.trim(),

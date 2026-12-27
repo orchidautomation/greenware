@@ -1164,10 +1164,19 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       // Also what goes on by itself: a wait that is over, a login that works again, a run whose process died (wait-out.ts).
       const ready = listPlays(f).filter((x) => sound(x) && (pendingWait(x) || x.status !== "ready" ? goesOnByItself(f, x) : true));
-      if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      /** A play another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. */
+      const driven = (x: PlayRef, lease: PlayBusyError["lease"]) => {
+        if (!io.json) io.print(`${refString(x)}: another gw already has it (pid ${lease.pid} on ${lease.host}), so this one leaves it alone.`);
+        return { command: "run", ref: refString(x), ok: true, alreadyRunning: true, to: playState(loadPlay(f, x)), lease };
+      };
+      const elsewhere = listPlays(f).filter((x) => sound(x) && !isHeld(x) && !ready.some((r) => refString(r) === refString(x))).flatMap((x) => {
+        const run = x.status === "running" ? inspectRun(f, x) : null;
+        return run?.state === "live" && run.lease ? [driven(x, run.lease)] : [];
+      });
+      if (!ready.length && !elsewhere.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
-      const results: Record<string, unknown>[] = missed("ready");
-      let code = results.length ? 3 : 0;
+      const results: Record<string, unknown>[] = [...missed("ready"), ...elsewhere];
+      let code = results.length > elsewhere.length ? 3 : 0;
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
@@ -1181,7 +1190,10 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, r.code);
         } catch (e) {
           // Another process took it up first: nothing is wrong.
-          if (e instanceof PlayBusyError && unasked) continue;
+          if (e instanceof PlayBusyError) {
+            results.push(driven(x, e.lease));
+            continue;
+          }
           const c = classify(e);
           console.error(`gw: ${refString(x)}: ${c.message}`);
           if (!io.json) console.error(`docs: ${docsFor(c.message, c.code)}`);

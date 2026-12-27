@@ -121,6 +121,39 @@ test("a play another live process runs is busy: exit 4, with the lease in the --
   expect(json(gw("show", ref, "--json").out).next).toMatchObject({ action: "wait", command: `gw wait ${ref}` });
 }, 30_000);
 
+test("a bare gw run leaves plays another gw already has, says so, and exits 0; the rest still run", async () => {
+  const ref = queued();
+  mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
+  const now = new Date().toISOString();
+  writeFileSync(join(root, ".greenware", "locks", "acme--p-01.lock"), JSON.stringify({ pid: process.pid, host: hostname(), runId: "run-test", startedAt: now, heartbeatAt: now }));
+  const said = `${ref}: another gw already has it (pid ${process.pid} on ${hostname()}), so this one leaves it alone.`;
+  // Taken after gw run listed it as ready.
+  const one = gw("run");
+  expect([one.code, one.out.trim(), one.err.trim()]).toEqual([0, said, ""]);
+  expect(json(gw("run", "--json").out).results).toEqual([expect.objectContaining({ ref, ok: true, alreadyRunning: true, to: { stage: "decompose", status: "ready" }, lease: expect.objectContaining({ pid: process.pid }) })]);
+  // Running already when gw run looked.
+  const state = join(root, "plays", "acme", "p-01", "state.json");
+  writeFileSync(state, JSON.stringify({ ...JSON.parse(readFileSync(state, "utf8")), status: "running" }));
+  const two = gw("run");
+  expect([two.code, two.out.trim()]).toEqual([0, said]);
+  expect(gw("run", ref).code).toBe(4); // named, it stays an error
+  // Another play that lands blocked still counts.
+  expect(gw("idea", "acme", "route inbound demo requests", "--id", "p-02", "--no-run").code).toBe(0);
+  const both = gwEnv({ GW_SCENARIO: "nope" }, "run");
+  expect(both.code).toBe(3);
+  expect(both.out).toContain(said);
+}, 60_000);
+
+test("three gw run at once: the play runs once, and none of them fails", async () => {
+  const ref = queued();
+  const env = { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const runs = [1, 2, 3].map(() => Bun.spawn(["bun", MAIN, "run"], { env, stdout: "pipe", stderr: "pipe" }));
+  expect(await Promise.all(runs.map((r) => r.exited))).toEqual([0, 0, 0]);
+  const play = JSON.parse(readFileSync(join(root, "plays", "acme", "p-01", "state.json"), "utf8"));
+  expect(play.attempts.filter((a: { stage: string }) => a.stage === "decompose")).toHaveLength(1);
+  expect(json(gw("show", ref, "--json").out).status).toBe("waiting_human");
+}, 60_000);
+
 test("status --json is a compact array with next steps; --full keeps the full play states", () => {
   const ref = queued();
   expect(gw("run", ref).code).toBe(0);
