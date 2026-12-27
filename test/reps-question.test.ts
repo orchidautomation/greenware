@@ -284,6 +284,8 @@ const UNREAD = [
   "2: Riley Novak riley@acme.example active", "2: Riley Novak (riley@acme.example)", `2: ${OWNERS[0]} is Riley Novak, riley@acme.example, active`, "2: Riley Novak - riley@acme.example - active",
   "2: Riley Novak, email riley@acme.example, active", `${OWNERS[0]} = Riley Novak riley@acme.example active`, "2. Riley Novak <riley@acme.example> active", "client-reps: riley@acme.example is Riley Novak",
   `${OWNERS[0]}: Riley Novak at riley@acme.example`, `${OWNERS[0]} is Riley Novak, riley@acme.example`, "2: Riley Novak, riley@acme.example, active. The next one is Riley Novak too, riley@acme.example",
+  // Behind another answer, without a colon, and the number written in other ways.
+  ...["1: champions, 2:", "1: champions 2:", "1: champions and 2:", "1: champions, client-reps:", "2", "2 is", "1: champions, 2", "Q2", "**2:**", "2："].map((x) => `${x} Riley Novak, riley@acme.example, active`), "2: Riley Novak, riley＠acme.example, active",
 ];
 const CUT = "Cut the wait to 3 days";
 /** Everything the play keeps, its scratch included. */
@@ -328,7 +330,7 @@ for (const [surface, reject] of Object.entries(REJECTS)) {
     writeFileSync(join(dir(), "state.json"), fresh);
     for (const line of UNREAD) {
       const said = (await reject("A", `${line}; ${CUT}`)).replace(/\s/g, "");
-      for (const x of ["Nothing was rejected, and nothing was saved", `"${line}" says who a rep is`, `--comment "${CUT}"`]) expect(said).toContain(x.replace(/\s/g, ""));
+      for (const x of ["Nothing was rejected, and nothing was saved", `"${line}" says who a rep is`, `--comment "${CUT}"`, "If it names no rep, leave out the number or the owner ID in front, and the words are kept"]) expect(said).toContain(x.replace(/\s/g, ""));
       expect([line, loadApproval(t.f, REF, "A"), kept(), committed().includes("riley@acme.example")]).toEqual([line, null, "", false]);
     }
     const ops = "Send alerts to ops@acme.example instead of the owner";
@@ -348,6 +350,15 @@ test("a rejection leaves out each way to say who a rep is, and asks where only t
   const reject = (comment: string) => saysOf(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment, report: (l) => void told.push(l) }));
   const refused = saysOf(() => approve({ comment: `2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}; the wait is too long` }));
   for (const [, back] of refused.matchAll(/(gw (?:reject|stop) [^\n]*)/g)) expect(back).not.toMatch(/Novak|@acme/);
+  // The command a refused approval prints has none of them either, however they were typed.
+  const printed: string[] = [];
+  for (const line of UNREAD) {
+    const said = saysOf(() => approve({ comment: `${line}; ${LONG}` }));
+    const back = [...said.matchAll(/gw (?:reject|stop) [^\n]*/g)].map((m) => m[0]).join("\n");
+    expect([line, /Novak|acme\.example/.test(back)]).toEqual([line, false]);
+    if (back.includes(`--comment "${LONG}"`)) printed.push(line);
+  }
+  expect(printed).toEqual(expect.arrayContaining([UNREAD[8], "1: champions, 2 Riley Novak, riley@acme.example, active", "2： Riley Novak, riley@acme.example, active"]));
   for (const [words, command] of [
     [`${LONG}. ${RILEY}`, `${LONG}.`], [`2: ${RILEY} and ${LONG}`, LONG], ["2: Zoe Quist, left. Ask for fewer owners", "Ask for fewer owners"],
     [`2: ${RILEY} | ${OWNERS[1]} = Zoe Quist, left. ${LONG}`, LONG], ["2: Casey Doe; Make it shorter", "Make it shorter"],

@@ -599,7 +599,7 @@ export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, a
   // Letters of any script are words of the person's, never something to skip in front of an ID.
   const LABEL = /^[^\p{L}\p{N}]*([A-Za-z0-9_-]{1,64})\s*([=:])\s*/u;
   const FIRST = /^[^\p{L}\p{N}]*([A-Za-z0-9_-]{1,64})/u;
-  const ADDRESS = /\S@\S/;
+  const ADDRESS = /\S[@＠]\S/;
   /** One answer: `whole` for sure, `unsure` when it may be a rep's name or anything else. `ours`: it stands where the question is answered. */
   const one = (text: string, ours: boolean): { kind: "whole" | "unsure"; full: boolean } | null => {
     const label = LABEL.exec(text);
