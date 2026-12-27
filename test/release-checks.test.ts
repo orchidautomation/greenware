@@ -154,11 +154,11 @@ test("Part C on a Clay that behaves and asks: every check passes, and everything
 test("Part C names each way live Clay may differ, goes on after a failure, and still cleans up", async () => {
   clay({ hold: true, nullSource: true, lateGoesLive: true, dropMs: true, runsDrafts: true, runsPaused: true, acceptsBroken: true, codeAt: "currentScriptVersion", hidesTests: true, repeatGives: "empty" });
   expect((await go("c")).code).toBe(1);
-  expect(verdicts()).toEqual({ C1: "pass", C2: "fail", C3: "fail", C4: "fail", C5: "fail", C6: "fail", C7: "pass", C8: "fail", C9: "pass", C10: "fail", C11: "fail", C12: "fail" });
+  expect(verdicts()).toEqual({ C1: "pass", C2: "pass", C3: "fail", C4: "fail", C5: "fail", C6: "fail", C7: "pass", C8: "fail", C9: "pass", C10: "fail", C11: "fail", C12: "fail" });
   expect(why("C10")).toBe("The code is in the snapshot at currentScriptVersion.code, not at code, where gw reads it.");
   expect(why("C11")).toContain("NOT in the run list");
   expect(why("C12")).toContain("handed on empty: three results for three items");
-  expect(why("C2")).toBe("sourceRunId is there and null when a test has no source run.");
+  expect(why("C2")).toBe("sourceRunId is there and null for a test without a source run, and gw knows every key of the request.");
   expect(why("C5")).toContain("The later edit went live");
   expect(why("C6")).toContain("a post while paused (HTTP 200) started a run");
   expect(why("C8")).toContain("without its milliseconds");

@@ -21,8 +21,8 @@ export const CHECKS_C = {
     otherwise: "If the action or workflow isn't shown, gw refuses its own tests: fix resolveApproval in src/clay/clayx.ts first. If the run id is missing, gw must look the run up.",
   },
   source: {
-    id: "C2", title: "Whether sourceRunId is ever null", settles: "#368 and #369 compare the source run Clay shows with none, so a null there refuses gw's own test; #340 and #343 already treat null as none",
-    otherwise: "Write `held?.sourceRunId ?? undefined` in every branch's resolveApproval, as #340 has it, before merging #368 or #369.",
+    id: "C2", title: "Whether sourceRunId is ever null", settles: "#340, #343, #368 and #369: gw knows every key of a held step test, and takes a null source run for none",
+    otherwise: "gw refuses its own step tests: teach resolveApproval in src/clay/clayx.ts the key this names.",
   },
   refused: {
     id: "C3", title: "A publish Clay refuses", settles: "#354: a refused draft is exit 2 and validation_error, or a refused request that says why, so the play goes back to Build by itself",
@@ -394,9 +394,8 @@ export class PartC {
     const keys = Object.keys(obj(obj(request.input).input));
     const known = new Set(["nodeId", "inputs", "sourceRunId", "startingNodeId", "preserveSuppliedInputs", "seedSourceContext"]);
     const strange = keys.filter((k) => !known.has(k));
-    if (seen.source === "null") return { verdict: "fail", why: "sourceRunId is there and null when a test has no source run." };
     if (strange.length || !seen.ours) return { verdict: "fail", why: `The request ${strange.length ? `holds keys gw doesn't know (${strange.join(", ")}), so gw refuses it` : "doesn't name its workflow"}.` };
-    return { verdict: "pass", why: `sourceRunId is ${seen.source} for a test without a source run, and gw knows every key of the request.` };
+    return { verdict: "pass", why: `sourceRunId is ${seen.source === "null" ? "there and null" : seen.source} for a test without a source run, and gw knows every key of the request.` };
   }
 
   private async failed(ran: Ran[]): Promise<Outcome> {

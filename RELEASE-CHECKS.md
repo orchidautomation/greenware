@@ -56,7 +56,7 @@ It makes three workflows and one saved audience, all named `[GREENWARE CHECK] â€
 | Check | What | Settles |
 | --- | --- | --- |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |
-| C2 | Whether sourceRunId is ever null | A null makes #368 and #369 refuse their own tests |
+| C2 | Whether sourceRunId is ever null | `gw` knows everything in a held step test, and takes null for "none" (#340, #343, #368, #369) |
 | C11 | What Clay returns for a step test that fails | A failed test can be found: its run, its status, its place in the run list (#387) |
 | C3 | A publish Clay refuses | The play goes back to Build by itself (#354) |
 | C4 | Whether an unpublished workflow can still run | "Not published" means "off" (#361) |
