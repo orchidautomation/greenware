@@ -78,6 +78,12 @@ export function checkDeclarations(f: Factory, play: PlayState): void {
   appendEvent(f, play, "note", { declarations: open });
 }
 
+/** The ones of a plan that are settled: Clay shows that they only read, or a person said so. A write switch turns its function's writes on, and is told apart. */
+export function settledReuse(f: Factory, play: PlayState): string[] {
+  const open = new Set(openDeclarations(f, play).map((x) => x.id));
+  return play.deliverable === "workflow" ? reused(f, play).filter((id) => !open.has(id)) : [];
+}
+
 /** The ones a person hasn't answered yet. Before Greenware has asked Clay, every one the plan reuses. */
 export function openDeclarations(f: Factory, play: PlayState): Declaration[] {
   if (play.deliverable !== "workflow") return [];

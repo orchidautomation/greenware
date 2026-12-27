@@ -29,7 +29,8 @@ import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, feedbackText, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, wordsSetAside, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
-import { gateReviewLines } from "./review.ts";
+import { marked } from "./gate-block.ts";
+import { gateReviewLines, type ReviewLine } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, unansweredCalls } from "../clay/clayx.ts";
 import { playDamage } from "./inbox.ts";
@@ -223,6 +224,9 @@ function previews(f: Factory, ref: PlayRef, gate: "A" | "B"): GatePreview[] {
     return [];
   }
 }
+
+/** Whether a review of this play's Gate A that a person was shown had this file. */
+export const wasReviewed = (f: Factory, ref: PlayRef, file: string): boolean => previews(f, ref, "A").some((x) => file in x.files);
 
 const UNSEEN = "Gate B: nothing was approved, because you haven't been shown this review yet.";
 /** Which review an approval without a hash was about. */
@@ -1956,11 +1960,14 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
     const review = reviewInRefusal(f, state, "B");
     const standards = noStandards(f, state, d);
     const command = approveCommand(f, state, "B", { ...d, ...standards.flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
-    throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...gateReviewLines(f, state, "B", review).map((l) => l.text), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
+    throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...asOnScreen(gateReviewLines(f, state, "B", review)), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
   }
   if (d.gate === "B" || gateAArtifactProblem(f, state, state)) throw new ListChanged(why, [`${why} ${again}`, ...notSaved(d)].join("\n"));
   throw gateANow(f, state, d, why, [], `${why} ${again} Nothing was approved.`);
 }
+
+/** A review printed in a refusal counts as shown, so it has the marks every screen gives its lines. */
+const asOnScreen = (lines: readonly ReviewLine[]): string[] => lines.map((l) => marked(l).text);
 
 /** Gate A refused, with `news` and all it needs now, and the command that approves that. */
 function gateANow(f: Factory, state: PlayState, d: GateDecision, why: string, news: string[], whole = why): ListChanged {
@@ -2083,7 +2090,7 @@ function gateBNow(f: Factory, state: PlayState, d: GateDecision): { covers?: Cov
         ...compared.changed.map((x) => `- ${x}`),
         ...noStandards(f, state, d).also,
         "The review now:",
-        ...(compared.first ? gateReviewLines(f, state, "B", { steps: compared.list }) : [...staysOffLines(compared.list), ...draftStepLines(compared.list)]).map((l) => l.text),
+        ...asOnScreen(compared.first ? gateReviewLines(f, state, "B", { steps: compared.list }) : [...staysOffLines(compared.list), ...draftStepLines(compared.list).map((l) => ({ text: l.text, tone: l.heading ? undefined : "warn" as const }))]),
       ],
     };
   }
@@ -2092,7 +2099,7 @@ function gateBNow(f: Factory, state: PlayState, d: GateDecision): { covers?: Cov
   const last = previews(f, state, "B")[0];
   if ((last?.bound ?? last?.hash) === readGate(f, state, "B").hash) return { covers: { hash: last!.hash, at: last!.at } };
   const { hash } = reviewInRefusal(f, state, "B");
-  return { hash, lines: [last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN, ...noStandards(f, state, d).also, "The review now:", ...gateReviewLines(f, state, "B").map((l) => l.text)] };
+  return { hash, lines: [last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN, ...noStandards(f, state, d).also, "The review now:", ...asOnScreen(gateReviewLines(f, state, "B"))] };
 }
 
 /** What an approval's words do once it is recorded, in the words every surface shows. */

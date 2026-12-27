@@ -28,7 +28,7 @@ afterEach(() => {
 const env = () => {
   const home = mkdtempSync(join(tmpdir(), "gw-popup-"));
   ends.push(() => rmSync(home, { recursive: true, force: true }));
-  return { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(home, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  return { PATH: `${join(process.execPath, "..")}:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", GW_HOME: t.f.root, GREENWARE_STATE_DIR: join(home, "state"), GW_RUNNER: "scripted", GW_CLAY: "twin", GW_TWIN_WORKSPACE: "seeded", GW_NO_UPDATE_CHECK: "1" };
 };
 
 /** `gw herdr <popup>` on a terminal of its own. `says` waits for text that comes after what was read before. */
@@ -186,10 +186,10 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
     t = await factoryAtGateA();
     const p = popup("gates", cols, rows);
     const PROMPT = "[s]kip › ";
-    /** The play and its client, the cost and what approving does. */
+    /** The play and its client, what it does, the cost and what approving does. */
     const stays = () => {
       const now = p.shown().replace(/\s+/g, " ");
-      for (const text of ["Gate A · acme/p-01 · Acme", "Approving: ", "/run planned", "creates 6 fields and 1 audience", "type approve"]) expect(now).toContain(text);
+      for (const text of ["Gate A · acme/p-01 · Acme", "You asked for: \"lookalikes", "One scheduled pass: about 299 credits", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
       return now;
     };
     await toApprove(p);
@@ -202,12 +202,21 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
       stays();
       if (++pages > 20) throw new Error("the top is never reached");
     }
-    expect(p.shown()).toContain("gate hash"); // the review's first lines
-    expect(p.shown()).toMatch(/↓ \d+ below: d, then Enter/);
+    const TOP = "Simulated Clay: nothing reaches a real workspace"; // the review's first lines
+    expect(p.shown()).toContain(TOP);
+    expect(p.shown()).toMatch(/↓ \d+ below: Enter/);
+    p.type("\r");
+    await p.says("\u001b[2J");
+    await p.says(PROMPT);
+    expect(stays()).not.toContain(TOP);
+    p.type("d\r"); // the details, and back
+    await p.says("\u001b[2J");
+    await p.says(PROMPT);
+    expect(stays()).toContain("The plan's steps that act, or that Greenware can't judge, in full");
     p.type("d\r");
     await p.says("\u001b[2J");
     await p.says(PROMPT);
-    expect(stays()).not.toContain("gate hash");
+    expect(stays()).toContain("gate hash");
     p.type("yes\r"); // no page key, and no approval
     await p.says("Type approve in full");
     await p.says(PROMPT);
@@ -225,7 +234,7 @@ test("gates: Gate B on a small screen keeps the cost and what gets published bes
   expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   const p = popup("gates", 68, 19);
   await toApprove(p);
-  for (const text of ["Gate B · acme/p-01 · Acme", "/run", "publishes snapshot ", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
+  for (const text of ["Gate B · acme/p-01 · Acme", "Nothing was confirmed on real records: 0 of 4 checks", "credits a run, and what one", "Can't be undone once live: 1 change at go-live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
@@ -264,6 +273,9 @@ test("gates: after an Esc nothing typed before it is approved, however fast the 
     p.type(keys);
     await Bun.sleep(200);
     p.type("\r");
+    await Bun.sleep(200);
+    // What is left on the line is nothing, and a blank Enter only asks again.
+    p.type("s\r");
     expect([keys, await p.ended()]).toEqual([keys, 0]);
     undecided();
   }
@@ -278,7 +290,7 @@ test("gates: after an Esc nothing typed before it is approved, however fast the 
   await p.says("Not sent: an Esc or Alt key came before that Enter. Type it again");
   p.type("\r");
   await Bun.sleep(900);
-  p.type("\r");
+  p.type("s\r");
   expect(await p.ended()).toBe(0);
   undecided();
 });
@@ -350,7 +362,7 @@ async function warnedAtGateB(): Promise<void> {
 /** What a person has to see beside a prompt that approves, in 40 columns and 12 rows. */
 const inSight = (p: ReturnType<typeof popup>, more: string[]) => {
   const flat = (x: string) => x.replace(/\s+/g, ""); // a word may be cut in two at the edge
-  for (const text of ["Gate B · acme/p-01 · Acme", "/run", "publishes snapshot ", "Over a cost cap: A99", "30 of 34 checks didn't pass", ...more]) expect(flat(p.shown())).toContain(flat(text));
+  for (const text of ["Gate B · acme/p-01 · Acme", "Nothing was confirmed on real records:", "About 14 to 16 credits a run, and what", "Over a cost limit a person set: A99", "Can't be undone once live", ...more]) expect(flat(p.shown())).toContain(flat(text));
 };
 const CHOICES = ["as is", "[r]eject", "[c]ancel › "];
 
@@ -365,6 +377,21 @@ test("gates at 40x12: the cost cap, the checks that didn't pass and the cost are
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
   expect(loadPlay(t.f, REF).stage).toBe("gate_b");
+});
+
+test("gates: one Enter too many at the end of the review closes nothing, and approve still counts", async () => {
+  t = await factoryAtGateA();
+  const p = popup("gates", 80, 24);
+  await toApprove(p);
+  p.type("\r");
+  await p.says("Nothing was decided. Type approve, or r to reject, or s to leave it at the gate.");
+  p.type("\r");
+  await Bun.sleep(200);
+  expect(loadPlay(t.f, REF).status).toBe("gate");
+  p.type("approve\r");
+  await p.says("Approved Gate A");
+  p.type("\u001b");
+  expect(await p.ended()).toBe(0);
 });
 
 test("gates: a window made small while a review is open shows what is approved again, with what was typed", async () => {

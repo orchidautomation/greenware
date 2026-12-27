@@ -9,7 +9,8 @@ import { createPlay, loadPlay, playDir, readEvents } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readRep, saveReps } from "../src/core/reps.ts";
 import { confirmedOpening } from "../src/core/confirmed.ts";
-import { gateReviewLines, gateSummary, type ReviewLine } from "../src/core/review.ts";
+import { gateBlock, gateReviewLines } from "../src/core/gate-block.ts";
+import type { ReviewLine } from "../src/core/review.ts";
 import { planSendErrors } from "../src/core/send-to.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type Extra, handoffPlay } from "./handoff-play.ts";
@@ -46,9 +47,9 @@ const lead = (gets: string): Extra => ({ name: "Create the lead", gets, spec: to
 /** The steps that act outside Clay, as a gate prints them, with their tone. */
 const outside = (gate: "A" | "B"): ReviewLine[] => {
   const lines = gateReviewLines(t.f, loadPlay(t.f, REF), gate);
-  const at = lines.findIndex((l) => l.text === HEAD);
+  const at = lines.findIndex((l) => l.text.trim() === HEAD);
   const rest = at < 0 ? [] : lines.slice(at + 1);
-  return rest.slice(0, rest.findIndex((l) => !l.text.startsWith("  ")) >>> 0).map((l) => ({ ...l, text: l.text.trim() }));
+  return rest.slice(0, rest.findIndex((l) => !l.text.startsWith("    ")) >>> 0).map((l) => ({ ...l, text: l.text.trim() }));
 };
 const runner = () => new ScriptedRunner("lookalikes", { overlay: fixture });
 async function plan(shape: Parameters<typeof handoffPlay>[0]) {
@@ -73,7 +74,7 @@ async function toGateB(shape: Parameters<typeof handoffPlay>[0]) {
   const built = await build();
   expect([built.stage, built.statusMessage ?? ""]).toEqual(["gate_b", expect.any(String)]);
   expect(built.attempts.filter((a) => a.stage === "build").map((a) => a.outcome)).toEqual(["success"]);
-  return { atA, atB: outside("B"), lines: gateReviewLines(t.f, built, "B").map((l) => l.text), built };
+  return { atA, atB: outside("B"), lines: gateReviewLines(t.f, built, "B").map((l) => l.text.trim()), built };
 }
 
 test("the Slack play: both gates say who gets each message, and Build passes the first time", async () => {
@@ -137,7 +138,7 @@ test("a Salesforce record with no owner is refused, unless the plan says whose i
 test("a row counts for a rep only when it got to them: a later check that stops it is named", async () => {
   const { lines, built } = await toGateB({ big: true });
   expect(lines).toContain('Nobody gets any of the 3 real rows tested (3: stopped by a later step, "Big enough?"), so no check shows that a rep gets anything. To test rows that get as far as the rep: gw reject acme/p-01 --gate B --to verify --comment "run rows that pass every step before the rep gets them"');
-  expect(gateSummary(t.f, built, "B")).toStartWith(`${confirmedOpening(t.f, built).join(" ").replace(/\.$/, "")} · nothing would be handed off`);
+  expect(gateBlock(t.f, built, "B").beside).toContain("nothing would be handed off");
   expect(JSON.stringify(readEvents(t.f, REF))).toContain('"stopped":{"Big enough?":3}');
 });
 
@@ -323,7 +324,8 @@ test("a plan from before the column goes through, with a warning for each step a
   writeFileSync(file, readFileSync(file, "utf8").replace(/^(\|.*\|)[^|]*\|$/gm, (row, rest: string) => (/^\| (?:Node|---|.* \| (?:trigger|tool|code|conditional|rep task) \|)/.test(row) || row.startsWith("|---") ? rest : row)));
   expect(readFileSync(file, "utf8")).not.toContain("Who gets it");
   const said = "may send or write. The plan doesn't say who gets it, and Greenware didn't check it.";
-  expect(outside("A")).toContainEqual({ text: `Create the task → ${said}`, tone: "warn" });
+  // One line for all of them, each by its name.
+  expect(outside("A").filter((l) => l.text.endsWith(`→ ${said}`)).map((l) => [l.tone, ["Tell the account owner", "Create the task", "Suppression check"].every((x) => l.text.includes(x))])).toEqual([["warn", true]]);
   expect((await build()).stage).toBe("gate_b");
   expect(outside("B").filter((l) => /^(?:Tell|Create)/.test(l.text))).toEqual([
     { text: `Tell the account owner → ${OWN.slack} The plan doesn't say who gets it, and Greenware didn't check it.`, tone: "warn" },

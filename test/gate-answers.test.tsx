@@ -191,7 +191,7 @@ const SURFACES = {
   },
   board: async (...replies: string[]) => {
     const f = copy();
-    const s = await testRender(() => <App factory={f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 230, height: 60 });
+    const s = await testRender(() => <App factory={f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 230, height: 110 });
     let said = "";
     const draw = async () => {
       for (let i = 0; i < 3; i++) await s.renderOnce();

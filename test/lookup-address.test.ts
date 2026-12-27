@@ -157,7 +157,7 @@ describe("a person's word", () => {
     writeFileSync(join(playDir(t!.f, play), "plan.md"), `# Plan\n\n## Primitives\n\n${primitives}\n`);
     copyFileSync(join(PACKAGE_ROOT, "fixtures/plays/champion-change/prereqs.json"), join(playDir(t!.f, play), "prereqs.json"));
   };
-  const shown = (play: PlayRef) => gateReviewLines(t!.f, loadPlay(t!.f, play), "A").map((l) => l.text);
+  const shown = (play: PlayRef) => gateReviewLines(t!.f, loadPlay(t!.f, play), "A").map((l) => l.text.trim());
   const read = () => {
     throw new Error("Clay has nothing to say about a web address");
   };
@@ -168,8 +168,8 @@ describe("a person's word", () => {
     plan(first, `3. HTTP \`GET ${HOST}?format=json&domain={row} [accept: application/json]\``);
     checkDeclarations(t.f, first);
     expect(openDeclarations(t.f, first)).toMatchObject([{ id: ADDRESS }]);
-    expect(shown(first)).toContain(`  you'd vouch that asking for ${BARE} only looks something up and changes nothing there. Each record's \`domain\` is sent to api.example.com. The same header goes with every request: \`accept: application/json\`. If the address answers with a redirect, the step may follow it to another one. It holds for every play of acme, for this address only:`);
-    expect(shown(first)).toContain(`  gw client read-only acme "${ADDRESS}"`);
+    expect(shown(first)).toContain(`you'd vouch that asking for ${BARE} only looks something up and changes nothing there. Each record's \`domain\` is sent to api.example.com. The same header goes with every request: \`accept: application/json\`. If the address answers with a redirect, the step may follow it to another one. It holds for every play of acme, for this address only:`);
+    expect(shown(first)).toContain(`gw client read-only acme "${ADDRESS}"`);
     // Written another way, it is the same address.
     expect(declareReadOnly(t.f, "acme", `${HOST}?format=json&domain={row} [Accept: application/json]`, { read, by: "pat" })).toMatchObject({ id: ADDRESS, changed: true });
     expect(declareReadOnly(t.f, "acme", ADDRESS, { read }).changed).toBe(false);
