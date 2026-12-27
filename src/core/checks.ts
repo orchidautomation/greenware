@@ -625,7 +625,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
       const result = clay(f, play, "verify", ["workflows", "runs", "get", runId, tests.detail]);
-      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), nodeName: z.string().optional().catch(undefined), status: z.string(), clayWouldFail: z.string().optional(), outputs: z.unknown().optional() })) }).safeParse(result.json);
+      const run = z.object({ runId: z.literal(runId), workflow: z.object({ id: z.literal(wf) }), status: z.literal("completed"), nodes: z.array(z.object({ nodeId: z.string(), nodeName: z.string().optional().catch(undefined), status: z.string(), clayWouldFail: z.string().optional(), unprovenSave: z.string().optional(), outputs: z.unknown().optional() })) }).safeParse(result.json);
       if (result.exitCode || !run.success) continue;
       const { proven, unproven: beyond } = provenNodes(run.data.nodes);
       if (beyond.size) unproven.set(rowId, beyond);
@@ -799,17 +799,21 @@ export function stoppedOn(f: Factory, play: PlayState): HumanFinding[] {
   }
 }
 
-/** Only the engine writes verdicts into the frozen contract, from the Verify stage's verification.json. */
-export function applyVerification(f: Factory, play: PlayState): VerificationOutcome {
-  const dir = playDir(f, play);
-  const v = readJson(join(dir, "verification.json"), Verification);
-  const contract = readJson(join(dir, "contract.json"), Contract);
+/** The contract with the verdicts of a Verify report in it. */
+export function withVerdicts(contract: Contract, v: Verification): Contract {
   for (const a of contract.assertions) {
     const verdict = v.verdicts.find((x) => x.id === a.id)!;
     a.status = verdict.status;
     a.verdictEvidence = verdict.evidence;
   }
-  writeArtifact(dir, "contract.json", contract);
+  return contract;
+}
+
+/** Only the engine writes verdicts into the frozen contract, from the Verify stage's verification.json. */
+export function applyVerification(f: Factory, play: PlayState): VerificationOutcome {
+  const dir = playDir(f, play);
+  const v = readJson(join(dir, "verification.json"), Verification);
+  writeArtifact(dir, "contract.json", withVerdicts(readJson(join(dir, "contract.json"), Contract), v));
   return { failed: v.verdicts.filter((x) => x.status === "failed"), unverified: v.verdicts.filter((x) => x.status === "unverified") };
 }
 

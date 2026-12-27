@@ -76,7 +76,10 @@ export interface WriteStep {
   bare?: string;
   /** What the body of its call to a web address says of the mode, when that is "test": `"mode": "test"`. */
   testBody?: string;
+  /** A save to Audiences that something it calls makes, or that an agent decides on: that the step completed doesn't say that it happened. */
+  inside?: true;
 }
+const savedInside = <W extends Pick<WriteStep, "kind">>(w: W): W & { inside?: true } => (leavesClay(w) ? w : { ...w, inside: true });
 
 /** A name from Clay as one short line that can't end the quotes it stands in, marked where it is cut. */
 const quoted = (name: string, max = 80): string => {
@@ -273,7 +276,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     const fn = FUNCTION.exec(tool);
     // A function a declared switch holds in dry run, in every place the step holds its input. An agent picks the inputs itself.
     if (fn && nodeType !== "agent" && isDryRun(body, tool, facts.switches) && switchedOff(body, [tool], facts.switches)) return [];
-    if (fn) return functionWrites((fn[1] ?? fn[2])!, facts, inputs, seen);
+    if (fn) return functionWrites((fn[1] ?? fn[2])!, facts, inputs, seen).map(savedInside);
     if (tool === "message") return [{ why: "sends a message", kind: "sends" }];
     if (tool === "rep_task") return [{ why: "creates a rep task", kind: "sends" }];
     // An agent reads documents; any other tool it holds is a write unless it is proven to stay inside Clay. One that is no Clay action is named below.
@@ -281,7 +284,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     const does = actionWrites(tool, nodeType, body);
     const address = does?.kind === "unsure" && !facts.oneStep ? getsOnly(body) : undefined;
     if (address) return unproven(`asks for ${address}`, ", and Greenware can't prove that this only looks something up", address, facts);
-    return does ? [nodeType === "agent" && does.kind === "unsure" ? { ...does, kind: "unproven" } : does] : [];
+    return does ? [nodeType === "agent" ? savedInside(does.kind === "unsure" ? { ...does, kind: "unproven" } : does) : does] : [];
   });
   const others = nodeType === "agent" ? list(body.tools).filter((x) => !/^(?:clay_action|clay_function|document_source)$/.test(str(x.toolType) || str(x.type))) : [];
   // One that sits in another entry, or that names no function, is told as Clay keeps it.
@@ -291,7 +294,7 @@ function writesOf(body: Raw, facts: DraftFacts, inputs: Given, seen: readonly st
     const its = allNames([...others.map(toolName), ...odd.map((x) => quoted(x))]);
     found.push({ why: `is an agent that can use ${its}, and ${cantTell(others.length + odd.length)}, so it counts as a write`, kind: "unproven", what: its });
   }
-  if (nodeType === "agent") found.push(...agentWrites(body, facts, seen));
+  if (nodeType === "agent") found.push(...agentWrites(body, facts, seen).map(savedInside));
   // What a step calls says nothing about the rest of it when its type is unknown.
   else if (!found.some(leavesClay) && !(nodeReach(nodeType, []).inside || (tools.length && (["tool", "waterfall"].includes(nodeType) || (nodeType === "subworkflow_call" && tools.every((x) => FUNCTION.test(x)))))))
     found.push({ why: `is a ${quoted(nodeType)} step, and Greenware can't tell what that does`, kind: "unsure" });
