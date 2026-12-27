@@ -16,7 +16,7 @@ import { checkedItems } from "./check.ts";
 import type { Factory } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { type Ack, activeAck, loadAcks } from "./inbox-acks.ts";
-import { cutShort, inspectRun } from "./lease.ts";
+import { cutShort, inspectRun, unrun } from "./lease.ts";
 import { heldFor, heldPlay, inOnePass, isHeld, waysOn } from "./hold.ts";
 import { ledgerPath } from "./ledger.ts";
 import { nextStep } from "./next.ts";
@@ -120,7 +120,7 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       return run.state === "stale" ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} stopped partway: ${run.reason}`, next }] : [];
     }
     case "ready":
-      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : [];
+      return cutShort(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} was interrupted, and nothing is running it`, next }] : unrun(f, play) ? [{ ...base, key: `stopped:${ref}`, kind: "stopped", title: `${title} hasn't started, and nothing is running it`, next }] : [];
     default:
       return [];
   }

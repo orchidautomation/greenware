@@ -20,7 +20,7 @@ import { answerQuestion, loadQuestions, takesDefault } from "../core/questions.t
 import { linesOf, oneLine } from "../core/reasons.ts";
 import { playUrl } from "../herdr/chrome.ts";
 import { Changes, type See, seeBoard, seePlay } from "../core/changes.ts";
-import { inspectRun } from "../core/lease.ts";
+import { inspectRun, unrun } from "../core/lease.ts";
 import { keepItems, keepModel } from "./keep.ts";
 import { clientLines, detailLines, readStopped, reviewOnDisk } from "./panel.ts";
 import { inlineSpans } from "./markdown.ts";
@@ -183,8 +183,8 @@ export function App(props: { factory: Factory; actions: BoardActions; refreshMs?
   };
   /** Looks at the files' times every second, and reads and draws only when one moved. */
   const inPanel = () => (view() === "client" ? null : shown());
-  // A run whose process died moves no file, and every view says that it stopped.
-  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : "")).join();
+  // A run whose process died moves no file, nor does a play nobody starts, and every view says so.
+  const runs = () => rows().map((r) => (r.play.status === "running" ? inspectRun(f, r.play, { ps: false }).state : unrun(f, r.play))).join();
   // All of a damaged play too, so that it comes back once its file reads again.
   const seeAll = (see: See) => {
     seeBoard(see, f, props.client, inPanel());

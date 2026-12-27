@@ -40,7 +40,7 @@ Read the status (the word after the stage) to know whose turn it is:
 
 | Status | Whose turn | What to run |
 | --- | --- | --- |
-| `ready` | Greenware's; nothing is running it yet | `gw run <client>/<play>` (or wait for the next scheduled `gw run`) |
+| `ready` | Greenware's; nothing is running it yet | `gw run <client>/<play>` (or wait for the next scheduled `gw run`); with Herdr its tab runs it, and `gw herdr open <client>/<play>` starts one that nothing runs |
 | `running` | Greenware's | `gw wait <client>/<play>`; if it says **interrupted**, `gw retry <client>/<play>` |
 | `waiting_human` | Yours: questions, a list Plan needs, or which client the idea is for | `gw questions <client>/<play>`, then `gw answer`; at Decompose, `gw show <client>/<play>` |
 | `gate` | Yours: Gate A or Gate B | review what `gw show` lists, then `gw approve` or `gw reject` |
@@ -1282,6 +1282,7 @@ It names the play, what it needs and the one command to run:
 | stopped for another reason | `Build stopped and can't go on by itself. Run: gw show acme/lookalikes-01` |
 | lost the process that ran it | `Build stopped partway: the gw process that ran it is gone. Run: gw retry acme/lookalikes-01` |
 | was interrupted, and nothing is running it | `Build was interrupted, and nothing is running it. Run: gw run acme/lookalikes-01` (with Herdr: `gw herdr open acme/lookalikes-01`) |
+| hasn't started a minute after it got ready (Herdr) | `Build hasn't started, and nothing is running it. Run: gw herdr open acme/lookalikes-01` |
 | has a file gw can't read | `One of its files can't be read. Run: gw doctor` |
 
 A notice never quotes your idea, a question, an answer or a stage's message. It does show the play's name, on your screen and in Slack, and gw makes that name from the first words of your idea. It usually leaves email addresses and phone numbers out of the name, but forms like `jane(at)example.com` or `415·555·0134` still get through, and so does a person's or a company's name you type there. To choose the name yourself, pass `--id`: `gw idea acme "<raw idea>" --id renewals`. Plays you already have keep their names, whatever is in them.

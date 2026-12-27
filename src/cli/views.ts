@@ -341,8 +341,9 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
   }
 }
 
-/** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
+/** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died, or that nothing runs (unrun), says so. */
 export function statusCell(play: PlayState, replan?: GateReplan | null, run?: RunInspection): string {
+  if (run?.state === "stale" && play.status === "ready") return `not started · nothing is running ${stageDef(play.stage, play.deliverable).title}`;
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
   const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
@@ -378,7 +379,7 @@ export function humanNext(play: PlayState, n: Next, view: "board" | "show" = "sh
   const hint: Record<string, string> = {
     run: "starts it in the background",
     wait: "still running",
-    open_tab: "its Herdr tab runs it",
+    open_tab: n.reason.startsWith("it hasn't started") ? "starts it: nothing is running it" : "its Herdr tab runs it",
     attend: "its agent needs you",
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",

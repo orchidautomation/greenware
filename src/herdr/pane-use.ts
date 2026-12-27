@@ -47,10 +47,39 @@ function shellTerminal(pid: number): { started: number; tty: string } | null {
   return m && Number.isFinite(started) ? { started, tty: m[1]!.startsWith("/dev/") ? m[1]! : `/dev/${m[1]!}` } : null;
 }
 
+/** When a process started, or null when that can't be told. */
+export const startedAt = (pid: number): number | null => shellTerminal(pid)?.started ?? null;
+
 /** A shell takes this long at most to reach its prompt; nobody types before. */
 const STARTUP_MS = 3000;
 /** Linux moves a terminal's times in steps of 8 seconds. */
 const TTY_STEP_MS = 8000;
+
+/** A shell whose start-up files are still at it isn't one somebody started a program in. */
+const STARTUP_LIMIT_MS = 60_000;
+/** Two looks this close leave no time to type something and clear the screen again between them. */
+const NEXT_LOOK_MS = 3000;
+/** The shells this process saw running a program of their start-up files, when last, and when it then saw each at its prompt (0: not yet, or too long after). */
+const startups = new Map<number, { busy: number; prompt: number }>();
+
+/**
+ * What runs in a pane. A new shell seen here with a program in front is reading its start-up files, so it reaches its
+ * prompt late: when the very next look finds it there, nobody has typed in it yet (typedSince).
+ */
+export function paneShell(h: Herdr, pane: string): PaneProcesses | null {
+  const p = h.paneProcesses(pane);
+  if (!p?.shellPid || !p.foreground.length) return p;
+  const now = Date.now();
+  const seen = startups.get(p.shellPid);
+  if (onlyShell(p)) {
+    if (seen?.busy) startups.set(p.shellPid, { busy: 0, prompt: now - seen.busy <= NEXT_LOOK_MS ? now : 0 });
+  } else if (seen?.busy) seen.busy = now;
+  else if (!seen) {
+    const started = startedAt(p.shellPid);
+    if (started !== null && now - started < STARTUP_LIMIT_MS) startups.set(p.shellPid, { busy: now, prompt: 0 });
+  }
+  return p;
+}
 
 /** How long ago a process last ran, in milliseconds, or null when that can't be told. Linux only. */
 function sinceRan(pid: number): number | null {
@@ -66,7 +95,8 @@ function sinceRan(pid: number): number | null {
 /**
  * Whether anything was typed into a shell's terminal since the shell started, by when the terminal was last read (what `w`
  * shows as idle time). Null when that can't be told. Linux doesn't show a read in the first seconds, so there the shell must
- * not have run at all since it started: somebody may have typed and cleared the screen (a resized window runs it too).
+ * not have run at all since it started, or since gw saw it get to its prompt: somebody may have typed and cleared the screen
+ * (a resized window runs it too).
  */
 export function typedSince(pid: number): boolean | null {
   const t = shellTerminal(pid);
@@ -78,7 +108,9 @@ export function typedSince(pid: number): boolean | null {
     if (s.atimeMs - t.started > STARTUP_MS + (linux ? TTY_STEP_MS : 0)) return true;
     if (!linux) return false;
     const ago = sinceRan(pid);
-    return ago !== null && Date.now() - ago - t.started <= STARTUP_MS ? false : null;
+    if (ago === null) return null;
+    const ran = Date.now() - ago;
+    return ran - t.started <= STARTUP_MS || ran - (startups.get(pid)?.prompt ?? 0) <= STARTUP_MS ? false : null;
   } catch {
     return null;
   }
@@ -174,7 +206,7 @@ export function untouchedAtPrompt(text: string, command: string | RegExp): boole
  */
 export function paneUse(h: Herdr, pane: string, o: { command?: string; toType?: boolean; processes?: PaneProcesses | null; typed?: (pid: number) => boolean | null } = {}): PaneUse {
   if (h.paneTab(pane) === null) return "gone";
-  const p = o.processes ?? h.paneProcesses(pane);
+  const p = o.processes ?? paneShell(h, pane);
   if (!p?.shellPid || !p.foreground.length || !p.foreground.every((x) => x.pid === p.shellPid && bareShell(x)) || hasChildren(p.shellPid) !== false) return "in_use";
   const text = h.paneTextNow(pane, o.command ? 5000 : undefined); // the command may be far up, above what it printed
   if (text === null) return "in_use";

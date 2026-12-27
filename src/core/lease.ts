@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, uptime } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { FactoryError, nowIso, writeAtomic } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
 import { type PlayRef, refString } from "./play.ts";
@@ -315,6 +315,8 @@ export interface AcquireOptions {
   /** Called once if a heartbeat finds another process has taken the lease. */
   onLost?: (reason: string) => void;
   heartbeatMs?: number;
+  /** Another file than the play's run lease. */
+  path?: string;
 }
 
 /**
@@ -323,8 +325,8 @@ export interface AcquireOptions {
  * acquire in the same process is busy too.
  */
 export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: AcquireOptions = {}): Lease | { busy: LeaseInfo } {
-  const path = leasePath(f, ref);
-  mkdirSync(join(f.root, ".greenware", "locks"), { recursive: true });
+  const path = opts.path ?? leasePath(f, ref);
+  mkdirSync(dirname(path), { recursive: true });
   const ts = nowIso();
   const info: LeaseInfo = { pid: process.pid, host: hostName(), runId, startedAt: ts, heartbeatAt: ts, bootId: bootId(), pidStart: procStartTime(process.pid) };
   const body = `${JSON.stringify(info)}\n`;
@@ -354,6 +356,25 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   } finally {
     rmSync(mutex, { force: true });
   }
+}
+
+/**
+ * Who drives a play in Herdr (`gw watch --drive`), from the moment that process is up until it ends (ORCHID-781): the only
+ * proof that a play whose window was opened is run by somebody, and what keeps a window that wakes up late from driving it
+ * too. Not in the locks folder: a driver between stages holds nothing an update has to wait for.
+ */
+const driverPath = (f: Pick<Factory, "root">, ref: PlayRef): string => join(f.root, ".greenware", "drivers", `${ref.client}--${ref.id}.json`);
+
+/** The live process that drives a play, or null. `ps: false`, as in inspectRun, is for a look every second. */
+export function driverOf(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): LeaseInfo | null {
+  const d = readLeaseFile(driverPath(f, ref));
+  return d && !leaseExpiry(d, Date.now(), ps) ? d : null;
+}
+
+/** Report in as the play's driver, or null while another process is. */
+export function claimDriver(f: Factory, ref: PlayRef): Lease | null {
+  const lease = acquireLease(f, ref, newRunId(), { path: driverPath(f, ref) });
+  return "busy" in lease ? null : lease;
 }
 
 /**
@@ -455,6 +476,17 @@ export function cutShort(f: Factory, play: PlayState): boolean {
   if (play.status !== "ready") return false;
   const run = inspectRun(f, play);
   return run.state === "idle" && (Boolean(run.lease) || Boolean(play.statusMessage?.startsWith("Interrupted: ")));
+}
+
+/** A `ready` play may stand this long before gw says that nobody runs it: its window needs a moment to come up. */
+export const UNRUN_AFTER_MS = 60_000;
+
+/**
+ * A `ready` play in a factory that runs on Herdr, where a window drives every play, with no process driving it: nothing
+ * will start it. Elsewhere `ready` is a queue (`gw idea --no-run`, then `gw run` from cron), so only cutShort tells there.
+ */
+export function unrun(f: Factory, play: PlayState, now = Date.now()): boolean {
+  return play.status === "ready" && f.config.runner === "herdr" && now - Date.parse(play.updatedAt) > UNRUN_AFTER_MS && inspectRun(f, play, { ps: false }).state === "idle" && !driverOf(f, play, { ps: false });
 }
 
 /**

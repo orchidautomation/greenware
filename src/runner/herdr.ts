@@ -241,7 +241,7 @@ function watchStart(h: Herdr, pane: string, ctx: StageContext, args: string[], t
       if (back >= ENDED_LOOKS) return ended.abort();
       if (!slow && !trust && Date.now() - from > slowMs) {
         slow = true;
-        ctx.setAttention?.("The stage waits for Claude Code to start in its pane. Look there if this takes long: it may ask you something");
+        ctx.setAttention?.(`The stage waits for Claude Code to start in its pane. Look there if this takes long: it may ask you something. To stop waiting, close the pane, then run gw retry ${refString(ctx.play)}`);
       }
     }
   })().catch(() => {});
@@ -436,8 +436,8 @@ export class HerdrRunner implements Runner {
       try {
         if ((await untilAbort(h.agentStart(name, "claude", pane, args, undefined, startSignal), startSignal)) === ABORTED) return signal.aborted ? cut() : await ended();
       } catch (e) {
-        if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
-          return (await h.paneGone(pane)) ? closed() : failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);
+        if (e instanceof HerdrError && (e.code === "agent_start_input_failed" || e.code === "agent_pane_busy")) {
+          return (await h.paneGone(pane)) ? closed() : failed(`The terminal in ${title}'s pane is still starting, so Claude Code couldn't be started there: the start-up files of its shell are still running, or one of them started a program that stays. Look at the pane and wait until it shows a prompt. ${again}`);
         }
         // Not ready: it runs, and waits for the person (usually Claude Code's folder trust prompt. Accepting it in the
         // pane trusts this play's folder only; trusting the factory root, gw doctor --fix, covers every play).

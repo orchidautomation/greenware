@@ -3,25 +3,30 @@
  * shows the right play, client and state. Herdr is the stand-in (test/fake-herdr.ts), which answers as a real 0.9.5 did:
  * Claude's sign-in screen reads idle, a prompt refuses a message, a swap moves the focus, a restart leaves plain shells.
  */
-import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { acquireLease, liveRuns } from "../src/core/lease.ts";
+import { listInbox } from "../src/core/inbox.ts";
+import { acquireLease, claimDriver, driverOf, liveRuns } from "../src/core/lease.ts";
+import { nextStep } from "../src/core/next.ts";
 import { paneTextDir, saveUnsent } from "../src/core/pane-text.ts";
-import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
+import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { type ClaudeScreen, claudeLook, claudeScreen, findBox } from "../src/herdr/claude-ready.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { openPlay, restoreBoards } from "../src/herdr/commands.ts";
-import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, letGoOfStagePane, openClientBoard, restoreBoard, viewerCommand, viewerState } from "../src/herdr/layout.ts";
+import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, letGoOfStagePane, openClientBoard, restoreBoard, tidyLeftWindows, viewerCommand, viewerState } from "../src/herdr/layout.ts";
 import { ensureMaestro, maestroArgs, maestroName } from "../src/herdr/maestro.ts";
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
-import { AGENT_LINE, backAtPrompt, bareShell, launchEnded, onlyPrompt, onlyShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, bareShell, launchEnded, onlyPrompt, onlyShell, paneShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
 import { ChromeReporter } from "../src/herdr/reporter.ts";
 import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
 import type { StageContext, StageRunResult } from "../src/runner/types.ts";
+import { renderBoard } from "../src/cli/board.ts";
+import { loadBoard } from "../src/tui/model.ts";
+import { nowLines } from "../src/tui/now.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -691,30 +696,293 @@ ensurePlayTab(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), { client: "acme", 
     }
   });
 
-  test.if(linux)("gw herdr open says when a window was only just started, and doesn't call it running", async () => {
-    const s = await shell();
-    ensurePlayTab(t.f, herdr(), ref);
+  /** What `openPlay` prints, with the stand-in as its Herdr. */
+  const opened = (until?: number) => {
     const saved = { bin: process.env.HERDR_BIN_PATH, log: console.log };
     process.env.HERDR_BIN_PATH = FAKE;
     const lines: string[] = [];
     console.log = (...x: unknown[]) => void lines.push(x.join(" "));
     try {
-      viewerEnded(s.pid, "$ ", 2000);
-      const was = of("pane", "run").length;
-      openPlay(t.f, loadPlay(t.f, ref));
-      expect(of("pane", "run")).toHaveLength(was);
-      viewerEnded(s.pid, "$ ");
-      openPlay(t.f, loadPlay(t.f, ref));
-      expect(of("pane", "run")).toHaveLength(was + 1);
+      openPlay(t.f, loadPlay(t.f, ref), until);
     } finally {
       console.log = saved.log;
       if (saved.bin === undefined) delete process.env.HERDR_BIN_PATH;
       else process.env.HERDR_BIN_PATH = saved.bin;
     }
-    expect(lines[0]).toContain("acme/p-01 was started in Herdr a moment ago, and its window isn't up yet");
-    expect(lines[0]).toContain("in 10 seconds, run gw herdr open acme/p-01 again");
-    expect(lines[0]).not.toContain("is running");
-    expect(lines[1]).toContain("acme/p-01 is running in Herdr");
+    return lines.join("\n");
+  };
+  /** Another process that drives the play from `after` ms on, as `gw watch --drive` in a window does. */
+  const drivesFrom = (after: number) => {
+    const code = `import { claimDriver } from ${JSON.stringify(join(import.meta.dir, "../src/core/lease.ts"))};
+await Bun.sleep(${after});
+claimDriver({ root: ${JSON.stringify(t.f.root)} }, { client: "acme", id: "p-01" });
+await Bun.sleep(120_000);`;
+    const p = Bun.spawn([process.execPath, "-e", code]);
+    shells.push({ kill: () => p.kill(9) });
+    return p;
+  };
+
+  test("a play is said to run only once the process in its window has reported in", async () => {
+    const waits = opened(Date.now());
+    expect(waits).toContain("acme/p-01 hasn't started yet: its window in Herdr is still starting (workspace gw:acme, tab p-01");
+    expect(waits).toContain("If it still hasn't in a minute: gw herdr open acme/p-01");
+    expect(waits).not.toContain("is running");
+    const driver = drivesFrom(1000);
+    expect(opened(Date.now() + 50_000)).toContain("acme/p-01 is running in Herdr: workspace gw:acme, tab p-01");
+    // One that was killed says so no more.
+    driver.kill(9);
+    await driver.exited;
+    expect(driverOf(t.f, ref)).toBeNull();
+    expect(opened(Date.now())).toContain("hasn't started yet");
+  });
+
+  test("a ready play nobody has started is started by a second gw retry or gw run, and every command says that nothing runs it", async () => {
+    set({ stage: "research", status: "ready", statusMessage: "Retrying Research" });
+    const gw = async (...args: string[]) => {
+      const p = Bun.spawn([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...args], {
+        env: { ...process.env, GW_HOME: t.f.root, GW_RUNNER: "herdr", GW_CLAY: "twin", HERDR_BIN_PATH: FAKE, GW_HERDR_REPORT_MS: "0", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1", COLUMNS: "200" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      return { out: await new Response(p.stdout).text(), err: await new Response(p.stderr).text(), code: await p.exited };
+    };
+    for (const command of ["retry", "retry", "run"]) {
+      const r = await gw(command, "acme/p-01");
+      expect([command, r.code, r.err]).toEqual([command, 0, ""]);
+      expect(r.out).toContain("acme/p-01 hasn't started yet: its window in Herdr is still starting");
+      expect(r.out).toContain("nothing is running it");
+      expect(r.out).toContain("gw herdr open acme/p-01");
+      expect(r.out).not.toContain("is running in Herdr");
+    }
+    expect(of("tab", "create")).toHaveLength(1);
+    // What stopping, --from and the like refuse on a ready play, they still do.
+    expect((await gw("retry", "acme/p-01", "--fresh-budget")).code).not.toBe(0);
+  });
+
+  test("a ready play that nobody runs for a minute is in the inbox and the status, with the command that starts it; not where ready is a queue", () => {
+    set({ stage: "research", status: "ready", statusMessage: "Retrying Research" });
+    const says = () => ({ inbox: listInbox(t.f).map((x) => [x.title, x.next]), board: renderBoard([loadPlay(t.f, ref)], { width: 160, factory: t.f }), dead: loadBoard(t.f).rows[0]!.dead });
+    t.f.config.runner = "herdr";
+    try {
+      expect(nextStep(t.f, loadPlay(t.f, ref))).toMatchObject({ command: "gw herdr open acme/p-01", reason: expect.stringContaining("nothing is running it") });
+      expect(says()).toMatchObject({ inbox: [], dead: false });
+      setSystemTime(Date.now() + 61_000);
+      const now = says();
+      expect(now.inbox).toEqual([["Research hasn't started, and nothing is running it", "gw herdr open acme/p-01"]]);
+      expect(now.board).toContain("not started · nothing is running Research");
+      expect(now.dead).toBe(true);
+      const driver = claimDriver(t.f, ref)!;
+      expect(says()).toMatchObject({ inbox: [], dead: false });
+      expect(nextStep(t.f, loadPlay(t.f, ref)).reason).not.toContain("nothing is running it");
+      driver.release();
+      t.f.config.runner = "headless";
+      expect(says()).toMatchObject({ inbox: [], dead: false });
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  /**
+   * A play's window in a real shell whose start-up file runs `sleep` for `secs`, brought back by a restart: gw's command was
+   * typed long before. What gw types there reaches it, with a stand-in that reports in for the play's viewer.
+   */
+  function slowWindow(secs: number) {
+    writeFileSync(join(t.f.root, ".bashrc"), `sleep ${secs}\nPS1='$ '\n`);
+    const panes = new Map<string, { pid: number; raw: () => string; type: (s: string) => void }>();
+    const open = (pane: string) => {
+      let raw = "";
+      const proc = Bun.spawn(["bash", "--noprofile", "-i"], { env: { PATH: process.env.PATH!, HOME: t.f.root, TERM: "xterm-256color" }, terminal: { cols: 400, rows: 50, data: (_, d) => void (raw += new TextDecoder().decode(d)) } });
+      shells.push({ kill: () => proc.kill(9) });
+      panes.set(pane, { pid: proc.pid, raw: () => raw, type: (x) => void proc.terminal!.write(x) });
+    };
+    const h = herdr();
+    const real = { run: h.paneRun.bind(h), processes: h.paneProcesses.bind(h), text: h.paneTextNow.bind(h) };
+    const stub = join(t.f.root, "viewer.ts");
+    writeFileSync(stub, `import { claimDriver } from ${JSON.stringify(join(import.meta.dir, "../src/core/lease.ts"))};
+import { appendFileSync } from "node:fs";
+const mine = claimDriver({ root: ${JSON.stringify(t.f.root)} }, { client: "acme", id: "p-01" });
+appendFileSync(${JSON.stringify(join(t.f.root, "viewers.log"))}, mine ? "drives\\n" : "shows\\n");
+await Bun.sleep(120_000);`);
+    h.paneRun = (pane, command) => {
+      real.run(pane, command);
+      if (!panes.has(pane)) open(pane);
+      panes.get(pane)!.type(command.includes(" watch ") ? `${process.execPath} ${stub} watch acme/p-01 --drive\r` : `${command}\r`);
+    };
+    h.paneProcesses = (pane) => (panes.has(pane) ? inFront(panes.get(pane)!.pid) : real.processes(pane));
+    h.paneTextNow = (pane, lines) => (panes.has(pane) ? asRead(panes.get(pane)!.raw()) : real.text(pane, lines));
+    return { h, open, panes, viewers: () => (existsSync(join(t.f.root, "viewers.log")) ? readFileSync(join(t.f.root, "viewers.log"), "utf8").trim().split("\n") : []) };
+  }
+
+  // ensurePlayTab holds the event loop while it looks, so a terminal's output is read only between two calls.
+  const lookedAt = async (h: Herdr, ms: number) => {
+    for (const end = Date.now() + ms; Date.now() < end; await Bun.sleep(100)) paneShell(h, loadPlay(t.f, ref).herdr.viewerPaneId!);
+  };
+
+  test.if(linux)("a play retried while its window's shell still runs a program of its start-up files is started there once it's at its prompt", async () => {
+    // At its prompt while gw looks: started in place, though that shell ran for longer than a new one does.
+    const w = slowWindow(4);
+    const first = ensurePlayTab(t.f, herdr(), ref).herdr;
+    set({ herdr: { ...first, viewerTypedAt: Date.now() - 3_600_000 } });
+    w.open(first.viewerPaneId!);
+    await until(() => inFront(w.panes.get(first.viewerPaneId!)!.pid).foreground.some((x) => x.name === "sleep"));
+    expect(viewerState(w.h, loadPlay(t.f, ref))).toBe("busy");
+    await lookedAt(w.h, 5500);
+    expect(ensurePlayTab(t.f, w.h, ref, 1).herdr).toMatchObject({ viewerPaneId: first.viewerPaneId! });
+    await until(() => driverOf(t.f, ref) !== null);
+    expect(w.viewers()).toEqual(["drives"]);
+  });
+
+  test.if(linux)("… but not where somebody had time to type and clear the screen since gw last saw that program", async () => {
+    const w = slowWindow(4);
+    const first = ensurePlayTab(t.f, herdr(), ref).herdr;
+    set({ herdr: { ...first, viewerTypedAt: 1 } });
+    w.open(first.viewerPaneId!);
+    const it = w.panes.get(first.viewerPaneId!)!;
+    await until(() => inFront(it.pid).foreground.some((x) => x.name === "sleep"));
+    expect(viewerState(w.h, loadPlay(t.f, ref))).toBe("busy");
+    await until(() => asRead(it.raw()) === "$ ");
+    await Bun.sleep(3500);
+    expect([typedSince(it.pid), paneUse(w.h, first.viewerPaneId!)]).toEqual([null, "in_use"]);
+  });
+
+  test.if(linux)("… and one still at it after gw's looks gets a new tab; if the old one wakes up after all, one process drives", async () => {
+    const w = slowWindow(6);
+    const first = ensurePlayTab(t.f, herdr(), ref).herdr;
+    w.open(first.viewerPaneId!);
+    // Typed into the shell while it loads, more than a minute ago as far as gw knows: it runs that once it gets there.
+    w.h.paneRun(first.viewerPaneId!, viewerCommand(t.f, ref));
+    set({ herdr: { ...first, viewerTypedAt: Date.now() - 61_000 } });
+    await until(() => inFront(w.panes.get(first.viewerPaneId!)!.pid).foreground.some((x) => x.name === "sleep"));
+    const next = ensurePlayTab(t.f, w.h, ref, 1).herdr;
+    expect(next.viewerPaneId).not.toBe(first.viewerPaneId);
+    expect(of("tab", "rename").at(-1)!.slice(2)).toEqual([first.tabId!, "p-01's old window"]);
+    await until(() => w.viewers().length === 2);
+    expect(w.viewers().sort()).toEqual(["drives", "shows"]);
+  });
+
+  test("a window that wakes up late stops instead of driving the play a second time, also when it drove first", async () => {
+    set({ stage: "research", status: "ready" });
+    const h = herdr();
+    const old = ensurePlayTab(t.f, h, ref).herdr;
+    const tab = h.tabCreate({ workspaceId: old.workspaceId!, label: "p-01", cwd: t.f.root });
+    let running = 0;
+    let most = 0;
+    const by: string[] = [];
+    let go = false;
+    const window = (paneId: string) =>
+      runWatch(t.f, ref, {
+        drive: true, herdr: h, paneId, intervalMs: 20, maxTicks: 400, render: () => {},
+        advance: (async () => {
+          by.push(paneId);
+          most = Math.max(most, ++running);
+          await until(() => go);
+          running--;
+          if (by.length > 1) set({ status: "gate", stage: "gate_a" });
+          return loadPlay(t.f, ref);
+        }) as never,
+      });
+    t.f.config.herdr.maestro = false;
+    const log = console.log;
+    const said: string[] = [];
+    console.log = (x: string) => void said.push(x);
+    try {
+      const a = window(old.viewerPaneId!);
+      await until(() => by.length === 1);
+      set({ herdr: { ...old, tabId: tab.tabId, viewerPaneId: tab.rootPaneId } });
+      const b = window(tab.rootPaneId);
+      await Bun.sleep(300);
+      expect(by).toEqual([old.viewerPaneId!]);
+      go = true;
+      await a; // it finishes what it was running, and stops
+      await until(() => by.length === 2);
+      expect(said).toEqual(["acme/p-01 runs in its other tab now, so this window stopped. You can close it."]);
+      // One that comes up only now never drives at all.
+      await window(old.viewerPaneId!);
+      expect(said).toHaveLength(2);
+      await b;
+      expect(by).toEqual([old.viewerPaneId!, tab.rootPaneId]);
+      expect(most).toBe(1);
+      expect(driverOf(t.f, ref)).toBeNull();
+    } finally {
+      console.log = log;
+    }
+  });
+
+  test.if(linux)("a play's old window goes: at once with an unused shell, later once its shell is idle; never with something typed in it, or a pane of the person's", async () => {
+    const s = await shell();
+    const used = await shell();
+    typedIn(used.pid);
+    const h = herdr();
+    const say = (pane: string, pid: number, text: string) => ({ foreground: { [pane]: [["bash", "-i"]], "*": [["bash", "-i"]] }, shellPids: { [pane]: pid }, paneTexts: { [pane]: text } });
+    const reopened = (text: string, pid: number) => {
+      const was = ensurePlayTab(t.f, h, ref).herdr;
+      set({ herdr: { ...was, viewerTypedAt: 1 } });
+      script(say(was.viewerPaneId!, pid, text));
+      const now = ensurePlayTab(t.f, h, ref, 1).herdr;
+      expect(now.tabId).not.toBe(was.tabId);
+      script({});
+      return was;
+    };
+    // `box> ` is no prompt gw types at, but a shell nobody used can go.
+    const one = reopened("box> ", s.pid);
+    expect(h.tabLabel(one.tabId!)).toBeNull();
+    const two = reopened("$ ls", used.pid);
+    expect(h.tabLabel(two.tabId!)).toBe("p-01's old window");
+    const tidy = (pid: number, text: string) => {
+      script(say(two.viewerPaneId!, pid, text));
+      tidyLeftWindows(t.f, h, "acme");
+      return h.tabLabel(two.tabId!);
+    };
+    expect(tidy(used.pid, "$ ")).toBe("p-01's old window");
+    expect(tidy(s.pid, "$ rm -rf my-old-notes")).toBe("p-01's old window");
+    const own = h.paneSplit(two.viewerPaneId!, { direction: "right", cwd: t.f.root });
+    expect(tidy(s.pid, "$ ")).toBe("p-01's old window");
+    h.paneClose(own);
+    // A restart's new shell there, by the driver itself some time after it starts. The play's own tab stays.
+    script(say(two.viewerPaneId!, s.pid, "$ "));
+    const now = loadPlay(t.f, ref).herdr;
+    // A maestro's shell gw couldn't tell about goes at the next restart, once a newer maestro took over from it.
+    const maestros = [1, 2, 3].map(() => h.paneSplit(now.viewerPaneId!, { direction: "right", cwd: t.f.root }));
+    for (const pane of maestros) h.paneRename(pane, "maestro · Gate A review");
+    writeMaestroRecord(t.f, ref, { pane: maestros[1]!, introDue: false, told: null });
+    script({ foreground: { "*": [["bash", "-i"]] }, shellPids: { "*": s.pid, [two.viewerPaneId!]: used.pid }, paneTexts: { "*": "$ " } });
+    tidyLeftWindows(t.f, h, "acme", maestros.slice(0, 2));
+    expect(maestros.map((p) => h.paneExists(p))).toEqual([false, true, true]);
+    expect(h.tabLabel(two.tabId!)).toBe("p-01's old window");
+    script(say(two.viewerPaneId!, s.pid, "$ "));
+    set({ stage: "gate_a", status: "gate" });
+    await runWatch(t.f, ref, { drive: true, herdr: h, paneId: now.viewerPaneId!, intervalMs: 1, maxTicks: 3, tidyAfterMs: 0, render: () => {} });
+    expect(h.tabLabel(two.tabId!)).toBeNull();
+    expect(h.tabLabel(now.tabId!)).toBe("p-01");
+  });
+
+  test.if(linux)("a pane left open for unsent words says so only while the Claude that holds them runs", async () => {
+    const h = herdr();
+    const play = ensurePlayTab(t.f, h, ref).herdr;
+    const pane = h.paneSplit(play.viewerPaneId!, { direction: "down", cwd: t.f.root });
+    const title = () => h.paneList(play.workspaceId!).find((p) => p.pane_id === pane)?.label;
+    const claude = Bun.spawn(["sleep", "300"]);
+    shells.push({ kill: () => claude.kill(9) });
+    await Bun.sleep(2500);
+    const tidy = (argv: string[], pid: number) => {
+      h.paneRename(pane, "yours, unsent paste · Plan (attempt 1)");
+      const real = h.paneProcesses.bind(h);
+      h.paneProcesses = (id) => (id === pane ? { shellPid: 1, foreground: [{ pid, name: argv[0]!, argv }] } : real(id));
+      tidyLeftWindows(t.f, h, "acme");
+      h.paneProcesses = real;
+      return title();
+    };
+    // No word of when gw left it: nothing is claimed.
+    expect(tidy(["claude"], claude.pid)).toBe("yours · Plan (attempt 1)");
+    appendEvent(t.f, ref, "note", { stagePane: "left open", pane, why: "unsent paste" });
+    expect(tidy(["claude"], claude.pid)).toBe("yours, unsent paste · Plan (attempt 1)");
+    // After a restart: its shell, or a Claude the person started there since.
+    expect(tidy(["bash"], claude.pid)).toBe("yours · Plan (attempt 1)");
+    await Bun.sleep(100);
+    const later = Bun.spawn(["sleep", "300"]);
+    shells.push({ kill: () => later.kill(9) });
+    await Bun.sleep(50);
+    expect(tidy(["claude"], later.pid)).toBe("yours · Plan (attempt 1)");
   });
 
   test("a tab the person added a pane to stays, with that pane, when its play is opened again", () => {
@@ -1155,7 +1423,7 @@ describe("a stage's pane", () => {
     script({ startUntilFile: up, foreground: { "*": [["claude", "--model", "sonnet"]] } });
     const r = run({}, 100);
     await until(() => attention.length > 0);
-    expect(attention).toEqual(["The stage waits for Claude Code to start in its pane. Look there if this takes long: it may ask you something"]);
+    expect(attention).toEqual(["The stage waits for Claude Code to start in its pane. Look there if this takes long: it may ask you something. To stop waiting, close the pane, then run gw retry acme/p-01"]);
     writeFileSync(up, "");
     expect((await r).ok).toBe(true);
     expect(attention.slice(1)).toEqual(expect.arrayContaining([null]));
@@ -1299,6 +1567,18 @@ describe("the play's view", () => {
     expect(view(100)).not.toContain("is running");
     if (!("info" in acquireLease(t.f, ref, "run-1"))) throw new Error("expected the lease");
     expect(view(100)).toContain("Research is running.");
+  });
+
+  test("a play that waits for the person doesn't also say that nothing is needed", () => {
+    set({ stage: "research", status: "running" });
+    if (!("info" in acquireLease(t.f, ref, "run-1"))) throw new Error("expected the lease");
+    expect(view(100)).toContain("Nothing needed from you.");
+    const attention = "The stage waits for Claude Code to start in its pane. Look there if this takes long: it may ask you something. To stop waiting, close the pane, then run gw retry acme/p-01";
+    set({ attention });
+    for (const screen of [view(60), nowLines(t.f, loadPlay(t.f, ref)).map((l) => l.text).join(" ")]) {
+      expect(screen).not.toContain("Nothing needed");
+      expect(screen.replace(/\s+/g, " ")).toContain(attention); // whole, with what to do
+    }
   });
 
   test("a finished play points at its deliverables", () => {

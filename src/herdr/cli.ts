@@ -22,7 +22,7 @@ export interface HerdrOptions {
   /** Named Herdr session (HERDR_SESSION). */
   session?: string;
   timeoutMs?: number;
-  /** How long `agent start` retries a pane whose shell isn't ready yet (default 15 s). */
+  /** How long `agent start` retries a pane whose shell isn't ready yet (default 60 s). */
   startRetryMs?: number;
 }
 
@@ -97,7 +97,7 @@ export class Herdr {
     this.bin = opts.bin ?? herdrBin();
     this.session = opts.session ?? process.env.HERDR_SESSION;
     this.timeoutMs = opts.timeoutMs ?? 60_000;
-    this.startRetryMs = opts.startRetryMs ?? 15_000;
+    this.startRetryMs = opts.startRetryMs ?? 60_000;
   }
 
   /** Run a herdr CLI command and return its `result` (or {} for commands that print nothing). */
@@ -486,7 +486,7 @@ export class Herdr {
   /**
    * Start a coding agent in an existing shell pane. A freshly split pane needs a moment before its shell
    * owns the foreground and reaches its prompt, so `agent_pane_busy` and `agent_start_input_failed` (Herdr
-   * ≥0.9.4 refuses to type into a shell that isn't ready) are retried for a few seconds.
+   * ≥0.9.4 refuses to type into a shell that isn't ready) are retried for up to a minute: start-up files can take that long.
    */
   async agentStart(name: string, kind: string, paneId: string, agentArgs: string[], timeoutMs = 120_000, signal?: AbortSignal): Promise<AgentInfo> {
     const deadline = Date.now() + this.startRetryMs;

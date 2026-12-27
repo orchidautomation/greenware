@@ -2,16 +2,16 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureShim, type Factory, FactoryError } from "../core/factory.ts";
 import { readJson, writeJson } from "../core/fsutil.ts";
-import { acquireLease, newRunId } from "../core/lease.ts";
+import { acquireLease, driverOf, newRunId } from "../core/lease.ts";
 import { saveUnsent } from "../core/pane-text.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
+import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../core/play.ts";
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
 import { type ClaudeLook, claudeLook, holdsPaste } from "./claude-ready.ts";
 import { Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
-import { LOOK_WAIT_MS, LOOKS, onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
+import { bareShell, LOOK_WAIT_MS, LOOKS, onlyShell, paneShell, type PaneUse, paneUse, settledUse, startedAt } from "./pane-use.ts";
 
 /** Single-quote a value for a POSIX shell command line (Herdr `pane run` types the line into a shell). */
 export function shq(v: string): string {
@@ -115,6 +115,9 @@ function recordBoard(f: Factory, client: string, workspaceId: string, boardPaneI
 /** The clients gw has opened a workspace for. */
 export const clientsInHerdr = (f: Factory): string[] => Object.keys(readMap(f).clients);
 
+/** The panes gw opened for the clients' boards. */
+export const boardPanes = (f: Factory): string[] => Object.values(readMap(f).clients).flatMap((c) => c.boardPaneId ?? []);
+
 /**
  * The pane of a client's board: the one gw recorded, else (a workspace from before that was recorded) the only pane of the
  * tab named `board`. Null when it was closed or can't be told.
@@ -142,7 +145,7 @@ function boardState(f: Factory, h: Herdr, { pane, tab }: { pane: string; tab: st
   // Its command was typed a moment ago: the shell may not have started it yet, and a second one would be read as keys.
   const known = readMap(f).clients[client];
   if (known?.boardPaneId === pane && justTyped(known.boardTypedAt)) return "live";
-  const p = h.paneProcesses(pane);
+  const p = paneShell(h, pane);
   if (!p || p.foreground.some((x) => x.argv.some((a, i) => a === "board" && x.argv[i + 1] === "--client" && x.argv[i + 2] === client))) return "live";
   return onlyShell(p) && h.tabLabel(tab) === CLIENT_BOARD_TAB ? "shell" : "busy";
 }
@@ -234,8 +237,8 @@ function hiddenDraft(x: ClaudeLook): LeftFor | null {
 }
 /** A title gw gives a stage's pane. */
 const STAGE_TITLE = /^(?:working|stopped) · /;
-/** … and the one it gives when it leaves that pane to the person. */
-const LEFT_TITLE = /^yours, [a-z ]+ · .+ \(attempt \d+\)$/;
+/** … and the one it gives when it leaves that pane to the person: with why, for as long as that is known to hold. */
+const LEFT_TITLE = /^yours(, [a-z ]+)? · .+ \(attempt \d+\)$/;
 
 /**
  * Close a stage's pane gw is done with (ORCHID-781), its agent with it, or leave it to the person who is using it: then it
@@ -355,7 +358,7 @@ export async function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef, waitMs?:
 export function viewerState(h: Herdr, play: PlayState): "live" | "dead" | "busy" | "gone" {
   const pane = play.herdr.viewerPaneId;
   if (!pane || !h.paneExists(pane)) return "gone";
-  const p = h.paneProcesses(pane);
+  const p = paneShell(h, pane);
   if (!p) return "live";
   const ref = refString(play);
   if (p.foreground.some((x) => x.argv.some((a, i) => a === "watch" && x.argv[i + 1] === ref))) return "live";
@@ -363,8 +366,9 @@ export function viewerState(h: Herdr, play: PlayState): "live" | "dead" | "busy"
 }
 
 /**
- * Close a play's old tab when its viewer is gone. Only gw's own panes go with it: the maestro and a stage's.
- * With any other pane in the tab (the person split it, or works in the shell the maestro left), the tab stays with that pane.
+ * Close a play's old tab when its viewer is gone. Only gw's own panes go with it: the maestro, a stage's, and the viewer's
+ * when its shell is unused. With any other pane in the tab (the person split it, or works in the shell the maestro left), the
+ * tab stays with that pane, named the play's old window.
  */
 function closeOldTab(f: Factory, h: Herdr, play: PlayState): void {
   const tab = play.herdr.tabId!;
@@ -374,16 +378,48 @@ function closeOldTab(f: Factory, h: Herdr, play: PlayState): void {
   const left = [readMaestroRecord(f, play)?.pane, play.herdr.stagePaneId];
   const titled = /^(?:maestro|working ·|stopped ·)/;
   const panes = h.paneList(play.herdr.workspaceId!).filter((p) => p.tab_id === tab);
-  const others = panes.filter((p) => !agents.includes(p.pane_id) && !(left.includes(p.pane_id) && titled.test(p.label ?? "") && paneUse(h, p.pane_id) === "unused"));
+  const mine = (p: (typeof panes)[number]) =>
+    p.pane_id === play.herdr.viewerPaneId
+      ? paneUse(h, p.pane_id, { command: viewerCommand(f, play) }) === "unused"
+      : agents.includes(p.pane_id) || (left.includes(p.pane_id) && titled.test(p.label ?? "") && paneUse(h, p.pane_id) === "unused");
+  const others = panes.filter((p) => !mine(p));
   if (panes.length && !others.length) return h.tabClose(tab);
   for (const p of panes.filter((x) => !others.includes(x))) h.paneClose(p.pane_id);
-  // The shell its viewer left names no state any more: that is the new tab's.
-  if (others.some((p) => p.pane_id === play.herdr.viewerPaneId)) titlePane(h, play.herdr.viewerPaneId!, `yours · ${play.id}'s old window`);
+  // The play's name and state are the new tab's now.
+  if (others.some((p) => p.pane_id === play.herdr.viewerPaneId)) titlePane(h, play.herdr.viewerPaneId!, `yours · ${oldWindow(play.id)}`);
+  try {
+    h.tabRename(tab, oldWindow(play.id));
+  } catch (e) {
+    if (!(e instanceof HerdrError)) throw e; // cosmetic: the play opens all the same
+  }
   appendEvent(f, play, "note", { herdr: "left a tab open", tab, panes: others.map((p) => p.pane_id) });
 }
 
-/** Whether a play's viewer isn't up though gw typed its command a moment ago: gw types nothing more there until that is over. */
-export const viewerStarting = (h: Herdr, play: PlayState): boolean => justTyped(play.herdr.viewerTypedAt) && viewerState(h, play) === "dead";
+/** A shell this far into its start-up files still gets to gw's command by itself. */
+const SLOW_SHELL_MS = 60_000;
+
+/**
+ * Whether a play's viewer isn't up yet though gw typed its command a moment ago: gw types nothing more there and opens no
+ * other tab until that is over. A shell younger than that command lost it, with the Herdr that ended.
+ */
+function viewerStarting(h: Herdr, play: PlayState, viewer: ReturnType<typeof viewerState>): boolean {
+  const at = play.herdr.viewerTypedAt;
+  if (!at || (viewer !== "dead" && viewer !== "busy") || Math.abs(Date.now() - at) >= (viewer === "busy" ? SLOW_SHELL_MS : STARTS_MS)) return false;
+  const shell = paneShell(h, play.herdr.viewerPaneId!)?.shellPid;
+  const born = shell ? startedAt(shell) : null;
+  return born === null || born <= at + 1000;
+}
+
+/**
+ * Whether this pane is no longer the play's window: its tab was opened anew, and the new one is up or starting. A window
+ * whose shell took long then stops instead of driving the play a second time (ORCHID-781).
+ */
+export function superseded(h: Herdr, play: PlayState, pane: string): boolean {
+  const now = play.herdr.viewerPaneId;
+  if (!now || now === pane) return false;
+  const viewer = viewerState(h, play);
+  return viewer === "live" || viewerStarting(h, play, viewer);
+}
 
 /**
  * Play = Herdr tab, built to PLAY_LAYOUT. Its root pane is the board (viewer/driver); the maestro joins on the
@@ -392,12 +428,14 @@ export const viewerStarting = (h: Herdr, play: PlayState): boolean => justTyped(
  * scratch, so a reopened play looks like a new one, never like two half tabs.
  *
  * A viewer that died and left a shell (ORCHID-564) is started again in place, so the tab keeps its layout, but only while
- * nobody uses that shell: gw's command would run whatever stands half typed there. Otherwise it opens in a new tab, and
- * the shell stays the person's.
+ * nobody uses that shell: gw's command would run whatever stands half typed there. Otherwise, and when a program holds that
+ * shell for longer than its start-up files take, it opens in a new tab, and the shell stays the person's.
  */
 export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_WAIT_MS): PlayState {
   const workspaceId = ensureClientWorkspace(f, h, loadPlay(f, ref).client);
   const state = (play: PlayState) => (play.herdr.tabId && play.herdr.workspaceId === workspaceId ? viewerState(h, play) : "gone");
+  /** Its window is up, or gets there by itself. */
+  const up = (play: PlayState, viewer: ReturnType<typeof viewerState>) => viewer === "live" || (viewer !== "gone" && driverOf(f, ref) !== null) || viewerStarting(h, play, viewer);
   const unused = (play: PlayState) =>
     h.paneTab(play.herdr.viewerPaneId!) === play.herdr.tabId && h.tabLabel(play.herdr.tabId!) === play.id && paneUse(h, play.herdr.viewerPaneId!, { command: viewerCommand(f, ref), toType: true }) === "unused";
   // Asking Herdr takes a while, and the person may stop or decide the play meanwhile: only its Herdr part is written, on the
@@ -406,12 +444,13 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
     const now = loadPlay(f, ref);
     return savePlay(f, { ...now, herdr: to(now.herdr) });
   };
-  // After a restart a shell needs a moment to reach its prompt. Looked at before the lock, so nobody waits for it.
+  // After a restart a shell needs a moment to reach its prompt, and has the programs of its start-up files in front until
+  // then. Looked at before the lock, so nobody waits for it.
   for (let i = 1; i < LOOKS; i++) {
     const play = loadPlay(f, ref);
     const viewer = state(play);
-    if (viewer === "live" || viewer === "busy") return play; // a stage's start asks too: a running window needs no lock
-    if (viewer !== "dead" || justTyped(play.herdr.viewerTypedAt) || unused(play)) break;
+    if (up(play, viewer)) return play; // a stage's start asks too: a running window needs no lock
+    if (viewer === "gone" || (viewer === "dead" && unused(play))) break;
     Atomics.wait(sleeper, 0, 0, waitMs);
   }
   return onlyOne(
@@ -420,8 +459,7 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
     () => {
       let play = loadPlay(f, ref);
       const viewer = state(play);
-      if (viewer === "live" || viewer === "busy") return play;
-      if (viewer === "dead" && justTyped(play.herdr.viewerTypedAt)) return play;
+      if (up(play, viewer)) return play;
       if (viewer === "dead" && unused(play)) {
         // Saved first: from the next line on, the play is its viewer's to change.
         play = record((herdr) => ({ ...herdr, viewerTypedAt: Date.now() }));
@@ -439,4 +477,61 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
       throw new FactoryError(`Another gw is opening ${refString(ref)} in Herdr. Run the command again in a moment.`);
     },
   );
+}
+
+/** What gw calls a play's window that a newer one took over from, because a pane in it may be the person's. */
+const OLD_WINDOW = /^(.+)'s old window$/;
+const oldWindow = (id: string) => `${id}'s old window`;
+const tidyLock = (client: string): PlayRef => ({ client: "", id: `tidy.${client}` });
+/** A title only gw gives a pane beside a play's viewer. */
+const isLeft = (title: string) => /^maestro( ·|$)/.test(title) || STAGE_TITLE.test(title) || LEFT_TITLE.test(title) || OLD_WINDOW.test(title.replace(/^yours · /, ""));
+
+/** The panes in a client's workspace that gw titled and may have left there. */
+export function leftPanes(f: Factory, h: Herdr, client: string): string[] {
+  const workspaceId = clientWorkspace(f, h, client);
+  return workspaceId ? h.paneList(workspaceId).filter((p) => isLeft(p.label ?? "")).map((p) => p.pane_id) : [];
+}
+
+/**
+ * Tidy what gw left in a client's workspace because it couldn't tell whether the person was using it (ORCHID-781). An old
+ * window closes once every pane in it is one gw titled that holds an idle shell nobody typed in. So does a maestro's pane
+ * from before the restart that a newer maestro took over from (`restored`: the panes Herdr brought back). And a pane left
+ * open for unsent words stops saying so once its Claude has ended, as at a restart: the words are gone then.
+ */
+export function tidyLeftWindows(f: Factory, h: Herdr, client: string, restored: string[] = []): void {
+  onlyOne(f, tidyLock(client), () => {
+    const workspaceId = clientWorkspace(f, h, client);
+    if (!workspaceId) return;
+    const panes = h.paneList(workspaceId);
+    const tabs = h.tabList(workspaceId);
+    for (const t of tabs) {
+      const id = OLD_WINDOW.exec(t.label ?? "")?.[1];
+      const inIt = panes.filter((p) => p.tab_id === t.tab_id);
+      const idle = (p: (typeof panes)[number]) => isLeft(p.label ?? "") && paneUse(h, p.pane_id, { command: viewerCommand(f, { client, id: id! }) }) === "unused";
+      if (id && inIt.length && inIt.every(idle)) h.tabClose(t.tab_id);
+    }
+    if (restored.length) {
+      for (const play of listPlays(f, client)) {
+        const now = readMaestroRecord(f, play)?.pane;
+        for (const p of panes.filter((x) => x.tab_id === play.herdr.tabId && x.pane_id !== now && restored.includes(x.pane_id) && /^maestro( ·|$)/.test(x.label ?? ""))) {
+          if (paneUse(h, p.pane_id) === "unused") h.paneClose(p.pane_id);
+        }
+      }
+    }
+    const claims = panes.filter((p) => LEFT_TITLE.exec(p.label ?? "")?.[1]);
+    if (!claims.length) return;
+    // When gw left each pane open. Herdr may have given a closed one's id to another since, so the last counts.
+    const left = new Map<string, number>();
+    for (const e of listPlays(f, client).flatMap((p) => readEvents(f, p))) {
+      if (e.type === "note" && e.data.stagePane === "left open") left.set(String(e.data.pane), Math.max(Date.parse(e.ts), left.get(String(e.data.pane)) ?? 0));
+    }
+    for (const { pane_id: pane, label } of claims) {
+      const since = left.get(pane);
+      const there = h.paneProcesses(pane)?.foreground.some((x) => {
+        const started = !bareShell(x) && x.pid ? startedAt(x.pid) : null;
+        return since !== undefined && started !== null && started + 1000 < since; // a start time is right to about a second
+      });
+      if (!there) titlePane(h, pane, label!.replace(/^yours, [a-z ]+(?= ·)/, "yours"));
+    }
+  }, () => {}, 0);
 }

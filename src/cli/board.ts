@@ -2,7 +2,7 @@ import { gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import type { Factory } from "../core/factory.ts";
 import { inOnePass } from "../core/hold.ts";
 import { playDamage } from "../core/inbox.ts";
-import { inspectRun } from "../core/lease.ts";
+import { inspectRun, unrun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { refString } from "../core/play.ts";
@@ -67,8 +67,8 @@ export function boardOrder(plays: PlayState[], f?: Factory, o: { ps?: boolean } 
   return plays.map((p, i) => ({ p, i, r: rank(p) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
 }
 
-/** Its state says running, but the engine finds nobody running it. */
-const runDied = (f: Factory, play: PlayState, o: { ps?: boolean } = {}): boolean => inspectRun(f, play, o).state === "stale";
+/** Its state says running, but the engine finds nobody running it; or nobody has started it (unrun). */
+const runDied = (f: Factory, play: PlayState, o: { ps?: boolean } = {}): boolean => inspectRun(f, play, o).state === "stale" || unrun(f, play);
 
 /**
  * Whether play refs are links: color is on (a terminal, NO_COLOR unset), the same rule as format.ts's colors,
@@ -111,7 +111,7 @@ export function renderBoard(plays: PlayState[], width: number | BoardOptions = t
       const p = plays.find((x) => refString(x) === d.ref);
       return [refCell(d.ref), p ? stageStrip(p) : "", `damaged · ${d.problem}`];
     }),
-    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? inspectRun(f, p) : undefined)]),
+    ...boardOrder(undamaged(plays, damaged), f).map((p) => [refCell(refString(p)), stageStrip(p, f ? runDied(f, p) : false), statusCell(p, f ? gateReplan(f, p) : null, f ? (unrun(f, p) ? { state: "stale", reason: "" } : inspectRun(f, p)) : undefined)]),
   ];
   return table(["PLAY", "STAGES", "STATUS"], rows, { width: w });
 }
