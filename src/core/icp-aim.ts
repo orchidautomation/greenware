@@ -1,17 +1,18 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { rowAudienceIds } from "./audience-recipes.ts";
-import { Masked, type Part, PARTS, sizesOf } from "./icp-read.ts";
+import { barsIn, Masked, type Part, PARTS, sizesOf } from "./icp-read.ts";
 import { andList, countryKey, orList, type Rule, sizeInside, type SizeRange, sizeWords, storedSize, valueKey } from "./icp-rule.ts";
 import type { Deliverable } from "./schemas.ts";
 import { audienceTable, section } from "./validate.ts";
 import { readWorkspaceFacts } from "./workspace.ts";
 
 /**
- * Which companies a play would reach, compared with the approved customer profile at Gate A (ORCHID-745). "Inside" is a
- * proof: every source of the play was found, gw could follow its filter, and each limit of the profile is matched by a
- * limit there. Anything gw can't follow (a negation, another kind of group, a part match, a source with no filter) proves
- * nothing and is named. What the play says of itself can only warn, never prove.
+ * Where a play starts, compared with the approved customer profile at Gate A (ORCHID-745). The line claims only what was
+ * checked, and names the rest. "Starts inside the approved limits" is a proof: every source of the play was found, gw
+ * could follow its filter, and each limit is matched by a limit there. Anything gw can't follow (a negation, another kind
+ * of group, a part match, a source with no filter) proves nothing. What the profile says in words, and any companies the
+ * workflow finds itself, are never checked, so they are always named.
  */
 
 /** The approved profile's own field ids, by part. */
@@ -162,8 +163,8 @@ function reach<T>(n: Node, leaf: (n: Leaf) => Reach<T> | null, meet: (a: T[], b:
 
 const listed = (value: unknown): unknown[] => (Array.isArray(value) ? value : [value]);
 /** The operators gw knows, each by what it does. Any other says nothing. */
-const OPS: ReadonlyArray<[RegExp, "is" | "part" | "from" | "over" | "to" | "under" | "between"]> = [
-  [/^(?:==?|eq|equals?|in|is|isanyof|anyof)$/, "is"], [/^(?:contains?|containsany|startswith|endswith)$/, "part"], [/^between$/, "between"],
+const OPS: ReadonlyArray<[RegExp, "is" | "from" | "over" | "to" | "under" | "between"]> = [
+  [/^(?:==?|eq|equals?|in|is|isanyof|anyof)$/, "is"], [/^between$/, "between"],
   [/^(?:>=|gte|greaterthanorequal(?:to|s)?|atleast)$/, "from"], [/^(?:>|gt|greaterthan)$/, "over"], [/^(?:<=|lte|lessthanorequal(?:to|s)?|atmost)$/, "to"], [/^(?:<|lt|lessthan)$/, "under"],
 ];
 const does = (op: string) => ((x) => OPS.find(([re]) => re.test(x))?.[1])(op.toLowerCase().replace(/_/g, ""));
@@ -181,23 +182,26 @@ function sizeLeaf({ op, value }: Leaf): Reach<Size> | null {
   const size = { from: { min: a, max: null }, over: { min: Math.floor(a) + 1, max: null }, to: { min: null, max: a }, under: { min: null, max: Math.ceil(a) - 1 } }[how as "from"];
   return size ? { seen: [size], whole: true } : null;
 }
+/** Only a whole value names a market: "contains Construct" may let anything through. "America" is how a CRM may spell one country. */
 const nameLeaf = (key: (v: string) => string) => ({ op, value }: Leaf): Reach<string> | null => {
-  const how = does(op);
   const values = listed(value);
-  if ((how !== "is" && how !== "part") || !values.length || !values.every((v) => typeof v === "string" && v.trim())) return null;
-  // "Contains Construction" lets "Construction Software" through too.
-  return { seen: values.map((v) => key(v as string)), whole: how === "is" };
+  return does(op) === "is" && values.length && values.every((v) => typeof v === "string" && v.trim()) ? { seen: values.map((v) => key(v as string)), whole: true } : null;
 };
+const country = (v: string) => countryKey(/^\s*america\s*$/i.test(v) ? "US" : v);
 const edge = (a: number | null, b: number | null, pick: (...n: number[]) => number) => (a === null ? b : b === null ? a : pick(a, b));
 const meetSizes = (a: Size[], b: Size[]): Size[] =>
   a.flatMap((x) => b.map((y): Size => ({ min: edge(x.min, y.min, Math.max), max: edge(x.max, y.max, Math.min), ...(x.band && y.band ? { band: true } : {}) }))).filter((s) => (s.min ?? 0) <= (s.max ?? Infinity));
 const meetNames = (a: string[], b: string[]): string[] => a.filter((x) => b.includes(x));
 
-/** One place a play's records come from. `cuts`: every form gw has its filter in; none: gw has no filter for it, or `why` it found none. */
+/** One place a play's records come from. */
 interface Source {
-  name: string;
+  /** As a person finds it: `audience "Leads"` in plan.md. Empty: the file itself. */
+  at: string;
+  file: string;
+  /** Every form gw has its filter in. */
   cuts: Node[];
-  why?: string;
+  /** A form of it has no filter gw could read. */
+  blind: boolean;
 }
 const short = (x: string) => ((t) => (t.length > 60 ? `${t.slice(0, 59)}…` : t))(x.replace(/[`*"]/g, "").replace(/\s+/g, " ").trim());
 const flat = (query: string) => query.replace(/\s+/g, " ").replace(/\s*;?\s*$/, "").trim();
@@ -216,6 +220,8 @@ interface Quoted {
   query: string;
   /** Where it ends is certain: more of it could widen what it takes. */
   whole: boolean;
+  /** "`count from …` returns 0": it says what isn't there. */
+  none: boolean;
 }
 /** Every query a text quotes, in backticks, in a block of code or in the open. */
 function queriesIn(text: string): Quoted[] {
@@ -228,57 +234,135 @@ function queriesIn(text: string): Quoted[] {
     const next = /[\s\S]\b(?:select|count)\s+from\s+(?:companies|people)\b/i.exec(rest)?.index ?? rest.length;
     const quote = before === undefined ? -1 : before.length > 1 ? rest.indexOf(before) : rest.search(new RegExp(`(?<!\\\\)${before}`));
     const end = quote >= 0 ? quote : fence ? Math.min(...[rest.search(/\n\s*\n/), rest.search(/^[ \t]*(?:`{3,}|~{3,})/m), rest.indexOf(";"), next + 1].filter((x) => x > 0), rest.length) : Math.min(...[rest.indexOf("`"), rest.indexOf("\n")].filter((x) => x > 0), rest.length);
-    return { query: flat(rest.slice(0, end).replace(before && before.length > 1 ? /\\\\/g : /\\(?=["'|])/g, "")), whole: quote >= 0 || (fence !== undefined && !/^[\s;]*(?:and|or|not|union|except|intersect)\b/i.test(rest.slice(end))) };
+    return { query: flat(rest.slice(0, end).replace(before && before.length > 1 ? /\\\\/g : /\\(?=["'|])/g, "")), whole: quote >= 0 || (fence !== undefined && !/^[\s;]*(?:and|or|not|union|except|intersect)\b/i.test(rest.slice(end))), none: /^["'`\s]*(?:returns?|returned|is|gives?|gave|finds?|found|counts?|counted|=|:|→|->)\s*(?:0|zero|none)\b(?![.,]\d)/i.test(rest.slice(end)) };
   });
 }
 
 const ofQuoted = (q: Quoted): Node => (q.whole ? ofQuery(q.query) : { any: [ofQuery(q.query), UNKNOWN] });
 
-/** Every source of a play, as its files name them: a source in two files counts twice, and both have to stay inside. */
-function sourcesOf(dir: string, planFile: string, deliverable: Deliverable): Source[] {
-  const out: Source[] = [];
+/** An audience's name without its id: "audseg_1 (Leads)" and "Leads (audseg_1)" are "Leads". */
+const titled = (x: string) => `audience "${short(x.replace(/[`*]/g, "").replace(/\(?\b(?:aud)?seg_\w+\)?/g, " ").replace(/^\s*\(([^()]*)\)\s*$/, "$1").trim() || x)}"`;
+const plain = (x: string) => x.replace(/[`*]/g, "").trim();
+const WHERE_IT_RUNS = "## Audiences";
+
+interface Found {
+  sources: Source[];
+  /** What stops gw from finding them all. */
+  problems: Array<{ file: string; why: string }>;
+  /** Queries quoted anywhere but in a source's own row: evidence, an estimate, or a source nobody listed. */
+  quoted: Node[];
+  /** When Clay's saved filters among them were read. */
+  readOn: string | null;
+}
+/** Every source of a play, as its files name them. One source in two files is one, and each form of its filter counts. */
+function sourcesOf(dir: string, planFile: string, deliverable: Deliverable): Found {
+  const byKey = new Map<string, Source>();
+  const problems: Found["problems"] = [];
+  const add = (key: string, at: string, file: string, cuts: Node[]) => {
+    const known = byKey.get(key);
+    if (known) (known.cuts.push(...cuts), (known.blind ||= !cuts.length));
+    else byKey.set(key, { at, file, cuts, blind: !cuts.length });
+  };
   const cutsOf = (x: Record<string, unknown> | null): Node[] => [...(x?.filter === undefined ? [] : [ofFilter(x.filter)]), ...(typeof x?.query === "string" ? [ofQuery(x.query)] : [])];
   const list = (file: string, key: string): Array<Record<string, unknown> | null> => {
     const x = json(dir, file);
     const items = x === "bad" ? null : (x?.[key] ?? []);
     if (Array.isArray(items)) return items.map(record);
-    out.push({ name: file, cuts: [], why: "can't be read" });
+    problems.push({ file, why: `${file} can't be read` });
     return [];
   };
-  for (const [file, name] of [["segment.json", "the segment"], ["search.json", "the search"]] as const) {
+  for (const file of ["segment.json", "search.json"]) {
     const x = json(dir, file);
-    if (x) out.push({ name, cuts: x === "bad" ? [] : cutsOf(x) });
+    if (x === "bad") problems.push({ file, why: `${file} can't be read` });
+    else if (x) add(file, "", file, cutsOf(x));
   }
 
   const plan = existsSync(planFile) ? readFileSync(planFile, "utf8") : "";
-  const bare = (x: string) => x.replace(/[`*]/g, "").trim();
-  const rows = audienceTable(section(plan, "## Audiences")).rows.map((r) => ({ ...r, is: bare(r.role).toLowerCase(), title: bare(r.audience), ids: rowAudienceIds(r) }));
+  const rows = audienceTable(section(plan, WHERE_IT_RUNS)).rows.map((r) => ({ ...r, is: plain(r.role).toLowerCase(), title: plain(r.audience), ids: rowAudienceIds(r) }));
+  const starts = rows.filter((r) => r.is === "source");
   const planned = list("prereqs.json", "audiences").map((x) => {
-    const row = rows.find((r) => (typeof x?.id === "string" && r.ids.includes(x.id)) || r.title === x?.name);
+    const row = rows.find((r) => (typeof x?.id === "string" && r.ids.includes(x.id)) || r.title === x?.name || (typeof x?.name === "string" && titled(r.title) === titled(x.name)));
     // One that doesn't say what it is for counts, unless its key or the plan's own row does.
     const role = x?.role ?? /^audience\.(\w+)\./.exec(String(x?.key))?.[1] ?? row?.is ?? "source";
-    return { x, source: role === "source" || row?.is === "source" };
+    return { x, row, source: role === "source" || row?.is === "source" };
   });
-  for (const { x, source } of planned) if (source) out.push({ name: `audience "${short(String(x?.name ?? x?.id ?? "without a name"))}"`, cuts: cutsOf(x) });
+  for (const { x, row, source } of planned) if (source) add(row ? (row.ids[0] ?? row.title) : String(x?.id ?? x?.name ?? ""), titled(row?.title ?? String(x?.name ?? x?.id ?? "without a name")), row ? "plan.md" : "prereqs.json", cutsOf(x));
 
-  const saved = new Map(Object.values(readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"))?.audiences ?? {}).flat().map((a) => [a.id, a.filter]));
-  for (const r of rows.filter((x) => x.is === "source")) {
-    const name = `audience "${short(r.title)}"`;
-    const has = (id: string | null) => planned.some(({ x }) => (id === null ? x?.name === r.title : x?.id === id));
-    if (r.ids.length) for (const id of r.ids) saved.get(id) ? out.push({ name, cuts: [ofFilter(saved.get(id))] }) : !has(id) && out.push({ name, cuts: [] });
-    else if (!has(null)) out.push({ name, cuts: queriesIn(r.cells.join("\n")).map(ofQuoted) });
+  const facts = readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"));
+  const saved = new Map(Object.values(facts?.audiences ?? {}).flat().map((a) => [a.id, a.filter]));
+  let readOn: string | null = null;
+  const evidence: string[] = [];
+  for (const r of starts) {
+    const has = (key: string) => byKey.has(key);
+    // A query counts in the source's own row, unless it is there to say that nobody matches it.
+    const own = queriesIn(r.cells.join("\n"));
+    evidence.push(...own.filter((q) => q.none).map((q) => q.query));
+    const cuts = own.filter((q) => !q.none).map(ofQuoted);
+    for (const id of r.ids) {
+      if (saved.get(id)) (add(id, titled(r.title), "plan.md", [ofFilter(saved.get(id))]), (readOn = facts!.collectedAt.slice(0, 10)));
+      else if (!has(id)) add(id, titled(r.title), "plan.md", []);
+    }
+    const key = r.ids[0] ?? r.title;
+    if (cuts.length || !has(key)) add(key, titled(r.title), "plan.md", cuts);
   }
-  if (deliverable === "workflow" && !rows.some((r) => r.is === "source")) out.push({ name: "plan.md", cuts: [], why: "no source in its Audiences table" });
+  if (deliverable === "workflow" && !starts.length) problems.push({ file: "plan.md", why: "plan.md names no source in its Audiences table" });
 
-  for (const x of list("audiences.json", "roles")) if (typeof x?.role !== "string" || x.role.startsWith("source")) out.push({ name: "the source in audiences.json", cuts: x?.target === undefined ? [] : [ofFilter(x.target)] });
+  for (const x of list("audiences.json", "roles")) {
+    if (typeof x?.role === "string" && !x.role.startsWith("source")) continue;
+    // Research's cut is for the plan's own source: the one it chose, or the only one there is.
+    const chosen = String(x?.chosen ?? "new");
+    const only = starts.length === 1 && chosen === "new" ? (starts[0]!.ids[0] ?? starts[0]!.title) : chosen;
+    add(byKey.has(only) ? only : "audiences.json", "the source", "audiences.json", x?.target === undefined ? [] : [ofFilter(x.target)]);
+  }
   const prereqs = json(dir, "prereqs.json");
-  for (const t of prereqs !== "bad" && Array.isArray(prereqs?.existingTables) ? prereqs.existingTables.map(String) : []) if (t.startsWith("source:") && !rows.some((r) => r.cells.join(" ").includes(t.slice(7)))) out.push({ name: `table ${short(t.slice(7))}`, cuts: [] });
+  const listed = (key: string): unknown[] => ((x) => (Array.isArray(x) ? x : []))(prereqs === "bad" ? null : prereqs?.[key]);
+  for (const t of listed("existingTables").map(String)) if (t.startsWith("source:") && !starts.some((r) => r.cells.join(" ").includes(t.slice(7)))) add(t, `table ${short(t.slice(7))}`, "prereqs.json", []);
+  // A trigger runs on an audience the table has to name.
+  const triggers = [...stepsOf(plan).filter((x) => x.kind === "trigger").map((x) => x.text), ...listed("triggers").map((x) => JSON.stringify(x))];
+  for (const text of triggers) {
+    const named = [...(text.match(/\b(?:aud)?seg_\w+/g) ?? []), ...[...text.matchAll(/\b(?:segment|audience)\s+(?:named\s+)?\\?["“`]([^"”`\\]+)/gi)].map((m) => m[1]!.trim())];
+    for (const name of named) if (!rows.some((r) => r.cells.join(" ").toLowerCase().replace(/[`*]/g, "").includes(name.toLowerCase()))) add(`trigger ${name}`, `audience "${short(name)}", which only a trigger names,`, "plan.md", []);
+  }
 
-  // A query the plan quotes counts too, but for the ones that are no source's by the plan's own files.
-  const others = planned.filter((x) => !x.source).map(({ x }) => flat(String(x?.query)));
-  const elsewhere = rows.filter((r) => r.is !== "source").flatMap((r) => queriesIn(r.cells.join("\n")).map((q) => q.query));
-  const known = [...others, ...elsewhere, ...planned.map(({ x }) => flat(String(x?.query)))];
-  return [...out, ...queriesIn(plan).filter((q) => !known.includes(q.query)).map((q) => ({ name: "a query the plan quotes", cuts: [ofQuoted(q)] }))];
+  const others = [...planned.map(({ x }) => flat(String(x?.query))), ...rows.flatMap((r) => queriesIn(r.cells.join("\n")).map((q) => q.query))].filter((q) => !evidence.includes(q));
+  return { sources: [...byKey.values()], problems, readOn, quoted: queriesIn(plan).filter((q) => !others.includes(q.query)).map((q) => ofQuery(q.query)) };
+}
+
+// Whom the workflow finds itself.
+
+interface Step {
+  kind: string;
+  /** Its name, without what it reads and gives. */
+  text: string;
+}
+/** The steps a plan lists: its graph's rows, then its numbered steps. */
+function stepsOf(plan: string): Array<Step & { from: "graph" | "list" }> {
+  const graph = section(plan, "## Graph").split("\n").filter((l) => /^\s*\|/.test(l) && !/^\s*\|\s*(?::?-|node\s*\|)/i.test(l)).map((l) => l.split(/(?<!\\)\|/).slice(1, 3).map(plain));
+  const list = section(plan, "## Primitives").split("\n").flatMap((l) => /^\s*\d+[.)]\s+(.*)$/.exec(l)?.[1] ?? []).map(plain);
+  return [
+    ...graph.map(([text = "", kind = ""]) => ({ kind: kind.toLowerCase(), text, from: "graph" as const })),
+    ...list.map((l) => ({ kind: /^[a-z ]+/i.exec(l)?.[0].trim().toLowerCase() ?? "", text: l.split(/;|\binputs?:/)[0]!, from: "list" as const })),
+  ];
+}
+const FINDS = /\blook-?\s?alikes?\b|\bsimilar (?:compan|people|account|firm)|\b(?:find|search|sourc|discover|scrap|prospect)\w*\b.{0,30}\b(?:compan|account|people|person|contact|buyer|lead|prospect|firm|decision)\w*/i;
+/** Steps that work on the record they are given. */
+const WORKS_ON_ONE = /^(?:enrich|look ?up|(?:check )?suppress|write|upsert|update|send|verify|validate|audiences?:|rep task|slack|email|find (?:work |personal )?(?:email|phone|mobile)|create (?:\w+ )?(?:task|record|note))/i;
+const WITHIN = /^(?:code|conditional|merge|delay|message|rep task)$/;
+const GIVEN = /\b(?:audience_(?:segment|scheduled|manual)|csv(?:_upload)?|webhook|manual|clay_table|ad_lead_form|reps_sequence)\b/i;
+/** Whether the workflow finds companies or people beyond its sources. "Maybe" wherever the plan doesn't rule it out. */
+export function findsMore(dir: string, planFile: string, deliverable: Deliverable): "yes" | "maybe" | "no" {
+  // These are their own source: nothing runs after it.
+  if (deliverable === "segment" || deliverable === "one_off_search") return "no";
+  if (deliverable !== "workflow" || !existsSync(planFile)) return "maybe";
+  const plan = readFileSync(planFile, "utf8");
+  const steps = stepsOf(plan);
+  const origins = audienceTable(section(plan, WHERE_IT_RUNS)).rows.map((r) => plain(r.origin));
+  const triggers = json(dir, "prereqs.json");
+  const types = [...steps.filter((x) => x.kind === "trigger" && x.from === "graph").map((x) => x.text), ...(triggers !== "bad" && Array.isArray(triggers?.triggers) ? triggers.triggers.map((x) => String(record(x)?.type)) : [])];
+  if (steps.some((x) => x.kind !== "trigger" && !WITHIN.test(x.kind) && FINDS.test(x.text)) || types.some((x) => /\baction_source_scheduled\b/.test(x)) || origins.some((x) => /^(?:net-new|search)\b/i.test(x))) return "yes";
+  const graph = steps.filter((x) => x.from === "graph");
+  const sure = (x: Step) => (x.kind === "trigger" ? GIVEN.test(x.text) : (WITHIN.test(x.kind) && !FINDS.test(x.text)) || (x.kind === "tool" && WORKS_ON_ONE.test(x.text)));
+  return graph.length > 0 && graph.every(sure) && types.every((x) => GIVEN.test(x)) ? "no" : "maybe";
 }
 
 /** What a play says it aims at, with the answers it points to: "the answer to Q1". */
@@ -288,64 +372,104 @@ function saidIn(dir: string, answer: string): string {
   return [answer, ...(answer.match(/\bQ\d+\b/g) ?? []).map((id) => ((q) => String(q?.answer ?? q?.default ?? ""))(questions.find((x) => x?.id === id)))].join("\n");
 }
 
-const LABEL: Record<Part, string> = { size: "size", countries: "country", industries: "industry" };
+const spaced = (x: string) => ` ${x.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+const MANY: Record<Part, string> = { size: "sizes", countries: "countries", industries: "industries" };
 const span = (sizes: readonly SizeRange[]): string => {
   const [min, max] = [Math.min(...sizes.map((s) => s.min ?? 0)), Math.max(...sizes.map((s) => s.max ?? Infinity))];
   return min || max < Infinity ? sizeWords({ min: min || null, max: max === Infinity ? null : max }) : "any size";
 };
 
-/** Where a play stands to a profile. It is inside when all three are empty. */
+/** Where a play stands to a profile, and all that wasn't compared. */
 export interface Standing {
-  /** Where its filters point outside. */
-  aims: string[];
-  /** The words of its answer that do, as they stand there. */
-  says: string[];
-  /** Each source gw couldn't check in full, and what is missing. */
-  open: string[];
+  /** What its filters take that the profile doesn't. */
+  departs: string[];
+  /** The same of its answer, and of queries that are no source's. */
+  may: string[];
+  /** The sources gw couldn't read in full, by where a person finds them, and what is missing there. */
+  open: { look: Array<{ at: string; file: string }>; parts: Part[]; why: string[] };
+  /** What the profile says beyond its limits, as the client said it. */
+  words: string[];
+  finds: "yes" | "maybe" | "no";
+  readOn: string | null;
 }
-export function standingOf(dir: string, planFile: string, deliverable: Deliverable, answer: string, rule: Rule, ids: FieldIds): Standing {
+export function standingOf(dir: string, planFile: string, deliverable: Deliverable, answer: string, rule: Rule, words: readonly string[], ids: FieldIds): Standing {
   const facts = readWorkspaceFacts(join(dir, ".greenware", "context", "client", "workspace.json"));
   const titles = new Map((facts?.fields.companies ?? []).map((x) => [x.id, x.name]));
   const about = <T>(part: Part, leaf: (n: Leaf) => Reach<T> | null) => (n: Leaf) =>
     n.field === ids[part] || NAMES[part].test((titles.get(n.field) ?? n.field).trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "_")) ? leaf(n) : null;
   const wide = (s: Size, said = false) => (s.band || said ? sizeInside({ lo: s.min ?? 0, hi: s.max ?? Infinity }, rule.size!) !== true : (s.min ?? 0) < (rule.size!.min ?? 0) || (s.max ?? Infinity) > (rule.size!.max ?? Infinity));
   const outside = (part: "countries" | "industries", xs: readonly string[]) => (rule[part] ? xs.filter((x) => !rule[part]!.includes(x)) : []);
+  const reaches = (cut: Node) => ({ size: reach(cut, about("size", sizeLeaf), meetSizes), countries: reach(cut, about("countries", nameLeaf(country)), meetNames), industries: reach(cut, about("industries", nameLeaf(valueKey)), meetNames) });
+  /** What some filters take that the profile doesn't, in words, and the countries among it. */
+  const beyond = (all: ReadonlyArray<ReturnType<typeof reaches>>) => {
+    const sizes = all.flatMap((r) => (rule.size && r.size.seen.some((s) => wide(s)) ? r.size.seen : []));
+    const [countries, industries] = [new Set(all.flatMap((r) => r.countries.seen)), new Set(all.flatMap((r) => r.industries.seen))];
+    // Ruled out in the profile's own words, by the very value the filter names.
+    const ruled = words.flatMap((said) => {
+      const bars = barsIn([said], [...industries]);
+      const hit = [...bars.countries.filter((x) => countries.has(x)), ...bars.industries.filter((x) => industries.has(x) && spaced(said).includes(spaced(x))).map((x) => `"${x}"`), ...bars.sizes.filter((x) => all.some((r) => r.size.seen.some((s) => s.min === x.min && s.max === x.max))).map(sizeWords)];
+      return hit.length ? [{ hit, said }] : [];
+    });
+    const named = new Set(ruled.flatMap((x) => x.hit));
+    const [c, i] = [outside("countries", [...countries]).filter((x) => !named.has(x)), outside("industries", [...industries]).map((x) => `"${x}"`).filter((x) => !named.has(x))];
+    return { names: [...(sizes.length ? [span(sizes)] : []), ...(c.length ? [orList(c)] : []), ...(i.length ? [orList(i)] : [])], ruled, sizes, countries };
+  };
 
-  const sources = sourcesOf(dir, planFile, deliverable);
-  const [sizes, countries, industries] = [new Array<Size>(), new Set<string>(), new Set<string>()];
-  const missing = new Map<string, Set<Part> | string>();
-  for (const { name, cuts, why } of sources) {
-    if (!cuts.length) missing.set(name, why ?? "no filter gw can read");
-    for (const cut of cuts) {
-      const [size, country, industry] = [reach(cut, about("size", sizeLeaf), meetSizes), reach(cut, about("countries", nameLeaf(countryKey)), meetNames), reach(cut, about("industries", nameLeaf(valueKey)), meetNames)];
-      if (rule.size && size.seen.some((s) => wide(s))) sizes.push(...size.seen);
-      outside("countries", country.seen).forEach((x) => countries.add(x));
-      outside("industries", industry.seen).forEach((x) => industries.add(x));
-      const whole: Record<Part, boolean> = { size: size.whole, countries: country.whole, industries: industry.whole };
-      const gone = PARTS.filter((p) => rule[p] && !whole[p]);
-      const before = missing.get(name);
-      if (gone.length && typeof before !== "string") missing.set(name, new Set([...(before ?? []), ...gone]));
-    }
-  }
-  const open = [...missing].map(([name, parts]) => `${name}: ${typeof parts === "string" ? parts : `no ${orList(PARTS.filter((p) => parts.has(p)).map((p) => LABEL[p]))} limit gw can read`}`);
+  const { sources, problems, quoted, readOn } = sourcesOf(dir, planFile, deliverable);
+  const read = sources.map((s) => ({ ...s, cuts: s.cuts.map(reaches) }));
+  const taken = beyond(read.flatMap((s) => s.cuts));
+  const quotes = beyond(quoted.map(reaches));
+  const short = read.map((s) => ({ ...s, parts: PARTS.filter((p) => rule[p] && (s.blind || s.cuts.some((c) => !c[p].whole))) })).filter((s) => s.blind || s.parts.length);
 
   // "New Jersey" is no country. What a filter already shows isn't said twice.
   const { items } = new Masked(saidIn(dir, answer).replace(/\bnew (?:jersey|mexico)\b/gi, " "), rule.industries ?? []);
-  const tooWide = rule.size !== null && !sizes.length && sizesOf(items).some((s) => wide(s, true));
-  const says = items.filter((i) => (i.kind === "size" ? tooWide && wide(i.size!, true) : rule.countries !== null && (i.kind === "region" || (i.kind === "countries" && outside("countries", i.values).some((x) => !countries.has(x))))));
+  const tooWide = rule.size !== null && !taken.sizes.length && sizesOf(items).some((s) => wide(s, true));
+  const says = items.filter((i) => (i.kind === "size" ? tooWide && wide(i.size!, true) : rule.countries !== null && (i.kind === "region" || (i.kind === "countries" && outside("countries", i.values).some((x) => !taken.countries.has(x))))));
+  const asked = [...quotes.names.filter((x) => !taken.names.includes(x)), ...quotes.ruled.flatMap((x) => x.hit)];
   return {
-    aims: [...(sizes.length ? [span(sizes)] : []), ...(countries.size ? [orList([...countries])] : []), ...(industries.size ? [orList([...industries].map((x) => `"${x}"`))] : [])],
-    says: [...new Set(says.map((i) => `"${i.raw.replace(/\s+/g, " ")}"`))],
-    open: sources.length ? open : ["no source found to check"],
+    departs: [...(taken.names.length ? [`it aims at ${taken.names.join(", and at ")}`] : []), ...taken.ruled.map((x) => `it aims at ${orList(x.hit)}, and the profile says "${x.said}"`)],
+    may: [...(says.length ? [`its answer says ${andList([...new Set(says.map((i) => `"${i.raw.replace(/\s+/g, " ")}"`))])}`] : []), ...(asked.length ? [`the plan quotes a query for ${andList([...new Set(asked)])}`] : [])],
+    open: {
+      look: [...short, ...problems.map((x) => ({ at: "", file: x.file }))].map(({ at, file }) => ({ at, file })), parts: PARTS.filter((p) => short.some((s) => s.parts.includes(p))),
+      why: [...problems.map((x) => x.why), ...(sources.length || problems.length ? [] : ["The play names no source to compare"])],
+    },
+    words: words.filter((x) => !taken.ruled.some((y) => y.said === x)),
+    finds: findsMore(dir, planFile, deliverable), readOn,
   };
 }
 
 const SHOWN = 3;
+const LONG = 100;
+const FOUND = "any companies the workflow finds itself";
+/**
+ * A line with what nobody compared, by name. `where`: the file that holds all of the profile's words. Whom a play finds
+ * matters more than the list it starts from, so that comes first when it surely finds some.
+ */
+export function withRest(line: string, words: readonly string[], finds: Standing["finds"], where: string): string {
+  const some = words.slice(0, SHOWN).map((x) => x.replace(/\s+/g, " ")).map((x) => (x.length > LONG ? `"${x.slice(0, LONG)}…"` : `"${x}"`));
+  const more = words.length - some.length;
+  const cut = more > 0 || some.some((x) => x.endsWith('…"'));
+  const said = some.length ? `${more > 0 ? `${some.join(", ")} and ${more} more` : andList(some)}${cut ? ` (all of it: ${where})` : ""}` : "";
+  const all = [said, ...(finds === "maybe" ? [FOUND] : [])].filter(Boolean);
+  const first = finds === "yes";
+  return `${first ? `Not checked: ${FOUND}. ` : ""}${line}${all.length ? ` ${first ? "Also not" : "Not"} checked: ${all.join(", and ")}.` : ""}`;
+}
+/** Where a person looks, and what gw couldn't see there. */
+function lookAt({ look, parts, why }: Standing["open"]): string {
+  const places = [...new Map(look.map((x) => [`${x.at} ${x.file}`, x])).values()];
+  const shown = places.slice(0, SHOWN);
+  const files = [...new Set(shown.map((x) => x.file))].map((file) => ((names) => `${names.length ? `${andList(names)} in ` : ""}${file}`)(shown.flatMap((x) => (x.file === file && x.at ? [x.at] : []))));
+  const more = places.length - shown.length;
+  const see = parts.length ? [`gw can't see which ${orList(parts.map((p) => MANY[p]))} ${places.length - why.length > 1 ? "they take" : "it takes"}`] : [];
+  return [...(places.length ? [`look at ${andList([...files, ...(more > 0 ? [`${more} more`] : [])])} yourself`] : []), ...why, ...see].join(". ").replace(/,(?= yourself)/, "");
+}
+
 /** The one line of Gate A about the profile. Only a filter or words that point outside make it a warning. */
-export function standingLine({ aims, says, open }: Standing, limits: string): { text: string; warn: boolean } {
-  const rest = open.length ? `${open.slice(0, SHOWN).join("; ")}${open.length > SHOWN ? `; and ${open.length - SHOWN} more` : ""}` : "";
-  const out = [...(aims.length ? [`it aims at ${aims.join(", and at ")}`] : []), ...(says.length ? [`its answer says ${andList(says)}`] : [])].join("; ");
-  if (out) return { text: `${aims.length ? "Departs" : "May depart"} from the approved profile (${limits}): ${out}${rest ? `. Not fully checked: ${rest}` : ""}`, warn: true };
-  if (rest) return { text: `Not fully checked against the approved profile (${limits}): ${rest}`, warn: false };
-  return { text: `Inside the approved profile (${limits}): every source of this play keeps to it`, warn: false };
+export function standingLine(s: Standing, limits: string, where: string): { text: string; warn: boolean } {
+  const out = [...s.departs, ...s.may].join("; ");
+  const open = s.open.look.length || s.open.why.length ? lookAt(s.open) : "";
+  const main = out
+    ? `${s.departs.length ? "Departs" : "May depart"} from the approved profile (${limits}): ${out}.${open ? ` Not fully checked: ${open}.` : ""}`
+    : open ? `Not fully checked against the approved profile (${limits}): ${open}.` : `Starts inside the approved limits (${limits}).`;
+  return { text: `${withRest(main, s.words, s.finds, where)}${s.readOn ? ` Saved audiences as gw read them on ${s.readOn}.` : ""}`, warn: Boolean(out) };
 }

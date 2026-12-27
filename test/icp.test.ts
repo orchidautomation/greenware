@@ -426,17 +426,19 @@ test("a stage gets the approved profile through the standards it already reads, 
   for (const name of ["icp.json", "icp.proposed.json", "standards.json"]) expect(file(f, name)).not.toMatch(/Company \d|\.example|555/);
 });
 
-test("Gate A always has one line about the approved profile: inside, departs, may depart, or what wasn't checked", async () => {
+test("Gate A always has one line about the approved profile: starts inside, departs, may depart, or what wasn't checked", async () => {
   const t = await factoryAtGateA();
   const { f } = client("smaller", "200-2,000 employees in the United States", t);
   const ref = { client: "acme", id: "p-01" };
   const dir = playDir(f, ref);
-  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => /approved (?:customer )?profile/.test(l.text));
+  const lines = () => gateReviewLines(f, loadPlay(f, ref), "A").filter((l) => /approved (?:customer )?(?:profile|limits)/.test(l.text));
   expect([profileLine(f, loadPlay(f, ref)), lines()]).toEqual([null, []]);
   await collect(f);
   yes(f);
+  // The play finds lookalikes, so whom it finds comes first, whatever else the line says.
+  const FOUND = "Not checked: any companies the workflow finds itself. ";
   // Planned before anybody approved one.
-  expect(lines()).toEqual([{ text: "Not fully checked against the approved profile: this play was planned before the profile was last approved, so have it replanned", tone: undefined }]);
+  expect(lines()).toEqual([{ text: `${FOUND}Not fully checked against the approved profile: this play was planned before the profile was last approved, so have it replanned.`, tone: undefined }]);
   for (const name of ["icp.json", "standards.json"]) cpSync(join(f.root, "clients", "acme", name), join(dir, ".greenware", "context", "client", name));
   const path = join(dir, "requirements.json");
   const answer = (text: string) => {
@@ -448,29 +450,31 @@ test("Gate A always has one line about the approved profile: inside, departs, ma
   const plan = readFileSync(join(dir, "plan.md"), "utf8");
   const prereqs = JSON.parse(readFileSync(join(dir, "prereqs.json"), "utf8")) as { audiences: unknown[] };
   // As the simulated play is: its source is the client's saved list of closed-won accounts.
-  expect(lines().map((l) => l.text)).toEqual([expect.stringMatching(/^(?:May depart from|Not fully checked against) the approved profile \(51–2,000 employees; United States\): .*audience "audseg_closedwon45d \(Closed-won last 45d\)": no /)]);
+  const SAVED = JSON.parse(readFileSync(join(dir, ".greenware", "context", "client", "workspace.json"), "utf8")) as { collectedAt: string };
+  answer("see the plan");
+  expect(lines().map((l) => l.text)).toEqual([`${FOUND}Not fully checked against ${LIMITS}: look at audience "Closed-won last 45d" in plan.md yourself. gw can't see which sizes or countries it takes. Saved audiences as gw read them on ${SAVED.collectedAt.slice(0, 10)}.`]);
   /** The play as its answer and one new source say it, by the field ids of the client's own Clay. */
   const line = (said: string, ...items: Array<[string, string, unknown]>) => {
     answer(said);
     const filter = { type: "GroupOp", combinationMode: "And", items: items.map(([key, operator, value]) => ({ type: "BinOp", key, dataPath: ["account_entity_field_values", "field", key], operator, value, entityType: "ACCOUNT" })) };
-    writeFileSync(join(dir, "plan.md"), plan.replace(/^\| source \|.*$/m, "| source | Firms | audience.source.firms | new | 10 | no candidate fits: new |"));
+    writeFileSync(join(dir, "plan.md"), plan.replace(/^\| source \|.*$/m, "| source | Firms | audience.source.firms | new | 10 | no candidate fits: new |").replaceAll('segment "Closed-won last 45d"', 'segment "Firms"'));
     writeFileSync(join(dir, "prereqs.json"), JSON.stringify({ ...prereqs, audiences: [{ role: "source", name: "Firms", filter }] }));
     writeFileSync(join(dir, "audiences.json"), JSON.stringify({ roles: [{ role: "source", target: filter }] }));
-    return lines().map((l) => [l.text, l.tone]);
+    return lines().map((l) => [l.text.replace(FOUND, ""), l.tone]);
   };
   const [FROM, TO, US]: Array<[string, string, unknown]> = [["employees", "GreaterThanOrEqual", 100], ["employees", "LessThanOrEqual", 1000], ["country", "Equal", "USA"]];
-  expect(line("100-1,000 employees, US", FROM!, TO!, US!)).toEqual([[`Inside ${LIMITS}: every source of this play keeps to it`, undefined]]);
+  expect(line("100-1,000 employees, US", FROM!, TO!, US!)).toEqual([["Starts inside the approved limits (51–2,000 employees; United States).", undefined]]);
   // Its words never prove it.
-  expect(line("100-1,000 employees, US", FROM!, TO!)).toEqual([[`Not fully checked against ${LIMITS}: audience "Firms": no country limit gw can read; the source in audiences.json: no country limit gw can read`, undefined]]);
-  expect(line("100-1,000 employees, US", ["is_customer", "True", null])).toEqual([[`Not fully checked against ${LIMITS}: audience "Firms": no size or country limit gw can read; the source in audiences.json: no size or country limit gw can read`, undefined]]);
+  expect(line("100-1,000 employees, US", FROM!, TO!)).toEqual([[`Not fully checked against ${LIMITS}: look at audience "Firms" in plan.md yourself. gw can't see which countries it takes.`, undefined]]);
+  expect(line("100-1,000 employees, US", ["is_customer", "True", null])).toEqual([[`Not fully checked against ${LIMITS}: look at audience "Firms" in plan.md yourself. gw can't see which sizes or countries it takes.`, undefined]]);
   // Whatever the sentence, each size and country it names counts, in its own words.
   for (const [said, words] of [["10-1,000 employees, US and Germany", '"10-1,000 employees" and "Germany"'], ["Construction companies in Germany with 10-1,000 employees", '"10-1,000 employees" and "Germany"'], ['Companies with 10–1,000 employees, based in Germany, whose industry is "Construction".', '"10–1,000 employees" and "Germany"'], ["Firms in North America", '"North America"']])
-    expect([said, line(said!, FROM!, TO!, US!)]).toEqual([said, [[`May depart from ${LIMITS}: its answer says ${words}`, "warn"]]]);
+    expect([said, line(said!, FROM!, TO!, US!)]).toEqual([said, [[`May depart from ${LIMITS}: its answer says ${words}.`, "warn"]]]);
   // The filter decides who the play reaches, whatever is said beside it.
-  expect(line("Construction companies in Germany", ["country", "Equal", "Germany"])).toEqual([[`Departs from ${LIMITS}: it aims at Germany. Not fully checked: audience "Firms": no size limit gw can read; the source in audiences.json: no size limit gw can read`, "warn"]]);
-  expect(line("100-1,000 employees, US", ["employees", "GreaterThanOrEqual", 5000], ["country", "Equal", "Germany"])).toEqual([[`Departs from ${LIMITS}: it aims at 5,000 or more employees, and at Germany`, "warn"]]);
+  expect(line("Construction companies in Germany", ["country", "Equal", "Germany"])).toEqual([[`Departs from ${LIMITS}: it aims at Germany. Not fully checked: look at audience "Firms" in plan.md yourself. gw can't see which sizes it takes.`, "warn"]]);
+  expect(line("100-1,000 employees, US", ["employees", "GreaterThanOrEqual", 5000], ["country", "Equal", "Germany"])).toEqual([[`Departs from ${LIMITS}: it aims at 5,000 or more employees, and at Germany.`, "warn"]]);
   writeFileSync(join(dir, "plan.md"), `${plan.replace(/^## Standards[\s\S]*?(?=^## |(?![\s\S]))/m, "")}\n## Standards\n\n| Standard | Implementation | Notes |\n|---|---|---|\n| \`${ICP_STANDARD}\` | n/a: enterprise-only event list | |\n`);
-  expect(lines()).toEqual([{ text: `Departs from ${LIMITS}: enterprise-only event list`, tone: "warn" }]);
+  expect(lines()).toEqual([{ text: `${FOUND}Departs from ${LIMITS}: enterprise-only event list.`, tone: "warn" }]);
   // One approved on an earlier head of this branch kept its size field alone. It is still read.
   const approved = join(f.root, "clients", "acme", "icp.json");
   const { fields: _, ...old } = JSON.parse(readFileSync(approved, "utf8")) as Record<string, unknown>;
@@ -478,8 +482,17 @@ test("Gate A always has one line about the approved profile: inside, departs, ma
   expect(approvedProfile(f, "acme")!.fields).toEqual({});
   // The client approves another: the copy this play was planned from is no longer the profile.
   await collect(f);
-  yes(f, { also: "exclude agencies" });
-  expect(lines().map((l) => l.text)).toEqual([expect.stringContaining("planned before the profile was last approved")]);
+  yes(f, { also: "exclude agencies", how: "Read the site first. Never resellers." });
+  expect(lines().map((l) => l.text)).toEqual([`${FOUND}Not fully checked against the approved profile: this play was planned before the profile was last approved, so have it replanned. Also not checked: "exclude agencies" and "Never resellers".`]);
+  // Replanned from it, what the client rules out is named beside every answer, in their words.
+  for (const name of ["icp.json", "standards.json"]) cpSync(join(f.root, "clients", "acme", name), join(dir, ".greenware", "context", "client", name));
+  expect(lines()).toEqual([{ text: `${FOUND}Departs from ${LIMITS}: enterprise-only event list. Also not checked: "exclude agencies" and "Never resellers".`, tone: "warn" }]);
+  const without = readFileSync(join(dir, "plan.md"), "utf8");
+  line("see the plan", FROM!, TO!, US!, ["industry", "Equal", "Agencies"]);
+  writeFileSync(join(dir, "plan.md"), without);
+  expect(lines()[0]!.text).toEndWith('Also not checked: "exclude agencies" and "Never resellers".');
+  writeFileSync(join(dir, "plan.md"), plan);
+  expect(line("100-1,000 employees, US", FROM!, TO!, US!)).toEqual([['Starts inside the approved limits (51–2,000 employees; United States). Also not checked: "exclude agencies" and "Never resellers".', undefined]]);
   // One nobody can read is named with its line, and the rest of the review stands.
   writeFileSync(approved, "{ half");
   expect(lines()).toEqual([{ text: "Not fully checked against the approved profile: clients/acme/icp.json can't be read: line 1 isn't valid JSON", tone: undefined }]);
@@ -779,7 +792,7 @@ test("a play's damaged copy of the profile is one line at Gate A that names it, 
   writeFileSync(join(playDir(t.f, play), ".greenware", "context", "client", "icp.json"), "{ half");
   const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
   expect(lines.length).toBe(before_ + 1);
-  expect(lines.filter((l) => l.includes("approved profile"))).toEqual(["Not fully checked against the approved profile: this play's copy of it can't be read (acme/p-01/.greenware/context/client/icp.json), so approve the profile again (gw client icp acme), then have this play replanned"]);
+  expect(lines.filter((l) => l.includes("approved profile"))).toEqual(["Not checked: any companies the workflow finds itself. Not fully checked against the approved profile: this play's copy of it can't be read (acme/p-01/.greenware/context/client/icp.json), so approve the profile again (gw client icp acme), then have this play replanned."]);
 });
 
 test("a yes saves the data its page was made from, whatever the files hold by then", async () => {

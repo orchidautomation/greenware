@@ -23,7 +23,7 @@ import { loadRequirements } from "./requirements.ts";
 import type { ClientConfig, PlayState } from "./schemas.ts";
 import { stageDef } from "./pipeline.ts";
 import { refuseSecrets, secretKinds } from "./secrets.ts";
-import { standingLine, standingOf } from "./icp-aim.ts";
+import { findsMore, standingLine, standingOf, withRest } from "./icp-aim.ts";
 import { ClientFileError, howToApply, ICP_FILTER, ICP_HOW, loadStandards, parseClientJson, ProposedStandards, setStandard, shownRule, type Standard, standardMapping, standardsIn, withClientLock } from "./standards.ts";
 import { section as markdownSection } from "./validate.ts";
 
@@ -1629,9 +1629,10 @@ function readJsonFile(path: string): unknown {
 }
 
 /**
- * Gate A's one line about the approved profile, whenever the client has one (icp-aim.ts): inside, departs, may depart, or
- * not fully checked and why. A plan that maps the standard as n/a departs for the reason it gives. It compares the
- * play with the copy it was planned from, so it says so when that is missing or no longer the profile in force.
+ * Gate A's one line about the approved profile, whenever the client has one (icp-aim.ts): starts inside its limits,
+ * departs, may depart, or not fully checked and why, always with what wasn't compared. A plan that maps the standard as
+ * n/a departs for the reason it gives. It compares the play with the copy it was planned from, so it says so when that is
+ * missing or no longer the profile in force.
  */
 export function profileLine(f: Factory, play: PlayState): { text: string; warn: boolean } | null {
   const unchecked = (why: string) => ({ text: `Not fully checked against the approved profile: ${why}`, warn: false });
@@ -1646,14 +1647,18 @@ export function profileLine(f: Factory, play: PlayState): { text: string; warn: 
     return unchecked(`clients/${play.client}/${e.file} can't be read: line ${e.line} ${e.problem}`);
   }
   const read = existsSync(join(dir, copy)) ? Approved.safeParse(readJsonFile(join(dir, copy))) : null;
-  if (read && !read.success) return unchecked(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`);
+  const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
+  const where = `clients/${play.client}/standards.md`;
+  const beyond = (x: ApprovedProfile) => [...new Set([...x.rule.also, ...exclusionsIn(x.how)])];
+  const uncompared = (why: string) => ({ text: withRest(`${unchecked(why).text}.`, now ? beyond(now) : [], findsMore(dir, planFile, play.deliverable), where), warn: false });
+  if (read && !read.success) return uncompared(`this play's copy of it can't be read (${join(refString(play), copy)}), so ${now ? "have this play replanned" : again}`);
   if (!now) return null;
   const a = inForce(read?.data ?? null, standardsIn(dir));
-  if (a?.sentence !== now.sentence || a.how !== now.how || canonical(a.cut.filter) !== canonical(now.cut.filter)) return unchecked("this play was planned before the profile was last approved, so have it replanned");
+  if (a?.sentence !== now.sentence || a.how !== now.how || canonical(a.cut.filter) !== canonical(now.cut.filter)) return uncompared("this play was planned before the profile was last approved, so have it replanned");
   const limits = limitWords(a.rule, a.labels);
-  const planFile = join(dir, play.deliverable === "workflow" ? "plan.md" : "spec.md");
   const mapping = existsSync(planFile) ? standardMapping(readFileSync(planFile, "utf8"), ICP_STANDARD) : undefined;
-  if (mapping?.notApplicable) return { text: `Departs from the approved profile (${limits}): ${mapping.reason.trim() || "its plan gives no reason"}`, warn: true };
   const answer = loadRequirements(dir)?.requirements.find((x) => x.key === ICP_STANDARD)?.answer ?? "";
-  return standingLine(standingOf(dir, planFile, play.deliverable, answer, a.rule, a.fields), limits);
+  const standing = standingOf(dir, planFile, play.deliverable, answer, a.rule, beyond(a), a.fields);
+  // The plan says itself that it leaves the profile, and why: there is nothing to compare.
+  return standingLine(mapping?.notApplicable ? { ...standing, words: beyond(a), departs: [mapping.reason.trim().replace(/\.$/, "") || "its plan gives no reason"], may: [], open: { look: [], parts: [], why: [] }, readOn: null } : standing, limits, where);
 }

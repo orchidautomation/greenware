@@ -1683,14 +1683,20 @@ Someone changed the rule, the filter or the "how to apply it" text of the `icp.c
 
 ### "Not fully checked against the approved profile"
 
-A line at Gate A, not a warning. gw couldn't tell for every source of the play whether it keeps to the client's approved customer profile, and the line says why:
+A line at Gate A, not a warning. gw couldn't tell for every source of the play whether it keeps to the client's approved customer profile, and the line says where to look and what is missing:
 
-- `audience "…": no size limit gw can read`: that source's filter or search doesn't limit the part, or limits it in a way gw can't follow (a negation, a part match). Look at the source in `plan.md` yourself.
-- `no source found to check`: a function or routine takes whatever it is called with, so there is no filter to compare.
-- `audience "…": no filter gw can read`: gw has no filter for that source: a CSV, a webhook, a table, a net-new search whose query isn't in its row, or a saved audience that `gw client refresh <id>` hasn't read.
+- `look at audience "…" in plan.md yourself. gw can't see which sizes or countries it takes`: open that file, find the audience, and judge whether its companies fit the profile. Its filter or search doesn't limit those parts, or limits them in a way gw can't follow (a negation, a part match). Or gw has no filter for it: a CSV, a webhook, a table, a net-new search whose query isn't in its row, or a saved audience that `gw client refresh <id>` hasn't read.
+- `which only a trigger names`: a trigger runs on an audience that the plan's Audiences table doesn't list. Ask for the row: `gw reject <client>/<play> --gate A --comment "…"`.
+- `plan.md names no source in its Audiences table`: same remedy.
+- `prereqs.json can't be read` (or another file of the play): the file is damaged. Have the play replanned the same way.
+- `The play names no source to compare`: a function or routine takes whatever it is called with, so there is no filter to compare.
 - `this play was planned before the profile was last approved`: it was planned under another profile, or none. Have it replanned: `gw reject <client>/<play> --gate A --comment "…"`.
 - `this play's copy of it can't be read`: the play's own copy of the profile, which the line names, is damaged or from an older Greenware. A replan writes it again. If the line says to approve the profile again, do that first with `gw client icp <id>`.
 - `clients/<id>/icp.json can't be read`: the client's own file is damaged at the line it names. Fix that line, or restore the file from git.
+
+### "Not checked: …" in the line about the approved profile
+
+What gw compared with nothing, so it is yours to judge. A quoted condition, such as `"exclude Retail"`, is what the client said beyond size, country and industry limits: look for it in the plan's filters or steps. `any companies the workflow finds itself` means the play adds companies or people beyond the list it starts from: check that the plan filters them on the profile before it writes or contacts anyone.
 
 ### `gw client icp`: "Not saved: a play couldn't run this profile"
 
