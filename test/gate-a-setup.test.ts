@@ -7,7 +7,7 @@ import { personActionDenial } from "../src/clay/actions.ts";
 import { answersInTheWay } from "../src/clay/answers.ts";
 import { acceptFindings, advance, PlayBusyError } from "../src/core/engine.ts";
 import { addClient, clientDir, loadClient, PACKAGE_ROOT } from "../src/core/factory.ts";
-import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { isGateApproved, loadApproval, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { recordAnswer, settleSaid } from "../src/core/said-done.ts";
@@ -19,7 +19,7 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { applySetup, loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideConfirmed as decideGate, approveShown, callRecord, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown as decideGate, approveShown, callRecord, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
@@ -153,6 +153,7 @@ test("GREE-13 #1: two approvals at once create the prerequisites once and the lo
   t = tempFactory({ gold: true });
   const ref = await atGate("race");
   const calls = fakeWorkspace({ holdOn: "audiences fields list" });
+  reviewGate(t.f, ref, "A");
   const code = `
     const { loadFactory } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/factory.ts"))});
     const { decideGate } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/gates.ts"))});
@@ -301,7 +302,7 @@ test("GREE-12 #6: an unreadable answers.jsonl line is skipped and named, and nev
   writeFileSync(file, `${JSON.stringify(good)}\n{not json\n`);
   expect(readAnswers(t.f, "acme")).toEqual({ answers: [good], skipped: [`${file}:2`] });
   await toGateB(ref);
-  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
   expect(loadPlay(t.f, ref).statusMessage).toContain(`${file}:2`);
   expect(readFileSync(join(clientDir(t.f, "acme"), "answers.md"), "utf8")).toContain("icp.band");
@@ -312,7 +313,7 @@ test("GREE-12 #6: a precedent failure at Gate B is reported but doesn't strand t
   const ref = await atGate("precedent");
   await toGateB(ref);
   mkdirSync(join(clientDir(t.f, "acme"), "answers.md"));
-  decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+  decideGate(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "ready" });
   expect(loadPlay(t.f, ref).statusMessage).toContain("precedent not recorded");
   expect(JSON.stringify(readEvents(t.f, ref))).toContain("precedentFailed");

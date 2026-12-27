@@ -16,7 +16,7 @@ import { validateStage } from "../src/core/validate.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner, SCRIPTED_DIR } from "../src/runner/scripted.ts";
 import known from "../src/clay/commands.json" with { type: "json" };
-import { approveShown, decideRead as decideGate, rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { approveShown, decideShown as decideGate, rewriteOutputs, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => { t?.cleanup(); delete process.env.GW_CLAY_BIN; });

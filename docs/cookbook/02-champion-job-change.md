@@ -149,6 +149,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
+gw show acme/champions-01
 gw approve acme/champions-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/champions-01
 gw approve acme/champions-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2'

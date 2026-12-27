@@ -1,7 +1,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { approvalPath, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { approvalPath, isGateApproved, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { createPlay, loadPlay, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -50,6 +50,7 @@ test("an approval signed with a maximum before ORCHID-740 still loads and still 
 
 test("gw approve --max-fanout still approves", async () => {
   const play = await atGateA();
+  reviewGate(t.f, play, "A");
   const r = Bun.spawnSync(["bun", MAIN, "approve", refString(play), "--gate", "A", "--max-fanout", "5", "--no-run"], { env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", GW_RUNNER: "scripted", GW_CLAY: "twin" } });
   expect([r.exitCode, isGateApproved(t.f, play, "A")]).toEqual([0, true]);
 });

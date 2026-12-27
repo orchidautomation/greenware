@@ -30,6 +30,12 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     const approve = (...args: string[]) => gw("approve", "small", "--gate", "A", ...args);
     const ledger = join(f.root, "clients", "acme", "ledger.jsonl");
     const creates = () => (existsSync(ledger) ? readFileSync(ledger, "utf8") : "").split("\n").filter((line) => callRecord(line) && line.includes('"gate_a"') && line.includes('"create"')).length;
+    // Nobody was shown the review: the command under it leaves out a token typed for another proposal, and a yes to it covers the fields it lists.
+    const unseen = approve("--waive-gold", "Going ahead without past results", "--waive-field-budget", "0");
+    expect([unseen.code, creates()]).toEqual([1, 0]);
+    expect(unseen.err.replace(/\s+/g, " ")).toContain("7 new fields, over this factory's limit of 5");
+    expect(unseen.err).toMatch(/gw approve \S+ --gate A .*--expect [a-f0-9]{64}/);
+    expect(unseen.err).not.toContain("--waive-field-budget");
     // A token typed for another proposal is refused, with this one's.
     const held = approve("--waive-gold", "Going ahead without past results", "--waive-field-budget", "0");
     expect(held.code).not.toBe(0);

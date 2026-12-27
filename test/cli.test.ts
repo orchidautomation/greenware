@@ -76,6 +76,7 @@ test("gw end to end in twin mode: init → client → idea → answer → approv
   // The scripted Build and Verify call `gw clay` in-process everywhere else (fixtures/scripted/gw-clay.ts); this one pass
   // goes through the factory's real `gw` shim and a separate process, with the engine's real stage proof.
   const viaShim = { GW_FIXTURE_CLAY: "process" };
+  gw("show", "acme/lookalikes-01");
   const approved = gwEnv(viaShim, "approve", "acme/lookalikes-01", "--gate", "A", "--waive-gold", "Going ahead without past results");
   expect(approved.code).toBe(0);
   expect(approved.out).toContain("is at Gate B"); // Build → Verify → Audit ran on the twin
@@ -187,6 +188,7 @@ test("gw Gate A requires both representations and applies a DSL/AST pair in twin
     expect(existsSync(join(dir, "approvals", "A.json"))).toBe(false);
   }
   writeFileSync(pre, JSON.stringify({ triggers: [{ name: "closed-won", need: "sweep", type: "audience_scheduled", recordOrigin: "record" }], risks: [], audiences: [{ ...a, filter }] }));
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   expect(JSON.parse(readFileSync(join(dir, "setup.json"), "utf8")).audienceCounts[a.name]).toBe(2);
 }, 60_000);
@@ -195,6 +197,7 @@ test("gw test-data fixes a manual Verify stop as a person, bills the run and con
   const playRef = twinPlay();
   expect(gw("answer", playRef, "--defaults").code).toBe(0);
   expect(gw("test-data", playRef, "run", "--rows", "wfts_unowned").err).toContain("workflow_scope_denied");
+  gw("show", playRef);
   expect(gw("approve", playRef, "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   const f = loadFactory(root);
   const ref = parseRef(playRef);
@@ -296,6 +299,7 @@ test("a play with no credit estimate anywhere passes Plan, both gates and its te
   expect(atA.gate.creditWarning).toBeNull();
   expect(atA.gate.summary.join("\n")).toContain("metered credits for all of this play's tests");
 
+  gw("show", target);
   expect(gw("approve", target, "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   const atB = JSON.parse(gw("show", target, "--json").out);
   expect(atB.gate.creditWarning).toBeNull();
@@ -309,6 +313,7 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
   const config = join(root, "factory.yaml");
   writeFileSync(config, readFileSync(config, "utf8").replace("maxUnverifiedShare: 0.3", "maxUnverifiedShare: 0"));
   expect(gw("answer", ref, "--defaults").out).toContain("gold/closed_won.csv");
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   const file = join(root, "plays", ref, "verification.json");
   const first = JSON.parse(readFileSync(file, "utf8")).runs[0];
@@ -323,12 +328,14 @@ test("gw reject --to verify runs the named row again; publishing uncovered asser
 test("gw approve --gate B refuses while v1 of the same workflow stays published, and --ack-live records the person's choice", () => {
   const ref = twinPlay();
   gw("answer", ref, "--defaults");
+  gw("show", ref);
   expect(gw("approve", ref, "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   gw("show", ref);
   expect(gw("approve", ref, "--gate", "B", "--accept-unverified", "Accepted without confirmation on real records: A2", "--ack-no-standards").out).toContain("done");
   gw("idea", "acme", "change Closed-won lookalikes to the last 30 days", "--id", "p-02");
   gw("answer", "acme/p-02", "--defaults");
   // All that approving needs is there, before how much was tested, and never counted under "n more" (ORCHID-799).
+  gw("show", "acme/p-02");
   const landed = gw("approve", "acme/p-02", "--gate", "A", "--waive-gold", "Going ahead without past results").out;
   const places = ["--accept-unverified", "--ack-no-standards", "--ack-live wf_twin1", "Tested on"].map((x) => landed.indexOf(x));
   expect(places.every((x) => x > 0)).toBe(true);
@@ -351,6 +358,7 @@ test("gw accept --fix on the twin: Audit stops on needs-a-human findings, one go
   gw("idea", "acme", "lookalikes off last 45 days of closed-won", "--id", "p-01");
   gw("answer", "acme/p-01", "--defaults");
   expect(gw("accept", "acme/p-01", "--fix", "all", "--comment", "fix them").err).toContain("accept applies to a play that Verify or Audit stopped for a human");
+  gw("show", "acme/p-01");
   expect(gw("approve", "acme/p-01", "--gate", "A", "--waive-gold", "Going ahead without past results").out).toContain("is at Gate B");
   // Put the play where Audit stops for a person (state.json is signed, so through the engine).
   const factoryMod = require("../src/core/factory.ts");

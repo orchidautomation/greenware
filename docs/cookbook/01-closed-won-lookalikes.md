@@ -168,6 +168,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
+gw show acme/lookalikes-01
 gw approve acme/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/lookalikes-01
 gw approve acme/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards

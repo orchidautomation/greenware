@@ -122,6 +122,7 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the two
 <!-- walkthrough: practice-gates -->
 
 ```bash
+gw show acme/heat-01
 gw approve acme/heat-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/heat-01
 gw approve acme/heat-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards

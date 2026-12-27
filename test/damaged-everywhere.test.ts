@@ -6,7 +6,7 @@ import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun
 import * as fs from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
-import { loadApproval } from "../src/core/gates.ts";
+import { loadApproval, reviewGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { damagedPlays, listInbox } from "../src/core/inbox.ts";
 import { loadSetup } from "../src/core/setup.ts";
@@ -160,6 +160,7 @@ describe("the way out: what gw doctor says to do about the ledger works, and the
     run(how, async () => {
       t = await factoryAtGateA();
       fs.writeFileSync(ledger(), SPENT);
+      reviewGate(t.f, P, "A");
       damage();
       const refused = approve();
       expect([refused.code, refused.all]).toEqual([1, expect.stringMatching(/^gw: Gate A: nothing was approved, .*clients\/acme\/ledger\.jsonl.* next: gw doctor\n/)]);

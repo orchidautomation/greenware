@@ -43,6 +43,7 @@ test("gw saves the counted segment only at explicit Gate A, including after a re
   gw("segment", "reject", name, "--gate", "A", "--comment", "Review the filter again", "--no-run");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "spec", status: "ready" });
   gw("segment", "run", name);
+  gw("segment", "show", name);
   gw("segment", "approve", name, "--gate", "A");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "done" });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
@@ -58,6 +59,7 @@ test("gw publishes the tested group after explicit Gate B, without publishing it
   writeFileSync(join(t.f.root, "clients/acme/workspace.json"), JSON.stringify(wsFacts({ audiencesAvailable: false })));
   gw("function", "run", name);
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+  gw("function", "show", name);
   gw("function", "approve", name, "--gate", "A");
   const show = JSON.parse(gw("function", "show", name, "--json"));
   expect(show).toMatchObject({ deliverable: "function", stage: "gate_b", status: "gate" });
@@ -131,6 +133,7 @@ test("gw runs a routine play to done: the tested group is published as a functio
   const atA = JSON.parse(gw("routine", "show", name, "--json"));
   expect(atA).toMatchObject({ deliverable: "routine", stage: "gate_a", status: "gate", next: { review: ["spec.md", "contract.json", "routine.json"] } });
   expect(atA.statusMessage).toContain("routine.json");
+  gw("routine", "show", name);
   gw("routine", "approve", name, "--gate", "A");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_b", status: "gate" });
   expect(loadPlay(t.f, ref).statusMessage).toContain("registering it as a routine");
@@ -164,6 +167,7 @@ test("gw runs a one-off search play to done: sized before Gate A, paged once aft
   expect(JSON.parse(readFileSync(join(dir, "search-size.json"), "utf8"))).toMatchObject({ totalCount: 3, mac: expect.any(String) });
   expect(existsSync(join(dir, "deliverables", "results.json"))).toBe(false);
   expect(stageCells(loadPlay(t.f, ref))).toEqual(["✓", "–", "–", "✓", "–", "⛨", "–", "–", "–", "–", " ", "–"]);
+  gw("search", "show", name);
   gw("search", "approve", name, "--gate", "A");
   expect(loadPlay(t.f, ref)).toMatchObject({ stage: "publish", status: "done" });
   const results = JSON.parse(readFileSync(join(dir, "deliverables", "results.json"), "utf8"));

@@ -1986,13 +1986,16 @@ interface Settled { flags: CommandFlags; also: string; /** A review, or Gate A's
 /** Lines of their own in the middle of a refusal's sentences. */
 const inRefusal = (lines: readonly string[]): string => (lines.length ? `\n${lines.join("\n")}\n` : "");
 
+/** The same flags for the command under this review. The code of `--waive-field-budget` was for the fields of the review before, and a yes to the one printed here covers those it lists. */
+const approving = (given: ApprovalFlags, now: ToRead): CommandFlags => ({ ...given, expectedArtifactHash: now.hash, ...(now.lines.length ? { waiveFieldBudget: undefined } : {}) });
+
 /** The approval's flags with a yes to each consent the gate still needs, and the sentence that says what those are: a refusal names all of it, and its command settles all of it. */
 function withMissingConsents(f: Factory, state: PlayState, gate: "A" | "B", given: ApprovalFlags, by = "the command below"): Settled {
   // The popup and the board read the words before they decide (no `confirmed` yet): they ask for each thing themselves, and print no command.
   if (gate === "B" && given.confirmed === undefined) return { flags: { ...given, expectedArtifactHash: undefined }, also: "", covers: false };
   if (gate === "B") return withMissingAtB(f, state, given, by);
   const now = reviewToRead(f, state, "A", given);
-  const flags: CommandFlags = { ...given, expectedArtifactHash: now.hash };
+  const flags = approving(given, now);
   // They were shown it and may not have weighed it, so what a yes covers is named again.
   const covered = given.expectedArtifactHash || now.lines.length ? [] : coveredNow(f, state, flags);
   const covers = now.lines.length ? inRefusal(now.lines) : covered.length ? ` A yes here also covers this:${inRefusal(covered)}` : "";
@@ -2027,7 +2030,7 @@ function notShown(f: Factory, state: PlayState, d: GateDecision, given: Approval
   if (d.recorded && !named.length && !covered.length) return null;
   const now = reviewToRead(f, state, "A", given);
   if (!named.length && !covered.length && !now.lines.length) return null;
-  const flags: CommandFlags = { ...given, expectedArtifactHash: now.hash };
+  const flags = approving(given, now);
   const shown = now.lines.length ? now.lines : covered;
   const n = named.length;
   return new FactoryError(

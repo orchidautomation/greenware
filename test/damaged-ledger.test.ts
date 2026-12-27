@@ -9,7 +9,7 @@ import { openAgain } from "../src/cli/file-fix.ts";
 import { spentCredits } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { appendJsonl } from "../src/core/fsutil.ts";
-import { loadApproval } from "../src/core/gates.ts";
+import { loadApproval, reviewGate } from "../src/core/gates.ts";
 import { damagedPlays } from "../src/core/inbox.ts";
 import { readLedger } from "../src/core/ledger.ts";
 import { ledgerSince, markLedger } from "../src/core/ledger-mark.ts";
@@ -69,6 +69,7 @@ describe("a ledger that is a link whose file is gone", () => {
     expect(approve().code).toBe(1);
     fs.writeFileSync(kept(), was);
     expect(spentCredits(t.f, P).total).toBe(219);
+    reviewGate(t.f, P, "A");
     expect(approve().code).toBe(0);
   });
 
@@ -120,6 +121,7 @@ test("a link whose file is there is written through and read like any ledger", (
   appendJsonl(ledger(), { ts: "2026-01-01T00:00:00.000Z" });
   expect(fs.readFileSync(kept(), "utf8")).toEndWith('{"ts":"2026-01-01T00:00:00.000Z"}\n');
   expect(spentCredits(t.f, P).total).toBe(12);
+  reviewGate(t.f, P, "A");
   expect(approve().code).toBe(0);
 });
 
@@ -174,6 +176,7 @@ describe("the command that gives a ledger back to this user", () => {
     expect(found).toBe(`chmod -R u+rwX '${fs.realpathSync(dirname(kept()))}/ledger.jsonl'`);
     expect(Bun.spawnSync(["sh", "-c", found!]).exitCode).toBe(0);
     expect(damagedPlays(t.f)).toEqual([]);
+    reviewGate(t.f, P, "A");
     expect(approve().code).toBe(0);
   });
 

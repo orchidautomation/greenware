@@ -200,6 +200,7 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const same: TypedFlag[] = [["gate", "A"], ["no-run"], ["not-a-secret"]];
   expect(flagsOf(between(beside, /To pre-approve the limit alone: /, ". To send"))).toEqual(sorted([...same, ["approve"], ["comment", limit]]));
   expect(flagsOf(between(beside, /To send everything back and review the replan yourself: /, ". To keep"))).toEqual(sorted([...same, ["comment", `${limit}; only US`]]));
+  paste(`gw show ${REF}`);
   expect(paste(`gw approve ${REF} --gate A --no-run`).code).toBe(0);
   await advance(t.f, ref, { runner });
   // A draft that no longer matches is named by a deeper check, and its command holds back too.
