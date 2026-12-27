@@ -941,6 +941,8 @@ export const Approval = z.object({
   waiveGold: z.string().min(1).optional(),
   /** Gate A: what approving accepted with no flag and no reason. It was on the gate's list, and none of it is the person's words. */
   acceptedByYes: z.array(AcceptedByYes).optional(),
+  /** Gate A: the holdouts whose gold data the client didn't have when this was approved. Gate B says "not checked" of these alone. */
+  missingGold: z.array(z.string()).optional(),
   /** The client's standing `verify.holdouts` "none" decision this approval relied on instead of --waive-gold (Gate A) or --accept-unverified for the holdouts (Gate B). */
   holdoutsDecision: z.object({ by: z.string(), at: z.string(), reason: z.string().min(1) }).optional(),
   acceptUnverified: z.string().min(1).optional(),

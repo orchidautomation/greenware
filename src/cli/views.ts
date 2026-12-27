@@ -12,7 +12,7 @@ import { gateReview, isGateApproved, pendingRulings } from "../core/gates.ts";
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
-import { gateBReport, gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
@@ -22,7 +22,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
 import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
 import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
@@ -170,10 +170,10 @@ export function showJson(f: Factory, play: PlayState) {
   const r = inspectRun(f, play);
   const dir = playDir(f, play);
   const gate = stageDef(play.stage).gate;
-  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
+  let gateJson: { id: "A" | "B"; replan: ReturnType<typeof replanJson>; approved: boolean; hash: string | null; creditWarning: string | null; needsRuling: string | null; blocked: { key: string; need: string; recommendation?: string }[]; review: string[]; summary: string[]; warnings: string[]; report?: ReturnType<typeof gateBReport> } | undefined;
   let now: ReturnType<typeof gateReview> = null;
   if (gate) {
-    const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] };
+    const pending = gate === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [], unreadable: null };
     now = gateReview(f, play, gate);
     gateJson = {
       id: gate,
@@ -185,6 +185,7 @@ export function showJson(f: Factory, play: PlayState) {
       review: gateReviewFiles(f, play, gate),
       summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
+      warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       replan: replanJson(f, play),
     };
   }
@@ -242,6 +243,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       priority: x.priority,
       status: x.status,
       question: x.question,
+      print: questionPrint(x),
       why: x.why,
       default: x.default,
       answer: x.answer ?? null,

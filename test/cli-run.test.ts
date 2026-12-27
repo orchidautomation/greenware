@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadFactory } from "../src/core/factory.ts";
-import { loadPlay } from "../src/core/play.ts";
+import { loadPlay, savePlay } from "../src/core/play.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { stageSettingsFiles, until } from "./run-helpers.ts";
 
@@ -121,6 +121,40 @@ test("a play another live process runs is busy: exit 4, with the lease in the --
   expect(json(gw("show", ref, "--json").out).next).toMatchObject({ action: "wait", command: `gw wait ${ref}` });
 }, 30_000);
 
+test("a bare gw run leaves plays another gw already has, says so, and exits 0; the rest still run", async () => {
+  const ref = queued();
+  mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
+  const now = new Date().toISOString();
+  writeFileSync(join(root, ".greenware", "locks", "acme--p-01.lock"), JSON.stringify({ pid: process.pid, host: hostname(), runId: "run-test", startedAt: now, heartbeatAt: now }));
+  const said = `${ref} is already being run by pid ${process.pid} on ${hostname()}, so this gw run leaves it alone.`;
+  // Taken after gw run listed it as ready.
+  const one = gw("run");
+  expect([one.code, one.out.trim(), one.err.trim()]).toEqual([0, said, ""]);
+  // Not a result: this run did nothing with it.
+  expect(json(gw("run", "--json").out)).toEqual({ command: "run", results: [], held: [], alreadyRunning: [{ ref, lease: expect.objectContaining({ pid: process.pid }) }] });
+  // Running already when gw run looked.
+  const f = loadFactory(root);
+  savePlay(f, { ...loadPlay(f, { client: "acme", id: "p-01" }), status: "running" });
+  const two = gw("run");
+  expect([two.code, two.out.trim()]).toEqual([0, said]);
+  expect(gw("run", ref).code).toBe(4); // named, it stays an error
+  // Another play that lands blocked still counts.
+  expect(gw("idea", "acme", "route inbound demo requests", "--id", "p-02", "--no-run").code).toBe(0);
+  const both = gwEnv({ GW_SCENARIO: "nope" }, "run");
+  expect(both.code).toBe(3);
+  expect(both.out).toContain(said);
+}, 60_000);
+
+test("three gw run at once: the play runs once, and none of them fails", async () => {
+  const ref = queued();
+  const env = { ...process.env, GW_HOME: root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" };
+  const runs = [1, 2, 3].map(() => Bun.spawn(["bun", MAIN, "run"], { env, stdout: "pipe", stderr: "pipe" }));
+  expect(await Promise.all(runs.map((r) => r.exited))).toEqual([0, 0, 0]);
+  const play = JSON.parse(readFileSync(join(root, "plays", "acme", "p-01", "state.json"), "utf8"));
+  expect(play.attempts.filter((a: { stage: string }) => a.stage === "decompose")).toHaveLength(1);
+  expect(json(gw("show", ref, "--json").out).status).toBe("waiting_human");
+}, 60_000);
+
 test("a run whose process isn't known is never pid 0 in --json: `kill 0` would signal the caller's own process group", () => {
   const ref = queued();
   mkdirSync(join(root, ".greenware", "locks"), { recursive: true });
@@ -130,7 +164,11 @@ test("a run whose process isn't known is never pid 0 in --json: `kill 0` would s
   expect(json(busy.out).error).toMatchObject({ code: "play_busy", lease: { pid: null } });
   const shown = gw("show", ref, "--json");
   expect(json(shown.out).run).toMatchObject({ state: "live", pid: null });
-  for (const said of [busy.out, shown.out, gw("run", ref).err, gw("show", ref).out, gw("status").out]) expect(said).not.toMatch(/"pid":0|pid (?:0|null)\b/);
+  const bare = [gw("run"), gw("run", "--json")] as const;
+  expect(bare.map((r) => r.code)).toEqual([0, 0]);
+  expect(bare[0].out).toContain(`${ref} is already being run by another gw process, so this gw run leaves it alone.`);
+  expect(json(bare[1].out).alreadyRunning).toEqual([{ ref, lease: expect.objectContaining({ pid: null }) }]);
+  for (const said of [bare[0].out, bare[1].out, busy.out, shown.out, gw("run", ref).err, gw("show", ref).out, gw("status").out]) expect(said).not.toMatch(/"pid":0|pid (?:0|null)\b/);
 }, 30_000);
 
 test("status --json is a compact array with next steps; --full keeps the full play states", () => {
@@ -210,9 +248,14 @@ test("answer says what's still open, and the gate's next step is the user's deci
   const one = gw("answer", ref, "Q1", "-");
   expect(one.code).toBe(0);
   expect(one.out).toContain("✓ Answered Q1 for acme/p-01 (its default)\nStill open: Q2.");
+  // A shell can change words before gw runs, so what was saved is read back whole (ORCHID-764).
+  const words = `over $50M ARR, not the client's own list${", and no agencies".repeat(20)}`;
+  const typed = gw("answer", ref, "Q1", words);
+  expect(typed.out).toContain(`✓ Answered Q1 for acme/p-01\n  answer: ${words}\nStill open: Q2.`);
+  expect(json(gw("questions", ref, "--json").out).questions[0].answer).toBe(words);
   const last = gw("answer", ref, "Q2", "AEs in Salesforce", "--json");
   const r = json(last.out);
-  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], to: { stage: "gate_a", status: "gate" } });
+  expect(r).toMatchObject({ command: "answer", recorded: ["Q2"], open: [], words: { answer: "AEs in Salesforce" }, to: { stage: "gate_a", status: "gate" } });
   // Q2 was answered in the person's own words, so Clarify's second round follows up on it first.
   expect(r.ran.map((x: { stage: string }) => x.stage)).toEqual(["clarify", "research", "spec", "plan"]);
   expect(r.next).toMatchObject({ action: "approve_gate", command: `gw approve ${ref} --gate A`, needsHuman: true, gate: { asks: [], accepts: [{ kind: "gold" }] } });

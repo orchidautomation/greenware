@@ -1,4 +1,5 @@
 import { writeArtifact } from "./artifacts.ts";
+import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { readJson, writeAtomic, writeJson } from "./fsutil.ts";
@@ -44,6 +45,95 @@ export function askingNow(f: Factory, ref: PlayRef, q: QuestionsFile | null): st
   } catch {
     return null;
   }
+}
+
+const shownPath = (f: Factory, ref: PlayRef) => join(playDir(f, ref), ".greenware", "shown.json");
+
+/**
+ * The questions as gw last showed them, by id. `reread` is set when the idea is sent back to be read again: "reading"
+ * until Clarify has asked again, so no answer is taken, then "asked" until every open question has been shown.
+ */
+interface Shown { reread?: "reading" | "asked"; questions: Record<string, string> }
+
+/** A question as it was asked: its text and its default, since `-` takes the default. */
+export function questionPrint(q: Pick<Question, "question" | "default">): string {
+  return createHash("sha256").update(JSON.stringify([oneLine(q.question), oneLine(q.default)])).digest("hex").slice(0, 10);
+}
+
+/** What was shown, or null when gw never showed this play's questions. A file that can't be read vouches for nothing. */
+function loadShown(f: Factory, ref: PlayRef): Shown | null {
+  const p = shownPath(f, ref);
+  if (!existsSync(p)) return null;
+  try {
+    const x = JSON.parse(readFileSync(p, "utf8")) as Partial<Shown>;
+    return { ...(x.reread === "reading" || x.reread === "asked" ? { reread: x.reread } : {}), questions: x.questions && typeof x.questions === "object" ? x.questions : {} };
+  } catch {
+    return { reread: "asked", questions: {} };
+  }
+}
+
+/**
+ * These questions were just put in front of a person, as they now read (`gw questions`, `gw show`, the popup, the board's
+ * answer box): an answer applies to them and to no later wording. A stage's agent reading them shows nobody anything.
+ */
+export function markShown(f: Factory, ref: PlayRef, asked: readonly Question[]): void {
+  if (!asked.length || inStage()) return;
+  const was = loadShown(f, ref);
+  const questions = { ...was?.questions, ...Object.fromEntries(asked.map((x) => [x.id, questionPrint(x)])) };
+  const unseen = was?.reread === "reading" || (was?.reread && openQuestions(loadQuestions(f, ref)).some((x) => questions[x.id] !== questionPrint(x)));
+  const now: Shown = { ...(unseen ? { reread: was!.reread } : {}), questions };
+  if (JSON.stringify(now) === JSON.stringify(was)) return;
+  try {
+    writeJson(shownPath(f, ref), now);
+  } catch {
+    // Reading a play works where nothing can be written; an answer there then asks for the question to be read again.
+  }
+}
+
+/** The idea is read again, so Clarify may ask something else under the same numbers: nothing it asks counts as seen yet. */
+export function questionsMayChange(f: Factory, ref: PlayRef): void {
+  writeJson(shownPath(f, ref), { reread: "reading", questions: loadShown(f, ref)?.questions ?? {} } satisfies Shown);
+}
+
+/** Clarify has asked again after a new reading: its questions can be shown, and then answered. */
+export function questionsAsked(f: Factory, ref: PlayRef): void {
+  const shown = loadShown(f, ref);
+  if (shown?.reread === "reading") writeJson(shownPath(f, ref), { ...shown, reread: "asked" } satisfies Shown);
+}
+
+/** What to do instead of answering while the idea is read again, or null. The questions on disk are the old ones then. */
+function rereading(f: Factory, ref: PlayRef): string | null {
+  if (loadShown(f, ref)?.reread !== "reading") return null;
+  const play = loadPlay(f, ref);
+  const go = play.status === "running" ? "" : ` Run it on (gw ${play.status === "ready" ? "run" : "retry"} ${refString(ref)} --detach).`;
+  return `Its idea is being read again, so its questions may change.${go} Wait until they are asked (gw wait ${refString(ref)}), read them (gw questions ${refString(ref)}), then answer.`;
+}
+
+/** Thrown when an answer is for a question that now asks something else, or that nobody has been shown: nothing was recorded. */
+export class QuestionChanged extends FactoryError {}
+
+const whatItAsks = (x: Question) => `${x.id} now asks: ${oneLine(x.question)} (default: ${oneLine(x.default)})`;
+
+/**
+ * Refuses an answer to a question that isn't the one the person last saw, so words meant for the old Q1 never land on
+ * the new one. A question unchanged since passes, and so does one of a play whose questions gw never showed and whose
+ * idea was never read again. `expect` is the print of the question the person has in front of them.
+ */
+function refuseUnseen(f: Factory, ref: PlayRef, item: Question, expect?: string): void {
+  const print = questionPrint(item);
+  const shown = loadShown(f, ref);
+  if (expect !== undefined ? expect === print : !shown || shown.questions[item.id] === print) return;
+  const why = expect !== undefined || shown?.questions[item.id] ? `${item.id} changed since you last saw it` : `${item.id} is a question you haven't been shown`;
+  throw new QuestionChanged(`${why}, so nothing was recorded. ${whatItAsks(item)}. To answer that: gw answer ${refString(ref)} ${item.id} '<your answer>' --expect ${print}`);
+}
+
+/** The same for the `Qn: …` lines of a gate comment, before anything is written. */
+export function refuseUnseenAnswers(f: Factory, ref: PlayRef, comment: string): void {
+  const shown = loadShown(f, ref);
+  if (!shown) return;
+  const named = new Set(rulingAnswers(comment).answers.map((a) => a.id));
+  const unseen = (loadQuestions(f, ref)?.questions ?? []).filter((x) => named.has(x.id) && shown.questions[x.id] !== questionPrint(x));
+  if (unseen.length) throw new QuestionChanged(`Your comment answers ${unseen.map((x) => x.id).join(", ")}, which changed since you last saw ${unseen.length === 1 ? "it" : "them"}, so nothing was recorded. ${unseen.map(whatItAsks).join(". ")}. Read them all (gw questions ${refString(ref)}), then answer what they ask now.`);
 }
 
 /** The questions the person answered themselves, in this play. */
@@ -169,12 +259,14 @@ export function changeCommand(play: PlayState, words = "<what to change>", opts:
   return `Get it to Gate A first: gw ${play.status === "ready" ? "run" : "retry"} ${ref}, then: ${reject}`;
 }
 
+const inStage = () => Boolean(process.env.GW_STAGE || process.env.GW_PLAY || process.env.GW_STAGE_PROOF);
+
 /**
  * Refuses a decision that is only a person's when it comes from inside a stage session, as gw accept does: the engine sets
  * these for a stage's agent alone, so the agent can't approve its own plan. The agent's shell allowlist is not the only guard.
  */
 export function refuseInStage(what: string): void {
-  if (!process.env.GW_STAGE && !process.env.GW_PLAY && !process.env.GW_STAGE_PROOF) return;
+  if (!inStage()) return;
   throw new FactoryError(`${what} is a person's to decide, so nothing was changed: it requires a person at the terminal, outside a play stage. Run it from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.`);
 }
 
@@ -184,7 +276,7 @@ export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | u
     return withPlayLease(f, ref, fn);
   } catch (e) {
     if (!(e instanceof PlayBusyError)) throw e;
-    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${changeCommand(loadPlay(f, ref), words, { ...opts, running: true })}`);
+    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${(opts.answers && rereading(f, ref)) || changeCommand(loadPlay(f, ref), words, { ...opts, running: true })}`);
   }
 }
 
@@ -276,7 +368,7 @@ function save(f: Factory, ref: PlayRef, q: QuestionsFile): void {
  * play's lease, so it can't race a stage that rewrites questions.json. When no open questions remain, a
  * waiting play becomes ready to continue.
  */
-export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; vouched?: Vouched; report?: (line: string) => void } = {}): QuestionsFile {
+export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: string | null, opts: { standing?: boolean; vouched?: Vouched; expect?: string; report?: (line: string) => void } = {}): QuestionsFile {
   refuseInStage("An answer");
   refuseSecrets(answer, "This answer", opts.vouched);
   const words = answer?.trim() ? `${id}: ${answer.trim()}` : `${id}: <your answer>`;
@@ -285,6 +377,8 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
     assertNotRetired(play, "take answers");
     const q = loadQuestions(f, ref);
     if (!q) throw new FactoryError("This play has no questions.");
+    const again = rereading(f, ref);
+    if (again) throw new QuestionChanged(`${id} wasn't answered. ${again}`);
     const item = q.questions.find((x) => x.id === id);
     if (!item) throw new FactoryError(`No question ${shownBack(id)}`);
     if (!answerWindow(play)) {
@@ -292,6 +386,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
       throw new FactoryError(`${state}. ${changeCommand(play, words, { answers: true, typed: opts.vouched?.typed })}`);
     }
     if (answer !== null && !answer.trim()) throw new FactoryError("Answer is empty");
+    refuseUnseen(f, ref, item, opts.expect);
     const read = answer === null ? { answer: null } : readAnswer(f, ref, item, answer);
     const typed = read.answer;
     if (opts.standing && !typed) throw new FactoryError("A standing answer is the person's own words; the default can't be marked standing.");
@@ -325,6 +420,8 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
     const q = loadQuestions(f, ref);
     // A segment, function, routine or search play has no Clarify stage, so it never has questions to default.
     if (!q) throw new FactoryError(play.deliverable === "workflow" ? "This play has no questions." : `${refString(play)} has no questions: a ${play.deliverable.replace(/_/g, " ")} play has no Clarify stage.`);
+    const again = rereading(f, ref);
+    if (again) throw new QuestionChanged(`No default was taken. ${again}`);
     // Only Clarify asks open questions, so defaults are taken only while it waits. The shared refusal's "gw stop,
     // answer, then retry" route changes one assumed answer; it never reopens questions for --defaults.
     if (answerWindow(play) !== "clarify") {
@@ -333,6 +430,10 @@ export function acceptAllDefaults(f: Factory, ref: PlayRef): QuestionsFile {
         `${refString(play)} is at ${play.stage} · ${play.status}; the defaults are taken only while Clarify waits for answers, and ${openQuestions(q).length ? "it isn't waiting" : "no question is open"}.${change ? ` To change an assumed answer: ${change}` : ""}`,
       );
     }
+    // Every default is taken whatever the questions are, but not those of a new reading before anyone has seen them.
+    const shown = loadShown(f, ref);
+    const unseen = openQuestions(q).filter((x) => shown && (shown.questions[x.id] ? shown.questions[x.id] !== questionPrint(x) : shown.reread));
+    if (unseen.length) throw new QuestionChanged(`${unseen.map((x) => x.id).join(", ")} changed since you last saw the questions, so no default was taken. ${unseen.map(whatItAsks).join(". ")}. Read them first: gw questions ${refString(ref)}`);
     for (const x of openQuestions(q)) {
       x.status = "assumed";
       x.answer = x.default;

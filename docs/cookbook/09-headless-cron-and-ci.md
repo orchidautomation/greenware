@@ -31,7 +31,7 @@ Queue them without running anything:
 bash ~/factory/tools/queue-ideas.sh ~/factory/tools/ideas.txt
 ```
 
-Each line becomes `gw idea <client> "<idea>" --no-run`, a play in `ready`. A client with no pinned workspace is refused and named (`not queued: orbitly | …`), so a typo in a client id doesn't vanish. An idea that names another of your clients is saved but not queued: it stays `waiting_human`, no scheduled run starts it, and the list of what waits on you shows it until you say [which client it is for](/reference/troubleshooting#the-idea-names--another-client-here-so-it-is-saved-and-not-started).
+Each line becomes `gw idea <client> '<idea>' --no-run`, a play in `ready`. A client with no pinned workspace is refused and named (`not queued: orbitly | …`), so a typo in a client id doesn't vanish. An idea that names another of your clients is saved but not queued: it stays `waiting_human`, no scheduled run starts it, and the list of what waits on you shows it until you say [which client it is for](/reference/troubleshooting#the-idea-names--another-client-here-so-it-is-saved-and-not-started).
 
 At 06:00, cron runs `advance-plays.sh`, which is `gw run` with the headless runner: every ready play goes through Decompose and Clarify, one at a time, until it needs you. By the time you sit down, every play has its reading and its questions waiting:
 
@@ -110,7 +110,6 @@ gw run --json 2>/dev/null | jq -r '.results[]? | "\(.ref)\t\(.to.stage // "-")\t
 case ${PIPESTATUS[0]} in
   0) ;;                                   # every play healthy: moving, at questions or a gate, done
   3) echo "a play is blocked, manual or damaged" ;;
-  4) echo "another process is running a play; next slot" ;;
   *) echo "gw run failed"; exit 1 ;;
 esac
 # 2. What needs a person: the next step only a person can take. Print it, never run it.
@@ -128,7 +127,7 @@ acme/fresh-01	waiting_human	gw questions acme/fresh-01
 ```
 
 - `gw status`, `gw show`, `gw questions` and `gw logs` exit `0` whatever state a play is in (`gw status` exits `1` when a play is damaged), so the loop reads `status`, `run.state` and `next.needsHuman` from their JSON rather than their exit code.
-- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged), and `4` when another process holds it.
+- `gw retry` and `gw run` exit `3` when a play lands `blocked` or `manual` (`gw run` also when a ready play is damaged). With a play named, they exit `4` when another process holds it; `gw run` without one leaves that play alone, exits `0`, and lists it in `alreadyRunning` instead of `results`.
 - To block on one play instead of looping (a CI job that starts a play and waits for its gate), use `gw <command> --detach` then `gw wait <client>/<play> --timeout 540` in a loop while it exits `124`.
 
 ## The inbox digest

@@ -14,10 +14,11 @@ import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { readinessWarning } from "../core/readiness.ts";
 import { gateReviewLines, laterLines, repsChangedLines } from "../core/review.ts";
+import { printable } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { inspectRun, knownPid } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
@@ -27,7 +28,7 @@ import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
 import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
-import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
+import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
 import { hideSecrets, refuseSecrets, refuseSplitSecret, shownBack, type Vouched, withoutTypedSecrets } from "../core/secrets.ts";
@@ -51,7 +52,7 @@ import { saidYes } from "./yes.ts";
 import { clientLogin, researchClient, resolveProposal, resolveResearchProposal, runShortlist } from "./client-setup.ts";
 import { printRaw } from "./raw-output.ts";
 import { bunProcess, carryOn, detachRun, emit, type Io, KEEP_WAITING, landing, leaveWaiting, nextLines, runHere, waitFor } from "./drive.ts";
-import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillGoesOn } from "../core/wait-out.ts";
+import { awaitsClayLogin, diedLongAgo, goesOnByItself, longDead, loginWait, pendingWait, stillInTurn } from "../core/wait-out.ts";
 import { ARTIFACTS, builtByStamp, fittedNext, formatStamp, forPerson, humanNext, isErrorEvent, logEventJson, logEventLines, interruptedClayCalls, interruptedWarning, questionsJson, soundStep, runLines, showHeadline, showJson, statusItem, damagedStatusItem } from "./views.ts";
 import { closest, commandHelp, commandNames, helpOverview, otherWordCommand, removesClient, suggestCommand, usageErrorLines } from "./help.ts";
 import { finishUpdateNotice, startUpdateNotice } from "./update-check.ts";
@@ -75,7 +76,7 @@ Get started
       gw remembers it (uses it from any folder) unless another factory is
       remembered already; --remember replaces that one (gw init <existing>
       --remember just switches)
-  gw idea <client> "<raw idea>" [--id <play-id>] [--no-run | --detach]
+  gw idea <client> '<raw idea>' [--id <play-id>] [--no-run | --detach]
         [--not-a-secret] [--json]
   gw idea [<client>] --from <client>/<play> [--id <play-id>]
         [--no-run | --detach] [--json]
@@ -115,7 +116,7 @@ Run and watch
       never twice. Exit 1 when one didn't arrive
   gw inbox --hook
       internal: the Claude Code plugin's line at session start
-  gw inbox ack|snooze <key> --reason "<why>" [--for 3d] [--not-a-secret]
+  gw inbox ack|snooze <key> --reason '<why>' [--for 3d] [--not-a-secret]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
       --for (h, d or w; default 1d). Keys: gw inbox --json
@@ -159,8 +160,8 @@ Run and watch
       --for) from the play's current files. Before publish: drawn from the plan
 
 Decide
-  gw answer <client>/<play> <Qn> "<answer>" [--standing] | --defaults
-        [--not-a-secret] [--no-run | --detach] [--json]
+  gw answer <client>/<play> <Qn> '<answer>' [--standing] | --defaults
+        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
       answer a play's questions
       "-", "default", "skip" or "you decide" take the question's default;
       "idk" or "ask the client" leave it open and print a line to forward;
@@ -168,20 +169,23 @@ Decide
       be changed while Clarify waits (the old one stays in questions.json);
       --standing: holds for every later play of the client. --not-a-secret (here
       and on every command that keeps your words): you read what gw took for a
-      password, and it isn't one; a known key is always refused. A dash-leading
+      password, and it isn't one; a known key is always refused. An answer to a
+      question that changed since gw last showed it is refused, with the new
+      question and the --expect that answers it. A dash-leading
       answer goes after --:
-      gw answer <ref> Q2 -- "-5 only"
-  gw answer <client>/<play> reading "<what it should be>"
+      gw answer <ref> Q2 -- '-5 only'
+  gw answer <client>/<play> reading '<what it should be>'
         [--not-a-secret] [--no-run | --detach] [--json]
       correct how the agent read your idea
-      (while Clarify waits on you, or at Gate A): Decompose runs again, so the
-      deliverable, blueprint and destinations are recomputed
-  gw approve <client>/<play> --gate A|B [--comment "..."] [--as-is]
+      (while Clarify waits on you, or at Gate A): Decompose runs again, in the
+      background, so the deliverable, blueprint and destinations are recomputed.
+      Read the questions again before you answer any: they may have changed
+  gw approve <client>/<play> --gate A|B [--comment '...'] [--as-is]
         [--allow-table source:t_ID | destination:t_ID]
         [--update-audience <audseg_ID>]...
         [--waive-field-budget <token>] [--waive-field-map <token>]
-        [--waive-gold "<reason>" | --reuse-waive-gold |
-        --accept-unverified "<reason>" | --accept-failed "<reason>"]
+        [--waive-gold '<reason>' | --reuse-waive-gold |
+        --accept-unverified '<reason>' | --accept-failed '<reason>']
         [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
@@ -193,7 +197,7 @@ Decide
       and the reasons go on record and change nothing. A person's to add, never
       an agent's
       When the planner asked for rulings (needs-ruling.md) or a requirement is
-      blocked, --comment "<your rulings>" is required and goes to Build: one
+      blocked, --comment '<your rulings>' is required and goes to Build: one
       per line (or ; between them), each starting with its number or key
       --update-audience <id> (workflow A): change that saved audience, named by
       the plan, to the reviewed filter as you approve; prints the diff and both
@@ -208,7 +212,7 @@ Decide
       what changed, if the files moved since or (B) Clay shows other steps.
       Without it, B counts the last review somebody opened, and refuses once,
       showing it, if nobody did
-  gw reject <client>/<play> --gate A|B --comment "what to change"
+  gw reject <client>/<play> --gate A|B --comment 'what to change'
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
@@ -221,7 +225,7 @@ Decide
       takes a "Plan limit: cap 25 -> 10" comment line and covers that replan
       only, never a prose ruling or a validation retry. Any other line is
       refused with it, unless --as-is leaves it on record, changing nothing
-  gw accept <client>/<play> --comment "..." [--fix all|<ids>]
+  gw accept <client>/<play> --comment '...' [--fix all|<ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
       rule on what Verify or Audit stopped on
       Without --fix, accepts every needs-a-human finding as it is and
@@ -236,7 +240,7 @@ Decide
       Recorded in your name and tied to the snapshot it was made on; Gate B
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
-  gw reopen <client>/<play> --gate A|B --comment "..."
+  gw reopen <client>/<play> --gate A|B --comment '...'
         [--approve [--as-is]] [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
@@ -250,7 +254,7 @@ Decide
       --from <stage> or --fresh-budget starts a fresh maxBuildLoops budget. A
       stop that waits for your ruling (gw accept) takes only --from.
       --clear-rows drops the test rows a Gate B rejection required
-  gw todo done <client>/<play> <key> [--value "<value>"] [--not-a-secret]
+  gw todo done <client>/<play> <key> [--value '<value>'] [--not-a-secret]
         [--json]
       record a to-do of yours as done
       (prereqs.json external, after Gate A): its value (a sig_ id, a channel
@@ -274,7 +278,7 @@ Decide
       shows what changed in Clay since, then asks. Refused while a play that
       would start holds an old opt-out list. --yes answers the prompt, at a
       terminal only
-  gw stop <client>/<play> --comment "why" [--force] [--not-a-secret] [--json]
+  gw stop <client>/<play> --comment 'why' [--force] [--not-a-secret] [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
 
@@ -331,8 +335,8 @@ Clients
       recipes are the cuts approved plays ran on
   gw client audience forget <id> <key>
       remove one audience recipe and re-render audiences.md
-  gw client standard <id> <key> --rule "..." [--impl "..."]
-        [--golden "companies:123=excluded as customer;people:456=…"]
+  gw client standard <id> <key> --rule '...' [--impl "..."]
+        [--golden 'companies:123=excluded as customer;people:456=…']
         [--requires-input "t_abc123:Persona buckets=A, B, C"]
         [--requires-input-regex "t_abc123:Persona buckets=A, B(, C)?"]
         [--precedes "t_freecheck before findymail"]
@@ -351,7 +355,7 @@ Clients
       decision; --details shows every count. --set shows what a
       correction would save. --accept approves what was printed with
       that hash
-  gw client decide <id> <key> "<value>" [--note "..."] [--branch]
+  gw client decide <id> <key> '<value>' [--note '...'] [--branch]
         [--not-a-secret]
       record a client decision
       (latest per key wins; agents read decisions.md)
@@ -359,7 +363,7 @@ Clients
       requiresInput, precedes or writeSwitch (the shapes a standard uses)
       verify.holdouts "none: <reason>": the client has no holdouts,
       so gates stop asking for a waiver ("required" revokes it)
-      fields.<concept> "<field name or id>" [--writable] [--entity <type>]:
+      fields.<concept> '<field name or id>' [--writable] [--entity <type>]:
       the client's own field for a concept (clients/<id>/fields.yaml);
       read-only unless --writable. "none" records there is no such field
       --branch (here and on research, functions, refresh, standard,
@@ -370,7 +374,7 @@ Clients
   gw client decisions <id>
       the decisions in force
   gw client read-only <id> [<function-agent-or-address>] [--play <play>]
-        [--note "..."] [--not-a-secret] [--revoke] [--json]
+        [--note '...'] [--not-a-secret] [--revoke] [--json]
       say that a function, agent or web address only reads
       a table function (t_...) or a saved Claygent (c_...) as it is now, or a
       GET to a web address ("https://..."). It holds for every play of the
@@ -391,7 +395,7 @@ Clients
       active", or "005... = left, Riley Novak takes over". Words that don't
       say all of that are shown back as gw reads them, and nothing is saved
   gw client resolve-call <id> <call-id> happened|did-not-happen
-        [--note "..."] [--not-a-secret] [--json]
+        [--note '...'] [--not-a-secret] [--json]
       record what a Clay call that never answered did
       once you have checked Clay (gw show and gw doctor print the call id and
       this command); appended to the ledger once, and the call is no longer
@@ -596,6 +600,27 @@ function runFlags(p: Parsed): { noRun: boolean; detach: boolean } {
   return { noRun, detach };
 }
 
+/** A person's words as gw saved them, by the flag they came with. */
+type Words = Partial<Record<"answer" | "correction" | "comment" | "waiveGold" | "acceptUnverified" | "acceptFailed" | "value", string>>;
+
+/** They are read back whole, line by line, because a shell changes some characters before gw runs ("$50M" in double quotes). */
+const wordLines = (w: Words): string[] =>
+  Object.entries(w).map(([k, v]) => {
+    const label = `  ${k.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`)}: `;
+    return dim(label) + v.split("\n").map(printable).filter(Boolean).join(`\n${" ".repeat(label.length)}`);
+  });
+
+const wordsJson = (w: Words): { words?: Words } => (Object.keys(w).length ? { words: w } : {});
+
+/** The words in the play's latest event of this type: what was kept, not what was typed. */
+function savedWords(f: Factory, ref: PlayRef, type: string, pick: (data: Record<string, unknown>) => Record<string, unknown> | null): Words {
+  for (const e of readEvents(f, ref).reverse()) {
+    const found = e.type === type ? pick(e.data) : null;
+    if (found) return Object.fromEntries(Object.entries(found).filter(([, v]) => typeof v === "string" && v.trim())) as Words;
+  }
+  return {};
+}
+
 /** What a command that keeps a person's words passes on with them. A secret in a flag given more than once, or split over two of the words, is refused here. */
 function vouchedWords(p: Parsed, args: readonly string[], known: KnownArgs, used?: (what: string) => void): Vouched {
   const spec = SPECS[p.command]!;
@@ -643,7 +668,9 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const damage = playDamage(f, play);
   if (damage) throw new FactoryError(`${refString(ref)} is damaged: ${damage.problem}. next: gw doctor`);
   if (io.json) {
+    const assumed = assumedAnswers(loadQuestions(f, play));
     io.emit(showJson(f, play));
+    markShown(f, ref, assumed);
     return 0;
   }
   // OUTPUT-STYLE: what it needs first, then labelled fields and sections, then the full reason (dimmed), then next:.
@@ -715,6 +742,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   if (assumed.length && change) {
     say(`\n${bold("assumed answers")} ${dim("(defaults and the agent's own answers; you typed none of these):")}`);
     for (const x of assumed) say(block(assumedLine(x), "  "));
+    markShown(f, ref, assumed);
     say(dim(`  change one: ${change}`));
   }
   if (play.stage === "gate_a") {
@@ -1165,8 +1193,19 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       // Also what goes on by itself (a wait that is over, a login that works again, a run whose process died, wait-out.ts),
       // and what a kill left half-way at a gate or at Clarify (pick-up.ts).
-      const ready = listPlays(f).filter((x) => sound(x) && (goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x))));
-      if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      const plays = listPlays(f).filter(sound);
+      const ready = plays.filter((x) => goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x)));
+      /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
+      const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
+      const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
+        if (!io.json) io.print(`${refString(x)} is already being run by ${holderName(lease)}, so this gw run leaves it alone.`);
+        alreadyRunning.push({ ref: refString(x), lease: { ...lease, pid: knownPid(lease.pid) } });
+      };
+      for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
+        const run = inspectRun(f, x);
+        if (run.state === "live" && run.lease) leave(x, run.lease);
+      }
+      if (!ready.length && !alreadyRunning.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
@@ -1180,17 +1219,19 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
-        const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
           // The other plays don't sit its waits out: one is left to the background below.
-          const play = await runHere(f, x, { onWait: "return", ...(pendingWait(x) !== undefined || x.status === "running" ? { mayGoOn: stillGoesOn(f) } : {}) });
+          const play = await runHere(f, x, { onWait: "return", mayGoOn: stillInTurn(f, x) });
           const r = landing(f, { command: "run", ref: x, play, from: playState(x), t0 });
           if (!io.json) for (const l of r.text) io.print(l);
           results.push(r.json);
           code = worse(code, r.code);
         } catch (e) {
-          // Another process took it up first: nothing is wrong.
-          if (e instanceof PlayBusyError && unasked) continue;
+          // Another process has it: nothing is wrong. Between two of its stages a play looks ready, so it may have been listed as one.
+          if (e instanceof PlayBusyError) {
+            leave(x, e.lease);
+            continue;
+          }
           failed(x, e);
         }
       }
@@ -1204,7 +1245,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
+      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(damaged.length ? { damaged } : {}) });
       return code;
     }
     case "wait": {
@@ -1548,7 +1589,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const play = loadPlay(f, ref);
       if (io.json) {
+        const all = loadQuestions(f, ref)?.questions ?? [];
         io.emit(questionsJson(f, play));
+        markShown(f, ref, all);
         return 0;
       }
       // OUTPUT-STYLE: how many wait on you first, then the reading and each question (wrapped), then next:.
@@ -1575,6 +1618,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         io.print(cleanFields([["why", x.why], ["default", x.default], ["answer", x.answer ? `${x.answer}${x.standing ? "  (standing)" : ""}` : null]], width - 4).replace(/^/gm, "    "));
         for (const h of x.history ?? []) io.print(dim(wrap(oneLine(`replaced: ${h.answer} (${h.answeredBy})`), width, "    ").join("\n")));
       }
+      markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
         io.print(dim(`  or take every default: gw answer ${r} --defaults`));
@@ -1591,9 +1635,12 @@ async function main(argv: string[], io: Io): Promise<number> {
       const before = loadPlay(f, ref);
       const t0 = nowIso();
       const name = refString(ref);
+      const expect = p.str("expect");
       let recorded: string[] = [];
       let said: string;
       let then: string | null = null;
+      /** What was saved, read back whole: a shell changes some characters before gw runs ("$50M" in double quotes). */
+      let kept: Words = {};
       try {
         if (p.bool("defaults")) {
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
@@ -1608,7 +1655,10 @@ async function main(argv: string[], io: Io): Promise<number> {
           try {
             correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref));
             said = done(`Recorded your correction of how the agent read ${name}`);
-            then = "Decompose reads the idea again with it.";
+            kept = { correction: p.text().trim() };
+            then = "Decompose reads the idea again with it, in the background. Clarify may then ask other questions: read them before you answer any.";
+            // What runs now ends the questions this one was asked with, so the command never sits in front of an answer to them.
+            go.detach = !go.noRun;
           } catch (e) {
             if (!(e instanceof ReadingConfirmed)) throw e;
             said = done(`Reading of ${name} confirmed; nothing changed`);
@@ -1618,8 +1668,10 @@ async function main(argv: string[], io: Io): Promise<number> {
           const text = p.text();
           const byDefault = takesDefault(text);
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref) });
+          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref), expect });
           recorded = [id];
+          const stored = loadQuestions(f, ref)?.questions.find((q) => q.id === id);
+          if (stored?.answeredBy === "human" && stored.answer) kept = { answer: stored.answer };
           said = done(`Answered ${id} for ${name}${byDefault ? " (its default)" : p.bool("standing") ? " (standing: kept for later plays)" : ""}`);
         }
       } catch (e) {
@@ -1628,8 +1680,8 @@ async function main(argv: string[], io: Io): Promise<number> {
       recordVouched(ref);
       const open = openQuestions(loadQuestions(f, ref)).map((q) => q.id);
       if (then === null) then = recorded.length ? (open.length ? `Still open: ${open.join(", ")}.` : "All questions answered.") : null;
-      const lines = then ? [said, then] : [said];
-      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
+      const lines = [said, ...wordLines(kept), ...(then ? [then] : [])];
+      return carryOn(f, io, { command: "answer", ref, from: playState(before), t0, extra: { recorded, open, ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines });
     }
     case "pause": {
       const { pauseCommand } = await import("./pause.ts");
@@ -1723,7 +1775,8 @@ async function main(argv: string[], io: Io): Promise<number> {
         // Answers in the comment can send it to Research, so the play says where it went, not the flag.
         said = done(`Rejected Gate ${gate} for ${name}: back to ${stageDef(loadPlay(f, ref).stage).title} with your comment`);
       }
-      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: { ...(comment ? { comment } : answers ? { answers } : {}), ...(ledger ? { ledger } : {}) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...(covered ? wrapHanging(covered, termWidth()) : [])] });
+      const kept = savedWords(f, ref, "gate.decided", (d) => ({ comment: d.comment, ...(cmd === "approve" ? { waiveGold: d.waiveGold, acceptUnverified: d.acceptUnverified, acceptFailed: d.acceptFailed } : {}) }));
+      return carryOn(f, io, { command: cmd, ref, from: playState(before), t0, extra: { ...(comment ? { comment } : answers ? { answers } : {}), ...(ledger ? { ledger } : {}), ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...wordLines(kept), ...(covered ? wrapHanging(covered, termWidth()) : [])] });
     }
     case "accept": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1741,8 +1794,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
+      const kept = savedWords(f, ref, "note", (d) => (d.accepted ? { comment: (d.accepted as { comment?: unknown }).comment } : null));
       const ruling = { accepted: r.accepted, sent: r.sent, buildFixable: r.buildFixable, pending: r.pending };
-      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: rulingLines(refString(ref), r) });
+      return carryOn(f, io, { command: "accept", ref, from: playState(before), t0, extra: { ruling, ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [...rulingLines(refString(ref), r), ...wordLines(kept)] });
     }
     case "reopen": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1759,8 +1813,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         return refused(f, io, ref, e, p.typed);
       }
       recordVouched(ref);
+      const kept = savedWords(f, ref, "gate.reopened", (d) => ({ comment: d.comment }));
       const said = done(`Reopened Gate ${gate} for ${refString(ref)} with your rulings${p.bool("approve") ? " (the replan is approved within them)" : ""}`);
-      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: answers ? { answers } : undefined, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said] });
+      return carryOn(f, io, { command: "reopen", ref, from: playState(before), t0, extra: { ...(answers ? { answers } : {}), ...wordsJson(kept) }, text: (pl, n, d) => landedText(pl, n, { detached: d }) }, { ...go, lines: [said, ...wordLines(kept)] });
     }
     case "retry": {
       const ref = refArg(need(p.positional[0], "play"), f);
@@ -1794,8 +1849,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       recordVouched(ref);
       if (!io.json) for (const x of [play, ...(copy ? [loadPlay(f, copy)] : [])]) io.print(stoppedLine(x));
+      const kept = savedWords(f, ref, "note", (d) => (d.stopped ? { comment: (d.stopped as { comment?: unknown }).comment } : null));
+      if (!io.json) for (const line of wordLines(kept)) io.print(line);
       if (!io.json && left) io.print(`  ${left}`);
-      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, ...(copy ? { extra: { alsoStopped: refString(copy) } } : {}), text: (pl, n) => landedText(pl, n) }));
+      return emit(io, landing(f, { command: "stop", ref, play, from: playState(before), t0, extra: { ...(copy ? { alsoStopped: refString(copy) } : {}), ...wordsJson(kept) }, text: (pl, n) => landedText(pl, n) }));
     }
     case "todo": {
       // `gw todo done`: the person records their to-do done (and its value) in the engine-signed setup.json.
@@ -1840,7 +1897,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       const play = loadPlay(f, ref);
       const n = soundStep(f, play);
       if (io.json) {
-        io.emit({ command: "todo done", ref: refString(ref), todo: rec, play: playState(play), next: n });
+        io.emit({ command: "todo done", ref: refString(ref), todo: rec, ...wordsJson(rec.value === null ? {} : { value: rec.value }), play: playState(play), next: n });
         return 0;
       }
       const was = rec.previous !== undefined ? ` (was ${rec.previous ?? "no value"})` : "";
