@@ -115,8 +115,8 @@ export function notInPlay(d: LateDecision): string {
   const what = `the client's decision ${d.key}`;
   if (d.value === undefined) return `STILL IN THIS PLAY: ${what}, which is gone since the ${d.contractOnly ? "contract" : "plan"} was written. It said ${said(d.was!)}`;
   const value = `"${oneLine(d.value)}"`;
-  if (d.contractOnly) return `MAYBE NOT IN THE CONTRACT: ${what}: ${value}, made after Spec started to write it${d.was === undefined ? "" : `, when it said ${said(d.was, d.value)}`}. The plan was made with it`;
-  return `NOT IN THIS PLAY: ${what}: ${value}, made after the plan${d.was === undefined ? "" : `, which went by ${said(d.was, d.value)}`}`;
+  if (d.contractOnly) return `MAYBE NOT IN THE CONTRACT: ${what}: ${value}, which wasn't there when Spec started to write it${d.was === undefined ? "" : ` (it said ${said(d.was, d.value)} then)`}. The plan was made with it`;
+  return `NOT IN THIS PLAY: ${what}: ${value}, which the plan was made without${d.was === undefined ? "" : ` (it went by ${said(d.was, d.value)})`}`;
 }
 
 /** decidedSincePlan as the gate says it: a line for each decision, in full, and what puts them into the play. */
@@ -153,5 +153,5 @@ export function howToCount(f: Factory, play: PlayState, gate: "A" | "B", keys: r
   const late = keys.filter((k) => k !== HOLDOUTS_KEY && (decisions.some((d) => d.key === k && !d.contractOnly) || (byTime && inForce[k] === undefined)));
   if (!late.length) return "";
   const [it, that] = late.length === 1 ? ["it", "that decision"] : ["them", "those decisions"];
-  return `This play was ${gate === "A" ? "planned" : "built"} before ${that}, and approving again does not put ${it} in the play. Only going back to ${backTo(play, gate)} does: ${goBack(play, gate, late, typed)}`;
+  return `This play was ${gate === "A" ? "planned" : "built"} without ${that}, and approving again does not put ${it} in the play. Only going back to ${backTo(play, gate)} does: ${goBack(play, gate, late, typed)}`;
 }

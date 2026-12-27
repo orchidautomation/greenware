@@ -535,7 +535,9 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown, now:
   if (e instanceof PlayBusyError || e instanceof RunSupersededError || run.signal.aborted || !run.lease.held()) throw e;
   const raw = e instanceof Error ? e.message : String(e);
   const line = raw.split("\n").find((x) => x.trim())?.trim() ?? "unknown error";
-  const reason = line.length > 300 ? `${line.slice(0, 297)}...` : line;
+  // gw's own message ends with what to do (a chmod with the folder's path), so it isn't cut short as a stranger's is.
+  const most = e instanceof FactoryError ? 1000 : 300;
+  const reason = line.length > most ? `${line.slice(0, most - 3)}...` : line;
   let play: PlayState;
   try {
     play = loadPlay(f, ref);
@@ -556,7 +558,7 @@ function blockOnEngineError(f: Factory, ref: PlayRef, run: Run, e: unknown, now:
   }
   appendEvent(f, ref, "note", { engineError: raw.slice(0, 2000), stack: e instanceof Error && e.stack ? e.stack.slice(0, 4000) : null }, play.stage);
   const name = refString(play);
-  return setStatus(f, play, "blocked", `${stageDef(play.stage).title} stopped on an engine error: ${reason}. gw logs ${name} has the details; fix the cause, then gw retry ${name}`);
+  return setStatus(f, play, "blocked", `${stageDef(play.stage).title} stopped on an engine error: ${reason.replace(/\.$/, "")}. gw logs ${name} has the details; fix the cause, then gw retry ${name}`);
 }
 
 /** Gate A's note when the client has no data to test a holdout on: it holds nothing up, and Gate B asks. */

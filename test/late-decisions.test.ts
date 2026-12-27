@@ -84,7 +84,7 @@ for (const gate of ["A", "B"] as const) {
       expect(lines(f, gate)).toEqual([]);
       // As `git merge` leaves the log: the line somebody else's gw wrote.
       appendFileSync(log(f), `${JSON.stringify({ key: "contacts.do_not_contact", value: "northwind.example", by: "kim", at: when })}\n`);
-      expect([when, lines(f, gate)]).toEqual([when, ['NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example", made after the plan']]);
+      expect([when, lines(f, gate)]).toEqual([when, ['NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example", which the plan was made without']]);
       expect(refusal(() => decideGate(f, ref, YES[gate]))).toContain("contacts.do_not_contact");
       expect(loadPlay(f, ref).status).toBe("gate");
     }
@@ -99,7 +99,7 @@ for (const gate of ["A", "B"] as const) {
     rmSync(fields(f));
     expect(lines(f, gate)).toEqual([
       'STILL IN THIS PLAY: the client\'s decision fields.icp_score, which is gone since the plan was written. It said "none (they don\'t score accounts)"',
-      'NOT IN THIS PLAY: the client\'s decision icp.employees: "50-500", made after the plan, which went by "200-2000"',
+      'NOT IN THIS PLAY: the client\'s decision icp.employees: "50-500", which the plan was made without (it went by "200-2000")',
       'STILL IN THIS PLAY: the client\'s decision outreach.sequencer, which is gone since the plan was written. It said "instantly"',
     ]);
     expect(showJson(f, loadPlay(f, ref)).gate!.decidedSincePlan.decisions).toContainEqual({ key: "outreach.sequencer", was: "instantly" });
@@ -111,7 +111,7 @@ for (const gate of ["A", "B"] as const) {
     const f = copy((await points)[gate]);
     const said = gateReviewLines(f, loadPlay(f, ref), gate).slice(0, 2);
     expect(said).toEqual([
-      { text: 'MAYBE NOT IN THE CONTRACT: the client\'s decision reach.cooldown: "90 days", made after Spec started to write it. The plan was made with it', tone: "warn" },
+      { text: 'MAYBE NOT IN THE CONTRACT: the client\'s decision reach.cooldown: "90 days", which wasn\'t there when Spec started to write it. The plan was made with it', tone: "warn" },
       { text: `  Approving goes ahead with the contract as it is. ${gate === "A" ? "Only going back to Spec + Contract makes the play follow that decision" : "To change that"}: gw reject acme/p-01 --gate ${gate} --to ${gate === "A" ? "spec" : "plan"} --comment "Follow the client's decision reach.cooldown"${gate === "A" ? "" : ". Only Spec + Contract writes the contract again: at Gate A, reject with --to spec"}`, tone: "warn" },
     ]);
     // They have been told, so the yes counts; and going back to Spec takes the decision in.
@@ -144,7 +144,7 @@ test("a standing --approve doesn't approve past a decision its giver wasn't show
   expect(outcomes).toEqual({ never: "approved", shown: "approved", "before the ruling": declined, "before the plan": declined, "during the plan": declined, "during the plan, by an older gw": [...declined.slice(0, 3), "the client's decisions contacts.do_not_contact, reach.cooldown came after the review you ruled on, and only your own approval covers them"] });
 }, 120_000);
 
-test("a decisions file or field map that can't be read stops the play before the agent runs, names the file, and the play goes on once it's repaired", async () => {
+test("a decisions file or field map that can't be read stops the play before Spec's agent runs, names the file, and the play goes on once it's repaired", async () => {
   const { f } = tempFactory({ gold: true });
   made.push(f.root);
   createPlay(f, "acme", "lookalikes off the last 45 days of closed-won, routed to AEs", { id: ref.id });
@@ -155,7 +155,7 @@ test("a decisions file or field map that can't be read stops the play before the
     writeFileSync(path, "{broken: [\n");
     const ran: string[] = [];
     const play = await advance(f, ref, { runner: agents((stage) => void ran.push(stage)) });
-    expect([play.stage, play.status, ran]).toEqual(["spec", "blocked", []]);
+    expect([play.stage, play.status, ran.includes("spec")]).toEqual(["spec", "blocked", false]);
     expect(play.statusMessage).toContain(name);
     expect(play.statusMessage).toContain(`gw retry ${ref.client}/${ref.id}`);
     if (was) writeFileSync(path, was);

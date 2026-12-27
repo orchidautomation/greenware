@@ -18,7 +18,7 @@ import { owedLines } from "./owed.ts";
 import { keptLine, leftoverSignals, recreateCommand, settleSignal, signalCommand, signalNow } from "./engine-signals.ts";
 import { loadPrereqs, personTodos, reopenedTodos } from "./setup.ts";
 import { SIGNAL_EVENT_TRIGGER, signalEventCommand } from "../clay/triggers.ts";
-import { ledgerNotes } from "./ledger-notes.ts";
+import { ledgerNotes, unreadLines } from "./ledger-notes.ts";
 import { readLedger, signalEventRowIds } from "./ledger.ts";
 import { standardApplies, standardsIn } from "./standards.ts";
 import { needsSignalEvents } from "./verify-evidence.ts";
@@ -365,7 +365,7 @@ const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unsee
  */
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B", opened?: { list?: GateAList | null; steps?: DraftSteps } | null, { others = true } = {}): ReviewLine[] {
   const late = others ? sincePlanLines(f, play, gate) : [];
-  const ledger = ledgerNotes(f, play.client).map((text): ReviewLine => ({ text, tone: "bad" }));
+  const ledger = ledgerNotes(f, play).map((text): ReviewLine => ({ text, tone: "bad" }));
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -400,6 +400,12 @@ export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   return text ? [{ text, tone: "warn" }] : [];
 }
 
+/** `ledgerNotes` in a few words. */
+function ledgerInShort(f: Factory, play: PlayState): string[] {
+  const unread = unreadLines(f, play.client) !== null;
+  return [...(ledgerNotes(f, play).length > (unread ? 1 : 0) ? ["the ledger isn't whole"] : []), ...(unread ? ["part of the ledger can't be read"] : [])];
+}
+
 /**
  * For a small screen, beside the prompt: what approving does (gateSummary, shorter), and what must be seen before anybody approves.
  * Long lists are counted; the review above names them.
@@ -416,8 +422,8 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
   const late = decisions.filter((d) => !d.contractOnly).map((d) => d.key);
   const unsure = decisions.filter((d) => d.contractOnly).map((d) => d.key);
   const plural = (keys: string[]) => `the client's ${keys.length === 1 ? "decision" : "decisions"} ${keys.join(", ")}`;
-  if (late.length) warnings.push(`not in this play: ${plural(late)}, made after the plan`);
-  if (unsure.length) warnings.push(`maybe not in the contract: ${plural(unsure)}, made after Spec started`);
+  if (late.length) warnings.push(`not in this play: ${plural(late)}, which the plan was made without`);
+  if (unsure.length) warnings.push(`maybe not in the contract: ${plural(unsure)}, new since Spec started`);
   if (gate === "A" || (play.deliverable !== "workflow" && !buildsFunction(play.deliverable))) {
     try {
       const p = play.deliverable === "workflow" ? loadPrereqs(playDir(f, play)) : null;
@@ -427,9 +433,9 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     }
     const marked = play.deliverable !== "workflow" ? 0 : gateReviewLines(f, play, gate).filter((l) => (l.tone === "warn" || l.tone === "bad") && !l.text.startsWith("Clay: ")).length;
     if (marked) warnings.push(`${marked} warning${s(marked)} in the review`);
-    else if (ledgerNotes(f, play.client).length) warnings.push("part of the ledger can't be read");
+    else warnings.push(...ledgerInShort(f, play));
   } else {
-    if (ledgerNotes(f, play.client).length) warnings.push("part of the ledger can't be read");
+    warnings.push(...ledgerInShort(f, play));
     const r = gateBReport(f, play, steps);
     const missed = r.counts.failed + r.counts.unverified;
     const oneWay = r.goLive?.doors.filter((x) => x.door === "one-way").length ?? 0;

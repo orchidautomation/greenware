@@ -5,7 +5,7 @@ import { hostname, uptime } from "node:os";
 import { join } from "node:path";
 import { FactoryError, nowIso } from "./fsutil.ts";
 import type { Factory } from "./factory.ts";
-import { type PlayRef, refString } from "./play.ts";
+import { loadPlay, type PlayRef, refString } from "./play.ts";
 import type { PlayState, StageAttempt } from "./schemas.ts";
 
 /**
@@ -781,6 +781,18 @@ export function unsure(lease: LeaseInfo, ps = true): string {
  * there is no /proc (macOS) it starts no `ps`, so it sees that a process is gone, but not that its pid was reused, nor what gw can't tell about it.
  */
 export function inspectRun(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
+  const seen = runAsRead(f, play, { ps });
+  if (seen.state !== "stale") return seen;
+  // `play` was read before the lease. A run that ended in between left no lease, and wasn't cut short: the play says so by now.
+  try {
+    return runAsRead(f, loadPlay(f, play), { ps });
+  } catch {
+    return seen;
+  }
+}
+
+/** `inspectRun` for `play` as it was read, without a second read: for a view's look every second, which reads the play again as soon as its file moves. */
+export function runAsRead(f: Factory, play: PlayState, { ps = true }: { ps?: boolean } = {}): RunInspection {
   const lease = readLease(f, play) ?? undefined;
   const expiry = lease ? leaseExpiry(lease, Date.now(), ps) : null;
   if (play.status !== "running") {

@@ -83,7 +83,7 @@ const back = (gate: "A" | "B") => `gw reject acme/p-01 --gate ${gate} --to ${gat
 /** That a screen names the decision, that it isn't in the play, and how to get it in. */
 function told(gate: "A" | "B", screen: string, where: string): void {
   const flat = screen.replace(/\s+/g, " ");
-  for (const says of ['NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example", made after the plan', back(gate)]) expect([where, flat]).toEqual([where, expect.stringContaining(says)]);
+  for (const says of ['NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example", which the plan was made without', back(gate)]) expect([where, flat]).toEqual([where, expect.stringContaining(says)]);
 }
 /** `gw show`, as a person runs it in another window. */
 function gwShow(f: Factory, ...args: string[]): string {
@@ -128,7 +128,7 @@ for (const gate of ["A", "B"] as const) {
     // The board draws the play: its Now tab, its Review tab, and the short lines beside a prompt.
     told(gate, detailLines(g, loadPlay(g, ref), "Review").map((l) => l.text).join("\n"), "the Review tab");
     told(gate, detailLines(g, loadPlay(g, ref), "Now", 80, { opened: (review) => review.printed() }).map((l) => l.text).join("\n"), "the Now tab");
-    expect(gateInShort(g, loadPlay(g, ref), gate).warnings).toContain("not in this play: the client's decision contacts.do_not_contact, made after the plan");
+    expect(gateInShort(g, loadPlay(g, ref), gate).warnings).toContain("not in this play: the client's decision contacts.do_not_contact, which the plan was made without");
     if (gate === "A") decideGate(g, ref, yes);
     // At Gate B a pane opens no review, so a yes is still about the one before the decision.
     else expect(refusal(() => decideGate(g, ref, yes))).toContain("contacts.do_not_contact is new");
@@ -166,8 +166,8 @@ test("a play an older gw planned: only what is dated after the plan is named, a 
   decide(f, "acme", { key: "fields.icp_score", value: "none", note: "they don't score accounts", by: "sam" });
   decide(f, "acme", { key: "verify.holdouts", value: "none: no closed-won history yet", by: "sam" });
   expect(lines()).toEqual([
-    `NOT IN THIS PLAY: the client's decision icp.employees: "50-500", made after the plan, which went by "200-2000"`,
-    `NOT IN THIS PLAY: the client's decision fields.icp_score: "none (they don't score accounts)", made after the plan`,
+    `NOT IN THIS PLAY: the client's decision icp.employees: "50-500", which the plan was made without (it went by "200-2000")`,
+    `NOT IN THIS PLAY: the client's decision fields.icp_score: "none (they don't score accounts)", which the plan was made without`,
   ]);
   decide(f, "acme", { key: "icp.employees", value: "200-2000", by: "sam" });
   expect(lines()).toHaveLength(1);

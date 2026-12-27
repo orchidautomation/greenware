@@ -30,6 +30,8 @@ import { gateReviewLines } from "./review.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, type Requirement, unreadableRequirements } from "./requirements.ts";
 import { ClayUnavailableError, unansweredCalls } from "../clay/clayx.ts";
 import { playDamage } from "./inbox.ts";
+import { ledgerNotes } from "./ledger-notes.ts";
+import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
@@ -305,6 +307,7 @@ function readReview(f: Factory, ref: PlayRef, gate: "A" | "B"): { review: GateRe
   const play = loadPlay(f, ref);
   const waits = gate === "B" && play.stage === "gate_b" && play.status === "gate";
   if (waits && (process.env.GW_STAGE || process.env.GW_PLAY)) throw new FactoryError("A stage can't open a gate's review: nobody reads what it prints.");
+  keepSpent(f, ref); // what this review counts is on record from here on
   const files = readGate(f, ref, gate);
   const opened = waits ? openSteps(f, play, files.hash) : null;
   const now: GateReview = opened ? { ...files, hash: opened.hash, steps: opened.list } : files;
@@ -534,6 +537,8 @@ export interface GateDecision {
   covered?: (line: string) => void;
   /** Called once an approval with a comment is recorded: what the comment does, for `--json`. The same sentence goes to `report`. */
   commented?: (c: ApprovalComment) => void;
+  /** Called once an approval is recorded over a ledger that lost records: what the gate said of it, for `--json`. The same lines go to `report`. */
+  ledgerSaid?: (notes: string[]) => void;
   /** Called once a rejection is recorded: what became of each answer (`Q1: …`) in its comment, for `--json`. The same sentences go to `report`. */
   answered?: (a: AnswerRuling[]) => void;
   /** `--not-a-secret`: the words kept with this decision were read, and hold no password or key. Never covers a known key. */
@@ -2055,7 +2060,7 @@ function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
 }
 
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
-export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { asIs?: boolean; to?: string; rows?: string[] } = {}): void {
+export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { ledger?: string[]; asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
   appendEvent(f, ref, "gate.decided", { gate: a.gate, decision: a.decision, comment: a.comment, ...said, waiveGold: a.waiveGold, acceptedByYes: a.acceptedByYes, holdoutsDecision: a.holdoutsDecision, acceptUnverified: a.acceptUnverified, acceptFailed: a.acceptFailed, acknowledgedLive: a.acknowledgedLive?.map((x) => x.id), acknowledgedNoStandards: a.acknowledgedNoStandards, acknowledgedTodos: a.acknowledgedTodos }, a.gate === "A" ? "gate_a" : "gate_b");
 }
@@ -2091,7 +2096,13 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const instead = d.decision === "rejected" || state.status === "done" ? ` ${changeCommand(state, d.comment?.trim() || undefined, { answers: rulingAnswers(d.comment ?? "").answers.length > 0, typed: d.vouched?.typed })}` : "";
     throw new FactoryError(`${ref.client}/${ref.id} is not waiting at Gate ${d.gate}: it's ${whereNow(state)}.${instead}`);
   }
-  if (d.decision === "approved") refuseDamaged(f, state, d.gate);
+  let ledger: string[] = [];
+  if (d.decision === "approved") {
+    refuseDamaged(f, state, d.gate);
+    ledger = ledgerNotes(f, state);
+    for (const note of ledger) d.report?.(note); // for one approved without looking at the gate
+    keepSpent(f, ref);
+  }
   if (d.decision === "rejected" && !d.comment?.trim()) {
     throw new FactoryError("A rejection needs a comment telling the next stage what to change or retest.");
   }
@@ -2431,7 +2442,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
-  tellDecision(f, ref, approval, { asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined });
+  tellDecision(f, ref, approval, { ledger: ledger.length ? ledger : undefined, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined });
   // Without a hash nobody said which review they read, so the answer does.
   if (covers && d.expectedArtifactHash === undefined) (d.covered ?? d.report)?.(coveredLine(covers));
   // What Verify stood behind, and what the person marked standing, becomes precedent for the client's next plays,
@@ -2541,6 +2552,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // Said once the approval is recorded, never before: a failure above leaves nothing approved.
   const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, rulings, read?.rest ?? [], decided, d.vouched?.typed);
   const answered = (): Approval => {
+    if (ledger.length) d.ledgerSaid?.(ledger);
     if (said) {
       d.commented?.(said);
       if (said.rulings.length) for (const line of ["Build follows, on each open decision:", ...said.rulings.map((r) => `  ${r.question} → ${r.ruling}`)]) d.report?.(line);

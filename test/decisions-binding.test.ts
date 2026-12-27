@@ -33,7 +33,7 @@ test("a checked decision recorded after the plan was written stops Gate A", asyn
 test("an unrelated decision recorded after the plan was written is named once to somebody who opened no review, and does not stop Gate A", async () => {
   const ref = await gateA();
   decide(t.f, "acme", { key: "outreach.sequencer", value: "instantly", by: "sam" });
-  expect(() => readBy(() => decideGate(t.f, ref, { gate: "A", decision: "approved" }))).toThrow('NOT IN THIS PLAY: the client\'s decision outreach.sequencer: "instantly", made after the plan');
+  expect(() => readBy(() => decideGate(t.f, ref, { gate: "A", decision: "approved" }))).toThrow('NOT IN THIS PLAY: the client\'s decision outreach.sequencer: "instantly", which the plan was made without');
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect(isGateApproved(t.f, ref, "A")).toBe(true);
 });

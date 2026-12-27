@@ -652,7 +652,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         show(plainText(pending.needsRuling), undefined, 0);
       };
       if (play.deliverable !== "workflow") {
-        if (gate === "A") for (const l of ledgerNotes(f, play.client)) show(l, bold);
+        if (gate === "A") for (const l of ledgerNotes(f, play)) show(l, bold);
         show(plainText(play.statusMessage ?? ""));
         show(plainText(clayTarget(f, play)));
         if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);

@@ -1755,7 +1755,29 @@ gw: acme/p-01 is damaged: clients/acme/ledger.jsonl: your user has no permission
 - **A link to a file that isn't there:** put that file back, or put a backup of the ledger in place of the link. `gw` never writes a new ledger through such a link.
 - **A folder in its place:** take the folder out of there, then put a backup of the ledger there. A backup copied into the folder isn't read.
 
-Starting a new, empty ledger forgets what the client's plays spent. While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
+A new, empty ledger loses its record of what the client's plays spent; what `gw` still knows then is in [each play's own record](#the-ledger-has-lost-records-of-a-play). While a play is damaged, `gw run <client>/<play>` doesn't start it, and `gw run`, `gw wait` and `gw questions` give `gw doctor` as its next step; the first two exit `3`.
+
+### The ledger has lost records of a play
+
+```txt
+clients/acme/ledger.jsonl has lost 14 records of acme/la-01: it says 39 credits spent and 0 unanswered calls, and the play's own signed record 219 credits spent and 1 unanswered call. What the record says counts against the limit. gw doctor says what to do.
+```
+
+An older copy of the client's ledger was put back, or the file was emptied, deleted or overwritten. Each play keeps its own signed copy of its Clay calls and what they cost, in `.greenware/spent/<client>/<play>.json`, and `gw` compares the two whenever a gate counts the ledger. What the ledger lost still counts against the play's credit limit, and a call that never answered can still be recorded with `gw client resolve-call`. The gate and `gw show` say this first, `gw approve` prints it (`--json` has it in `ledger`) and keeps it on record, and `gw doctor` names each play. Put the newest copy of the ledger back if you have one; nothing stops you if you don't.
+
+- **"has lost records of … other plays of `<client>` too":** this play's own records are whole, but the file isn't. `gw doctor` names the others.
+- **"holds no Clay call from … Build of …, though it succeeded":** neither the ledger nor a copy has any call from the time that Build ran, because an older ledger was put back, or the factory was cloned from git, which carries neither file. What was spent then isn't known, so it isn't in the limit. Copy `clients/<id>/ledger.jsonl` from the machine that ran it, or read what the play's runs cost in Clay before you approve.
+- **"signed record of what it spent fails its signature":** the play's copy was edited or damaged, so the two can't be compared and only the ledger counts. Put the copy back from a backup.
+- **"no permission to read … signed record of what it spent":** the copy may be whole, but your user can't open it. `gw doctor` gives the `chmod` to run.
+
+Two losses can't be seen:
+
+- **An older ledger put back together with older copies,** such as a whole older factory folder. Both agree, so `gw` says nothing, and what was spent since that backup isn't counted.
+- **Calls lost before the play had a copy.** A play an older `gw` ran gets its copy at its next Clay call or gate. If the ledger had lost some of its calls by then and still holds some from each Build, `gw` may say nothing.
+
+If you put back a backup of the factory, compare its plays' spend with the workspace's credit usage in Clay before you approve anything.
+
+If `gw` can't write in `.greenware/spent/`, it refuses the play's next Clay call before Clay is asked, and names the folder and the command that gives it back to your user.
 
 ### "… lines of `clients/<id>/ledger.jsonl` can't be read"
 
@@ -2148,7 +2170,7 @@ gw: Gate A changed since you reviewed it. Changed: plan.md. Review it again with
 ### "NOT IN THIS PLAY: the client's decision …"
 
 ```txt
-NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", made after the plan
+NOT IN THIS PLAY: the client's decision contacts.do_not_contact: "northwind.example", which the plan was made without
 ```
 
 The play was planned without this decision (`gw client decide`), so nothing in it follows it. Either somebody recorded it after Plan started, or it reached your checkout later, with a merged branch. The line stays at Gate A and Gate B until the play is planned again. To put the decision in, run the `gw reject` command on the next line. To go ahead without it, approve as usual. An approval of Gate A typed before anybody opened the review is refused once and prints the line; the same command then approves.

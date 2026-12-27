@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayx, EXIT_BUDGET } from "../src/clay/clayx.ts";
 import { addResource } from "../src/clay/resources.ts";
@@ -8,6 +8,7 @@ import { loadClient } from "../src/core/factory.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { costShape, creditsSpent, readMeter, runsThatFit, UNLISTED_RUN_MS } from "../src/core/meter.ts";
 import { createPlay, loadPlay, playDir, readEvents, refString, savePlay } from "../src/core/play.ts";
+import { spentRecordPath } from "../src/core/spent-record.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { fakeClayBin, tempFactory, type TempFactory, metered } from "./helpers.ts";
 
@@ -336,6 +337,7 @@ describe("concurrent and killed calls", () => {
     const path = ledgerPath(t.f, "acme");
     const old = new Date(Date.now() - UNLISTED_RUN_MS - 1000).toISOString();
     writeFileSync(path, readFileSync(path, "utf8").replaceAll(/"ts":"[^"]+"/g, `"ts":"${old}"`));
+    rmSync(spentRecordPath(t.f, d.play)); // it holds the call at the time it really ran
     expect(d.run().exitCode).toBe(1);
     expect(d.calls().match(/test-data run/g)).toHaveLength(2);
   });
