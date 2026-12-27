@@ -148,6 +148,10 @@ const rulings = (legacy: Pick<Ruling, "state">) =>
 export const PersonWords = z.object({ gate: z.enum(["A", "B"]), did: z.enum(["reopened", "rejected", "approved"]), at: z.string(), text: z.string() });
 export type PersonWords = z.infer<typeof PersonWords>;
 
+/** A draft by its parts, each with a name and a fingerprint (draft-parts.ts). */
+export const DraftParts = z.record(z.string(), z.object({ name: z.string(), hash: z.string() }));
+export type DraftParts = z.infer<typeof DraftParts>;
+
 export const PlayState = z.object({
   schema: z.literal("greenware.play/v1"),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
@@ -169,7 +173,11 @@ export const PlayState = z.object({
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
-  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** The person's words since Build last finished. Missing: an earlier gw recorded the ruling. */ said: z.array(PersonWords).optional() }).optional(),
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), }).optional(),
+  /** Every change a person asked for in words since a draft was last published (kept-draft.ts). `start`: which of `buildStarts` is the draft Build first started from after that. */
+  asked: z.array(PersonWords.extend({ start: z.number().int().optional() })).optional(),
+  /** The play's workflows as they were when Build started, by id; null for one that couldn't be read. */
+  buildStarts: z.array(z.record(z.string(), DraftParts.nullable())).optional(),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
@@ -377,13 +385,22 @@ export const BuildBlocked = z.object({
 });
 export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
-const KeptDraft = z.object({
-  by: z.enum(["build", "person"]),
+/** What became of one change a person asked for (kept-draft.ts). */
+const KeptDraft = PersonWords.extend({
+  /** What Build changed in the draft since, by name. */
+  changed: z.array(z.string()),
+  /** Of a draft that is as it was, whose word that is: Build's, the person's who kept it, or nobody's (it went to Verify only). */
+  by: z.enum(["build", "person", "verify"]),
+  /** Build's own reason for changing nothing. */
   reason: z.string().optional(),
-  ruledAt: z.string(),
-  at: z.string(),
-  said: z.array(PersonWords),
-  changedSince: z.literal(true).optional(),
+  /** Build did send Clay changes, and nothing in the draft is different. */
+  wrote: z.literal(true).optional(),
+  /** Build made this draft after that: the first one, or `anew`, in another workflow than the one before (`changed` is then the steps by name). */
+  made: z.enum(["first", "anew"]).optional(),
+  /** The draft couldn't be read when Build started, so nobody can say what changed. */
+  unread: z.literal(true).optional(),
+  /** What is different without any command of Build's. */
+  elsewhere: z.array(z.string()).optional(),
 });
 export type KeptDraft = z.infer<typeof KeptDraft>;
 
@@ -459,10 +476,9 @@ export const SnapshotRecord = z.object({
     /** The ids of the nodes wired into it, so Gate B can tell which steps run after an edited one. Without it, every step counts. */
     from: z.array(z.string()).optional(),
   })).optional(),
-  /**
-   * The rulings Build finished on with nothing changed in the draft (kept-draft.ts): who kept it, the reason Build gave
-   * (an agent's claim), and the person's words it follows. `changedSince`: the draft was changed later, before they saw it.
-   */
+  /** The draft by its parts, to say by name what is different later. */
+  draftParts: DraftParts.optional(),
+  /** What became of each change a person asked for since a draft was last published, the oldest first (kept-draft.ts). */
   keptDraft: z.array(KeptDraft).optional(),
   /**
    * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty

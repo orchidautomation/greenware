@@ -31,6 +31,11 @@ export function nodeContent(body: Record<string, unknown>): Record<string, unkno
   return out;
 }
 
+/** What a step does, by itself: without its name, its connections, or where it sits on the canvas. */
+export function stepContent(body: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(nodeContent(body)).filter(([k]) => k !== "name" && k !== "position" && !(EDGE_LISTS as readonly string[]).includes(k)));
+}
+
 /** The fingerprint Build records for a node (snapshot.json `draftNodes`). */
 export const nodeFingerprint = (body: Record<string, unknown>) => sha256([canonical(nodeContent(body))]);
 

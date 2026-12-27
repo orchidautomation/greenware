@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, draftMayStand, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, draftHalfChanged, draftMayStand, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
 import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -607,6 +607,21 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             review: existing(f, play, ["build.md"]),
             alternatives: [
               { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their words: what to change in the draft>"`, needsHuman: true, when: "to have the draft changed", reason: "the comment goes to Build, once Gate A is approved again" },
+              { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" },
+            ],
+          };
+        }
+        const half = draftHalfChanged(play);
+        if (half !== null) {
+          return {
+            action: "retry",
+            command: `gw retry ${ref} --from build`,
+            needsHuman: true,
+            when: "to have Build finish what it started",
+            reason: `Build changed nothing in Clay since the last ruling, and before it had started to change the draft (${half}). So it isn't the draft that was tested, and it can't be kept as it is. The user decides which: Build goes on with it, or a new comment says what to change`,
+            review: existing(f, play, ["build.md"]),
+            alternatives: [
+              { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their words: what to change in the draft>"`, needsHuman: true, when: "to say what to change instead", reason: "the comment goes to Build, once Gate A is approved again" },
               { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" },
             ],
           };

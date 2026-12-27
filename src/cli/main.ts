@@ -13,6 +13,8 @@ import { type ApprovalComment, decideGate, isGateApproved, pendingRulings, recor
 import { gateCreditWarning } from "../core/checks.ts";
 import { creditEstimate, creditsShort, othersLine, spentCredits } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
+import { allRequestLines, allRequests } from "../core/kept-draft.ts";
+import { readSnapshot } from "../core/snapshot.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
@@ -115,10 +117,12 @@ Run and watch
       cached for gw inbox. --quiet: print only when a live play needs a person,
       for cron. No credits spent; every call goes to the client's ledger. Exit 1
       when one couldn't be read
-  gw show <client>/<play> [--json]
+  gw show <client>/<play> [--requests] [--json]
       one play in full, with its next step
       (state, artifacts, questions, gate, the gate hash for --expect,
       the run, the last errors)
+      --requests: only what you asked to have changed since the play was last
+      published, and what Build changed after each
   gw questions <client>/<play> [--json]
       what a play needs you to answer
   gw questions <client>/<play> --asking <Qn>
@@ -585,8 +589,19 @@ const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: n
 /** "does: finds lookalikes" as a label and its value. */
 const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
-function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
+function cmdShow(f: Factory, io: Io, ref: PlayRef, requests = false): number {
   const play = loadPlay(f, ref);
+  if (requests) {
+    const kept = readSnapshot(f, play).snap?.keptDraft;
+    if (io.json) {
+      io.emit({ ref: refString(play), requests: allRequests(play, kept) });
+      return 0;
+    }
+    const lines = allRequestLines(play, kept);
+    for (const l of lines) io.print(wrap(oneLine(l.text), termWidth(), l.text.startsWith("  ") ? "  " : "").join("\n"));
+    if (!lines.length) io.print("No change was asked for at a gate since this play was last published.");
+    return 0;
+  }
   if (io.json) {
     io.emit(showJson(f, play));
     return 0;
@@ -1420,7 +1435,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       return damaged.length || unverified.length ? 1 : 0;
     }
     case "show":
-      return cmdShow(f, io, refArg(need(p.positional[0], "play"), f));
+      return cmdShow(f, io, refArg(need(p.positional[0], "play"), f), p.bool("requests"));
     case "recheck": {
       // Re-check every play in flight against this gw's rules (ORCHID-569). Read-only: a report, so it exits 0.
       const { plays } = listPlaysWithProblems(f);

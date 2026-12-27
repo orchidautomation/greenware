@@ -21,7 +21,8 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
-import { keptDraftNow } from "./kept-draft.ts";
+import { changedSinceSnapshot, saysSomething } from "./draft-parts.ts";
+import { keptDraftNow, startOwed, withBuildStart } from "./kept-draft.ts";
 import { withOutputs } from "./list-reads.ts";
 import { asideSteps, ListTests } from "./list-tests.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
@@ -34,7 +35,7 @@ import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./
 import { rowlessCheck } from "./trigger-plan.ts";
 import { draftTriggerTypes, isCommand, recordRealRows, rowlessPassErrors, verifyCalls } from "./verify-evidence.ts";
 import { runSearch } from "./searches.ts";
-import { draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
+import { type DraftFreeze, draftDrift, draftLists, DraftUnread, unknownLists, onlyCutDrift, onlyListFix, needsFreezeRecord, readDraftFreeze, rebuildCommand, recordMissingAudienceFilters } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, type GoLiveEdit, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished } from "./golive-publish.ts";
@@ -151,6 +152,8 @@ export function fieldMapErrors(f: Factory, play: PlayState, stage: "build" | "ve
 
 /** How Build's stop begins when a ruling sent the play back and the draft in Clay is as it was. */
 const NO_CHANGES = "No Clay changes since the last rejection or Gate A ruling";
+/** What it says beside that when Build had begun to change the draft before the ruling: then it isn't the draft anybody tested. */
+const HALF_CHANGED = "The draft isn't the one Build last recorded, though";
 /** Build's checks found nothing wrong with the draft, only that it is as it was. */
 export const onlyUnchanged = (errors: string[]): boolean => errors.length === 1 && errors[0]!.startsWith(NO_CHANGES);
 
@@ -162,7 +165,68 @@ export function draftMayStand(f: Factory, play: PlayState): boolean {
   const feedback = play.gateFeedback;
   if (play.stage !== "build" || play.goLive || !feedback?.buildPending || feedback.loop) return false;
   const last = play.attempts.at(-1);
-  return last?.stage === "build" && last.outcome === "flawed" && onlyUnchanged(last.errors) && readSnapshot(f, play).snap !== null;
+  return last?.stage === "build" && last.outcome === "flawed" && onlyUnchanged(last.errors) && !last.errors[0]!.includes(HALF_CHANGED) && readSnapshot(f, play).snap !== null;
+}
+
+/** Build changed nothing since the last ruling, and left the draft half changed before it: only Build can finish that. */
+export function draftHalfChanged(play: PlayState): string | null {
+  const last = play.stage === "build" ? play.attempts.at(-1) : undefined;
+  return last?.outcome === "flawed" && onlyUnchanged(last.errors) && last.errors[0]!.includes(HALF_CHANGED) ? /though: (.+?) changed before it\./.exec(last.errors[0]!)?.[1] ?? "" : null;
+}
+
+const WRITES = new Set(["build", "segment", "testdata"]);
+
+/**
+ * Whether Build sent Clay anything that can change it since `at`, from the client's ledger. A call that failed or never
+ * answered counts: Clay may have done it. The ledger is outside the play folder, which agents write.
+ */
+function buildWrites(f: Factory, play: PlayState): (at: string) => boolean {
+  const { calls, interrupted, inFlight, resolved } = readLedger(f, play.client);
+  const sent = [...calls.filter((e) => !e.denied), ...interrupted, ...inFlight, ...resolved.filter((e) => e.resolution.outcome === "happened")];
+  const times = sent.filter((e) => e.play === refString(play) && e.stage === "build" && WRITES.has(e.class) && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg))).map((e) => e.ts);
+  return (at) => times.some((ts) => ts >= at);
+}
+
+/**
+ * The draft as it is, kept in the signed state before Build first starts on what a person asked for, so that Gate B can
+ * say what Build changed after it. Throws ClayUnavailableError; a workflow Clay doesn't have any more is kept as unread.
+ */
+export function recordBuildStart(f: Factory, play: PlayState): PlayState {
+  if (!startOwed(play)) return play;
+  // The draft the person knows; before the first one, whatever Build had begun.
+  const ids = play.builtDraft ? [play.builtDraft.workflowId] : [...workflowScope(f, loadClient(f, play.client), play).ids];
+  const drafts = ids.map((id) => {
+    const read = readDraftFreeze(f, play, id, "human", true); // no stage runs yet, and only a running Build may call Clay
+    return [id, typeof read === "string" ? null : read.parts] as const;
+  });
+  return savePlay(f, withBuildStart(loadPlay(f, play), Object.fromEntries(drafts)));
+}
+
+/** After a Verify that Build didn't run before (a rejection with `--to verify`): what was asked is on the signed record too. */
+export function recordAsked(f: Factory, play: PlayState): void {
+  const snap = play.asked?.length ? snapshotOf(f, play) : null;
+  if (!snap || play.asked!.every((x) => snap.keptDraft?.some((k) => k.at === x.at && k.gate === x.gate))) return;
+  writeSignedRecord(f, join(playDir(f, play), "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, keptDraft: keptDraftNow(play, snap.keptDraft, null, { by: "verify" }) }));
+}
+
+/** Why the draft can't be kept as it is, or null: it has to be the one Build recorded, which was tested. */
+function keepProblem(f: Factory, play: PlayState, snap: SnapshotRecord, now: DraftFreeze): string | null {
+  const name = refString(play);
+  const ways = `To let Build finish: gw retry ${name} --from build. To say what to change instead: gw reopen ${name} --gate A --comment "<what to change in the draft>"`;
+  const changed = changedSinceSnapshot(snap, now);
+  if (!changed) return `gw can't keep the draft as it is: an earlier gw recorded it, without what its steps were. ${ways}`;
+  if (!changed.length) return null;
+  return buildWrites(f, play)(snap.takenAt)
+    ? `The draft can't be kept as it is: Build had started to change it, and it isn't the draft that was tested. Changed so far: ${changed.join(", ")}. ${ways}`
+    : `The draft can't be kept as it is: it was changed in Clay after Build recorded it, by no command of Build's. Changed: ${changed.join(", ")}. ${ways}`;
+}
+
+/** The same for `gw retry --from verify`, read from Clay now. Throws ClayUnavailableError. */
+export function keepDraftProblem(f: Factory, play: PlayState): string | null {
+  const snap = snapshotOf(f, play);
+  if (!snap) return `Build hasn't recorded a draft of ${refString(play)} yet, so there is none to keep: gw retry ${refString(play)}`;
+  const now = readDraftFreeze(f, play, snap.workflowId, "human", true);
+  return typeof now === "string" ? `${now}, so nobody can tell whether it is the draft that was tested. gw retry ${refString(play)} --from build` : keepProblem(f, play, snap, now);
 }
 
 /**
@@ -290,10 +354,13 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const before = readSnapshot(f, play).snap;
   // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
   // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
-  const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
-  const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
-    ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(before.triggerSettings ?? null) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
-    : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
+  // Where a step sits on the canvas is no change either.
+  const changedParts = before && before.workflowId === wf ? changedSinceSnapshot(before, freeze) : null;
+  const changedDraft = !before || before.workflowId !== wf || (changedParts ? changedParts.length > 0 : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
+  if (stands && before) {
+    const problem = keepProblem(f, play, before, freeze);
+    if (problem) return [problem];
+  }
   const calledSince = (since: string) => buildCalls.filter((e) => e.ts >= since && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)));
   let unchanged: string | null = null;
   if (feedback?.buildPending && !rerecord) {
@@ -303,9 +370,9 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     // the play goes on to Verify; Gate B shows either next to what the person asked for (kept-draft.ts). A fix list from
     // Verify or Audit is never that.
     const mayStand = !feedback.loop && (feedback.gate === "A" ? before?.workflowId === wf : feedback.gate === "B" || stands);
-    if (!changed && !(mayStand && (stands || build.retestOnly))) {
+    if (!changed && !(mayStand && (stands || saysSomething(build.retestOnly)))) {
       const without = feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
-      unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify` : ""}.`;
+      unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify` : ""}.${changedParts?.length ? ` ${HALF_CHANGED}: ${changedParts.join(", ")} changed before it.` : ""}`;
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
@@ -349,8 +416,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   // as it is (`gw retry --from verify`) is offered only where that works.
   if (unchanged) return [unchanged];
   const takenAt = nowIso();
-  const edited = changedDraft && calledSince(before?.takenAt ?? "").some((e) => e.class === "build" && e.args.includes(wf));
-  const keptDraft = keptDraftNow(before, feedback, edited, { person: stands, reason: build.retestOnly }, takenAt);
+  const keptDraft = keptDraftNow(play, before?.keptDraft, { workflowId: wf, parts: freeze.parts, wroteSince: buildWrites(f, play) }, stands ? { by: "person" } : { by: "build", reason: build.retestOnly });
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeSignedRecord(
@@ -369,6 +435,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       // Recorded also when it holds none: every later check then knows Build looked.
       ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
       draftNodes: freeze.draftNodes,
+      draftParts: freeze.parts,
       ...(planDiff ? { planGraph: planDiff } : {}),
       ...(keptDraft.length ? { keptDraft } : {}),
       takenAt,

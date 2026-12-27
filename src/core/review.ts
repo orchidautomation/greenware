@@ -7,7 +7,7 @@ import { holdoutsDecisionLine } from "./decisions.ts";
 import { specLists, uncheckedNow } from "./held-lists.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { quoted } from "./printable.ts";
-import { type PlayRef, playDir, readEvents } from "./play.ts";
+import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
 import { AuditRecord, Contract, type KeptDraft, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
@@ -383,7 +383,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     return plainLines([target, ...cost, ...optOutListLines(f, play, "A"), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...keptDraftLines(report.keptDraft), ...owedLines(f, play), target, ...cost, ...optOutListLines(f, play, "B")]), ...gateBLines(report)];
+  return [...plainLines([...keptDraftLines(report.keptDraft, refString(play)), ...owedLines(f, play), target, ...cost, ...optOutListLines(f, play, "B")]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -480,7 +480,7 @@ export interface GateBReport {
   gateAComments: GateAComment[];
   /** What was built, to read those comments against: the draft's steps by name, from the signed snapshot. Empty when it doesn't record them. */
   builtSteps: string[];
-  /** Rulings Build finished on without changing the draft, from the signed snapshot (kept-draft.ts). Every gate screen shows them first, with keptDraftLines. */
+  /** What became of each change the person asked for, from the signed snapshot, the oldest first (kept-draft.ts). Every gate screen shows them first, with keptDraftLines. */
   keptDraft?: KeptDraft[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;

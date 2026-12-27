@@ -750,16 +750,25 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 On the twin, where you waived the holdout at Gate A and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs.
 
-### When Build left the draft as it was
+### What became of what you asked for
 
-You sent a play back with words for Build, and Build may decide that there is nothing to change. Its reason is only its own claim, so Gate B opens with it, right under what you said:
+When you reopen Gate A or reject Gate B, gw keeps your words until the play is published. Gate B opens with them, and under each one says what Build changed in the draft after you said it:
 
 ```text
 You said when you reopened Gate A (2026-12-27): "Take the step Mail them out"
-  Build changed nothing in the draft since you said this. Its reason: "the draft already does what was asked" (Build says so; nothing has checked it).
+  Build changed nothing since you said this. Its reason: "the draft already does what was asked" (Build says so; nothing has checked it).
+You said when you rejected Gate B (2026-12-26): "Call the mailing step something clearer"
+  Since you said this, Build changed: "Tell them" (renamed from "Mail them").
 ```
 
-Look at the draft before you approve. If it doesn't do what you asked, reject and say so again: `gw reject <client>/<play> --gate B --comment "…"`. When you kept the draft yourself with `gw retry <play> --from verify`, the second line reads `You kept the draft as it is after you said this.` The lines stay until Build changes the draft, and they are in `--json` as `gate.report.keptDraft`, in the board's confirmation and in `gw inbox`. Your approval covers them. A rejection with `--to verify` asks Build for nothing, so it adds none.
+gw doesn't judge whether a change does what you asked: a new name for a step counts as a change too. Read the two side by side, and look at the draft before you approve. If it doesn't do what you asked, reject and say so again: `gw reject <client>/<play> --gate B --comment "…"`.
+
+- **What is compared:** the draft just before Build first ran after you said it, and the draft you're approving. That covers steps, triggers, connections, groups, and the budget and failure settings. Moving a step on the canvas is no change.
+- **You kept the draft yourself** with `gw retry <play> --from verify`: the second line reads `You kept the draft as it is after you said this.`
+- **You sent it only to Verify** (`--to verify`): it reads `Build changed nothing since you said this: you sent it to Verify, not to Build.`
+- **Many requests:** Gate B shows the newest three, and every request Build changed nothing after, however old, comes first. One line counts the rest. `gw show <client>/<play> --requests` prints them all, at any stage.
+
+They are in `--json` as `gate.report.keptDraft`, and shorter in the board's confirmation and in `gw inbox`. Your approval covers them. A play that nobody sent back has none.
 
 ### Gate B records the cuts as recipes
 
@@ -1101,7 +1110,7 @@ gw retry acme/lookalikes-01 --fresh-budget  # the same, with a fresh maxBuildLoo
 gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stage (after Gate A: build); fresh loop budget
 ```
 
-`--from` must be the current stage or an earlier agent stage, and can't undo an approved gate (reject at the gate with `--to`, or `gw reopen` once it is approved). `gw retry <play> --clear-rows` drops the test rows a Gate B rejection required with `--rows` (a row was deleted in Clay, say). Build stopped on "No Clay changes", and the draft is right as it is? `gw retry <play> --from verify` tests it again, after a Gate B rejection that only asks for new test runs and after a reopened Gate A alike. Next time, reject with `--to verify`. A stopped play resumes exactly where it was.
+`--from` must be the current stage or an earlier agent stage, and can't undo an approved gate (reject at the gate with `--to`, or `gw reopen` once it is approved). `gw retry <play> --clear-rows` drops the test rows a Gate B rejection required with `--rows` (a row was deleted in Clay, say). Build stopped on "No Clay changes", and the draft is right as it is? `gw retry <play> --from verify` tests it again, after a Gate B rejection that only asks for new test runs and after a reopened Gate A alike. It is refused once Build has started to change the draft: the message names the steps, and `gw retry <play> --from build` lets Build finish. Next time, reject with `--to verify`. A stopped play resumes exactly where it was.
 
 Sometimes there are two ways on and gw can't tell which one fits. `gw show` then prints each with its case, and views with room for one command, such as `gw status` and `gw inbox`, send you to `gw show`:
 

@@ -1336,6 +1336,22 @@ After a Gate B rejection, or a new approval of a reopened Gate A, Build must cha
 
 When a Gate B rejection only asks for new test runs, reject with `--to verify` next time. After a fix list from Verify or Audit there is no way past this: Build has to change the draft.
 
+When the message goes on with `The draft isn't the one Build last recorded, though: …`, Build had started to change the draft before your newest words. `gw show` then gives `gw retry <client>/<play> --from build`, which lets Build finish, in place of keeping the draft.
+
+### "The draft can't be kept as it is"
+
+`gw retry <client>/<play> --from verify` keeps a draft only when it is still the one Build recorded, because that is the one that was tested. The message names what is different:
+
+```text
+gw: The draft can't be kept as it is: Build had started to change it, and it isn't the draft that was tested. Changed so far: "Tell them" (renamed from "Mail them"). To let Build finish: gw retry acme/fn --from build. To say what to change instead: gw reopen acme/fn --gate A --comment "<what to change in the draft>"
+```
+
+Build was stopped, or failed a check, halfway through. `it was changed in Clay after Build recorded it, by no command of Build's` means that somebody edited the draft in Clay. Both commands in the message work in either case. Nothing was changed by the refusal.
+
+### "Build hasn't started: gw reads the draft first"
+
+After a request to change the draft, gw reads it before Build starts, so that Gate B can say what Build changed. Clay didn't answer. Run `gw retry <client>/<play>` once it does; no attempt was used.
+
 ### Verify fails with "Gate feedback requires a fresh test run on row …"
 
 A Gate B rejection named that row with `--rows`, and Verify has no fresh run on it (the row is gone from the test dataset, or Verify skipped it). `gw retry <client>/<play> --clear-rows` drops the requirement, or `gw reopen <client>/<play> --gate A` starts over. A row id typed only in the comment never requires anything.

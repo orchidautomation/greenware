@@ -29,6 +29,7 @@ import type { GoLiveEdit } from "../src/core/golive.ts";
 import { approveGoingLive, draftCalls, ListGuard, PersonNeeded, publishProblem, rememberYes } from "../src/core/live-lists.ts";
 import { readMapSync, Reads } from "../src/core/live-starts.ts";
 import { nextStep } from "../src/core/next.ts";
+import { draftParts, partsChanged } from "../src/core/draft-parts.ts";
 import { listsNow } from "../src/core/opt-outs.ts";
 import { pausePath } from "../src/core/pause-record.ts";
 import { pausePlay, previewResume } from "../src/core/pause.ts";
@@ -1826,12 +1827,12 @@ describe("after Verify stopped on a step no test ran", () => {
     await advance(f, fn, { runner: idle({ retestOnly: REASON }) });
     expect(at()).toEqual(["gate_b", "gate"]);
     const x = kept();
-    const claim = "  Build changed nothing in the draft since you said this. Its reason: \"the draft already does what was 'asked'\" (Build says so; nothing has checked it).";
+    const claim = "  Build changed nothing since you said this. Its reason: \"the draft already does what was 'asked'\" (Build says so; nothing has checked it).";
     expect(YOURS.exec(x.lines[0]!)?.slice(1)).toEqual(["reopened", "A", words]);
     expect([x.lines[1], x.summary[1]]).toEqual([claim, claim]);
-    expect(x.report).toEqual([{ by: "build", reason: REASON, ruledAt: expect.any(String), at: expect.any(String), said: [{ gate: "A", did: "reopened", at: expect.any(String), text: words }] }]);
+    expect(x.report).toEqual([{ gate: "A", did: "reopened", at: expect.any(String), text: words, by: "build", reason: REASON, changed: [] }]);
     expect(x.json).toEqual(x.report);
-    expect(x.out).toContain("Build changed nothing in the draft since you said this. Its reason:");
+    expect(x.out).toContain("Build changed nothing since you said this. Its reason:");
     for (const text of [...x.short, x.out]) expect(text).toContain(`Build changed nothing in the draft since you said "${words}"`);
     // The approval covers it: without it, this is another record than the one the person approved.
     const hash = gateHash(f, fn, "B");
@@ -1839,56 +1840,265 @@ describe("after Verify stopped on a step no test ran", () => {
     expect(gateHash(f, fn, "B")).not.toBe(hash);
   });
 
-  test("Gate B says that the person kept the draft, and keeps saying what an earlier ruling asked for until the draft changes", async () => {
+  /** Clay commands, as Build's agent sends them. */
+  const asBuild = (...calls: string[][]) => {
+    for (const args of calls) expect(clayx(args, { factory: f, client: loadClient(f, "acme"), mode: "twin", stage: "build", play: fn }).exitCode).toBe(0);
+  };
+  const update = (id: string, spec: object) => {
+    const wf = json(fn, "build.json").workflowId as string;
+    return [["workflows", "nodes", "update", wf, id, "--input", JSON.stringify(spec)], ["workflows", "nodes", "get", wf, id]];
+  };
+  /** Build sends these, and then finishes with `says` in its build.json, or is stopped before it could. */
+  const edits = (calls: () => string[][], end: "finishes" | "is stopped" = "finishes", says: Record<string, unknown> = {}): Runner => {
+    const rest = idle(says);
+    return { name: "scripted", async runStage(ctx) {
+      if (ctx.stage === "build") asBuild(...calls());
+      return ctx.stage === "build" && end === "is stopped" ? { ok: false, error: "the agent was stopped" } : rest.runStage(ctx);
+    } };
+  };
+  const reject = (comment: string) => decideGate(f, fn, { gate: "B", decision: "rejected", comment });
+  const reopenWith = async (comment: string) => {
+    reopenGate(f, fn, { gate: "A", comment });
+    expect((await advance(f, fn, { runner: idle() })).stage).toBe("gate_a");
+    decideGate(f, fn, { gate: "A", decision: "approved" });
+  };
+  /** Gate B's lines about what was asked: the words, and what became of them. */
+  const asked = () => {
+    expect(at()).toEqual(["gate_b", "gate"]);
+    const lines = gateReviewLines(f, loadPlay(f, fn), "B").map((x) => x.text);
+    const out: string[] = [];
+    for (let i = 0; YOURS.test(lines[i]!); i += 2) out.push(YOURS.exec(lines[i]!)![3]!, lines[i + 1]!.trim());
+    return out;
+  };
+  const nothing = (reason: string) => `Build changed nothing since you said this. Its reason: "${reason}" (Build says so; nothing has checked it).`;
+  /** At Gate B with the step that mails people still in the draft, and nothing asked yet. */
+  const mailingAtGateB = async () => {
+    await stuck();
+    addRow();
+    resetForRetry(f, fn);
+    await advance(f, fn, { runner: idle() });
+    expect(asked()).toEqual([]);
+  };
+
+  test("Gate B says that the person kept the draft, after either gate, and what became of every request since", async () => {
     await stuck();
     addRow();
     reopened();
     await advance(f, fn, { runner: idle() });
     resetForRetry(f, fn, "verify");
     await advance(f, fn, { runner: idle() });
-    const x = kept();
-    expect([YOURS.exec(x.lines[0]!)?.[3], x.lines[1]]).toEqual([words, "  You kept the draft as it is after you said this."]);
-    for (const text of x.short) expect(text).toContain(`you kept the draft as it is after you said "${words}"`);
-    // After a Gate B rejection too, by Build and by the person. The words of before still have no change.
-    const second = "the mail step must go", third = "I still want the mail step gone";
-    decideGate(f, fn, { gate: "B", decision: "rejected", comment: second });
+    const kepts = "You kept the draft as it is after you said this.";
+    expect(asked()).toEqual([words, kepts]);
+    for (const text of kept().short) expect(text).toContain(`you kept the draft as it is after you said "${words}"`);
+    // After a Gate B rejection too, by Build and by the person.
+    reject("the mail step must go");
     await advance(f, fn, { runner: idle({ retestOnly: "It is gone." }) });
-    decideGate(f, fn, { gate: "B", decision: "rejected", comment: third });
+    reject("I still want the mail step gone");
     await advance(f, fn, { runner: idle() });
     resetForRetry(f, fn, "verify");
     await advance(f, fn, { runner: idle() });
-    const y = kept();
-    expect(y.lines.slice(0, 6).map((l) => YOURS.exec(l)?.slice(1).join(" ") ?? l)).toEqual([
-      `reopened A ${words}`, "  You kept the draft as it is after you said this.",
-      `rejected B ${second}`, '  Build changed nothing in the draft since you said this. Its reason: "It is gone." (Build says so; nothing has checked it).',
-      `rejected B ${third}`, "  You kept the draft as it is after you said this.",
-    ]);
-    for (const text of y.short) expect(text).toContain(`you said "${third}" (and 2 more)`);
-    // Build then does it: nothing is left to say.
-    decideGate(f, fn, { gate: "B", decision: "rejected", comment: third });
+    expect(asked()).toEqual(["I still want the mail step gone", kepts, "the mail step must go", nothing("It is gone."), words, kepts]);
+    for (const text of kept().short) expect(text).toContain('you said "I still want the mail step gone" (and 2 more)');
+    // Build then does it: each request now stands beside what Build changed after it.
+    reject("take it out");
     await advance(f, fn, { runner: building("function", holding) });
-    expect(at()).toEqual(["gate_b", "gate"]);
-    const z = kept();
-    expect([z.report, z.json, z.out.includes("changed nothing")]).toEqual([undefined, undefined, false]);
+    const all = asked();
+    expect(all.filter((_, i) => i % 2 === 0)).toEqual(["take it out", "I still want the mail step gone", "the mail step must go"]);
+    for (const line of all.filter((_, i) => i % 2)) expect(line).toMatch(/^Since you said this, Build made the draft anew, in another workflow\. Its steps by name: .*"Mail them" \(removed\)/);
   });
 
-  test("a draft that Build changed says nothing of the kind, and one changed later for a fix list still says what was left", () => {
+  test("edits Build made before the newest words aren't given as its answer to them", async () => {
+    await stuck();
+    addRow();
+    // Build starts on the first request, and is stopped before the draft is recorded.
+    await reopenWith("Call the mailing step something clearer");
+    await advance(f, fn, { runner: edits(() => update("nd_odd", { name: "Tell them" }), "is stopped") });
+    expect(at()).toEqual(["build", "blocked"]);
+    await reopenWith("Take the mailing step out");
+    await advance(f, fn, { runner: idle({ retestOnly: "the draft already does what was asked" }) });
+    expect(asked()).toEqual([
+      "Take the mailing step out", nothing("the draft already does what was asked"),
+      "Call the mailing step something clearer", 'Since you said this, Build changed: "Tell them" (renamed from "Mail them").',
+    ]);
+    for (const text of kept().short) expect(text).toContain('Build changed nothing in the draft since you said "Take the mailing step out"');
+  });
+
+  test("the same when Build fails its checks before the newest words, and then gives no reason", async () => {
+    await stuck();
+    addRow();
+    await reopenWith("Call the mailing step something clearer");
+    // The list was saved again, so Build's checks refuse the draft, until it is saved as the draft has it.
+    save("a@old.example", "b@new.example");
+    await advance(f, fn, { runner: edits(() => update("nd_odd", { name: "Tell them" })) });
+    expect(at()).toEqual(["build", "manual"]);
+    save("a@old.example");
+    await reopenWith("Take the mailing step out");
+    await advance(f, fn, { runner: idle() });
+    // It can't be kept as it is, so that isn't offered; Build can finish it.
+    expect([at(), lastErrors()]).toEqual([["build", "manual"], expect.stringContaining('though: "Tell them" (renamed from "Mail them") changed before it.')]);
+    expect(ways()).toEqual({ "to have Build finish what it started": "gw retry acme/fn --from build", "to say what to change instead": 'gw reopen acme/fn --gate A --comment "<your words: what to change in the draft>"' });
+    expect(() => resetForRetry(f, fn, "verify")).toThrow('The draft can\'t be kept as it is: Build had started to change it, and it isn\'t the draft that was tested. Changed so far: "Tell them" (renamed from "Mail them")');
+    expect(run(ways()["to have Build finish what it started"]!)).toMatchObject({ code: 0 });
+    expect(asked().slice(0, 2)).toEqual(["Take the mailing step out", expect.stringMatching(/^Since you said this, Build made the draft anew/)]);
+  });
+
+  test("a draft Build was stopped in can't be kept as it is, and the way it names finishes it", async () => {
+    await mailingAtGateB();
+    reject("Take the mailing step out");
+    await advance(f, fn, { runner: edits(() => update("nd_odd", { name: "Tell them" }), "is stopped") });
+    const before = readFileSync(file(fn, "state.json"), "utf8");
+    const { code: exit, out } = cli(["retry", "acme/fn", "--from", "verify"]);
+    expect([exit === 0, out.includes('Build had started to change it, and it isn\'t the draft that was tested. Changed so far: "Tell them" (renamed from "Mail them"). To let Build finish: gw retry acme/fn --from build.')]).toEqual([false, true]);
+    expect(readFileSync(file(fn, "state.json"), "utf8")).toBe(before);
+    resetForRetry(f, fn, "build");
+    // Build leaves it at that: the person reads what it did, beside what they asked.
+    await advance(f, fn, { runner: idle() });
+    expect(asked()).toEqual(["Take the mailing step out", 'Since you said this, Build changed: "Tell them" (renamed from "Mail them").']);
+  });
+
+  test("a draft changed in Clay by somebody else can't be kept as it is, also when that happens after the retry", async () => {
+    await mailingAtGateB();
+    reject("Take the mailing step out");
+    // Build was stopped before it did anything.
+    await advance(f, fn, { runner: edits(() => [], "is stopped") });
+    const rename = (name: string) => editTwin(f, (s) => void Object.assign((s.workflows[snapshotOf(f, fn)!.workflowId]!.nodes as unknown as { id: string }[]).find((n) => n.id === "nd_odd")!, { name }));
+    rename("Tell them");
+    expect(() => resetForRetry(f, fn, "verify")).toThrow('it was changed in Clay after Build recorded it, by no command of Build\'s. Changed: "Tell them" (renamed from "Mail them")');
+    rename("Mail them");
+    resetForRetry(f, fn, "verify");
+    rename("Tell them");
+    await advance(f, fn, { runner: idle(), maxSteps: 1 });
+    expect([at(), lastErrors()]).toEqual([["build", "ready"], expect.stringContaining("The draft can't be kept as it is")]);
+    // What Build says of it later leaves out what it didn't do.
+    await advance(f, fn, { runner: idle({ retestOnly: "It is fine." }) });
+    expect(asked()).toEqual(["Take the mailing step out", `${nothing("It is fine.")} The draft is different all the same, by no command of Build's: "Tell them" (renamed from "Mail them").`]);
+  });
+
+  test("a small edit is named as what it is, and a write that changes nothing or only moves a step is no change", async () => {
+    await mailingAtGateB();
+    reject("Take the mailing step out");
+    await advance(f, fn, { runner: edits(() => update("nd_odd", { name: "Mail Them" })) });
+    expect(asked()).toEqual(["Take the mailing step out", 'Since you said this, Build changed: "Mail Them" (renamed from "Mail them").']);
+    reject("It is still there");
+    const same = () => [...update("nd_odd", { name: "Mail Them" }), ...update("nd_odd", { position: { x: 40, y: 2 } })];
+    await advance(f, fn, { runner: edits(same) });
+    expect([at(), lastErrors()]).toEqual([["build", "manual"], expect.stringContaining("No Clay changes")]);
+    resetForRetry(f, fn);
+    await advance(f, fn, { runner: edits(same, "finishes", { retestOnly: "I moved it." }) });
+    expect(asked().slice(0, 2)).toEqual(["It is still there", 'Build changed nothing since you said this: it sent Clay changes, and gw sees nothing different in the draft. Its reason: "I moved it." (Build says so; nothing has checked it).']);
+  });
+
+  test("words are kept until the play is published, and nobody is told of a change nobody asked for", async () => {
+    await mailingAtGateB();
+    reject("Take the mailing step out");
+    await advance(f, fn, { runner: idle({ retestOnly: "No." }) });
+    expect(loadPlay(f, fn).asked).toMatchObject([{ gate: "B", did: "rejected", text: "Take the mailing step out", start: 0 }]);
+    // At Gate A too, once a draft exists: what is said there of the new plan is about it.
+    reject("Leave the mailing step to the caller");
+    await advance(f, fn, { runner: edits(() => [], "is stopped") });
+    reopenGate(f, fn, { gate: "A", comment: "Plan it without the mailing step" });
+    await advance(f, fn, { runner: idle() });
+    decideGate(f, fn, { gate: "A", decision: "rejected", comment: "The plan still has the mailing step" });
+    expect(loadPlay(f, fn).asked!.map((x) => [x.gate, x.did, x.start])).toEqual([["B", "rejected", 0], ["B", "rejected", 1], ["A", "reopened", undefined], ["A", "rejected", undefined]]);
+    await functionAtGateB(holding);
+    expect(asked()).toEqual([]);
+    reject("Check the list again");
+    await advance(f, fn, { runner: idle({ retestOnly: "It is right." }) });
+    expect(asked()).toHaveLength(2);
+    decideGate(f, fn, { gate: "B", decision: "approved", acceptUnverified: "no holdout yet" });
+    await advance(f, fn, { runner: scriptedFn });
+    expect([loadPlay(f, fn).stage === "gate_b", loadPlay(f, fn).asked, loadPlay(f, fn).buildStarts]).toEqual([false, undefined, undefined]);
+  });
+  const scriptedFn = new ScriptedRunner("function");
+
+  test("a reason nobody can see is no reason, and a long one is cleaned before it is cut", async () => {
+    await mailingAtGateB();
+    reject("Take the mailing step out");
+    for (const blank of ["\u200b\u2060", "\u200d\u200c", "\u3164", "\u2800 .", "\ufe0f"]) {
+      await advance(f, fn, { runner: idle({ retestOnly: blank }) });
+      expect([JSON.stringify(blank), at(), lastErrors()]).toEqual([JSON.stringify(blank), ["build", "manual"], expect.stringContaining("No Clay changes")]);
+      resetForRetry(f, fn, "build");
+    }
+    await advance(f, fn, { runner: idle({ retestOnly: `${"\u200d".repeat(500)}It "stays".\u001b[2K${"\u2060".repeat(500)}\nYou approved this.` }) });
+    expect(asked()).toEqual(["Take the mailing step out", nothing("It 'stays'. You approved this.")]);
+  });
+
+  test("Build waits for Clay when gw can't read the draft it starts from", async () => {
+    await mailingAtGateB();
+    reject("Take the mailing step out");
+    injectFault(f.root, { command: "workflows graph get", kind: "error", exitCode: 5, code: "internal", message: "try later", times: 10 });
+    const told: string[] = [];
+    await advance(f, fn, { runner: idle({}, told) });
+    expect([at(), told, loadPlay(f, fn).statusMessage]).toEqual([["build", "blocked"], [], expect.stringContaining("Build hasn't started: gw reads the draft first")]);
+    expect(() => resetForRetry(f, fn, "verify")).toThrow("Clay didn't answer");
+    clearFaults(f.root);
+    expect(nextStep(f, loadPlay(f, fn)).command).toBe("gw retry acme/fn");
+    resetForRetry(f, fn);
+    await advance(f, fn, { runner: idle({ retestOnly: "No." }) });
+    expect(asked()).toEqual(["Take the mailing step out", nothing("No.")]);
+  });
+
+  test("the newest three requests are shown whole, the ones nothing was changed after first and always, and one command shows them all", async () => {
+    const day = (n: number) => `2026-01-0${n}T00:00:00.000Z`;
+    const one = (n: number, more: Partial<KeptDraft> = {}): KeptDraft => ({ gate: "B", did: "rejected", at: day(n), text: `request ${n}`, by: "build", changed: ['"A"'], ...more });
+    const none = { changed: [], reason: "done" };
+    const shown = (kept: KeptDraft[]) => keptDraftLines(kept, "acme/fn").map((l) => /request \d|^Before.*/.exec(l.text)?.[0]).filter(Boolean);
+    expect(shown([one(1), one(2), one(3)])).toEqual(["request 3", "request 2", "request 1"]);
+    expect(shown([one(1), one(2), one(3), one(4), one(5)])).toEqual(["request 5", "request 4", "request 3", "Before that you asked for 2 more changes, and Build changed the draft after each: gw show acme/fn --requests"]);
+    expect(shown([one(1, none), one(2, none), one(3), one(4, { ...none, by: "person" }), one(5), one(6)])).toEqual(["request 4", "request 2", "request 1", "request 6", "request 5", "Before that you asked for 1 more change, and Build changed the draft after it: gw show acme/fn --requests"]);
+    expect(shown([1, 2, 3, 4, 5].map((n) => one(n, none)))).toHaveLength(5);
+    expect(keptDraftShort([one(1, none), one(2)])).toBe('Build changed nothing in the draft since you said "request 1"');
+    expect(keptDraftShort([one(1), one(2)])).toBe('Build changed 1 thing in the draft since you said "request 2"');
+    expect([keptDraftLines([], "acme/fn"), keptDraftShort([])]).toEqual([[], null]);
+    // The command, also for words Build hasn't finished on.
+    await mailingAtGateB();
+    expect(cli(["show", "acme/fn", "--requests"]).out).toContain("No change was asked for");
+    for (const n of [1, 2, 3, 4]) {
+      reject(`Call the mailing step number ${n}`);
+      if (at()[1] === "manual") resetForRetry(f, fn, "build"); // no build loop left
+      await advance(f, fn, { runner: edits(() => update("nd_odd", { name: `Mail ${n}` })) });
+    }
+    expect(gateReviewLines(f, loadPlay(f, fn), "B")[6]!.text).toBe("Before that you asked for 1 more change, and Build changed the draft after it: gw show acme/fn --requests");
+    reject("Take it out");
+    const { out } = cli(["show", "acme/fn", "--requests"]);
+    expect([...out.matchAll(/"(Call the .+?|Take it out)"$/gm)].map((m) => m[1])).toEqual(["Take it out", ...[4, 3, 2, 1].map((n) => `Call the mailing step number ${n}`)]);
+    expect(out).toContain("  Build hasn't finished since you said this.");
+    expect(out).toContain('Since you said this, Build changed: "Mail 4" (renamed from "Mail them").');
+    const answer = JSON.parse(cli(["show", "acme/fn", "--requests", "--json"]).out.trim().split("\n").at(-1)!) as { requests: { words: { text: string }; became: KeptDraft | null }[] };
+    expect(answer.requests.map((x) => x.became?.changed ?? null)).toEqual([null, ['"Mail 4" (renamed from "Mail 3")'], ['"Mail 4" (renamed from "Mail 2")'], ['"Mail 4" (renamed from "Mail 1")'], ['"Mail 4" (renamed from "Mail them")']]);
+  });
+
+  test("what is different between two drafts is named by its parts, and where a step sits or an edge's id is no difference", () => {
+    const graph = (over: { nodes?: object[]; edges?: object[]; nodeGroups?: object[] } = {}) => ({ nodes: over.nodes ?? [{ id: "a", name: "A", code: "1", position: { x: 1, y: 1 }, incomingEdges: [{ id: "wfe_1", sourceNode: "t" }] }, { id: "b", name: "B" }], summary: { edges: over.edges ?? [{ id: "wfe_1", sourceNodeId: "t", targetNodeId: "a" }], nodeGroups: over.nodeGroups ?? [{ id: "g", nodes: [{ id: "a" }, { id: "b" }] }] } });
+    const settings = { triggerSettings: { tr: { triggerType: "webhook", on: 1 } }, workflowSettings: { budget: 5 } };
+    const was = draftParts(graph(), settings);
+    const now = (over: Parameters<typeof graph>[0], other: object = {}) => partsChanged(was, draftParts(graph(over), { ...settings, ...other }));
+    const [a, b] = graph().nodes as [object, object];
+    expect(now({ nodes: [b, { ...a, position: { x: 9, y: 9 }, incomingEdges: [{ id: "wfe_2", sourceNode: "t" }] }], edges: [{ id: "wfe_2", sourceNodeId: "t", targetNodeId: "a" }], nodeGroups: [{ id: "g", nodes: [{ id: "b" }, { id: "a" }] }] })).toEqual([]);
+    expect(now({ nodes: [{ ...a, code: "2" }, { id: "c", name: "C" }] })).toEqual(['"A"', '"B" (removed)', '"C" (new)']);
+    expect(now({ edges: [] })).toEqual(["how the steps are connected"]);
+    expect(now({ nodeGroups: [{ id: "g", nodes: [{ id: "a" }] }] })).toEqual(["which steps are in a group"]);
+    expect(now({}, { triggerSettings: { tr: { triggerType: "webhook", on: 2 } } })).toEqual(["the webhook trigger"]);
+    expect(now({}, { triggerSettings: {} })).toEqual(["the webhook trigger (removed)"]);
+    expect(now({}, { workflowSettings: { budget: 6 } })).toEqual(["the workflow's budget or failure settings"]);
+  });
+
+  test("a draft gw couldn't read, or that didn't exist, is said to be that", () => {
     const at = "2026-01-02T00:00:00.000Z";
-    const said = [{ gate: "A" as const, did: "reopened" as const, at, text: "take the step out" }];
-    const pending = { at, rowIds: [], buildPending: true, said };
-    const by = { person: false, reason: "done already" };
-    const before = (keptDraft?: KeptDraft[]) => ({ keptDraft }) as never;
-    expect(keptDraftNow(null, { ...pending, gate: "A" }, true, by, at)).toEqual([]);
-    const left = keptDraftNow(before(), { ...pending, gate: "A" }, false, by, at);
-    expect(left).toEqual([{ by: "build", reason: "done already", ruledAt: at, at, said }]);
-    // A fix list isn't the person's, so it adds nothing, and what it changes doesn't answer them.
-    const fixed = keptDraftNow(before(left), { at, rowIds: [], buildPending: true, loop: true }, true, by, at);
-    expect(keptDraftLines(fixed).map((l) => l.text)).toEqual(['You said when you reopened Gate A (2026-01-02): "take the step out"', '  Build changed nothing in the draft then. Its reason: "done already" (Build says so; nothing has checked it). The draft has changed since: look whether it does this now.']);
-    expect(keptDraftShort(fixed)).toBe('Build changed nothing in the draft when you said "take the step out"');
-    // They read it at Gate B and rejected, and Build changed the draft for that.
-    expect(keptDraftNow(before(fixed), { ...pending, gate: "B" }, true, by, at)).toEqual([]);
-    // A ruling an earlier gw recorded has no words with it, and a Build may give no reason.
-    expect(keptDraftLines(keptDraftNow(before(), { at, rowIds: [], buildPending: true, gate: "B" }, false, { person: false }, at)).map((l) => l.text)).toEqual(["Your ruling of 2026-01-02 sent this back to Build", "  Build changed nothing in the draft since that ruling. It gave no reason."]);
+    const step = (name: string, hash = name) => ({ nd: { name, hash } });
+    const play = (start: Record<string, ReturnType<typeof step> | null> | undefined) => ({ asked: [{ gate: "A", did: "reopened", at, text: "x", ...(start ? { start: 0 } : {}) }], buildStarts: start ? [start] : undefined }) as unknown as PlayState;
+    const line = (start: Parameters<typeof play>[0], wrote = true, now = step("B")) => keptDraftLines(keptDraftNow(play(start), [], { workflowId: "wf", parts: now, wroteSince: () => wrote }, { by: "build" }), "acme/fn")[1]!.text.trim();
+    expect(line({ wf: step("A") })).toBe('Since you said this, Build changed: "B" (changed, and renamed from "A").');
+    expect(line({ wf: null })).toBe("gw couldn't read the draft before Build started on this, so it can't say what Build changed since.");
+    expect(line({})).toBe("Build made this draft after you said this.");
+    expect(line({ old: step("A") })).toBe('Since you said this, Build made the draft anew, in another workflow. Its steps by name: "A" (removed), "B" (new).');
+    expect(line({ old: step("B", "other") })).toBe("Since you said this, Build made the draft anew, in another workflow. Its steps have the same names as before.");
+    expect(line({ old: null })).toContain("gw couldn't read the draft");
+    expect(line({ wf: step("A") }, false)).toBe('Build changed nothing since you said this. It gave no reason. The draft is different all the same, by no command of Build\'s: "B" (changed, and renamed from "A").');
+    expect(line(undefined, false)).toBe("Build changed nothing since you said this. It gave no reason.");
+    // A step's name can't end its quotes, or be left blank.
+    expect(line({ wf: step("A", "same") }, true, step('B" (new), "C', "same"))).toBe("Since you said this, Build changed: \"B' (new), 'C\" (renamed from \"A\").");
+    expect(line({ wf: step("A", "same") }, true, step("\u200b", "same"))).toBe('Since you said this, Build changed: "nd" (renamed from "A").');
   });
 
   test("keeping the draft as it is is a person's word: a stage can't say it", async () => {

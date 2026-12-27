@@ -50,9 +50,9 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, draftMayStand, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, onlyUnchanged, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, draftHalfChanged, draftMayStand, fieldMapErrors, fixableFindings, gateCreditWarning, keepDraftProblem, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, onlyUnchanged, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, recordAsked, recordBuildStart, runPublish, snapshotOf } from "./checks.ts";
 import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
-import { keptDraftShort } from "./kept-draft.ts";
+import { keptDraftShort, startOwed } from "./kept-draft.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
@@ -755,6 +755,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     });
   }
   if (play.stage === "verify") {
+    recordAsked(f, play);
     play = savePlay(f, { ...play, verifiedReportHash: reportHash(f, play) });
     applyVerification(f, play);
     const ruled = carryRulings(f, play, humanFindings(f, play), reopenedIds(f, play));
@@ -1006,7 +1007,8 @@ function runSystemStage(f: Factory, ref: PlayRef): PlayState {
     if (!r.ok) return setStatus(f, loadPlay(f, ref), "blocked", `Publish: ${r.error}`);
     refreshOwedDocs(f, ref);
     appendEvent(f, ref, "note", { published: true, version: r.versionNumber }, "publish");
-    return moveOn(f, loadPlay(f, ref));
+    // What was asked is in the version that is live now, or was approved without it.
+    return moveOn(f, { ...loadPlay(f, ref), asked: undefined, buildStarts: undefined });
   }
   return setStatus(f, play, "blocked", `${stageDef(play.stage).title} has no system handler`);
 }
@@ -1232,6 +1234,14 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
 
   const recheck = takeRecheck(f, play);
+  if (play.stage === "build" && !recheck && startOwed(play)) {
+    try {
+      play = recordBuildStart(f, play);
+    } catch (e) {
+      if (!(e instanceof ClayUnavailableError)) throw e;
+      return setStatus(f, play, "blocked", `Build hasn't started: gw reads the draft first, to say at Gate B what Build changed, and Clay didn't answer (${e.message})`);
+    }
+  }
   const prior = play.attempts.filter((a) => a.stage === play.stage);
   const attempt = prior.length + 1;
   const lastRan = prior.filter((a) => a.outcome !== "interrupted").at(-1);
@@ -1592,6 +1602,14 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // list saved since may ask for something the draft doesn't have. So Build's other checks run on it, without its agent,
     // and the play then goes on to Verify. If one refuses, Build runs again with that error.
     refuseInStage("Keeping the draft as it is");
+    let problem: string | null;
+    try {
+      problem = keepDraftProblem(f, play);
+    } catch (e) {
+      if (!(e instanceof ClayUnavailableError)) throw e;
+      problem = `gw has to read the draft before it can keep it as it is, and Clay didn't answer (${e.message}). Run this again once it does`;
+    }
+    if (problem) throw new FactoryError(problem);
     const attempts = keptOnRetry(play, "build");
     appendEvent(f, ref, "note", { retryFrom: from, draftStands: true }, "build");
     const moved = savePlay(f, { ...play, attempts, buildLoops: 0 });
@@ -1825,7 +1843,7 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
  * Gate B rejection, whose draft was tested already. Never after a fix list from Verify or Audit.
  */
 function mayKeepDraft(f: Factory, play: PlayState): boolean {
-  if (draftMayStand(f, play)) return true;
+  if (draftMayStand(f, play) || draftHalfChanged(play) !== null) return true;
   const feedback = play.gateFeedback;
   return play.stage === "build" && !play.goLive && feedback?.buildPending === true && feedback.gate !== "A" && !feedback.loop && readSnapshot(f, play).snap !== null;
 }
