@@ -18,7 +18,7 @@ import { neededFiles } from "./needed-files.ts";
 import { withGoLive } from "./made-guard.ts";
 import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
-  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, choiceSays, dealsOf, doubtOf, fieldSpec, fieldWords, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, type OwnerField, ownersFrom, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
+  type AffectedPlay, candidatesLine, changedReps, checkReps, codeHash, currentRepsHash, choiceSays, dealsOf, doubtOf, fieldSpec, fieldWords, type FoundOwner, handsTo, heldReps, loadReps, namelessLine, openChoice, ownerKey, type OwnerField, ownersFrom, ownerWord, ownsOf, partlySaid, proposalLine, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repAnswer, repLine, repName, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
   FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, untilChosen, whyFrom, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
 import { type OwnerFrom, type PlayState, STAGES } from "./schemas.ts";
@@ -80,7 +80,11 @@ function missingOnDeals(settings: unknown, r: RepsRecord, queries: boolean): str
   const walk = (v: unknown): void => {
     if (typeof v === "string") {
       const cut = queries && RECORDS_QUERY.test(v) ? readCut(v) : null;
-      if (cut?.where) for (const x of testsThrough(cut.where, cut.entity)) if (x.entity === "deals" && x.test.kind !== "unsure" && !x.test.path.includes(".")) asked.add(x.test.path);
+      if (cut?.where) for (const x of testsThrough(cut.where, cut.entity)) {
+        // Clay's own test for a value that is there, which readCut leaves to whoever needs it.
+        const path = x.test.kind === "unsure" ? /^(\w+)\s+is_(?:not_)?null$/i.exec(x.test.text)?.[1] : x.test.path;
+        if (x.entity === "deals" && path && !path.includes(".")) asked.add(path);
+      }
     } else if (Array.isArray(v)) {
       if (v.length === 3 && v[0] === "opportunity" && v[1] === "field" && typeof v[2] === "string") asked.add(v[2]);
       else v.forEach(walk);
@@ -539,28 +543,78 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
   return keep(own);
 }
 
+/** The words of a rejection, sorted by whether they say who the client's reps are. */
+export interface RejectionWords {
+  /** What the play may keep: every line that is no answer about a rep, and of a line that is one and more, the rest. */
+  comment: string;
+  /** Lines that say who a rep is and nothing else, as typed. */
+  left: string[];
+  /** Lines that say it beside something else, or that may be a rep's name alone: only the person can part those. */
+  mixed: string[];
+}
+
 /**
  * A rejection's words without the answers that say who the client's reps are: those would go into the approval, the
- * play's log and feedback/, which are committed, and a rejection saves nobody on the list. `answers` says whether a line
- * answers the question with this number. What the person says about the reps in their own reason stays theirs.
+ * play's log and feedback/, which are committed, and a rejection saves nobody on the list. Only a line that is such an
+ * answer from its first word to its last counts as one: an owner ID or the question's number, then a name, a work email,
+ * active or left, and who takes over. `answers` says whether a line answers the question with this number. A name in
+ * the person's own sentence stays theirs.
  */
-export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, answers: (line: string, name: string) => boolean): { comment: string; left: boolean } {
+export function withoutRepAnswers(f: Factory, ref: PlayState, comment: string, answers: (line: string, name: string) => boolean): RejectionWords {
   const dir = playDir(f, ref);
-  if (ref.deliverable !== "workflow" || !routesToReps(dir)) return { comment, left: false };
+  if (ref.deliverable !== "workflow" || !routesToReps(dir)) return { comment, left: [], mixed: [] };
   const asked = askedAbout(dir);
   const list = readable(f, ref.client);
-  const known = typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)];
-  const names = (text: string) => /\S@\S/.test(text) || known.some((x) => x.name && namesPerson(text, x.name));
+  const known = new Set((typeof list === "string" ? [] : [...list.reps, ...proposedReps(list)]).flatMap((x) => (x.name ? [x.name.toLowerCase()] : [])));
   const owners = new Set([...(asked?.owners ?? []), ...(typeof list === "string" ? [] : [...list.reps, ...(list.found?.owners ?? [])].map((x) => x.ownerId))].map(ownerKey));
-  /** "005… = Riley Novak, …", for an owner of this client. */
-  const reads = (text: string) => owners.has(ownerKey(/^\W*([A-Za-z0-9_-]{1,64})\s*[=:]/.exec(text)?.[1] ?? ""));
-  const whole = (text: string) => { try { return /\S@\S/.test(text) && !!readRep("0", text); } catch { return false; } };
-  // "Casey Doe" or "Casey Doe, left", after the question's number or an owner ID.
-  const named = (text: string) => /^(?:.*?[:=.)]\s*)?\p{Lu}[\p{L}\p{M}'’-]*(?:\s+\p{Lu}[\p{L}\p{M}'’.-]*){1,3}\s*(?:,|$)/u.test(text.trim());
-  const isAnswer = (line: string) => reads(line) || whole(line) || (!!asked && answers(line, asked.name) && (names(line) || line.split("|").some((x) => reads(x) || named(x))));
-  const lines = linesOf(comment);
-  const kept = lines.filter((line) => !isAnswer(line));
-  return kept.length === lines.length ? { comment, left: false } : { comment: kept.join("\n"), left: true };
+  const LABEL = /^\W*([A-Za-z0-9_-]{1,64})\s*([=:])\s*/;
+  /** One answer: `whole` for sure, `unsure` when it may be a rep's name or anything else. `ours`: it stands where the question is answered. */
+  const one = (text: string, ours: boolean): { kind: "whole" | "unsure"; full: boolean } | null => {
+    const label = LABEL.exec(text);
+    const owner = !!label && owners.has(ownerKey(label[1]!));
+    const said = repAnswer(label && (owner || /\d/.test(label[1]!)) ? text.slice(label[0].length) : text);
+    if (!said) return null;
+    const { name, email, status } = said;
+    // Whose words these are must show: without an owner or the question, only a whole answer is one.
+    if (!owner && !ours) return email && (name || status) && !said.unsure ? { kind: "whole", full: !!status } : null;
+    if (email || status) return { kind: said.unsure ? "unsure" : "whole", full: email || !!name };
+    const theirs = known.has(name!.toLowerCase());
+    // "keep it" and "Later" are words about the question. Two capitals may be a rep, or a reason in few words.
+    if (!theirs && (said.unsure || !name!.includes(" "))) return null;
+    return { kind: theirs || (owner && label![2] === "=") ? "whole" : "unsure", full: false };
+  };
+  /** A line as `one` reads it, or what is left of it without the answers in it; null when none is. */
+  const read = (line: string, ours: boolean): "whole" | "unsure" | { rest: string } | null => {
+    const parts = line.split("|").map((x) => x.trim()).filter(Boolean);
+    const kinds = parts.map((x) => one(x, ours)?.kind);
+    if (parts.length && kinds.every(Boolean)) return kinds.every((k) => k === "whole") || (parts.length > 1 && ours) ? "whole" : "unsure";
+    const starts = [0, ...[...line.matchAll(/(?:[.!?](?=\s)|[|(–—]|\s-(?=\s))\s*/g)].map((m) => m.index + m[0].length), ...[...line.matchAll(/[A-Za-z0-9_-]+(?=\s*[=:])/g)].filter((m) => owners.has(ownerKey(m[0]))).map((m) => m.index)];
+    const ends = [...line.matchAll(/[.!?](?=\s|$)|[,|)–—]|\s-\s|\s(?:and|but)\s/g)].map((m) => m.index);
+    for (const start of [...new Set(starts)].sort((a, b) => a - b)) {
+      for (const end of [line.length, ...ends.filter((x) => x > start).slice(0, 12).reverse()]) {
+        const said = one(line.slice(start, end), ours && start === 0);
+        if (said?.kind !== "whole" || !said.full) continue;
+        const rest = `${line.slice(0, start).replace(/[\s|(–—-]+$/, "")} ${line.slice(end).replace(/^[\s.,!?|)–—-]+/, "").replace(/^(?:and|but)\s+/i, "")}`.trim();
+        const more = rest ? read(rest, ours) : null;
+        return { rest: more === null ? rest : typeof more === "string" ? "" : more.rest };
+      }
+    }
+    return null;
+  };
+  const out: RejectionWords = { comment, left: [], mixed: [] };
+  const kept: string[] = [];
+  for (const line of linesOf(comment)) {
+    const ours = !!asked && answers(line, asked.name);
+    const number = ours && !owners.has(ownerKey(LABEL.exec(line)?.[1] ?? "")) ? /^[^=:.)]{1,64}[=:.)]\s*/.exec(line)?.[0].length ?? 0 : 0;
+    const said = read(line.slice(number), ours);
+    if (said === null) kept.push(line);
+    else if (said === "whole") out.left.push(line);
+    else {
+      out.mixed.push(line);
+      if (typeof said === "object" && said.rest) kept.push(said.rest);
+    }
+  }
+  return out.left.length || out.mixed.length ? { ...out, comment: kept.join("\n") } : out;
 }
 
 const told = (clientId: string, saved: RepsSaved, said: readonly RepSaid[]): string[] => {

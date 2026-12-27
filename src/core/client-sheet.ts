@@ -537,6 +537,7 @@ function refuseContacts(f: Factory, clientId: string, sheet: ClientSheet, typed:
   for (const text of typed) {
     if (mine.has((/^\s*([^\s=:]+)/.exec(text)?.[1] ?? "").toLowerCase())) continue;
     const [contact] = contactDetails(text, domain ? [domain] : []);
+    if (contact && /^\s*reps\./i.test(text)) throw new CorrectionError(`The page has no line "${/^\s*([^\s=:]+)/.exec(text)![1]}" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps ${clientId}`);
     if (contact) throw new CorrectionError(`"${contact}" is somebody's contact detail, and the sheet's files are committed to git. To keep people out of every play, put them on a list: gw client suppression ${clientId} <list> --csv <file>`);
   }
 }

@@ -6,13 +6,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { sheetLines } from "../src/cli/client-sheet.ts";
-import { buildSheet } from "../src/core/client-sheet.ts";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { buildSheet, collectSheet } from "../src/core/client-sheet.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { repsGraphErrors, repsPlanErrors, repsPrompt } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { loadReps, MAX_COUNTED, MAX_OWNERS, repsPart } from "../src/core/reps.ts";
+import { loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsPart, saveReps } from "../src/core/reps.ts";
+import { decideGate, gateReview } from "../src/core/gates.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { handoffPlay } from "./handoff-play.ts";
@@ -67,35 +69,42 @@ test("gw client reps lists who owns the companies, with counts of companies and 
   const shown = type("gw client reps acme --refresh");
   expect(shown).toContain(`${RILEY} ? ? held ${RILEYS} no`);
   expect(shown).toContain(`${SAM} ? ? held ${SAMS} no`);
-  expect(shown).toContain("acme's deals in Clay have no owner, so the owners come from the company field Salesforce Owner ID (sfdc_owner_id)");
+  expect(shown).toContain(`acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID"), read `);
   expect(shown).toContain("The counts are companies, not deals. 3 companies have no owner: a play holds those, with that reason.");
   expect(shown).toContain("Clay gave no name for 2 account owners: Greenware reads only the owner's ID from a company, and none of its users is linked to those IDs");
   expect(shown).not.toMatch(/\d won and \d+ open deal/);
   expect(type(confirmBoth)).toContain(`${SAM} left → Riley Novak ${SAMS}`);
 });
 
-test("the client page has a line for each owner, and takes who it is there", () => {
+test("the client page has one line for the owners nobody has named, says where owners come from, and asks nothing", () => {
   // The page as it is built with the reps on it.
-  const page = (all = false) => sheetLines(buildSheet(t.f, "acme", [repsPart]), 200, all).join(" ").replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ");
-  for (const [owner, owns] of [[RILEY, RILEYS], [SAM, SAMS]] as const) {
-    expect(page()).toContain(`Who is owner ${owner} (${owns})? Write "Riley Novak, riley@acme.example, active"`);
-    expect(page(true)).toContain(`Clay doesn't say who it is; ${owns}`);
-  }
-  expect(page()).not.toMatch(/\d won and \d+ open deal/);
-  const facts = repsPart.section(t.f, "acme")!.facts;
-  expect(facts.map((x) => [x.state, x.ask?.form !== undefined])).toEqual([["gap", true], ["gap", true]]);
-  repsPart.accept(t.f, "acme", { [facts.find((x) => x.says.startsWith(RILEY))!.key]: "Riley Novak, riley.novak@acme.example, active" }, "dana");
-  expect(loadReps(t.f, "acme").reps.map((r) => [r.ownerId, r.name])).toEqual([[RILEY, "Riley Novak"]]);
+  const page = () => sheetLines(t.f, buildSheet(t.f, "acme", [repsPart]), 200).join(" ").replace(/\x1b\[[0-9;]*m/g, "").replace(/\s+/g, " ");
+  expect(page()).toContain("2 owners have no name yet. What these owners have stays held until somebody names them. Nothing waits for that until a play sends work to one of them: its Gate A asks then. To name them now: gw client reps acme");
+  expect(page()).toContain(`acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID")`);
+  expect(page()).not.toMatch(/\d won and \d+ open deal|question|Who is owner|couldn't be read/);
+  saveReps(t.f, "acme", [readRep(RILEY, "Riley Novak, riley.novak@acme.example, active")], "dana");
   expect(page()).toContain(`${RILEY} is Riley Novak, riley.novak@acme.example, active`);
-  expect(page()).toContain(`Who is owner ${SAM} (`);
+  expect(page()).toContain("1 owner has no name yet. What this owner has stays held");
+});
+
+test("what the page's own read couldn't give goes once the owners were read elsewhere", async () => {
+  const parts = [{ ...repsPart, collect: async () => ["Who owns acme's deals: the deal fields couldn't be read"] }];
+  const page = () => sheetLines(t.f, buildSheet(t.f, "acme", parts), 200).join(" ").replace(/\s+/g, " ");
+  await collectSheet(t.f, "acme", { parts });
+  expect(page()).toContain("the deal fields couldn't be read");
+  await Bun.sleep(5);
+  await repsPart.collect(t.f, loadClient(t.f, "acme"));
+  expect(page()).not.toContain("couldn't be read");
+  expect(page()).toContain("so the owners come from the company field sfdc_owner_id");
 });
 
 test("a play reads each company's owner, and hands its rows to them", async () => {
   expect(gate("A")).toContain("no account owner of acme has a confirmed rep");
-  expect(gate("A")).toContain(`acme's deals in Clay have no owner, so who gets a record comes from its company: the company field sfdc_owner_id ("Salesforce Owner ID")`);
+  expect(gate("A")).toContain(`acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID")`);
+  expect(gate("A")).not.toMatch(/can't tell|come from another field/);
   expect(gate("A")).toContain(`Who are these account owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. ${SAM} (${SAMS}), ${RILEY} (${RILEYS})`);
   expect(type(confirmBoth)).toContain("acme/p-01 waits at Gate A and will be built with the new one. It asks nothing more about the reps");
-  expect(gate("A")).toContain(`left, so every account they own goes to Riley Novak (${SAMS}), before any split`);
+  expect(gate("A")).toContain(`left, so every account they own goes to Riley Novak, riley.novak@acme.example (${SAMS}), before any split`);
   expect(gate("A")).not.toMatch(/\d won and \d+ open deal/);
   approveShown(t.f, REF, { by: "dana" });
   const play = await advance(t.f, REF, { runner: runner() });
@@ -104,35 +113,101 @@ test("a play reads each company's owner, and hands its rows to them", async () =
   expect(gate("B")).toMatch(/Who gets the \d real rows tested: \d to Riley Novak/);
 });
 
-test("Plan and Build are told where the owner is, and a deal field that isn't there is refused by both and said at Gate A", () => {
-  const play = loadPlay(t.f, REF);
-  for (const stage of ["plan", "build"] as const) expect(repsPrompt(t.f, { ...play, stage })).toContain('A record\'s owner is its company\'s: the company field `sfdc_owner_id` ("Salesforce Owner ID")');
-  expect(repsPlanErrors(t.f, REF)).toEqual([]);
-  const plan = readFileSync(join(dir(), "plan.md"), "utf8");
-  const reads = (more: string) => { writeFileSync(join(dir(), "plan.md"), `${plan}\n${more}\n`); return repsPlanErrors(t.f, REF); };
-  const says = "plan.md reads the deal field `owner_id`, and acme's deals in Clay have no such field. A record's owner is its company's: the company field `sfdc_owner_id`";
-  for (const cut of [
-    "`select from companies where opportunities.exists(is_won = true and (stage = \"x\" or owner_id is_not_null))`",
-    `\`count from opportunities where is_won = true and owner_id = "${RILEY}"\``,
-    '{"type":"BinOp","dataPath":["opportunity", "field", "owner_id"],"operator":"NotEmpty"}',
-  ]) expect([cut, reads(cut)]).toEqual([cut, [expect.stringContaining(says)]]);
-  expect(gate("A")).toContain('Built like this it finds no owner: gw reject acme/p-01 --gate A --comment "Read the owner from the company field sfdc_owner_id"');
-  // The company's field, a deal field that is there, a value and plain words are all fine.
-  for (const cut of ["`select from companies where sfdc_owner_id is_not_null and opportunities.exists(is_won = true)`", '`count from opportunities where stage = "owner_id = none"`', "The deal's owner_id is not used."]) expect([cut, reads(cut)]).toEqual([cut, []]);
-  writeFileSync(join(dir(), "plan.md"), plan);
-
-  const step = { id: "n", name: "Find the owner", nodeType: "code", code: 'QUERY = "count from opportunities where owner_id = 1"' };
-  expect(repsGraphErrors(t.f, REF, { nodes: [step] }, "").errors.join()).toContain("has no code step named");
-  type(confirmBoth);
+const REFUSES = "asks Clay for the deal field `owner_id`, and acme's deals had no such field";
+/** The graph errors about fields alone, for these steps beside a right one of Greenware's. */
+function fieldErrors(...nodes: object[]): string[] {
   const code = readFileSync(join(t.f.root, "clients", "acme", "reps", "who.py"), "utf8");
-  const nodes = [step, { id: "who", name: "[GREENWARE] who gets this", nodeType: "code", code }];
-  expect(repsGraphErrors(t.f, REF, { nodes }, new Date().toISOString()).errors.join()).toContain('"Find the owner" reads the deal field `owner_id`, and acme\'s deals in Clay have no such field');
+  return repsGraphErrors(t.f, REF, { nodes: [...nodes, { id: "who", name: "[GREENWARE] who gets this", nodeType: "code", code }] }, new Date().toISOString()).errors.filter((x) => x.includes("deal field"));
+}
+
+test("Plan and Build are told where the owner is", () => {
+  const play = loadPlay(t.f, REF);
+  expect(repsPrompt(t.f, { ...play, stage: "plan" })).toContain(`so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID"). Read a record's owner there: find the record's company and read it from that, never from a deal`);
+  expect(repsPrompt(t.f, { ...play, stage: "build" })).toContain("A record's owner is in the company field sfdc_owner_id: read it there.");
+});
+
+test("words are never taken for a query: a plan's sentence, a comment in a step and an agent's prompt pass without a word", () => {
+  const path = join(dir(), "plan.md");
+  writeFileSync(path, `${readFileSync(path, "utf8")}\nEach won deal gives one company from opportunities where is_won = true. If the company's sfdc_owner_id is empty, or the deal's owner_id would be, the row is held.\n`);
+  const shown = gate("A");
+  expect(repsPlanErrors(t.f, REF)).toEqual([]);
+  expect(shown).not.toMatch(/no such field|can't tell|come from another field/);
+  type(confirmBoth);
+  expect(fieldErrors(
+    { id: "a", name: "Find the owner", nodeType: "code", code: '# The won deals are from opportunities where is_won = true.\ndef handler(context):\n    return {"owner_id": context.get_input("sfdc_owner_id")}\n' },
+    { id: "b", name: "Judge the fit", nodeType: "agent", prompt: "Look at the company from opportunities where is_won = true. If sfdc_owner_id is empty, or owner_id is, say so.", tools: [] },
+    { id: "c", name: "Look at the company", nodeType: "tool", tools: [{ actionKey: "x", inputMappingConfig: { query: { type: "static", value: "select from companies where sfdc_owner_id is_not_null and opportunities.exists(is_won = true)" }, note: { type: "static", value: "count the deals where owner_id = 1" }, soql: { type: "reference", value: "SELECT OwnerId FROM Opportunity WHERE Id = '1'" } } }] },
+  )).toEqual([]);
+});
+
+test("a query that filters deals by an owner field Clay doesn't have is refused, in the plan's audiences and in a step", () => {
+  const raw = JSON.parse(readFileSync(join(dir(), "prereqs.json"), "utf8"));
+  const plan = (more: object) => { writeFileSync(join(dir(), "prereqs.json"), JSON.stringify({ ...raw, ...more })); return repsPlanErrors(t.f, REF); };
+  const filter = { type: "BinOp", dataPath: ["opportunity", "field", "owner_id"], operator: "NotEmpty" };
+  expect(plan({ audiences: [{ entityType: "companies", name: "[GREENWARE] won", description: "won", role: "source", expectedCount: "1", key: "audience.source.won", query: "count from companies where opportunities.exists(is_won = true)", filter: { type: "GroupOp", combinationMode: "And", items: [filter] } }] })).toEqual([expect.stringContaining(`prereqs.json ${REFUSES}`)]);
+  expect(plan({ ownerFrom: [{ on: "deals", field: "owner_id" }] })).toEqual([expect.stringContaining(`prereqs.json ${REFUSES}`)]);
+  expect(plan({ ownerFrom: [{ on: "deals", field: "stage" }] })).toEqual([]);
+  expect(plan({})).toEqual([]);
+  type(confirmBoth);
+  const step = (value: unknown) => ({ id: "n", name: "Won deals", nodeType: "tool", tools: [{ actionKey: "x", inputMappingConfig: { query: { type: "static", value } } }] });
+  for (const value of ['count from opportunities where is_won = true and owner_id = "1"', "select from companies where opportunities.exists(is_won = true and owner_id is_not_null)", filter]) {
+    expect([value, fieldErrors(step(value))]).toEqual([value, [expect.stringContaining(`"Won deals" ${REFUSES}`)]]);
+  }
+  expect(fieldErrors(step('count from opportunities where stage = "owner_id = none"'))).toEqual([]);
+});
+
+/** The client's owners read again as if a person had chosen this field. */
+function movedTo(field: string, label: string): void {
+  const r = loadReps(t.f, "acme");
+  const from = { on: "companies" as const, field, label };
+  writeSignedRecord(t.f, join(t.f.root, "clients", "acme", "reps", "reps.json"), "reps.json", { ...r, chosen: { ...from, by: "dana", at: new Date().toISOString() }, found: { ...r.found!, from, source: { ...r.found!.source!, field, label } } });
+}
+/** The command after these words in a text, run as it is printed. */
+const printed = (text: string, after: string) => /gw (?:reject|reopen) .*? --comment (?:"[^"]*"|'[^']*')/.exec(text.slice(text.indexOf(after)))![0];
+
+test("a yes to Gate A covers the field owners come from, and one that changed since asks again, both ways", () => {
+  type(confirmBoth);
+  const seen = gateReview(t.f, REF, "A").hash;
+  movedTo("audf_owner", "Account Owner");
+  const other = gateReview(t.f, REF, "A").hash;
+  expect(other).not.toBe(seen);
+  const yes = (hash: string) => () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", expectedArtifactHash: hash });
+  expect(yes(seen)).toThrow(`A record's owner comes from the company field audf_owner ("Account Owner") now, and came from the company field sfdc_owner_id ("Salesforce Owner ID") when you reviewed it.`);
+  expect(gate("A")).toContain("The plan reads a record's owner from the company field sfdc_owner_id, and the owners on acme's rep list come from another field.");
+  movedTo("sfdc_owner_id", "Salesforce Owner ID");
+  expect(gateReview(t.f, REF, "A").hash).toBe(seen);
+  expect(yes(other)).toThrow(`A record's owner comes from the company field sfdc_owner_id ("Salesforce Owner ID") now, and came from the company field audf_owner`);
+});
+
+test("Build stops when owners come from another field than the yes covered, with one command that works", async () => {
+  type(confirmBoth);
+  approveShown(t.f, REF, { by: "dana" });
+  movedTo("audf_owner", "Account Owner");
+  const play = await advance(t.f, REF, { runner: runner() });
+  expect([play.stage, play.status]).not.toEqual(["gate_b", "gate"]);
+  const says = play.statusMessage!;
+  expect(says).toContain(`acme's owners come from the company field audf_owner ("Account Owner") now, and your yes at Gate A was to the company field sfdc_owner_id ("Salesforce Owner ID"). Nothing was built`);
+  expect(says.match(/\bgw \w+/g)).toHaveLength(1);
+  type(`${printed(says, "Nothing was built")} --no-run`);
+  expect(loadPlay(t.f, REF).stage).toBe("plan");
+});
+
+test("Gate B says first that owners come from another field now, with one command that works", async () => {
+  type(confirmBoth);
+  approveShown(t.f, REF, { by: "dana" });
+  expect((await advance(t.f, REF, { runner: runner() })).stage).toBe("gate_b");
+  expect(gate("B")).not.toContain("your yes at Gate A was to");
+  movedTo("audf_owner", "Account Owner");
+  const first = gate("B").split("\n")[0]!;
+  expect(first).toContain(`acme's owners come from the company field audf_owner ("Account Owner") now, and your yes at Gate A was to the company field sfdc_owner_id ("Salesforce Owner ID"), so this draft may give records to the wrong owner`);
+  type(`${printed(first, "To plan and build")} --no-run`);
+  expect(loadPlay(t.f, REF).stage).toBe("plan");
 });
 
 // ------------------------------------------------------------------------------------------- What Clay may answer
 
 /** A live client whose Clay holds these fields and these owners of its companies. Returns what was found, and every call. */
-async function live(o: { companies?: Record<string, string>; deals?: Record<string, string>; values?: [string | null, number][]; truncated?: boolean; counts?: string }) {
+async function live(o: { companies?: Record<string, string>; deals?: Record<string, string>; dealFields?: object[]; unread?: boolean; values?: [string | null, number][]; truncated?: boolean; counts?: string }) {
   const f = t.f;
   f.config.clay = "live";
   const q = (x: unknown) => JSON.stringify(x).replaceAll("'", "");
@@ -140,20 +215,21 @@ async function live(o: { companies?: Record<string, string>; deals?: Record<stri
   writeFileSync(join(f.root, "values.json"), q({ data: (o.values ?? []).map(([value, count]) => ({ value, count })), truncated: o.truncated ?? false }));
   process.env.GW_CLAY_BIN = fakeClayBin(f.root, `"audiences fields") case "$*" in
     *list-values*) cat '${join(f.root, "values.json")}';;
-    *deals*) echo '${fields({ is_won: "Is Won", is_closed: "Is Closed", stage: "Stage", ...o.deals })}';;
+    *deals*) echo '${o.dealFields ? q({ data: o.dealFields }) : fields({ is_won: "Is Won", is_closed: "Is Closed", stage: "Stage", ...o.deals })}';;
     *) echo '${fields(o.companies ?? { sfdc_owner_id: "Salesforce Owner ID" })}';;
   esac;;
   "audiences records") ${o.counts ?? `echo '{"count":2}'`};;
   "users list") echo '{"data":[]}';;`);
   const problems = await repsPart.collect(f, loadClient(f, "acme"));
   const record = loadReps(f, "acme");
+  if (!o.unread) expect(record.found).not.toBeNull();
   return { problems, found: record.found!, shown: renderReps("acme", { record, problems, saved: [], plays: [], settled: [] }) };
 }
 const calls = () => readFileSync(join(t.f.root, "clay-calls.txt"), "utf8").split("\n");
 
 test("the owners come from one read of the field and two counts for each, and no company is read", async () => {
   const { found, problems } = await live({ values: [[null, 101_000], [RILEY, 60], [RILEY.slice(0, 15), 4], [SAM, 7], ["Riley Novak!", 2]] });
-  expect(problems).toEqual([]);
+  expect(problems).toEqual(["2 companies have something in Salesforce Owner ID that isn't an owner ID, such as a name. The rep list goes by owner ID, so a play holds them"]);
   // One owner however long their ID is written; a name in the field is no ID.
   expect(found).toMatchObject({ partial: false, noOwner: 101_002, source: { field: "sfdc_owner_id", label: "Salesforce Owner ID", dealFields: ["is_won", "is_closed", "stage"] }, owners: [{ ownerId: RILEY, won: 0, open: 0, companies: { all: 64, won: 2, open: 2 } }, { ownerId: SAM, companies: { all: 7, won: 2, open: 2 } }] });
   const asked = calls().filter((x) => x.startsWith("audiences records"));
@@ -182,14 +258,33 @@ test("a count Clay doesn't give is left out and said, never shown as none", asyn
   expect(shown).toMatch(/held +60 companies +no/);
 });
 
-test("deals come first where they say who owns them, and a choice between two company fields is a person's", async () => {
-  const why = async (o: Parameters<typeof live>[0]) => { rmSync(join(t.f.root, "clients", "acme", "reps"), { recursive: true, force: true }); return (await live(o)).problems; };
-  expect((await why({ deals: { owner_id: "Owner ID" } }))[0]).toContain("Who owns acme's deals:");
-  expect(await why({ companies: { sfdc_owner_id: "Salesforce Owner ID", audf_1: "Account Owner ID" } })).toEqual(["Who owns acme's accounts: deals have no field for the owner's ID, and more than one company field could hold the owner's ID (sfdc_owner_id, audf_1)"]);
-  expect(await why({ companies: { domain: "Domain", previous_owner_id: "Previous Owner ID" } })).toEqual(["Who owns acme's accounts: neither deals nor companies have a field for the owner's ID"]);
-  // On a deal, an account's owner may be somebody else: that is not the deal's own.
-  for (const label of ["Account Owner ID", "Company Owner ID"]) {
-    await live({ deals: { a: label }, companies: { b: label }, values: [[RILEY, 1]] });
-    expect([label, loadReps(t.f, "acme").found!.source!.field]).toEqual([label, "b"]);
+/** The fields every workspace has on its deals: Clay's own, none about an owner. */
+const OWN_FIELDS = ["amount", "close_date", "created_date", "currency", "deal_name", "description", "expected_revenue", "is_closed", "is_won", "last_activity", "lead_source", "next_step", "pipeline", "probability", "source", "stage"];
+
+test("sixteen fields of Clay's own on deals and one owner on companies need no question, and only that list says deals have no owner", async () => {
+  const deals = (more: object[] = []) => [...OWN_FIELDS.map((id) => ({ id, name: id.replaceAll("_", " "), isDefaultField: true, isSystemField: false })), ...more];
+  const { problems, found, shown } = await live({ dealFields: deals(), values: [[RILEY, 3]] });
+  expect([problems, openChoice(loadReps(t.f, "acme"))]).toEqual([[], null]);
+  expect(found).toMatchObject({ from: { on: "companies", field: "sfdc_owner_id" }, source: { noDealOwner: true } });
+  expect(shown).toContain("acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id");
+  // One field of the client's own: gw can't know what it holds, so it says only what it saw.
+  const own = await live({ dealFields: deals([{ id: "audf_9", name: "Region", isDefaultField: false }]), values: [[RILEY, 3]] });
+  expect(own.found.source!.noDealOwner).toBeUndefined();
+  expect(own.shown).toContain("None of the 17 fields of acme's deals in Clay is named like an owner, so the owners come from the company field sfdc_owner_id");
+  // One that may be about whoever works the deal: a person chooses, and gw favours neither.
+  for (const name of ["Assigned Rep", "Deal Owner Email", "Closer"]) {
+    rmSync(join(t.f.root, "clients", "acme", "reps"), { recursive: true, force: true });
+    const { problems } = await live({ dealFields: deals([{ id: "audf_9", name, isDefaultField: false }]), values: [[RILEY, 3]], unread: true });
+    expect(problems).toEqual([`Clay has 2 fields that could hold who owns acme's records, and only a person can say which one does: on deals audf_9 ("${name}"); on companies sfdc_owner_id ("Salesforce Owner ID"). Choose it once for this client, and every play goes by it`]);
+    expect(loadReps(t.f, "acme").found).toBeNull();
   }
+});
+
+test("deals come first where they say who owns them, and a choice between two company fields is a person's", async () => {
+  const why = async (o: Parameters<typeof live>[0]) => { rmSync(join(t.f.root, "clients", "acme", "reps"), { recursive: true, force: true }); return (await live({ ...o, unread: true })).problems; };
+  expect((await why({ deals: { owner_id: "Owner ID" } }))[0]).toContain("Who owns acme's deals:");
+  expect(await why({ companies: { sfdc_owner_id: "Salesforce Owner ID", audf_1: "Account Owner ID" } })).toEqual([expect.stringContaining('only a person can say which one does: on companies sfdc_owner_id ("Salesforce Owner ID"), audf_1 ("Account Owner ID")')]);
+  expect(await why({ companies: { domain: "Domain" } })).toEqual(["Who owns acme's accounts: no field of its deals or companies in Clay is named like an owner. If one holds the owner's ID: gw client reps acme --owner-from companies:<field ID>"]);
+  // On a deal, an account's owner may be somebody else, so gw doesn't pick for the person.
+  for (const label of ["Account Owner ID", "Company Owner ID"]) expect(await why({ deals: { a: label }, companies: { b: label } })).toEqual([expect.stringContaining(`on deals a ("${label}"); on companies b ("${label}")`)]);
 });

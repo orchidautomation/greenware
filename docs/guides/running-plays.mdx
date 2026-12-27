@@ -863,7 +863,7 @@ After Build, and again at Verify, the engine reads the draft and checks what eac
 
 ### Approve with a condition
 
-Approving does something at once: Gate A starts Build, Gate B publishes. So `gw` never guesses that you meant yes. A `--comment` passes only when all of it is a plain yes, such as "yes", "looks good", "ship it", "go ahead", "no objections" or 👍. At Gate A it may also be [your rulings](#when-the-planner-needs-a-ruling) on what the planner left open. No comment at all is fine too.
+Approving does something at once: Gate A starts Build, Gate B publishes. So `gw` never guesses that you meant yes. A `--comment` passes only when all of it is a plain yes, such as "yes", "looks good", "ship it", "go ahead", "no objections" or 👍. "Yes, build it as it is" is one at Gate A only, and "Yes, publish it as it is" at Gate B only. At Gate A it may also be [your rulings](#when-the-planner-needs-a-ruling) on what the planner left open. No comment at all is fine too.
 
 Anything else approves nothing, starts nothing and spends nothing. `gw` prints two commands, and you pick one:
 
@@ -898,7 +898,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
 
 `--as-is` is yours to add. Greenware's skills tell an agent never to add it by itself, only after you've seen what the gate will do and said yes to exactly that.
 
-Gate B quotes everything you typed at Gate A, says when no assertion tests it, and lists the steps that were built, so you can see a change that was missed before it goes live:
+Gate B quotes what you typed at Gate A, leaves out a plain yes, says when no assertion tests your words, and lists the steps that were built, so you can see a change that was missed before it goes live:
 
 ```txt
   What you said at Gate A, word for word (check the draft does it):
@@ -1051,7 +1051,7 @@ Your answers, and how spec.md and plan.md say they apply them:
      plan.md deviates: Q1: you said US + UK, 100-500 employees; the plan seeds from US + Canada, because every closed-won seed is North American.  (the plan doesn't follow your answer: your ruling decides)
 ```
 
-and the status line starts `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment "<rulings>" or reject`.
+and the status line starts `Gate A: the planner needs a ruling (needs-ruling.md): approve with --comment '<rulings>' or reject`.
 
 What you settle stays settled. Verify and Audit are given every ruling, accepted recommendation and accepted gap, each with an id. A finding one of them covers doesn't stop the play again; Gate B lists it with your own words beside it. If the facts changed, the play does stop, and the message names your ruling and the change:
 
@@ -1240,7 +1240,7 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
-On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
+On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified '<reason>' to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs, and `--expect` with the hash of the review it just printed.
 
 ### What an approval can ask for
 
@@ -1880,7 +1880,7 @@ acme/tam-01	waiting_human	gw questions acme/tam-01
 
 - **1 Plays:** what needs you first (stopped on a failure, questions, a gate), then what's running, then plays someone stopped, then finished ones, the same order as `gw status`. The cursor starts on the play that matters now: one with questions or at a gate, else one stopped on a failure, else a running one, else the one active most recently. Each play shows its ref, a progress strip with one mark per stage (`✓✓✓✓✓⛨······`), the current stage by name with how far along it is (`Gate A · 6 of 12`), and how long it has waited and why (a play stopped with `gw stop` shows who stopped it and their whole reason, `stopped · Stopped by sam: Client paused the project`, cut only by the pane's width). A legend above the list says what the marks mean: `✓` done, `◐` working, `?` asks you, `⛨` at a gate, `✗` stopped, `·` still to do.
 - **2 Inbox:** the open questions, grouped under each play, then the plays that stopped, each with why and what to run. Each one shows what an unanswered question holds up (`blocks the plan`, `blocks the build` or `has a safe default`) and `if you skip:` with the default. `enter` answers; `d` accepts the default. On a narrow screen the questions take the whole width.
-- **3 Gates:** `a` approves, `x` rejects with a comment. Approving asks for [anything else the gate needs](#what-an-approval-can-ask-for), one step at a time. On a plan that has to be planned again `a` opens no prompt: it names the failed checks and what to do, and `x` sends your words to the right stage.
+- **3 Gates:** `a` approves, `x` rejects with a comment. When a rejection is refused, your words are kept: `x` on that play opens with them. Approving asks for [anything else the gate needs](#what-an-approval-can-ask-for), one step at a time. On a plan that has to be planned again `a` opens no prompt: it names the failed checks and what to do, and `x` sends your words to the right stage.
 - **Detail tabs** for the selected play (`h`/`l` or `tab`): **Now**, Spec, Plan, **Graph**, **Contract** (each assertion with its verdict), Review, Log and Cost. In a narrow pane the tabs around the current one show, with `…` for the rest.
   - **Spec, Plan and Cost** read as formatted documents: headings, bold, `code` in the accent color, indented lists, and tables drawn as aligned columns. A table too wide for the pane becomes one block per row, `column: value`.
   - **Log** lists the play's last 60 events from `events.jsonl`, one per line. Times are in your machine's local time zone, the same clock as Now, and a line names the day and zone each time the day changes (`Sun Nov 29 · EST`), so events days apart never look out of order. `events.jsonl` itself keeps UTC.

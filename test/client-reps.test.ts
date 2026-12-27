@@ -7,7 +7,7 @@ import { runHandlers } from "../src/clay/twin-code.ts";
 import { clientReps, renderReps, repsJson } from "../src/cli/client-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { addClient, clientDir, FACTORY_GITIGNORE, loadClient, loadFactory } from "../src/core/factory.ts";
-import { changedReps, HOLD_FOR_NOW, handsTo, loadReps, proposedReps, readRep, type Rep, repOf, repsPart, saveReps, sheetKeys, unknownOwners, whoCode } from "../src/core/reps.ts";
+import { changedReps, HOLD_FOR_NOW, handsTo, loadReps, OWNER_FIELD, proposedReps, readRep, type Rep, repOf, repsPart, saveReps, sheetKeys, unknownOwners, whoCode } from "../src/core/reps.ts";
 import { fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
@@ -183,14 +183,14 @@ test("numeric owner IDs, as HubSpot has them", () => {
 
 // ------------------------------------------------------------------------------------------------------- reading Clay
 
-test("simulated Clay: owners of won and open deals with their counts, and a gap for who they are", async () => {
+test("simulated Clay: owners of won and open deals with their counts, and one line that they have no name yet", async () => {
   expect(repsPart.section(t.f, "acme")).toBeNull();
   const problems = await repsPart.collect(t.f, loadClient(t.f, "acme"));
   expect(problems).toEqual(["Clay's users couldn't be read, so no name or email is proposed"]);
   expect(loadReps(t.f, "acme").found!.owners).toEqual([{ ownerId: RILEY, won: 2, open: 0 }]);
   const s = repsPart.section(t.f, "acme")!;
-  expect(s.facts).toMatchObject([{ key: RILEY, state: "gap", evidence: "Clay doesn't say who it is; 2 won and 0 open deals" }]);
-  expect(s.facts[0]!.ask!.question).toContain(`Who is owner ${RILEY} (2 won and 0 open deals)?`);
+  expect(s.facts).toMatchObject([{ key: "unnamed", state: "proposed", settled: true, says: expect.stringContaining("1 owner has no name yet. What this owner has stays held until somebody names them."), evidence: `${RILEY} (2 won and 0 open deals)` }]);
+  expect(s.facts[0]!.ask).toBeUndefined();
 });
 
 /** A client whose Clay links its users to their Salesforce owner IDs, as `users external-ids --help` documents. */
@@ -219,7 +219,7 @@ test("live reads: every page, one owner per ID however long, and a name only whe
   expect(v.record.found).toMatchObject({ noOwner: 1, partial: false, owners: [{ ownerId: RILEY, won: 2, open: 0, name: "Riley Novak", email: "riley@acme.example", from: "Clay's users", active: true }, { ownerId: SAM, won: 0, open: 1 }] });
   // Nothing Clay says counts until a person does.
   expect(v.record.reps).toEqual([]);
-  expect(repsPart.section(t.f, "acme")!.facts.map((x) => x.state)).toEqual(["proposed", "gap"]);
+  expect(repsPart.section(t.f, "acme")!.facts.map((x) => [x.key, x.state])).toEqual([[RILEY, "proposed"], ["unnamed", "proposed"]]);
   const expectHash = /--expect (\S+)/.exec(renderReps("acme", v))![1]!;
   // A yes to names nobody was shown, or to other names than those, saves nothing and shows them.
   for (const expect_ of [undefined, "0000"]) await expect(clientReps(t.f, "acme", { refresh: false, accept: true, expect: expect_, rep: [], by: "dana" })).rejects.toThrow(`Riley Novak still works there and gets the work, at riley@acme.example (owner ${RILEY})`);
@@ -244,9 +244,30 @@ test("a read that fails keeps what an earlier one found, and says so", async () 
   expect(loadReps(t.f, "acme")).toEqual(before);
 });
 
-test("two fields that could be the owner are a person's to settle, never a guess", async () => {
-  liveClay(`"audiences fields") echo '{"data":[{"id":"owner_id","name":"Owner ID"},{"id":"crm_owner_id","name":"CRM Owner ID"}]}';;`);
-  expect(await repsPart.collect(t.f, loadClient(t.f, "acme"))).toEqual(["Who owns acme's deals: more than one deal field could hold the owner's ID (owner_id, crm_owner_id)"]);
+test("two fields that could be the owner are a person's to settle, once, and never a guess", async () => {
+  const fields = (deals: object[]) => `"audiences fields") case "$*" in *deals*) echo '${JSON.stringify({ data: deals })}';; *) echo '{"data":[]}';; esac;;`;
+  const both = [{ id: "owner_id", name: "Owner ID" }, { id: "crm_owner_id", name: "CRM Owner ID" }];
+  liveClay(fields(both));
+  const open = await clientReps(t.f, "acme", { refresh: true, accept: false, rep: [], by: "dana" });
+  expect(open.problems).toEqual(['Clay has 2 fields that could hold who owns acme\'s records, and only a person can say which one does: on deals owner_id ("Owner ID"), crm_owner_id ("CRM Owner ID"). Choose it once for this client, and every play goes by it']);
+  const shown = renderReps("acme", open);
+  for (const id of ["owner_id", "crm_owner_id"]) expect(shown).toContain(`gw client reps acme --owner-from "deals:${id}"`);
+  expect(shown).not.toMatch(/recommend|likel/i);
+  expect(repsPart.section(t.f, "acme")!.facts).toMatchObject([{ key: OWNER_FIELD, state: "gap", ask: { options: ['deals:owner_id ("Owner ID")', 'deals:crm_owner_id ("CRM Owner ID")', HOLD_FOR_NOW], recommended: HOLD_FOR_NOW } }]);
+  await expect(clientReps(t.f, "acme", { refresh: false, accept: false, ownerFrom: "deals:stage", rep: [], by: "dana" })).rejects.toThrow("Nothing was chosen.");
+  expect(loadReps(t.f, "acme").chosen).toBeUndefined();
+  // Chosen once: every later read goes by it, and asks nothing.
+  for (const o of [{ ownerFrom: "deals:crm_owner_id", refresh: false }, { refresh: true }]) {
+    const { record } = await clientReps(t.f, "acme", { accept: false, rep: [], by: "dana", ...o });
+    expect(record).toMatchObject({ chosen: { on: "deals", field: "crm_owner_id", by: "dana" }, found: { from: { on: "deals", field: "crm_owner_id" } } });
+    expect(repsPart.section(t.f, "acme")!.facts.some((x) => x.key === OWNER_FIELD)).toBe(false);
+  }
+  // Gone from Clay: the last read stays, and the choice is open again.
+  const found = loadReps(t.f, "acme").found;
+  process.env.GW_CLAY_BIN = fakeClayBin(t.f.root, fields([both[0]!, { id: "account_rep", name: "Account Rep" }]));
+  const gone = await clientReps(t.f, "acme", { refresh: true, accept: false, rep: [], by: "dana" });
+  expect(gone.problems).toEqual([expect.stringMatching(/^Clay no longer has the deal field crm_owner_id \("CRM Owner ID"\), which dana chose for acme's owners\. Clay has 2 fields/)]);
+  expect([gone.record.found, gone.record.chosen]).toEqual([found, undefined]);
 });
 
 /** A client whose deals hold these values, by field ID, and whose Clay users are linked to these owner IDs. */
@@ -275,22 +296,21 @@ const OWN = { f_own: "Opportunity Owner ID", f_name: "Opportunity Owner Name", f
 const deal = (name: string, email: string, own = RILEY) => ({ f_own: own, f_name: name, f_mail: email });
 const nine = Array.from({ length: 9 }, () => deal("Riley Novak", "riley@acme.example"));
 
-test("deals that disagree on who an owner is make a question with each person and their deals, and pick nobody", async () => {
+test("deals that disagree on who an owner is name each person and their deals, and pick nobody", async () => {
   const { record, facts, shown } = await read({ fields: OWN, won: nine, open: [deal("Pat Osei", "pat@acme.example")] });
   expect(proposedReps(record)).toEqual([]);
   const both = "Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal)";
-  expect(facts).toMatchObject([{ key: RILEY, state: "gap", ask: { options: ["Riley Novak, riley@acme.example, active", "Pat Osei, pat@acme.example, active", HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "Riley Novak, riley@acme.example, active" } }]);
-  expect(facts[0]!.ask!.question).toContain(`Who is owner ${RILEY}? Clay names 2 people: ${both}. What they own stays held until somebody chooses.`);
+  expect(facts).toMatchObject([{ key: "unnamed", settled: true, says: expect.stringContaining("1 owner has no name yet (for them, Clay names several people, or somebody who isn't active)") }]);
   expect(shown).toContain(`! Clay names 2 people for owner ${RILEY}: ${both}. What they own is held until you say who it is.`);
   expect(shown).not.toContain("--accept");
-  // One Enter, with the recommended answer or none, holds the owner and picks nobody.
-  for (const yes of [{}, { [RILEY]: facts[0]!.ask!.recommended! }] as Record<string, string>[]) {
+  // A yes to the page holds the owner and picks nobody.
+  for (const yes of [{}, { [RILEY]: HOLD_FOR_NOW }] as Record<string, string>[]) {
     repsPart.accept(t.f, "acme", yes, "dana");
     expect(reps()).toEqual([]);
     expect(whoCode(reps(), false)).not.toContain(RILEY.slice(0, 15));
   }
   // Picking one saves them, and the deals that say otherwise don't ask again.
-  repsPart.accept(t.f, "acme", { [RILEY]: facts[0]!.ask!.options[0]! }, "dana");
+  repsPart.accept(t.f, "acme", { [RILEY]: "Riley Novak, riley@acme.example, active" }, "dana");
   expect(reps()).toMatchObject([{ name: "Riley Novak", email: "riley@acme.example", status: "active" }]);
   const again = await read({ fields: OWN, won: nine, open: [deal("Pat Osei", "pat@acme.example")] });
   expect([changedReps(again.record), again.facts[0]!.state, again.facts[0]!.ask]).toEqual([[], "confirmed", undefined]);
@@ -306,7 +326,7 @@ test("only the fields about the owner whose ID is used are read, and Clay's user
   // The deals agree with each other, and Clay's link is somebody else.
   const against = await read({ fields: OWN, won: nine, users: [sam] });
   expect(proposedReps(against.record)).toEqual([]);
-  expect(against.facts[0]!.ask!.question).toContain("Riley Novak, riley@acme.example (9 won deals); Sam Idris, sam@acme.example (Clay's user link)");
+  expect(against.shown).toContain("Riley Novak, riley@acme.example (9 won deals); Sam Idris, sam@acme.example (Clay's user link)");
   // All of it agrees.
   const agree = await read({ fields: OWN, won: nine, users: [{ ...sam, name: "Riley  novak", email: "Riley@acme.example" }] });
   expect(agree.facts).toMatchObject([{ says: `${RILEY} is Riley Novak, riley@acme.example, active`, evidence: "the deals themselves and Clay's users; 9 won and 0 open deals", state: "proposed" }]);
@@ -326,10 +346,11 @@ test("which name and email fields belong to the owner ID", async () => {
 
 test("two Clay users linked to one owner are both shown, and a number linked in another tool isn't the CRM's", async () => {
   const users = [{ name: "Riley Novak", email: "riley@acme.example", status: "active", owner: RILEY }, { name: "Sam Idris", email: "sam@acme.example", status: "active", owner: RILEY }];
-  const { facts } = await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: RILEY }], users });
-  expect(facts[0]).toMatchObject({ state: "gap", ask: { question: expect.stringContaining("Riley Novak, riley@acme.example (Clay's user link); Sam Idris, sam@acme.example (Clay's user link)"), recommended: HOLD_FOR_NOW } });
-  const number = async (source: string) => (await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: "9001" }], users: [{ ...users[0]!, owner: "9001", source }] })).facts[0]!.state;
-  expect([await number("hubspot"), await number(""), await number("outreach")]).toEqual(["proposed", "proposed", "gap"]);
+  const { facts, shown } = await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: RILEY }], users });
+  expect(facts.map((x) => x.key)).toEqual(["unnamed"]);
+  expect(shown).toContain("Riley Novak, riley@acme.example (Clay's user link); Sam Idris, sam@acme.example (Clay's user link)");
+  const number = async (source: string) => (await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: "9001" }], users: [{ ...users[0]!, owner: "9001", source }] })).facts[0]!.key;
+  expect([await number("hubspot"), await number(""), await number("outreach")]).toEqual(["9001", "9001", "unnamed"]);
 });
 
 test("nobody is called active unless Clay has them so", async () => {
@@ -339,9 +360,10 @@ test("nobody is called active unless Clay has them so", async () => {
     expect(facts[0]).toMatchObject({ says: `${RILEY} is Riley Novak, riley@acme.example, not known whether they still work there`, state: "proposed" });
     expect(shown).toContain(`* Not known whether they still work there: Riley Novak (${RILEY}). If one left, say so with --rep instead of --accept.`);
   }
-  const { record, facts } = await read({ fields: OWN, won: nine, users: [link("deactivated")] });
+  const { record, facts, shown } = await read({ fields: OWN, won: nine, users: [link("deactivated")] });
   expect(proposedReps(record)).toEqual([]);
-  expect(facts[0]).toMatchObject({ state: "gap", ask: { question: expect.stringContaining("Clay has them as not active: Riley Novak, riley@acme.example (9 won deals; Clay's user link, not active in Clay)"), recommended: HOLD_FOR_NOW } });
+  expect(facts.map((x) => x.key)).toEqual(["unnamed"]);
+  expect(shown).toContain("not active: Riley Novak, riley@acme.example (9 won deals; Clay's user link, not active in Clay)");
 });
 
 test("the mark for somebody who may have left is on their row at any width, and never on one Clay has as active", async () => {
@@ -439,8 +461,8 @@ test("somebody confirmed whom Clay now calls someone else is reported as changed
 
 test("two owners whose IDs differ only in case have keys of their own on the sheet, and each can be corrected", async () => {
   const [one, two] = ["005SIM0000000aB", "005SIM0000000Ab"];
-  const { facts } = await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: one }, { f_own: two }] });
-  const keys = facts.map((x) => x.key);
+  const { record } = await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: one }, { f_own: two }] });
+  const keys = [...sheetKeys(unknownOwners(record).map((o) => o.ownerId)).values()];
   expect(new Set(keys.map((x) => x.toLowerCase())).size).toBe(2);
   // Salesforce's own long form of each.
   expect(keys.sort()).toEqual(["005SIM0000000AbYBI", "005SIM0000000aBYBQ"].sort());
@@ -462,8 +484,7 @@ test("the sheet: a yes confirms the proposals, a correction replaces one, and a 
 
 test("the sheet: the recommended answer records nobody as gone, so the next play asks again", async () => {
   await repsPart.collect(t.f, loadClient(t.f, "acme"));
-  const ask = repsPart.section(t.f, "acme")!.facts.find((x) => x.key === RILEY)!.ask!;
-  repsPart.accept(t.f, "acme", { [RILEY]: ask.recommended! }, "dana");
+  repsPart.accept(t.f, "acme", {}, "dana");
   expect(reps()).toEqual([]);
   expect(unknownOwners(loadReps(t.f, "acme")).map((o) => o.ownerId)).toContain(RILEY);
   say([RILEY, "Riley Novak, riley@acme.example"], [SAM, "left"]);

@@ -1,3 +1,4 @@
+import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
@@ -21,7 +22,7 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsAsked, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -1023,6 +1024,7 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
   refuseSecrets(d.comment, "--comment", d.vouched);
+  refuseAdvice(d.comment, "--comment");
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 
@@ -1866,7 +1868,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
-  if (play.stage === "clarify") questionsAsked(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
@@ -1922,7 +1923,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
-    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
+    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(f, play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
   const waiting = from ? [] : awaitingRuling(f, play);
@@ -1957,14 +1958,17 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
     if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
     if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
-    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(play)}`);
+    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(f, play)}`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
   if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
-  // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
+  // Starting over at Clarify (or before it) gives Clarify a fresh round budget, and it may ask something else.
   const freshRounds = from === "decompose" || from === "clarify";
-  if (freshRounds) clearRounds(playDir(f, play));
+  if (freshRounds) {
+    clearRounds(playDir(f, play));
+    questionsMayChange(f, play);
+  }
   const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};

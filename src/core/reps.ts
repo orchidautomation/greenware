@@ -411,6 +411,37 @@ export function readRep(ownerId: string, text: string): RepSaid {
   return { ownerId, name, email, status: "left", next: next && NOBODY.test(next) ? null : next };
 }
 
+const NAMED = /^[\p{Lu}\p{Lo}]\S*(?:(?: \S+){0,3} [\p{Lu}\p{Lo}]\S*)?$/u;
+/** Whether these words are a name as it is written: at most five of them, the first and the last with a capital. */
+const asName = (s: string): boolean => NAME.test(s) && NAMED.test(s);
+const nextOne = (s: string): boolean => { const who = TAKES_OVER.exec(s)?.[1] ?? ""; return NOBODY.test(s) || NOBODY.test(who) || asName(who) || /^\S+@\S+$/.test(who) || /^(?:005[A-Za-z0-9]{12,15}|\d+)$/.test(who); };
+
+/**
+ * What a text says of one rep, when it says nothing else: a name, a work email, active or left, and who takes over, in
+ * that form. Null for any other word in it. `unsure`: the name isn't written as one.
+ */
+export function repAnswer(text: string): { name: string | null; email: boolean; status: "active" | "left" | null; unsure: boolean } | null {
+  const out = { name: null as string | null, email: false, status: null as "active" | "left" | null, unsure: false };
+  let over = false;
+  const parts = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",").map(clean).filter(Boolean);
+  for (const p of parts) {
+    if (out.status === "active" || over) return null;
+    if (out.status === "left") {
+      if (!nextOne(p)) return null;
+      over = true;
+    } else if (/^active$/i.test(p)) out.status = "active";
+    else if (LEFT.test(p)) out.status = "left";
+    else if (/^\S+@\S+$/.test(p) && normalizeSuppressionEmail(p)) {
+      if (out.email) return null;
+      out.email = true;
+    } else if (!out.name && !out.email && NAME.test(p) && p.split(" ").length <= 5) {
+      out.name = p;
+      out.unsure = !asName(p);
+    } else return null;
+  }
+  return parts.length ? out : null;
+}
+
 /** What every surface shows before it saves words that don't say it in full. */
 export const readsAs = (said: readonly RepSaid[]): string => said.map(repReading).join("; ").replace(/^owner/, "Owner");
 
@@ -898,10 +929,9 @@ function unnamedLine(clientId: string, owners: readonly FoundOwner[], found: Non
   const n = owners.length;
   if (!n) return [];
   const unsure = owners.filter((o) => doubtOf(o).length).length;
-  const [they, them] = n === 1 ? ["this owner", "them"] : ["these owners", "one of them"];
   return [{
     key: "unnamed", state: "proposed", settled: true, asOf: found.at,
-    says: `${n === 1 ? "1 owner isn't" : `${n.toLocaleString("en-US")} owners aren't`} named yet${unsure ? ` (for ${unsure === n ? (n === 1 ? "them" : "all of them") : unsure}, Clay names several people or somebody who isn't active)` : ""}. What ${they} ${n === 1 ? "has" : "have"} stays held until somebody names them, and nothing waits for that until a play sends work to ${them}: its Gate A asks then. To name them now: gw client reps ${clientId}`,
+    says: `${n === 1 ? "1 owner has" : `${n.toLocaleString("en-US")} owners have`} no name yet${unsure ? ` (for ${unsure === n ? (n === 1 ? "them" : "all of them") : unsure}, Clay names several people, or somebody who isn't active)` : ""}. What ${n === 1 ? "this owner has" : "these owners have"} stays held until somebody names them. Nothing waits for that until a play sends work to ${n === 1 ? "them" : "one of them"}: its Gate A asks then. To name them now: gw client reps ${clientId}`,
     evidence: `${owners.slice(0, 5).map((o) => `${o.ownerId} (${dealsOf(o)})`).join(", ")}${n > 5 ? `, and ${n - 5} more` : ""}`,
   }];
 }
