@@ -20,7 +20,7 @@ Can read it:  sam, riley
 Sent now:     25 files: the factory's settings, 1 client (acme) and 1 play
 From then on: every play, when its idea is accepted, at both gates and when it is published
 All clients share this one repository: whoever can read it reads every client's plays.
-A play's plan holds the people and companies it reaches or leaves out, by name, so those go too.
+A play's plan, spec.md, contract.json and golive.md can name the people and companies it reaches or leaves out, so those names go too.
 Only files Greenware writes are sent. Your other files in this folder stay here.
 Send it? [y/N] y
 ✓ Sent 25 files to github.com/acme-gtm/factory
@@ -114,7 +114,7 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 
 ### What it refuses
 
-- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `prereqs.json`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
+- **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
 - **A name that says too much.** File and folder names go through the same check as what is in the files: a client folder named after an email address or a key stops the save. Rename it.
 - **Files it can't read.** One of Greenware's own files that isn't plain text any more (a PDF saved as `ops.md`, say) can hold a contact list nobody can check, so it stops the save too.
 - **A repository that isn't private.** `gw` asks GitHub when a save starts and again right before the push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.

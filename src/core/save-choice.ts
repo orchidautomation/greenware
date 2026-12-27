@@ -231,7 +231,7 @@ export function sendingLines(s: Sending): string[] {
     s.now.files ? `Sent now:     ${count(s.now.files, "file")}: the factory's settings, ${s.clients.length ? `${count(s.clients.length, "client")} (${some})` : "no client yet"} and ${count(s.now.plays, "play")}` : `Sent now:     nothing${s.clients.length ? `. The clients here are ${some}` : ""}`,
     `From then on: every play, when its idea is accepted, at both gates and when it is published${s.now.files || !s.plays ? "" : ` (${count(s.plays, "play")} here now)`}`,
     "All clients share this one repository: whoever can read it reads every client's plays.",
-    "A play's plan holds the people and companies it reaches or leaves out, by name, so those go too.",
+    "A play's plan, spec.md, contract.json and golive.md can name the people and companies it reaches or leaves out, so those names go too.",
     "Only files Greenware writes are sent. Your other files in this folder stay here.",
     ...(s.stays.length ? [`Staying here, from plays' folders: ${s.stays.slice(0, 20).map((x) => printable(x)).join(", ")}${s.stays.length > 20 ? ` and ${s.stays.length - 20} more` : ""}`] : []),
   ];

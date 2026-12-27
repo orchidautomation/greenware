@@ -198,7 +198,7 @@ test("only files Greenware writes are sent, and first the person reads what, whe
   expect(lines).toContain("sam, riley");
   expect(lines).toContain("1 client (acme) and 1 play");
   expect(lines).toContain("All clients share this one repository");
-  expect(lines).toContain("holds the people and companies it reaches or leaves out, by name, so those go too");
+  expect(lines).toContain("plan, spec.md, contract.json and golive.md can name the people and companies it reaches or leaves out, so those names go too");
 
   await onGitHub(t.f);
   const files = hub.files("main");
