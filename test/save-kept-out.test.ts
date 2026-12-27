@@ -272,7 +272,16 @@ async function keptOut(stop: Stop, files: string[], patterns = files.map((x) => 
 for (const stop of STOPS) {
   const files = upTo(stop);
   for (const file of files.filter((x) => needed.has(x))) cases.push([`${stop}: ${file} kept out of git`, () => keptOut(stop, [file])]);
-  const others = files.filter((x) => !needed.has(x));
+  const others = files.filter((x) => !needed.has(x) && !x.startsWith("approvals/"));
+  for (const x of files.filter((x) => x.startsWith("approvals/"))) cases.push([`${stop}: ${x} kept out of git`, async () => {
+    on = await factoryAt(stop, (dir) => writeFileSync(join(dir, ".gitignore"), `/${x}\n`));
+    expect(saveNow(on, ref).problem).toBeUndefined();
+    on = await onGitHub(secondComputer(on));
+    const stops = await goOn(on);
+    // An approval that isn't there never counts, whatever else says so: the gate is asked again.
+    expect(stops.length).toBe(stop === "done" ? 0 : 1);
+    for (const s of stops) expect(s).toContain(`(no ${x}, which another computer may keep out of git)`);
+  }]);
   cases.push([`${stop}: every file kept out that no stage needs`, () => keptOut(stop, others)]);
   cases.push([`${stop}: everything kept out but the play's state`, () => keptOut(stop, files.filter((x) => !x.startsWith("approvals/")), ["*", "!/state.json", "!/events.jsonl", "!/idea.md", "!/approvals", "!/approvals/*"])]);
 

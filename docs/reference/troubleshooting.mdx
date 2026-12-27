@@ -330,6 +330,10 @@ A stage or a person read a node or column, where Greenware shows `[hidden-by-gre
 
 When the message says "a generated value, which may be a key or an id", Greenware hid it for its looks alone, as in `[hidden-by-greenware: a generated value, …]`. If it is an id the stage has to send, such as a Google Sheet's or an Airtable base's, read it in Clay and give the stage the id itself: in your answer to its question, in `clients/<id>/CLAUDE.md`, or in the comment of `gw reopen`. If it is a key, change it in Clay.
 
+### `stdin_in_write`: "`-` takes what to write from stdin"
+
+A command that changes something in Clay was given `-` for its input, as in `--input -`. Greenware checks every write for a placeholder it put where Clay has a credential, and can't check stdin, so Clay was not called. Write the JSON to a file in the play's folder and give its path, or give it inline.
+
 ### "changed after Build: a hidden value in … changed"
 
 A trigger's key, private webhook address, header, email or phone number isn't the one Build recorded. Greenware names its place and never shows either value. If you meant the change, `gw reopen <client>/<play> --gate B` builds and verifies with it. Otherwise put the old value back in Clay. After you replace a leaked key in a trigger, this is expected.
@@ -1806,6 +1810,25 @@ A trial took 100 engine steps without finishing (for example a stage that keeps 
 
 See [Your factory in git](/guides/factory-in-git).
 
+### "… is missing from plays/…, so nothing goes on without it"
+
+```text
+verification.md is missing from plays/acme/lookalikes-01/, so nothing goes on without it. Another computer may keep it out of git with .gitignore. Either copy it into plays/acme/lookalikes-01/ from the computer that has it, or have Verify write it again: gw reject acme/lookalikes-01 --gate B --to verify --comment "write verification.md again, because this computer doesn't have it".
+```
+
+The play made this file, a gate or a later stage needs it, and it isn't in the folder. Most often the play came here through git, and the other computer keeps the file out with a `.gitignore`; it may also have been deleted. Nothing was changed, and no approval counts without the file. Do one of the two:
+
+- **Copy the file** from the computer that has it, into the folder it names. Then `gw retry <client>/<play>`, or approve the gate.
+- **Run the command it prints.** The play goes back to the stage that writes the file, and you approve again what comes after it. For `setup.json`, that is approving Gate A again.
+
+When it is `published.json`, only the file itself will do: it is the record of what went live. When it is `build.json`, it also says which workflow Build made: without the file, Build makes a second one, and the first is yours to delete in Clay.
+
+`<stage> runs without …` in `gw logs` is only a note: that stage would have read the file, and can do without it.
+
+### "The briefs repeat what … says"
+
+`gw brief` makes its pages from the play's files, and one of those is kept out of git while the briefs aren't. No brief was written. To have them on this computer only, add the line `deliverables/briefs/` to the play's `.gitignore`, as the message says, and run the command again ([a file you keep out of git](/guides/factory-in-git#a-file-you-keep-out-of-git)).
+
 ### "Not saved yet": a play isn't in git or on GitHub
 
 The play goes on. `gw` tries again at its next milestone, and `gw save <client>/<play>` tries now. For a finished play there is no next milestone, so run that command. What it says, and what to do:
@@ -1815,9 +1838,9 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `GitHub can't be reached from here`, `GitHub didn't answer in time` | Nothing, or `gw save <client>/<play>` when you're back online. The commit is on this computer |
 | `the GitHub CLI (gh) isn't installed`, `gh isn't signed in to GitHub` | [Install gh](https://cli.github.com), then `gh auth login` |
 | `the signed-in gh account can't see …` | `gh auth status` shows the account. Ask for access to the repository, or sign in with the right account |
-| `… holds a key`, `… holds people's contacts`, `… holds a list of companies` | Take it out of the file it names, or add that file to `.gitignore`. If it's a real key, revoke it too. `The version of it that git has is an older one` means an earlier save has that file, without what was refused now |
+| `… holds a key`, `… holds people's contacts`, `… holds a list of companies` | Do what the message says for that file. One the play doesn't need: take it out of the file, or add the file to `.gitignore`. One a gate covers, such as `verification.md` or `requirements.json`: run the command it prints, and the stage writes the file again without it. Changing such a file by hand, or ignoring it, stops the play. If it's a real key, revoke it too. `The version of it that git has is an older one` means an earlier save has that file, without what was refused now |
 | `… has a key or a person's contact in its name` | Rename the file or folder it names |
-| `… isn't plain text (a PDF, a picture or a document)` | Something replaced one of Greenware's own files with one `gw` can't check for private data. Put the text back, or add it to `.gitignore` |
+| `… isn't plain text (a PDF, a picture or a document)` | Something replaced one of Greenware's own files with one `gw` can't check for private data. Put the text back, or do what the message says for that file |
 | `it was sent as it was before "Gate A approved"` | The play moved on while `gw save --to github` waited for your yes, so GitHub has the files you were shown. `gw save <client>/<play>` sends the rest |
 | `something was put in … while gw was asking` | The repository was empty when `gw` asked and isn't now. Nothing was sent. Look at what is there, then run the command it prints |
 | `… holds this factory's signing secret` | Delete that copy. The secret belongs in `.greenware/secret` only |
@@ -1839,6 +1862,10 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 | `this repository keeps its branches in git's newer format (reftable)` | `gw` can't save to that format yet. The play goes on, unsaved |
 
 `Saved: … But someone changed … on GitHub, so gw left that file as it is there` isn't a failure: everything else was saved. `gw save <client>/<play> --use-mine` shows how the two differ and, after your yes, puts this computer's version on GitHub. If GitHub's is the right one, make the same change here and save the play again. To keep the difference, hide it with the `gw inbox ack` line the inbox prints. When it names `audience-recipes.json`, another play may have recorded the same audience later, on another computer, or the two clocks can't say which is newer ([two computers](/guides/factory-in-git#a-change-made-on-github-stays)).
+
+`GitHub has this play as it was at an earlier save: don't carry on with it on another computer …` comes with a save that didn't get through. The copy there may not know what Build made since, and Build would make a second workflow in Clay. Fix what the message names, save, then go on there.
+
+`Still on GitHub: …. .gitignore keeps it out of saves, and gw takes nothing away`: an earlier save sent that file, and a line in a `.gitignore` names it now. It stays on GitHub as it was. To take it out, copy it to another folder first, then delete it on GitHub: the next `git pull` deletes the copy in this folder too ([a file you keep out of git](/guides/factory-in-git#a-file-you-keep-out-of-git)).
 
 `An audience this play recorded later took the place of another play's in …` is for you to know: both plays recorded the same audience, and the later one counts from now on. The older one stays in GitHub's history.
 

@@ -285,7 +285,7 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   // Named before anything else: nothing was changed, and an approval doesn't stand without the file it covers.
   const gone = missingFiles(f, loadPlay(f, ref));
   if (gone) return gone.message;
-  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}); review and approve it: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} isn't here"`;
+  if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}, which another computer may keep out of git); review and approve it: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} isn't here"`;
   const raw = readRecord(p);
   if (!raw) {
     return `${where}: ${file} is empty, cut short or not JSON, so Gate ${gate} counts as not approved. Restore the file from git, then gw retry ${where}; or review and approve again: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} was damaged"`;

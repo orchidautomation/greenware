@@ -530,7 +530,7 @@ function wayOut(f: Factory, x: { path: string; why: string }): string {
   // The report is checked against its hash from Verify on, the plan's files from Gate A's approval on.
   const stop = play.status === "ready" || play.status === "running" ? `stop the play (gw stop ${refString(play)} --comment "write ${file} again") and run ` : "";
   const signed = /^approvals\/([AB])\.json$/.exec(file)?.[1] ?? (file === "setup.json" ? "A" : null);
-  if (signed && play.status !== "done" && play.status !== "retired") return `gw wrote it when Gate ${signed} was approved, so changing it by hand would undo that. Approve the gate again, without them in your words: ${stop}${againCommand(play, signed === "A" && order.some((s) => s.id === "plan") ? "plan" : signed === "A" ? "spec" : "build", `write ${file} again without names, addresses, phone numbers and keys`)}`;
+  if (signed && play.status !== "done" && play.status !== "retired") return `This file is the record of Gate ${signed}'s approval, so changing it by hand would undo that. Approve the gate again, without them in your words: ${stop}${againCommand(play, signed === "A" && order.some((s) => s.id === "plan") ? "plan" : signed === "A" ? "spec" : "build", `write ${file} again without names, addresses, phone numbers and keys`)}`;
   const read = gate && (gate === "B" || at > order.findIndex((s) => s.gate === "A"));
   if (!read || !writer || play.status === "done" || play.status === "retired") return `${byHand}. The play needs this file, so don't keep it out with .gitignore`;
   const again = againCommand(play, writer, `write ${file} again without names, addresses, phone numbers and keys`);

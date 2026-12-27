@@ -184,7 +184,7 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 
 - **What you type into an idea.** Names, email addresses and phone numbers in an idea go to the private repository with the play's files.
 - **Private data.** Every file is checked before each commit for logins, keys and the signing secret, and for lists of people (emails, phone numbers, LinkedIn profiles) or companies, with the same rules `gw doctor` uses. One bad file stops that save, and `gw` names it. A value that only looks like a key [is named](#let-gw-save-every-play), and stops nothing. The exceptions are the files that must [name the people a play reaches or leaves out](#what-the-committed-records-leave-out): `plan.md`, `spec.md`, `contract.json`, `prereqs.json`, `golive.md`, `setup.json` and `audiences.json`, and the client's `workspace.json` and `audience-recipes.json`. They are sent with those names in them, which is one more reason to keep the repository private. If git has an older version of that file from an earlier save, `gw` says so.
-- **A file you ignore.** `gw` follows every `.gitignore` in the factory, also one in a play's own folder. A file named there stays on this computer, and the rest of the play is saved. If GitHub has it from an earlier save, the next save takes it out there, and git's history keeps the old version.
+- **A file you ignore.** `gw` follows every `.gitignore` in the factory, also one in a play's own folder. A file named there stays on this computer, and the rest of the play is saved. [What that means for the play](#a-file-you-keep-out-of-git).
 - **A name that says too much.** File and folder names go through the same check as what is in the files: a client folder named after an email address or a key stops the save. Rename it.
 - **Files it can't read.** One of Greenware's own files that isn't plain text any more (a PDF saved as `ops.md`, say) can hold a contact list nobody can check, so it stops the save too.
 - **A repository that isn't private.** `gw` asks GitHub when a save starts and again right before the push. If it is public, open to a whole organization, moved to another name, or GitHub doesn't say, nothing is sent.
@@ -193,6 +193,30 @@ Choices, corrections and problems go to `clients/<id>/lessons/<play>.md`, one fi
 - **Replacing work.** `gw` never force-pushes, and never undoes [a change made on GitHub](#a-change-made-on-github-stays). Commits a colleague adds to a play's branch are kept.
 
 A save that fails never stops the play. `gw inbox` lists it as `unsaved` with the reason, and `gw` tries again at the next milestone, or when you run `gw save <client>/<play>`. A finished play has no next milestone, so there only `gw save <client>/<play>` tries again. [Every reason and its fix](/reference/troubleshooting#not-saved-yet-a-play-isnt-in-git-or-on-github).
+
+Until a save gets through, GitHub holds the play as it was at an earlier one, and `gw` says so. Don't carry on with it on another computer until then: that copy may not know what Build made, and Build there would make a second workflow in Clay.
+
+### A file you keep out of git
+
+A line in a `.gitignore`, for example `/verification.json` in `plays/acme/lookalikes-01/.gitignore`, keeps that file on this computer:
+
+- **What `gw` writes doesn't repeat it.** The play's page in `index/`, its pull request, the commit messages, the lessons, the client's `answers.*` and audience recipes, `ops.md` and the briefs say "kept out of git" where they would quote it. `questions.md` and `requirements.mmd` are made from their `.json`, so they stay here with it. When a later line names a file that the lessons, answers or recipes quote already, those stay here too.
+- **A file GitHub already has stays there, as it was.** `gw` never takes a file off GitHub because of `.gitignore`. It names it once:
+
+  ```text
+  Still on GitHub: plays/acme/lookalikes-01/research.md. .gitignore keeps it out of saves, and gw takes nothing away, so it stays there as it was when last saved.
+  ```
+
+  To take it out, **copy it to another folder first**. Then delete it on GitHub, on the play's branch and on the main branch if it is there. The next `git pull` deletes the copy in this folder too, because git removes a file it was tracking. Git's history keeps the old version.
+- **Another computer has the play without it.** A gate counts only for the files it was given for, and later stages read them. If one is missing there, the play stops and names it:
+
+  ```text
+  verification.md is missing from plays/acme/lookalikes-01/, so nothing goes on without it. Another computer may keep it out of git with .gitignore. Either copy it into plays/acme/lookalikes-01/ from the computer that has it, or have Verify write it again: gw reopen acme/lookalikes-01 --gate B --comment "write verification.md again, because this computer doesn't have it".
+  ```
+
+  So don't ignore the files a play runs on. `gw` never suggests it for one: when it can't save such a file, it says which stage can write it again without what was refused. Without `build.json`, Build can't know the workflow it made and makes a second one, and the message says so.
+
+Two things `.gitignore` can't do. The idea, the comments at gates and the play's log are in `state.json` and `events.jsonl`, which a play can't do without, so ignoring `idea.md` doesn't keep the idea out of git. And a stage's agent reads the whole play folder, so a file it writes later (`deliverables/README.md`) can say what an ignored one says.
 
 ## Put your factory in a private repo yourself
 
@@ -269,7 +293,7 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
 
 - **Kept:** the stage, the tool, file paths, the Clay command with its ids, flags and row ids, exit codes, errors and status messages.
 - **Left out:** file text, and a Clay call's inputs, filters, queries, headers and rows. Emails, phone numbers, keys and private webhook addresses are taken out of what agents and Clay said.
-- **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. So is the code of the steps that decide which rep gets a row (`[GREENWARE] who gets this` and `[GREENWARE] who to look up`), because it holds the client's rep list; the file says so in its place, and Greenware writes those steps again from the list. No stage can edit it. Go-live edits come later and are in `golive.md`.
+- **What was built is kept:** the engine writes `build/graph.json` when Build passes: every node with its settings, the triggers and the wiring, as Clay holds them. Keys, emails, phone numbers and the companies and people on the client's suppression lists are taken out. So is the code of the steps that decide which rep gets a row (`[GREENWARE] who gets this` and `[GREENWARE] who to look up`), because it holds the client's rep list; the file says so in its place, and Greenware writes those steps again from the list. A step someone renamed, copied or edited in Clay counts too, when its code has a `REPS` list, an email address, a Salesforce user ID or anyone on the client's rep list, and where that isn't certain the code is left out. A rep's name in a step's name or description stays in `graph.json`. No stage can edit it. Go-live edits come later and are in `golive.md`.
 - **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, `gw` reads it from Clay again (`gw client refresh <id>`), or you copy `.greenware/filters/` with the secret. Spec and Plan don't start while a value they need is missing.
 - **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.

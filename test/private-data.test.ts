@@ -213,6 +213,11 @@ describe("what Clay answers reaches a model without the credentials in it (ORCHI
           expect(r.stderr).toContain("where Clay has a credential");
         }
       }
+      // From stdin nobody has looked at it, so it isn't sent either.
+      for (const args of [["--input", "-"], ["--input=-"], ["--input", " - "]]) {
+        const r = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", ...args], o);
+        expect([args, r.exitCode, JSON.parse(r.stderr).error.code]).toEqual([args, EXIT_DENIED, "stdin_in_write"]);
+      }
       // Hidden for its looks alone, it may be a sheet's id: the refusal says so, and how to give it.
       const id = clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ zone: KEY }))], o);
       expect(clayx(["workflows", "nodes", "update", "wf_1", "wfn_2", "--input", JSON.stringify(hideClay({ Lusha: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }))], o).stderr).toContain("may be a key or an id");
