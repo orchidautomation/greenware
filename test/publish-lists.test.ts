@@ -41,7 +41,7 @@ import { reportHash } from "../src/core/verify-evidence.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { agreeing, approveShown, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, approveShown, decideShown, endShell, type TempFactory, tempFactory } from "./helpers.ts";
 import { addWorkflow, clonePlay, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, type TwinNode, twinState } from "./twin-post-publish.ts";
 
 // What is checked before a play goes live (ORCHID-762): the snapshot read is the play's own, a function play's opt-out
@@ -1112,6 +1112,7 @@ test("saving a list rewrites the message of a function Clay holds for approval, 
     } },
   } as Parameters<typeof Bun.spawn>[1]);
   await child.exited;
+  endShell(child);
   expect(screen).toContain("acme/fn: Publish: Clay approval");
   for (const x of shown()) expect(x).toContain("don't approve it");
 });
