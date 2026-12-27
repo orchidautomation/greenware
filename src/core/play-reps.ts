@@ -177,28 +177,38 @@ function graphNames(f: Factory, play: PlayState): { why: string | null; hash: st
 /** Whether gw kept this very record out before. The person may have taken its line away since. */
 const keptBefore = (f: Factory, ref: PlayRef, hash: string): boolean => readEvents(f, ref).some((e) => (e.data as { keptOut?: unknown }).keptOut === hash);
 
+/** What that record says of the reps while git may take the file all the same: no line keeps it out, and no person took gw's line away. Or null. It changes nothing. */
+export function graphLoose(f: Factory, play: PlayState, { written = false, wait }: { written?: boolean; wait?: number } = {}): ReturnType<typeof graphNames> {
+  const dir = playDir(f, play);
+  const names = graphNames(f, play);
+  if (!names || (!written && (keptOutOfGit(dir, wait).includes(BUILT_GRAPH) || (!names.why && keptBefore(f, play, names.hash))))) return null;
+  const { anyway, byHand } = gitSays(dir, [BUILT_GRAPH], wait);
+  return anyway.has(BUILT_GRAPH) || byHand.has(BUILT_GRAPH) ? null : names;
+}
+/** The same in words. */
+export const graphSaid = (f: Factory, play: PlayRef, { why }: { why: string | null }): string =>
+  why ? `Greenware can't tell whether ${BUILT_GRAPH} names the client's reps: ${why.split(". ")[0]}` : `${BUILT_GRAPH} names the client's reps, and Greenware couldn't keep it out of git, because it can't write ${relative(f.root, join(playDir(f, play), ".gitignore"))}`;
+
 /**
  * The same for the record of what was built, which gw writes itself. A factory's .gitignore lets that one in by name, and
  * a line in the play's own folder still keeps it out. `written`: just now, so what was done about it before counts no
  * more. It returns why git may still take the file, for a person to read, or null.
  */
-export function keepGraphOut(f: Factory, play: PlayState, { written = false, wait }: { written?: boolean; wait?: number } = {}): string | null {
+export function keepGraphOut(f: Factory, play: PlayState, when: { written?: boolean; wait?: number } = {}): string | null {
   const dir = playDir(f, play);
-  const until = "Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown";
+  const until = `${f.config.saves ? "So gw doesn't save this play to git. " : ""}Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown`;
   let names: ReturnType<typeof graphNames> = null;
   try {
-    names = graphNames(f, play);
-    if (written && !names) takeOff(dir, [BUILT_GRAPH]);
-    if (!names || (!written && (keptOutOfGit(dir, wait).includes(BUILT_GRAPH) || (!names.why && keptBefore(f, play, names.hash))))) return null;
-    const { anyway, byHand } = gitSays(dir, [BUILT_GRAPH], wait);
-    if (anyway.has(BUILT_GRAPH) || byHand.has(BUILT_GRAPH)) return null;
-    if (names.why) return `Greenware can't tell whether ${BUILT_GRAPH} names the client's reps: ${names.why.split(". ")[0]}. ${until}`;
+    if (when.written && !graphNames(f, play)) takeOff(dir, [BUILT_GRAPH]);
+    names = graphLoose(f, play, when);
+    if (!names) return null;
+    if (names.why) return `${graphSaid(f, play, names)}. ${until}`;
     putOn(dir, [BUILT_GRAPH]);
     appendEvent(f, play, "note", { message: `Greenware keeps ${BUILT_GRAPH} out of git: it names the client's reps`, keptOut: names.hash }, play.stage);
     return null;
   } catch {
     // It stops no play.
-    return names && `${BUILT_GRAPH} names the client's reps, and Greenware couldn't keep it out of git, because it can't write ${relative(f.root, join(dir, ".gitignore"))}. ${until}`;
+    return names && `${graphSaid(f, play, names)}. ${until}`;
   }
 }
 

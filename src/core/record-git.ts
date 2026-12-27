@@ -23,6 +23,7 @@ import { loadApproval } from "./gates.ts";
 import { leaseExpiry, PlayBusyError, readLease, withPlayLease } from "./lease.ts";
 import { lessonsPath, recordNextTime } from "./next-time.ts";
 import { playFileKind } from "./play-files.ts";
+import { takeOffNeeded } from "./play-reps.ts";
 import { indexPath, pullRequestBody, pullRequestTitle, writeIndexEntry, writeUnsavedEntry } from "./play-card.ts";
 import { appendEvent, loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
@@ -626,7 +627,9 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
   };
   let git: FactoryGit | null = null;
   try {
-    if (loadPlay(f, ref).status === "running") throw new SaveProblem("a stage was running");
+    const play = loadPlay(f, ref);
+    if (play.status === "running") throw new SaveProblem("a stage was running");
+    takeOffNeeded(f, play);
     const known = settings.repository ? readSent(f, ref, settings.repository) : null;
     const g = (git = new FactoryGit(f.root));
     const unsaved = (x: PlayRef) => isHeldBack(f, g, x);

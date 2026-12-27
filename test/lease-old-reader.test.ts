@@ -116,8 +116,8 @@ test("a Linux lease keeps the fields every version reads; a Mac's are apart, whe
     l.release();
     return keys;
   };
-  expect(fields(false)).toEqual(["bootId", "heartbeatAt", "host", "pid", "pidStart", "runId", "startedAt"]);
-  expect(fields(true)).toEqual(["heartbeatAt", "host", "macBoot", "macStart", "pid", "runId", "startedAt"]);
+  expect(fields(false)).toEqual(["bootId", "heartbeatAt", "host", "pid", "pidStart", "quietUntil", "runId", "startedAt"]);
+  expect(fields(true)).toEqual(["heartbeatAt", "host", "macBoot", "macStart", "pid", "quietUntil", "runId", "startedAt"]);
 });
 
 test("a Clay call in flight on a Mac is recorded the same way, and this version still knows whose it is", () => {

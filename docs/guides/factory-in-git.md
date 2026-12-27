@@ -209,7 +209,7 @@ next: gw save acme/lookalikes-01
 - **The play goes on**, and other plays and the client's own files are still saved. `gw` says it once per cause, and any time in `gw save` and `gw show`.
 - **Nothing from the play goes elsewhere.** Its page in `index/`, and any play that used one of its lessons, say "not saved". Its lessons, answers and audience recipes stay here.
 - **What GitHub has from an earlier save stays as it was**, and `gw` says that it is behind. Don't carry on with the play on another computer until a save gets through.
-- **`gw` may have written the line itself**, over a file an agent wrote that names the client's sales reps, and then says so. Take the reps out of the file, or leave them in, and delete the line.
+- **`gw` may have written the line itself**, over a file an agent wrote that names the client's sales reps, and then says so. Take the reps out of the file, or leave them in, and delete the line. When it can't write that line over `build/graph.json`, or can't read the client's rep list to tell, it doesn't save the play either.
 - **The same goes for a file `gw` refuses or can't trust:** one with a key or contacts in it, one that is damaged, or a signed one that was changed by hand. The message names the file and what to do: put it right, or run the command that has the stage write it again.
 - **An agent can repeat what it read.** A later play that builds on an unsaved one can quote it in its own `research.md` or `plan.md`, and those are saved with the later play.
 

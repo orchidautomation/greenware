@@ -17,6 +17,7 @@ import { playFileKind, SAVED_PLAY_FILES, SAVED_PLAY_SAMPLES } from "../src/core/
 import { appendEvent, createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { playBranch, readSave, saveLine, saveNow } from "../src/core/record-git.ts";
+import { readRep, saveReps, WHO_NODE } from "../src/core/reps.ts";
 import { sendingLines } from "../src/core/save-choice.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -621,6 +622,32 @@ cases.unshift(["a file gw keeps out of git itself, because it names a rep, keeps
   nothing(upTo("done"));
   const at = join(playDir(on, ref), ".gitignore");
   writeFileSync(at, readFileSync(at, "utf8").replace(`/${brief}\n`, ""));
+  expect(type(on, "gw save acme/p-01").code).toBe(0);
+  same(on);
+}]);
+
+cases.unshift(["a record of what was built that names a rep is never saved, also when gw can't write the line that keeps it out", async () => {
+  const graph = "build/graph.json";
+  let was = "";
+  on = await factoryAt("done", (dir) => {
+    saveReps(reload({ root: join(dir, "../../..") } as Factory), "acme", [readRep("005SIM000000001AAA", "Riley Novak, riley.novak@acme.example")], "dana");
+    writeFileSync(join(dir, "plan.md"), readFileSync(join(dir, "plan.md"), "utf8").replaceAll("Code: review card", WHO_NODE));
+    was = readFileSync(join(dir, graph), "utf8");
+    writeFileSync(join(dir, graph), JSON.stringify({ ...JSON.parse(was), namesReps: true }));
+    mkdirSync(join(dir, ".gitignore", "x"), { recursive: true });
+  });
+  const dir = playDir(on, ref);
+  const r = saveNow(on, ref);
+  expect([r.held, r.problem]).toEqual([true, "a play is saved whole or not at all, and build/graph.json names the client's reps, and Greenware couldn't keep it out of git, because it can't write plays/acme/p-01/.gitignore. To save it, make that file one gw can write and run gw save acme/p-01"]);
+  expect(type(on, "gw show acme/p-01").said.replace(/\s+/g, " ")).toContain("So gw doesn't save this play to git. Leave it out of what you commit.");
+  nothing(upTo("done"));
+  // Once gw can write there, its line does it, and the message is the one for that.
+  rmSync(join(dir, ".gitignore"), { recursive: true });
+  expect(saveNow(on, ref).problem).toContain("(/build/graph.json) keeps build/graph.json out of git, which gw added because the file names the client's sales reps");
+  nothing(upTo("done"));
+  // Written again without the name, the play is saved.
+  writeFileSync(join(dir, graph), was);
+  rmSync(join(dir, ".gitignore"));
   expect(type(on, "gw save acme/p-01").code).toBe(0);
   same(on);
 }]);

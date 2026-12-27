@@ -15,7 +15,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | --- | --- | --- |
 | `1` | The command failed or was refused. The message says why: find it in the next table. | [`plan_upgrade_required`](#quota_exceeded-or-plan_upgrade_required-exit-1) |
 | `2` | A command, flag or setting is mistyped. | [a mistyped command or flag](#a-mistyped-command-or-flag), [`GW_CLAY must be one of live, twin`](#gw_clay-must-be-one-of-live-twin-exit-2) |
-| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway) |
+| `3` | The play is `blocked`, `manual` or interrupted. `gw show <client>/<play>` has the reason. | [`blocked`](#a-stage-stopped-as-blocked), [`manual` at Verify or Audit](#a-play-is-in-manual-at-verify-or-audit), [`manual` elsewhere](#a-play-is-in-manual-elsewhere), [interrupted](#a-play-says-interrupted-or-stopped-partway), [a process no longer answers](#a-process-has-a-play-and-no-longer-answers) |
 | `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
 | `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
 | `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
@@ -595,7 +595,7 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Clay lists N runs that call <id> may have started` | It can't be recorded as `did-not-happen`: a run that may be its own is in Clay and counts at its real cost. If the run is yours, raise `maxCreditsPerPlay` by what it cost, then record the call as `happened` |
 | `Call <id> has an answer from Clay` | The call finished after all, or Clay refused it; there is nothing to resolve. One that timed out, or failed without a clear answer (exit `1`, `5` or `81`), can be answered |
 | `Call <id> is still running` | The `gw` that made it is alive (or another machine's call is before its deadline). Wait, then try again |
-| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands |
+| `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
 ### `workspace_unpinned`
@@ -1741,7 +1741,7 @@ Accepting in one stage pane covers only that play. While a stage waits on the pr
 
 Older Greenware typed a long `claude …` line into the pane, and a fresh macOS shell cut it at 1,024 bytes. Since 0.7.0, permissions live in a settings file and the line is short. Update with `gw upgrade`. If it still happens, the message now ends with what to do: the stage agent never came up and nothing was written. Open the stage pane in the play's Herdr tab. If Claude Code is asking you to sign in, trust the folder or pick a theme, answer it there; otherwise run `claude` once in your terminal to confirm it starts, run `gw doctor`, then `gw retry <client>/<play>`.
 
-If you see "herdr couldn't type the stage's launch command into its pane", the pane's shell never reached its prompt: check the pane, then `gw retry`. `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
+If the pane's shell never reached its prompt, see ["The terminal in …'s pane is still starting"](#the-terminal-in-s-pane-is-still-starting-so-claude-code-couldnt-be-started-there). `gw doctor` notes a Herdr older than 0.9.4, which truncates long lines silently; update Herdr.
 
 ### "Herdr 0.8.0 is older than 0.9.4, the oldest Greenware supports"
 
@@ -1787,7 +1787,7 @@ Herdr updated itself while its server kept running, so the binary path panes inh
 
 That stage failed, and its Claude Code pane stays open so you can see what the agent did. The viewer and `gw show <client>/<play>` say why it stopped and what to run. `gw retry <client>/<play>` closes the pane and opens the next attempt in the same place; accepting, rejecting or answering past it closes it when the play reaches its next gate or question. Closing it by hand is fine too.
 
-If the pane has already closed, its agent had ended: what it showed last is in the play's folder, in `.greenware/panes/<stage>-<attempt>.txt`.
+If the pane has already closed, its agent had ended: what it showed last is in the factory's folder, in `.greenware/panes/<client>--<play>/<stage>-<attempt>.txt`.
 
 ### "Claude Code needs you to sign in (or finish its setup)"
 
@@ -1799,6 +1799,7 @@ The play moved on, and the maestro can't be told yet:
 
 - `answer the question in its pane on the left first`: it's asking your permission to run a command. Answer it.
 - `send or clear what you typed in its pane on the left first`: its box holds text you haven't sent.
+- `Greenware can't tell whether you typed what stands in its box on the left`: the terminal has no color (`NO_COLOR`, `TERM=dumb`), so Claude's own suggestion looks like your text. Send the maestro any message, and the news follows.
 - `Greenware can't tell whether its pane on the left takes a message. Look at that pane.`: it shows something Greenware doesn't know, such as a menu. Close it, usually with `esc`.
 
 The message goes out by itself once the prompt is free, with where the play is at that moment. The viewer and `gw show <client>/<play>` are right all along, and you can answer or approve there without waiting.
@@ -1811,13 +1812,21 @@ Somebody closed the stage's pane, or Herdr did, while its agent was starting or 
 gw retry acme/lookalikes-01
 ```
 
+### "The stage waits for Claude Code to start in its pane"
+
+Claude Code has taken more than ten seconds to start. Look at the stage's pane: a slow machine, or a shell whose start-up files take long, needs only time, but Claude may also ask you something there. If its process ends, the play says so within a few seconds. When Greenware can't tell whether it ended or hasn't started yet, it waits up to two minutes. To stop waiting, close the pane, then `gw retry <client>/<play>`.
+
+### "The stage waits to start: Greenware can't tell whether Claude Code in its pane is ready"
+
+Claude runs, but its prompt box can't be read. Look at the stage's pane and answer what it shows. If the pane has only a few rows, close the panes titled `yours` in that tab: the box needs the room, and the stage goes on by itself once it's there.
+
 ### "Claude Code ended in …'s pane before the stage finished"
 
-The Claude Code process in the stage's pane exited: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `plays/acme/lookalikes-01/.greenware/panes/research-1.txt`. Read that, then `gw retry <client>/<play>`.
+The Claude Code process in the stage's pane exited, while it worked or before it was up: somebody typed `/exit`, it crashed, or the machine killed it. The message names the file with what it showed last, such as `.greenware/panes/acme--lookalikes-01/research-1.txt`, in the factory's folder. Read that, then `gw retry <client>/<play>`.
 
-### "Claude Code took …'s instructions and stopped at once"
+### "Herdr saw no sign of Claude Code working on …'s instructions"
 
-Claude got the stage's instructions and gave its prompt straight back. Its pane is still open and shows why: usually no connection, a usage limit, or a sign-in that ran out. Fix that, then `gw retry <client>/<play>`.
+The stage's instructions went to Claude, and in the first seconds Herdr never saw it at work. Its pane is still open and may say why: usually no connection, a usage limit, or a sign-in that ran out. Fix that, then `gw retry <client>/<play>`.
 
 ### "Claude Code never became ready in …'s pane"
 
@@ -1825,7 +1834,80 @@ Claude started, but its prompt never came up, so Greenware sent it nothing. The 
 
 ### "Left an old maestro pane open", "Left a stage's pane open" or "Left this play's old tab open"
 
-Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. A stage's pane left this way is titled `yours · …`.
+Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, its window was resized after a restart (which looks the same on Linux), somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. An old tab is named `<play>'s old window`, and Greenware closes it by itself once it holds only idle shells with nothing typed in them. A stage's pane left this way is titled `yours, shell in use · …`.
+
+### "The maestro is still in this play's old tab, with your conversation"
+
+The play was opened in a new tab while you were in the maestro's pane (or its tab was zoomed), so the maestro stayed in the tab named `<play>'s old window`. It works as before there and still gets the play's news. To bring it over, click into another pane, close the play's viewer pane, and run `gw herdr open <client>/<play>`.
+
+### "Left a stage's Claude open in this play's old tab"
+
+The play was opened in a new tab, and the Claude of a stage that had stopped is still in the old one. Nothing in it is lost. When the play goes on, that Claude closes. Words you typed there and didn't send are kept in a file the play's window names, and the pane stays open when Greenware can't read all of them.
+
+### "its window in Herdr is paused, so nothing runs it"
+
+The process that runs the play is there but paused, by `kill -STOP` for example, so no stage starts. Ctrl+Z doesn't do this in a play's window. `gw show` marks the command that goes on with `goes on in a new tab: its window is paused`. Type `fg` in that window to go on, or run `gw herdr open <client>/<play>`: the play goes on in a new tab, and the paused window stops by itself once it wakes up. A window paused in the middle of a stage still holds that stage: use `fg`, or `gw stop <client>/<play> --force --comment '<why>'` and then `gw retry <client>/<play>`.
+
+### "Closed a finished stage's pane. You had typed something there and not sent it"
+
+The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept for two weeks: the play's viewer shows them for a day and names the file they're in. Words that look like a password or key, and a single word that mixes letters with digits or symbols, are only in the file. The stage never saw them. To change its result, say so when you reject the next gate.
+
+### "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there"
+
+You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, and its title says what may be in it: `yours, unsent paste · …`, `yours, unsent draft · …`, `yours, maybe unsent text · …` or `yours, open question · …`. Copy your text, then close the pane. Don't send it there: that Claude could still change the play's files.
+
+### "The Claude in the pane left open is still working, and can change this play's files"
+
+A stage was over while its Claude still worked, and Greenware left its pane open because something you typed may be in it. Greenware pressed Esc there once and looked again a few seconds later: it was still working. That happens when Esc only closed something (the `@` file list, the Ctrl+R search), or when a message you had queued was sent after it. What that Claude writes now can end up in the play's files, so stop it before you review a gate:
+
+1. Click into the pane. Its title starts with `yours`.
+2. Press Esc once, wait a few seconds, and press it again if it still works. Two in a row can clear your draft, which is why Greenware presses it only once.
+3. Copy what you had typed, then close the pane.
+
+After Esc, Claude can put the stage's instructions back in its box. Don't press Enter then: that starts the old work again.
+
+### "Stopped the Claude in the pane left open"
+
+The same, but one Esc was enough: that Claude has stopped. If its box shows the stage's instructions, don't press Enter there, because that starts the old work again. Copy what you had typed, then close the pane.
+
+### "Left a finished stage's pane open: a draft of yours is stashed there"
+
+You had put a draft aside with Ctrl+S, so the box looks empty but your words are still in that Claude. The pane is titled `yours, stashed draft · …`. Press Ctrl+S in it to get them back, copy them, then close it.
+
+### "Moved a pane that's yours to its own tab, to make room for the next stage"
+
+A pane Greenware had left open for you shared the play's tab, and the next stage needed the room. Everything in it is still there, in a tab named `yours · <play>`. Copy what you need, then close it.
+
+### "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion"
+
+Without color (`NO_COLOR`, `FORCE_COLOR=0` or `TERM=dumb`), Claude's own suggestion looks like text somebody typed. Greenware switches the suggestions off in its panes, but a version of Claude Code that doesn't know the switch may still show one. What the pane showed last, that text included, is in the factory's folder, in `.greenware/panes/<client>--<play>/`, until the stage's next attempt or the play is done.
+
+### "… hasn't started yet: its window in Herdr is still starting"
+
+You ran `gw retry`, `gw run`, `gw idea` or `gw herdr open`, and ten seconds later the process that runs the play hadn't reported in. Usually the shell in the play's tab is still reading its start-up files (`.zshrc`, `.bashrc`), and the play goes on by itself once they are done. If it hasn't in a minute, run `gw herdr open <client>/<play>`: it types nothing where a command of its own may still be waiting, and opens a new tab when the shell stays busy. `gw retry <client>/<play>` does the same.
+
+### "… runs in its other tab now, so this window stopped"
+
+The play had been opened in a new tab, because this window's shell took too long or was in use. The window came up after all and stopped, so that two processes never run one play. Close it, or leave it: Greenware closes it once it holds only an idle shell.
+
+### "The terminal in …'s pane is still starting, so Claude Code couldn't be started there"
+
+A stage's pane is a new shell, and Greenware starts Claude in it once its prompt is there. After a minute the shell still had something running: start-up files that take long, or one that starts a program and stays in it (`tmux`, a menu that asks something). Look at the pane. Once it shows a prompt, run `gw retry <client>/<play>`. If it never gets there by itself, take that program out of the start-up file, or skip it when `HERDR_ENV` is set. Herdr's own words for this are `agent_pane_busy … is not an available shell`.
+
+### "Another gw is opening Herdr's tabs for this factory" or "Another gw is opening … in Herdr"
+
+Greenware opens and restarts the clients' boards, and each play's tab, one `gw` at a time, and another one was at it for more than ten seconds. Run the command, or press the key, again.
+
+### "Not taken yet: …"
+
+The gate takes your word or reason only once all of what it asks has been on your screen.
+
+- `there is more below` or `read to the end first`: press enter until its end has been on screen, then type it. Making the window larger starts the text again from the top.
+- `you typed it before this was on screen`: you typed ahead. Read what it asks, then type it again.
+- `this window is too small to show it`: make the window larger.
+- `the window changed size, so here it is again from the top`: in the gates popup, you made the window larger or smaller while it waited for you. Read it again at this size, then type your answer. What you type before a page is shown doesn't count there either.
+
+"This window is too small to show what the approval needs: make it larger" ends the popup's question with the gate still open. Make the window larger and approve again.
 
 ### "… can't be approved at Gate A as it is: replan needed"
 
@@ -1843,7 +1925,7 @@ Greenware reopens play tabs at Herdr start-up only in the session you ran `gw he
 
 ### A play's board pane shows a shell prompt, or "The driver for … stopped"
 
-The play's viewer (`gw watch <client>/<play> --drive`, the process that runs its stages in Herdr) has stopped, so nothing moves the play even though its tab is open. `gw herdr doctor` shows it as `viewer=dead (gw herdr open <client>/<play> restarts it)`. Run `gw herdr open <client>/<play>` (or `gw run`, or `gw retry`): Greenware starts the viewer again in the same pane. When the driver stopped on an error, the pane's last line is `The driver for <client>/<play> stopped: <reason>. gw logs <client>/<play> has the details; gw herdr open <client>/<play> starts it again.` and `gw logs` has the full error. A pane running something else (`viewer=busy`) is left alone; close what's running there first. A Herdr without `herdr pane process-info` can't report what a pane runs, so there an open pane always counts as live.
+The play's viewer (`gw watch <client>/<play> --drive`, the process that runs its stages in Herdr) has stopped, so nothing moves the play even though its tab is open. `gw herdr doctor` shows it as `viewer=dead (gw herdr open <client>/<play> restarts it)`. Run `gw herdr open <client>/<play>` (or `gw run`, or `gw retry`): Greenware starts the viewer again in the same pane, or in a new tab when something was typed in the old one's shell or its prompt ends in `>` (a half-typed command could be hiding behind that sign). When the driver stopped on an error, the pane's last line is `The driver for <client>/<play> stopped: <reason>. gw logs <client>/<play> has the details; gw herdr open <client>/<play> starts it again.` and `gw logs` has the full error. A pane running something else (`viewer=busy`) is left alone, and the play opens in a new tab. A Herdr without `herdr pane process-info` can't report what a pane runs, so there an open pane always counts as live.
 
 ### A client's first tab is named `1` and shows `gw status --watch`
 
@@ -1988,7 +2070,7 @@ The process that ran the stage died more than a day ago. The open board and `gw 
 
 ### "Clay holds the publish for approval"
 
-Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then `gw retry <client>/<play>`: Greenware reads the workflow first, and doesn't publish it again when it's live.
+Your workspace asks for an approval before a workflow is published. Greenware gives it itself, because you approved Gate B, but its process ended before it could. Publishing again would ask for a second approval, so the play stops. Approve or decline the request in Clay, then run the `gw retry <client>/<play> --looked <code>` from the message: Greenware reads the workflow first, and doesn't publish it again when it's live.
 
 ### "Greenware was cut off while it asked Clay to publish"
 
@@ -2000,13 +2082,75 @@ Publish: Greenware was cut off while it asked Clay to publish wf_123. It isn't l
 
 ### "Greenware can't tell which Clay calls it made"
 
-Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. Look in Clay for drafts, nodes or runs the stage left there, then `gw retry <client>/<play>`.
+Greenware notes where the client's `clients/<id>/ledger.jsonl` ends when a stage begins, so that it knows which calls are the stage's. Here that place can't be found: the file was replaced, cut short or can't be read (a restored backup, a git checkout, an edit by hand), or an older Greenware began the stage. A change to Clay with no known result could be missing from it, so nothing is started again by itself. For Build, the message names what the plan has it make:
+
+```txt
+Build was cut off (its process is gone), and Greenware can't tell which Clay calls it made, because clients/acme/ledger.jsonl was replaced, cut short or can't be read since. Nothing is sent again by itself. Build could have made a draft workflow, its trigger (closed-won), its steps (Schedule: closed-won 45d, Similar companies x25), and test rows and test runs: look in Clay for those, then gw retry acme/lookalikes-01 --looked 3f9a1c. If you can't tell, leave it: the play waits, and nothing is sent
+```
+
+Look for those in Clay, then run that command. The code is only in this message, so a script that runs `gw retry` twice starts nothing.
 
 ### "may or may not have reached Clay"
 
-A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`.
+A call that can change Clay or spend credits got no clear answer: the network dropped, Clay had a server error, or `gw` was killed during the call. Greenware doesn't send it again by itself, because Clay may already have done it. Look in Clay for what the call would have changed. When the message names `gw client resolve-call`, record what you found with it. Then `gw retry <client>/<play>`. Until it is recorded, `gw retry` (with any flag) and `gw reopen` refuse with "Nothing was started", and nothing else starts the play either.
+
+If you can't tell whether it happened, record nothing. The play waits as long as you like, and Greenware sends nothing for it. Ask somebody who knows the workspace, or look again later.
+
+**What your answer does.** After "did not happen", the stage may send the call once more. After "happened", Greenware never sends the same call again by itself:
+
+- A workflow or an audience is looked up in Clay, by the id in your `--note` when it holds one (`--note 'It is wf_abc123'`), otherwise by its name. `gw` prints the one it found, and the stage uses only that one. If it is wrong, answer again before Build has worked on it.
+- For a step, a trigger, a group of steps, test rows or an edit, `gw clay` answers `alreadyDone` with your name and note, and with the id when Clay shows it. An edit may be sent again once a later edit of the same thing has worked.
+- The next run's prompt holds the call, your answer and your note.
+
+A play you stopped during such a call says the same after "Stopped by …". When there is no call to record (Clay holds a publish, or the ledger can't say which calls were made), the message ends with `gw retry <client>/<play> --looked <code>`. `gw retry` refuses without that code, and `gw reopen` takes it too. The code is for that one stop: another run has another.
 
 Test runs are paid for, so one without a clear answer stops here too: look for it in the workflow's runs in Clay. Creates that Greenware can find again by name, and publishing a workflow, don't stop here: Greenware reads Clay before it sends them again.
+
+### "recorded on … that it happened … but Clay now shows"
+
+```txt
+Build wasn't started: pat recorded on 2026-12-27 that it happened ("I think so") (`clay workflows create`), but Clay now shows nothing of it, so nothing is sent again by itself. If it didn't happen: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Build then makes its own, and leaves what is there alone. Then gw retry acme/lookalikes-01. If you can't tell, leave it: the play waits, and nothing is sent
+```
+
+Before the stage starts again, Greenware reads Clay for what the call made. The message says what it found, and prints the commands that settle it:
+
+- **Nothing**, or only one that **was there before this call**: the call never reached Clay, or what it made is gone. Record `did-not-happen`.
+- **A published workflow**, or one of which **Clay doesn't say whether it is published**: Greenware never takes it over, because Build would edit it and Publish would replace what runs. Record `did-not-happen`. If the message names a draft that you published yourself, that one stays as it is too.
+- **Several**, one of which **Clay doesn't say when it was created**, or one **created after this call had ended**: confirm the right one with `happened --use <id>`. If none is, record `did-not-happen`.
+- One with **another name**: Greenware doesn't use it. If it is what the call made and somebody renamed it, give it the first name again in Clay, then run the `--use` command. If not, record `did-not-happen`.
+- **One that nobody has confirmed**: Clay couldn't be read when you answered. Confirm it with the command, or record `did-not-happen`.
+
+Greenware reads Clay once more before it takes your next answer. The earlier ones stay in the ledger, and the last one counts. After "has worked on it since", the answer is final. A call of the play that Greenware can't read (an older one kept no trace of what it named) counts only when it came after your first answer.
+
+"was there before this call" goes by the creation time Clay gives, two minutes either way. If this computer's clock is further ahead than that, a workflow the call did make looks older. Record `did-not-happen`: Build makes a new one, and you can delete the unused draft in Clay.
+
+When the workflow a step, a trigger or test rows were for is no longer in Clay, Build starts and is told that nothing of it is left.
+
+"Greenware couldn't look it up" means that Clay didn't answer. Nothing was started; run `gw retry <client>/<play>` when it does.
+
+"Greenware didn't look it up" means that waiting won't help: the client's Clay workspace is pinned to another client too, or Clay answered for another workspace. The message names it and says what to do. The play's own files say "another client", because they go to git; your screen and `gw doctor` name it. [Give each client its own workspace](#workspace_shared-exit-78-or-is-already-pinned-to-client), then run the command again.
+
+For an edit, nothing in Clay says whether it was this call, so the answer is final. If the change isn't there, make it in Clay yourself, then `gw retry <client>/<play>`.
+
+### "An earlier create … timed out or answered unreadably"
+
+```txt
+Unconfirmed signal create named "Funding rounds": it holds "Funding rounds" (sig_abc123), created at a time Clay doesn't say, and Clay doesn't say when it was created. Nothing was done to it. If that is what the create made: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a happened --use sig_abc123. If it isn't: gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen. Then run this again.
+```
+
+A create of a field, a signal, a schedule, an alert, a routine, a workflow or an audience got no clear answer, and Clay now shows one of that name. Greenware takes it for the play's own only when Clay made it while the call could have been running, two minutes either way. The message says what doesn't fit: Clay doesn't say when it was created, it was created after the call had ended, or Greenware has no record of when the call was sent. Otherwise it may be yours, and `gw retire` would hide or pause it. Look at it in Clay, run the command that fits, then run the first command again. After `did-not-happen` it stays as it is, and the play makes its own if it still needs one.
+
+`--use` looks the id up in Clay first. "the create asked for one named …" or "Clay lists no … with the id" means that you named something else, so nothing was recorded.
+
+### "Greenware couldn't read what Clay calls … now"
+
+`gw retire` shows each thing under the name it has in Clay now, and next to it the one Greenware recorded when they differ. Clay didn't answer for this one, so nothing was changed. Run `gw retire <client>/<play>` again when Clay answers, and check the names before you add `--confirm`.
+
+An entry with no call to record says to give that one another name in Clay, if it isn't the play's.
+
+### "Greenware can't tell it from a new call"
+
+You recorded that a call happened, but an older Greenware sent it, or one on a computer with another factory secret. The ledger keeps none of a call's content, only a fingerprint made with that secret, so this Greenware can't tell whether the stage is about to send the same call. It starts nothing. Look in Clay for what the call made and remove it there, since the stage makes it again. Then run the `gw retry … --looked` command from the message.
 
 ### The board says "1 damaged play, not listed" or "Not opened"
 
@@ -2022,14 +2166,33 @@ One of that play's files, or one of its client's, can't be read. The line stays 
 
 The process that ran it was killed (a closed terminal, a timed-out Claude Code Bash call, a reboot). `gw status`, `gw board` and an open `gw watch` say `interrupted · <stage> stopped partway` within a second or two, and `gw show <client>/<play>` starts with "stopped partway through …: nothing is running it"; in `--json` its `status` is still `running`, with `run.state: "stale"`. The next `gw run` or the open board goes on with it, once per stage and within 24 hours; `gw retry <client>/<play>` does it now, and [`gw resume`](/reference/cli#gw-resume) does it for every play whose run died. The dead attempt closes as `interrupted`, which doesn't count against the retry budget, and the stage runs again. To avoid it, run long commands with `--detach` and then `gw wait <client>/<play>` ([long runs](/reference/cli#long-runs-detach-and-wait)).
 
+### A process has a play and no longer answers
+
+```txt
+gw: acme/lookalikes-01: pid 48213 on studio has it and no longer answers: its last sign of life was at 2026-12-27T09:14:02.118Z. Nothing else goes on while it has the play. It may still be working: a computer that slept during a Clay call looks the same. Look first: ps -o stat,etime,args -p 48213 (T is suspended). If it does nothing, end it: gw stop acme/lookalikes-01 --force --comment "<why>". That says whether a call to Clay has to be looked at before you go on
+```
+
+A `gw` process holds the play, is still there, and has stopped working: it was suspended with Ctrl-Z, or it hangs. No other `gw` takes the play from it, so nothing goes on. `gw run` without a play exits `3` for it, and `gw inbox` lists it. If you suspended it, `fg` in that terminal lets it go on. Otherwise look at the process with the `ps` command first. If it does nothing, stop the play with the `gw stop` command. When the process is on another computer, both have to run there: the message names it, and `gw stop` refuses from anywhere else.
+
+`gw stop` then says whether the run was in the middle of a change to Clay. If it was, look in Clay and record what you found with the command it names. Until then `gw retry`, `gw run`, `gw resume`, `gw reopen` and the board start nothing, because the stage would start over and send the change again (["may or may not have reached Clay"](#may-or-may-not-have-reached-clay)). Otherwise go on with `gw retry <client>/<play>`.
+
+"Is dated …, ahead of this computer's clock" means that a clock was changed since. Check the time on both computers first.
+
+gw watches the process for up to 45 seconds before it names it, longer than one that works needs to give a sign of life. One case it can't tell apart: a computer that slept during a Clay call. The process works on, but gives no sign of life until that call ends, at most 10 minutes later. So look before you stop it: `gw stop --force` ends it, whatever it is doing.
+
+### "a process gw can't name (… can't be read)"
+
+The play's lock file is there and `gw` can't read it, so it can't tell which process has the play. Usually another user on this computer started it: run `gw` as that user, or make the file readable. While the file is still being written, the play counts as running. Once nothing has written it for 11 minutes, `gw run` says "Make that file readable" and exits `3`. Remove the file only when no `gw` runs that play (`ps aux | grep gw`).
+
 ### `gw resume` left a play
 
 It goes on only with runs that died, and prints why it left each other play:
 
-- "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown.
+- "pid … is running it" or "… runs it (last heartbeat …)": another process has it. If that computer is gone, run `gw resume` again two minutes after the heartbeat shown, or up to 11 when it was in a long Clay call.
 - "waits for your decision at Gate …" or "waits for you": it needs an answer, not a run. `gw show <client>/<play>` has the command.
-- "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back.
-- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now.
+- "a person stopped it" or "a person stopped its run with Ctrl-C": `gw retry <client>/<play>` when you want it back. When it goes on with "may or may not have reached Clay", [look in Clay first](#may-or-may-not-have-reached-clay).
+- "goes on by itself: Waiting until …": it [waits](/guides/running-plays#when-a-play-waits-by-itself) for something that passes with time. Nothing to do; `gw run <client>/<play>` tries now. "The process that sat the wait out was gone, so another one does now" means `gw resume` just started one.
+- "Waiting until …. No process sits that wait out, and none could be started": it won't go on by itself. Fix the reason in brackets, or run the `gw run` command it names once that time has passed.
 - "ready, and no run of it died": nobody started it, or it was left for you to start. `gw run <client>/<play>`.
 - "damaged …": its `state.json` can't be read, or its signature doesn't verify. Restore the file from git, or move the play's folder aside; the command exits `1` until then.
 - "… stopped partway at …. That is more than 24 hours ago": it isn't started again by itself. `gw retry <client>/<play>`.
@@ -2045,7 +2208,11 @@ Greenware itself hit an error while running a stage or moving the play to the ne
 
 ### `gw inbox` says a play "was interrupted, and nothing is running it"
 
-Its run was stopped (Ctrl-C, a closed terminal, a killed process) and the play is `ready`, so it goes on only when something runs it. Run the command under the line: `gw run <client>/<play> --detach`, or with Herdr `gw herdr open <client>/<play>`. The stage that was cut short runs again; finished stages don't. A play that is `ready` because you approved with `--no-run`, or that hasn't started yet, is waiting its turn and isn't listed.
+Its run was stopped (Ctrl-C, a closed terminal, a killed process) and the play is `ready`, so it goes on only when something runs it. Run the command under the line: `gw run <client>/<play> --detach`, or with Herdr `gw herdr open <client>/<play>`. The stage that was cut short runs again; finished stages don't. A play that is `ready` because you approved with `--no-run`, or that waits for the next `gw run`, is waiting its turn and isn't listed.
+
+### `gw inbox` says a play "hasn't started, and nothing is running it"
+
+Only with Herdr, where a play's tab runs it: the play has been `ready` for more than a minute and no process runs it, because its tab was closed, its viewer ended, or its window never came up. `gw status` and the board say `not started · nothing is running <Stage>`. Run `gw herdr open <client>/<play>`, press `r` on the board, or run `gw retry <client>/<play>` again.
 
 ### A play says `ready · Interrupted: …` and `gw retry` refused it
 
@@ -2491,10 +2658,10 @@ gw: Nothing was approved: "We can't share this" isn't a plain yes, and approving
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 This plan would check itself against a list of past results (A2), and none is on file. If you have none, say so: type "We have no past results". …
-If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…
+If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
 ```
 
-The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the last command: it keeps your words as the reason. If you meant something else, send the plan back with the `gw reject` command in the message.
+The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: it keeps your words as the reason. When your words ask something, or say no or wait, it has `<why there are none>` for you to fill in, because Gate B quotes the reason as yours. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
 
 ### "Gate A needs gold data"
 
@@ -2610,7 +2777,7 @@ It isn't exact. A name without an owner ID nearby isn't noticed, and neither is 
 build/graph.json names the client's reps, and Greenware couldn't keep it out of git, because it can't write plays/acme/p-01/.gitignore. Leave it out of what you commit. Greenware tries again whenever the play goes on or is shown
 ```
 
-`build/graph.json` is Greenware's record of what was built, and the factory's `.gitignore` lets it in. When a step's name or description names a rep, Greenware lists it in the play folder's own `.gitignore`, and here it couldn't write that file: a folder or a read-only disk is in the way, say. The play goes on. Make the file writable and run `gw show <client>/<play>`: the message is gone once the file is on the list. Until then, `git add` would take it.
+`build/graph.json` is Greenware's record of what was built, and the factory's `.gitignore` lets it in. When a step's name or description names a rep, Greenware lists it in the play folder's own `.gitignore`, and here it couldn't write that file: a folder or a read-only disk is in the way, say. The play goes on. Make the file writable and run `gw show <client>/<play>`: the message is gone once the file is on the list. Until then, `git add` would take it. With saving to git on, `gw` doesn't save the play until then, and the message says that too.
 
 `Greenware can't tell whether build/graph.json names the client's reps` means that it couldn't read the client's rep list. The reason follows. Put the list right, then run `gw show <client>/<play>`.
 

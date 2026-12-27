@@ -4,9 +4,12 @@
  * files, a file with a login, a key, contacts or rows of data in it, and one that is damaged or was changed by hand.
  * It never stops the play, and says which file, why, and what to do about it.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { decided, ignoredBy } from "../cli/git-asked.ts";
 import { OLD_LOG, readyToCommit } from "../cli/private-files.ts";
 import { SIGNED_RECORDS } from "./artifacts.ts";
+import { BUILT_GRAPH } from "./built-graph.ts";
 import type { Factory } from "./factory.ts";
 import { gateArtifacts } from "./gates.ts";
 import { readFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
@@ -16,6 +19,7 @@ import { neededFiles } from "./needed-files.ts";
 import { lessonsPath } from "./next-time.ts";
 import { pipelineFor, stageDef } from "./pipeline.ts";
 import { indexPath } from "./play-card.ts";
+import { graphLoose, graphSaid } from "./play-reps.ts";
 import { SAVED_PLAY_FILES, SAVED_PLAY_SAMPLES } from "./play-files.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
 import { printable } from "./printable.ts";
@@ -39,13 +43,28 @@ export function checkIgnores(f: Factory, git: FactoryGit, ref: PlayRef, here: re
     const at = `line ${line} of ${printable(file.startsWith(git.privateDir) ? git.excludeFile : file)} (${printable(pattern)})`;
     lines.set(at, [...(lines.get(at) ?? []), path.startsWith(dir) ? path.slice(dir.length) : path]);
   }
-  if (!lines.size) return;
+  if (!lines.size) return checkGraph(f, ref);
   // A line gw wrote itself (kept-out.ts) is over one file that is there, and never one a stage needs.
   const listed = keptOutOfGit(playDir(f, ref));
   const names = (files: readonly string[]) => files.length === 1 && listed.includes(files[0]!);
   const all = [...lines].map(([at, files]) => `${at} keeps ${files.slice(0, 3).join(", ")}${files.length > 3 ? ` and ${files.length - 3} more` : ""} out of git${names(files) ? ", which gw added because the file names the client's sales reps" : ""}`);
   const first = [...lines.values()].some(names) ? "take the reps out of the file if git shouldn't have them, " : "";
   throw new HeldBack(`a play is saved whole or not at all, and ${all.slice(0, 3).join("; ")}${all.length > 3 ? `; and ${all.length - 3} more lines` : ""}. To save it, ${first}delete ${all.length === 1 ? "that line" : "those lines"} and run gw save ${refString(ref)}`, `gw save ${refString(ref)}`);
+}
+
+/** The record of what was built that names a rep and that no line keeps out: gw couldn't add one, or can't read who the reps are. */
+function checkGraph(f: Factory, ref: PlayRef): void {
+  if (!existsSync(join(playDir(f, ref), BUILT_GRAPH))) return;
+  let play: PlayState;
+  try {
+    play = loadPlay(f, ref);
+  } catch {
+    return; // check() names the damaged file
+  }
+  const loose = graphLoose(f, play);
+  if (!loose) return;
+  const again = `gw save ${refString(ref)}`;
+  throw new HeldBack(`a play is saved whole or not at all, and ${graphSaid(f, ref, loose)}. To save it, ${loose.why ? "put the client's rep list right" : "make that file one gw can write"} and run ${again}`, again);
 }
 
 const isOver = (play: PlayState): boolean => play.status === "done" || play.status === "retired";
