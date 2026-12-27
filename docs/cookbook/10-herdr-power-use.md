@@ -80,7 +80,7 @@ herdr:
   maestro: true
 ```
 
-Herdr by day, headless by night: `GW_RUNNER=headless` overrides `runner:` for one command, so cron can drive the same factory (see [Headless in cron and CI](09-headless-cron-and-ci.md)). Don't drive the same play from both at once. A play has one viewer, and the cron script skips while its own last run holds the lock, but it can't see a Herdr viewer.
+Herdr by day, headless by night: `GW_RUNNER=headless` overrides `runner:` for one command, so cron can drive the same factory (see [Headless in cron and CI](09-headless-cron-and-ci.md)). Don't drive the same play from both at once. If a Herdr viewer is already running the play, the cron run exits `4` and changes nothing.
 
 ## Failure modes
 
