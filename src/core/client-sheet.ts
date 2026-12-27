@@ -1,6 +1,7 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { basename, join } from "node:path";
+import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
+import { clearOldCopies, onCopy } from "./client-copy.ts";
 import { type ClientPart, factsHash, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
@@ -9,7 +10,7 @@ import { constraintFingerprint } from "./decisions.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { conceptSays, isMeaning, meaningsSnapshot } from "./field-meanings.ts";
 import { fieldMapFingerprint, loadFieldMap } from "./fields.ts";
-import { appendJsonl, closest, nowIso, sha256, writeAtomic, writeJson } from "./fsutil.ts";
+import { appendJsonl, closest, nowIso, removeFile, sha256, writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
 import { bootId, hostName, procStartTime, sameProcess } from "./lease.ts";
 import { listPlays, refString } from "./play.ts";
@@ -123,6 +124,7 @@ function wellRead(f: Factory, clientId: string, part: ClientPart): boolean {
  */
 export async function collectSheet(f: Factory, clientId: string, opts: { parts?: readonly ClientPart[]; onlyMissing?: boolean } = {}): Promise<void> {
   const client = loadClient(f, clientId);
+  clearOldCopies(f);
   for (const part of opts.parts ?? clientParts()) {
     if (opts.onlyMissing && wellRead(f, clientId, part)) continue;
     let problems: string[];
@@ -281,7 +283,8 @@ export function parseCorrections(sheet: ClientSheet, typed: readonly string[]): 
 /** The client's own files a part may write: what a failed approval puts back. Its login, spend and workspace facts are never touched. */
 const NOT_ROLLED_BACK = new Set(["ledger.jsonl", "resources.json", "workspace.json", "client.yaml"]);
 function filesOf(dir: string): Map<string, string> {
-  return new Map(readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isFile() && !NOT_ROLLED_BACK.has(e.name) ? [[e.name, readFileSync(join(dir, e.name), "utf8")] as [string, string]] : [])));
+  const isFile = (e: Dirent) => e.isFile() || (e.isSymbolicLink() && !!statSync(join(dir, e.name), { throwIfNoEntry: false })?.isFile());
+  return new Map(readdirSync(dir, { withFileTypes: true }).flatMap((e) => (isFile(e) && !NOT_ROLLED_BACK.has(e.name) ? [[e.name, readFileSync(join(dir, e.name), "utf8")] as [string, string]] : [])));
 }
 
 /** What Gate A binds besides the play's own files (gateFingerprint): when it moves, an approval given before is asked for again. */
@@ -315,24 +318,10 @@ export interface Yes {
 
 /**
  * What approving with these corrections would save, or the error it would stop on. It runs the whole approval on a copy
- * of the client's folder, so a person can be shown the result before the yes and nothing of theirs is touched.
+ * of the client's folder (client-copy.ts), so a person can be shown the result before the yes and nothing of theirs is touched.
  */
-export function previewSheet(f: Factory, clientId: string, a: Yes): SheetOutcome {
-  const scratch = join(f.root, ".greenware");
-  mkdirSync(scratch, { recursive: true });
-  const root = mkdtempSync(join(scratch, "preview-"));
-  try {
-    const from = clientDir(f, clientId);
-    // Never a hidden entry: the client's Clay login is one.
-    cpSync(from, join(root, "clients", clientId), { recursive: true, filter: (path) => path === from || !basename(path).startsWith(".") });
-    for (const part of ["client-readings", "client-sheets"]) {
-      for (const name of [clientId, `${clientId}.json`]) if (existsSync(join(scratch, part, name))) cpSync(join(scratch, part, name), join(root, ".greenware", part, name), { recursive: true });
-    }
-    return approveSheet({ ...f, root }, clientId, a);
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}
+export const previewSheet = (f: Factory, clientId: string, a: Yes): SheetOutcome =>
+  onCopy(f, clientId, ["client-readings", "client-sheets"], (copy) => approveSheet(copy, clientId, a));
 
 /** How every line would read after a yes without corrections, or null when that yes wouldn't go through. */
 function plainYes(f: Factory, clientId: string, a: Yes): Map<string, string> | null {
@@ -411,7 +400,7 @@ export function approveSheet(f: Factory, clientId: string, a: Yes): SheetOutcome
       return { kind: "approved", sheet: buildSheet(f, clientId, parts), corrected, moved, same: [...corrections.keys()].filter((key) => !corrected.some((c) => c.key === key)), asksAgain: reopened() };
     } catch (e) {
       // One yes, one change: a part that refused its correction undoes the parts before it.
-      for (const [name, text] of filesOf(dir)) if (!before.has(name)) rmSync(join(dir, name));
+      for (const [name, text] of filesOf(dir)) if (!before.has(name)) removeFile(join(dir, name));
         else if (before.get(name) !== text) writeAtomic(join(dir, name), before.get(name)!);
       for (const [name, text] of before) if (!existsSync(join(dir, name))) writeAtomic(join(dir, name), text);
       throw e;

@@ -310,7 +310,7 @@ The first command finishes the move. The second stops both plays.
 - "lines are missing or undone further down": `gw doctor --fix` adds them at the end of the factory's `.gitignore`, where they win over any earlier line, and changes nothing else.
 - "delete line 2 of clients/acme/.gitignore (!.clay/)": a `.gitignore` in a folder below lets them back in, and no line in the factory's own file can undo that. Delete the line it names.
 - ".gitignore is a link": git doesn't read a `.gitignore` through a link. The command it prints puts the file itself there; `--fix` never writes through the link.
-- "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`.
+- "keeps the client's Clay login among its other files": `clayConfigHome` in that `client.yaml` is the client's own folder. Set it to `.clay` and run `gw client login <client>`. Until then gw also refuses to show what a correction on the client sheet would save, because it works that out on a copy of the folder and never copies a login.
 - "git already has …": the file was committed or added before. The command takes it out of git and leaves it on disk. If it was ever pushed, sign in again so the old login stops working.
 
 ### "… would put …'s Clay login in …, where git would commit it"
@@ -1652,21 +1652,23 @@ The plan cuts by part of a field meaning a person approved, or counts a value th
 
 `gw client approve` stopped partway, because its process was killed or the computer went off. Some of its lines may be saved, and nothing records that anybody approved them. The page under the message is what holds now: read it, correct it and approve it. `gw client status` and `gw idea` say it too. The message goes away once an approval goes through; one that is refused doesn't count.
 
-### Gate A says "… so gw can't tell whether it uses the values a person approved"
+### Gate A says "… so gw can't tell whether it uses the approved values"
 
 Nothing failed. The play's cut compares a field with an approved meaning in a way gw doesn't read (`contains`, `opportunities.count(…) > 0`, a function, a field name in quotes, a query that isn't complete), so a person has to. Compare the cut with that field's line in the play's `client-facts.md`. `"Won" is not a value "Stage" held when it was read` is a line of the same kind: a typo, or a stage added since (`gw client refresh <client>`).
 
 Only a [few exact shapes](/guides/onboarding#what-a-play-does-with-a-field-meaning) pass without a line, so a line doesn't mean the cut is wrong:
 
 - `cuts by "Stage": takes "Proposal" only`: check that this is what the play is for. `keeps out` is the same for a cut that leaves companies out, and `in one of 2 separate conditions on deals` means that the cut asks about deals more than once, each time about any deal of the company.
-- `"Is Won" was on for exactly the client's closed-won deals when gw last counted (2026-12-20)`: the cut leans on the CRM's own flag, which fitted on that date. `gw client refresh <client>` counts again for the next play.
-- `"Is Won" doesn't fit the client's closed-won deals (counted 2026-12-20): on for 6 of 20 "Demo" deals (0 of 20 on 2026-12-01)`: somebody has set or cleared the flag since the sheet was approved, or it never fitted. Have the plan use the stage values instead, or correct the sheet.
-- `uses "Is Closed Won" (…), which nobody compared with the approved values`: another deal field (any but the close date, created date, amount and owner), or another record's field that holds an approved value. It may say how a deal stands in its own way. Have the plan use the approved stage values, unless you know that the field is right.
+- `"Is Won" fitted exactly the client's closed-won deals (counted 2026-12-20)`: the cut leans on the CRM's own flag, which fitted on that date. `gw client refresh <client>` counts again for the next play.
+- `"Is Won" doesn't fit the client's closed-won deals (counted 2026-12-20): on for 6 of 20 "Demo" deals, changed since approval`: somebody has set or cleared the flag since the sheet was approved. Without the last three words, it never fitted. Have the plan use the stage values instead, or correct the sheet.
+- `uses "Is Closed Won" (…), which nobody compared with the approved values`: another deal field (any but the close date, created date, amount and owner), or another record's field compared with an approved value or a deal's outcome (`last_deal_status = "won"`). It may say how a deal stands in its own way. Have the plan use the approved stage values, unless you know that the field is right.
 - `a deal field gw doesn't know the name of`: the field wasn't in the client's last reading. Run `gw client refresh <client>`, then plan again.
 - `lets in "Signed" (9 deals): nobody has said whether that is won, lost or open`: a play that keeps customers out lets these in. If they were won, `gw client approve … --correct "fields.closed_won=Closed Won, Signed"`, then start the play again. `lets in "Do Not Email" (7 people): nobody has said what that value means` is the same for another field, for a value that is new since you approved the sheet: `gw client sheet <client>` shows the line to correct.
-- `keeps out "Closed Won" only in part: … decides who, and the rest get in`: another condition stands beside the values, so customers who don't meet it are reached. Have the plan leave that condition out, unless this is what the play is for.
+- `lets in "Closed Won" in part: … decides who`: another condition stands beside the values, so customers who don't meet it are reached. Have the plan leave that condition out, unless this is what the play is for.
 - `lets in people a person approved as do not contact`: the audience holds people who opted out. If the play is meant to leave them out, its row in the plan has the role `suppression`, which has no such line.
-- `4,000 of 4,935 people have no "Email Preference", and Greenware doesn't know whether Clay lets a blank through here`: compare the audience's count with what you expect before you approve.
+- `… decides who is left out, and everyone else still gets in`: a list the play leaves out stops early (`limit 10`) or asks for more than the approved values (`region = "EMEA"`). Have the plan take that out.
+- `nobody has said which of its values mean "do not contact"`: the client's map names this field, and no values of it are approved. Name them with `gw client approve … --correct 'fields.do_not_contact_value="1"'` on the client's sheet, or map a yes/no field.
+- `leaves values out by "Email Preference", blank for 4,000 of 4,935 people: Greenware doesn't know whether Clay lets a blank through`: compare the audience's count with what you expect before you approve.
 - `lets in every value of "DNC Code" that gw didn't read`: the field holds numbers, or more values than gw reads, so a new code that means the same wouldn't be noticed.
 
 Approve if the cut is right, or `gw reject … --gate A --comment "…"` with what it should say.

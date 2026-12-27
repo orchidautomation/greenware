@@ -243,7 +243,7 @@ prereqs.json "[GREENWARE] won" leaves out "Contract Signed", but the client's cl
 That line is the only way for a play to mean something else, and you read it at Gate A next to what the cut leaves out. A saved segment or a search has no plan, so it gives the reason as `departsFrom` in `segment.json` or `search.json`. When gw can't tell what a cut does with a field, it refuses nothing and says so at Gate A:
 
 ```txt
-prereqs.json "[GREENWARE] won" compares `stage contains "Won"` in a way gw doesn't read, so gw can't tell whether it uses the values a person approved: compare it with "Stage" in client-facts.md.
+prereqs.json "[GREENWARE] won" compares `stage contains "Won"` in a way gw doesn't read, so gw can't tell whether it uses the approved values: see "Stage" in client-facts.md.
 ```
 
 The same goes for a saved audience the plan reuses by its id: Gate A shows its filter when it compares one of these fields.
@@ -251,19 +251,27 @@ The same goes for a saved audience the plan reuses by its id: Gate A shows its f
 A plan may also cut by the CRM's own flag, alone or beside the values (`stage = "Closed Won" or is_won = true`). The flag can change on any deal without the stage changing, so gw never passes such a cut in silence. If the counts you approved, and the latest ones, show that it picks other deals, the plan fails. Otherwise Gate A has a line with what the flag was on for in the latest count:
 
 ```txt
-prereqs.json "[GREENWARE] won" (also plan.md) cuts by `is_won = true`: "Is Won" was on for exactly the client's closed-won deals when gw last counted (2026-12-20).
+prereqs.json "[GREENWARE] won" (also plan.md) cuts by `is_won = true`: "Is Won" fitted exactly the client's closed-won deals (counted 2026-12-20).
 ```
 
-When deals moved since you approved the sheet, the line names each stage and both counts: `on for 6 of 20 "Demo" deals (0 of 20 on 2026-12-01)`.
+When it doesn't fit, the line names the stages: `on for 6 of 20 "Demo" deals, changed since approval`.
+
+A line has about 40 words at most, and says first who gets in. A cut with more to say gets a second line that starts with `also:`. Of a long list it shows the five values with the most records and how many more there are: `gw client sheet <client> --all` lists every one with its count.
 
 A cut that keeps customers, won deals or do-not-contact people out has a line for whoever still gets in:
 
 ```txt
 prereqs.json "[GREENWARE] prospects" cuts by "Email Preference": lets in "Do Not Email" (7 people): nobody has said what that value means.
-prereqs.json "[GREENWARE] prospects" cuts by "Stage": keeps out "Closed Won" only in part: `close_date >= today() - interval 45 day` decides who, and the rest get in.
+prereqs.json "[GREENWARE] prospects" cuts by "Stage": lets in "Closed Won" in part: `close_date >= today() - interval 45 day` decides who.
 ```
 
-The first is a value that came into Clay after you approved the sheet, or a stage you left unclear. The second is a condition beside the values: every customer won more than 45 days ago gets in. An audience the plan marks as `suppression` is read the other way round: who isn't in it gets in.
+The first is a value that came into Clay after you approved the sheet, or a stage you left unclear. The second is a condition beside the values: every customer won more than 45 days ago gets in. An audience the plan marks as `suppression` is read the other way round: who isn't in it gets in. So `limit 10`, or one more condition such as `region = "EMEA"`, has a line there: `… decides who is left out, and everyone else still gets in`.
+
+A **yes/no field** you mapped as the customer or do-not-contact field is held to the same rules, with "yes" as its approved value. `opted_out != true` and `opted_out = false` both keep those people out. A mapped field nobody approved values of, such as a number code, gets one line in every play that uses it, until you name them on the sheet:
+
+```txt
+prereqs.json "[GREENWARE] prospects" cuts by "DNC Code" (`dnc_code = "1"`): nobody has said which of its values mean "do not contact", so gw can't check it.
+```
 
 A cut passes without a line only in a few exact shapes:
 
@@ -271,7 +279,7 @@ A cut passes without a line only in a few exact shapes:
 - one `not opportunities.exists(stage in (…))` with those values and nothing beside them
 - for a customer, do-not-contact or new-business field, one `in`, `=`, `not in` or `!=` on the counted records, or one `in` or `=` inside an `exists`, with exactly the approved values, and nothing beside them inside a `not`
 
-Even those have a line when somebody a person never decided about gets past them, or when the audience is made of do-not-contact people. Other conditions must be joined with `and`. Of the deal fields they may use only the close date, the created date, the amount and the owner. Every other deal field is named in the line (`It also uses "Win/Loss" (…)`), and so is a company or person field compared with an approved value (`last_deal_stage = "Closed Won"`). Every other cut that touches a settled field has one line that says what it takes. A play about deals at one open stage gets `cuts by "Stage": takes "Proposal" only.`
+Even those have a line when somebody a person never decided about gets past them, or when the audience is made of do-not-contact people. Other conditions must be joined with `and`. Of the deal fields they may use only the close date, the created date, the amount and the owner. Every other deal field is named in the line (`It also uses "Win/Loss" (…)`), and so is a company or person field compared with an approved value or a deal's outcome, in any capitals or as a pattern (`last_deal_stage = "Closed Won"`, `last_deal_stage like "%won%"`). Every other cut that touches a settled field has one line that says what it takes. A play about deals at one open stage gets `cuts by "Stage": takes "Proposal" only.`
 
 ### The rules plays follow
 

@@ -1,11 +1,11 @@
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse, stringify } from "yaml";
 import { z } from "zod";
 import { clayText } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { isSharedLedgerField } from "./field-budget.ts";
-import { nowIso, readFile, writeAtomic, zodIssues } from "./fsutil.ts";
+import { nowIso, readFile, removeFile, writeAtomic, zodIssues } from "./fsutil.ts";
 import { edgeSource, edgeTarget } from "./plan-graph.ts";
 import { FieldConcept, type Prereqs } from "./schemas.ts";
 import { conflictLine, confirmSaved, withClientLock } from "./standards.ts";
@@ -284,7 +284,7 @@ function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accep
   const path = proposalPath(f, clientId);
   if (!existsSync(path)) throw new FactoryError(`No fields.proposed.yaml to ${action}: run \`gw client research ${clientId}\` first.`);
   if (action === "discard") {
-    rmSync(path);
+    removeFile(path);
     return "discarded fields.proposed.yaml; fields.yaml is unchanged";
   }
   if (process.env.GW_STAGE || process.env.GW_PLAY) throw new FactoryError("accepting a field map needs a person at the terminal, outside a play stage.");
@@ -302,7 +302,7 @@ function resolveFieldProposalLocked(f: Factory, clientId: string, action: "accep
     saveFieldMap(f, clientId, map);
     confirmSaved(clientId, "fields.yaml", "the accepted proposal", map, loadFieldMap(f, clientId));
   }
-  if (!page || Bun.deepEquals(page.shown, waiting)) rmSync(path); // a newer one waits to be shown
+  if (!page || Bun.deepEquals(page.shown, waiting)) removeFile(path); // a newer one waits to be shown
   return adopted.length ? `accepted fields.proposed.yaml into fields.yaml: ${adopted.join("; ")}` : "fields.yaml already decides everything proposed; removed fields.proposed.yaml";
 }
 

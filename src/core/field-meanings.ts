@@ -75,8 +75,14 @@ const MeaningsFile = z.object({ versions: z.array(z.object({ at: z.string(), by:
 
 /** What a play's context holds: the one version it goes by, each meaning with what gw counted since (`counted`) when it read Clay again. */
 const Counted = Meaning.pick({ seen: true, truncated: true, blank: true, leftOut: true, asOf: true });
+/** A field the client's map gives a meaning by itself. `yesNo`: on is the approved value. Otherwise a person has to say which values count. */
+const Mapped = z.object({ entityType: z.enum(ENTITIES), field: FieldRef, yesNo: z.boolean(), on: z.number().optional(), off: z.number().optional(), of: z.number().optional(), asOf: z.string().optional() });
+export type Mapped = z.infer<typeof Mapped>;
 export const MeaningsSnapshot = z.object({
-  approvedAt: z.string(),
+  /** Absent: only the field map is approved. */
+  approvedAt: z.string().optional(),
+  /** By meaning: the field `fields.yaml` names for it, where no values are approved in `meanings`. */
+  mapped: z.record(z.string(), Mapped).optional(),
   meanings: z.record(z.string(), Meaning.extend({ counted: Counted.optional() })),
   /** The name and type of every deal field, so a line can name `audf_t1` and a plain date can be told from the rest. Absent: nobody read them here. */
   dealFields: z.array(DealField).optional(),
@@ -97,7 +103,7 @@ const Reading = z.object({
   collectedAt: z.string(),
   meanings: z.record(z.string(), Meaning.extend({ problem: z.string().optional(), ask: Choice.optional() })),
   /** How many records a yes/no field is on for, by concept. */
-  on: z.record(z.string(), z.object({ on: z.number().int().nonnegative(), of: z.number().int().nonnegative(), wonButOff: z.number().int().nonnegative().optional() })).default({}),
+  on: z.record(z.string(), z.object({ on: z.number().int().nonnegative(), off: z.number().int().nonnegative().optional(), field: z.string().optional(), of: z.number().int().nonnegative(), wonButOff: z.number().int().nonnegative().optional() })).default({}),
   /** Fields the workspace has, so an approved meaning whose field is gone is noticed. Null for an entity that couldn't be read. */
   fields: z.record(z.string(), z.array(z.string()).nullable()).default({}),
   dealFields: z.array(DealField).optional(),
@@ -147,16 +153,25 @@ export function loadMeanings(f: Factory, clientId: string): Meanings | null {
   return loadFile(f, clientId)?.versions.at(-1)?.meanings ?? null;
 }
 
-/** The meanings in force at `at` (a play's start), as its stages read them. Null when none were approved by then. */
+/** The meanings in force at `at` (a play's start), as its stages read them. Null when nothing about its fields was approved by then. */
 export function meaningsSnapshot(f: Factory, clientId: string, at: string): z.infer<typeof MeaningsSnapshot> | null {
   const version = loadFile(f, clientId)?.versions.filter((v) => v.at <= at).at(-1);
-  if (!version) return null;
   const map = loadFieldMap(f, clientId);
   const reading = loadReading(f, clientId);
+  const mapped = Object.fromEntries(Object.entries(MEANT_BY).flatMap(([key, concept]): Array<[string, Mapped]> => {
+    const e = map[concept];
+    if (!isMapped(e) || stillMapped(key, version?.meanings[key], map)?.values.length) return [];
+    const counted = reading?.on[concept];
+    const on = counted?.field === e.id ? counted : undefined;
+    const yesNo = isYesNo(e.dataType) || !!on;
+    return [[key, { entityType: e.entityType, field: { id: e.id, name: clayText(e.name) || e.id }, yesNo, ...(yesNo && on ? { on: on.on, of: on.of, ...(on.off === undefined ? {} : { off: on.off }), asOf: reading!.collectedAt } : {}) }]];
+  }));
+  if (!version && !Object.keys(mapped).length) return null;
   return {
-    approvedAt: version.at,
+    ...(version ? { approvedAt: version.at } : {}),
+    ...(Object.keys(mapped).length ? { mapped } : {}),
     ...(reading?.dealFields ? { dealFields: reading.dealFields } : {}),
-    meanings: Object.fromEntries(Object.entries(version.meanings).filter(([key, m]) => stillMapped(key, m, map)).map(([key, m]) => {
+    meanings: Object.fromEntries(Object.entries(version?.meanings ?? {}).filter(([key, m]) => stillMapped(key, m, map)).map(([key, m]) => {
       const now = reading && Object.values(reading.meanings).find((x) => oneField(x, m));
       return [key, now && now.asOf > m.asOf ? { ...m, counted: Counted.parse(now) } : m];
     })),
@@ -179,7 +194,8 @@ interface WorkspaceField extends FieldRef {
   dataType: string;
 }
 const FieldList = z.object({ data: z.array(z.object({ id: z.string(), name: z.string(), dataType: z.string().default("unknown") })) });
-const isFlag = (x: WorkspaceField) => /^(?:boolean|checkbox)$/.test(x.dataType);
+const isYesNo = (dataType: string) => /^(?:boolean|checkbox)$/i.test(dataType);
+const isFlag = (x: WorkspaceField) => isYesNo(x.dataType);
 const named = (x: WorkspaceField, re: RegExp) => [x.id, x.name].some((s) => re.test(terms(s)));
 
 /** Everything this part's page is made from, read once: what a yes saves comes from here, not from the files as they are by then. */
@@ -356,12 +372,13 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
     if (isFlag(field)) {
       // A customer flag is worth what it agrees with: companies with a won deal that it leaves off are named.
       const won = concept === "customer" && entry.entityType === "companies" ? meanings.closed_won : undefined;
-      const [yes, all, wonAll, wonOn] = await count([
+      const [yes, off, all, wonAll, wonOn] = await count([
         `count from ${entry.entityType} where ${field.id} = true`,
+        `count from ${entry.entityType} where ${field.id} = false`,
         `count from ${entry.entityType}`,
         ...(won?.values.length ? ["", ` and ${field.id} = true`].map((and) => `count from companies where opportunities.exists(${won.field.id} in (${won.values.map((v) => JSON.stringify(v)).join(", ")}))${and}`) : []),
       ]);
-      if (yes != null && all != null) on[concept] = { on: yes, of: all, ...(wonAll != null && wonOn != null ? { wonButOff: Math.max(0, wonAll - wonOn) } : {}) };
+      if (yes != null && all != null) on[concept] = { field: field.id, on: yes, of: all, ...(off != null ? { off } : {}), ...(wonAll != null && wonOn != null ? { wonButOff: Math.max(0, wonAll - wonOn) } : {}) };
     } else if (!/^(?:text|select|single_select|unknown)$/.test(field.dataType)) {
       // Its values aren't listed, so a person has to name the ones that count: `truncated` lets them, in double quotes.
       const none = meaning({ entityType: entry.entityType, field, seen: [], blank: 0, leftOut: 0, truncated: true }, []);

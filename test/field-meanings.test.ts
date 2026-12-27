@@ -6,8 +6,8 @@ import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, refreshShe
 import { prepareStageContext } from "../src/core/context.ts";
 import { clayText, showable } from "../src/core/client-text.ts";
 import { clientDir, loadClient } from "../src/core/factory.ts";
-import { checkFieldMeanings, checkSettledQuestions, meaningsIn } from "../src/core/field-meaning-checks.ts";
-import { collectFieldMeanings, fieldsPart, loadMeanings, type Meaning } from "../src/core/field-meanings.ts";
+import { checkFieldMeanings, checkSettledQuestions, meaningLines, meaningsIn } from "../src/core/field-meaning-checks.ts";
+import { collectFieldMeanings, fieldsPart, loadMeanings, type Meaning, meaningsSnapshot } from "../src/core/field-meanings.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import type { QuestionsFile } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -229,6 +229,30 @@ test("a corrected concept goes to fields.yaml, its one home", async () => {
   approve();
   expect(readFileSync(join(clientDir(t.f, "acme"), "fields.yaml"), "utf8")).toContain("audf_old");
   expect(existsSync(join(clientDir(t.f, "acme"), "fields.proposed.yaml"))).toBe(false);
+});
+
+test("a yes/no or number field the client's map names reaches a play, with or without an approved sheet", async () => {
+  const map = (concept: string, entityType: string, id: string, name: string, dataType: string) => `  ${concept}:\n    entityType: ${entityType}\n    id: ${id}\n    name: ${name}\n    dataType: ${dataType}\n`;
+  const customer = map("customer", "companies", "audf_customer", "Active Customer", "boolean");
+  const fields = (name: string, ...entries: string[]) => writeFileSync(join(clientDir(t.f, "acme"), name), `fields:\n${entries.join("")}`);
+  const customers = { entityType: "companies", field: { id: "audf_customer", name: "Active Customer" }, yesNo: true };
+  expect(meaningsSnapshot(t.f, "acme", "9999")).toBeNull();
+  // Decided by hand, and nothing counted.
+  fields("fields.yaml", customer, map("do_not_contact", "people", "dnc_code", "DNC Code", "number"));
+  expect(meaningsSnapshot(t.f, "acme", "9999")).toEqual({ mapped: { customer_value: customers, do_not_contact_value: { entityType: "people", field: { id: "dnc_code", name: "DNC Code" }, yesNo: false } }, meanings: {} } as never);
+  const early = play("early");
+  expect(plan(early.dir, 'audf_customer != true or headcount > 5')).toEqual([]);
+  expect(meaningLines(early.dir).join("\n")).toContain('cuts by "Active Customer": lets in customers in part: `headcount > 5` decides who');
+  // Proposed and approved on the sheet, with its counts. A proposal alone is nobody's answer.
+  writeFileSync(join(clientDir(t.f, "acme"), "fields.yaml"), "fields: {}\n");
+  fields("fields.proposed.yaml", customer);
+  await collectSheet(t.f, "acme");
+  expect(meaningsSnapshot(t.f, "acme", "9999")).toBeNull();
+  approve();
+  expect(meaningsSnapshot(t.f, "acme", "9999")!.mapped).toEqual({ customer_value: { ...customers, on: 0, off: expect.any(Number), of: 3, asOf: expect.any(String) } } as never);
+  const { dir } = play("later");
+  expect(plan(dir, "not (audf_customer = true and headcount > 5)")).toEqual([]);
+  expect(meaningLines(dir).join("\n")).toContain("lets in customers in part");
 });
 
 test("a field that couldn't be read is named, and a workspace without deals is only a gap", async () => {

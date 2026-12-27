@@ -16,7 +16,8 @@ export type Condition =
 
 /** One comparison of a field. */
 export type Test =
-  | { kind: "in"; path: string; values: string[] }
+  /** `as`: how the query writes it, when that isn't what was read (`opted_out = true` as the value "true"). */
+  | { kind: "in"; path: string; values: string[]; as?: string }
   | { kind: "null"; path: string }
   | { kind: "flag"; path: string; on: boolean }
   /** Something this reader doesn't know, with the fields it mentions. */
@@ -28,6 +29,8 @@ export type Scope = FieldEntity | "other" | null;
 export interface Cut {
   entity: Scope;
   where: Condition | null;
+  /** `limit 10`: no more records than these are in it. */
+  limit?: number;
 }
 
 const OF: Record<string, FieldEntity> = {
@@ -78,6 +81,7 @@ export function readCut(query: string): Cut | null {
   let from = 0;
   let to = all.length;
   let said = false;
+  let limit: number | undefined;
   for (let i = 0; i < all.length; i++) {
     if (all[i]!.kind === "(") depth++;
     if (all[i]!.kind === ")" && --depth < 0) return null;
@@ -88,9 +92,11 @@ export function readCut(query: string): Cut | null {
       from = all.length;
     } else if (is(i, "where") && from !== i) from = i + 1;
     else if (i > from && to === all.length && (((is(i, "order") || is(i, "group")) && is(i + 1, "by")) || (is(i, "limit") && all[i + 1]?.kind === "number"))) to = i;
+    if (i >= to && is(i, "limit") && all[i + 1]?.kind === "number") limit = Number(all[i + 1]!.text);
   }
+  const most = limit === undefined ? {} : { limit };
   if (depth) return null;
-  if (from >= to) return { entity, where: null };
+  if (from >= to) return { entity, where: null, ...most };
 
   let i = from;
   const ends = () => i >= to || all[i]!.kind === ")" || is(i, "and") || is(i, "or");
@@ -185,7 +191,7 @@ export function readCut(query: string): Cut | null {
     return { kind: "unsure", paths, text: query.slice(all[start]?.at ?? 0, all[i]?.at ?? query.length).trim() };
   };
   const where = either();
-  return i < to ? null : { entity, where };
+  return i < to ? null : { entity, where, ...most };
 }
 
 export interface Field {
