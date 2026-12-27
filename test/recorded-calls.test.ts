@@ -9,7 +9,7 @@ import { clayx, type ClayCallOptions } from "../src/clay/clayx.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
+import { decideGate, reopenGate } from "../src/core/gates.ts";
 import { ledgerPath, readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { markLedger } from "../src/core/ledger-mark.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -17,6 +17,7 @@ import { loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { mayAnswerAgain } from "../src/core/said-done.ts";
 import { spentRecordPath } from "../src/core/spent-record.ts";
+import { leftOpen } from "../src/core/wait-out.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -237,6 +238,19 @@ test("an edit counts as done until a later edit of the same step is known to hav
   expect(clay(update(d.step, "once")).json).toMatchObject({ alreadyDone: true });
   expect(clay(update(d.step, "four")).exitCode).toBe(0);
   expect(clay(update(d.step, "once")).json).not.toMatchObject({ alreadyDone: true });
+});
+
+test("a play sent back to Plan with the code isn't asked about the same call again", async () => {
+  const d = await midBuild();
+  const id = cutOff(KINDS["test rows"]!.args(d), true, "another key");
+  say(id, "happened", "It is there");
+  expect(() => resetForRetry(t.f, P)).toThrow("Greenware can't tell it from a new call");
+  const looked = /--looked ([0-9a-f]{6})/.exec(loadPlay(t.f, P).statusMessage!)![1]!;
+  const comment = "Route the accounts to their owners by region instead";
+  expect(() => reopenGate(t.f, P, { gate: "A", comment })).toThrow("can't tell it from a new call");
+  reopenGate(t.f, P, { gate: "A", comment, looked });
+  expect(loadPlay(t.f, P).said).toMatchObject({ [id]: { how: "cleared" } });
+  expect(leftOpen(t.f, { ...loadPlay(t.f, P), stage: "build" })).toBeNull();
 });
 
 describe("Clay doesn't bear out that it happened", () => {
