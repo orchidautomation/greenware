@@ -15,6 +15,7 @@ import { type Factory, FACTORY_GITIGNORE } from "./factory.ts";
 import { playFileKind } from "./play-files.ts";
 import { loadPlay, type PlayRef, refString, savePlay } from "./play.ts";
 import { FactoryGit } from "./safe-git.ts";
+import { madeFrom, savedCopies } from "./saved-copy.ts";
 
 /** What a text says where it would quote a file that isn't there. */
 export const KEPT_OUT = "kept out of git";
@@ -24,6 +25,8 @@ export interface Saved {
   f: Factory;
   /** The play's files that are kept out, from its folder. */
   out: readonly string[];
+  /** The files whose text in git isn't the one here, or null for one that stays out (core/saved-copy.ts). */
+  copies: ReadonlyMap<string, string | null>;
   /** Whether git doesn't get what a file says: the file itself is kept out, or the other one gw or a stage writes with it. */
   without: (file: string) => boolean;
 }
@@ -38,19 +41,16 @@ const twinOf = (file: string) => TWINS.flatMap(([a, b]) => (a === file ? [b] : b
 /** Whether a line of .gitignore's decides this path, and keeps it out. */
 export const ignoredBy = (rules: ReturnType<typeof decided>, path: string): boolean => Boolean(rules?.get(path) && !rules.get(path)!.pattern.startsWith("!"));
 
-/** Files gw makes of another file of the play, word for word: they are kept out when that one is. */
-const MADE_FROM: Readonly<Record<string, string>> = { "questions.md": "questions.json", "requirements.mmd": "requirements.json" };
-
 /** A path, and those whose text it has: git gets it only when it gets them all. The client's answers and recipes and a play's lessons are two files each. */
 export function together(path: string): string[] {
-  const made = /^(plays\/[^/]+\/[^/]+\/)([^/]+)$/.exec(path);
-  if (made && MADE_FROM[made[2]!]) return [path, made[1]! + MADE_FROM[made[2]!]];
   const shared = /^(clients\/[^/]+\/)(answers\.jsonl|answers\.md|audience-recipes\.json|audiences\.md)$/.exec(path);
   if (shared) return [path, shared[1]! + { "answers.jsonl": "answers.md", "answers.md": "answers.jsonl", "audience-recipes.json": "audiences.md", "audiences.md": "audience-recipes.json" }[shared[2]!]!];
   const lessons = /^clients\/([^/]+)\/lessons\/([^/]+)\.md$/.exec(path);
   if (lessons) return [path, `plays/${lessons[1]}/${lessons[2]}/next-time.json`];
-  const record = /^plays\/([^/]+)\/([^/]+)\/next-time\.json$/.exec(path);
-  return record ? [path, `clients/${record[1]}/lessons/${record[2]}.md`] : [path];
+  const own = /^(plays\/([^/]+)\/([^/]+)\/)(.+)$/.exec(path);
+  if (!own) return [path];
+  if (own[4] === "next-time.json") return [path, `clients/${own[2]}/lessons/${own[3]}.md`];
+  return [path, ...madeFrom(own[4]!).flatMap((x) => together(own[1]! + x))];
 }
 
 /** Which of these paths, from the factory's root, .gitignore keeps out of git. Null when git can't say. */
@@ -145,25 +145,28 @@ export function asSaved<T>(f: Factory, ref: PlayRef, read: (play: Saved) => T): 
   const all = hasOwnRules(f.root, ref) ? readable(f.root, ref) : [];
   // Where git can't say, no text quotes anything.
   const out = all.length ? askGit(f.root, all) ?? new Set(all) : new Set<string>();
-  if (!out.size) return read({ f, out: [], without: () => false });
+  if (!out.size) return read({ f, out: [], copies: new Map(), without: () => false });
 
   const dir = `plays/${refString(ref)}/`;
   const own = [...out].flatMap((p) => (p.startsWith(dir) ? [p.slice(dir.length)] : []));
   const without = new Set([...own, ...own.flatMap(twinOf)]);
+  const here = all.flatMap((p) => (p.startsWith(dir) ? [p.slice(dir.length)] : []));
+  const copies = savedCopies(f, ref, here, own, (x) => without.has(x) || out.has(dir + x));
   const home = mkdtempSync(join(tmpdir(), "gw-saved-"));
   try {
     const g: Factory = { ...f, root: join(home, "factory") };
     const client = `clients/${ref.client}/client.yaml`;
     // gw needs these two to read the play at all: its state has a copy without what anyone wrote, and the client's name is said by `without`.
     const state = [`${dir}state.json`, `${dir}idea.md`].some((p) => out.has(p));
-    link(f.root, g.root, [...new Set([...out, ...[...without].map((x) => dir + x), ...(state ? [`${dir}state.json`] : [])])].filter((p) => p !== client));
+    link(f.root, g.root, [...new Set([...out, ...[...without, ...copies.keys()].map((x) => dir + x), ...(state ? [`${dir}state.json`] : [])])].filter((p) => p !== client));
+    for (const [file, text] of copies) if (text !== null) writeFileSync(join(g.root, dir, file), text);
     if (state) {
-      const play = loadPlay(f, ref);
+      const play = loadPlay(copies.has("state.json") ? g : f, ref);
       const { schema, id, client, deliverable, blueprint, stage, status, createdAt, updatedAt } = play;
       const bare = { schema, id, client, deliverable, blueprint, stage, status, createdAt, updatedAt, attempts: [], attemptSeq: 0, clarifyRounds: 0, buildLoops: 0, spend: play.spend, herdr: {} };
       savePlay(g, { ...(without.has("state.json") ? bare : play), idea: KEPT_OUT });
     }
-    const view: Saved = { f: g, out: own.sort(), without: (x) => without.has(x) || out.has(x) };
+    const view: Saved = { f: g, out: own.sort(), copies, without: (x) => without.has(x) || out.has(x) };
     views.set(g, view);
     return read(view);
   } finally {

@@ -9,13 +9,13 @@ import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from 
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { advance } from "../src/core/engine.ts";
+import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
 import type { Factory } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { neededFiles } from "../src/core/needed-files.ts";
 import { playFileKind } from "../src/core/play-files.ts";
 import { createPlay, loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
 import { playBranch, readSave, saveLine, saveNow } from "../src/core/record-git.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
@@ -72,6 +72,37 @@ class Planting implements Runner {
   }
 }
 
+/**
+ * The same play with everything that makes gw write a file's text down again: a stage that fails and says why, a second
+ * round of questions, a check that fails, a finding only a person can rule on, a to-do and a question for a person.
+ */
+class Troubled extends Planting {
+  private readonly ran: Record<string, number> = {};
+  override async runStage(ctx: StageContext) {
+    const n = (this.ran[ctx.stage] = (this.ran[ctx.stage] ?? 0) + 1);
+    if (ctx.stage === "plan" && n === 1) return { ok: false as const, error: `the plan leans on ${planted("research.md")}` };
+    const done = await super.runStage(ctx);
+    const edit = (file: string, change: (x: Json) => void) => {
+      const x = JSON.parse(readFileSync(join(ctx.dir, file), "utf8")) as Json;
+      change(x);
+      writeFileSync(join(ctx.dir, file), `${JSON.stringify(x, null, 2)}\n`);
+    };
+    const read = { verify: "verification.md", audit: "audit.md", plan: "plan.md", research: "research.md", spec: "spec.md" }[ctx.stage as string];
+    if (read) {
+      ctx.onEvent?.("agent.text", { text: `I wrote down ${planted(read)}` });
+      ctx.onEvent?.("agent.tool", { name: "Bash", input: { command: `gw clay audiences list --query "${planted(read)}"`, description: planted(read) } });
+      ctx.onEvent?.("agent.result", { ok: true, result: `done, see ${planted(read)}` });
+    }
+    if (ctx.stage === "plan") {
+      edit("prereqs.json", (x) => (x.external = [{ key: "access.crm", what: `Ask ${planted("prereqs.json")} for access to the CRM`, neededBy: "launch" }]));
+      writeFileSync(join(ctx.dir, "needs-ruling.md"), `# Needs a ruling\n\n1. Should ${planted("needs-ruling.md")} get the tasks? Recommended: yes.\n`);
+    }
+    if (ctx.stage === "verify" && n === 1) edit("verification.json", (x) => Object.assign(x.verdicts[2], { status: "failed", evidence: `a customer of ${planted("verification.json")} surfaced`, fix: `leave out what ${planted("verification.json")} owns` }));
+    if (ctx.stage === "audit" && n === 1) edit("audit.json", (x) => x.findings.push({ area: "safety", severity: "needs_human", finding: `${planted("audit.json")} has to agree to the cap`, fix: `ask ${planted("audit.json")}` }));
+    return done;
+  }
+}
+
 /** The files under a folder that an agent or a person wrote, from it. */
 function filesIn(dir: string, at = dir): string[] {
   return readdirSync(at).flatMap((x) => {
@@ -81,8 +112,34 @@ function filesIn(dir: string, at = dir): string[] {
   });
 }
 
+const TROUBLED = ["at the audit", "at Gate B", "at the end"] as const;
+/** Takes a troubled play from its idea to the end; `stop` is called at each of its three stops. */
+async function trouble(f: Factory, stop: (at: (typeof TROUBLED)[number]) => unknown): Promise<void> {
+  const runner = new Troubled();
+  const go = async (stage: string, status: string) => {
+    const p = await advance(f, ref, { runner });
+    expect([p.stage, p.status, p.statusMessage]).toEqual([stage as typeof p.stage, status as typeof p.status, p.statusMessage]);
+  };
+  createPlay(f, "acme", "lookalikes off the last 45 days of closed-won", { id: "p-01" });
+  await go("clarify", "waiting_human");
+  answerQuestion(f, ref, "Q1", "Only Canada, and only companies with a sales team");
+  acceptAllDefaults(f, ref);
+  await go("plan", "blocked");
+  resetForRetry(f, ref);
+  await go("gate_a", "gate");
+  decideGate(f, ref, { gate: "A", decision: "approved", by: "sam", comment: "1: yes, they get the tasks" });
+  await go("audit", "manual");
+  stop("at the audit");
+  acceptFindings(f, ref, { comment: "The cap is agreed with the client", by: "sam" });
+  expect(loadPlay(f, ref).stage).toBe("gate_b");
+  stop("at Gate B");
+  decideGate(f, ref, { gate: "B", decision: "approved", by: "sam", acceptUnverified: "The twin has no holdout data", ackNoStandards: true, ackTodos: ["access.crm"] });
+  await go("document", "done");
+  stop("at the end");
+}
+
 const work = mkdtempSync(join(tmpdir(), "gw-kept-out-"));
-const at = {} as Record<Stop, string>;
+const at = {} as Record<Stop | (typeof TROUBLED)[number], string>;
 beforeAll(async () => {
   const t = tempFactory({ gold: true });
   try {
@@ -112,6 +169,15 @@ beforeAll(async () => {
   } finally {
     t.cleanup();
   }
+  const u = tempFactory({ gold: true });
+  try {
+    await trouble(u.f, (stop) => cpSync(u.f.root, (at[stop] = join(work, stop.replaceAll(" ", "-"))), { recursive: true }));
+    // The play did all of it: each name is in a record of gw's own on this computer.
+    const own = ["state.json", "events.jsonl", "setup.json", "questions-round-1.json", ...new Bun.Glob("feedback/*").scanSync({ cwd: playDir(u.f, ref) })].map((x) => readFileSync(join(playDir(u.f, ref), x), "utf8")).join("\n");
+    for (const x of COPIED) expect([x, own.includes(planted(x))]).toEqual([x, true]);
+  } finally {
+    u.cleanup();
+  }
 });
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
@@ -127,7 +193,7 @@ afterEach(async () => {
 });
 
 /** The factory as it was at a stop, on the person's computer, with GitHub chosen and nothing of the play saved. `change` comes before the first save. */
-async function factoryAt(stop: Stop, change: (dir: string) => void): Promise<Factory> {
+async function factoryAt(stop: keyof typeof at, change: (dir: string) => void): Promise<Factory> {
   hub = new PretendGitHub();
   const root = join(work, `case-${++n}`);
   cpSync(at[stop], root, { recursive: true });
@@ -157,6 +223,9 @@ function onHub(): string {
   const blobs = Bun.spawnSync(["git", "cat-file", "--batch"], { cwd: hub.bare, stdin: Buffer.from(objects.map((x) => x.split(" ")[0]).join("\n")), env: process.env }).stdout.toString();
   return [objects.join("\n"), blobs, hub.git(["log", "--all", "--format=%an %ae %B"], hub.bare), ...hub.state.pulls.map((p) => `PULL REQUEST ${p.title}\n${p.body}`)].join("\n");
 }
+/** Each file of a play that a save doesn't write itself, by its text. */
+const snapshotOf = (dir: string) => Object.fromEntries([...new Bun.Glob("**/*").scanSync({ cwd: dir, dot: true })].filter((x) => x !== "next-time.json").sort().map((x) => [x, readFileSync(join(dir, x), "utf8")]));
+
 /** Where on GitHub a name is, so that a failure says it. */
 function whereOnHub(name: string): string[] {
   if (!onHub().includes(name)) return [];
@@ -237,6 +306,8 @@ const FILES: Record<Stop, string[]> = {
   done: ["published.json", "function-contracts.json", "ops.md", "deliverables/README.md", "deliverables/workflow.mmd", "deliverables/briefs/reps.md", "deliverables/briefs/crm-admin.md", "deliverables/briefs/decision-maker.md"],
 };
 const MAY_NAME = ["spec.md", "contract.json", "plan.md", "prereqs.json", "audiences.json", "setup.json"];
+/** The files whose text gw writes into records of its own as a play goes on. */
+const COPIED = ["questions.json", "research.md", "plan.md", "prereqs.json", "needs-ruling.md", "verification.json", "verification.md", "audit.json", "audit.md"];
 /** Without these a play isn't one: gw signs the first, and the other two are its log and what it was asked. */
 const ALWAYS = ["state.json", "events.jsonl", "idea.md"];
 const upTo = (stop: Stop) => STOPS.slice(0, STOPS.indexOf(stop) + 1).flatMap((s) => FILES[s]);
@@ -335,6 +406,47 @@ for (const stop of STOPS) {
     expect(await goOn(on)).toEqual([]);
   }]);
 }
+
+for (const stop of TROUBLED) {
+  for (const files of [...COPIED.map((x) => [x]), [...COPIED]]) {
+    cases.push([`a play with trouble, ${stop}: ${files.length > 1 ? "all that gw copies" : files[0]} kept out of git`, async () => {
+      on = await factoryAt(stop, (dir) => writeFileSync(join(dir, ".gitignore"), files.map((x) => `/${x}\n`).join("")));
+      const before = snapshotOf(playDir(on, ref));
+      expect(saveNow(on, ref).problem).toBeUndefined();
+      for (const x of files) expect([x, whereOnHub(planted(x))]).toEqual([x, []]);
+      // What a person typed is there as typed, and the files on this computer are as they were.
+      expect(whereOnHub("they get the tasks")).not.toEqual([]);
+      if (stop !== "at the audit") expect(whereOnHub("The cap is agreed with the client")).not.toEqual([]);
+      expect(snapshotOf(playDir(on, ref))).toEqual(before);
+      // Saved once more with nothing new, nothing changes there.
+      saveNow(on, ref); // the pull request's address, on the play's page
+      const tip = hub.git(["rev-parse", BRANCH], hub.bare);
+      expect(saveNow(on, ref).problem).toBeUndefined();
+      expect(hub.git(["rev-parse", BRANCH], hub.bare)).toBe(tip);
+      // Another computer goes on with that state: gw signed it.
+      expect(loadPlay(secondComputer(on), ref).stage).toBe(loadPlay(on, ref).stage);
+    }]);
+  }
+}
+
+cases.unshift(["with trouble, saved from the first milestone to the last: nothing gw copies from a kept-out file is there", async () => {
+  const t = tempFactory({ gold: true });
+  try {
+    hub = new PretendGitHub();
+    const f = await onGitHub(t.f);
+    mkdirSync(join(f.root, "plays/acme"), { recursive: true });
+    writeFileSync(join(f.root, "plays/acme/.gitignore"), COPIED.map((x) => `/p-01/${x}\n`).join(""));
+    const stops: string[] = [];
+    await trouble(f, async (stop) => stops.push(stop));
+    expect(stops).toEqual([...TROUBLED]);
+    const r = await sent(f, ref);
+    expect([r.problem, r.left]).toEqual([undefined, undefined]);
+    for (const x of COPIED) expect([x, whereOnHub(planted(x))]).toEqual([x, []]);
+    expect(hub.file(BRANCH, "clients/acme/lessons/p-01.md")).toContain("see audit.md on the computer this play ran on");
+  } finally {
+    t.cleanup();
+  }
+}]);
 
 cases.unshift(["from the first save to the last: the files gw's own texts quote are kept out", async () => {
   const out = ["breakdown.json", "questions.json", "requirements.json", "audiences.json", "contract.json", "plan.md", "prereqs.json", "verification.json", "audit.json"];

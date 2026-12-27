@@ -14,7 +14,7 @@ import { alreadyQuoted, lessonsPath } from "./next-time.ts";
 import { loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { indexPath, writeIndexEntry } from "./play-card.ts";
 import { printable, shellArg } from "./printable.ts";
-import { blobs, check, commitFiles, commitTree, type Differs, gather, ignored, type Known, lessonsFile, mayHoldKeyLine, type Milestone, milestoneOf, namedStaying, newlyMayHoldKey, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
+import { asGitGets, blobs, check, commitFiles, commitTree, type Differs, gather, ignored, type Known, lessonsFile, mayHoldKeyLine, type Milestone, milestoneOf, namedStaying, newlyMayHoldKey, noteMissedMilestone, partOf, playBranch, playFiles, type PullRequest, readSent, readSentAt, recordFirst, rememberRepository, type SavedFile, savesDir, saveSettings, type SaveRecord, saveNow, type Sent, sentPath, sharedFiles, treeOf } from "./record-git.ts";
 import { FactoryGit, gh, ghApi, NoRepository, said, SaveProblem } from "./safe-git.ts";
 import { FactoryConfig } from "./schemas.ts";
 import { deliver, fetchFrom, pullRequest, push, readRepository, recognize, recognizePlay, type Remote, type Seen, sharedMarks, treeAt } from "./send-save.ts";
@@ -117,7 +117,7 @@ function firstFiles(f: Factory, git: FactoryGit): First {
       const play = loadPlay(f, ref);
       if (play.status === "running") return [];
       const { saved, stays } = playFiles(git, ref);
-      const files = gather(git, saved);
+      const files = asGitGets(f, ref, gather(git, saved));
       // Plays from before there was an index get their page now, so the commit is whole.
       writeIndexEntry(f, ref);
       const all = [...files, ...gather(git, [indexPath(ref)])];
@@ -272,7 +272,7 @@ export async function chooseGitHub(f: Factory, repository: string, opts: { creat
       const all = plays.map((ref) => ({ ref, ...playFiles(git, ref) }));
       const stays = all.flatMap((x) => x.stays.map((p) => `plays/${refString(x.ref)}/${p}`));
       // What goes now, or, to a repository that has a factory, what the next saves send.
-      const goes = first?.files ?? readyToCommit(gather(git, [...factoryPaths(f), ...all.flatMap((x) => [...x.saved, indexPath(x.ref), lessonsPath(x.ref)]), ...listClients(f).flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`))])).files;
+      const goes = first?.files ?? readyToCommit([...all.flatMap((x) => asGitGets(f, x.ref, gather(git, [...x.saved, indexPath(x.ref), lessonsPath(x.ref)]))), ...gather(git, [...factoryPaths(f), ...listClients(f).flatMap((c) => sharedFiles().flat().map((x) => `clients/${c}/${x}`))])]).files;
       const held = mayHoldKeys(goes);
       return { first, held, sending: { repository, create, clients: listClients(f), now: { files: first?.files.length ?? 0, plays: first?.plays.length ?? 0 }, plays: plays.length, readers: to && readersOf(to), stays, unsure: [...unsure].sort(), mayHoldKey: Object.keys(held).sort() } satisfies Sending };
     });
@@ -361,8 +361,8 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote, told: Seen["told"
     return { ...same, branch: side(tip), parted: treeAt(git, git.own(["merge-base", base, tip]).out.trim() || null) };
   };
   /** The files as a save would send them, by version. Nothing is sent here, so one a save would refuse is only left out. */
-  const versionsOf = (paths: string[]) => {
-    const files = readyToCommit(gather(git, paths)).files;
+  const versionsOf = (paths: string[], ref?: PlayRef) => {
+    const files = readyToCommit(ref ? asGitGets(f, ref, gather(git, paths)) : gather(git, paths)).files;
     return new Map(blobs(git, files).map((id, i) => [files[i]!.path, `100644 ${id}`]));
   };
   const at = { repository: to.repository, at: nowIso() };
@@ -370,7 +370,7 @@ function recognizeAll(f: Factory, git: FactoryGit, to: Remote, told: Seen["told"
     const pages = sharedFiles().map(([, page]) => `clients/${ref.client}/${page}`);
     const parts = new Map(sharedFiles().map(([file]) => [`clients/${ref.client}/${file}`, partOf(file, readText(join(git.root, "clients", ref.client, file)), refString(ref)).own]));
     const had = readSent(f, ref, to.repository);
-    const known = recognizePlay(git, ref, seen(playBranch(ref)), versionsOf([...playFiles(git, ref).saved, indexPath(ref), lessonsPath(ref), ...pages]), parts, had ?? undefined);
+    const known = recognizePlay(git, ref, seen(playBranch(ref)), versionsOf([...playFiles(git, ref).saved, indexPath(ref), lessonsPath(ref), ...pages], ref), parts, had ?? undefined);
     if (write && Object.keys(known.versions).length) writeJson(sentPath(f, ref), { play: refString(ref), of: "", ...at, ...had, ...known } satisfies Sent);
   }
   const mine = factoryPaths(f);

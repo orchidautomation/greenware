@@ -16,7 +16,6 @@ import { join } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { decided } from "../cli/git-asked.ts";
 import { mayHoldKeys, readyToCommit } from "../cli/private-files.ts";
-import { writeArtifact } from "./artifacts.ts";
 import { AUDIENCES_MD, readRecipesFile, RECIPES_FILE, recipesWayOut } from "./audience-recipes.ts";
 import { type Factory, FactoryError, stateDir } from "./factory.ts";
 import { nowIso, readText, writeJson } from "./fsutil.ts";
@@ -29,13 +28,13 @@ import { alreadyQuoted, lessonsPage, lessonsPath, recordNextTime } from "./next-
 import { pipelineFor, stageDef } from "./pipeline.ts";
 import { playFileKind } from "./play-files.ts";
 import { indexPath, pullRequestBody, pullRequestTitle, writeIndexEntry } from "./play-card.ts";
-import { appendEvent, loadPlay, type PlayRef, playDir, playDirs, refString } from "./play.ts";
+import { appendEvent, loadPlay, type PlayRef, playDirs, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
 import { printable, shellArg } from "./printable.ts";
 import { oneLine } from "./reasons.ts";
 import { FactoryGit, SaveProblem } from "./safe-git.ts";
-import { asSaved, ignoredBy, keptOutIn, keptOutOf } from "./saved-view.ts";
-import { Contract, FactoryConfig, type PlayState } from "./schemas.ts";
+import { asSaved, ignoredBy, keptOutOf } from "./saved-view.ts";
+import { FactoryConfig, type PlayState } from "./schemas.ts";
 import { mergeShared, recordedHere, sendLater, sendSave, signedHere } from "./send-save.ts";
 
 export type Milestone = "idea" | "gate_a" | "gate_b" | "done" | "retired";
@@ -452,27 +451,17 @@ export function leftOut(f: Factory, git: FactoryGit, ref: PlayRef, paths: readon
   const out = ignored(git, paths);
   const quoted = alreadyQuoted(f, ref);
   for (const p of paths) if (quoted.includes(p)) out.add(p);
+  asSaved(f, ref, ({ copies }) => copies.forEach((text, file) => text === null && paths.includes(`plays/${refString(ref)}/${file}`) && out.add(`plays/${refString(ref)}/${file}`)));
   return out;
 }
 
-/**
- * Verify's evidence stands in contract.json too, next to each assertion, for people to read. Where verification.json is
- * kept out of git that copy goes, for good; the verdicts stay, and no gate is bound to either.
- */
-function dropCopiedEvidence(f: Factory, ref: PlayRef): void {
-  const dir = playDir(f, ref);
-  const text = readText(join(dir, "contract.json"));
-  if (!text?.includes('"verdictEvidence"')) return;
-  let raw: unknown = null;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    return; // sent as it is, or refused, like any file
-  }
-  const contract = Contract.safeParse(raw);
-  if (!contract.success || !keptOutIn(f, ref, ["verification.json"]).length) return;
-  writeArtifact(dir, "contract.json", { ...contract.data, assertions: contract.data.assertions.map(({ verdictEvidence: _, ...a }) => a) });
-}
+/** The play's files with the text git gets, where that isn't what is on this computer (core/saved-copy.ts). Others stay as they are. */
+export const asGitGets = (f: Factory, ref: PlayRef, files: readonly SavedFile[]): SavedFile[] =>
+  asSaved(f, ref, ({ copies }) => files.flatMap((x) => {
+    const dir = `plays/${refString(ref)}/`;
+    const text = x.path.startsWith(dir) ? copies.get(x.path.slice(dir.length)) : undefined;
+    return text === undefined ? [x] : text === null ? [] : [{ ...x, bytes: Buffer.from(text) }];
+  }));
 
 /** The files under `paths` (from the factory's root) that .gitignore lets in. Throws on a link: it would take in a file from somewhere else. */
 export function gather(git: FactoryGit, paths: readonly string[]): SavedFile[] {
@@ -568,7 +557,7 @@ export const sharedFiles = () => [["answers.jsonl", "answers.md"], [RECIPES_FILE
 /** The play's own files: those of its folder that Greenware writes, its page in the index and, once accepted at Gate B, its lessons as they were accepted. */
 function ownFiles(f: Factory, git: FactoryGit, ref: PlayRef): SavedFile[] {
   const out = leftOut(f, git, ref, [lessonsPath(ref), `plays/${refString(ref)}/next-time.json`]);
-  return [...gather(git, [...playFiles(git, ref).saved, indexPath(ref)]), ...lessonsFile(f, ref)].filter((x) => !out.has(x.path));
+  return [...asGitGets(f, ref, gather(git, [...playFiles(git, ref).saved, indexPath(ref)])), ...lessonsFile(f, ref)].filter((x) => !out.has(x.path));
 }
 
 export function lessonsFile(f: Factory, ref: PlayRef): SavedFile[] {
@@ -709,7 +698,6 @@ function saveHeld(f: Factory, ref: PlayRef, milestone: Milestone, settings: Save
   try {
     if (loadPlay(f, ref).status === "running") throw new SaveProblem("a stage was running");
     const known = settings.repository ? readSent(f, ref, settings.repository) : null;
-    dropCopiedEvidence(f, ref);
     writeIndexEntry(f, ref, known?.pullRequest?.url);
     const g = (git = new FactoryGit(f.root));
     const { saved: own, stays } = playFiles(g, ref);

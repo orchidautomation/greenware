@@ -12,9 +12,9 @@ import { measuredLine, planEstimate } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { readText, writeAtomic } from "./fsutil.ts";
 import { loadApproval } from "./gates.ts";
-import { audiencesUsed, clientLessons, lessonsPath, lessonsUsed } from "./next-time.ts";
+import { alreadyQuoted, audiencesUsed, clientLessons, lessonsPath, lessonsUsed } from "./next-time.ts";
 import { pipelineFor, stageDef } from "./pipeline.ts";
-import { loadPlay, loadReading, type PlayRef, playDir, refString } from "./play.ts";
+import { loadPlay, loadReading, parseRef, type PlayRef, playDir, refString } from "./play.ts";
 import { hidePrivate } from "./private-data.ts";
 import { oneLine } from "./reasons.ts";
 import { asSaved, KEPT_OUT, keptOutLine, type Saved } from "./saved-view.ts";
@@ -103,7 +103,17 @@ interface Card {
 /** The files worth opening first, best first: what it does and how to run it, then why it is built this way. */
 const READ_FIRST = ["deliverables/README.md", "ops.md", "spec.md", "plan.md", "verification.md", "research.md", "idea.md"];
 
-function card(saved: Saved, ref: PlayRef): Card {
+/** Whether a play's lessons repeat a file that was kept out of git after Gate B had written them. Asked of the real folder: the other one doesn't have the file. */
+const lessonsStay = (f: Factory) => {
+  const known = new Map<string, boolean>();
+  return (ref: PlayRef): boolean => {
+    const at = lessonsPath(ref);
+    if (!known.has(at)) known.set(at, alreadyQuoted(f, ref).includes(at));
+    return known.get(at)!;
+  };
+};
+
+function card(saved: Saved, ref: PlayRef, stay: (ref: PlayRef) => boolean): Card {
   const { f, without } = saved;
   const play = loadPlay(f, ref);
   const dir = playDir(f, ref);
@@ -121,19 +131,19 @@ function card(saved: Saved, ref: PlayRef): Card {
     approvals: (["A", "B"] as const).flatMap((g) => loadApproval(f, ref, g) ?? []).filter((x) => x.decision === "approved"),
     tests: tests(f, ref),
     audiences: audiencesUsed(f, ref),
-    used: lessonsUsed(f, ref),
-    left: clientLessons(f, ref.client).filter((x) => x.play === refString(ref)),
+    used: lessonsUsed(f, ref).map((x) => (stay(parseRef(x.play)) ? { ...x, text: KEPT_OUT } : x)),
+    left: stay(ref) ? [] : clientLessons(f, ref.client).filter((x) => x.play === refString(ref)),
     files: READ_FIRST.filter((x) => existsSync(join(dir, x))),
   };
 }
 
 /** Writes the play's index entry. `pullRequest` is its address, once it has one. */
 export function writeIndexEntry(f: Factory, ref: PlayRef, pullRequest?: string): void {
-  writeAtomic(join(f.root, indexPath(ref)), asSaved(f, ref, (saved) => indexEntry(saved, ref, pullRequest)));
+  writeAtomic(join(f.root, indexPath(ref)), asSaved(f, ref, (saved) => indexEntry(card(saved, ref, lessonsStay(f)), ref, pullRequest)));
 }
 
-function indexEntry(saved: Saved, ref: PlayRef, pullRequest?: string): string {
-  const c = card(saved, ref);
+function indexEntry(c: Card, ref: PlayRef, pullRequest?: string): string {
+  const { saved } = c;
   const t = c.tests;
   const rows: [string, string | null][] = [
     ["Now", standing(saved.f, c.play)],
@@ -165,11 +175,11 @@ export const pullRequestTitle = (f: Factory, ref: PlayRef): string =>
 const list = (items: readonly string[], none: string): string => (items.length ? items.map((x) => `- ${x}`).join("\n") : none);
 
 /** The pull request's body: what a person needs to review the play without opening gw. */
-export const pullRequestBody = (f: Factory, ref: PlayRef): string => asSaved(f, ref, (saved) => bodyOf(saved, ref));
+export const pullRequestBody = (f: Factory, ref: PlayRef): string => asSaved(f, ref, (saved) => bodyOf(card(saved, ref, lessonsStay(f)), ref));
 
-function bodyOf(saved: Saved, ref: PlayRef): string {
+function bodyOf(c: Card, ref: PlayRef): string {
+  const { saved } = c;
   const { without } = saved;
-  const c = card(saved, ref);
   const t = c.tests;
   const gates = pipelineFor(c.play.deliverable).flatMap((s) => (s.gate ? [s.gate] : []));
   const approved = gates.map((g) => {
