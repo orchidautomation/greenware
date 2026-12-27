@@ -6,7 +6,7 @@ import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
 import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
 import { isHeld } from "../core/hold.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, publishNeeds } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -147,14 +147,17 @@ function localTime(ts: string): string {
 }
 
 /** What the person should know right now, in one or two sentences. `died`: why nobody runs a play that says it runs. */
-function nowLines(play: PlayState, open: number, maestro: boolean, died?: string): string[] {
+function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, died?: string): string[] {
   const title = stageDef(play.stage).title;
   if (died) return [cutShortLine(play), `Why: ${died}.`];
   switch (play.status) {
     case "running":
       return [`${title} is running. Nothing needed from you.`];
-    case "ready":
+    case "ready": {
+      const needs = publishNeeds(f, play);
+      if (needs) return [`${title} waits for you: ${headline(needs, 160)}.`];
       return [pendingWait(play) ? `${play.statusMessage} Nothing needed from you.` : `${title} is next. Nothing needed from you.`];
+    }
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -246,7 +249,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const assumedCount = `${plural(assumed.length, "assumed answer")} (${byAgent} by the agent, ${plural(assumed.length - byAgent, "default")})`;
   const change = changeAssumed(play);
   const now: string[] = ["", `${c.bold}Now${c.reset}`];
-  for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
+  for (const l of nowLines(f, play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
   const step = humanNext(play, nextStep(f, play));
   if (play.status === "done") {

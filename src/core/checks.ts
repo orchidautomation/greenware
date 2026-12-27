@@ -869,9 +869,10 @@ export function gateCreditWarning(f: Factory, ref: PlayRef, gate: "A" | "B"): st
 
 /**
  * Publish (a system stage, no agent): only with a Gate B approval of the current artifacts, only if the
- * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences.
+ * workflow's latest snapshot is still the one Gate B approved, and never launching draft sequences. `owed`: what the
+ * person still owes. Nothing is sent then, but a version an earlier publish put live is recorded all the same.
  */
-export function runPublish(f: Factory, play: PlayState): PublishResult {
+export function runPublish(f: Factory, play: PlayState, owed?: string): PublishResult {
   if (play.deliverable === "one_off_search") {
     try {
       const error = runSearch(f, play);
@@ -1020,6 +1021,10 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const { interrupted, inFlight } = readLedger(f, play.client, undefined, lostLines(f, play));
   const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
+  if (owed) {
+    const live = elsewhere();
+    return { ok: false, final: true, error: `${owed}. gw published nothing now${live ? `. ${live}` : ""}` };
+  }
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   found = neverOnAtPublish(f, play);
   if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
