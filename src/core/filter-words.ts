@@ -103,7 +103,7 @@ export function audienceLines(who: string, role: string | undefined, filter: unk
   }
   const words = filterWords(rest, name);
   lines.push(`${who}: ${words}`);
-  if (listConditions(rest).length) lines.push(`${who}: gw can't say whom this reaches or leaves out, because Clay's documentation doesn't say what a list of values does there`);
+  if (listConditions(rest).length) lines.push(`${who}: gw can't say whom this reaches or leaves out, because Clay's help doesn't say what a list of values does there`);
   if (holdsMarker(words)) lines.push(`${who}: gw can't name the values shown as [hidden-by-greenware: …], because they aren't on this machine`);
   const numbers = recordNumbers(rest, name);
   if (numbers.length) lines.push(`${who}: gw can't say who ${numbers.length === 1 ? "record" : "records"} ${numbers.join(", ")} ${numbers.length === 1 ? "is" : "are"}; look in Clay`);

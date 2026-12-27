@@ -1,5 +1,5 @@
 /**
- * A filter's condition compares a field with one value. Clay's documentation describes a list only for `ContainAny`, and
+ * A filter's condition compares a field with one value. Clay's help describes a list only for `ContainAny`, and
  * for `NotContainAny` in a topic-intent reading; what Clay does with one anywhere else isn't known, and `is not` a list
  * can leave nobody out (ORCHID-765). So Plan refuses one, and no view says whom it reaches or leaves out.
  */
@@ -16,7 +16,7 @@ interface Listed {
   and: boolean;
 }
 
-/** The conditions that compare with a list where Clay's documentation describes one value, at any depth. */
+/** The conditions that compare with a list where Clay's help describes one value, at any depth. */
 export function listConditions(filter: unknown, and = true): Listed[] {
   if (Array.isArray(filter)) return filter.flatMap((x) => listConditions(x, and));
   if (!isNode(filter)) return [];
@@ -30,7 +30,7 @@ const SHOWN = 5;
 const some = (nodes: Node[]) => (nodes.length <= SHOWN ? nodes : nodes.slice(0, 2)).map((x) => JSON.stringify(x)).join(", ");
 const rest = (nodes: Node[]) => (nodes.length <= SHOWN ? "" : `, and one like these for each of the other ${nodes.length - 2} values`);
 
-/** The same condition as Clay's documentation has it. `own`: with the list's own values, and not a word for each. */
+/** The same condition as Clay's help has it. `own`: with the list's own values, and not a word for each. */
 function corrected({ node, and }: Listed, own: boolean): string {
   const { value: _value, values: _values, ...bare } = node;
   const operator = String(node.operator);
@@ -62,6 +62,6 @@ export function listValueErrors(prereqs: unknown, own: boolean): string[] {
   const of = (what: "audience" | "signal", entries: unknown) =>
     (Array.isArray(entries) ? entries : []).filter(isNode).flatMap((x) =>
       listConditions(x.filter).map((c) =>
-        `prereqs.json: ${what} ${JSON.stringify(x.name ?? x.id ?? "without a name")} compares ${fieldOf(c.node)} with a list under ${String(c.node.operator)}. Clay's documentation describes a list only for ContainAny, so this condition may match nobody or everybody. ${corrected(c, own)}`));
+        `prereqs.json: ${what} ${JSON.stringify(x.name ?? x.id ?? "without a name")} compares ${fieldOf(c.node)} with a list under ${String(c.node.operator)}. Clay's help describes a list only for ContainAny, so this condition may match nobody or everybody. ${corrected(c, own)}`));
   return [...of("audience", prereqs.audiences), ...of("signal", prereqs.signals)];
 }

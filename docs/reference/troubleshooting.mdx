@@ -349,7 +349,7 @@ A file of the plan has a placeholder where a value belongs. Nothing was created 
 ### "compares … with a list under …" in `prereqs.json`
 
 ```txt
-prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqual. Clay's documentation describes a list only for ContainAny, so this condition may match nobody or everybody. Write one condition per value, joined with and, for "none of these", beside the group's other conditions: {"type":"BinOp","key":"email","operator":"NotEqual","value":"stop@globex.example"}, {"type":"BinOp","key":"email","operator":"NotEqual","value":"never@initech.example"}
+prereqs.json: audience "[GREENWARE] Fit" compares email with a list under NotEqual. Clay's help describes a list only for ContainAny, so this condition may match nobody or everybody. Write one condition per value, joined with and, for "none of these", beside the group's other conditions: {"type":"BinOp","key":"email","operator":"NotEqual","value":"stop@globex.example"}, {"type":"BinOp","key":"email","operator":"NotEqual","value":"never@initech.example"}
 ```
 
 An audience meant to leave several people out may leave out none of them. The message shows the conditions to write instead.

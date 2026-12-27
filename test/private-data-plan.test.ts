@@ -65,7 +65,7 @@ describe("gw show says what each audience's filter says, and what follows only w
   const not = (who: string) => leaf("email", "NotEqual", who);
   const or = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", items });
 
-  const UNKNOWN = "Fit: gw can't say whom this reaches or leaves out, because Clay's documentation doesn't say what a list of values does there";
+  const UNKNOWN = "Fit: gw can't say whom this reaches or leaves out, because Clay's help doesn't say what a list of values does there";
   const CASES: ReadonlyArray<[what: string, role: string | undefined, filter: unknown, said: string[]]> = [
     ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", b), leaf("email", "NotContain", "c@x.example")), [`Fit, left out: ${a}`, `Fit, left out where email contains: ${b}, c@x.example`, 'Fit: country is "United States"']],
     ["only who it leaves out", "source", group(not(a)), [`Fit, left out: ${a}`]],
@@ -122,7 +122,7 @@ describe("gw show says what each audience's filter says, and what follows only w
   });
 });
 
-describe("a list under an operator Clay's documentation doesn't give one", () => {
+describe("a list under an operator Clay's help doesn't give one", () => {
   const LIST = (operator = "NotEqual") => audience("fit", "source", group(leaf("country", "Equal", "United States"), leaf("email", operator, OUT)));
   const errorsOf = (filter: unknown) => listValueErrors({ audiences: [{ name: "Fit", filter }] }, true);
 
