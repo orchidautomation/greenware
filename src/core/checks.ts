@@ -148,11 +148,25 @@ export function fieldMapErrors(f: Factory, play: PlayState, stage: "build" | "ve
   return [...errors, ...notes];
 }
 
+/** How Build's stop begins when a ruling sent the play back and the draft in Clay is as it was. */
+const NO_CHANGES = "No Clay changes since the last rejection or Gate A ruling";
+
+/**
+ * Build stopped because it changed nothing, and the draft it built before is there to test again: a person may say
+ * that it stands. Never after a fix list from Verify or Audit, which asks for a change.
+ */
+export function draftMayStand(f: Factory, play: PlayState): boolean {
+  const feedback = play.gateFeedback;
+  if (play.stage !== "build" || play.goLive || !feedback?.buildPending || feedback.loop) return false;
+  const last = play.attempts.at(-1);
+  return last?.stage === "build" && last.outcome === "flawed" && last.errors.some((e) => e.startsWith(NO_CHANGES)) && readSnapshot(f, play).snap !== null;
+}
+
 /**
  * After Build: the graph must validate, every `nodes update` must have been read back, and the engine
  * records the exact draft (snapshot id, credit estimate, diagram) that Verify, Audit and Gate B review.
  */
-export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: string): string[] {
+export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: string, stands = false): string[] {
   const dir = playDir(f, play);
   const build = readJson(join(dir, "build.json"), BuildRecord);
   const errors: string[] = [];
@@ -280,9 +294,13 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
-    // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
-    if (!changed && !(feedback.gate === "B" && build.retestOnly)) {
-      return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
+    // A ruling may leave nothing to change in the draft: a Gate B rejection that only asks for new test runs, or a Gate A
+    // approved again for what this draft already does. Build says so in build.json, or a person does (`stands`), and
+    // the play goes on to Verify. Every other check below still runs. A fix list from Verify or Audit is never that.
+    const mayStand = feedback.gate === "B" || (feedback.gate === "A" && before?.workflowId === wf);
+    if (!changed && !(mayStand && (stands || build.retestOnly))) {
+      const without = feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
+      return [`${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify` : ""}.`];
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);

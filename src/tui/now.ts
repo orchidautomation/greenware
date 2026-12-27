@@ -10,6 +10,7 @@ import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
 import { nextStep } from "../core/next.ts";
+import { commandForReader } from "../cli/next-words.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
@@ -47,7 +48,7 @@ export function inboxItemLines(x: InboxItem, withRef = false): DetailLine[] {
   return [
     { text: `${x.kind}: ${withRef && x.play ? `${x.play} · ` : ""}${x.title}`, tone: KIND_TONE[x.kind] },
     ...(x.detail ? [{ text: `  ${x.detail}`, tone: "dim" as const }] : []),
-    ...(x.next ? [{ text: `  next: ${x.next}`, tone: "id" as const }] : []),
+    ...(x.next ? [{ text: `  next: ${commandForReader(x.next)}`, tone: "id" as const }] : []),
   ];
 }
 

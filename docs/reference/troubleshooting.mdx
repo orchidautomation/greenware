@@ -1329,7 +1329,12 @@ A play planned by an older gw can be stopped by this at Gate A or later, because
 
 ### Build stops with "No Clay changes since the last rejection"
 
-After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
+After a Gate B rejection, or a new approval of a reopened Gate A, Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. `gw show` gives both ways on, and you decide which:
+
+- **The draft is right as it is**, because the feedback only asks for new test runs, or you added a test row and kept the step: `gw retry <client>/<play> --from verify`. After a reopened Gate A, Build's own checks run on the draft first, without its agent, because the new spec may ask for something the draft doesn't have, such as another opt-out list. If one fails, Build runs again with that error.
+- **The draft has to change:** `gw reopen <client>/<play> --gate A --comment "<what to change>"`.
+
+When a Gate B rejection only asks for new test runs, reject with `--to verify` next time. After a fix list from Verify or Audit there is no way past this: Build has to change the draft.
 
 ### Verify fails with "Gate feedback requires a fresh test run on row …"
 
@@ -1674,14 +1679,14 @@ A step after the opt-out list contacts another address than the one the list loo
 
 ### "for every function group member on the reviewed snapshot. No test ran" (Verify)
 
-A function is only done with Verify when a test run got to each of its steps. The message names the ones none got to. A plain `gw retry` runs Verify on the same draft and stops there again. Two commands get past it:
+A function is only done with Verify when a test run got to each of its steps. The message names the ones none got to. Another Verify of the same draft stops there again unless a new test row gets to the step. `gw show` gives both ways on, and you decide which:
 
-1. `gw reopen <client>/<play> --gate A --comment "<what the step should do>"` comes first, because your words go to Build. The play stops at Gate A again for your approval.
-2. `gw retry <client>/<play> --from build` has Build go over the draft again without new words.
+- **Keep the step.** Add a test row that gets to it, from a real source (a CSV, a search, a record or an earlier run), then `gw retry <client>/<play>`. A row that is typed in or made up by an agent doesn't count. For a step only people an opt-out list stops get to, the row has to be somebody on the list.
+- **Change or remove the step.** `gw reopen <client>/<play> --gate A --comment "<what the step should do>"`: your words go to Build, once you have approved Gate A again.
 
-A step only people an opt-out list stops get to isn't asked for, since ordinary rows don't get there. It is when the rule before it can send others there too, or when the step itself contacts them or gives them back: then the function does something for people the list stopped. Mostly the step shouldn't do that, and the comment says so: `people the opt-out list stops go to no other step`.
+Testing the step runs it, so a step that writes to the CRM really writes there: use a record you can change.
 
-To keep such a step, Verify needs a test row that gets to it: a row from a real source (a CSV, a search, a record or an earlier run) with somebody who is on the list. A row that is typed in or made up by an agent doesn't count. Testing the step runs it, so a step that writes to the CRM really writes there: use a record you can change.
+A step only stopped people get to isn't asked for in most functions, since ordinary rows don't get there. It is when the rule before it can send others there too, or when the step itself contacts them or gives them back: then the function does something for people the list stopped. Mostly the step shouldn't do that, and the comment says so: `people the opt-out list stops go to no other step`.
 
 ### "this may do nothing for anybody" or "No test row got to the step of the opt-out list" (Gate B)
 

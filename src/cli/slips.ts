@@ -1,6 +1,6 @@
 /** Slips the command line can name exactly, because the factory shows what was meant (ORCHID-757). */
 import { type Factory, findClient, findFactoryRoot, loadFactory } from "../core/factory.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, soleCommand } from "../core/next.ts";
 import { playDirs, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { SPECS, UsageError } from "./args.ts";
@@ -40,7 +40,7 @@ export function gateMissing(f: Factory, play: PlayState, cmd: string, argv: read
   }
   let step: string | null = null;
   try {
-    step = forReader(nextStep(f, play)).command;
+    step = soleCommand(play, forReader(nextStep(f, play)));
   } catch {
     /* an unreadable artifact: gw show says which */
   }

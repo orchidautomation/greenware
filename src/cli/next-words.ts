@@ -35,6 +35,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or name it in --ack-live \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or name it in --ack-live to keep it"],
   [/^revise the contract with their ruling/, "revise the contract with your ruling"],
   [/\. The user decides whether to give Build/, ". You decide whether to give Build"],
+  [/\. The user decides which: /, ". You decide which: "],
   [/^the user rules that every needs-a-human finding must be fixed/, "rule that every needs-a-human finding must be fixed"],
   [/ stopped for the user \(/, " stopped for you ("],
   [/; accepting is their call/, "; accepting is your call"],
@@ -65,11 +66,14 @@ const COMMANDS: readonly [RegExp, string][] = [
 
 const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);
 
+/** A command as the person at the terminal reads it: placeholders written for agents ("<their words>") are the person's own. */
+export const commandForReader = (command: string): string => reword(command, COMMANDS);
+
 /** A step as the person at the terminal reads it. Rewording twice changes nothing. */
 export function forReader(n: Next): Next {
   return {
     ...n,
-    command: n.command === null ? null : reword(n.command, COMMANDS),
+    command: n.command === null ? null : commandForReader(n.command),
     reason: reword(n.reason, REASONS),
     ...(n.alternatives ? { alternatives: n.alternatives.map(forReader) } : {}),
   };

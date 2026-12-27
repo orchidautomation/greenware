@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
+import { buildFixableFindings, draftMayStand, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
 import { readSnapshot } from "./snapshot.ts";
 import { clientDir, type Factory } from "./factory.ts";
 import { loadCutCounts, loginExpired, missingAudiences } from "./cuts.ts";
@@ -44,7 +44,12 @@ export interface Next {
   alternatives?: Next[];
   /** Set when the play waits at a gate its approval would refuse until it's replanned (gateReplan). */
   replan?: true;
+  /** When this command is the one to run, as "to …". Set on the step and its alternatives when gw can't tell which fits: a person chooses, and a view with room for one command shows `gw show` (soleCommand). */
+  when?: string;
 }
+
+/** The command for a view that has room for one: a choice between several is made in `gw show`, which names each case. */
+export const soleCommand = (play: PlayState, n: Next): string | null => (n.when ? `gw show ${refString(play)}` : n.command);
 
 export type NextAction =
   | "run"
@@ -106,6 +111,15 @@ function untestedSteps(play: PlayState): string | null {
     if (names) return cut(names, 120);
   }
   return null;
+}
+
+/** The `gw reopen … --gate B` that Publish's own message ends in, with its words for Build; null when it names none. Words that a shell would read as more than words (a step's name can be in there) become a placeholder. */
+function sendBackCommand(ref: string, msg: string): string | null {
+  const reopen = `gw reopen ${ref} --gate B`;
+  const from = msg.lastIndexOf(reopen);
+  if (from < 0) return null;
+  const words = /^ --comment "([\w .,:;()/'-]+)"/.exec(msg.slice(from + reopen.length))?.[1];
+  return `${reopen} --comment "${words ?? "<what to re-check>"}"`;
 }
 
 /** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
@@ -482,6 +496,16 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }],
         };
       }
+      const sendBack = play.status === "blocked" && play.stage === "publish" ? sendBackCommand(ref, msg) : null;
+      if (sendBack) {
+        return {
+          action: "reopen",
+          command: sendBack,
+          needsHuman: true,
+          reason: `Publish stopped (${cut(msg, 200)}); a retry stops there again while that is so, so the user reopens Gate B: Build and Verify run again, and they approve again`,
+          review: existing(f, play, GATE_B_FILES),
+        };
+      }
       if (play.status === "blocked" && play.stage === "publish" && /already started without finishing/.test(msg)) {
         return { action: "none", command: null, needsHuman: true, reason: "the search already paged and won't run again: read deliverables/results.json for the partial records, or start a new play to run it again" };
       }
@@ -559,15 +583,30 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
         const unrun = play.stage === "verify" ? untestedSteps(play) : null;
         if (unrun) {
-          // Verify can't change the draft, so running it again stops on the same step. Only Build can.
+          // Either the test rows or the step can be what is wrong, and gw can't tell which.
           return {
-            action: "reopen",
-            command: `gw reopen ${ref} --gate A --comment "<their words: what the step should do>"`,
+            action: "retry",
+            command: `gw retry ${ref}`,
             needsHuman: true,
-            reason: `no test ran ${unrun}, and another Verify of the same draft stops there again. The comment goes to Build, which can change the step`,
+            when: "to keep the step, once a new row from a real source gets to it",
+            reason: `no test ran ${unrun}, and another Verify of the same draft stops there again unless a new test row gets to the step. The user decides which: keep the step, add a real source row that gets to it, then retry; or change or remove the step`,
             review: existing(f, play, ["verification.md"]),
             alternatives: [
-              { action: "retry", command: `gw retry ${ref} --from build`, needsHuman: true, reason: "Build goes over the draft again without new words" },
+              { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their words: what the step should do>"`, needsHuman: true, when: "to change or remove the step", reason: "the comment goes to Build, once Gate A is approved again" },
+              { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" },
+            ],
+          };
+        }
+        if (draftMayStand(f, play)) {
+          return {
+            action: "retry",
+            command: `gw retry ${ref} --from verify`,
+            needsHuman: true,
+            when: "to test the draft as it is",
+            reason: `Build changed nothing in Clay since the last ruling, and stops there again unless there is something to change. The user decides which: the draft is right as it is and Verify tests it again, or it has to change and the comment says how`,
+            review: existing(f, play, ["build.md"]),
+            alternatives: [
+              { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their words: what to change in the draft>"`, needsHuman: true, when: "to have the draft changed", reason: "the comment goes to Build, once Gate A is approved again" },
               { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" },
             ],
           };

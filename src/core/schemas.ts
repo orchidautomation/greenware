@@ -351,7 +351,7 @@ export const BuildRecord = z.object({
   /** Structural changes from the graph Gate A approved, each with why. An unrecorded difference fails Build. */
   planDeltas: z.preprocess(asList, z.array(PlanDelta)).default([]),
   notes: z.string().optional(),
-  /** Set only when the gate feedback calls for new test runs and no draft edit: the reason. The play goes on to Verify instead of failing Build's no-change check. */
+  /** Set only when the ruling leaves nothing to change in the draft (it calls for new test runs, or the draft already does what Gate A approved again): the reason. The play goes on to Verify instead of failing Build's no-change check. */
   retestOnly: z.string().trim().min(1).optional(),
   /** A Build that stopped on a person's to-do writes BuildBlocked instead: whatever else such a file holds, it never counts as built. */
   blocked: z.literal(false, { error: () => "a build.json with \"blocked\": true is a stop on a person's to-do, never a built workflow" }).optional(),
