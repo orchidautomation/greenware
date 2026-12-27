@@ -30,7 +30,7 @@ import { recordRecipes } from "./audience-recipes.ts";
 import { listedPlanErrors, ONE_VALUE, validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
-import { saveSegment } from "./segments.ts";
+import { saveSegment, segmentListErrors } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -1157,6 +1157,11 @@ export interface GateAArtifactProblem {
  * (ORCHID-565). Read-only. Null when the deliverable has no such checks or they all pass.
  */
 export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState): GateAArtifactProblem | null {
+  if (state.deliverable === "segment") {
+    // Counted by a gw that let a list through: whom the segment holds isn't known, so it isn't saved.
+    const checks = segmentListErrors(playDir(f, ref));
+    return checks.length ? { message: `Cannot approve the segment: ${checks.join("; ")}. To write it again: gw reject ${refString(ref)} --gate A --comment "${ONE_VALUE}"`, checks, to: "spec" } : null;
+  }
   if (!buildsFunction(state.deliverable) && state.deliverable !== "workflow") return null;
   // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
   const dir = playDir(f, ref);
