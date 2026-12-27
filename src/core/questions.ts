@@ -291,8 +291,23 @@ export function changedPersonAnswers(before: QuestionsFile | null, after: Questi
     });
 }
 
-export function assumedLine(x: Question): string {
-  return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${x.answeredBy === "agent" ? "agent" : "default"})`;
+/**
+ * The questions whose default the person accepted themselves, with `-` or `--defaults`, as they read now. From gw's own
+ * record of it: questions.json says "default" of one Clarify assumed without asking too.
+ */
+export function acceptedDefaults(f: Factory, ref: PlayRef): Set<string> {
+  const last = new Map(readEvents(f, ref).filter((e) => e.type === "question.answered").map((e) => [e.data.id, e.data] as const));
+  return new Set(assumedAnswers(loadQuestions(f, ref)).filter((x) => {
+    const said = last.get(x.id);
+    return x.answeredBy !== "agent" && said?.by === "default" && said.print === questionPrint(x);
+  }).map((x) => x.id));
+}
+/** Whose an assumed answer is, in a few words. */
+export const assumedBy = (x: Question, accepted: ReadonlySet<string>): string => (x.answeredBy === "agent" ? "agent" : accepted.has(x.id) ? "you accepted the default" : "default");
+export const assumedTitle = (accepted: ReadonlySet<string>): string => `defaults and the agent's own answers${accepted.size ? "" : "; you typed none of these"}`;
+
+export function assumedLine(x: Question, accepted: ReadonlySet<string>): string {
+  return `${x.id} [${x.priority}] ${x.question} assumed: ${x.answer} (${assumedBy(x, accepted)})`;
 }
 
 /** The words that take a question's default, like `-`: "default", "skip", "you decide", "whatever you think". */
@@ -405,15 +420,16 @@ export function refuseInStage(what: string): void {
 /**
  * `fn` under the play's lease; when another process runs the play, the refusal says to stop it first, and what to run
  * then. `check` refuses words that aren't for the questions as they now read, before anybody is told to stop anything.
+ * `busy`: what to do instead of stopping it, where that isn't the way on.
  */
-export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[]; from?: ReadFrom; check?: () => ReadFrom | undefined | void }, fn: () => T): T {
+export function withLeaseToChange<T>(f: Factory, ref: PlayRef, words: string | undefined, opts: { answers?: boolean; typed?: readonly TypedFlag[]; busy?: string; from?: ReadFrom; check?: () => ReadFrom | undefined | void }, fn: () => T): T {
   try {
     return withPlayLease(f, ref, fn);
   } catch (e) {
     if (!(e instanceof PlayBusyError)) throw e;
-    const again = opts.answers ? rereading(f, ref) : null;
+    const again = opts.answers && !opts.busy ? rereading(f, ref) : null;
     const from = (again ? undefined : opts.check?.()) ?? opts.from;
-    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${again || changeCommand(f, loadPlay(f, ref), words, { ...opts, from, running: true })}`);
+    throw new PlayBusyError(ref, e.lease, `nothing was recorded. ${opts.busy ?? (again || changeCommand(f, loadPlay(f, ref), words, { ...opts, from, running: true }))}`);
   }
 }
 
@@ -550,7 +566,7 @@ export function answerQuestion(f: Factory, ref: PlayRef, id: string, answer: str
       item.answeredBy = "human";
     }
     save(f, ref, q);
-    appendEvent(f, ref, "question.answered", { id, by: item.answeredBy, standing: item.standing, replaced: item.history?.at(-1)?.answer }, "clarify");
+    appendEvent(f, ref, "question.answered", { id, by: item.answeredBy, print: questionPrint(item), standing: item.standing, replaced: item.history?.at(-1)?.answer }, "clarify");
     resumeIfAnswered(f, ref, q);
     // With --json, console.log is stderr, so stdout stays one JSON object.
     if ("note" in read && read.note) (opts.report ?? console.log)(read.note);
@@ -613,7 +629,7 @@ function takeDefaults(f: Factory, ref: PlayRef, stale: (q: QuestionsFile) => voi
     x.status = "assumed";
     x.answer = x.default;
     x.answeredBy = "default";
-    appendEvent(f, ref, "question.answered", { id: x.id, by: "default" }, "clarify");
+    appendEvent(f, ref, "question.answered", { id: x.id, by: "default", print: questionPrint(x) }, "clarify");
   }
   save(f, ref, q);
   resumeIfAnswered(f, ref, q);

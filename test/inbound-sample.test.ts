@@ -10,7 +10,6 @@ import { answerOf, clayx } from "../src/clay/clayx.ts";
 import { draftFacts, draftWrites } from "../src/core/draft-reach.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { parseGoLive } from "../src/core/golive.ts";
 import { ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
@@ -20,7 +19,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { recordPersonTodoDone } from "../src/core/setup.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 let t: TempFactory;
@@ -68,7 +67,7 @@ function opensAtGoLive({ graph, facts, edits }: Awaited<ReturnType<typeof toGate
 }
 
 async function toDocument(ref: ReturnType<typeof createPlay>) {
-  done(ref, Object.fromEntries(["audiences.customer_sync", "audiences.owner_fields", "form.sample", "gold.routing_truth", "salesforce.tenant", "form.webhook"].map((k) => [k, "done"])));
+  for (const key of ["audiences.customer_sync", "audiences.owner_fields", "form.sample", "gold.routing_truth", "salesforce.tenant", "form.webhook"]) recordPersonTodoDone(t.f, ref, key, { by: "dana" });
   decideShown(t.f, ref, { gate: "B", decision: "approved", acceptUnverified: "The twin has no gold history", ackNoStandards: true });
   expect(await advance(t.f, ref, { runner: scripted, maxSteps: 20 })).toMatchObject({ stage: "document", status: "done" });
 }

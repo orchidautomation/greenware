@@ -7,7 +7,6 @@ import { snapshotOf } from "../src/core/checks.ts";
 import { draftDrift, readDraftFreeze } from "../src/core/freeze.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, refString, savePlay } from "../src/core/play.ts";
@@ -16,7 +15,7 @@ import { loadSetup } from "../src/core/setup.ts";
 import { reportHash, verifyRunEvidence } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

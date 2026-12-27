@@ -4,13 +4,13 @@ import { boardOrder, stageCells } from "../cli/board.ts";
 import type { Factory } from "../core/factory.ts";
 import { inspectRun, unrun } from "../core/lease.ts";
 import { readJson } from "../core/fsutil.ts";
-import { damageFrom, type PlayDamage } from "../core/gate-replan.ts";
+import { damageFrom, type GateReplan, gateReplan, type PlayDamage } from "../core/gate-replan.ts";
 import { inOnePass, isHeld } from "../core/hold.ts";
 import { damagedPlays, playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
 import { loadQuestions, openQuestions } from "../core/questions.ts";
-import { creditEstimate, creditsShort, spentCredits, spentLine } from "../core/credits.ts";
+import { creditEstimate, creditsShort, spentCredits, spentLine, unknownCost } from "../core/credits.ts";
 import { gateReviewLines } from "../core/review.ts";
 import { readSnapshot } from "../core/snapshot.ts";
 import { Contract, type PlayState, type Question } from "../core/schemas.ts";
@@ -25,6 +25,8 @@ export interface BoardRow {
   ref: string;
   play: PlayState;
   cells: string[];
+  /** Set when approving its gate would be refused until it is planned again. */
+  replan: GateReplan | null;
   /** Its state says running, but the process that ran it is gone (its tab was closed, Herdr was stopped): it stopped. */
   dead: boolean;
   /** Minutes the play has been waiting on a human (questions, gate, manual, blocked, a run that died), else null. */
@@ -67,6 +69,7 @@ function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
     play,
     dead,
     cells: stageCells(play, dead),
+    replan: gateReplan(f, play),
     waitingMin: since ? Math.max(0, Math.round((now - Date.parse(since)) / 60000)) : null,
     credits: { perRun: estimate?.total ?? 0, atLeast: Boolean(estimate?.atLeast), spent: spentCredits(f, play).total },
   };
@@ -297,7 +300,7 @@ function tabLines(f: Factory, play: PlayState, tab: DetailTab, width: number, no
     case "Cost": {
       const lines: DetailLine[] = [
         { text: "Credits", tone: "heading" },
-        { text: `Per run:           ${creditEstimate(f, play) ? creditsShort(creditEstimate(f, play)) : "not measured yet"}` },
+        { text: `Per run:           ${creditEstimate(f, play)?.total == null ? unknownCost(f, play) : creditsShort(creditEstimate(f, play))}` },
         { text: `Spent in tests:    ${spentLine(f, play)}  (${spentCredits(f, play).metered} metered runs)` },
         { text: `Build loops:       ${play.buildLoops} of ${f.config.maxBuildLoops}` },
       ];

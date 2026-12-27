@@ -169,7 +169,7 @@ test("several owners: in the order asked, or by ID", () => {
 /** The list as a read that found these owners left it, with the question Plan asks about them. */
 function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string; active?: true; says?: { name?: string; email?: string; won: number; open: number }[] }[]): Record<string, unknown> {
   const { mac: _, ...was } = loadReps(t.f, "acme");
-  const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", owners, noOwner: 0, partial: false } };
+  const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", workspace: "ws_demo", owners, noOwner: 0, partial: false } };
   writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", record as unknown as Record<string, unknown>);
   const decision = repsDecision("acme", record)!;
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), decisions: [decision] }));
@@ -794,7 +794,7 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   await go(t.f);
   expect(stands(t.f)).toEqual(["gate_b", "gate"]);
   // The factory's own rules leave build/notes.md out, so only the reports are named.
-  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("to git"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are saved to git all the same, because this play can't go on from another computer without them`]);
+  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("for git to take"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are left for git to take all the same, because this play can't go on from another computer without them`]);
   const atB = clone();
   yes(t.f);
   const approved = clone();
@@ -879,7 +879,7 @@ test("every file a play needs that names a rep is said, and whether git takes it
   mkdirSync(join(dir(), "deliverables"), { recursive: true });
   for (const x of ["contract.json", "plan.md", "golive.md", "deliverables/workflow.mmd", "deliverables/results.csv", "verification.md", "audit.md"]) appendFileSync(join(dir(), x), `\n${NAMES}\n`);
   const all = ["contract.json", "plan.md", "golive.md", "verification.md", "audit.md", "deliverables/workflow.mmd"];
-  const saved = said().split(". ").find((x) => x.includes("saved to git all the same"))!;
+  const saved = said().split(". ").find((x) => x.includes("left for git to take all the same"))!;
   for (const x of all) expect([x, saved.includes(`${x} (${EMAIL})`)]).toEqual([x, true]);
   // Rows a play found aren't among them, also where an older factory .gitignore lets them in: no play stops without those.
   expect(said()).not.toContain("results.csv");
@@ -892,7 +892,7 @@ test("every file a play needs that names a rep is said, and whether git takes it
   expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/verification.md", "plays/acme/p-01/audit.md")).toBe("");
   git("add", "-f", "plays/acme/p-01/audit.md");
   expect(said()).toContain(`Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (${EMAIL}) out of git, and this play can't go on from another computer without it.`);
-  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are saved to git all the same`);
+  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are left for git to take all the same`);
 });
 
 test("a git that hangs costs a screen one second once, not each time it is drawn", async () => {
@@ -1115,13 +1115,13 @@ test("whatever a step, a rep, a field or a rule is called, each command gw print
     const said = whoGotRows(t.f, REF)!.text;
     one(said.slice(said.lastIndexOf("change the plan: ") + "change the plan: ".length), "reject", "acme/p-01", "--gate", "B", "--to", "plan", "--comment");
     // A column or a rule in the way of a test, and a field of the client's.
-    one(testableCommand("acme/p-01", `The step "${name}" calls a function. If it only reads, say so with gw client read-only acme t_1`, "gw client read-only acme t_1").replace(/^only if it changes nothing: /, "").replace(" && ", " #"), "client", "read-only", "acme", "t_1");
+    one(testableCommand("acme/p-01", `The step "${name}" calls a function. If it only reads, say so with gw client read-only acme t_1`, "gw client read-only acme t_1")!.replace(/^only if it changes nothing: /, "").replace(" && ", " #"), "client", "read-only", "acme", "t_1");
     one(readOnlyCommand("acme", name), "client", "read-only", "acme");
     expect(inAShell(`gw client decide acme fields.x ${quotedName(name)}`)).toEqual([["client", "decide", "acme", "fields.x", name]]);
     // A person Clay names.
     const says = [{ name, email: "x@acme.example", won: 2, open: 0 }, { name: "Pat Osei", email: "pat@acme.example", won: 1, open: 0 }];
     const { mac: _, ...was } = loadReps(t.f, "acme");
-    writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { ...was, found: { at: "2026-12-27T00:00:00.000Z", owners: [{ ownerId: RILEY, won: 3, open: 0, says }, { ownerId: SAM, won: 3, open: 0, says }], noOwner: 0, partial: false } });
+    writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { ...was, found: { at: "2026-12-27T00:00:00.000Z", workspace: "ws_demo", owners: [{ ownerId: RILEY, won: 3, open: 0, says }, { ownerId: SAM, won: 3, open: 0, says }], noOwner: 0, partial: false } });
     const shown = renderReps("acme", { record: loadReps(t.f, "acme"), problems: [], saved: [], plays: [], settled: [] }).split("\n");
     expect(shown.filter((x) => x.includes(": gw ")).length, shown.join("\n")).toBeGreaterThan(0);
     for (const x of shown.filter((x) => x.includes(": gw "))) one(x.slice(x.lastIndexOf(": gw ") + 2), "client", "reps", "acme", "--rep");

@@ -165,7 +165,7 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
     else {
       const was = lostFactory();
       if (was) log(`  ${yellow("!")} Your factory was at ${printable(was)}, but it isn't there now. If you moved it, type its new folder here.`);
-      log(dim("  One folder holds your clients and plays (a private git repo keeps history)."));
+      log(dim("  One folder holds your clients and plays (keep it in a private git repo for history)."));
       const fallback = deps.defaultDir ?? join(homeDir(), "factory");
       const where = await ask(`  Where should it live? [${fallback}]`);
       if (where === null) return finish(log, "gw start", undefined, "sets up the rest");

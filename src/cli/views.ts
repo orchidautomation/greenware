@@ -13,6 +13,7 @@ import { type GateReview, isGateApproved, pendingRulings, tryReview } from "../c
 import { lostLines } from "../core/spent-record.ts";
 import { gateCreditWarning, stoppedOn } from "../core/checks.ts";
 import { draftEstimate, measuredCredits, planEstimate, spentCredits } from "../core/credits.ts";
+import { creditLimit } from "../core/meter.ts";
 import { type DecidedSincePlan, decidedSincePlan } from "../core/decided.ts";
 import { type PlanAudience, planAudiencesSinceGateA } from "../core/plan-audiences.ts";
 import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../core/review.ts";
@@ -27,10 +28,10 @@ import { type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import { currentReading } from "../core/reading.ts";
 import { type WriteSaid, writesSaid } from "../core/write-lines.ts";
 import { quotedSaid } from "../core/advice.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
+import { acceptedDefaults, assumedAnswers, changeAssumed, loadQuestions, openQuestions, questionPrint, questionsPrint } from "../core/questions.ts";
 import { waitingSince } from "../core/waits.ts";
 import type { AttemptStamp, PlayEvent, PlayState } from "../core/schemas.ts";
-import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap } from "./format.ts";
+import { dim, headline, nextLine, red, termWidth, truncate, visibleLength, wrap, wrapHanging } from "./format.ts";
 
 export const ARTIFACTS = ["breakdown.md", "questions.md", "research.md", "spec.md", "contract.json", "requirements.json", "needs-ruling.md", "segment.json", "segment-count.json", "segment-saved.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md", "build.json", "snapshot.json", "verification.md", "verification.json", "audit.md", "audit.json", "published.json", "deliverables/README.md"];
 
@@ -92,7 +93,7 @@ function credits(f: Factory, play: PlayState) {
     assumed: s.assumed,
     /** Runs of the workflow that no test call of the play started. Not in `spent`. */
     others: s.others,
-    cap: f.config.maxCreditsPerPlay,
+    cap: creditLimit(f, play),
   };
 }
 
@@ -140,7 +141,7 @@ function soundItem(f: Factory, state: PlayState) {
     ...(since ? { waitingSince: since } : {}),
     credits: credits(f, play),
     ...(play.status === "running" || r.state === "live" ? { run: runJson(play, r) } : {}),
-    next: nextStep(f, play, r),
+    next: showFirst(nextStep(f, play, r)), // the review isn't here, so neither is a yes to it
   };
 }
 
@@ -198,13 +199,14 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
       review: gateReviewFiles(f, play, gate),
       decidedSincePlan: decidedSincePlan(f, play, gate),
       ...(gate === "B" ? { audiences: planAudiencesSinceGateA(f, play) } : {}),
-      summary: gateReviewLines(f, play, gate, now).map((l) => l.text),
+      summary: gateReviewLines(f, play, gate, now, { planLines: Infinity }).map((l) => l.text),
       warnings: [...(pending.unreadable ? [`requirements.json can't be read (${pending.unreadable}): blocked requirements may be hidden, so a ruling is needed before approving`] : []), ...gateWarnings(f, play, gate, now), ...[interruptedWarning(play.client, interruptedClayCalls(f, play))].filter((w) => w !== null)],
       writes: writesSaid(f, play, gate, now?.steps),
       ...(gate === "B" ? { report: gateBReport(f, play, now?.steps) } : {}),
       replan: replanJson(f, play),
     };
   }
+  const took = acceptedDefaults(f, play);
   return {
     ref: refString(play),
     stage: play.stage,
@@ -219,7 +221,7 @@ export function showJson(f: Factory, state: PlayState, now: GateReview | null = 
     artifacts: ARTIFACTS.filter((x) => existsSync(join(dir, x))),
     openQuestions: openQuestions(loadQuestions(f, play)).map((q) => q.id),
     questionsPrint: questionsPrint(loadQuestions(f, play)),
-    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", change: changeAssumed(f, play, x.id) })),
+    assumed: assumedAnswers(loadQuestions(f, play)).map((x) => ({ id: x.id, priority: x.priority, question: x.question, answer: x.answer ?? null, by: x.answeredBy === "agent" ? "agent" : "default", ...(took.has(x.id) ? { accepted: true } : {}), change: changeAssumed(f, play, x.id) })),
     stoppedOn: stoppedOn(f, play),
     ...rulingsJson(f, play),
     ...(gateJson ? { gate: gateJson } : {}),
@@ -267,7 +269,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: soundStep(f, play),
+    next: showFirst(soundStep(f, play)),
   };
 }
 
@@ -351,14 +353,14 @@ export function statusLabel(play: PlayState): string {
  * A short, plain-words summary of why the play is where it is (about 60 characters; a stopped play's whole stop
  * reason); the full text is in `gw show`.
  */
-export function statusSummary(play: PlayState, replan?: GateReplan | null): string {
+export function statusSummary(play: PlayState, replan?: GateReplan | null, needs?: string | null): string {
   const msg = (play.statusMessage ?? "").trim();
   const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
   if (failed) return `${failed[1]} failed validation`;
   switch (play.status) {
     case "gate":
       // A gate its approval would refuse (gateReplan): it isn't ready for review, it needs a replan.
-      return replan ? replanSummary(replan) : "review and decide";
+      return replan ? replanSummary(replan) : needs ?? "review and decide";
     case "running":
       return stageDef(play.stage, play.deliverable).title;
     case "ready":
@@ -379,10 +381,10 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
 export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
 
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died, or that nothing runs (unrun), says so. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   if (run?.state === "stale" && play.status === "ready") return `not started · nothing is running ${stageDef(play.stage, play.deliverable).title}`;
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
 
@@ -437,10 +439,16 @@ export function fittedNext(next: { command: string; hint?: string }, width = ter
   return visibleLength(full) <= width ? full : nextLine(next.command);
 }
 
+/** Every way on, when gw recommends none: what each leads to, then its whole command on a line of its own, so it pastes. */
+export function waysLines(ways: readonly Next[], width = termWidth(), lead = "next:"): string[] {
+  const does = (text: string) => wrapHanging(`- ${text}`, width - 2, "  ").map((l) => `  ${l}`);
+  return [`${lead} ${ways.length === 2 ? "two" : ways.length} ways, and which one is your choice`, ...ways.flatMap((w) => [...does(w.reason), `    ${forPerson(w.command!)}`])];
+}
+
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   const ref = refString(play);
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   const title = stageDef(play.stage, play.deliverable).title;
   const text: Record<PlayState["status"], string> = {
     manual: `${ref} needs you: ${s || `${title} stopped`}`,

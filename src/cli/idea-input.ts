@@ -15,12 +15,12 @@ import { tellAboutWait } from "../core/notices.ts";
 import { checkIdea, createPlay, listPlays, loadPlay, playDir, type PlayRef, refString } from "../core/play.ts";
 import { listed, printable } from "../core/printable.ts";
 import { clientReadiness, readinessWarning } from "../core/readiness.ts";
-import { findSecrets, whatAndWhere, NOT_A_SECRET, refuseSecrets, refuseSplitSecret, shownBack } from "../core/secrets.ts";
+import { findSecrets, ideaCommandLine, NOT_A_SECRET, refuseSecrets, refuseSplitSecret, shownBack, whatAndWhere } from "../core/secrets.ts";
 import type { Asker } from "../herdr/interactive.ts";
 import { type Parsed, UsageError } from "./args.ts";
 import { carryOn, type Io } from "./drive.ts";
 import { dim, green, termWidth, truncate, yellow } from "./format.ts";
-import { gwCommand, ideaCommandLine } from "./shell.ts";
+import { gwCommand } from "./shell.ts";
 import { ttyAsker } from "./tty.ts";
 import { playLine } from "./views.ts";
 

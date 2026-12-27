@@ -3,14 +3,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderListSaved } from "../src/cli/suppression-save.ts";
 import { advance, releasePlaysWaitingOnLists } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { goLiveProblem, pendingBuildTodos, personTodos } from "../src/core/setup.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { refreshWorkspace } from "../src/core/workspace.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => {
@@ -164,7 +163,7 @@ test("a to-do that only starts with suppression stays the person's", async () =>
   expect(personTodos(t.f, a)[0]!.done).toBe(false);
   // Due before go-live (ORCHID-739): it doesn't stop Build, and Gate B waits for it.
   expect(pendingBuildTodos(t.f, a)).toEqual([]);
-  expect(goLiveProblem(t.f, a, new Date().toISOString(), "approve again")).toContain("suppression.dnc-sync (Save the suppression lists)");
+  expect(goLiveProblem(t.f, a, "approve again")).toContain("suppression.dnc-sync (Save the suppression lists;");
 });
 
 test("a to-do keyed plain suppression stays the person's even when every list is saved", async () => {
@@ -175,7 +174,7 @@ test("a to-do keyed plain suppression stays the person's even when every list is
   expect(personTodos(t.f, a)[0]!.done).toBe(false);
   // Due before go-live (ORCHID-739): it doesn't stop Build, and Gate B waits for it.
   expect(pendingBuildTodos(t.f, a)).toEqual([]);
-  expect(goLiveProblem(t.f, a, new Date().toISOString(), "approve again")).toContain("suppression (Save the suppression lists)");
+  expect(goLiveProblem(t.f, a, "approve again")).toContain("suppression (Save the suppression lists;");
 });
 
 test("a plan with no saved lists never completes the to-do", async () => {

@@ -63,17 +63,43 @@ export function hideFilter<T>(filter: T, root: string | null = null): T {
   return visit(hideClay(filter), false) as T;
 }
 
-/** The same for a DSL count query: `email not in ("…", "…")`, `domain != "…"`. */
+/** A quoted value of a query. A quote after a backslash is part of it; where no other closes it, the text up to that one counts, so nothing is left to see. */
+const quotedText = (long: string) => String.raw`"(?:[^"\\]|\\[^]){0,2000}"|'(?:[^'\\]|\\[^]){0,2000}'|"[^"]${long}"|'[^']${long}'`;
+const QUOTED = quotedText("*");
+/** One compared with a field: `before` is the field and its operator. */
+const compared = (before: string, after = ""): RegExp => new RegExp(`${before}(${quotedText("{0,2000}")})${after}`, "gi");
+
+/** Where a query says `not`, up to the next `and` or `or` of its own level: `not email in (…)`, `not (email in (…) or domain = "…")`. */
+function negatedIn(query: string): Array<[from: number, to: number]> {
+  const all = [...query.matchAll(new RegExp(`${QUOTED}|[\\w.]+|[()]`, "g"))];
+  return all.flatMap((t, i): Array<[number, number]> => {
+    if (!/^not$/i.test(t[0])) return [];
+    let depth = 0;
+    const end = all.slice(i + 1).find(({ 0: x }) => {
+      if (x === "(") depth++;
+      return (x === ")" && --depth < 0) || (depth === 0 && /^(?:and|or)$/i.test(x));
+    });
+    return [[t.index, end?.index ?? query.length]];
+  });
+}
+
+/** The same for a DSL count query: `email not_in ("…", "…")`, `not (email in ("…"))`, `domain != "…"`. */
 export function hideQuery(query: string, root: string | null = null): string {
   const mark = (all: string, start: string, field: string, value: string, end = "") => {
-    const items = [...value.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2] ?? "");
+    const items = [...value.matchAll(new RegExp(QUOTED, "g"))].map(([x]) => x.slice(1, -1));
     const safe = hideValues(items, true, field, root);
     return safe === items ? all : `${start}"${(safe as string[])[0]}"${end}`;
   };
+  /** What a comparison lists where a `not` around it leaves those values out. */
+  const inside = (text: string, re: RegExp) => {
+    const spans = negatedIn(text);
+    return text.replace(re, (all: string, start: string, field: string, value: string, end: string, at: number) => (spans.some(([a, b]) => at >= a && at < b) ? mark(all, start, field, value, end) : all));
+  };
+  const negated = inside(inside(query, /(([\w.]{1,80})\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi), compared(String.raw`(([\w.]{1,80})\s{0,8}(?:=|\b(?:contains|i?like|starts_with|ends_with)\b)\s{0,8})`, "()"));
   return hidePeople(
-    query
-      .replace(/(([\w.]{1,80})\s{1,8}not\s{1,8}(?:in|contains|like)\s{0,8}\()([^()]{1,200000})(\))/gi, (all, start: string, field: string, value: string, end: string) => mark(all, start, field, value, end))
-      .replace(/(([\w.]{1,80})\s{0,8}(?:!=|<>|\bnot\s{1,8}(?:contains|like)\b)\s{0,8})("[^"]{0,2000}"|'[^']{0,2000}')/gi, (all, start: string, field: string, value: string) => mark(all, start, field, value)),
+    negated
+      .replace(/(([\w.]{1,80})\s{1,8}(?:not_in|not\s{1,8}(?:in|contains|like))\s{0,8}\()([^()]{1,200000})(\))/gi, (all, start: string, field: string, value: string, end: string) => mark(all, start, field, value, end))
+      .replace(compared(String.raw`(([\w.]{1,80})\s{0,8}(?:!=|<>|\bnot\s{1,8}(?:contains|like)\b)\s{0,8})`), (all, start: string, field: string, value: string) => mark(all, start, field, value)),
   );
 }
 

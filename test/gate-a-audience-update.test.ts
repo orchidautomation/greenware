@@ -9,14 +9,14 @@ import { filterDiff, sameFilter } from "../src/core/audience-filter.ts";
 import { advance } from "../src/core/engine.ts";
 import { addClient, clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { previewAudienceChanges } from "../src/core/gate-asks.ts";
-import { decideGate, isGateApproved, reviewGate } from "../src/core/gates.ts";
+import { isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { Prereqs } from "../src/core/schemas.ts";
 import { type DslAstCut, loadSetup, verifyDslAstCut } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { editPublished, publishedPlay } from "./twin-post-publish.ts";
 
 setDefaultTimeout(60_000);

@@ -1,15 +1,22 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { VERSION } from "../version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { requireReadable } from "./fsutil.ts";
 import { gateAArtifactProblem, gateBStandardsProblem, listedAfterGateA } from "./gates.ts";
 import { neverTurnsOn } from "./gate-steps.ts";
-import { goLiveEdits } from "./golive.ts";
+import { type GoLiveEdit, goLiveEdits, runModeSetBy } from "./golive.ts";
+import { inspectRun } from "./lease.ts";
+import { newPlanCommand, switchesOf } from "./made-guard.ts";
+import { approvalGone, nextStep, publishWaits } from "./next.ts";
+import { gateBNeeds, notLiveYet, owedTodos } from "./owed.ts";
 import { stageDef } from "./pipeline.ts";
+import { loadSetup, requireSetupAtGateA } from "./setup.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
+import { loadPrereqs, missingWords } from "./setup.ts";
+import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
  * A play waiting at a gate that the gate's approval would refuse on its artifacts alone: typically a play planned
@@ -132,6 +139,10 @@ export function damageFrom(f: Factory, ref: PlayRef, e: unknown, path?: string):
   return { ref: refString(ref), client: ref.client, id: ref.id, file, problem: file && !said.includes(file) ? `${file}: ${said}` : said };
 }
 
+/** Whether Gate A was approved, by its record or, when that file is gone, by the play's history. */
+export const hadGateA = (f: Factory, play: PlayState): boolean =>
+  existsSync(join(playDir(f, play), "approvals", "A.json")) || readEvents(f, play).some((e) => e.type === "gate.decided" && e.data.gate === "A" && e.data.decision === "approved");
+
 /**
  * Throws when a file every view of the play relies on can't be read. A play still in flight needs its client's client.yaml: without it the client's standards and decisions read as
  * "none", so a view must say the client can't be read, not offer the play's next step.
@@ -143,6 +154,8 @@ export function requireFiles(f: Factory, play: PlayState): void {
   const file = join(clientDir(f, play.client), "client.yaml");
   if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
   loadClient(f, play.client);
+  loadSetup(f, play); // what this play has in Clay already: no gate opens and nothing is made without it
+  if (play.stage === "gate_a" && hadGateA(f, play)) requireSetupAtGateA(f, play);
 }
 
 /** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */
@@ -155,6 +168,8 @@ export interface InFlightReplan {
   /** The checks it fails, as the refusal words them. */
   checks: string[];
   command: string;
+  /** Set when no replan is needed, only what the person still owes. */
+  todo?: true;
   /** Set when the play couldn't be checked because a file of its own or its client's can't be read. */
   damaged?: true;
 }
@@ -166,7 +181,8 @@ export function uncheckedReplan(d: PlayDamage): InFlightReplan {
 
 /**
  * Every play this gw would refuse to take forward on its artifacts alone: a gate its approval refuses (gateReplan),
- * or a play past Gate A whose contract, golive.md or audiences predate what Verify and Publish need. What
+ * a play past Gate A whose contract, golive.md or audiences predate what Verify and Publish need, a plan that goes
+ * back before Build (planNeverLive), or an approved play Publish stops on what a person still owes (publishWaits) or on an approval that doesn't count (approvalGone). What
  * `gw recheck` reports, and what `gw update` runs from the new code once it has replaced the old (ORCHID-569).
  * Read-only: it never migrates or rewrites a play. One that can't be read is listed as such; the rest are still checked.
  */
@@ -181,9 +197,15 @@ export function inFlightReplans(f: Factory, plays: PlayState[]): InFlightReplan[
 }
 
 function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
+  const ref = refString(play);
+  if (play.status === "done" && play.deliverable === "workflow") {
+    // It is live, and a value the person gave isn't in it: only a new play puts it there.
+    const late = [...notLiveYet(f, play).values()];
+    const command = owedTodos(f, play).find((x) => x.isNewPlay)?.command;
+    return late.length && command ? [{ ref, where: "published", summary: "live without a value you gave", checks: [missingWords(late, "live workflow").join(". Also, ")], command, todo: true }] : [];
+  }
   if (play.status === "done" || play.status === "retired") return [];
   requireFiles(f, play);
-  const ref = refString(play);
   const where = play.status === "gate" ? `at Gate ${play.stage === "gate_b" ? "B" : "A"}` : `${play.status} at ${stageDef(play.stage, play.deliverable).title}`;
   const gate = gateReplan(f, play);
   if (gate) {
@@ -198,5 +220,59 @@ function inFlightReplan(f: Factory, play: PlayState): InFlightReplan[] {
   // A running stage finishes, and a stopped play goes nowhere by itself.
   const listed = play.status === "running" || play.status === "stopped" ? null : listedAfterGateA(f, play, true);
   if (listed) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: listed.errors, command: listed.command }];
+  // What runs right now is told by its own checks; one whose process is gone is picked up like the others.
+  if (play.status === "running" && inspectRun(f, play).state !== "stale") return [];
+  const never = planNeverLive(f, play);
+  if (never) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [`${never}. It goes back to Plan by itself before Build starts, with your earlier answers, and you approve the new plan at Gate A`], command: nextStep(f, play).command ?? `gw show ${ref}` }];
+  const again = play.stage === "build" && play.status === "manual" ? newPlanCommand(ref, play.attempts.at(-1)?.errors ?? []) : null;
+  if (again) return [{ ref, where, summary: replanSummary(plannedUnder(f, play, "plan")), checks: [play.statusMessage ?? "Build can't finish on this plan"], command: again }];
+  const needs = gateBNeeds(f, play);
+  if (needs) return [{ ref, where, summary: "can't be approved yet", checks: [needs.problem], command: needs.command, todo: true }];
+  const gone = approvalGone(f, play);
+  if (gone) return [{ ref, where, summary: "can't publish on this approval", checks: [gone.problem], command: gone.command, todo: true }];
+  const owed = publishWaits(f, play);
+  if (owed) return [{ ref, where, summary: owed.record ? "still needs you before it publishes" : "needs one more build before it publishes", checks: [owed.problem], command: owed.record ?? owed.rebuild ?? `gw retry ${ref}`, todo: true }];
   return [];
 }
+
+/** What the plan does that today's Build puts behind a live-run check, in words; empty when its own files don't show any. */
+function plannedWrites(dir: string): string[] {
+  const plan = join(dir, "plan.md");
+  const types = existsSync(plan) ? primitiveNodes(readFileSync(plan, "utf8")).map((n) => /^\W*(write to audiences|rep task|message)\b/i.exec(n.text)?.[1]?.toLowerCase()) : [];
+  return [
+    ...(loadPrereqs(dir)?.fields.length || types.includes("write to audiences") ? ["writes to Audiences"] : []),
+    ...(types.includes("rep task") ? ["creates rep tasks"] : []),
+    ...(types.includes("message") ? ["sends messages"] : []),
+  ];
+}
+
+/** Whether an edit may be what switches a write on: any but one that plainly only names a place, a person or a time. */
+const PLAIN_VALUE = /channel|recipient|e-?mail|url|owner|cron|schedule|timezone/i;
+const maySwitch = (e: GoLiveEdit): boolean =>
+  switchesOf([e]).length > 0 || runModeSetBy(e).length > 0 || typeof e.to !== "string" || /^(?:live|prod(?:uction)?|on|yes|true|enabled?)$/i.test(e.to.trim()) || !PLAIN_VALUE.test(e.path.join("."));
+
+/**
+ * Why no Build can finish on a plan an older gw wrote, or null: it writes or sends, Build holds every such step off until
+ * go-live, and golive.md has no edit that turns one on. Build's own check of the draft finds the same (neverLiveErrors,
+ * ungatedWrites), but only once a Build is spent. This reads the plan's files alone, so it speaks only where they settle
+ * it: a plan with a kill switch, a draft that is already built, and a play that went back once are left to that check.
+ */
+export function planNeverLive(f: Factory, play: PlayState): string | null {
+  if (play.deliverable !== "workflow" || play.stage !== "build" || play.replanned) return null;
+  const under = plannedUnder(f, play, "plan");
+  if (!under.plannedUnder && !under.olderUnknown) return null;
+  if (play.attempts.slice(play.attempts.map((a) => a.stage).lastIndexOf("plan") + 1).some((a) => a.stage === "build" && a.outcome === "success")) return null;
+  const dir = playDir(f, play);
+  const edits = goLiveEdits(f, play);
+  if (typeof edits === "string" || edits.some(maySwitch)) return null;
+  const plan = join(dir, "plan.md");
+  if (existsSync(plan) && /\bkill[\s_-]?switch/i.test(readFileSync(plan, "utf8"))) return null;
+  const does = plannedWrites(dir);
+  return does.length ? `the plan ${does.join(" and ")}, and golive.md has no edit that switches that on after Gate B, so no Build can finish on it` : null;
+}
+
+/** Said to the person when such a plan goes back, whether before Build or after one. */
+export const unsaid = (older: ReturnType<typeof plannedUnder>): string =>
+  older.plannedUnder || older.olderUnknown
+    ? `This version of Greenware checks how the workflow is switched on after Gate B, and the plan (made with ${older.plannedUnder ?? "an older one"}) didn't say.`
+    : "The approved plan didn't say how the workflow is switched on after Gate B.";

@@ -9,9 +9,9 @@ import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { saysNoPastResults } from "../core/no-data.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
-import { approvalSteps, stepLines, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, givenWith, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
-import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
+import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText, underLead } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { ledgerNotes } from "../core/ledger-notes.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
@@ -23,7 +23,7 @@ import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
 import { otherClientsNamed, whichClient } from "../core/named-clients.ts";
 import { refusalPrinted } from "../core/printed.ts";
 import { appendEvent, checkIdea, createPlay, listPlays, loadPlay, loadReading, playDir, readingLines, refString } from "../core/play.ts";
-import { AnswerLeftOpen, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
+import { AnswerLeftOpen, acceptedDefaults, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, markShown, openQuestions, questionPrint, questionsPrint, READING_QUESTION, rejectPlaceholderAnswers, takesDefault } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { bold, columns, dim, green, nextLine, red, termWidth, truncate, wrapReflow } from "../cli/format.ts";
 import { type ReadLine, rowsOf as rowsAsRead, type Screen, showToEnd, terminalSize } from "../cli/read-to-end.ts";
@@ -575,8 +575,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           const held = holdWords(e, before);
           const choice = await chooseFor(r, e, held, d.decision === "rejected", about);
           const stood = Array.isArray(d.asIs) ? d.asIs : [];
-          // A reason in doubt is a flag's, not the comment's: it stands or it doesn't, and the comment stays as it was.
-          if (choice === "as-is" && (d.decision === "rejected" || (e.isReason && !e.parts.asked.length))) return decide({ ...d, asIs: [...stood, e.words] }, before);
+          if (choice === "as-is" && d.decision === "rejected") return decide({ ...d, asIs: [...stood, e.words] }, before);
           const go = (how: "as is" | "approve", x: HeldWords) => {
             const { comment, asIs = [] } = approveWith(x, how);
             return decide({ ...d, comment, asIs: [...stood, ...asIs] }, x);
@@ -606,7 +605,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (e instanceof WordsRefused) return onWords(e, before);
           if (e instanceof StepNeeded && e.step) {
             const given = await askStep(e.step);
-            return given ? decide({ ...d, ...given }, before) : undefined;
+            return given ? decide({ ...d, ...givenWith(d, given) }, before) : undefined;
           }
           if (e instanceof PersonNeeded && d.agreed === undefined) {
             for (const line of e.lines) say(line);
@@ -644,7 +643,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           // What to type is part of the text when it is long (a list of checks), so the prompt under a page stays short.
           const long = columns(step.ask + last) > 2 * width;
           const rows = [...stepLines(step), ...(long ? [step.ask] : [])].flatMap((l) => wrapReflow(l, width, 2));
-          const ask = long ? `${step.word ? `Type ${step.word}` : "Your reason"}${last}` : step.ask + last;
+          const ask = long ? `${step.word ? `Type ${step.word}` : step.ready ? "Type accept, or your reason" : "Your reason"}${last}` : step.ask + last;
           const goOn = (more: number) => `enter for the rest (${more} more line${more === 1 ? "" : "s"}) · s to stop › `;
           const under = Math.max(...[ask, goOn(rows.length)].map((x) => Math.ceil((columns(x) + 1) / width)));
           // A page, the prompt under it, and the line that says a word came too early.
@@ -669,6 +668,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const typed = step.word === null ? ((await taken(asked, reply.trim())) ?? "") : reply.trim();
         const took = typed ? takeStep(step, typed) : null;
         if (took && "gives" in took) return took.gives;
+        if (took && "confirm" in took) return askStep(took.confirm);
         if (took) refused = true;
         leave(took ? `${took.problem} ` : "");
         return null;
@@ -706,7 +706,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (gate === "A") for (const l of ledgerNotes(f, play)) show(l, bold);
         show(plainText(play.statusMessage ?? ""));
         show(plainText(clayTarget(f, play)));
-        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined, underLead(l));
         for (const file of gateArtifacts(play.deliverable, gate)) {
           show(file, bold, 0);
           show(read(file), undefined, 0);
@@ -723,7 +723,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const assumed = assumedAnswers(loadQuestions(f, play));
         if (assumed.length) {
           show("Assumed answers (defaults and the agent's own answers)", bold, 0);
-          for (const x of assumed) show(plainText(`  ${assumedLine(x)}`));
+          for (const x of assumed) show(plainText(`  ${assumedLine(x, acceptedDefaults(f, play))}`));
           markShown(f, play, assumed);
           show(`  change one: ${changeAssumed(f, play)}`, dim);
         }
@@ -736,7 +736,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       } else {
         show(plainText(play.statusMessage ?? ""));
         // The engine's records (verification.json, contract.json, audit.json), not the agents' prose about them.
-        for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined, underLead(l));
         show(`full review, in ${dir}: ${gateReviewFiles(f, play, "B").join(", ")}`, dim);
       }
       // The same warning the board and gw show give: a measured cost above a cap a person set.
@@ -826,7 +826,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         let given: ReturnType<ApprovalStep["gives"]> | null = {};
         for (const step of steps) {
           const gives = await askStep(step);
-          given = gives && { ...given, ...gives };
+          given = gives && givenWith(given, gives);
           if (!given) break;
         }
         if (!given) continue;

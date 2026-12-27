@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml";
 import { loadFactory, PACKAGE_ROOT } from "../core/factory.ts";
 import { parseCsv } from "../core/suppression.ts";
 import { readJson, sha256, writeJson } from "../core/fsutil.ts";
+import { toolTypeProblem } from "../core/step-fields.ts";
 import { z } from "zod";
 import { commandPath } from "./classes.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL } from "./triggers.ts";
@@ -16,7 +17,7 @@ import pinnedCatalog from "./commands.json" with { type: "json" };
 import { accountAgentProblem, accountIdIssue, Claygent, createAccountAgent, isAccountAgent, SOURCES, syncClaygent, upgradeToAccountAgent } from "./twin-agents.ts";
 import { type CodeBudget, CodeUnavailable, runHandlers } from "./twin-code.ts";
 import { SEARCH_RECORDS } from "./twin-directory.ts";
-import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
+import { assertFilter, DEAL_FIELDS, deals, enterWorld, type EntityType, type FieldTypes, fieldValues, InvalidScope, isParseError, matchFilter, RECORDS, runQuery, searchCalls, UnmodelledScope } from "./twin-records.ts";
 import { compileRunQuery, entriesPage, leavesAndReenters, listStep, nodeViews, progressOf, RUN_QUERY_REFERENCE, stepRows } from "./twin-run-views.ts";
 import { type Job, type Node, type Ran, runCost, runGraph, Step, triggerOutput, type World } from "./twin-runs.ts";
 import { outputProblem, schemaOf } from "./twin-simulate.ts";
@@ -533,6 +534,10 @@ export function validateGraph(wf: Wf): { errors: Issue[]; warnings: Issue[] } {
           const fn = twinCatalog().functions.find((x) => x.id === tool.tableId);
           if (!fn) errors.push({ code: "unknown_function", message: `Tool node "${n.name}" calls function ${tool.tableId}, which does not exist`, nodeId: n.id });
           else required = fn.inputSchema.required ?? [];
+        } else {
+          // Clay's documentation: "before validate/test/publish, set exactly one tools entry", of one of these two types.
+          // ASSUMED: that Clay's own validation refuses any other. Its answer to one isn't recorded.
+          errors.push({ code: "tool_not_configured", message: `Tool node "${n.name}" ${toolTypeProblem(tool) ?? "has a tools entry of an unknown type"}`, nodeId: n.id });
         }
         for (const r of required) {
           if (!mapped.includes(r)) errors.push({ code: "missing_required_input", message: `Tool node "${n.name}" does not map required input "${r}" (tools[0].inputMappingConfig)`, nodeId: n.id });
@@ -966,7 +971,7 @@ export class ClayTwin {
       } else ids = filter === undefined ? RECORDS[entityFlag as EntityType].map((r) => r.id) : matchFilter(entityFlag as EntityType, filter, (e) => this.fieldTypes(s, e));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
-      if (e instanceof InvalidScope) return invalid((query !== undefined ? "--query: " : "--filter: ") + e.message);
+      if (e instanceof InvalidScope) return invalid((isParseError(e) ? "" : query !== undefined ? "--query: " : "--filter: ") + e.message);
       throw e;
     }
     if (parsed.flags.has("--archived")) ids = [];
@@ -993,7 +998,7 @@ export class ClayTwin {
       result = runQuery(query, (entity) => this.fieldTypes(s, entity));
     } catch (e) {
       if (e instanceof UnmodelledScope) return fail(80, "twin_unsupported", "Simulated Clay does not model " + e.message);
-      if (e instanceof InvalidScope) return invalid("--query: " + e.message);
+      if (e instanceof InvalidScope) return invalid((isParseError(e) ? "" : "--query: ") + e.message);
       throw e;
     }
     const limit = /\slimit\s+(\d+)\s*$/i.exec(query)?.[1];

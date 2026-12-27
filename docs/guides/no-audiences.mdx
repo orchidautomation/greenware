@@ -50,7 +50,7 @@ Validation enforces this. Without Audiences, Decompose must name the run export 
 Workflows can't create tables or write table rows, so an idea like "write the results to a `[GREENWARE] accounts` Clay table" never goes to the table directly. The plan sends results to the run export and lists the table as a to-do for a person. When the table doesn't exist yet it has no id, so it stays out of `existingTables`. `prereqs.json` carries:
 
 ```json
-{"triggers":[{"name":"closed-won-csv","need":"file-upload","type":"csv_upload","recordOrigin":"csv"}],"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch"}]}
+{"triggers":[{"name":"closed-won-csv","need":"file-upload","type":"csv_upload","recordOrigin":"csv"}],"external":[{"key":"table.accounts","what":"Create the Clay table '[GREENWARE] accounts', then import deliverables/results.csv","neededBy":"after_launch","brings":"nothing"}]}
 ```
 
 Gate A shows it as `later, for a person (after go-live): table.accounts: …`. After the batch you create the table in Clay and import `gw export <client>/<play>`. A table that already exists is named `Existing Clay table t_ID (manual import)` and declared as `destination:t_ID`, which Gate A needs your `--allow-table` for. `neededBy` says when a person must have finished an item: `launch` (before go-live) unless the workflow needs an app Clay has no connection for, or a Clay login, which are `build` with a `reason`, or it can only follow the publish, like this one: `after_launch`.
@@ -153,15 +153,15 @@ gw idea initech 'lookalikes off last 45 days of closed-won' --id lookalikes-csv
 gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "customers" list
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
-gw approve initech/lookalikes-csv --gate A --waive-gold 'practice run'
+gw approve initech/lookalikes-csv --gate A --waive-gold 'Going ahead without past results'
 gw show initech/lookalikes-csv                    # the Gate B review
-gw approve initech/lookalikes-csv --gate B --accept-unverified 'practice run' --ack-no-standards
+gw approve initech/lookalikes-csv --gate B --accept-unverified 'Accepted without confirmation on real records: A2, A3' --ack-no-standards
 ```
 
 The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node. A company on the list, or one without a domain to look up, ends in `[GREENWARE] stopped by the opt-out list` instead.
 
 - `gw client suppression … --yes` saves only at a terminal. Run from a script or an agent, it's refused and nothing is saved.
-- `--accept-unverified` covers the test data a practice client doesn't have.
+- `--accept-unverified` names what a practice client can't confirm: A2 has no past results to check against, and A3 passed only on test data that Greenware can't show is the client's own.
 - `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
 
 To go back to your own factory, leave the practice folder and drop the two settings:

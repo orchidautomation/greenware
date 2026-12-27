@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { BLANK, type Condition, conjuncts, type Cut, entityOf, existsIn, type Field, type Held, isField, type Outcome, outcome, readCut, type Scope, scopes, shared, type Test, tests, testsThrough } from "./cut-query.ts";
-import { type DealField, labelIn, type Mapped, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot, type SeenValue, STAGE_KINDS, suspect, yesOrNo } from "./field-meanings.ts";
+import { BLANK, type Condition, conjuncts, type Cut, entityOf, existsIn, type Field, type Held, isField, type Outcome, outcome, readCut, refusedByClay, type Scope, scopes, shared, type Test, tests, testsThrough } from "./cut-query.ts";
+import { type DealField, labelIn, type Mapped, type Meaning, MEANING_KINDS, MEANINGS_FILE, type Meanings, MeaningsSnapshot, NOT_YES, type SeenValue, STAGE_KINDS, suspect, yesOrNo } from "./field-meanings.ts";
 import type { QuestionsFile } from "./schemas.ts";
 import { clayText, ruleShown } from "./client-text.ts";
 import { clientOfPlay, parseClientJson } from "./standards.ts";
@@ -57,12 +57,12 @@ const QUERY_START = /\b(?:count|select)\b[^\n"'`;()]*?\bfrom\s+(?:people|compani
 const LOOKS_LIKE_A_CUT = /\bexists\s*\(|\bfrom\s+(?:people|companies|opportunities|deals)\b/i;
 
 /** The queries in a code span or block: on their own, in JSON, or quoted in a command. */
-function queriesIn(code: string): string[] {
+function queriesIn(code: string, start = QUERY_START, looks = LOOKS_LIKE_A_CUT): string[] {
   try {
-    return strings(JSON.parse(code)).filter((x) => LOOKS_LIKE_A_CUT.test(x));
+    return strings(JSON.parse(code)).filter((x) => looks.test(x));
   } catch {}
-  const starts = [...code.matchAll(QUERY_START)].map((m) => m.index);
-  if (!starts.length) return LOOKS_LIKE_A_CUT.test(code) ? [code] : [];
+  const starts = [...code.matchAll(start)].map((m) => m.index);
+  if (!starts.length) return looks.test(code) ? [code] : [];
   return starts.map((at, i) => {
     const quote = code[at - 1];
     const rest = code.slice(at);
@@ -76,6 +76,8 @@ function queriesIn(code: string): string[] {
 
 const FENCED = /^[ \t]*(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
 const withoutFences = (text: string) => text.replace(FENCED, "");
+/** What a section writes as code, in a block or a line. */
+const codeIn = (section: string): string[] => [...[...section.matchAll(FENCED)].map((m) => m[2]!), ...[...withoutFences(section).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)];
 /** The sections of plan.md that say what Build makes. */
 const RUNS = /^## (?:Audiences|Primitives|Build steps)\b/;
 
@@ -99,8 +101,7 @@ function cutsOf(dir: string): Written[] {
   }
   const suppressed = new Set(cuts.filter((x) => x.suppresses).map((x) => oneLine(x.text)));
   for (const section of planSections(dir)) {
-    const code = [...[...section.matchAll(FENCED)].map((m) => m[2]!), ...[...withoutFences(section).matchAll(/`([^`\n]+)`/g)].map((m) => m[1]!)];
-    for (const text of code.flatMap(queriesIn)) cuts.push({ where: "plan.md", text, runs: RUNS.test(section), suppresses: suppressed.has(oneLine(text)) });
+    for (const text of codeIn(section).flatMap((x) => queriesIn(x))) cuts.push({ where: "plan.md", text, runs: RUNS.test(section), suppresses: suppressed.has(oneLine(text)) });
   }
   return cuts;
 }
@@ -224,44 +225,46 @@ function markOf(g: Group, path: string, entity: Scope): Mark | null {
 }
 
 /**
- * A yes/no field's conditions as the approved value or anything but it, so that every rule about values holds for it. A
- * comparison with something else (`= 1`, `= "Yes"`, a name alone) isn't one gw reads.
+ * A yes/no field's conditions as the approved value or anything but it, so that every rule about values holds for it.
+ * Clay answers a stored no and an empty field alike, so `is_null` is `= false` and `is_not_null` is `= true` (ORCHID-798).
+ * A comparison with something else (`= 1`, `= "Yes"`, a name alone) isn't one gw reads.
  */
 function asValues(g: Group, c: Condition, entity: Scope): Condition {
   if (c.kind === "and" || c.kind === "or") return { kind: c.kind, of: c.of.map((x) => asValues(g, x, entity)) };
   if (c.kind === "not") return { kind: "not", of: asValues(g, c.of, entity) };
   if (c.kind === "exists") return c.of ? { ...c, of: asValues(g, c.of, c.entity) } : c;
-  if ((c.kind !== "flag" && c.kind !== "in") || isField(c.path, entity, g.field) === false) return c;
-  if (c.kind === "in" || c.bare) return { kind: "unsure", paths: [c.path], text: c.kind === "in" ? written(c) : c.path };
+  if (c.kind === "unsure" || isField(c.path, entity, g.field) === false) return c;
+  if (c.kind === "in" || (c.kind === "flag" && c.bare)) return { kind: "unsure", paths: [c.path], text: c.kind === "in" ? written(c) : c.path };
   const [approved] = g.meanings[0]![1].values;
-  const is: Test = { kind: "in", path: c.path, values: [approved!], as: `${c.path} = ${c.on}` };
-  return String(c.on) === approved ? is : { kind: "not", of: is };
+  const on = c.kind === "flag" && c.on;
+  const is: Test = { kind: "in", path: c.path, values: [approved!], as: c.kind === "null" ? written(c) : `${c.path} = ${c.on}` };
+  return String(on) === approved ? is : { kind: "not", of: is };
 }
 
-/** What a yes/no field's own conditions make of a record with nothing in it. Clay doesn't say whether a blank is a "no", or meets a "not": `counts` is that guess. */
-function blankIn(g: Group, c: Condition, entity: Scope, counts: boolean): Outcome {
-  if (c.kind === "and" || c.kind === "or") {
-    const of = c.of.map((x) => blankIn(g, x, entity, counts));
-    return c.kind === "and" ? { t: of.every((x) => x.t), f: of.some((x) => x.f) } : { t: of.some((x) => x.t), f: of.every((x) => x.f) };
-  }
-  if (c.kind === "not") {
-    if (tests(c.of).some(({ test }) => test.kind === "flag" && isField(test.path, entity, g.field))) return { t: counts, f: !counts };
-    const x = blankIn(g, c.of, entity, counts);
-    return { t: x.f, f: x.t };
-  }
-  if ((c.kind === "flag" || c.kind === "null") && isField(c.path, entity, g.field)) return c.kind === "null" ? { t: true, f: false } : c.on ? { t: false, f: true } : { t: counts, f: !counts };
-  return { t: true, f: true };
+/**
+ * The conditions that ask whether a yes/no field, or one of the CRM's own flags, is filled in. Clay's search has no answer
+ * to that: `is_null` counts everybody who isn't a yes. One joined by `or` with "not yes" asks for no more than Clay gives.
+ */
+function asksIfFilledIn(g: Group, cut: Cut): string[] {
+  const isFlag = (x: Test, entity: Scope) => paths(x).some((p) => (g.yesNo && isField(p, entity, g.field)) || MARKS.some((k) => g.marks[k] && isField(p, entity, { entityType: g.field.entityType, id: g.marks[k]!.id })));
+  const walk = (c: Condition, entity: Scope): string[] => {
+    if (c.kind === "exists") return c.of ? walk(c.of, c.entity) : [];
+    if (c.kind === "not") return walk(c.of, entity);
+    if (c.kind === "or") {
+      const notYes = c.of.flatMap((x) => (x.kind === "flag" && !x.on && !x.bare ? [x.path] : x.kind === "not" && x.of.kind === "flag" && x.of.on && !x.of.bare ? [x.of.path] : []));
+      return c.of.flatMap((x) => (x.kind === "null" && notYes.includes(x.path) ? [] : walk(x, entity)));
+    }
+    if (c.kind === "and") return c.of.flatMap((x) => walk(x, entity));
+    return c.kind === "null" && isFlag(c, entity) ? [`\`${written(c)}\``] : [];
+  };
+  return cut.where ? [...new Set(walk(cut.where, cut.entity))] : [];
 }
-/** Whether a blank gets through depends on what Clay does with one. */
-const blankUnsure = (g: Group, view: View): boolean => !!view.raw && asText(blankIn(g, view.raw, view.entity, true)) !== asText(blankIn(g, view.raw, view.entity, false));
 
 const paths = (x: Test) => (x.kind === "unsure" ? x.paths : [x.path]);
 
 /** One condition as a whole: the body of an `exists`, or the `and`s and `or`s around several. */
 interface View {
   of: Condition;
-  /** A yes/no field's condition before `asValues`. */
-  raw?: Condition;
   entity: Scope;
   through: boolean;
   /** It sits behind a `not`: what meets it is left out. */
@@ -288,7 +291,7 @@ function viewOf(g: Group, of: Condition, entity: Scope, through: boolean, negate
 const markField = (g: Group, mark: Mark, path: string, entity: Scope) => isField(path, entity, { entityType: g.field.entityType, id: g.marks[mark]?.id ?? path.split(".").at(-1)! });
 
 const asText = (x: Outcome) => `${x.t}${x.f}`;
-type State = Partial<Record<Mark, boolean | null>>;
+type State = Partial<Record<Mark, boolean>>;
 
 /** What a view makes of a record with this value, its flags as given; a flag that isn't given may be anything. */
 function ask(g: Group, view: View, value: Held, state: State): Outcome {
@@ -298,10 +301,10 @@ function ask(g: Group, view: View, value: Held, state: State): Outcome {
 
 const seenIn = (counts: Counts, value: Held) => counts.seen.find((v) => v.value === value);
 /** The states the won flag was counted in on deals that hold this value. Undefined: it wasn't counted there. */
-function wonStates(counts: Counts, value: string): Array<boolean | null> | undefined {
+function wonStates(counts: Counts, value: string): boolean[] | undefined {
   const v = seenIn(counts, value);
   if (!v || v.wonYes === undefined || v.wonNo === undefined) return undefined;
-  return [...(v.wonYes ? [true] : []), ...(v.wonNo ? [false] : []), ...(v.wonYes + v.wonNo < v.count ? [null] : [])];
+  return [...(v.wonYes ? [true] : []), ...(v.wonYes < v.count ? [false] : [])];
 }
 
 /** How the flags read if they said just what the approved values say. The closed flag stands for itself: it has no meaning of its own. */
@@ -314,13 +317,13 @@ function approvedState(g: Group, value: Held, counts: Counts): State {
   };
 }
 
-/** How a flag reads on the deals at one stage. Null: gw didn't count it there. */
+/** How a flag reads on the deals at one stage; `no` is no or not filled in. Null: gw didn't count it there. */
 interface Reads { yes: number; no: number; of: number }
 function readsAt(counts: Counts, mark: Mark, value: string): Reads | null {
   const v = seenIn(counts, value);
   const [yes, no] = mark === "won" ? [v?.wonYes, v?.wonNo] : [v?.closedYes, v?.closedNo];
   if (!v) return null;
-  if (yes !== undefined && no !== undefined) return { yes, no, of: v.count };
+  if (yes !== undefined && no !== undefined) return { yes, no: Math.max(0, v.count - yes), of: v.count };
   const all = v[mark];
   return all === "all" ? { yes: v.count, no: 0, of: v.count } : all === "none" ? { yes: 0, no: v.count, of: v.count } : null;
 }
@@ -359,7 +362,7 @@ function flagSays(g: Group, mark: Mark, told: ReadonlySet<string> = new Set(), a
   const partly = all ? "" : ". Not every deal could be compared";
   if (!differs.length) return [`${name} fitted ${all ? "exactly " : ""}${approved} (counted ${dated(now.asOf)})${moved.length ? `, but ${valued(g, moved)} changed since approval` : ""}${partly}`];
   const fresh = differs.filter((x) => !told.has(x.value));
-  const how = ({ value, count, is }: (typeof differs)[number], unit = "") => (is ? `${is.yes === is.of && differs.length > 1 ? is.of : `${is.yes} of ${is.of}`} "${value}"${unit}${is.of > is.yes + is.no ? ` (${is.of - is.yes - is.no} blank)` : ""}` : `"${value}"${unit} (${count}, not counted)`);
+  const how = ({ value, count, is }: (typeof differs)[number], unit = "") => (is ? `${is.yes === is.of && differs.length > 1 ? is.of : `${is.yes} of ${is.of}`} "${value}"${unit}` : `"${value}"${unit} (${count}, not counted)`);
   let units = 0;
   const [list = "", ...others] = few(g, fresh, (x) => how(x, units++ ? "" : " deals"), (x) => x.count, (x) => risky(g, x.value), fresh.length - LISTED === 1 ? " stage" : " stages");
   return [`${name} doesn't fit ${approved} (counted ${dated(now.asOf)})${fresh.length ? `: on for ${list}` : ""}${fresh.length < differs.length ? `${fresh.length ? " and" : ":"} the stages above` : ""}${since ? ", changed since approval" : ""}${partly}`, ...others.map((x) => `${name} is on for ${x}`)];
@@ -404,7 +407,15 @@ function judge(g: Group, cut: Written, client: Client): Finding[] {
     const all = saidIn(own);
     if (!m!.truncated && all.length && !ask(g, own, null, {}).t && all.every((v) => !seenIn(m!, v) && !g.meanings.some(([, x]) => x.values.includes(v)))) wrong.add(s.of);
   }
-  const { lines, blank } = linesFor(g, cut, query, client, wrong, g.yesNo ? parsed : undefined);
+  const filled = asksIfFilledIn(g, parsed);
+  if (filled.length) {
+    const why = `asks with ${filled.join(" and ")} whether a yes/no field is filled in, which Clay can't tell: is_null counts everybody who is ${NOT_YES}, and is_not_null only the yes. Only = true is a safe test`;
+    // `opted_out = false and opted_out is_not_null` is refused as matching nothing, and this is the reason.
+    const refused = out.find((x) => x.certain);
+    if (refused) refused.text += `. It ${why}`;
+    add(null, false, why);
+  }
+  const { lines, blank } = linesFor(g, cut, query, client, wrong);
   for (const [i, text] of lines.entries()) out.push({ key: null, certain: false, places: [cut.where], text, ...(i ? { more: true } : {}) });
   if (blank) out.push({ key: null, certain: false, places: [cut.where], text: "", blank });
   return out;
@@ -539,7 +550,7 @@ function reader(g: Group, view: View, suppresses: boolean, cut: Read, again = fa
     if (id === undefined) return c.kind === "exists" ? holds(c.of!, value, way, state) : c.kind === "in" ? typeof value === "string" && c.values.includes(value) : c.kind === "null" && value === BLANK;
     const mark = own.has(c) && (c.kind === "flag" || c.kind === "null") ? markOf(g, c.path, view.entity) : null;
     const is = mark ? state[mark] : undefined;
-    return is === undefined ? way.has(id) : c.kind === "flag" ? is === c.on : is === null;
+    return is === undefined ? way.has(id) : c.kind === "flag" ? is === c.on : !is;
   };
   return {
     others: others.map((x) => called.get(x)!),
@@ -588,7 +599,7 @@ function inPart(g: Group, view: View, read: Reader, suppresses: boolean): { valu
 
 /**
  * Who gets past a condition that keeps an approved meaning out, or in though a person approved not to contact them: values
- * nobody gave a meaning, values gw can't list, blanks Clay may or may not match. True of the exact shapes too, so each is a line.
+ * nobody gave a meaning, values gw can't list, and on a field that is mostly blank, the blank ones. True of the exact shapes too, so each is a line.
  */
 function slips(g: Group, view: View, read: Reader, part: readonly string[]): { past: string[]; blank: string; told: string[] } {
   const m = g.meanings[0]![1];
@@ -603,7 +614,7 @@ function slips(g: Group, view: View, read: Reader, part: readonly string[]): { p
   const states = (v: SeenValue): State[] => {
     const won = wonStates(now, v.value) ?? [true, false];
     const c = readsAt(now, "closed", v.value);
-    const closed = c ? [...(c.yes ? [true] : []), ...(c.no ? [false] : []), ...(c.yes + c.no < c.of ? [null] : [])] : [true, false];
+    const closed = c ? [...(c.yes ? [true] : []), ...(c.yes < c.of ? [false] : [])] : [true, false];
     return won.flatMap((w) => closed.map((x): State => ({ won: w, closed: x })));
   };
   const unsaid = now.seen.filter((v) => v.count > 0 && !settled(v.value) && !said.has(v.value) && (byValue || v.closed !== "none") && gets(v.value, states(v)));
@@ -617,7 +628,7 @@ function slips(g: Group, view: View, read: Reader, part: readonly string[]): { p
   const kinds = `${unsaid.length} ${isStage(g) ? "stages nobody called won, lost or open" : "values nobody gave a meaning"}`;
   const other = gets(null, [{ won: false, closed: false }]);
   const total = now.seen.reduce((sum, v) => sum + v.count, 0) + now.blank + (now.leftOut ?? 0);
-  const notIn = (g.yesNo ? !blankUnsure(g, view) : view.negated) ? [] : view.tests.filter((x) => x.negated && x.test.kind === "in" && !x.mark);
+  const notIn = g.yesNo || view.negated ? [] : view.tests.filter((x) => x.negated && x.test.kind === "in" && !x.mark);
   // An audience a play reaches, not one it leaves out: whom a person approved not to contact shouldn't be in it.
   const blocked = g.meanings.find(([key]) => key === "do_not_contact_value")?.[1].values.filter((v) => !part.includes(v) && read.ways.some((way) => read.lets(v, way)) && read.ways.every((way) => read.lets(v, way) || !read.lets(null, way))) ?? [];
   const [whom, ...more] = g.yesNo ? [] : byName(g, blocked);
@@ -661,7 +672,7 @@ function written(x: Test): string {
   if (x.said) return x.said;
   if (x.kind === "unsure") return x.text;
   if (x.kind === "in") return x.as ? x.as : x.values.length === 1 ? `${x.path} = "${x.values[0]}"` : `${x.path} in (${quoted(x.values)})`;
-  return x.kind === "null" ? `${x.path} is null` : `${x.path} = ${x.on}`;
+  return x.kind === "null" ? (x.as ?? `${x.path} is_null`) : `${x.path} = ${x.on}`;
 }
 
 /** The same with a "not" where the query has one that the comparison itself doesn't say. */
@@ -737,7 +748,7 @@ const PLAIN_START = /^\s*(?:count|select\s+[\w.*]+(?:\s*,\s*[\w.*]+)*)\s+from\s+
  * The only cuts that pass without a line, as long as nothing `slips` through: exactly one meaning's values, all of them and
  * nothing else, in the one condition that touches the field, joined with plain `and`s.
  * - `exists(stage in (…) and …)`. For a stage it is the query's only condition on deals.
- * - For a field of the counted records themselves: `status in (…)` or `status not in (…)`.
+ * - For a field of the counted records themselves: `status in (…)` or `status not_in (…)`.
  * - What leaves records out has the values alone: `not exists(stage in (…))`, or the whole cut of an audience the play
  *   suppresses. Any condition beside them there lets some of those records in.
  */
@@ -787,19 +798,16 @@ function takes(g: Group, view: View, read: Reader | null, suppresses: boolean, t
   return [`${verb} ${first}${but ? ` but ${but}` : ""}`, ...more];
 }
 
-/** The records a yes/no field's condition is about: "people whose "Opted out" is yes". */
+/** The records a yes/no field's condition is about: "people whose "Opted out" is no, or not filled in". */
 function byYesOrNo(g: Group, view: View, can: (v: Held) => Outcome): string {
   const [, many] = NOUN[g.field.entityType];
-  const blank = view.raw ? blankIn(g, view.raw, view.entity, false) : { t: false, f: true };
-  const unsure = blankUnsure(g, view);
-  const all: Array<[string, Outcome]> = [["yes", can("true")], ["no", can("false")], ...(unsure ? [] : [["blank", blank] as [string, Outcome]])];
+  const all: Array<[string, Outcome]> = [["yes", can("true")], [NOT_YES, can("false")]];
   const through = all.filter(([, x]) => x.t);
   const always = through.filter(([, x]) => !x.f);
   const words = (x: typeof all) => x.map(([v]) => v).join(" or ");
-  const maybe = unsure ? ", and blank ones if Clay counts them" : "";
-  if (!through.length) return `nothing by its values${maybe}`;
-  if (always.length && always.length < through.length) return `${many} whose "${g.name}" is ${words(always)}, and by its other conditions any other${maybe}`;
-  return `${through.length === all.length && !unsure ? `any ${many}, whatever "${g.name}" says` : `${many} whose "${g.name}" is ${words(through)}`}${maybe}`;
+  if (!through.length) return "nothing by its values";
+  if (always.length && always.length < through.length) return `${many} whose "${g.name}" is ${words(always)}, and by its other conditions any other`;
+  return through.length === all.length ? `any ${many}, whatever "${g.name}" says` : `${many} whose "${g.name}" is ${words(through)}`;
 }
 
 /** Parts of a line as lines no longer than a person reads at a glance. */
@@ -833,9 +841,8 @@ const together = (all: readonly string[], room: number, say: (list: string) => s
  * uses, and what gw can't read. One in an exact shape has only who gets past it, if anybody. `wrong`: conditions something
  * was said to be wrong with already.
  */
-function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: ReadonlySet<Condition>, before?: Cut): { lines: string[]; blank: string } {
-  const raws = before ? scopes(before) : [];
-  const all = scopes(cut).map((s, i) => ({ s, raw: raws[i]?.of, hits: tests(s.of).flatMap(({ test }) => { const t = touch(g, test, s.entity, client); return t ? [{ test, t }] : []; }) })).filter((x) => x.hits.length)
+function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: ReadonlySet<Condition>): { lines: string[]; blank: string } {
+  const all = scopes(cut).map((s) => ({ s, hits: tests(s.of).flatMap(({ test }) => { const t = touch(g, test, s.entity, client); return t ? [{ test, t }] : []; }) })).filter((x) => x.hits.length)
     // An `exists` written twice is one condition (cut-query.ts), and is read once.
     .filter((x, i, every) => every.findIndex((y) => y.s.of === x.s.of && y.s.negated === x.s.negated) === i);
   const hits = all.flatMap((x) => x.hits);
@@ -845,7 +852,7 @@ function linesFor(g: Group, from: Written, cut: Cut, client: Client, wrong: Read
   let blank = "";
   const told = new Set<string>();
   const views = all.map((x) => {
-    const view: View = { ...viewOf(g, x.s.of, x.s.entity, false, x.s.negated), ...(x.raw ? { raw: x.raw } : {}) };
+    const view = viewOf(g, x.s.of, x.s.entity, false, x.s.negated);
     const readable = view.tests.length > 0 && !view.tests.some((y) => y.unread);
     const read = readable ? reader(g, view, suppresses, { whole: cut.where!, of: x.s.of }) : null;
     return { ...x, view, read, tangled: readable && !read };
@@ -947,7 +954,7 @@ function read(dir: string): { why: Map<string, string>; found: Finding[] } {
   if (open.length) found.push({ key: null, certain: false, places: [...new Set(open.flatMap((x) => x.places))], text: `${open.length === 1 ? open[0]!.one : `cuts by fields with no confirmed meaning: ${open.map((x) => x.many).join(" and ")}`}, so gw can't say who gets in. Settle ${open.length === 1 ? "it" : "them"} on the client's sheet: \`${sheet}\`` });
   if (blanks.length) {
     const fields = [...new Set(blanks.map((x) => x.blank!))];
-    found.push({ key: null, certain: false, places: [...new Set(blanks.flatMap((x) => x.places))], text: `leaves values out by ${fields.join(", and ")}: Greenware doesn't know whether Clay lets a blank through` });
+    found.push({ key: null, certain: false, places: [...new Set(blanks.flatMap((x) => x.places))], text: `leaves values out by ${fields.join(", and ")}: Clay lets the blank ones through on a text field, and gw hasn't checked a dropdown one` });
   }
   for (const { key, held } of MEANING_KINDS) {
     const line = held && client.meanings[key]?.values.length ? departure(dir, key) : null;
@@ -961,6 +968,25 @@ function comparesOn(text: string, { entityType, field }: Mapped): string[] {
   const cut = readCut(text);
   if (!cut) return new RegExp(`(?<![\\w-])(?:${escaped(field.id)}|${escaped(field.name)})(?![\\w-])`, "i").test(text) ? [`\`${clipped(text, 8)}\``] : [];
   return cut.where ? testsThrough(cut.where, cut.entity).flatMap(({ test, entity, negated }) => (paths(test).some((p) => isField(p, entity, { entityType, id: field.id }) !== false) ? [`\`${asAsked(test, negated, 8)}\``] : [])) : [];
+}
+
+/** A line of a block that goes on with the query above it, not with the next command or line of code. */
+const GOES_ON = /\n(?!\s*(?:(?:and|or|not|where)\b|[()]))/i;
+/** Clay's own search language names no columns: `select id from companies` in a plan is Snowflake's or Salesforce's, where `not in` is right. */
+const A_QUERY = /\b(?:count|select)\s+from\s+(?:people|person|contacts?|compan(?:y|ies)|accounts?|opportunit(?:y|ies)|deals?)\b/i;
+const EACH_QUERY = new RegExp(A_QUERY.source, "gi");
+/** The queries in Clay's own language that plan.md has Build run, each up to the line that is no longer part of it. */
+const queriesRun = (dir: string): string[] =>
+  planSections(dir).filter((x) => RUNS.test(x)).flatMap(codeIn).flatMap((code) => queriesIn(code, EACH_QUERY, A_QUERY)).map((text) => {
+    const start = A_QUERY.exec(text)!;
+    const at = start.index + start[0].length;
+    return text.slice(0, at) + text.slice(at).split(GOES_ON)[0]!;
+  });
+
+/** What live Clay refuses in the queries a play runs, each with the spelling it takes, so a plan is corrected before anybody approves it. */
+export function checkQuerySpelling(dir: string): string[] {
+  const all = [...cutsOf(dir).filter((x) => x.where !== "plan.md"), ...queriesRun(dir).map((text) => ({ where: "plan.md", text }))].flatMap(({ where, text }) => refusedByClay(text).map((why) => `${where}: ${why}`));
+  return [...new Set(all)];
 }
 
 /** Check every cut of a plan, saved segment or search against the client's approved field meanings. Only what is certain is an error. */

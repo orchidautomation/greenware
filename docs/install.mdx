@@ -108,9 +108,9 @@ gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id loo
 gw questions acme/lookalikes-01              # how the agent read the idea, and its questions
 gw answer acme/lookalikes-01 --defaults      # Research → Spec → Plan, stops at Gate A
 gw show acme/lookalikes-01                   # state, artifacts, what's next
-gw approve acme/lookalikes-01 --gate A --waive-gold 'Twin demo has no holdouts'   # Build → Verify → Audit on the twin, stops at Gate B
+gw approve acme/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'   # Build → Verify → Audit on the twin, stops at Gate B
 gw show acme/lookalikes-01                   # the Gate B review: approving is refused until you have seen it
-gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards   # Publish → Document → done
+gw approve acme/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards   # Publish → Document → done
 gw status                                    # the board
 ```
 
@@ -214,6 +214,8 @@ next: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings f
 ```
 
 The same `replan needed (planned under <version>)` shows in `gw status`, `gw inbox`, `gw show`, `gw doctor` and the play's Herdr tab, until you run the command ([details](/reference/troubleshooting#a-play-at-a-gate-says-replan-needed)). Nothing is changed for you: a plan can't be rewritten without running Plan again. Run `gw recheck` yourself any time.
+
+A play you approved before the upgrade can be listed too. When its plan doesn't say how the workflow is switched on, `gw run` takes it back to Plan before Build starts, and you approve the new plan. When a to-do of yours is still open, the line says `still needs you before it publishes`, with the `gw todo done` command.
 
 A play that has waited at Gate A since v0.20.1 can say `replan needed (planned under 0.20.1)`. Run the `gw reject … --gate A --to plan` command that `gw show <client>/<play>` prints. Greenware plans it again and brings it back to Gate A, where you approve the new plan.
 

@@ -15,8 +15,8 @@
  * text and no faster, and a rule runs only when the text holds one of its cues.
  */
 import { FactoryError } from "./fsutil.ts";
-import { printable } from "./printable.ts";
-import { oneLine } from "./reasons.ts";
+import { printable, quoted } from "./printable.ts";
+import { ESCAPES, oneLine } from "./reasons.ts";
 import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
@@ -539,10 +539,53 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
   return all.length ? message.replace(new RegExp(all.join("|"), "gi"), "…") : message;
 }
 
-/** An error as it may be saved and shown: on one line, without control characters. Clay may quote the call it answers, and what looks like a secret is never kept. */
-export const errorShown = (text: string): string => {
-  return hideSecrets([oneLine(text)])[0] ?? "its error holds what looks like a secret, so it isn't shown here";
-};
+/** What stands where something was left out. */
+export const HIDDEN = "…";
+
+/** Words that turn a sentence round: "x-check: not found" must never read "x-check: … found". */
+const TURNS = new Set("not no never none nothing nobody neither nor cannot can't won't don't doesn't isn't mustn't without unless except only must may nicht kein keine nie niemals ohne nur".split(" "));
+const hide = (value: string) => value.split(/(\s+)/).map((w) => (/^\s*$/.test(w) || TURNS.has(w.toLowerCase().replace(/’/g, "'").replace(/^[("']+|[)"',.:;!?]+$/g, "")) ? w : HIDDEN)).join("").replace(/…(?:\s+…)+/g, HIDDEN);
+/** `?key=…&next=…`: every value of a link's query, whatever its name. */
+const QUERY_VALUE = /((?:[?&#]|\\u0026)(?:amp;)?[A-Za-z0-9_.~%[\]-]{1,80}=)([^\s&#"'<>\\)]+)/g;
+/** A field that signs in, by its name: any `X-…` header, and names such as `Authorization`, `auth_token`, `api-key`. */
+export const SIGNS_IN = `(?:x-[a-z0-9-]{1,60}|(?:set-)?cookie|(?:[a-z0-9]{1,30}[-_]){0,4}(?:auth|authorization|token|api[-_]?key|access[-_]?key|secret|session(?:[-_]?id)?|signature|credentials?|passw(?:or)?d|pwd)(?:[-_][a-z0-9]{1,30}){0,3})`;
+/** `"X-Auth": "…"`, also with its quotes escaped or as a pair. */
+const QUOTED_FIELD = new RegExp(`(?<![A-Za-z0-9_-])((\\\\?["'])${SIGNS_IN}\\2\\s{0,5}(?::|=>?|,)\\s{0,5}b?)(?:(\\\\?["'])((?:(?!\\3)[^\\n]){0,4000})(\\3|$)|([^\\s,}\\])]{1,4000}))`, "gim");
+/** `X-Auth: …` on a line of its own or in a sentence: with the word before a token (`Bearer …`), or the value alone on the next line. Words after it that mix letters with digits are more of it. */
+const BARE_FIELD = new RegExp(`(?<![A-Za-z0-9_?&#;-])(${SIGNS_IN}[ \\t]{0,5}(?:=>|:=|[:=])(?:[ \\t]{0,5}\\n(?=[ \\t]{0,20}(?=\\S{0,200}\\d)\\S{1,4000}[ \\t]*(?:\\n|$)))?[ \\t]{0,20})((?:bearer|basic|token|digest|apikey)[ \\t]{1,5})?([^\\s,;}\\])"']{1,4000})((?:[ \\t]{1,3}(?=[^\\s\\d]{0,60}\\d)(?=[^\\sa-z]{0,60}[a-z])[^\\s,;}\\])"']{2,400}){0,8})`, "gi");
+/** `password "…"`, with nothing between the two. */
+const SPACED_FIELD = /(?<![A-Za-z0-9_-])((?:pass(?:word|wd|phrase|code)|pwd|secret|token|(?:api|access)[ _-]?key)[ \t]{1,5}(["'`]))([^"'`\n]{1,400})(?=\2)/gi;
+const COOKIES = /(?<![A-Za-z0-9_-])((?:set-)?cookie["']?[ \t]{0,5}[:=][ \t]{0,5})[\w.$-]{1,200}=[^\s;"'}]{0,4000}(?:;[ \t]{0,5}[\w.$-]{1,200}=[^\s;"'}]{0,4000}){0,200}/gi;
+/** A generated run of letters and digits standing alone: a key that is missing, one Clay calls invalid, or a part of a link's path. */
+const GENERATED = /(?<![A-Za-z0-9_~+=-])[A-Za-z0-9_~+=-]{16,4000}/g;
+
+/** `user:password@host`, with or without `https://` before it. One pass over each word. */
+const withoutLogins = (text: string) => text.replace(/[^\s"'<>]+/g, (word) => {
+  const at = word.lastIndexOf("@");
+  return at > 0 && word.slice(0, at).includes(":") && /[\w[]/.test(word[at + 1] ?? "") ? `${HIDDEN}${word.slice(at)}` : word;
+});
+
+/** `text` (as `plain` gives it) without what may sign in: a link's query, a login before a host, a field that holds a token, a generated key. Its lines stay. */
+const signedOut = (text: string): string => withoutLogins(text)
+  .replace(COOKIES, `$1${HIDDEN}`)
+  .replace(QUOTED_FIELD, (_all, name: string, _q, quote: string | undefined, value: string | undefined, end: string | undefined, alone: string | undefined) => (quote ? `${name}${quote}${hide(value!)}${end || quote}` : `${name}${hide(alone!)}`))
+  .replace(BARE_FIELD, (_all, name: string, _kind, value: string, more: string) => `${name}${hide(value)}${hide(value) === HIDDEN ? "" : more}`)
+  .replace(SPACED_FIELD, (_all, name: string, _q, value: string) => `${name}${hide(value)}`)
+  .replace(QUERY_VALUE, (_all, name: string, value: string) => `${name}${hide(value)}`)
+  .replace(GENERATED, (x) => (looksGenerated(x, 16) && !UUID.test(x) && !CLAY_ID.test(x) && !SALESFORCE_ID.test(x) ? HIDDEN : x));
+
+/**
+ * An error Clay or a step gave, on one line and without what may sign in: a step's error often repeats the call it made.
+ * Null when something that looks like a secret is left even so, or when nothing is left to read.
+ */
+export function masked(text: string): string | null {
+  // The escape codes go first, whole: without its escape character, a window title in one would read as words.
+  const shown = hideSecrets([oneLine(signedOut(plain(text.replace(ESCAPES, ""))))])[0] ?? null;
+  return shown?.includes(HIDDEN) && !/[\p{L}\p{N}]/u.test(shown) ? null : shown;
+}
+
+/** An error as it may be saved and shown: on one line, without control characters. What looks like a secret is never kept. */
+export const errorShown = (text: string): string => masked(text) ?? "its error holds what looks like a secret, so it isn't shown here";
 
 /**
  * The arguments of a command to show back, null for each that may hold a secret. Once there is one, which words belong
@@ -554,4 +597,9 @@ export function hideSecrets(args: readonly string[]): (string | null)[] {
   const first = start < 0 ? args.length : start;
   const safe = holdsSecret(args.slice(0, first)) ? 0 : first;
   return args.map((a, i) => (i < safe || a.replace(FLAG, "") === "" || /^(?:[AB]|Q\d{1,3})$/.test(a) ? a : null));
+}
+
+/** `gw idea acme "<idea>"`, the idea quoted so the shell passes on every character of it. One that may hold a secret is not repeated. */
+export function ideaCommandLine(client: string, idea: string): string {
+  return findSecrets(idea).length ? `gw idea ${client} - ${NOT_A_SECRET}` : `gw idea ${client} ${quoted(idea)}`;
 }

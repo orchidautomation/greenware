@@ -239,7 +239,7 @@ Play refs on the board and in `gw status --watch` are links: in Herdr, Ctrl-clic
 - **One person per play at a time.** Different plays are different folders and merge cleanly. Two people moving the same play race on its `state.json` and events.
 - **Commit at milestones and pull before you start.** Commit when a play starts, at each gate and at publish, and pull before running anything.
 - **A protected `main`? One pull request per client change.** When `main` takes changes only through pull requests, add `--branch` to client-level writes (`gw client decide acme outreach.sequencer 'instantly' --branch`): the change is committed on its own `client/<id>/<change>` branch, and gw prints the push and `gh pr create` commands ([Your factory in git](/guides/factory-in-git#when-main-takes-only-pull-requests)).
-- **One inbox for the team.** Run `gw check --all --quiet` on a schedule ([one cron line](/guides/live-plays#hear-about-it-only-when-youre-needed)) and everyone sees the same `gw inbox`; an acknowledgement (`gw inbox ack … --reason`) is committed in `clients/<id>/inbox-acks.json`, so one person triages and the rest see why.
+- **One inbox for the team.** Run `gw check --all --quiet` on a schedule ([one cron line](/guides/live-plays#hear-about-it-only-when-youre-needed)) and everyone sees the same `gw inbox`; an acknowledgement (`gw inbox ack … --reason`) is kept in `clients/<id>/inbox-acks.json`, which goes into git when you commit the factory, so one person triages and the rest see why.
 - **Blueprint changes go through review.** A blueprint change affects every client's next play, so it deserves a second reader more than any single play does.
 
 ## Rehearse it on the twin
@@ -257,9 +257,9 @@ gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example && gw clie
 gw client add orbitly --name 'Orbitly' --domain orbitly.example && gw client login orbitly
 gw idea kestrel 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 gw answer kestrel/lookalikes-01 --defaults
-gw approve kestrel/lookalikes-01 --gate A --waive-gold 'practice run'
+gw approve kestrel/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
 gw show kestrel/lookalikes-01      # the Gate B review
-gw approve kestrel/lookalikes-01 --gate B --accept-unverified 'practice run' --ack-no-standards
+gw approve kestrel/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 ```
 
 `--runner scripted --clay twin` is saved in the practice factory's `factory.yaml`, so commands you run in that folder stay simulated, in a new terminal too. The gate flags stand in for what a practice client doesn't have. `--accept-unverified` covers the missing test data. `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.

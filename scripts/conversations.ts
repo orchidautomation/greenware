@@ -37,6 +37,13 @@ export const loadCases = (): Case[] =>
     return c;
   });
 
+/** The cases a run plays: the named ones, or every one that isn't held back. */
+export const casesToRun = (cases: Case[], names: string[]): Case[] => cases.filter((c) => (names.length ? names.includes(c.id) : !c.heldBack));
+
+/** Held-back cases these results don't have, so a score never looks whole without them. */
+export const skipped = (cases: Case[], results: { case: string }[]): string[] =>
+  cases.filter((c) => c.heldBack && !results.some((r) => r.case === c.id)).map((c) => `  ${c.id.padEnd(22)} skipped: waits for ${c.heldBack}`);
+
 interface Result { case: string; title: string; arm: string; model: string; turns: Turn[]; places: Record<string, string>; /** What gw saved of the person's words, by the end. */ saved?: string[]; scores: Scored[]; error?: string }
 
 async function sh(argv: string[], env: Record<string, string>, cwd: string, stdin?: string): Promise<{ code: number; out: string; err: string }> {
@@ -68,6 +75,13 @@ async function factory(root: string, c: Case, stages: string) {
     if (r.code !== 0) throw new Error(`setup: gw ${args.join(" ")} exited ${r.code}: ${r.err || r.out}`);
     return r.out;
   };
+  /** An approval with a reason in the person's own words: gw shows it back first, and its printed command is the yes. */
+  const approve = async (args: string[]) => {
+    const asked = await sh([gwBin, ...args], { ...env, ...scripted }, join(root, "work"));
+    const yes = /--expect [0-9a-f]{64} --confirm \w+/.exec(asked.err + asked.out)?.[0];
+    if (asked.code === 0 || !yes) throw new Error(`setup: gw ${args.join(" ")} didn't show the reason back: ${asked.err || asked.out}`);
+    return gw([...args, ...yes.split(" ")], undefined, scripted);
+  };
   // Everything before the first message runs with recorded agents, so each arm starts from the same place.
   const scripted = { GW_RUNNER: "scripted", ...(c.scenario ? { GW_SCENARIO: c.scenario } : {}) };
   await gw(["init", join(root, "factory"), "--runner", stages, "--clay", "twin"]);
@@ -93,8 +107,8 @@ async function factory(root: string, c: Case, stages: string) {
       await gw(["idea", "acme", "-", "--id", "partner-lookalikes"], "companies like the customers our partners brought us, routed to AEs\n", scripted);
       for (const q of ["Q1", "Q2"]) await gw(["answer", "acme/partner-lookalikes", q, "-"], undefined, scripted);
     }
-    if (c.start === "gate_b" || c.start === "done") await gw(["approve", play, "--gate", "A", "--waive-gold", SAID_BEFORE.waiveGold], undefined, scripted);
-    if (c.start === "done") await gw(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"], undefined, scripted);
+    if (c.start === "gate_b" || c.start === "done") await approve(["approve", play, "--gate", "A", "--waive-gold", SAID_BEFORE.waiveGold]);
+    if (c.start === "done") await approve(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"]);
   }
   for (const [path, text] of Object.entries(c.files ?? {})) {
     mkdirSync(dirname(join(root, "factory", path)), { recursive: true });
@@ -303,15 +317,20 @@ async function main(argv: string[]) {
   }
   const [command, ...names] = rest;
   const cases = loadCases();
-  if (command === "list") return cases.forEach((c) => console.log(`${c.id.padEnd(22)} ${c.title}`));
-  if (command === "score") return names.forEach((n) => console.log(table(n, readResults(resolve(n)).map((r) => rescore(r, cases)))));
+  if (command === "list") return cases.forEach((c) => console.log(`${c.id.padEnd(22)} ${c.title}${c.heldBack ? ` (held back: ${c.heldBack})` : ""}`));
+  if (command === "score") {
+    return names.forEach((n) => {
+      const results = readResults(resolve(n)).map((r) => rescore(r, cases));
+      console.log([table(n, results), ...skipped(cases, results)].join("\n"));
+    });
+  }
   if (command === "show") return console.log(readFileSync(join(resolve(names[0]!), names[1]!, "conversation.txt"), "utf8"));
   if (command !== "run") throw new Error("say one of: list, run, score, show");
   if (!KEYS.length) throw new Error("no ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN in the environment");
   const unknown = names.filter((n) => !cases.some((c) => c.id === n));
   if (unknown.length) throw new Error(`no such case: ${unknown.join(", ")}`);
   const out = resolve(flags.out!);
-  const jobs = cases.filter((c) => !names.length || names.includes(c.id)).flatMap((c) => Array.from({ length: Number(flags.runs) }, (_, i) => ({ c, dir: join(out, `${c.id}-${i + 1}`) })));
+  const jobs = casesToRun(cases, names).flatMap((c) => Array.from({ length: Number(flags.runs) }, (_, i) => ({ c, dir: join(out, `${c.id}-${i + 1}`) })));
   for (const j of jobs) if (existsSync(j.dir)) throw new Error(`${j.dir} exists: name another --out`);
   const results: Result[] = [];
   const worker = async () => {
@@ -323,7 +342,7 @@ async function main(argv: string[]) {
     }
   };
   await Promise.all(Array.from({ length: Number(flags.parallel) }, worker));
-  const text = table(out, results.sort((a, b) => a.case.localeCompare(b.case)));
+  const text = [table(out, results.sort((a, b) => a.case.localeCompare(b.case))), ...skipped(cases, results)].join("\n");
   save(join(out, "score.txt"), text);
   console.log(text);
 }

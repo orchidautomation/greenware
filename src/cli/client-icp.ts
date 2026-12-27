@@ -1,4 +1,4 @@
-import type { SheetSection } from "../core/client-facts.ts";
+import { type SheetSection, unreadSays } from "../core/client-facts.ts";
 import { type Factory, loadClient } from "../core/factory.ts";
 import { UsageError } from "../core/fsutil.ts";
 import { chooseCommand, evidenceTables, ICP_STANDARD, type IcpDecision, icpDecision, icpPart, isPreviewed, needsPreview, noes, notKnown, playsOnOldProfile, type Preview, previewCorrections, readingProblems } from "../core/icp.ts";
@@ -215,7 +215,7 @@ export async function icpCommand(f: Factory, cid: string, p: Parsed, io: Io): Pr
   if (accepting && p.bool("refresh")) throw new UsageError("--refresh reads new counts to look at first: run it alone, then --accept");
   const collect = async (why = "") => {
     if (!io.json) console.log(dim(`Reading ${cid}'s won and lost companies from Clay (free, read-only)${why}…`));
-    return icpPart.collect(f, loadClient(f, cid));
+    return (await icpPart.collect(f, loadClient(f, cid))).map(unreadSays);
   };
   let failed: string[] = [];
   if ((accepting || Object.keys(set).length) && !icpPart.section(f, cid)) throw new UsageError(`Nothing has been read for ${cid} yet, so there is nothing to approve. Run gw client icp ${cid} first.`);
