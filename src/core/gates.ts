@@ -18,7 +18,7 @@ import { expectedReplan, hasPlanLimit, replanIssue } from "./replan.ts";
 import { reportHash, verifyRows } from "./verify-evidence.ts";
 import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, refuseInStage, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
-import { bare, bareId, type DecisionAction, decisionsText, type DecisionOption, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, SAYS_NO, takesNoYes, yesIsPlain } from "./gate-decisions.ts";
+import { bare, bareId, type DecisionAction, decisionsText, type DecisionOption, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, yesIsPlain } from "./gate-decisions.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
 import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
@@ -429,8 +429,6 @@ export interface OpenDecision extends Pick<Decision, "name" | "question" | "reco
   /** For one the plan holds as data: what else a ruling on it can start with (its id, the requirement it settles), and the options it offers. */
   keys?: string[];
   options?: DecisionOption[];
-  /** Its question as the plan asks it, whole and with nothing of gw's in it. */
-  asks?: string;
   /** It is about all the planner wrote itself (`planAsks.aside`): only a plain yes, or words the person lets stand once gw has shown them back, answers it. */
   planners?: true;
 }
@@ -460,7 +458,6 @@ export function openDecisions(f: Factory, ref: PlayRef, pending: PendingRulings 
     ...data.map((d): OpenDecision => ({
       name: d.name,
       question: `${short(d.question)}${d.settles ? ` (settles ${d.settles.key}: ${short(d.settles.need)})` : ""}`,
-      asks: d.question,
       recommendation: d.pick && short(d.pick.what),
       follow: d.follow,
       asked: true,
@@ -1025,14 +1022,15 @@ function splitAnswers(line: string, open: OpenDecision[]): string[] {
 const RECOMMENDS = /\b(?:recommend|suggest)/i;
 /**
  * Whether "yes to all" could say something else than its recommendation: "Should we leave customers out?" can recommend
- * "Include them". Only a recommendation that is the yes to its question goes through at once (yesIsPlain), beside
- * questions no yes could answer. A plan read from text has no such mark, so its recommendation must start with the yes.
+ * "Include them", and "Which contacts should we leave out?" only a few. Only a recommendation that is the yes to its
+ * question goes through at once (yesIsPlain), never one guessed from how the question is worded. A plan read from text has
+ * no such mark, so its recommendation must be a plain yes.
  */
 const yesCouldBeEither = (d: OpenDecision): boolean => {
-  if (!d.options) return !/^\W*yes\b/i.test(d.recommendation ?? "");
+  if (!d.options) return !isPlainYes(d.recommendation ?? "");
   const pick = d.options.find((o) => o.recommended);
   if (!pick || RECOMMENDS.test(d.question) || d.options.some((o) => o.yes && !o.recommended) || SAYS_NO.test(pick.what)) return true;
-  return !yesIsPlain(pick) && !takesNoYes(d.asks ?? d.question);
+  return !yesIsPlain(pick);
 };
 
 /** What a typed text names that is open, and what it says about it; null when it names nothing open. No label: `all as recommended`, or the rest. */
@@ -1561,7 +1559,7 @@ function questionsByNumber(open: OpenDecision[], read?: SortedWords): string {
   const ruled = new Map(read ? ruledOn({ ...read, open }).filter((r) => r.ruling !== read.answers.get(r.name)).map((r) => [r.name, r.ruling]) : []);
   const listed = open.filter((d) => (own && isNumberName(d.name)) || ruled.has(d.name));
   if (!listed.length) return "";
-  const why = own ? "gw numbered the questions itself, because the file's own numbers don't name each one. The numbers in the rulings above are these. " : "The rulings above are on these. ";
+  const why = own ? "The file's own numbers don't name each question, so gw numbered them itself. The numbers in the rulings above are these. " : "The rulings above are on these. ";
   return `\n${QUESTIONS_HEADING}\n\n${why}The text is the planner's, not a ruling.${ruled.size ? " What a ruling came to is after the arrow." : ""}\n\n${listed.map((d) => `- ${decisionText(d)}${!own || d.recommendation === null ? "" : ` (${d.quoted ? "the planner wrote" : "recommended"}: ${d.recommendation})`}${ruled.has(d.name) ? ` → ${ruled.get(d.name)}` : ""}`).join("\n")}\n`;
 }
 
