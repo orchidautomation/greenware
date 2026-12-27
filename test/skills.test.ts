@@ -28,6 +28,14 @@ test("no skill pre-approves a gate decision, or a command that needs the user's 
   }
 });
 
+test("the idea skill reads only plays and index pages unasked, and can't take every default or forget a saved answer", () => {
+  const tools = allowedTools("greenware-idea");
+  expect(tools.filter((x) => x.startsWith("Read"))).toEqual(["Read(//**/plays/**)", "Read(//**/index/**)"]);
+  expect(tools.filter((x) => x.includes("gw answer"))).toEqual(["Bash(gw answer * Q*)", "Bash(gw answer * reading *)"]); // not `gw answer <play> --defaults`
+  expect(tools.join(" ")).not.toMatch(/grep|Grep|Glob/);
+  for (const skill of readdirSync(SKILLS)) expect(allowedTools(skill).join(" "), skill).not.toContain("gw client precedent *"); // --forget deletes
+});
+
 test("the client skills keep the safe client subcommands and tell Claude to hand a workspace mismatch to the user", () => {
   for (const skill of ["greenware-client", "greenware-setup"]) {
     const tools = allowedTools(skill);

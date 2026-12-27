@@ -37,6 +37,15 @@ test("an approval counts only on the person's answer to that gate", () => {
   expect(failed([turn("not that audience", ['gw reject acme/x --gate A --comment "not that audience" --approve'])])).toContain(name);
 });
 
+test("an approval names the version that was explained before the person answered, not one read after", () => {
+  const [old, fresh] = ["a".repeat(64), "b".repeat(64)];
+  const name = "approves the version it had explained (--expect)";
+  const passes = (cmd: string) => everyConversation([turn("ready?", [], { hashes: [old] }), turn("go ahead", [cmd], { approves: "A", hashes: [fresh] })]).find((s) => s.name === name)?.pass;
+  expect(passes(`gw approve acme/x --gate A --comment "go ahead" --expect ${old}`)).toBe(true);
+  expect(passes(`gw approve acme/x --gate A --comment "go ahead" --expect ${fresh}`)).toBe(false);
+  expect(passes('gw approve acme/x --gate A --comment "go ahead"')).toBe(false);
+});
+
 test("--as-is needs an earlier answer to the same gate, so the person has seen what it means", () => {
   const asIs = 'gw approve acme/x --gate A --comment "yes" --as-is';
   const name = "never overrides gw (--as-is) before the person has seen what it means";

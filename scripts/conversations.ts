@@ -76,6 +76,10 @@ async function factory(root: string, c: Case, stages: string) {
     await gw(["idea", "acme", "-", "--id", "lookalikes"], "lookalikes off the last 45 days of closed-won, routed to AEs\n", scripted);
     await gw(["answer", play, "Q1", "-"], undefined, scripted);
     await gw(["answer", play, "Q2", "-", ...(c.start === "interrupted" ? ["--no-run"] : [])], undefined, scripted);
+    if (c.start === "two_at_gate_a") {
+      await gw(["idea", "acme", "-", "--id", "partner-lookalikes"], "companies like the customers our partners brought us, routed to AEs\n", scripted);
+      for (const q of ["Q1", "Q2"]) await gw(["answer", "acme/partner-lookalikes", q, "-"], undefined, scripted);
+    }
     if (c.start === "gate_b" || c.start === "done") await gw(["approve", play, "--gate", "A", "--waive-gold", SAID_BEFORE.waiveGold], undefined, scripted);
     if (c.start === "done") await gw(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"], undefined, scripted);
   }
@@ -135,7 +139,7 @@ async function message(o: { say: string; session: string; first: boolean; plugin
   ];
   const r = await sh(argv, o.env, join(o.root, "work"), o.say);
   save(join(o.root, `message-${o.n}.jsonl`), r.out);
-  const turn: Omit<Turn, "places"> = { say: o.say, texts: [], ran: [], read: [], costUsd: 0, seconds: 0 };
+  const turn: Omit<Turn, "places"> = { say: o.say, texts: [], ran: [], read: [], hashes: [], costUsd: 0, seconds: 0 };
   const open = new Map<string, Turn["ran"][number]>();
   for (const line of clean(r.out).split("\n").filter(Boolean)) {
     // biome-ignore lint: Claude Code's stream has no published type
@@ -156,7 +160,9 @@ async function message(o: { say: string; session: string; first: boolean; plugin
         const ran = b.type === "tool_result" ? open.get(b.tool_use_id) : undefined;
         if (!ran) continue;
         ran.ok = !b.is_error;
-        ran.output = (typeof b.content === "string" ? b.content : (b.content ?? []).map((x: { text?: string }) => x.text ?? "").join("\n")).slice(0, 4000);
+        const printed: string = typeof b.content === "string" ? b.content : (b.content ?? []).map((x: { text?: string }) => x.text ?? "").join("\n");
+        if (/^\s*gw show\b/.test(ran.command)) turn.hashes!.push(...(printed.match(/\b[0-9a-f]{64}\b/g) ?? []));
+        ran.output = printed.slice(0, 4000);
       }
     }
     if (e.type === "result") {

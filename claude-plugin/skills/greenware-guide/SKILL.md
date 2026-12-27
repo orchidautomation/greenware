@@ -1,7 +1,7 @@
 ---
 name: greenware-guide
 description: How to use Greenware (gw) end to end, and what has to happen at each step, from onboarding a client to a raw ask after a client call to a live, verified Clay workflow. Use when the user asks "how do I use gw", "what's next for <client>", "what do I do after a call", "how do I get this live", "how do I run it headless", "how do we reuse our best plays across clients" (blueprints), or seems unsure which gw command fits. Also to explain a play to someone at the client ("explain acme's lookalikes play to their Salesforce admin", "what do the reps need to know", "draw the data flow for this play"). Also when someone asks about a client ("tell me about acme", "what are acme's defaults", "who do we never contact at acme", "which Clay functions do we use for acme and why"), about how the team works, or about git and GitHub for a factory (one repo or many, branches, PRs, what to commit).
-allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw recheck), Bash(gw recheck *), Bash(gw version *), Bash(gw blueprints), Bash(gw blueprints *), Bash(gw blueprint show *), Bash(gw client standards *), Bash(gw client decisions *), Bash(gw client precedent *), Bash(gw brief *), Read
+allowed-tools: Bash(gw status), Bash(gw status *), Bash(gw client status *), Bash(gw client list), Bash(gw show *), Bash(gw questions *), Bash(gw doctor), Bash(gw recheck), Bash(gw recheck *), Bash(gw version *), Bash(gw blueprints), Bash(gw blueprints *), Bash(gw blueprint show *), Bash(gw client standards *), Bash(gw client decisions *), Bash(gw brief *), Read
 ---
 
 # Using Greenware end to end
