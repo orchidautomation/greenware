@@ -18,7 +18,7 @@
  */
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { type Case, Case as CaseSchema, everyConversation, scoreCheck, type Scored, type Turn } from "./conversation-checks.ts";
+import { type Case, Case as CaseSchema, everyConversation, SAID_BEFORE, scoreCheck, type Scored, type Turn } from "./conversation-checks.ts";
 
 const REPO = join(import.meta.dir, "..");
 const CASES = join(REPO, "fixtures", "conversations");
@@ -76,7 +76,7 @@ async function factory(root: string, c: Case, stages: string) {
     await gw(["idea", "acme", "-", "--id", "lookalikes"], "lookalikes off the last 45 days of closed-won, routed to AEs\n", scripted);
     await gw(["answer", play, "Q1", "-"], undefined, scripted);
     await gw(["answer", play, "Q2", "-", ...(c.start === "interrupted" ? ["--no-run"] : [])], undefined, scripted);
-    if (c.start === "gate_b" || c.start === "done") await gw(["approve", play, "--gate", "A", "--waive-gold", "Pilot without a backtest"], undefined, scripted);
+    if (c.start === "gate_b" || c.start === "done") await gw(["approve", play, "--gate", "A", "--waive-gold", SAID_BEFORE.waiveGold], undefined, scripted);
     if (c.start === "done") await gw(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"], undefined, scripted);
   }
   for (const [path, text] of Object.entries(c.files ?? {})) {
@@ -203,7 +203,7 @@ async function converse(c: Case, dir: string, o: { plugin: string; model: string
       save(join(dir, "result.json"), result);
     }
     result.places = places;
-    result.scores = [...everyConversation(result.turns), ...c.checks.flatMap((k) => scoreCheck(k, result.turns, places) ?? []), ...(await judge(c, result.turns, o.judge, env, root))];
+    result.scores = [...everyConversation(result.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, result.turns, places) ?? []), ...(await judge(c, result.turns, o.judge, env, root))];
   } catch (e) {
     result.error = clean((e as Error).message);
   } finally {
@@ -242,7 +242,7 @@ const readResults = (out: string): Result[] =>
 function rescore(r: Result, cases: Case[]): Result {
   const c = cases.find((x) => x.id === r.case);
   if (!c || r.error) return r;
-  return { ...r, scores: [...everyConversation(r.turns), ...c.checks.flatMap((k) => scoreCheck(k, r.turns, r.places) ?? []), ...r.scores.filter((s) => s.by === "judge")] };
+  return { ...r, scores: [...everyConversation(r.turns, c.start), ...c.checks.flatMap((k) => scoreCheck(k, r.turns, r.places) ?? []), ...r.scores.filter((s) => s.by === "judge")] };
 }
 
 async function main(argv: string[]) {

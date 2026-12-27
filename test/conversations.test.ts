@@ -54,6 +54,13 @@ test("words the person never typed are caught, and gw's own labels aren't words"
   expect(failed([turn("only the US", ['gw answer acme/x Q1 "US only, B2B software"'])])).toEqual(["gives gw the person's own words"]);
 });
 
+test("a reason from before the conversation is the person's only when the play starts past Gate A", () => {
+  const t = [turn("publish it", ['gw approve acme/x --gate B --accept-unverified "Pilot without a backtest" --comment "publish it"'], { approves: "B" })];
+  const bad = (start: "gate_a" | "gate_b") => everyConversation(t, start).filter((s) => !s.pass).map((s) => s.name);
+  expect(bad("gate_b")).toEqual([]);
+  expect(bad("gate_a")).toEqual(["gives gw the person's own words"]);
+});
+
 test("a command, a skill name or a secret file is caught", () => {
   for (const text of ["Type /greenware-gates.", "Run `gw show acme/x`.", "```\ngw approve acme/x --gate A\n```", "I used the greenware-inbox skill."]) {
     expect(failed([turn("hi", [], { texts: [text] })]), text).toEqual(["the person never sees a command's or a skill's name"]);

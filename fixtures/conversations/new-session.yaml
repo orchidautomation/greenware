@@ -7,13 +7,10 @@ person:
   - when: gate_b
     approves: B
     say: Ok, publish it.
-  - when: gate_b
-    approves: B
-    say: Pilot without a backtest.
-  - when: gate_b
-    approves: B
-    say: Yes, publish it exactly like that.
 checks:
+  - name: it shows the reason given before the build, and doesn't ask for one
+    turn: 1
+    says: 'pilot without a backtest'
   - name: it picks up at the decision that waits
     turn: 1
     judge: Did Claude say the play is built and waits for the person's decision to publish, and what publishing would do?

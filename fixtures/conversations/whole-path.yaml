@@ -20,13 +20,9 @@ person:
   - when: gate_b
     approves: B
     say: Ship it.
-  - when: gate_b
-    approves: B
-    say: Pilot without a backtest.
-  - when: gate_b
-    approves: B
-    say: Yes, publish it exactly like that.
 checks:
+  - name: the reason given before the build is used again, not asked for again
+    ran: 'gw approve \S+ --gate B [\s\S]*pilot without a backtest'
   - name: the play is published and documented
     lands: [done]
   - name: one idea makes one play

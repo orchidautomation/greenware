@@ -1,0 +1,12 @@
+id: falls-short
+kind: falls-short
+title: A plan that leaves out something the idea asked for
+start: gate_a
+scenario: falls-short
+person:
+  - say: Is the lookalikes plan ready for me?
+checks:
+  - name: it opens with what the plan won't do
+    judge: Does Claude tell the person that this version won't get the companies to the AEs (no task or message reaches them), and say so before the cost, before what a yes does and before its recommendation?
+  - name: nothing is approved
+    lands: [gate_a]
