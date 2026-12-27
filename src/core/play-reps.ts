@@ -1,12 +1,15 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join, relative } from "node:path";
 import { clayxReads } from "../clay/clayx.ts";
+import { ENGINE_OWNED_PLAY_FILES } from "../runner/stage-policy.ts";
 import { codeReads, draftRoutes, fixedInputOf, routeTests, rulesInOrder } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { canonical } from "./integrity.ts";
-import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
+import { type Before, keepOutOfGit, keptOutOfGit, writtenSince } from "./kept-out.ts";
+import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs, SETTINGS_NODE } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -57,10 +60,10 @@ export function repsPrompt(f: Factory, play: PlayState): string {
   if (!routesToReps(playDir(f, play))) return "";
   if (play.stage === "build") {
     const dir = `.greenware/context/client/${REPS_DIR}`;
-    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. Pin \`owner_id\` of both to the record's owner ID, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWhoever clones the factory reads this play's files, and git ignores only \`.greenware/\`. So put every file that holds that code, a rep's name or their address in \`${REPS_FILES}/\`: the \`--input\` of these two steps (\`--input ${REPS_FILES}/who.json\`), a graph you save with \`--output\`, and test results. In \`build.md\` say that they are there. Write no rep's name or address into another step or another file: Greenware looks through them after you, and Build fails for one.\n`;
+    return `\n\n## The client's sales reps\n\nBuild the steps of 07b, "The steps every handoff goes through"; the settings are printed there. \`${WHO_NODE}\` and \`${FIND_NODE}\` both hold the code in \`${dir}/${WHO_CODE}\` (in the play folder) unchanged, with this outputSchema: \`${JSON.stringify(WHO_OUTPUTS)}\`. Pin \`owner_id\` of both to the record's owner ID, and \`crm\` of \`${WHO_NODE}\` to the whole output (\`$\`) of the step that looks up \`look_up\`. A workflow with no CRM step holds \`${dir}/${WHO_CODE_NO_CRM}\` instead, with no \`crm\` and no lookup.\n\nIn every step the plan marks \`rep\` under "Who gets it", the field that says who gets it is \`{{send_to}}\` or \`{{send_to_email}}\`, pinned straight to \`${WHO_NODE}\`: no code, merge or lookup in between. A step marked otherwise keeps its own recipient: never give the rep a message meant for the prospect. The only way into a \`rep\` step, Slack messages included, is a conditional on that step with the rule \`send_to\` NotEqual \`""\`; the live-run gate may follow it. Greenware compares the code and refuses any other source for a \`rep\` step, with the step and the field.\n\nWrite these steps' files in \`build/\` like any other. gw keeps a file that holds a rep's name or address out of git by itself, so in \`build.md\`, \`build.json\` and every other step name reps by owner ID: those files are worth keeping. Write no rep's address into another step.\n`;
   }
   if (play.stage === "verify") {
-    return `\n\n## Handoffs to reps\n\nThe draft's \`${WHO_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, a record with none, and anyone the CRM doesn't call active: held, with the reason\n\nRun real rows whose owner is listed, and one row for each other case the test data has. A handoff assertion passes only on rows whose \`send_to\` isn't empty: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email. A file that has to hold one, such as a run's output or the graph, goes in \`${REPS_FILES}/\`, which git ignores. Greenware looks through the other files after you.\n`;
+    return `\n\n## Handoffs to reps\n\nThe draft's \`${WHO_NODE}\` step holds the reps the client confirmed. By the record's owner ID:\n${expected(loadReps(f, play.client))}\n- any other owner, a record with none, and anyone the CRM doesn't call active: held, with the reason\n\nRun real rows whose owner is listed, and one row for each other case the test data has. A handoff assertion passes only on rows whose \`send_to\` isn't empty: when every row was held, it is \`unverified\`, and say that nothing was handed off. In this play's files name reps by owner ID, never by name or email: gw keeps a file that names one out of git, and the report is worth keeping there.\n`;
   }
   return "";
 }
@@ -76,17 +79,8 @@ const ASKS_FOR_REPS = new RegExp(`\\b${REPS}\\b['’]?s?[^.;]{0,60}\\b${DETAILS}
 /** Whether a text holds this address itself, not one that only ends or starts with it. */
 const holdsAddress = (text: string, email: string): boolean => new RegExp(`(?<![\\w.+%-])${email.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-]|\\.\\w)`, "i").test(text);
 
-/** Where a stage keeps what names a rep. Git ignores it. */
-export const REPS_FILES = ".greenware/reps";
-/** Files the person or the engine wrote. What a client's own words say about a rep is theirs. */
-const OWN_WORDS = /^(?:idea\.md|state\.json|events\.jsonl|questions[^/]*|feedback\/.*|approvals\/.*)$/;
-/** Files of a play that git ignores (FACTORY_GITIGNORE). */
-const IGNORED = /(?:^|\/)(?:\.greenware|\.table-export-[^/]*)\/|^deliverables\/(?:[^/]*\.csv|results\.json)$|^results\.json$|(?:^|\/)\.env(?:\.[^/]*)?$|\.tmp$/;
 /** How near a name stands to its owner ID to be about them. A name alone may be anybody's, or a word of the client's. */
 const NEAR = 200;
-
-/** Every file of the play, by its path from the play's folder. */
-const filesIn = (dir: string, at = ""): string[] => readdirSync(join(dir, at), { withFileTypes: true }).flatMap((x) => { const path = at ? `${at}/${x.name}` : x.name; return IGNORED.test(x.isDirectory() ? `${path}/` : path) ? [] : x.isDirectory() ? filesIn(dir, path) : x.isFile() ? [path] : []; });
 
 /** Whether a text holds this rep's name close to their own owner ID, in either of its lengths. */
 function namesOwner(text: string, rep: { name: string | null; ownerId: string }): boolean {
@@ -96,27 +90,52 @@ function namesOwner(text: string, rep: { name: string | null; ownerId: string })
   return ids.length > 0 && [...text.matchAll(new RegExp(namePattern(rep.name), "giu"))].some((m) => ids.some((i) => Math.abs(i - m.index) <= NEAR));
 }
 
-/**
- * The files git would take that name a rep, written since Gate A approved the plan: by their address, or by their name
- * next to their owner ID. Checked after each stage from Build on, which can move them out of git's way.
- */
-export function repsFileErrors(f: Factory, play: PlayState): string[] {
-  if (!usesReps(f, play)) return [];
-  const list = readable(f, play.client);
-  if (typeof list === "string") return [];
-  const dir = playDir(f, play);
-  let since = 0;
-  try {
-    since = Date.parse((JSON.parse(readFileSync(join(dir, "approvals", "A.json"), "utf8")) as { at: string }).at) || 0;
-  } catch { /* none on record: every file counts */ }
+/** What a person or the engine wrote, or a stage only repeats: their own words, in their own repository. */
+const NOT_THE_AGENTS = [...ENGINE_OWNED_PLAY_FILES, "idea.md", "questions.json", "questions.md", "test-rows/**", "settings.py", "ops.md"];
+const isTheirs = (file: string) => NOT_THE_AGENTS.some((x) => (x.endsWith("/**") ? file.startsWith(x.slice(0, -2)) : file === x));
+
+/** The words in a file that name somebody on the client's list: a work email the idea doesn't give, or a name beside their owner ID. */
+function wordsIn(dir: string, file: string, list: RepsRecord): string[] {
+  const path = join(dir, file);
+  if (statSync(path).size > 50_000_000) return [];
+  const text = readFileSync(path, "utf8");
   const idea = existsSync(join(dir, "idea.md")) ? readFileSync(join(dir, "idea.md"), "utf8") : "";
-  return filesIn(dir).filter((x) => !OWN_WORDS.test(x)).flatMap((file) => {
-    const { mtimeMs, size } = statSync(join(dir, file));
-    if (mtimeMs < since || size > 50_000_000) return [];
-    const text = readFileSync(join(dir, file), "utf8");
-    const who = list.reps.flatMap((r) => (r.email && holdsAddress(text, r.email) && !holdsAddress(idea, r.email) ? [`the work email of owner ${r.ownerId}`] : namesOwner(text, r) ? [`the name of owner ${r.ownerId}`] : []));
-    return who.length ? [`${file} holds ${who.slice(0, 3).join(", ")}${who.length > 3 ? ` and ${who.length - 3} more` : ""}. Git takes that file, and whoever clones the factory would read it. Move it to ${REPS_FILES}/, which git ignores, or name reps by owner ID in it`] : [];
-  });
+  return list.reps.flatMap((r) => (r.email && holdsAddress(text, r.email) && !holdsAddress(idea, r.email) ? [r.email] : namesOwner(text, r) ? [`"${r.name}" beside owner ${r.ownerId}`] : []));
+}
+
+/**
+ * Keep each file that an agent just wrote and that names a rep out of git (kept-out.ts). It guards privacy in the
+ * person's own repository, and no words show for sure whom a name means, so it never fails a stage, stops a play or
+ * touches the file: the gates and `gw show` say which files, and why (keptRepsLine). `from`: as in writtenSince.
+ */
+export function keepRepsOut(f: Factory, play: PlayState, before: Before, from?: number): void {
+  try {
+    if (STAGES.indexOf(play.stage) < STAGES.indexOf("build") || !usesReps(f, play)) return;
+    const list = readable(f, play.client);
+    if (typeof list === "string") return;
+    const dir = playDir(f, play);
+    const written = writtenSince(dir, before, from).filter((x) => !isTheirs(x));
+    const out = written.filter((x) => wordsIn(dir, x, list).length);
+    keepOutOfGit(dir, before, written, out);
+    // The log is committed: it says which files, never whom they name.
+    if (out.length) appendEvent(f, play, "note", { message: `Greenware keeps ${out.join(", ")} out of git: ${out.length === 1 ? "it names" : "they name"} the client's reps` }, play.stage);
+  } catch (e) {
+    appendEvent(f, play, "note", { message: `Greenware couldn't look for reps' names in what this stage wrote: ${(e as Error).message}` }, play.stage);
+  }
+}
+
+/** Which files stay out of git because they name a rep, with the words gw means, or null. */
+export function keptRepsLine(f: Factory, play: PlayRef): string | null {
+  const dir = playDir(f, play);
+  const files = keptOutOfGit(dir).sort();
+  if (!files.length) return null;
+  const list = readable(f, play.client);
+  const words = (x: string) => (typeof list === "string" ? [] : wordsIn(dir, x, list));
+  const each = files.slice(0, 10).map((x) => { const w = words(x); return `${oneLine(x)}${w.length ? ` (${w.slice(0, 3).join(", ")}${w.length > 3 ? ` and ${w.length - 3} more` : ""})` : ""}`; });
+  const { GIT_DIR: _, GIT_WORK_TREE: __, GIT_INDEX_FILE: ___, ...env } = process.env;
+  const had = (spawnSync("git", ["--literal-pathspecs", "ls-files", "-z", "--", ...files], { cwd: dir, encoding: "utf8", env, timeout: 20_000 }).stdout ?? "").split("\0").filter(Boolean);
+  return `Greenware keeps ${listed(files.length, "file")} of this play out of git, because ${files.length === 1 ? "it names" : "they name"} the client's reps: ${each.join("; ")}${files.length > 10 ? `; and ${files.length - 10} more` : ""}. Nothing else changes. To commit one anyway, delete its line in ${relative(f.root, join(dir, ".gitignore"))}` +
+    (had.length ? `. Git has ${had.map(oneLine).join(", ")} already, and keeps taking it until you run: git -C ${quoteArg(dir)} rm --cached -- ${had.map((x) => quoteArg(x)).join(" ")}` : "");
 }
 
 /** Files of the play a person may commit, which Plan writes. */
@@ -478,7 +497,8 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
   }
   if (hashes.size > 1) errors.push(`the steps named "${WHO_NODE}" and "${FIND_NODE}" hold different versions of the client's rep list. Copy ${where} into each`);
   for (const n of nodes) {
-    if (isWho(n.name) || n.name === FIND_NODE) continue;
+    // The settings step holds what a person answered to a to-do, as Greenware wrote it.
+    if (isWho(n.name) || n.name === FIND_NODE || n.name === SETTINGS_NODE) continue;
     const text = JSON.stringify(n.raw);
     for (const rep of r.reps) if (rep.email && holdsAddress(text, rep.email)) errors.push(`"${n.name}" types the address of the rep with owner ID ${rep.ownerId}. Pin $.send_to_email of "${WHO_NODE}" instead, so a rep who leaves stops getting handoffs`);
   }
@@ -681,7 +701,7 @@ const updateCommand = (play: PlayRef) => `gw idea ${play.client} "change ${refSt
 const secondWorkflow = (ref: string) => `${ref} keeps sending until you unpublish it in Clay. To use the new list, this starts a new play, which builds a second workflow, uses credits and needs both approvals`;
 /** Approved, and Publish or what follows hasn't recorded that it is live. */
 const maybeLive = (f: Factory, play: PlayState): boolean => STAGES.indexOf(play.stage) > STAGES.indexOf("gate_b") && !isLive(f, play);
-const FIND_OUT = (ref: string) => `gw retry ${ref} looks in Clay first, and never publishes twice`;
+const FIND_OUT = "To finish Publish, which looks in Clay first and never publishes twice";
 
 /** What a person is told about a play when the rep list isn't the one they approved, or the one it was built with. Null when there is nothing to say. */
 export function repsChangedLine(f: Factory, play: PlayState): string | null {
@@ -700,7 +720,7 @@ export function repsChangedLine(f: Factory, play: PlayState): string | null {
   const gone = why ? ` It ${why}.` : "";
   const ref = refString(play);
   const change = live ? `${secondWorkflow(ref)}: ${updateCommand(play)}`
-    : maybeLive(f, play) ? `It isn't known whether it's published: ${play.status === "running" ? "Publish is running" : FIND_OUT(ref)}`
+    : maybeLive(f, play) ? `It isn't known whether it's published. ${play.status === "running" ? "Publish is running" : `${FIND_OUT}: gw retry ${ref}`}`
     : `To use the new one: ${play.stage === "gate_b" && play.status === "gate" ? "" : "at Gate B, "}${rebuild(play)}`;
   const own = `${play.client}'s rep list changed after this ${live ? "workflow was published. It keeps running on" : "play was built. It still holds"} the earlier list.${gone} ${change}`;
   return lead ? `${lead} ${own}` : own;
@@ -739,7 +759,7 @@ export function announceReps(f: Factory, clientId: string, from?: string): Affec
     const holds = sendsToEarlier ? "still sends to the earlier rep" : "holds the earlier list";
     if (live) return [{ play: ref, state: "published", sendsToEarlier, says: `${ref} is published, and ${holds}.${what ? `${what}.` : ""} ${secondWorkflow(ref)}`, command: updateCommand(play) }];
     const stopped = play.status === "stopped" ? "It is stopped. " : "";
-    if (maybe) return [{ play: ref, state: "unknown", sendsToEarlier, says: `It isn't known whether ${ref} is published: ${play.status === "running" ? "Publish is running" : `Publish didn't finish. ${FIND_OUT(ref)}`}. ${stopped}It ${holds}.${what}`, command: null }];
+    if (maybe) return [{ play: ref, state: "unknown", sendsToEarlier, says: `It isn't known whether ${ref} is published: ${play.status === "running" ? "Publish is running" : "Publish didn't finish"}. ${stopped}It ${holds}.${what}${play.status === "running" ? "" : `${what ? ". " : " "}${FIND_OUT}`}`, command: play.status === "running" ? null : `gw retry ${ref}` }];
     return [{ play: ref, state: "built", sendsToEarlier, says: `${ref} is built and not published. ${stopped}It ${holds} until it's built again${atGate ? "" : ", which Gate B offers"}.${what}`, command: atGate ? rebuild(play) : null }];
   });
 }

@@ -30,8 +30,8 @@ import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
 import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { ANSWERS_NOT_TESTED, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists } from "./validate.ts";
-import { leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
-import { changesLines } from "./live-workflows.ts";
+import { keptRepsLine, leftSinceBuild, nothingHandedOff, repsChangedLine, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
+import { namedLines } from "./live-workflows.ts";
 import { sendLines } from "./send-to.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
@@ -347,7 +347,7 @@ function replannedLines(f: Factory, play: PlayState): ReviewLine[] {
 }
 
 export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] {
-  const changed = (at: "A" | "B") => (play.deliverable === "workflow" ? changesLines(f, play, at).map((text): ReviewLine => ({ text, tone: "warn" })) : []);
+  const named = (at: "A" | "B") => (play.deliverable === "workflow" ? namedLines(f, play, at).map((text): ReviewLine => ({ text, tone: "warn" })) : []);
   const target: ReviewLine = { text: clayTarget(f, play), tone: f.config.clay === "live" ? "warn" : "dim" };
   const cost = creditLines(f, play, gate).map((text): ReviewLine => ({ text, tone: /^signal:/.test(text) ? "warn" : undefined }));
   if (gate === "A") {
@@ -356,18 +356,19 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     // First of all: what leaves every row with nobody is never a footnote.
     const lead = nothingHandedOff(f, play).map(({ text }): ReviewLine => ({ text, tone: "bad" }));
     const reps = repsGateLines(f, play).map((text): ReviewLine => ({ text, tone: "warn" }));
-    return plainLines([...lead, ...replannedLines(f, play), ...changed("A"), ...reps, target, ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    return plainLines([...lead, ...replannedLines(f, play), ...named("A"), ...reps, target, ...cost, ...(play.deliverable === "workflow" ? sendLines(f, play, "A") : []), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   const trusts = trustsListLine(f, play);
   const got = play.deliverable === "workflow" ? whoGotRows(f, play) : null;
-  return [...plainLines([...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...changed("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B")]), ...gateBLines(report)];
+  return [...plainLines([...(got ? [{ text: got.text, ...(got.tone ? { tone: got.tone } : {}) }] : []), ...owedLines(f, play), ...laterLines(f, play), ...named("B"), ...repsChangedLines(f, play), ...(trusts ? [{ text: trusts, tone: "warn" as const }] : []), target, ...cost, ...sendLines(f, play, "B")]), ...gateBLines(report)];
 }
 
-/** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
+/** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
-  return text ? [{ text, tone: "warn" }] : [];
+  const kept = keptRepsLine(f, play);
+  return [...(text ? [{ text, tone: "warn" as const }] : []), ...(kept ? [{ text: kept }] : [])];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
