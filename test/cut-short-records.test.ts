@@ -16,8 +16,9 @@ import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadPrereqs, loadSetup } from "../src/core/setup.ts";
+import type { PlayState } from "../src/core/schemas.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -190,9 +191,68 @@ test("a cut-short prereqs.json names the command its gate takes, and that writes
     expect(loadPrereqs(playDir(t.f, ref))).not.toBeNull();
     t.cleanup();
   }
-  from("approved");
+});
+
+/** The commands a cut-short prereqs.json ends with, for the play as `state` puts it. */
+const printed = (state: Partial<PlayState>): string => {
+  savePlay(t.f, { ...loadPlay(t.f, ref), ...state });
+  try {
+    loadPrereqs(playDir(t.f, ref));
+  } catch (e) {
+    return (e as Error).message.replace(/^.*(?=Restore it from git)/s, "");
+  }
+  throw new Error("prereqs.json reads");
+};
+/** Runs a line of gw commands in a shell, as a person pastes it. */
+async function paste(line: string) {
+  const p = Bun.spawn(["sh", "-c", `gw() { bun "${join(import.meta.dir, "../src/cli/main.ts")}" "$@"; }\n${line}`], {
+    stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, GW_HOME: t.f.root, GW_NO_UPDATE_CHECK: "1", GW_RUNNER: "scripted", GW_SCENARIO: "lookalikes", GW_CLAY: "twin" },
+  });
+  const said = (await new Response(p.stdout).text()) + (await new Response(p.stderr).text());
+  return { code: await p.exited, said };
+}
+
+for (const [from_, state, way] of [
+  ["gateA", { stage: "plan", status: "ready" }, "gw run acme/la-01"],
+  ["gateA", { stage: "gate_a", status: "blocked" }, "gw retry acme/la-01 --from plan"],
+  ["approved", {}, 'gw stop acme/la-01 --comment "a file of the plan is damaged" && gw reopen acme/la-01 --gate A --comment "write the damaged file again"'],
+  ["approved", { status: "running" }, 'gw stop acme/la-01 --force --comment "a file of the plan is damaged" && gw reopen acme/la-01 --gate A --comment "write the damaged file again"'],
+  ["approved", { status: "blocked" }, 'gw reopen acme/la-01 --gate A --comment "write the damaged file again"'],
+] as const) {
+  test(`a cut-short prereqs.json, ${from_} ${JSON.stringify(state)}: the printed commands work as they are, and the file is written again`, async () => {
+    from(from_);
+    cut(at("prereqs.json"));
+    expect(printed(state)).toBe(`Restore it from git, or have it written again: ${way}`);
+    const { code, said } = await paste(way);
+    expect(said).toContain("acme/la-01");
+    expect(code).toBe(0);
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "gate_a", status: "gate" });
+    expect(loadPrereqs(playDir(t.f, ref))).not.toBeNull();
+  });
+}
+
+test("a cut-short prereqs.json of a published play: git is the way back, and no command that gw refuses is named", async () => {
+  from("gateB");
+  const d = { gate: "B", decision: "approved", acceptUnverified: "The sample client has no holdout data", ackNoStandards: true, asIs: true } as const;
+  decideShown(t.f, ref, d);
+  await advance(t.f, ref, { runner });
+  expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
+  const whole = readFileSync(at("prereqs.json"), "utf8");
   cut(at("prereqs.json"));
-  expect(() => loadPrereqs(playDir(t.f, ref))).toThrow("have it written again: gw reopen acme/la-01 --gate A");
+  expect(printed({})).toBe("Restore it from git. acme/la-01 is finished, so gw doesn't plan it again");
+  expect(() => reopenGate(t.f, ref, { gate: "A", comment: "write the damaged file again" })).toThrow("This play is finished");
+  expect(printed({ stage: "document", status: "blocked" })).toBe("Restore it from git, then gw retry acme/la-01. acme/la-01 is already published, so gw doesn't plan it again");
+  // Retried without the file, it stops, and gw reopen isn't the step: it refuses a published play.
+  const { said } = await paste("gw retry acme/la-01");
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "document", status: "blocked" });
+  expect(step()).toMatchObject({ action: "retry", needsHuman: true, command: "gw retry acme/la-01" });
+  expect(step().reason).toContain("the play is already published");
+  expect(step().reason).toContain("restore the changed file from git, then retry");
+  expect(said).not.toContain("gw reopen");
+  expect((await paste("gw show acme/la-01")).said.replace(/\s+/g, " ")).toContain("Restore it from git, then gw retry acme/la-01.");
+  writeFileSync(at("prereqs.json"), whole);
+  expect((await paste("gw retry acme/la-01")).code).toBe(0);
+  expect(loadPlay(t.f, ref)).toMatchObject({ status: "done" });
 });
 
 test("a cut-short approval before Build never counts: the user approves again, or restores the file", async () => {
