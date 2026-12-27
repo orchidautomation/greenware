@@ -230,28 +230,32 @@ export interface Earned {
   status: "passed" | "step_tested";
   confirmedBy?: "records" | "made_events" | "graph";
   assumptions?: string[];
+  unread?: string;
 }
 
 /**
- * What simulated Clay assumed in the steps that led each row-proven verdict to its path (ORCHID-782). Clay itself assumes
- * nothing, so a live play has none.
+ * What simulated Clay assumed in the steps that led each row-proven verdict to its path (ORCHID-782), and `unread` when a
+ * run's steps can't be read, so nobody can say. Clay itself assumes nothing, so a live play has neither.
  */
-export function assumptionReader(f: Factory, play: PlayState, workflowId: string, nodes: NonNullable<SnapshotRecord["draftNodes"]>): (runIds: readonly string[], pathIds: readonly string[]) => string[] {
-  const read = new Map<string, { nodeId?: string; status?: string; stepOutputs?: unknown }[]>();
+export function assumptionReader(f: Factory, play: PlayState, workflowId: string, nodes: NonNullable<SnapshotRecord["draftNodes"]>): (runIds: readonly string[], pathIds: readonly string[]) => Pick<Earned, "assumptions" | "unread"> {
+  const read = new Map<string, { nodeId?: string; status?: string; stepOutputs?: unknown }[] | null>();
   return (runIds, pathIds) => {
-    if (f.config.clay !== "twin" || !pathIds.length) return [];
+    if (f.config.clay !== "twin" || !pathIds.length) return {};
     const on = upstreamOf(pathIds, nodes);
     const found = new Set<string>();
+    let unread: string | undefined;
     for (const id of runIds) {
       if (!read.has(id)) {
         const r = clayx(["workflows", "runs", "steps", workflowId, id], { factory: f, client: loadClient(f, play.client), play, mode: f.config.clay, stage: "verify" });
         if (r.exitCode !== 0) throwIfClayUnavailable(r);
-        // Simulated Clay keeps no steps for a run it didn't follow through the graph: such a run assumed nothing it can name.
-        read.set(id, r.exitCode === 0 ? ((r.json as { data?: { nodeId?: string; status?: string; stepOutputs?: unknown }[] } | undefined)?.data ?? []) : []);
+        const data = r.exitCode === 0 ? (r.json as { data?: { nodeId?: string; status?: string; stepOutputs?: unknown }[] } | undefined)?.data : undefined;
+        read.set(id, Array.isArray(data) && data.length ? data : null);
       }
-      for (const s of read.get(id)!) if (s.status === "completed" && on.has(s.nodeId ?? "")) assumptionsIn(s.stepOutputs, found);
+      const steps = read.get(id);
+      if (!steps) unread ??= `Greenware couldn't read the steps of run ${id}, so it can't say what simulated Clay assumed in them`;
+      for (const s of steps ?? []) if (s.status === "completed" && on.has(s.nodeId ?? "")) assumptionsIn(s.stepOutputs, found);
     }
-    return [...found];
+    return { ...(found.size ? { assumptions: [...found] } : {}), ...(unread ? { unread } : {}) };
   };
 }
 
@@ -370,14 +374,12 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const triggerId = target.kind === "trigger" ? draftTriggerId(target.trigger, held.triggers, recordedTriggers) : null;
     const triggerNode = held.triggers.find((t) => t.id === triggerId)?.nodeId;
     const onPath = triggerId ? [undefined, triggerId, triggerNode].includes(verdict.nodeId) : pathIds.flat().includes(verdict.nodeId ?? "");
-    const byRows = (): string[] => {
-      const nodeId = verdict.nodeId ?? triggerId ?? "";
-      const reached = triggerId ? (byTrigger.get(triggerId) ?? new Set<string>()) : rowsThroughAll(nodeId, pathIds, byNode);
-      return [
-        ...(onPath ? [] : [`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
-        ...passingRowErrors([{ ...verdict, status: "passed", nodeId }], new Map([[nodeId, reached]]), minRows),
-      ];
-    };
+    const rowsNode = verdict.nodeId ?? triggerId ?? "";
+    const reached = triggerId ? (byTrigger.get(triggerId) ?? new Set<string>()) : rowsThroughAll(rowsNode, pathIds, byNode);
+    const byRows = (): string[] => [
+      ...(onPath ? [] : [`${assertion.id}: rows must reach the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`]),
+      ...passingRowErrors([{ ...verdict, status: "passed", nodeId: rowsNode }], new Map([[rowsNode, reached]]), minRows),
+    ];
     const check = rowlessCheck(assertion);
     const offPath = onPath ? [] : [`${assertion.id}: the verdict's nodeId must be the contract's pathNode (${assertion.pathNode ?? "not specified; replan or mark unverified"})`];
     // A deterministic graph read is proven by the graph in any play (ORCHID-733).
@@ -390,8 +392,9 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     const rowErrors = verdict.status === "passed" ? byRows() : null;
     if (rowErrors && !rowErrors.length) {
       const rows = new Set(verdict.rowIds);
-      const assumptions = assumed(pairs.filter(([, row]) => rows.has(row)).map(([run]) => run), pathIds.flat());
-      earned.set(assertion.id, { status: "passed", confirmedBy: [...rows].filter((row) => real.has(row)).length >= minRows ? "records" : "made_events", ...(assumptions.length ? { assumptions } : {}) });
+      // A real record confirms the check only if it got there: one that failed earlier is cited, and shows nothing of it.
+      const onRecords = [...rows].filter((row) => real.has(row) && reached.has(row)).length >= minRows;
+      earned.set(assertion.id, { status: "passed", confirmedBy: onRecords ? "records" : "made_events", ...assumed(pairs.filter(([, row]) => rows.has(row)).map(([run]) => run), pathIds.flat()) });
       continue;
     }
     if (graphErrors) {
@@ -460,7 +463,7 @@ export function recordRealRows(dir: string, counted: number, told: ToldRows = {}
   const { csvRows, ownRows, runRows, stopped, suppliersRead, ...rest } = report;
   const right = report.realRecordsTested === counted;
   // So is what each verdict rests on: a step test Verify called a pass is recorded as one here.
-  const verdicts = ((report.verdicts ?? []) as Record<string, unknown>[]).map(({ confirmedBy, assumptions, ...verdict }) => ({ ...verdict, ...found.earned.get(String(verdict.id)) }));
+  const verdicts = ((report.verdicts ?? []) as Record<string, unknown>[]).map(({ confirmedBy, assumptions, unread, ...verdict }) => ({ ...verdict, ...found.earned.get(String(verdict.id)) }));
   const next = { ...rest, verdicts, realRecordsTested: counted, ...told, ...(found.stopped ? { stopped: found.stopped } : {}) };
   if (canonical(report) !== canonical(next)) writeJson(file, next);
   if (right) return;

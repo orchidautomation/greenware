@@ -8,9 +8,9 @@ import { agentSettings } from "./agents.ts";
 import { creditEstimate, planEstimate } from "./credits.ts";
 import { advance } from "./engine.ts";
 import { addClient, type Factory, FactoryError, initFactory, loadFactory, PACKAGE_ROOT } from "./factory.ts";
-import { decideGate, gateBStandards } from "./gates.ts";
+import { decideGate, gateBCoverage, gateBStandards } from "./gates.ts";
 import { readYaml, writeAtomic, writeYaml } from "./fsutil.ts";
-import { pipelineFor } from "./pipeline.ts";
+import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "./play.ts";
 import { acceptAllDefaults } from "./questions.ts";
 import { pendingBuildTodos } from "./setup.ts";
@@ -256,7 +256,9 @@ async function drive(f: Factory, ref: PlayRef, runner: Runner, stop: (play: Play
           const ackTodos = workflow ? pendingBuildTodos(f, ref).map((x) => x.key) : [];
           decideGate(f, ref, { gate: "A", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { waiveGold: why } : {}), ...(ackTodos.length ? { ackTodos } : {}) });
         } else {
-          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", ...(workflow && !hasGold ? { acceptUnverified: "gw bench: replayed play without holdouts" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
+          // Whatever the play and its gold data, a check nothing or only a step test confirmed needs a reason here.
+          const checked = workflow || buildsFunction(play.deliverable);
+          decideGate(f, ref, { gate: "B", decision: "approved", by: "gw bench", ...(checked && gateBCoverage(f, ref).requiresAcceptance ? { acceptUnverified: "gw bench: replayed play, its unconfirmed checks are counted in the table" } : {}), ...(workflow && gateBStandards(f, ref).requiresAck ? { ackNoStandards: true } : {}) });
         }
       } else if (play.status === "ready") await advance(f, ref, { runner, maxSteps: 1 });
       else return { play };

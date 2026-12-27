@@ -166,8 +166,11 @@ export const PlayState = z.object({
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
   gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** That loop is the one for a first step no real row got past (`firstStepSent`): Build may answer that the step is right. */ firstStep: z.boolean().optional() }).optional(),
-  /** The plan (a hash of plan.md) whose first step failed on every real row and went back to Build for it: once for each plan, then Gate B says so (ORCHID-782). */
-  firstStepSent: z.string().optional(),
+  /**
+   * The first step that failed on every real row and went back to Build for it, once for each plan (a hash of plan.md): the
+   * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
+   */
+  firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional(),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
@@ -806,6 +809,8 @@ export const Verification = z.object({
         confirmedBy: z.enum(["records", "made_events", "graph"]).optional().catch(undefined),
         /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
         assumptions: z.array(z.string()).optional().catch(undefined),
+        /** Written by the engine: why it couldn't tell what the runs behind this verdict rest on, so it isn't counted as confirmed. */
+        unread: z.string().optional().catch(undefined),
         fix: z.string().optional(),
         /** A failed check only a person can resolve (access, an action, a decision): stop instead of looping. */
         needsHuman: z.boolean().optional(),

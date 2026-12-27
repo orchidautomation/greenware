@@ -669,10 +669,10 @@ Verify retries once with the error and runs the missing check (or marks the asse
 ### Verify fails: "can't rest on a step test"
 
 ```txt
-verification.json: A3 can't rest on a step test: it says who is included or left out, which only a real record shows. Pass it on 3 real rows, or mark it unverified
+verification.json: A3 can't rest on a step test: its pathNode isn't a code or conditional step. Pass it on 3 real rows, or mark it unverified
 ```
 
-A step test runs one step alone, on made-up inputs. It counts only for a `deterministic` assertion whose contract `tool` is `gw clay workflows nodes test` and whose `pathNode` is a code or conditional step, and never for a claim about who is included or left out, or where something is written or sent. Verify retries once with this error. You have nothing to do unless it lands in `manual`: then run `gw retry <client>/<play>`. To have such a check confirmed, Verify needs real records that get through that step.
+A step test runs one step alone, on made-up inputs. It counts only for a `deterministic` assertion whose contract `tool` is `gw clay workflows nodes test` and whose `pathNode` is a code or conditional step. Verify retries once with this error. You have nothing to do unless it lands in `manual`: then run `gw retry <client>/<play>`. To have such a check confirmed, Verify needs real records that get through that step.
 
 ### Gate B: "Nothing was confirmed on real records"
 
@@ -1815,9 +1815,17 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 
 Any holdout that did not verify (whether waived at Gate A or left unverified by thin gold) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified "<reason>"`, or reject.
 
-### "Gate B: nothing was confirmed on a record: A1, A3 are confirmed only by step tests on made-up inputs"
+### Gate B: "A1, A3 are confirmed only by step tests on made-up inputs"
 
-Every check that was confirmed was confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified "<reason>"`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes and asked for no reason.
+```txt
+Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests on made-up inputs. Review A5, A1, A3 and pass --accept-unverified "<reason>" to publish: one reason covers all of them.
+```
+
+Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified "<reason>"`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
+
+### Gate B: "what A4 rests on couldn't be read"
+
+A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again, or approve with `--accept-unverified "<reason>"`.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 

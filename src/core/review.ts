@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Confirmed, confirmedChecks, confirmedCounts, confirmedLine, confirmedLines, onlyStepTestsLine, type Proof } from "./confirmed.ts";
+import { type Confirmed, confirmedChecks, confirmedCounts, confirmedLine, confirmedLines, type Proof } from "./confirmed.ts";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { type Factory, loadClient } from "./factory.ts";
-import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
+import { acceptanceWhy, gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, keptTables, keptTodos, keptWaiver, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
@@ -390,6 +390,8 @@ export interface GateBAssertion {
   by?: Proof;
   /** What simulated Clay assumed in the steps its rows went through. */
   assumptions?: string[];
+  /** Why what it rests on couldn't be read. */
+  unread?: string;
   evidence: string;
   rowIds: string[];
   fix?: string;
@@ -466,7 +468,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; onlyStepTestedIds: string[]; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; stepTestedIds: string[]; unreadIds: string[]; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -534,13 +536,13 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   const by = new Map(Object.entries(confirmed?.by ?? {}).flatMap(([proof, ids]) => ids.map((id) => [id, proof as Proof] as const)));
   const assertions: GateBAssertion[] = (verification.value?.verdicts ?? []).map((v) => {
     const a = contract.value?.assertions.find((x) => x.id === v.id);
-    return { id: v.id, statement: a?.statement ?? null, answers: a?.answers ?? [], kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(by.has(v.id) ? { by: by.get(v.id)! } : {}), ...(v.assumptions?.length ? { assumptions: v.assumptions } : {}), ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
+    return { id: v.id, statement: a?.statement ?? null, answers: a?.answers ?? [], kind: a?.kind ?? null, status: v.status, evidence: v.evidence, rowIds: v.rowIds, ...(by.has(v.id) ? { by: by.get(v.id)! } : {}), ...(v.assumptions?.length ? { assumptions: v.assumptions } : {}), ...(v.unread ? { unread: v.unread } : {}), ...(v.fix ? { fix: v.fix } : {}), needsHuman: v.needsHuman === true };
   });
   let coverage: GateBReport["coverage"] = null;
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, onlyStepTestedIds: c.onlyStepTestedIds, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, stepTestedIds: c.stepTestedIds, unreadIds: c.unreadIds, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }
@@ -616,6 +618,7 @@ const BY: Partial<Record<Proof, string>> = {
   assumed: " (rests on something simulated Clay assumed, so not counted as confirmed on real records)",
   made_events: " (on events Greenware made)",
   graph: " (by reading the workflow)",
+  unread: " (what it rests on couldn't be read, so not counted as confirmed on real records)",
   step_test: " (that step alone, on made-up inputs, not on real records)",
 };
 const TONE = { passed: "good", step_tested: "warn", failed: "bad", unverified: "warn" } as const;
@@ -647,13 +650,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
     if (r.coverage?.holdoutsDecision) lines.push({ text: `  ${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, tone: "warn" });
     if (r.coverage?.requiresFailedAcceptance) lines.push({ text: `  ${r.coverage.failedIds.length}/${r.coverage.total} assertions FAILED (${r.coverage.failedIds.join(", ")}): publishing needs --accept-failed "<reason>"`, tone: "bad" });
     if (r.coverage?.requiresAcceptance) {
-      const why = [
-        r.coverage.unverifiedIds.length && `${r.coverage.unverifiedIds.length + r.coverage.failedIds.length}/${r.coverage.total} assertions are not passed (${r.coverage.unverifiedIds.join(", ")} unverified)`,
-        r.coverage.waivedHoldoutIds.length && `holdout ${r.coverage.waivedHoldoutIds.join(", ")} was waived at Gate A and did not pass`,
-        r.coverage.unverifiedHoldouts.length && r.coverage.unverifiedHoldouts.map((h) => `holdout ${h.id} did not pass (${cut(h.evidence, 120)})`).join("; "),
-        onlyStepTestsLine(r.coverage.onlyStepTestedIds),
-      ].filter(Boolean).join("; ");
-      lines.push({ text: `  ${why}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
+      lines.push({ text: `  ${cut(acceptanceWhy(r.coverage).join("; "), 1200)}: publishing needs --accept-unverified "<reason>"`, tone: "warn" });
     }
     for (const a of r.assertions) {
       const disposition = a.ruled ? " (ruled on by a person)" : r.underRuling.some((x) => x.finding === a.id) ? " (under your earlier ruling, below)" : "";
@@ -661,6 +658,7 @@ export function gateBLines(r: GateBReport): ReviewLine[] {
       const on = a.by === "records" && a.rowIds.some((id) => r.madeEvents?.rowIds.includes(id)) ? " (some of its rows are events Greenware made)" : (a.by && BY[a.by]) || "";
       lines.push({ text: `  ${MARK[a.status]} ${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.statement ? ` ${cut(a.statement, 100)}` : ""}: ${a.status.toUpperCase().replace("_", "-")}${on}${yours}${disposition}`, tone: a.by === "assumed" ? "warn" : TONE[a.status] });
       lines.push({ text: `      ${cut(a.evidence)}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, tone: "dim" });
+      if (a.by === "unread") lines.push({ text: `      ${cut(a.unread ?? "An older Greenware didn't keep what this check rests on", 300)}. To have it checked again before you publish, reject Gate B with --to verify`, tone: "warn" });
       for (const x of a.assumptions ?? []) lines.push({ text: `      simulated Clay assumed: ${cut(x, 300)}`, tone: "warn" });
       if (a.status === "failed" && a.fix) lines.push({ text: `      fix: ${cut(a.fix)}`, tone: "dim" });
     }

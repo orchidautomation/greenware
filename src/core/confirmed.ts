@@ -2,13 +2,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
-import { readJson, writeAtomic } from "./fsutil.ts";
+import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
 import { oneLineOf } from "./open-settings.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { playDir, type PlayRef } from "./play.ts";
-import { type Assertion, BuildRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { type Assertion, Contract, type PlayState, Verification } from "./schemas.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { rowlessCheck } from "./trigger-plan.ts";
 
@@ -18,8 +18,11 @@ import { rowlessCheck } from "./trigger-plan.ts";
  * Greenware reads the same.
  */
 
-/** What one verdict rests on. `assumed`: rows went through, but through a step where simulated Clay had to assume something. */
-export type Proof = "records" | "assumed" | "made_events" | "graph" | "step_test" | "failed" | "unverified";
+/**
+ * What one verdict rests on. `assumed`: rows went through, but through a step where simulated Clay had to assume something.
+ * `unread`: it passed, and what it rests on is missing or can't be read, so it is never read as confirmed.
+ */
+export type Proof = "records" | "assumed" | "made_events" | "graph" | "step_test" | "unread" | "failed" | "unverified";
 
 type Verdict = Verification["verdicts"][number];
 
@@ -35,16 +38,20 @@ export interface Confirmed {
   why?: { id: string; evidence: string };
 }
 
-export function proofOf(verdict: Verdict, assertion: Pick<Assertion, "tool" | "kind"> | undefined, made: { has(id: string): boolean }, realRecords: number): Proof {
+export function proofOf(verdict: Verdict, assertion: Pick<Assertion, "tool" | "kind"> | undefined, made: { has(id: string): boolean }, clay: Factory["config"]["clay"]): Proof {
   if (verdict.status === "failed" || verdict.status === "unverified") return verdict.status;
   if (verdict.status === "step_tested") return "step_test";
+  if (verdict.unread) return "unread";
   if (verdict.assumptions?.length) return "assumed";
   if (verdict.confirmedBy) return verdict.confirmedBy;
-  // A report from before the engine wrote it down: the check its contract names says how it could have passed.
-  const check = assertion ? rowlessCheck(assertion) : null;
-  if (check === "graph") return "graph";
-  if (check && (!verdict.rowIds.length || !realRecords)) return "step_test";
-  return verdict.rowIds.some((id) => made.has(id)) ? "made_events" : "records";
+  // A report from before the engine wrote it down. Its contract says how the check could have passed, and where that
+  // leaves two ways, it is read as the lesser one: a step test may cite rows that never confirmed it.
+  if (!assertion) return "unread";
+  const check = rowlessCheck(assertion);
+  if (check) return check === "graph" ? "graph" : "step_test";
+  if (verdict.rowIds.some((id) => made.has(id))) return "made_events";
+  // Nobody looked at what simulated Clay assumed in those rows' steps.
+  return clay === "twin" || !verdict.rowIds.length ? "unread" : "records";
 }
 
 /** Null when there is no readable report, or it holds only cost caps. */
@@ -57,8 +64,8 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
     const verdicts = contract ? withoutCostCaps(f, ref, report.verdicts) : report.verdicts;
     if (!verdicts.length) return null;
     const made = "deliverable" in ref && (ref as PlayState).deliverable === "workflow" ? madeEventRows(f, ref as PlayState) : new Map<string, unknown>();
-    const by: Confirmed["by"] = { records: [], assumed: [], made_events: [], graph: [], step_test: [], failed: [], unverified: [] };
-    for (const v of verdicts) by[proofOf(v, contract?.assertions.find((a) => a.id === v.id), made, report.realRecordsTested)].push(v.id);
+    const by: Confirmed["by"] = { records: [], assumed: [], made_events: [], graph: [], step_test: [], unread: [], failed: [], unverified: [] };
+    for (const v of verdicts) by[proofOf(v, contract?.assertions.find((a) => a.id === v.id), made, f.config.clay)].push(v.id);
     const open = verdicts.find((v) => v.status === "failed") ?? verdicts.find((v) => v.status === "unverified");
     return {
       total: verdicts.length,
@@ -73,12 +80,20 @@ export function confirmedChecks(f: Factory, ref: PlayRef): Confirmed | null {
   }
 }
 
-/** Step tests say how a step decides, never that a record got there: alone, they need a person's reason to publish. */
-export const onlyStepTests = (c: Confirmed): boolean => c.by.step_test.length > 0 && !c.by.records.length && !c.by.assumed.length && !c.by.made_events.length;
+/** The passes that need a person's reason to publish, like an unverified check: a step test alone, or one nobody could read. */
+export interface Weak {
+  stepTestedIds: readonly string[];
+  unreadIds: readonly string[];
+}
 
-/** Why such a play still needs `--accept-unverified`; empty when it doesn't. */
-export const onlyStepTestsLine = (ids: readonly string[]): string =>
-  ids.length ? `nothing was confirmed on a record: ${ids.join(", ")} ${ids.length === 1 ? "is confirmed only by a step test" : "are confirmed only by step tests"} on made-up inputs` : "";
+/** Those checks by name, in the words every place that asks for the reason uses; empty when there are none. */
+export const weakWords = ({ stepTestedIds: steps, unreadIds: unread }: Weak): string[] => [
+  ...(steps.length ? [`${steps.join(", ")} ${steps.length === 1 ? "is confirmed only by a step test" : "are confirmed only by step tests"} on made-up inputs`] : []),
+  ...(unread.length ? [`what ${unread.join(", ")} ${unread.length === 1 ? "rests" : "rest"} on couldn't be read`] : []),
+];
+
+/** The plan a `firstStepSent` belongs to. */
+export const planHash = (f: Factory, ref: PlayRef): string => sha256([readFileSync(join(playDir(f, ref), "plan.md"), "utf8")]);
 
 const checks = (n: number) => `${n} check${n === 1 ? "" : "s"}`;
 const records = (n: number) => `${n} real record${n === 1 ? "" : "s"}`;
@@ -91,6 +106,7 @@ function otherCounts(c: Confirmed): string[] {
     ...n("made_events", "on events Greenware made"),
     ...n("step_test", "by step tests on made-up inputs"),
     ...n("graph", "by reading the workflow"),
+    ...n("unread", "passed on something Greenware couldn't read"),
     ...n("unverified", "not confirmed"),
     ...n("failed", "failed"),
   ];
@@ -116,14 +132,9 @@ function stoppedLine(f: Factory, play: PlayState, c: Confirmed): string | null {
   const s = c.stopped;
   if (!s) return c.why && !c.by.records.length ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
   const where = `It stopped at "${s.step}"${s.first ? ", the first step" : ""}: ${s.rows === s.of ? (s.of === 1 ? "the 1 real record that was run" : `all ${s.of} real records that were run`) : `${s.rows} of the ${s.of} real records that were run`} failed there${s.error ? ` (${cut(s.error, 200)})` : ""}.`;
-  if (!s.first || !play.firstStepSent) return where;
-  let answer: string | undefined;
-  try {
-    answer = readJson(join(playDir(f, play), "build.json"), BuildRecord).retestOnly;
-  } catch {
-    // An unreadable build.json only costs Build's answer here.
-  }
-  return `${where} Build was sent this error once${answer ? ` and changed nothing: ${cut(answer, 200)}` : ", and the step still fails"}.`;
+  const sent = s.first ? play.firstStepSent : undefined;
+  if (!sent || sent.step !== s.step || sent.error !== s.error || !existsSync(join(playDir(f, play), "plan.md")) || sent.plan !== planHash(f, play)) return where;
+  return `${where} Build was sent this error once${sent.answer ? ` and changed nothing: ${cut(sent.answer, 200)}` : ", and the step still fails"}.`;
 }
 
 /** What approving starts, in a sentence; the go-live section below it has every value. */

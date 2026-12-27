@@ -858,6 +858,7 @@ Gate B's first line says how many of the contract's checks were confirmed on rea
 | on real records but resting on something simulated Clay assumed | the same, but simulated Clay had to assume something on the way, such as how a blank ID is treated. The assumption is printed under the check |
 | on events Greenware made | the check passed on a [signal event](#real-events-for-a-signal-trigger) Greenware made |
 | by step tests on made-up inputs | one code or conditional step was tested alone. It shows how that step decides, never that a record gets there |
+| passed on something Greenware couldn't read | the check passed, but what it rests on is missing or unreadable: an older Greenware didn't keep it, or simulated Clay couldn't show a run's steps. It never counts as confirmed |
 | by reading the workflow | the draft itself shows it, like the order of two steps |
 | not confirmed, failed | nothing showed it, or it didn't hold |
 
@@ -873,7 +874,13 @@ Publishing turns on its trigger (audience_scheduled on closed-won-45d (seg_1), e
 "Live run?" rulesConditionalConfig.rules.0.condition.items.0.value: "off" → "live".
 ```
 
-A play whose only confirmations are step tests needs `--accept-unverified "<reason>"`, like one with too many unverified checks. What to do next is in [troubleshooting](/reference/troubleshooting#gate-b-nothing-was-confirmed-on-real-records).
+A check that nothing confirmed, or only a step test, or something Greenware couldn't read, needs your reason to publish, whatever the check says and however many others were confirmed. One `--accept-unverified "<reason>"` covers all of them: Gate B lists them by name, and the approve command it prints already has the flag:
+
+```txt
+3/10 assertions unverified (A2, A6, A7); A9, A10 are confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "<reason>"
+```
+
+What to do next is in [troubleshooting](/reference/troubleshooting#gate-b-nothing-was-confirmed-on-real-records).
 
 ### Review and approve
 
@@ -1053,7 +1060,7 @@ Runs on the saved audience **[GREENWARE] lookalikes-01: AE review queue** (`auds
 Changed since the plan: audience changed since Plan: "[GREENWARE] lookalikes-01: qualified" → "[GREENWARE] lookalikes-01: AE review queue" (audseg_twin1).
 ```
 
-followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when the share of assertions that did not pass (unverified or failed) is above `maxUnverifiedShare`, or when any holdout assertion did not verify (with or without a Gate A waiver), whatever the share; `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
+followed by the audience's filter in a `json` code block. Publishing also needs a reason on record when the evidence is thin: `--accept-unverified "<reason>"` when any assertion is unverified, or rests only on a step test or on something Greenware couldn't read, or when a holdout did not pass (with or without a Gate A waiver). One reason covers all of them, and holdouts under the client's standing `verify.holdouts` decision need none; `--accept-failed "<reason>"` for any assertion that failed and that you accepted with `gw accept`; and `--ack-no-standards` when zero client standards apply to a workflow (Gate B prints `no client standards apply — approve with --ack-no-standards`). If a factory suppression list changed after Build, Gate B flags it and refuses approval until you rebuild (`gw reject <play> --gate B --to build`). Function and routine plays follow the same evidence rules at their Gate B: a pass needs `minRealRowsPerAssertion` distinct real rows through the cited node, and a holdout needs its gold data or a Gate A waiver. To reject instead, choose `--to verify` for new tests, `--to build` for a draft fix (default), or `--to plan` for a new Gate A review. Gate B always needs your explicit approval to publish.
 
 ### Changing a published workflow
 

@@ -158,6 +158,16 @@ test("two scripted bench runs give identical numbers, whatever the environment s
   expect(process.env.GW_SCENARIO).toBe("blocked-build");
 });
 
+test("a workflow with gold data doesn't stop at Gate B for want of a reason (ORCHID-782)", async () => {
+  // Gold data that matches no test row: the holdout stays unverified, and Gate B asks why to publish. (A function's
+  // measured stages end at Verify, so no suite takes one through its Gate B.)
+  writeSuite("flow", SUITE({ start: "verify", end: "document", plays: "  - { name: flow, recording: recordings/r }", configurations: "  default: {}" }), {
+    "recordings/r": { "recording.yaml": RECORDING(), "gold/closed_won.csv": "domain,close_date\nnomatch.example,2026-11-01\n" },
+  });
+  const { results } = await runBench(t.f, "flow");
+  expect(results.configurations[0]!).toMatchObject({ trials: 1, completed: 1, failed: 0, setupFailed: 0 });
+}, 60_000);
+
 test("bench refuses a live factory before creating anything", async () => {
   install("lookalikes-bench");
   const live = { ...t.f, config: { ...t.f.config, clay: "live" as const } };

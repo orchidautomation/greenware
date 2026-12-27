@@ -22,7 +22,7 @@ import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
 import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
-import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
+import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
 import { planListsMissing } from "./suppression.ts";
 import { audienceResolutionInputs, validateStage } from "./validate.ts";
@@ -81,7 +81,7 @@ import { listensToSignal, loadMadeEvents, neverLiveErrors, newPlanCommand, ungat
 import { goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
-import { confirmedLines, noteConfirmed } from "./confirmed.ts";
+import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
@@ -728,15 +728,15 @@ function openFindings(f: Factory, play: PlayState, raised: HumanFinding[]): Huma
  * (ORCHID-782). Null once this plan's Build has been sent it, or with no build loop left: the play goes on, and Gate B's
  * first lines say so.
  */
-function firstStepFinding(f: Factory, play: PlayState): { finding: string; note: string; plan: string } | null {
+function firstStepFinding(f: Factory, play: PlayState): { finding: string; note: string; sent: NonNullable<PlayState["firstStepSent"]> } | null {
   if (play.deliverable !== "workflow" || noBuildLoopLeft(f, play)) return null;
   const dir = playDir(f, play);
   const { stopped } = readJson(join(dir, "verification.json"), Verification);
   if (!stopped?.first) return null;
-  const plan = sha256([readFileSync(join(dir, "plan.md"), "utf8")]);
-  if (play.firstStepSent === plan) return null;
+  const plan = planHash(f, play);
+  if (play.firstStepSent?.plan === plan) return null;
   return {
-    plan,
+    sent: { plan, step: stopped.step, ...(stopped.error ? { error: stopped.error } : {}) },
     finding: `"${stopped.step}", the first step, failed on ${stopped.of === 1 ? "the only real record" : `every one of the ${stopped.of} real records`} Verify ran${stopped.error ? `: ${stopped.error}` : ""}. Nothing after it was tested`,
     note: `If the step is wrong, fix it. If it is right for the client's own systems${f.config.clay === "twin" ? " and only simulated Clay can't run it" : ""}, change nothing for it: set "retestOnly" in build.json to the reason, in words a person at Gate B can read. Never bend a correct query or call so that a test gets past it. This is sent once: if the step still fails, Gate B says that nothing was tested on real records, with this error and your reason.`,
   };
@@ -767,8 +767,11 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
   }
   if (play.stage === "build") {
     const snap = snapshotOf(f, play);
+    // Build's answer to the first step it was sent, kept with that error: build.json's next one answers something else.
+    const answer = play.gateFeedback?.buildPending && play.gateFeedback.firstStep ? readJson(join(dir, "build.json"), BuildRecord).retestOnly : undefined;
     play = savePlay(f, {
       ...play,
+      ...(play.firstStepSent && answer ? { firstStepSent: { ...play.firstStepSent, answer } } : {}),
       gateFeedback: play.gateFeedback && { ...play.gateFeedback, buildPending: false },
       spend: { ...play.spend, estimatedCredits: snap?.estimatedCredits?.data ?? null, estimatedActionCredits: snap?.estimatedCredits?.action ?? null },
     });
@@ -785,7 +788,7 @@ function afterSuccess(f: Factory, play: PlayState): PlayState {
     const fixable = openFixable(f, play);
     // With or without other findings, Build hears of a first step no real record got past, once for each plan.
     const firstStep = firstStepFinding(f, play);
-    if (firstStep) play = savePlay(f, { ...play, firstStepSent: firstStep.plan });
+    if (firstStep) play = savePlay(f, { ...play, firstStepSent: firstStep.sent });
     if (fixable.length || firstStep) return loopToBuild(f, play, "verify", [...(firstStep ? [firstStep.finding] : []), ...fixable], firstStep?.note, Boolean(firstStep) && !fixable.length);
     play = confirm(play);
   }

@@ -5,7 +5,7 @@ import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, Fact
 import { shortlistFunctions } from "../core/functions.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
-import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, missingGold, openGateReview, pendingRulings, ReadingConfirmed, joinWords, openDecisions, setAside, WordsRefused } from "../core/gates.ts";
+import { acceptanceWhy, approvalWords, correctReading, decideGate, gateArtifacts, gateHash, gateBCoverage, gateBStandards, missingGold, openGateReview, pendingRulings, ReadingConfirmed, joinWords, openDecisions, setAside, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
 import { ackableTodos } from "../core/owed.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
@@ -444,7 +444,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           leave("No reason to publish with failed assertions. ");
           continue;
         }
-        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish with ${[...new Set([...coverage.unverifiedIds, ...coverage.waivedHoldoutIds, ...coverage.unverifiedHoldoutIds])].join(", ") || "nothing"} ${coverage.onlyStepTestedIds.length ? `not confirmed, and ${coverage.onlyStepTestedIds.join(", ")} only by step tests on made-up inputs` : "unverified"} (blank = wait) › `))?.trim() : undefined;
+        const acceptUnverified = coverage?.requiresAcceptance ? (await r.question(`Reason to publish although ${truncate(oneLine(acceptanceWhy(coverage).join("; ")), 600)} (blank = wait) › `))?.trim() : undefined;
         if (coverage?.requiresAcceptance && !acceptUnverified) {
           leave("No reason to publish with unverified assertions. ");
           continue;

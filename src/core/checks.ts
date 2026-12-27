@@ -471,8 +471,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const assumed = assumptionReader(f, play, wf, snap.draftNodes ?? {});
   for (const a of passed.filter((x) => !earned.has(x.id))) {
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
-    const assumptions = assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []);
-    earned.set(a.id, { status: "passed", confirmedBy: "records", ...(assumptions.length ? { assumptions } : {}) });
+    earned.set(a.id, { status: "passed", confirmedBy: "records", ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
   }
   recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned });
   const artifactsHash = functionEvidenceHash(dir);
