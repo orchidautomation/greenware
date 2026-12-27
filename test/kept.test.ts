@@ -206,6 +206,22 @@ describe("a run that ends without gw's checks", () => {
     expect(read(dir, "breakdown.json")).toEqual(was);
   }, 60_000);
 
+  test("a teammate's newer answer, brought here by git, is never undone by this computer's older record", async () => {
+    const ref = await asked();
+    const dir = playDir(t.f, ref);
+    answerQuestion(t.f, ref, "Q1", "No");
+    const ours = readFileSync(join(dir, KEPT_FILE), "utf8");
+    answerQuestion(t.f, ref, "Q1", "Only former customers");
+    acceptAllDefaults(t.f, ref);
+    write(dir, KEPT_FILE, ours); // git carries the play's files and history, never its .greenware folder
+    expect(loadKept(dir)).toBeNull();
+    expect(byId(ref, "Q1").answer).toBe("Only former customers");
+    await run(ref);
+    expect(byId(ref, "Q1").answer).toBe("Only former customers");
+    expect(loadKept(dir)!.questions.find((x) => x.id === "Q1")!.answer).toBe("Only former customers");
+    expect(shown(ref)).not.toContain("was changed in the play's files");
+  }, 60_000);
+
   test("a record gw didn't sign counts as none", async () => {
     const ref = await answered();
     const dir = playDir(t.f, ref);
@@ -242,6 +258,25 @@ describe("what Research stated", () => {
     expect(plans).toBe(2);
     expect(shown(ref)).toContain(`Research's reason: ${REASON}`);
     expect(read(playDir(t.f, ref), "requirements.json").agreed).toContainEqual({ items: ["Q1"], leftOut: REASON });
+  }, 60_000);
+
+  test("is judged and saved anew when Research runs again", async () => {
+    const ref = await answered();
+    await run(ref);
+    const again = "Nobody records who left, in either system";
+    decideGate(t.f, ref, { gate: "A", decision: "rejected", by: "sam", to: "research", comment: "Look for the leavers once more" });
+    await run(ref, after("research", (dir) => {
+      const file = read(dir, "requirements.json");
+      write(dir, "requirements.json", { ...file, agreed: file.agreed.map((x: object) => ({ ...x, items: ["idea-1"] })) });
+    }));
+    expect(errorsOf(ref, "research")).toContain("\"agreed\" doesn't say what became of");
+    expect(loadPlay(t.f, ref)).toMatchObject({ stage: "research", status: "manual" });
+    resetForRetry(t.f, ref);
+    await run(ref, after("research", (dir) => {
+      const file = read(dir, "requirements.json");
+      write(dir, "requirements.json", { ...file, agreed: [{ ...file.agreed[0], items: file.agreed[0].items.filter((x: string) => x !== "Q1") }, { items: ["Q1"], leftOut: again }] });
+    }));
+    expect(shown(ref)).toContain(`Research's reason: ${again}`);
   }, 60_000);
 
   test("is said to be gone when neither gw nor the file has it, and an older gw's stages never had one to lose", async () => {

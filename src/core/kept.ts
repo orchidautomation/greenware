@@ -4,7 +4,7 @@ import { writeSignedRecord } from "./artifacts.ts";
 import type { Factory } from "./factory.ts";
 import { writeAtomic, writeJson } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { appendEvent, type PlayRef, playDir } from "./play.ts";
 import { KeptAgreed, type PlayState, type Question, QuestionsFile, type StageId } from "./schemas.ts";
 
 /**
@@ -15,7 +15,8 @@ import { KeptAgreed, type PlayState, type Question, QuestionsFile, type StageId 
  * them, before and after each stage, and Gate A lists what is in the record.
  *
  * It is signed, no stage may write it, and it stays on this computer like the rest of the play's `.greenware/`. A play
- * without one (an older gw's, or one picked up on another computer) is recorded as its files are when it next runs.
+ * without one (an older gw's, or one picked up on another computer) is recorded as its files are when it next runs. The
+ * play's history, which git carries, says which record is the last one.
  */
 export interface Kept {
   /** breakdown.json, as it was written. */
@@ -28,6 +29,8 @@ export interface Kept {
 
 export const KEPT_FILE = ".greenware/agreed.json";
 const STATED_IN = { research: "requirements.json", spec: "contract.json" } as const;
+/** As much of a record's signature as tells it from another one. */
+const MARK = 16;
 type Stated = keyof typeof STATED_IN;
 
 const read = (dir: string, file: string): string | null => {
@@ -50,12 +53,26 @@ const settled = (q: QuestionsFile | null): Question[] => (q?.questions ?? []).fi
 /** The idea is being read again, or for the first time: Clarify writes its questions afresh, under numbers of their own. */
 export const asksAfresh = (play: Pick<PlayState, "stage" | "clarifyRounds">): boolean => play.stage === "decompose" || (play.stage === "clarify" && play.clarifyRounds === 0);
 
-/** The record in a play's folder, or null when there is none or it isn't gw's own. */
+/** Which record the play's own history says is the last one, whichever computer it was saved on. */
+function lastSaved(dir: string): string | null {
+  for (const line of (read(dir, "events.jsonl") ?? "").split("\n").reverse()) {
+    if (!line.includes('"agreedSaved":"')) continue;
+    const e = parsed(line);
+    const mark = e?.type === "note" ? (e.data as { agreedSaved?: unknown } | undefined)?.agreedSaved : undefined;
+    if (typeof mark === "string") return mark;
+  }
+  return null;
+}
+
+/**
+ * The record in a play's folder, or null when there is none, it isn't gw's own, or it isn't the last one: a teammate
+ * answered on another computer, and git brought their files here, but not their record. The files are newer then.
+ */
 export function loadKept(dir: string): Kept | null {
   const raw = parsed(read(dir, KEPT_FILE));
   // <factory>/plays/<client>/<play>: the key is the factory's.
   const r = raw && verifyRecord(resolve(dir, "../../.."), raw) ? KeptAgreed.safeParse(raw) : null;
-  if (!r?.success) return null;
+  if (!r?.success || r.data.mac.slice(0, MARK) !== lastSaved(dir)) return null;
   const { mac: _, ...kept } = r.data;
   return kept;
 }
@@ -63,7 +80,8 @@ export function loadKept(dir: string): Kept | null {
 const same = (a: unknown, b: unknown) => canonical(a ?? null) === canonical(b ?? null);
 function save(f: Factory, ref: PlayRef, kept: Kept): void {
   // Through JSON, so that what is signed is what is read back.
-  writeSignedRecord(f, join(playDir(f, ref), KEPT_FILE), "agreed.json", JSON.parse(JSON.stringify(kept)) as Record<string, unknown>);
+  const { mac } = writeSignedRecord(f, join(playDir(f, ref), KEPT_FILE), "agreed.json", JSON.parse(JSON.stringify(kept)) as Record<string, unknown>);
+  appendEvent(f, ref, "note", { agreedSaved: mac.slice(0, MARK) });
 }
 
 const statedIn = (dir: string, stage: Stated): unknown => {

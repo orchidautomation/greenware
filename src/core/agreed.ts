@@ -319,7 +319,8 @@ export function agreedErrors(dir: string, stage: StatingStage, idea: string): st
   const { file } = STATED[stage];
   if (!readOr(dir, file, (x) => (x && typeof x === "object" ? x : null))) return [];
   const items = agreedItems(dir, idea);
-  const s = statement(dir, stage, items);
+  // What it wrote just now, not what gw saved the last time it ran.
+  const s = statement(dir, stage, items, null);
   return s ? s.errors : [`${file}: "agreed" is missing: for each thing the person asked for or agreed to (${items.map((x) => x.id).join(", ")}), say where it is, or that it is left out and why. Example: ${EXAMPLE}`];
 }
 
