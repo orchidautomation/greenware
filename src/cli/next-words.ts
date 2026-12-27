@@ -41,6 +41,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
   [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
   [/^only if the user says to publish without /, "only to publish without "],
+  [/\. Only the user records that nothing went live, once they have looked; then gw retry publishes$/, ". Once you have looked and nothing went live, record that; then gw retry publishes"],
+  [/\. Once the user has settled that, retry publishes /, ". Once you have settled that, retry publishes "],
   [/^only if the user says that no step needs /, "only if no step needs "],
   [/^only if the user says that /, "only if "],
   [/ is a value only the user can give\. /, " is a value only you can give. "],

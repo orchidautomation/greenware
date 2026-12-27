@@ -14,7 +14,7 @@ import { stageDef } from "./pipeline.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
-import { loadPrereqs, loadSetup, requireSetupAtGateA, uncheckedWords } from "./setup.ts";
+import { loadPrereqs, loadSetup, requireSetup, uncheckedWords } from "./setup.ts";
 import { readSnapshot } from "./snapshot.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
@@ -156,9 +156,8 @@ export function requireFiles(f: Factory, play: PlayState): void {
   const file = join(clientDir(f, play.client), "client.yaml");
   if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
   loadClient(f, play.client);
-  loadSetup(f, play); // what this play has in Clay already: no gate opens and nothing is made without it
-  // At Gate B neither: Publish refuses it, and planning again would only end at a Gate A that does.
-  if (play.stage === "gate_b" || (play.stage === "gate_a" && hadGateA(f, play))) requireSetupAtGateA(f, play);
+  // What this play has in Clay already: no gate opens and nothing is made without it.
+  if (!loadSetup(f, play) && existsSync(join(playDir(f, play), "setup.json")) && hadGateA(f, play)) requireSetup(f, play);
 }
 
 /** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */

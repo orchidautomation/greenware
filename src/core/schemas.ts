@@ -963,6 +963,8 @@ export const KeptSignal = z.object({
 export type KeptSignal = z.infer<typeof KeptSignal>;
 
 export const SetupRecord = z.object({
+  /** The play Gate A wrote it for (`client/id`): signed, so another play's record is never read as this one's. Absent on older records. */
+  play: z.string().optional(),
   appliedAt: z.string(),
   /** The Clay mode and workspace these ids were created in: an approval made under another one doesn't cover them. */
   mode: z.enum(["live", "twin"]).optional(),

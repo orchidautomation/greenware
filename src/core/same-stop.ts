@@ -5,7 +5,7 @@ import { ledgerUntil } from "./ledger-mark.ts";
 import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
 import type { Outcome, PlayState } from "./schemas.ts";
-import { loadSetup, publishStop } from "./setup.ts";
+import { loadSetup, OWED_STOP, publishStop } from "./setup.ts";
 
 /**
  * A stop that a person's `gw retry` or `gw reopen` ends in again (ORCHID-744). Both clear the stage's failed attempts, so
@@ -60,9 +60,13 @@ const didNotHappen = ({ calls, resolved }: Ledger, id: string): boolean => [...c
  */
 function onRecord(f: Factory, play: PlayState): boolean {
   const said = play.statusMessage ?? "";
-  // Publish stopped on what the person owed, and nothing is owed any more.
-  if (play.stage === "publish" && /\bgw todo done /.test(said) && !publishStop(f, play)) return true;
-  if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
+  // Build stops on a to-do, a connection or a login, never on a call, even when the to-do's words name one.
+  if (said.startsWith(BUILD_BLOCKED)) return loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`)) ?? false;
+  // Publish waits for everything a person owes at once. A value on record may still have to be built in: that is another stop.
+  if (play.stage === "publish" && OWED_STOP.test(said)) {
+    const owed = publishStop(f, play);
+    return !owed || (!owed.record && said.includes("only you can supply"));
+  }
   const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
   // gw asks for one only where it leaves the play blocked. In any other stop the words come from elsewhere, such as a step's name.
   if (play.status !== "blocked" || !call || !didNotHappen(readLedger(f, play.client), call)) return false;

@@ -21,6 +21,10 @@ export function contactDetails(text: string, own: readonly string[] = []): strin
   return [...[...text.matchAll(EMAIL)].map((m) => m[0]).filter(theirs), ...PHONES.flatMap((re) => [...text.matchAll(re)].map((m) => m[0]))];
 }
 
+/** The email addresses in a text, whoever's they are: a client standard holds none, the client's own people's included. */
+export const emailsIn = (text: string): string[] => [...text.matchAll(EMAIL)].map((m) => m[0]);
+export const withoutEmails = (text: string): string => text.replace(EMAIL, "(email left out)");
+
 /** The text with each contact detail replaced by a note that one was there. */
 export function withoutContactDetails(text: string, own: readonly string[] = []): string {
   let out = text;

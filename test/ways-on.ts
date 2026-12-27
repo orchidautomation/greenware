@@ -16,11 +16,12 @@ import { isGateApproved, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { inFlightReplans } from "../src/core/gate-replan.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { acquireLease } from "../src/core/lease.ts";
-import { nextStep, waysNamed } from "../src/core/next.ts";
+import { waysNamed } from "../src/core/next.ts";
 import { createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { loadSetup, missingValues, recordPersonTodoDone } from "../src/core/setup.ts";
+import { soundStep } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
 import { decideConfirmed as decideGate, decideShown, tempFactory } from "./helpers.ts";
 import { EXTRA, json, type Kind, olderPlan, OWNER, runner, save, stages, TODO } from "./settings-play.ts";
@@ -99,7 +100,7 @@ const undo = (f: Factory) => writeFileSync(setupFile(f), readFileSync(join(f.roo
 
 /** Everything gw tells a person to run here. */
 function printed(f: Factory, play: PlayState): string[] {
-  const n = nextStep(f, play);
+  const n = soundStep(f, play);
   const found = inFlightReplans(f, listPlays(f)).map((x) => x.command);
   return [...new Set([n.command, ...(n.alternatives ?? []).map((a) => a.command), ...(play.status === "gate" ? [] : waysNamed(play)), ...found].filter((c): c is string => !!c).map((c) => c.replace(" --detach", "")))];
 }
@@ -121,7 +122,7 @@ const place = (f: Factory) => {
 
 interface Way { did: string; to: string; says: string; code: number; told: string }
 /** What a person is told to do first, when a command got the play no further: in its answer, and in the next step before they ran it. */
-const FIRST = [/undo(?:es)? the edit|setup\.json failed signature verification .*next: (?:gw doctor|restore \S+setup\.json from git)/i, /unpublish it/i, /is there a value to give|doesn't say whether it brings a value back/, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after|^gw can't see /, /still missing: |supplied after this draft was built|gw can't see /];
+const FIRST = [/undo(?:es)? the edit|setup\.json failed signature verification .*(?:next: gw doctor|next: restore \S+setup\.json from git|gw doctor says how to put it back)/i, /unpublish it/i, /is there a value to give|doesn't say whether it brings a value back/, /Recorded \S+ done|waited for is recorded|^\S+ was supplied after|^gw can't see /, /still missing: |supplied after this draft was built|gw can't see /];
 /** The answer names something to do first, and what printed the command (`told`) had named the same thing. */
 const saidFirst = (w: Way): boolean => {
   const says = w.says.replace(/\s+/g, " "); // gw doctor breaks its lines
@@ -180,7 +181,7 @@ async function explore(kind: Kind, starts: [string, Factory][]) {
         const play = loadPlay(f, ref);
         if (play.status === "done") continue;
         // At a gate the review says it, and the approval is refused with it.
-        const n = nextStep(f, play);
+        const n = soundStep(f, play);
         const listed = inFlightReplans(f, listPlays(f));
         const about = (command: string) => (play.status === "gate" ? "" : [n.reason, ...[...(n.alternatives ?? []), ...listed.map((x) => ({ command: x.command, reason: x.checks.join(". ") }))].flatMap((x) => (x.command === command ? [x.reason] : []))].join(". "));
         const go = async (did: string, act: (f: Factory) => Promise<{ code: number; text: string }>) => {
