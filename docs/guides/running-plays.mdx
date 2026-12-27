@@ -90,6 +90,23 @@ For a segment, review the DSL query, its AST filter and the measured count befor
 
 If Clay holds a function conversion for a second approval, check the source group and snapshot in Clay before deciding that request. Then run `gw retry <client>/<play>` to read back the decision. Greenware won't submit a second conversion when the first result is uncertain. The workspace must have workflow functions enabled.
 
+### The finished example it follows
+
+When the blueprint has a [finished example](/concepts#finished-examples), each stage from Clarify on gets that example's files for its own stage. `gw show` says which one, and which stages have had it:
+
+```text
+blueprint  lookalikes
+example    lookalikes, shipped with Greenware (Clarify, Research, Spec + Contract, Plan)
+```
+
+No `example` line means the play is running without one. When a stage hands in something that is true only of the example's client, it runs again with an error like this:
+
+```text
+plan.md: id "audseg_example0004", count "1847" come from the example, which is about Quillmere, not this client. Read this play's own from its files or from Clay.
+```
+
+You don't have to do anything unless it happens twice. Then the play stops as `manual`, and `gw retry <client>/<play>` runs the stage again.
+
 ## Answer the questions
 
 ```bash
