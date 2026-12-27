@@ -27,7 +27,7 @@ import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-782: a play in which nothing was confirmed on a real record says so first, everywhere, and counts apart what
 // was confirmed another way.
@@ -499,7 +499,7 @@ describe("Gate B opens with what was confirmed (ORCHID-782)", () => {
     expect(maestroMessage(f, play, 0)!.text).toContain(NOTHING);
     expect(showJson(f, play).statusMessage).toContain(NOTHING);
 
-    decideGate(f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
+    decideShown(f, ref, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true });
     play = await advance(f, ref, { runner: scripted, maxSteps: 30 });
     expect(play.status).toBe("done");
     const readme = readFileSync(join(playDir(f, ref), "deliverables", "README.md"), "utf8");
