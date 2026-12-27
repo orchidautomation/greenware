@@ -37,7 +37,7 @@ import { audienceLine, recordedAudiences } from "./live-audience.ts";
 import { planQueryNotes, salesforceReads } from "./plan-queries.ts";
 import { inClientsWorkspace } from "../clay/twin-world/index.ts";
 import { ANSWERS_NOT_TESTED, audienceTable, PLAN_DEVIATIONS, planDescribesData, planSuppressionLists, section } from "./validate.ts";
-import { leftSinceBuild, repsChangedLine } from "./play-reps.ts";
+import { keptRepsLine, leftSinceBuild, repsChangedLine } from "./play-reps.ts";
 import { suppressionListDrift, suppressionLists } from "./suppression.ts";
 
 /**
@@ -404,10 +404,11 @@ export function laterLines(f: Factory, play: PlayState): ReviewLine[] {
 /** Gate A of a play that went back to Plan by itself: why the person sees it again. What was kept of their earlier approval is on the list. */
 export const replannedLines = (play: PlayState): ReviewLine[] => (play.replanned?.unseen ? [{ text: play.replanned.why, tone: "warn" }] : []);
 
-/** That the client's rep list changed after this play was built, for Gate B and wherever a published play is shown. */
+/** That the client's rep list changed after this play was built, and which files stay out of git because they name a rep, for Gate B and wherever a published play is shown. */
 export function repsChangedLines(f: Factory, play: PlayState): ReviewLine[] {
   const text = repsChangedLine(f, play);
-  return text ? [{ text, tone: "warn" }] : [];
+  const kept = keptRepsLine(f, play);
+  return [...(text ? [{ text, tone: "warn" as const }] : []), ...(kept ? [{ text: kept }] : [])];
 }
 
 export interface GateBAssertion {
@@ -623,7 +624,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
     ...(play && verification.value?.realRecordsTested && !verification.value.suppliersRead ? { uncheckedRows: { fix: `gw reject ${play.client}/${play.id} --gate B${play.deliverable === "workflow" ? " --to verify" : ""} --comment "Check who supplied the test rows"` } } : {}),
     ...(signalEventRows.length ? { signalEventRows } : {}),
     ...(madeText ? { madeEvents: { text: madeText, rowIds: madeRows } } : {}),
-    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote) } : {}) } } : {}),
+    ...(play && madeNote ? { madeEventsNote: { text: madeNote, ...(loadMadeEvents(f, play)?.source === "none" ? { fix: testableCommand(`${play.client}/${play.id}`, madeNote, loadMadeEvents(f, play)?.say) } : {}) } } : {}),
     ...(play && (play.deliverable === "workflow" || buildsFunction(play.deliverable)) ? { draftSteps: steps ?? draftSteps(f, play) } : {}),
     audit: auditValue ? { verdict: auditValue.verdict, findings: auditValue.findings.map((x, i) => ({ id: `F${i + 1}`, area: x.area, severity: x.severity, finding: x.finding, ...(x.fix ? { fix: x.fix } : {}) })) } : null,
     accepted: rulings.accepted.map(({ finding, text }) => ({ finding, text })),

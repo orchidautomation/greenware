@@ -228,6 +228,22 @@ test.each([30, 130])("the board renders within 100×%i: the Now panel's state sh
   expect(frame.replace(/(?<=[│ ])[0-9a-f]{8,}(?=[ │])/g, (hash) => "#".repeat(hash.length)).replace(/\d{4}-\d\d-\d\d \d\d:\d\d(?= UTC)/g, "YYYY-MM-DD hh:mm")).toMatchSnapshot();
 });
 
+test("what to do next stays on screen at every size, at both gates, however much there is to read", async () => {
+  t = tempFactory({ gold: true });
+  await atGateB("lb-01");
+  await atGateA();
+  for (const [id, next] of [["lb-01", "gw show acme/lb-01"], ["la-01", "gw approve acme/la-01 --gate A"]] as const) for (const [width, height] of [[100, 30], [80, 24], [70, 16], [160, 50]] as const) {
+    setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width, height });
+    await setup.renderOnce();
+    if (!setup.captureCharFrame().includes(`╭─ acme/${id} `)) { setup.mockInput.pressKey("j"); await setup.renderOnce(); }
+    // A narrow panel wraps it.
+    const panel = setup.captureCharFrame().split("\n").map((r) => r.slice(r.indexOf("││") + 2).replace(/[│█▀▄\s]+$/, "")).join("").replace(/\s+/g, "");
+    expect([id, width, height, panel.includes(`next:${next}`.replace(/\s+/g, ""))]).toEqual([id, width, height, true]);
+    setup.renderer.destroy();
+    setup = undefined;
+  }
+});
+
 test("the inbox view's Now doesn't repeat the questions at left; the board view's Now still lists them (ORCHID-302)", async () => {
   t = tempFactory();
   const ref = await atClarify();

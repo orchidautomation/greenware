@@ -15,7 +15,7 @@ import { acceptanceWhy, holdoutsCoveredByDecision, listedAfterGateA, openDecisio
 import { GOLIVE_FILE, goLiveEdits, type GoLiveView, goLiveLines, goLiveTriggers, loadGoLive, signedTriggerNames, triggerAudience } from "./golive.ts";
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
 import { rowAudienceIds } from "./audience-recipes.ts";
-import { profileDeparture } from "./icp.ts";
+import { profileLine } from "./icp.ts";
 import { compareNumbers, type Edited, type Numbers, readings, saidNumbers, settingOf, wordOf } from "./numbers.ts";
 import { overlapLines } from "./overlap.ts";
 import { type OwedTodo, owedLines, owedTodos } from "./owed.ts";
@@ -23,13 +23,13 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { recordedAudiences } from "./live-audience.ts";
-import { recordedLiveSiblings } from "./live-workflows.ts";
+import { namedLines, recordedLiveSiblings } from "./live-workflows.ts";
 import { nodeKind, parsePlanNodeTable, planRows, stepKey } from "./plan-graph.ts";
 import { audienceText, heldAudienceLines, planAudiencesSinceGateA } from "./plan-audiences.ts";
-import { type BuiltStep, type BuiltSteps, matchSteps, type PlannedStep, plannedSteps, reasonsIn, type StepMatch, weightOf } from "./plan-match.ts";
+import { type BuiltStep, type BuiltSteps, byDeclaration, matchSteps, type PlannedStep, plannedSteps, reasonsIn, type StepMatch, weightOf } from "./plan-match.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
 import { playDir, refString, type Reading } from "./play.ts";
-import { nothingHandedOff, nothingReachedARep, repsGateLines, someHeld, trustsListLine } from "./play-reps.ts";
+import { nothingHandedOff, repsGateLines, trustsListLine, whoGotRows } from "./play-reps.ts";
 import { assumedAnswers, changeAssumed, loadQuestions } from "./questions.ts";
 import { readinessWarning } from "./readiness.ts";
 import { currentReading } from "./reading.ts";
@@ -40,6 +40,7 @@ import {
   type ReviewLine, runRowsLine, signalEventLines, todoText, unusedSuppressionLines,
 } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
+import { declaredSends, sendLines } from "./send-to.ts";
 import { loadPrereqs, loadSetup, personTodos } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { catalogNames, declaredWriteSwitches, primitiveNodes } from "./standard-constraints.ts";
@@ -150,6 +151,9 @@ const unshown = (x: { missing?: string[] }): BlockLine[] => (x.missing ?? []).ma
 
 const besides = (short: readonly string[] = []): { beside?: string[] } => (short.length ? { beside: short.map(plainLine) } : {});
 
+/** Who gets what each step sends, as send-to.ts words it. Its heading goes when every step is one that nobody gets anything from. */
+const whoGets = (lines: readonly ReviewLine[] = []): BlockLine[] => (lines.slice(1).every((l) => /→ nobody(?:: the plan says|, says the plan$)/.test(l.text)) ? taken(lines.slice(1), -1) : taken(lines));
+
 const said = (l: BlockLine): BlockLine => ({ ...l, say: true });
 
 /** Points at everything that is only in the details, so nothing is there without a word here. */
@@ -186,6 +190,10 @@ export interface GateAFacts {
   /** What a segment, a search, a function or a routine does once approved, in the engine's words. */
   runs: string | null;
   sends: PlanSends | null;
+  /** Who gets what each step sends or writes, by the plan's own table (send-to.ts). */
+  gets?: ReviewLine[];
+  /** Published plays that the idea names, which keep running (live-workflows.ts). */
+  keeps?: string[];
   counts: CutCount[];
   /** When Clay gave them: a play can wait at the gate for days. */
   countedAt?: string;
@@ -208,8 +216,8 @@ export interface GateAFacts {
   owed: (OwedTodo & { find?: string })[];
   groups: {
     lead: ReviewLine[]; replanned: ReviewLine[]; risks: string[]; reps: ReviewLine[]; queries: ReviewLine[]; holdouts: string | null; meanings: ReviewLine[];
-    /** That the play leaves the client's approved customer profile. */
-    departs: string | null;
+    /** How the play stands to the client's approved profile, and what wasn't compared. */
+    profile: { text: string; warn: boolean } | null;
     answers: ReturnType<typeof answerLines>; creates: GateACreates; suppression: ReviewLine[]; signalEvents: ReviewLine[]; notOnboarded: string | null; unreadable: string | null;
   };
 }
@@ -320,7 +328,7 @@ function changesAtA({ changes, problem, missing }: GoLiveChanges, sends: PlanSen
     if (c.call) return [0, line(`Can't be undone: ${c.says}. It changes what the step calls, which no test shows`, "warn", 1)];
     if (sends?.outside.length) return [0, line(`Can't be undone: ${c.says}. What it lets out stays out`, "warn", 1)];
     if (!sends?.nothing && !(sends && !sends.unknown.length && !sends.disagree.length)) return [1, line(`Greenware can't tell whether this can be undone: ${c.says}. What a step sends stays out, and the plan leaves open what some do`, "warn", 1)];
-    return [2, line(`Can be set back: ${c.says}${sends.reps.length ? ". Tasks your team already got stay" : ""}`, "info", 1)];
+    return [2, line(`${sends.byWord ? "Can be set back, if the plan is right about who gets what" : "Can be set back"}: ${c.says}${sends.reps.length ? ". Tasks your team already got stay" : ""}`, "info", 1)];
   };
   if (!changes.length) return sends ? [line("Nothing changes at go-live: what is tested is what goes live")] : [];
   return [line(`After Gate B, Publish changes ${plural(changes.length, "setting")}:`), ...changes.map(door).sort((a, b) => a[0] - b[0]).map((x) => x[1]), ...costAtLive(changes, "not yet").map((l) => ({ ...l, indent: 1 }))];
@@ -438,9 +446,10 @@ function blockA(x: GateAFacts): GateBlock {
         ...taken(g.creates.problem),
       ]),
       ...section("does", "DOES", doesAtA(x)),
-      ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(acts?.lines ?? []), ...changesAtA(x.goLive, x.sends), ...(acts?.open ?? [])]),
+      ...section("acts", acts?.title ?? "WHEN YOU APPROVE", [...(x.runs ? [line(x.runs)] : []), ...(x.keeps ?? []).map((l) => line(l, "warn")), ...(acts?.lines ?? []), ...changesAtA(x.goLive, x.sends), ...(acts?.open ?? [])]),
       ...section("who", "WHO", [
-        ...(g.departs ? [line(g.departs, "warn")] : []),
+        ...(g.profile ? [line(g.profile.text, g.profile.warn ? "warn" : "info")] : []),
+        ...whoGets(x.gets),
         ...x.counts.filter(inFront).map((c) => countLine(c, x.countedAt)),
         ...(x.privateFields.length ? [line(`Keeps private data about people in Clay: ${quoted(x.privateFields)}`, "warn")] : []),
         ...taken(g.creates.names, -2),
@@ -510,9 +519,12 @@ export interface GateBFacts {
   overCap: string[];
   /** The monthly limits a person set. */
   monthCaps?: { id: string; credits: number }[];
-  nobody: string | null;
-  /** That only some rows were handed off. */
-  some: string | null;
+  /** Who the tested rows go to, or that nobody gets them or that Greenware can't tell. */
+  got: { text: string; short: string | null; tone?: "bad" | "warn" } | null;
+  /** Who gets what each step sends or writes, as built. */
+  gets?: ReviewLine[];
+  /** Published plays that the idea names, which keep running. */
+  keeps?: string[];
   owed: ReviewLine[];
   later: ReviewLine[];
   repsChanged: ReviewLine[];
@@ -562,10 +574,10 @@ function verdict(x: GateBFacts): BlockLine[] {
     const sure = c.by.records.length && !c.by.unverified.length && !c.unchecked && !WEAK.some((k) => c.by[k].length) && !c.by.assumed.length;
     if (first) lines.push(line(first, c.by.failed.length ? "bad" : sure ? "good" : "warn"));
     if (warning) lines.push(line(warning, "warn"));
-    const rest = otherwiseConfirmed(c);
-    if (rest) lines.push(line(rest));
   }
-  lines.push(...(x.nobody ? [line(x.nobody, "bad")] : []), ...(x.some ? [line(x.some, "warn")] : []));
+  const got = x.got ? [line(x.got.text, x.got.tone ?? "info")] : [];
+  const rest = c && otherwiseConfirmed(c);
+  lines.push(...(x.got?.tone ? got : []), ...(rest ? [line(rest)] : []), ...(x.got?.tone ? [] : got));
   if (r.assertions.length) {
     // Which ones they are. A cost cap that wasn't kept isn't in the counts above, so it is marked here.
     const counted = new Set(c ? [...c.by.failed, ...c.by.unverified, ...c.by.step_test] : []);
@@ -607,6 +619,7 @@ function actsAtB(x: GateBFacts, above: ReadonlySet<string>, match: StepMatch | n
     ...(x.isFunction ? [line("Publishing makes this function available to every workflow in the workspace, and whatever live calls it uses this version from then on")] : []),
     ...taken(staysOffLines(r.draftSteps ?? {})),
     ...(x.siblings ?? []).map((s) => line(`${s.id} "${s.name}" is live already, with the same ${s.reasons.join(" and ")}. It stays published next to this one, and Greenware can't unpublish it: do that in Clay first to replace it`, "warn")),
+    ...(x.keeps ?? []).map((l) => line(l, "warn")),
   ];
   const go: GoLiveView | undefined = r.goLive;
   if (go && !go.edits.length && !go.problem) lines.push(x.goLive.missing ? noGoLive(x.goLive.missing) : line("Nothing changes at go-live: the tested draft goes live as it is"));
@@ -704,6 +717,7 @@ function whoAtB(x: GateBFacts): BlockLine[] {
       ? line(`Clay gave no count for ${p.name}, so how many records it reaches isn't known`, "warn")
       : line(`${p.last ? `Clay held ${records(p.now)} when it was last counted, in ${p.name}` : `It reaches ${records(p.now)} now, in ${p.name}`}${p.expected ? `; the plan expected ${p.expected}` : ""}`, far(p.now, p.expected) || !p.now ? "warn" : "info")),
     ...(x.report.goLive?.triggers ?? []).flatMap((t) => (t.live ?? []).map((l) => line(l))),
+    ...whoGets(x.gets),
     ...taken(x.held ?? []),
   ];
 }
@@ -1025,7 +1039,7 @@ function blockB(x: GateBFacts): GateBlock {
     details,
     ...(yes ? { yes: plainLine(yes) } : {}),
     // The first line of the verdict stands beside the prompt already, and says when nothing was confirmed.
-    ...besides([...(x.movedShort ?? []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
+    ...besides([...(x.movedShort ?? []), ...(x.got?.short ? [x.got.short] : []), ...(r.confirmed ? confirmedInShort(r.confirmed).filter((l) => l !== NOTHING) : [])]),
   };
 }
 
@@ -1062,7 +1076,8 @@ function readPlanSends(f: Factory, play: PlayState): PlanSends | null {
   } catch {
     // gateACreates says that prereqs.json can't be read
   }
-  return planSends({ plan, todos, switches: declaredWriteSwitches(dir), functions: catalogNames(dir), harmless: settledReuse(f, play), twin: f.config.clay !== "live" });
+  const declared = declaredSends(dir);
+  return byDeclaration(plan, planSends({ plan, told: new Set(declared === "unknown" ? [] : declared.filter((d) => d.gets && d.declares).map((d) => d.step)), todos, switches: declaredWriteSwitches(dir), functions: catalogNames(dir), harmless: settledReuse(f, play), twin: f.config.clay !== "live" }), declared);
 }
 
 /** What starts the plan and which steps it has, by its own declarations: the trigger steps, prereqs.json and the graph's table. */
@@ -1221,7 +1236,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? creditsShort(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       overCap: costCapWarnings(f, play), monthCaps: costCaps(f, play).filter((c) => c.per === "month").map(({ id, credits }) => ({ id, credits })),
-      nobody: play.deliverable === "workflow" ? nothingReachedARep(f, play) : null, some: play.deliverable === "workflow" ? someHeld(f, play) : null,
+      got: play.deliverable === "workflow" ? whoGotRows(f, play) : null, gets: sendLines(f, play, "B"), keeps: play.deliverable === "workflow" ? namedLines(f, play, "B") : [],
       owed: owedLines(f, play), later: laterLines(f, play), repsChanged: repsChangedLines(f, play), signals: engineSignalLines(f, play), trusts: trustsListLine(f, play),
     };
   }
@@ -1255,7 +1270,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
   }
   return {
     gate, ref, where: whereOf(f, play), ledger: ledgerNotes(f, play), others, ...moved, missing: cuts.problem ? [cuts.problem] : [], idea: play.idea, reading: currentReading(f, play), plan: play.deliverable === "workflow" ? planShape(dir) : null, workflow: play.deliverable === "workflow", runs: runsOf(play),
-    sends: readPlanSends(f, play), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
+    sends: readPlanSends(f, play), ...(play.deliverable === "workflow" ? { gets: sendLines(f, play, "A"), keeps: namedLines(f, play, "A") } : {}), counts: cuts.cuts, ...(countedAt ? { countedAt: utc(countedAt) } : {}),
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(f, play), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
     privateFields: fields.filter((x) => PRIVATE.test(x)),
@@ -1265,7 +1280,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     rulings: decisions.some((d) => d.options?.length) ? null : pending.needsRuling, ownNumbers: ownNumbers(decisions)?.why ?? null, owed,
     groups: {
       lead: nothingHandedOff(f, play).map(({ text }) => ({ text, tone: "bad" as const })), replanned: replannedLines(play), risks: play.deliverable === "workflow" || existsSync(join(dir, "plan.md")) ? planRisks(dir) : [], reps: repsGateLines(f, play).map((text) => ({ text, tone: "warn" as const })),
-      queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), departs: profileDeparture(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
+      queries: [...queries.answered, ...queries.rest], holdouts: noHoldouts ? holdoutsDecisionLine(noHoldouts) : null, meanings: fieldMeaningLines(f, play), profile: profileLine(f, play), answers: answerLines(f, play), creates: gateACreates(f, play),
       suppression: unusedSuppressionLines(f, play), signalEvents: signalEventLines(f, play), notOnboarded: readinessWarning(f, play.client) || null, unreadable: pending.unreadable ?? null,
     },
   };
@@ -1321,4 +1336,4 @@ export const gateReviewLines = (f: Factory, play: PlayState, gate: "A" | "B", op
 
 /** Gate B's lines from a report alone. */
 export const gateBLines = (report: GateBReport): ReviewLine[] =>
-  blockLines(buildGateBlock({ gate: "B", ref: "", where: null, report, goLive: { changes: [], problem: null }, measured: null, cost: null, overCap: [], nobody: null, some: null, owed: [], later: [], repsChanged: [], signals: [], trusts: null })).slice(1);
+  blockLines(buildGateBlock({ gate: "B", ref: "", where: null, report, goLive: { changes: [], problem: null }, measured: null, cost: null, overCap: [], got: null, owed: [], later: [], repsChanged: [], signals: [], trusts: null })).slice(1);

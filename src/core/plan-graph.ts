@@ -20,6 +20,8 @@ export interface PlanGraphNode {
   name: string;
   /** The table's type word, or null when the row gives none. */
   type: string | null;
+  /** The "Who gets it" cell (send-to.ts), when the table has that column. */
+  gets?: string;
 }
 
 export interface GraphEdge {
@@ -30,6 +32,8 @@ export interface GraphEdge {
 export interface StructuralGraph {
   nodes: PlanGraphNode[];
   edges: GraphEdge[];
+  /** Step names the plan's table gives more than one row. Only the first row is read, so a new plan may not have any (send-to.ts). */
+  repeated?: string[];
 }
 
 export interface PlanGraph {
@@ -63,7 +67,7 @@ function isDivider(cells: string[]): boolean {
 }
 
 /**
- * The `Goes to` cell as node names: `A, B`, `pass → A, default → B` or `—` for a terminal node. A listed node whose
+ * The `Goes to` cell as node names: `A, B`, `pass → A, default → B`, or `—`, `End`, `Done` or `End of run` where nothing follows. A listed node whose
  * own name holds a comma or semicolon is lifted out whole before the cell is split (ORCHID-604).
  */
 function edgeTargets(cell: string, listed: readonly string[]): { to: string; on: string | null }[] {
@@ -78,7 +82,7 @@ function edgeTargets(cell: string, listed: readonly string[]): { to: string; on:
     .map((s) => s.trim())
     .filter((s) => s && !/^(none|n\/a|—|-)$/i.test(s))
     .map((s) => ({ to: plain(s.replace(/^[^→]*→\s*/, "")).replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]!), on: /^([^→]*?)\s*→/.exec(s)?.[1]?.trim() || null }))
-    .filter((x) => x.to);
+    .filter((x) => x.to && !(/^(?:end|done|end of (?:the )?run)$/i.test(x.to) && !listed.some((n) => norm(n) === norm(x.to))));
 }
 
 /** One row of the plan's node table as written: `on` is the word before the arrow (`default → B`). */
@@ -86,6 +90,8 @@ export interface PlanRow {
   name: string;
   type: string | null;
   goes: { to: string; on: string | null }[];
+  /** The "Who gets it" cell (send-to.ts), when the table has that column. */
+  gets?: string;
 }
 
 /** Every row of the node table under `## Graph`, also two with one name. Null when the plan has no such table. */
@@ -101,6 +107,7 @@ export function planRows(text: string): PlanRow[] | null {
   const nodeCol = column("node", "name");
   const typeCol = column("type");
   const edgeCol = column("goes to", "edges", "to");
+  const getsCol = column("who gets it");
   if (nodeCol < 0 || edgeCol < 0) return null;
   const rows: string[][] = [];
   for (let i = headerAt + 1; i < lines.length && lines[i]!.startsWith("|"); i++) rows.push(tableCells(lines[i]!));
@@ -109,7 +116,7 @@ export function planRows(text: string): PlanRow[] | null {
   const listed = real.map((cells) => plain(cells[nodeCol] ?? "")).filter(Boolean);
   return real.flatMap((cells) => {
     const name = plain(cells[nodeCol] ?? "");
-    return name ? [{ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null, goes: edgeTargets(cells[edgeCol] ?? "", listed) }] : [];
+    return name ? [{ name, type: typeCol >= 0 ? plain(cells[typeCol] ?? "") || null : null, goes: edgeTargets(cells[edgeCol] ?? "", listed), ...(getsCol >= 0 ? { gets: (cells[getsCol] ?? "").trim() } : {}) }] : [];
   });
 }
 
@@ -120,10 +127,14 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
   const nodes: PlanGraphNode[] = [];
   const edges: GraphEdge[] = [];
   const seen = new Set<string>();
-  for (const { name, type, goes } of rows) {
-    if (seen.has(norm(name))) continue;
+  const repeated: string[] = [];
+  for (const { name, type, goes, gets } of rows) {
+    if (seen.has(norm(name))) {
+      if (!repeated.includes(name)) repeated.push(name);
+      continue;
+    }
     seen.add(norm(name));
-    nodes.push({ name, type });
+    nodes.push({ name, type, ...(gets !== undefined ? { gets } : {}) });
     for (const { to } of goes) edges.push({ from: name, to });
   }
   // An edge to a name the table doesn't list still plans a node: make it visible to the diff instead of dropping it.
@@ -133,7 +144,7 @@ export function parsePlanNodeTable(text: string): StructuralGraph | null {
       nodes.push({ name: e.to, type: null });
     }
   }
-  return nodes.length ? { nodes, edges } : null;
+  return nodes.length ? { nodes, edges, ...(repeated.length ? { repeated } : {}) } : null;
 }
 
 /** The graph Gate A approved: `plan.md`'s `## Graph` node table. `workflow.mmd` alone is a picture, not a contract. */

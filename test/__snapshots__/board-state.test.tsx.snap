@@ -9,9 +9,9 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │                                        ││reject.                                                █│
 │▸ acme/la-01                            ││                                                       █│
 │  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     █│
-│  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)          █│
-│                                        ││DOES                                                   █│
-│                                        ││  You asked for: "lookalikes off last 45 days of       ▀│
+│  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
+│                                        ││DOES                                                    │
+│                                        ││  You asked for: "lookalikes off last 45 days of        │
 │                                        ││  closed-won"                                           │
 │                                        ││  The plan starts by: audience_scheduled, weekly,       │
 │                                        ││  segment "Closed-won last 45d"                         │
@@ -24,11 +24,11 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │                                        ││ONCE LIVE                                               │
 │                                        ││  Reaches your own team: Rep task to seed AE.           │
 │                                        ││  After Gate B, Publish changes 1 setting:              │
-│                                        ││    ! Greenware can't tell whether this can be undone:  │
-│                                        ││    switches the run mode of "Play settings" from       │
-│                                        ││    "test" to "live". What a step sends stays out, and  │
-│                                        ││    the plan leaves open what some do                   │
-│                                        ││  ! The plan doesn't say whether these send or write    │
+│                                        ││Press a to approve (you type approve to confirm), x to  │
+│                                        ││reject with a comment.                                  │
+│                                        ││next: gw approve acme/la-01 --gate A --expect           │
+│                                        ││########################################################│
+│                                        ││########                                                │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
 "
@@ -57,21 +57,18 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││ONCE LIVE                                               │
 │                                        ││  Reaches your own team: Rep task to seed AE.           │
 │                                        ││  After Gate B, Publish changes 1 setting:              │
-│                                        ││    ! Greenware can't tell whether this can be undone:  │
-│                                        ││    switches the run mode of "Play settings" from "test"│
-│                                        ││    to "live". What a step sends stays out, and the plan│
-│                                        ││    leaves open what some do                            │
-│                                        ││  ! The plan doesn't say whether these send or write    │
-│                                        ││  outside Clay: steps 2, 4, 8, 10                       │
-│                                        ││    Step 2: find similar companies, cap 25 per seed     │
-│                                        ││    Step 4: suppression_check                           │
-│                                        ││    Step 8: find contacts by persona, max 3             │
-│                                        ││    Step 10: Use the company ledger: this play's own [  │
-│                                        ││    GREENWARE] la-01: Status=held:pending_ae_review (the│
-│                                        ││    review audience filters on it), the shared [        │
-│                                        ││    GREENWARE] Play Status receipt and the run receipt. │
-│                                        ││    Keep the r …                                        │
+│                                        ││    Can be set back, if the plan is right about who gets│
+│                                        ││    what: switches the run mode of "Play settings" from │
+│                                        ││    "test" to "live". Tasks your team already got stay  │
 │                                        ││WHO                                                     │
+│                                        ││  Once live, this acts outside Clay:                    │
+│                                        ││    ! Rep task: seed AE → a Clay user, not checked      │
+│                                        ││    against your rep list                               │
+│                                        ││    Find similar companies, Suppression check, Find     │
+│                                        ││    buyers by persona (max 3), Audiences:               │
+│                                        ││    pending_ae_review, Audiences: rejected → nobody: the│
+│                                        ││    plan says these only read or save in Clay; Build    │
+│                                        ││    refuses any it can see sending.                     │
 │                                        ││  Clay has 3 records in audseg_closedwon45d (source),   │
 │                                        ││  counted YYYY-MM-DD hh:mm UTC; the plan expected ~40   │
 │                                        ││  seeds                                                 │
@@ -121,48 +118,51 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  writes it; the planner's notes on cost (plan.md). To  │
 │                                        ││  read them: gw show acme/la-01 --details               │
 │                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │
 │                                        ││########################################################│
 │                                        ││########                                                │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
 "

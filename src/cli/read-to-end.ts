@@ -1,4 +1,4 @@
-import { wrapColumns } from "./format.ts";
+import { termWidth, wrapColumns } from "./format.ts";
 
 /**
  * What a yes covers has to have been on the person's screen, all of it (ORCHID-739). The board and the Herdr popup both
@@ -61,3 +61,6 @@ export async function showToEnd(lines: readonly ReadLine[], screen: Screen): Pro
     if (!(await screen.more(`${done} of ${lines.length} lines shown`))) return false;
   }
 }
+
+/** The person's terminal, for a list they answer in it. */
+export const terminalSize: Screen["size"] = () => ({ columns: termWidth(), rows: process.stdout.isTTY ? process.stdout.rows || null : null });

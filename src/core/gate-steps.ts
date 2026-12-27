@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { answerOf, clayx } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { audiencesStart, draftFacts, type ReadJson, routesWhen } from "./draft-reach.ts";
+import { audiencesStart, draftFacts, draftRoutes, type ReadJson } from "./draft-reach.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { nowIso, sha256 } from "./fsutil.ts";
 import { goLiveEdits, literal, nodeFacts, nodeReach, runModeErrors } from "./golive.ts";
@@ -291,7 +291,7 @@ export function builtNow(graph: { nodes: Raw[] }, live: readonly LiveStep[]): Bu
           : { does: x.audiences ? "saves" as const : x.writes ? "outside" as const : "unknown" as const, why: oneLineOf(x.why) }),
       };
     }),
-    wires: routesWhen(graph, () => null)?.map(({ from, to, isDefault }) => ({ from, to, other: isDefault })) ?? null,
+    wires: draftRoutes(graph)?.map(({ from, to, isDefault }) => ({ from, to, other: isDefault })) ?? null,
   };
 }
 

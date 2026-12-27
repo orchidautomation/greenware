@@ -48,6 +48,8 @@ export interface PlanSends {
   disagree: string[];
   /** Every step is declared to stay inside Clay. */
   nothing: boolean;
+  /** A step stays inside Clay only because the plan says that nobody gets anything from it. */
+  byWord?: true;
 }
 
 export interface PlanSendsInput {
@@ -60,6 +62,8 @@ export interface PlanSendsInput {
   functions?: ReadonlyMap<string, string>;
   /** Functions and saved agents that only read, as Clay shows them or a person said, by id. */
   harmless?: readonly string[];
+  /** Rows of the graph's table whose own cell says who gets what they send, by name (send-to.ts): each has a line of its own, so none is missing here. */
+  told?: ReadonlySet<string>;
   twin?: boolean;
 }
 
@@ -197,7 +201,7 @@ function accounted(text: string, rows: readonly PlanGraphNode[]): { holds: strin
 type Judged = { at: "outside" | "reps" | "audiences" | "inside" } | { at: "unknown"; why: string; loud?: boolean };
 
 export function planSends(input: PlanSendsInput): PlanSends {
-  const { plan, todos = [], switches = [], functions = new Map(), harmless = [], twin = false } = input;
+  const { plan, todos = [], switches = [], functions = new Map(), harmless = [], told = new Set<string>(), twin = false } = input;
   const out: PlanSends = { outside: [], reps: [], audiences: [], unknown: [], inside: [], disagree: [], nothing: false };
   const items = primitiveNodes(plan);
   const rows = parsePlanNodeTable(plan)?.nodes ?? [];
@@ -287,7 +291,7 @@ export function planSends(input: PlanSendsInput): PlanSends {
   // A row of the graph that can act needs a step that says what it does. A step that can't act says nothing about it.
   const inert = (x: { text: string }) => INERT.has(nodeKind(x.text));
   const covers = (name: string, by: readonly { text: string }[]) => by.some((x) => { const of = tokens(x.text); return [...tokens(name)].some((t) => of.has(t)); });
-  const act = rows.filter((x) => x.type && !INERT.has(rowKind(x.type)));
+  const act = rows.filter((x) => x.type && !told.has(x.name) && !INERT.has(rowKind(x.type)));
   // As many steps of a loop's own type as the graph has rows of it: each row has its step, whatever it is called there.
   const typed = (kind: string | null) => !!kind && items.filter((y) => HOLDS.exec(y.text)?.[1]?.toLowerCase().replace("loop", "repeat") === kind).length >= rows.filter((y) => rowKind(y.type) === kind).length;
   const bare = [...act.filter((x) => !covers(x.name, items.filter((y) => !inert(y))) && !typed(rowKind(x.type))), ...rows.filter((x) => !x.type && !covers(x.name, items))];

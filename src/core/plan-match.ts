@@ -5,6 +5,7 @@ import { CONNECTIONS } from "./open-settings.ts";
 import { describeDifference, nodeKind, planRows, stepKey } from "./plan-graph.ts";
 import { actionOf, actionsIn, appsIn, appName, callsOf, fold, GUARDS, HOLDS, type PlanSends, type PlanStep, tokens } from "./plan-sends.ts";
 import { oneLine } from "./reasons.ts";
+import type { DeclaredSend } from "./send-to.ts";
 import { primitiveNodes } from "./standard-constraints.ts";
 
 /**
@@ -148,6 +149,40 @@ export interface PlanInput {
   twin?: boolean;
 }
 
+/**
+ * What the plan's sentences say it sends (planSends), once its column "Who gets it" has settled what it can
+ * (declaredSends, send-to.ts). The column adds: a row that says somebody or some system gets something sends, whatever
+ * its sentence says. It settles only a sentence that Greenware can't judge and that names nobody and no app, when every
+ * row it stands for says that nobody gets anything. A known sending action, and words that speak of a send, stay marked.
+ */
+export function byDeclaration(plan: string, sends: PlanSends, declared: readonly DeclaredSend[] | "unknown"): PlanSends {
+  if (declared === "unknown") return { ...sends, nothing: false };
+  const rows = (planRows(plan) ?? []).filter((x) => nodeKind(x.type) !== "trigger");
+  const items = primitiveNodes(plan).filter((x) => itemKind(x.text) !== "trigger");
+  const sentence = sentencesFor(rows, items);
+  const of = new Map(declared.map((d) => [stepKey(d.step), d]));
+  const out: PlanSends = { ...sends, outside: [...sends.outside], reps: [...sends.reps], audiences: [...sends.audiences], unknown: [...sends.unknown], inside: [...sends.inside] };
+  const take = (n: string): PlanStep | undefined => {
+    for (const list of [out.unknown, out.audiences, out.inside]) { const at = list.findIndex((x) => x.n === n); if (at >= 0) return list.splice(at, 1)[0]; }
+  };
+  for (const d of declared) {
+    if (d.declares !== "recipient" && d.declares !== "system" && d.declares !== "sends") continue;
+    const item = items[sentence.get(rows.findIndex((x) => stepKey(x.name) === stepKey(d.step))) ?? -1];
+    if (item && [...out.outside, ...out.reps].some((x) => x.n === item.n)) continue;
+    const { n, says, whole } = (item && take(item.n)) ?? { n: d.step, says: d.step, whole: d.step };
+    (d.gets?.kind === "user" ? out.reps : out.outside).push({ n, says, whole });
+  }
+  out.unknown = out.unknown.filter((x) => {
+    const own = [...sentence].filter(([, i]) => items[i]!.n === x.n).map(([r]) => of.get(stepKey(rows[r]!.name))?.declares);
+    if (x.loud || !own.length || own.some((y) => y !== "nobody" && y !== "flow")) return true;
+    out.inside.push({ n: x.n, says: x.says, whole: x.whole });
+    out.byWord = true;
+    return false;
+  });
+  out.nothing = items.length > 0 && declared.every((d) => d.declares === "nobody" || d.declares === "flow") && !out.outside.length && !out.reps.length && !out.unknown.length && !out.disagree.length;
+  return out;
+}
+
 /** Every step of the plan's table but its triggers, with what its sentence says of it. Null when the plan has no table. */
 export function plannedSteps({ plan, sends, functions = new Map(), twin = false }: PlanInput): PlannedStep[] | null {
   const written = planRows(plan);
@@ -171,7 +206,7 @@ export function plannedSteps({ plan, sends, functions = new Map(), twin = false 
     const step = item && [sends.outside, sends.reps, sends.audiences, sends.unknown, sends.inside].map((x) => found(n, x)).find(Boolean);
     const text = `${row.name}. ${step?.whole ?? ""}`;
     const role: Role = fine === "rep_task" ? "person"
-      : fine === "message" || found(n, sends.outside) || sends.unknown.some((x) => x.n === n && x.loud) ? "sends"
+      : fine === "message" || found(n, sends.outside) || found(row.name, sends.outside) || sends.unknown.some((x) => x.n === n && x.loud) ? "sends"
       : fine === "audiences" || found(n, sends.audiences) ? "saves"
       : "other";
     const action = item ? actionOf(item.text) : null;
