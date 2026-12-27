@@ -1,0 +1,19 @@
+{
+  "from": "Clay's skills for its CLI, https://github.com/clay-run/agent-plugins, tag clay-cli-v1.39.0 (src/clay/pin.json), and `nodes insert --help` of CLI 1.39.0",
+  "toolTypes": ["clay_action", "clay_function"],
+  "lines": [
+    { "file": "clay/skills/workflows/SKILL.md", "line": "`{ \"toolType\": \"clay_action\", \"actionKey\": …, \"actionPackageId\": … }` for an enrichment action,", "names": ["toolType", "actionKey", "actionPackageId"] },
+    { "file": "clay/skills/workflows/SKILL.md", "line": "or `{ \"toolType\": \"clay_function\", \"tableId\": \"<functionId>\" }` for a Clay function subroutine.", "names": ["toolType", "tableId"] },
+    { "file": "clay/skills/workflows/SKILL.md", "line": "- **Tool nodes** (`nodeType: \"tool\"`)", "names": ["nodeType"] },
+    { "file": "clay/skills/workflows/SKILL.md", "line": "validate/test/publish, set exactly one `tools` entry", "names": ["tools"] },
+    { "file": "clay/skills/workflows/SKILL.md", "line": "send a unique `agentName` and its `agentPrompt` together in the same `--input`.", "names": ["agentName", "agentPrompt"] },
+    { "file": "clay/skills/workflows/SKILL.md", "line": "Send the selected `id` as `agentClaygentId`", "names": ["agentClaygentId"] },
+    { "file": "clay/skills/workflows-discover-actions/SKILL.md", "line": "node with `subworkflowId` and optional `inputMappingConfig`.", "names": ["subworkflowId", "inputMappingConfig"] },
+    { "file": "clay/skills/workflows-discover-actions/SKILL.md", "line": "For Clay actions and table functions, put mappings inside `tools[].inputMappingConfig`.", "names": ["tools", "inputMappingConfig"] },
+    { "file": "clay/skills/workflows/data-passing.md", "line": "\"objectTypeId\": { \"type\": \"static\", \"value\": \"0-2\" },", "names": ["type"] },
+    { "file": "clay/skills/workflows/data-passing.md", "line": "\"fields|domain\": { \"type\": \"reference\", \"expression\": \"{{domain}}\" },", "names": ["type"] },
+    { "file": "cli-reference-1.39.0.md", "line": "Set waterfallConfig.sharedInputs to { inputMappingConfig: {}, inputRefs: {} }.", "names": ["waterfallConfig", "inputMappingConfig"] },
+    { "file": "cli-reference-1.39.0.md", "line": "Each provider needs a unique id, its actionPackageId and actionKey, authAccountId, and", "names": ["actionPackageId", "actionKey"] },
+    { "file": "cli-reference-1.39.0.md", "line": "ordered providers, sharedInputs, provider inputOverrides, and validation.", "names": ["providers"] }
+  ]
+}

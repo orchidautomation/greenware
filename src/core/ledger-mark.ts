@@ -30,12 +30,8 @@ export function markLedger(f: Factory, clientId: string): LedgerMark {
   return { bytes: b.length, sha: hash(b) };
 }
 
-/**
- * What the ledger holds after `mark`, or null when that can't be told: the file is shorter than it was, holds something
- * else before the mark, or can't be read, or an older gw began the run and left no mark. With `play`, what the ledger
- * lost of it since then counts too: its own copy may still hold the answer to a call, or the call itself.
- */
-export function ledgerSince(f: Factory, clientId: string, mark: LedgerMark | undefined, play?: PlayState): Ledger | null {
+/** The ledger's bytes, when what they hold up to `mark` is still what it was; else null. */
+function unchangedTo(f: Factory, clientId: string, mark: LedgerMark | undefined): Buffer | null {
   if (!mark) return null;
   let b: Buffer;
   try {
@@ -43,7 +39,23 @@ export function ledgerSince(f: Factory, clientId: string, mark: LedgerMark | und
   } catch {
     return null;
   }
-  if (b.length < mark.bytes || hash(b.subarray(0, mark.bytes)) !== mark.sha) return null;
+  return b.length < mark.bytes || hash(b.subarray(0, mark.bytes)) !== mark.sha ? null : b;
+}
+
+/** What the ledger held at `mark`, or null when that can't be told (see ledgerSince). */
+export function ledgerUntil(f: Factory, clientId: string, mark: LedgerMark | undefined): Ledger | null {
+  const b = unchangedTo(f, clientId, mark);
+  return b && ledgerOf(b.subarray(0, mark!.bytes).toString("utf8"));
+}
+
+/**
+ * What the ledger holds after `mark`, or null when that can't be told: the file is shorter than it was, holds something
+ * else before the mark, or can't be read, or an older gw began the run and left no mark. With `play`, what the ledger
+ * lost of it since then counts too: its own copy may still hold the answer to a call, or the call itself.
+ */
+export function ledgerSince(f: Factory, clientId: string, mark: LedgerMark | undefined, play?: PlayState): Ledger | null {
+  const b = unchangedTo(f, clientId, mark);
+  if (!b || !mark) return null;
   const lost = play ? lostAfter(f, play, meterLinesOf(b.subarray(0, mark.bytes).toString("utf8")).length) : [];
   return ledgerOf(b.subarray(mark.bytes).toString("utf8"), undefined, lost);
 }

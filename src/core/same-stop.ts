@@ -1,6 +1,7 @@
 import { BUILD_BLOCKED } from "./blocked-build.ts";
 import type { Factory } from "./factory.ts";
-import { readLedger } from "./ledger.ts";
+import { type Ledger, readLedger } from "./ledger.ts";
+import { ledgerUntil } from "./ledger-mark.ts";
 import type { Next } from "./next.ts";
 import { refString } from "./play.ts";
 import type { Outcome, PlayState } from "./schemas.ts";
@@ -49,17 +50,23 @@ export function startedAgain(before: PlayState, by: StartedBy): Pick<PlayState, 
   return { startedAgain: [...others, { stage: before.stage, key, times: again ? again.times + 1 : 1, ...(passed ? { passed } : {}), ...(by === "gw reopen" || again?.reopened ? { reopened: true } : {}) }] };
 }
 
+/** Whether a person has recorded that this call did not happen. */
+const didNotHappen = ({ calls, resolved }: Ledger, id: string): boolean => [...calls, ...resolved].some((c) => c.callId === id && c.resolution?.outcome === "did-not-happen");
+
 /**
  * Whether what the stop asks the person for is on record by now: their to-do done, or that a call Clay never answered did
- * not happen. gw doesn't stop on either once it is, so the next try is not the last one again.
+ * not happen. gw doesn't stop on either once it is, so the next try is not the last one again. A call that was on record
+ * before the work that stopped began is no news: only an agent's own words name such a one. That goes by its place in the
+ * ledger, not by its time: the person may record it on a machine with another clock.
  */
 function onRecord(f: Factory, play: PlayState): boolean {
   const said = play.statusMessage ?? "";
   if (said.startsWith(BUILD_BLOCKED) && loadSetup(f, play)?.external.some((x) => x.status === "done" && said.startsWith(`${BUILD_BLOCKED}your to-do ${x.key}.`))) return true;
   const call = /gw client resolve-call \S+ (\S+)/.exec(said)?.[1];
-  if (!call) return false;
-  const { calls, resolved } = readLedger(f, play.client);
-  return [...calls, ...resolved].some((c) => c.callId === call && c.resolution?.outcome === "did-not-happen");
+  if (!call || !didNotHappen(readLedger(f, play.client), call)) return false;
+  const began = [play.began, play.attempts.at(-1)].find((x) => x?.stage === play.stage)?.ledger;
+  const before = ledgerUntil(f, play.client, began);
+  return !before || !didNotHappen(before, call);
 }
 
 /** How often in a row the play has stopped here the same way, and whether it was reopened in between; null the first time. */
