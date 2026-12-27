@@ -1640,8 +1640,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       const t0 = nowIso();
       // A run stopped by a signal leaves the play ready with an interrupted attempt: retry just runs it on. So does a
       // play an older gw left "Interrupted" after a crash between stages, whose last attempt had succeeded (ORCHID-567).
-      // Nor does one that nobody has started yet need resetting: a second retry starts it (ORCHID-781).
-      const waits = before.status === "ready" && inspectRun(f, before).state === "idle";
+      // Nor does one whose window in Herdr hasn't started it need resetting: a second retry starts it (ORCHID-781). Elsewhere
+      // a ready play is waiting its turn (gw idea --no-run), which gw run gives it.
+      const interrupted = before.attempts.at(-1)?.outcome === "interrupted" || /^Interrupted: /.test(before.statusMessage ?? "");
+      const waits = before.status === "ready" && (interrupted || (usingHerdr(f) && inspectRun(f, before).state === "idle"));
       try {
         if (!waits || from || p.bool("clear-rows") || p.bool("fresh-budget")) resetForRetry(f, ref, from, { clearRows: p.bool("clear-rows"), freshBudget: p.bool("fresh-budget") });
       } catch (e) {
