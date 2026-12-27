@@ -64,7 +64,8 @@ export function playDamage(f: Factory, play: PlayState): PlayDamage | null {
     // list asks this of every play.
     requireReadable(join(playDir(f, play), "plan.md"));
     requireReadable(ledgerPath(f, play.client));
-    nextStep(f, play);
+    // Every refresh of the board asks this of every play, so it starts no `ps`.
+    nextStep(f, play, play.status === "running" ? inspectRun(f, play, { ps: false }) : undefined);
     return null;
   } catch (e) {
     return damageFrom(f, play, e);

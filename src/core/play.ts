@@ -196,6 +196,8 @@ export function setStatus(f: Factory, state: PlayState, status: PlayStatus, mess
   if (prev !== status || message) {
     appendEvent(f, state, "status.changed", { from: prev, to: status, message }, state.stage);
   }
+  // Loaded here, not at the top: pane-text.ts needs this module's play folders.
+  if (status === "done" || status === "retired") (require("./pane-text.ts") as typeof import("./pane-text.ts")).dropPaneTexts(f, state);
   return next;
 }
 

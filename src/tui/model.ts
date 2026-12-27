@@ -53,8 +53,8 @@ function waitingSince(f: Factory, play: PlayState, dead: boolean): string | null
   return ev?.ts ?? play.updatedAt;
 }
 
-/** What `gw show` and the inbox call stopped partway: a play that says it runs, with nobody running it (ORCHID-781). */
-export const runDied = (f: Factory, play: PlayState): boolean => play.status === "running" && inspectRun(f, play).state === "stale";
+/** What `gw show` and the inbox call stopped partway: a play that says it runs, with nobody running it (ORCHID-781). Asked at every refresh, so it starts no `ps`. */
+export const runDied = (f: Factory, play: PlayState): boolean => play.status === "running" && inspectRun(f, play, { ps: false }).state === "stale";
 
 /** One play's row. Throws when one of the files it's made from can't be read. */
 function boardRow(f: Factory, play: PlayState, now = Date.now()): BoardRow {
@@ -95,7 +95,7 @@ export function loadBoard(f: Factory, now = Date.now(), client?: string): BoardM
   const damaged = damagedPlays(f, client);
   const bad = new Set(damaged.map((d) => d.ref));
   let questions = 0;
-  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f).flatMap((play) => {
+  const rows = boardOrder(listPlays(f, client).filter((p) => !bad.has(refString(p))), f, { ps: false }).flatMap((play) => {
     try {
       const row = boardRow(f, play, now);
       if (play.status === "waiting_human") questions += openQuestions(loadQuestions(f, play)).length;

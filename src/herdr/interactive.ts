@@ -7,7 +7,7 @@ import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, recordGatePreview, joinWords, openDecisions, setAside, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, oneLine, WHAT_IS_WRONG } from "../core/reasons.ts";
-import { approvalSteps, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanLines, replanTo } from "../core/gate-replan.ts";
 import { clayTarget, gateReviewFiles, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -334,7 +334,17 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       };
       /** One thing the approval needs them to take on. Null, with the gate left open, unless they typed it. */
       const askStep = async (step: ApprovalStep): Promise<ReturnType<ApprovalStep["gives"]> | null> => {
-        for (const l of step.lines) say(plainText(l));
+        // All of it goes past the person, a screen at a time, before anything can be typed for it.
+        const rows = stepLines(step).flatMap((l) => wrapReflow(l, termWidth(), 2));
+        const page = Math.max(3, (process.stdout.rows || 40) - 3);
+        for (let at = 0; at < rows.length; at += page) {
+          for (const l of rows.slice(at, at + page)) console.log(l);
+          const more = rows.length - at - page;
+          if (more <= 0) break;
+          const reply = await r.question(`enter for the rest (${more} more line${more === 1 ? "" : "s"}) · s to stop › `);
+          if (reply === null || isSkip(reply)) return leave(), null;
+          if (reply.trim()) say("Not taken yet: read to the end first.");
+        }
         const typed = ((await r.question(`${step.ask} (blank = wait) › `)) ?? "").trim();
         const took = typed ? takeStep(step, typed) : null;
         if (took && "gives" in took) return took.gives;

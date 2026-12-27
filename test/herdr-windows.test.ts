@@ -4,19 +4,20 @@
  * Claude's sign-in screen reads idle, a prompt refuses a message, a swap moves the focus, a restart leaves plain shells.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { acquireLease } from "../src/core/lease.ts";
+import { acquireLease, liveRuns } from "../src/core/lease.ts";
+import { paneTextDir } from "../src/core/pane-text.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { type ClaudeScreen, claudeScreen, onlySuggested } from "../src/herdr/claude-ready.ts";
 import { Herdr } from "../src/herdr/cli.ts";
 import { restoreBoards } from "../src/herdr/commands.ts";
-import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, openClientBoard } from "../src/herdr/layout.ts";
+import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, openClientBoard, restoreBoard } from "../src/herdr/layout.ts";
 import { ensureMaestro, maestroName } from "../src/herdr/maestro.ts";
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
-import { backAtPrompt, bareShell, onlyPrompt, paneUse, typedSince } from "../src/herdr/pane-use.ts";
+import { backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince } from "../src/herdr/pane-use.ts";
 import { ChromeReporter } from "../src/herdr/reporter.ts";
 import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
@@ -153,6 +154,29 @@ describe("the maestro's news", () => {
     expect(told().at(-1)).toContain("reached Gate B");
   });
 
+  test("a maestro Herdr doesn't know yet is told once it does; one that stays unknown is left alone", async () => {
+    set({ stage: "gate_a", status: "gate" });
+    ensurePlayTab(t.f, herdr(), ref);
+    const state = `${log}.state.json`;
+    const looks = () => of("agent", "explain").length;
+    for (const late of [true, false]) {
+      let agents = {};
+      const from = [told().length, looks()];
+      const edit = (to: (was: object) => object) => {
+        const all = JSON.parse(readFileSync(state, "utf8")) as { agents: object };
+        writeFileSync(state, JSON.stringify({ ...all, agents: to(all.agents) }));
+      };
+      // The window has just started it (or found it); then Herdr doesn't name it for a while.
+      const hide = () => edit((was) => ((agents = was), {}));
+      const appears = () => edit(() => agents);
+      set({ stage: late ? "gate_a" : "gate_b", status: "gate" });
+      script({ screens: { "*": "draft" } }); // the first look, before it is hidden, sends nothing
+      await drive(herdr(), loadPlay(t.f, ref).herdr.viewerPaneId!, late ? 30 : 60, { 1: () => (hide(), script({ screens: { "*": "ready" } })), [late ? 6 : 45]: appears });
+      expect(told().length - from[0]!).toBe(late ? 1 : 0);
+      if (!late) expect(looks() - from[1]!).toBeLessThanOrEqual(5);
+    }
+  });
+
   test("while news waits, the maestro is looked at over the socket: no process starts and no file is read", async () => {
     set({ stage: "gate_a", status: "gate" });
     const name = maestroName(ref);
@@ -223,6 +247,13 @@ describe("a shell gw made, and whether anybody uses it", () => {
     typedIn(s.pid);
     expect(typedSince(s.pid)).toBe(true);
     expect(paneUse(h, pane)).toBe("in_use");
+    // Somebody typed soon after it started and cleared the screen: Linux's terminal times don't show that yet.
+    const cleared = await shell();
+    await Bun.sleep(3500);
+    cleared.type("clear\n");
+    await until(() => typedSince(cleared.pid) !== false);
+    script({ restored: { [pane]: { tab: "w1:t2" } }, foreground: { [pane]: [["bash", "-i"]] }, shellPids: { [pane]: cleared.pid }, paneTexts: { [pane]: "$ " } });
+    expect(paneUse(h, pane)).toBe("in_use");
     const busy = await shell();
     busy.type("sleep 30 &\n");
     script({ restored: { [pane]: { tab: "w1:t2" } }, foreground: { [pane]: [["bash", "-i"]] }, shellPids: { [pane]: busy.pid }, paneTexts: { [pane]: "$ " } });
@@ -232,6 +263,9 @@ describe("a shell gw made, and whether anybody uses it", () => {
   });
 
   test("a Herdr that can't say what runs there counts as in use", () => {
+    script({ restored: { "w1:p7": { tab: "w1:t2" } }, foreground: { "w1:p7": [] }, paneTexts: { "w1:p7": "$ " } });
+    expect(onlyShell(herdr().paneProcesses("w1:p7"))).toBe(false);
+    expect(paneUse(herdr(), "w1:p7")).toBe("in_use");
     script({ restored: { "w1:p7": { tab: "w1:t2" } }, paneTexts: { "w1:p7": "$ " } });
     expect(paneUse(herdr(), "w1:p7")).toBe("in_use");
   });
@@ -276,6 +310,38 @@ describe("after a Herdr restart", () => {
     expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 })).toContain("Left an old maestro pane open");
   });
 
+  /** gw typed the board's command well before now. */
+  const typedLongAgo = () => {
+    const file = join(t.f.root, ".greenware", "herdr.json");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/("boardTypedAt": )(\d+)/, (_, k, at) => `${k}${Number(at) - 60_000}`));
+  };
+
+  test.if(linux)("several gw at once type a client's board once", async () => {
+    const fresh = await shell();
+    ensureClientWorkspace(t.f, herdr(), "acme");
+    const board = of("pane", "run")[0]![2]!;
+    typedLongAgo();
+    script({ foreground: { [board]: [["bash", "-i"]] }, shellPids: { [board]: fresh.pid }, paneTexts: { [board]: "$ " } });
+    const code = `import { loadFactory } from ${JSON.stringify(join(import.meta.dir, "../src/core/factory.ts"))};
+import { Herdr } from ${JSON.stringify(join(import.meta.dir, "../src/herdr/cli.ts"))};
+import { restoreBoard } from ${JSON.stringify(join(import.meta.dir, "../src/herdr/layout.ts"))};
+const f = loadFactory(${JSON.stringify(t.f.root)});
+while (Date.now() < Number(process.argv[1])) {}
+restoreBoard(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), "acme");`;
+    const at = String(Date.now() + 1500); // all look at the same moment
+    const all = Array.from({ length: 4 }, () => Bun.spawn([process.execPath, "-e", code, at], { env: { ...process.env }, stderr: "pipe" }));
+    for (const p of all) expect([await p.exited, await new Response(p.stderr).text()]).toEqual([0, ""]);
+    expect(of("pane", "run")).toHaveLength(2); // the workspace's own, and one restart
+    // While one is at it, no play is said to run.
+    typedLongAgo();
+    const h = herdr();
+    const type = h.paneRun.bind(h);
+    let runs: unknown;
+    h.paneRun = (...a) => ((runs = [readdirSync(join(t.f.root, ".greenware", "locks")), liveRuns(t.f)]), type(...a));
+    restoreBoard(t.f, h, "acme");
+    expect(runs).toEqual([["--boards.lock"], []]);
+  });
+
   test.if(linux)("a client's board runs again in its own shell, once, and never over what somebody typed", async () => {
     const fresh = await shell();
     const h = herdr();
@@ -283,6 +349,12 @@ describe("after a Herdr restart", () => {
     const board = of("pane", "run")[0]![2]!;
     const at = (pid: number, text = "$ ") => script({ foreground: { [board]: [["bash", "-i"]] }, shellPids: { [board]: pid }, paneTexts: { [board]: text } });
     const runs = () => of("pane", "run").length;
+    // Typed a moment ago, and its shell hasn't started it yet: a second line would reach the board as keys.
+    at(fresh.pid);
+    await restoreBoards(t.f, h, 0);
+    openClientBoard(t.f, h, "acme", ws);
+    expect([runs(), of("tab", "create").length]).toEqual([1, 0]);
+    typedLongAgo();
     at(fresh.pid, "$ half a comm");
     await restoreBoards(t.f, h, 0);
     expect(runs()).toBe(1);
@@ -294,7 +366,8 @@ describe("after a Herdr restart", () => {
     expect(runs()).toBe(2);
     // The key goes to the board that runs, and past a shell in use to a new tab with the board in it.
     openClientBoard(t.f, h, "acme", ws);
-    expect([runs(), of("tab", "create").length, of("tab", "focus").length]).toEqual([2, 0, 1]);
+    expect([runs(), of("tab", "create").length, of("tab", "focus").length]).toEqual([2, 0, 2]);
+    typedLongAgo();
     typedIn(fresh.pid);
     at(fresh.pid);
     openClientBoard(t.f, h, "acme", ws);
@@ -398,13 +471,13 @@ describe("a stage's pane", () => {
   const TITLE = "Research (attempt 1)";
   const titles = (pane: string) => of("pane", "rename").filter((c) => c[2] === pane).map((c) => c[3]);
   const closed = (pane: string) => of("pane", "close").some((c) => c[2] === pane);
-  const paneText = () => readFileSync(join(playDir(t.f, ref), ".greenware", "panes", "research-1.txt"), "utf8");
+  const paneText = () => readFileSync(join(paneTextDir(t.f, ref), "research-1.txt"), "utf8");
 
   // Herdr says that an agent isn't running, or calls one that was killed while it worked done.
   test.if(linux).each([{ failWaitedPrompt: "agent_not_running" }, { diesWorking: true }])("an agent that ended (%j): said in words, its pane closed, and what it showed kept in a file the message names", async (how) => {
     const { pid } = await shell();
     script({ ...how, onPrompt: "sleep 0.5", foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": [`${LAUNCH}\n⏺ Read(spec.md)\nHalf the accounts have no domain`, `${LAUNCH}\nResume this session with:\nclaude --resume 1f\n$ `] } });
-    expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. What it showed last is in plays/acme/p-01/.greenware/panes/research-1.txt. To run the stage again: gw retry acme/p-01" });
+    expect(await run()).toEqual({ ok: false, error: "Claude Code ended in Research's pane before the stage finished. What it showed last is in .greenware/panes/acme--p-01/research-1.txt. To run the stage again: gw retry acme/p-01" });
     const pane = of("agent", "start")[0]![of("agent", "start")[0]!.indexOf("--pane") + 1]!;
     expect(closed(pane)).toBe(true);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
@@ -414,13 +487,13 @@ describe("a stage's pane", () => {
 
   test("a Claude that stops at once (no connection, say) is said in words, and its pane stays to be looked at", async () => {
     script({ failWaitedPrompt: "agent_prompt_stalled" });
-    expect(await run()).toEqual({ ok: false, error: "Claude Code took Research's instructions and stopped at once, without working on them. Its pane shows why (no connection, say, or a usage limit). To run the stage again: gw retry acme/p-01" });
+    expect(await run()).toEqual({ ok: false, error: "Herdr saw no sign of Claude Code working on Research's instructions in the first seconds after it got them, so the stage stopped. Look at its pane, which is still open: it may say why (no connection, say, or a usage limit). To run the stage again: gw retry acme/p-01" });
     const pane = loadPlay(t.f, ref).herdr.stagePaneId!;
     expect(closed(pane)).toBe(false);
     expect(titles(pane)).toEqual([`working · ${TITLE}`, `stopped · ${TITLE}`]);
   });
 
-  test.if(linux)("a pane somebody is using is never closed: it's theirs from then on, and the play says so once", async () => {
+  test.if(linux)("a shell somebody typed in is never closed: it's theirs from then on, and the play says so once", async () => {
     const { pid } = await shell();
     const dead = { failWaitedPrompt: "agent_not_running", foreground: { "*": [["bash"]] }, shellPids: { "*": pid } };
     // They looked around in the shell the dead agent left.
@@ -431,23 +504,57 @@ describe("a stage's pane", () => {
     expect(titles(first!)).toEqual([`working · ${TITLE}`, `stopped · ${TITLE}`, `yours · ${TITLE}`]);
     expect(notes()).toEqual([{ stagePane: "left open", pane: first }]);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
-    // They are typing in its Claude as the stage finishes, or as a retry takes its place.
+  });
+
+  test("a pane that ended with nothing said about what runs there is a finished stage, not a failed one", async () => {
+    script({ foreground: { "*": [] }, promptStatus: ["done"] });
+    const r = run();
+    await until(() => told().length === 1);
+    expect((await r).ok).toBe(true);
+  });
+
+  test("a finished stage's agent ends though somebody was typing to it: their words are kept, for them alone, and shown", async () => {
+    // As the stage finishes, and as a retry takes the place of one from before.
     for (const before of [undefined, "w1:p77"]) {
       set({ herdr: { ...loadPlay(t.f, ref).herdr, ...(before ? { stagePaneId: before, stageAgent: "gw-old" } : {}) } });
-      const idle = { foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": "$ " } };
-      script({ ...idle, onPrompt: "sleep 0.3", screens: before ? { "gw-old": "draft" } : { "*": "ready" } });
-      if (before) writeFileSync(`${log}.state.json`, JSON.stringify({ ...JSON.parse(readFileSync(`${log}.state.json`, "utf8")), agents: { "gw-old": "w1:p77" } }));
+      script({ onPrompt: "sleep 0.3", screens: before ? { "gw-old": "draft" } : { "*": "ready" } });
+      if (before) writeFileSync(`${log}.state.json`, JSON.stringify({ ...JSON.parse(readFileSync(`${log}.state.json`, "utf8")), agents: { "gw-old": before } }));
       const sent = told().length;
       const r = run();
       if (!before) {
         await until(() => told().length > sent);
-        script({ ...idle, screens: { "*": "draft" } });
+        script({ screens: { "*": "draft" } });
       }
       expect((await r).ok).toBe(true);
       const last = of("agent", "start").at(-1)!;
-      expect(closed(before ?? last[last.indexOf("--pane") + 1]!)).toBe(false);
+      expect(closed(before ?? last[last.indexOf("--pane") + 1]!)).toBe(true);
     }
-    expect(notes().filter((n) => n.stagePane === "left open")).toHaveLength(3);
+    const dir = paneTextDir(t.f, ref);
+    const kept = readdirSync(dir).filter((n) => n.endsWith(".unsent.txt"));
+    expect(kept).toHaveLength(2);
+    for (const n of kept) {
+      expect(readFileSync(join(dir, n), "utf8")).toBe("hold on, first\n");
+      expect(statSync(join(dir, n)).mode & 0o777).toBe(0o600);
+    }
+    expect(notes().filter((n) => n.stagePane)).toEqual([{ stagePane: "closed with unsent words" }, { stagePane: "closed with unsent words" }]);
+    const shown = renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 });
+    expect(shown).toContain(`You hadn't sent this to a stage's agent when its pane closed: "hold on, first"`);
+    expect(shown).toContain("Closed a finished stage's pane. You had typed something there and not sent it");
+  });
+
+  // Herdr can give a closed pane's number to a new one.
+  test.if(linux)("a pane under the recorded number that has neither gw's agent nor gw's title isn't touched", async () => {
+    const { pid } = await shell();
+    set({ stage: "research", status: "blocked", herdr: { stagePaneId: "w1:p7", stageAgent: "gw-x" } });
+    t.f.config.herdr.maestro = false;
+    for (const label of ["my notes", undefined]) {
+      script({ agents: {}, restored: { "w1:p7": { tab: "w1:t1", label } }, foreground: { "*": [["bash"]] }, shellPids: { "*": pid }, paneTexts: { "*": "$ " } });
+      await drive(herdr(), "w1:p1", 2);
+      expect(closed("w1:p7")).toBe(false);
+      expect(titles("w1:p7")).toEqual([]);
+    }
+    expect((await run()).ok).toBe(true); // nor when a retry opens a pane of its own
+    expect(closed("w1:p7")).toBe(false);
   });
 
   test.if(linux)("a dead agent's pane goes when the play's window looks, while the play still waits; a live one's stays", async () => {

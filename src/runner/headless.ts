@@ -9,6 +9,7 @@ import { writeAtomic } from "../core/fsutil.ts";
 import { anyCase, BUN_PATH_CONFIGS, type Factory } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
 import { SLACK_ENV } from "../core/notice-channels.ts";
+import { sweepPaneTexts } from "../core/pane-text.ts";
 import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
 import { stderrTail } from "./stderr.ts";
@@ -345,6 +346,7 @@ export function sweepStageSettings(f: Pick<Factory, "root">): number {
   };
   let n = 0;
   for (const path of staleStageSettings(f)) n += drop(path);
+  sweepPaneTexts(f);
   for (const path of staleMaestroSettings(f.root, () => new Set(liveRuns(f).map((r) => r.ref.replace("/", "--"))))) drop(path);
   return n;
 }

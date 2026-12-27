@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readlinkSync, statSync } from "node:fs";
 import { uptime } from "node:os";
 import type { Herdr, PaneProcesses } from "./cli.ts";
 
@@ -17,6 +17,9 @@ const SHELLS = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh
  */
 export const bareShell = (p: { name: string; argv: string[] }): boolean =>
   SHELLS.has((p.name || p.argv[0] || "").replace(/^-/, "").split("/").pop()!) && p.argv.slice(1).every((a) => a.startsWith("-") && a !== "-c" && !a.startsWith("-c"));
+
+/** Whether only a shell at its prompt is left in a pane. Herdr naming no process at all says nothing, so it isn't that. */
+export const onlyShell = (p: PaneProcesses | null): boolean => Boolean(p?.foreground.length) && p!.foreground.every(bareShell);
 
 /** Whether a process has children (a job in the background, a stopped editor), or null when that can't be told. */
 function hasChildren(pid: number): boolean | null {
@@ -44,19 +47,38 @@ function shellTerminal(pid: number): { started: number; tty: string } | null {
   return m && Number.isFinite(started) ? { started, tty: m[1]!.startsWith("/dev/") ? m[1]! : `/dev/${m[1]!}` } : null;
 }
 
-/** A terminal's times move in steps of 8 seconds (Linux), and a slow startup file may read an answer from it. */
-const TYPED_SLACK_MS = 10_000;
+/** A shell takes this long at most to reach its prompt; nobody types before. */
+const STARTUP_MS = 3000;
+/** Linux moves a terminal's times in steps of 8 seconds. */
+const TTY_STEP_MS = 8000;
+
+/** How long ago a process last ran, in milliseconds, or null when that can't be told. Linux only. */
+function sinceRan(pid: number): number | null {
+  const at = (p: number | "self") => Number(/^se\.exec_start\s*:\s*([\d.]+)/m.exec(readFileSync(`/proc/${p}/sched`, "utf8"))?.[1] ?? Number.NaN);
+  try {
+    const ago = at("self") - at(pid);
+    return Number.isFinite(ago) ? ago : null;
+  } catch {
+    return null;
+  }
+}
 
 /**
- * Whether anything was typed into a shell's terminal since the shell started, by the time the terminal was last read (what
- * `w` shows as idle time). Null when that can't be told. What was typed in the first seconds shows only on the screen.
+ * Whether anything was typed into a shell's terminal since the shell started, by when the terminal was last read (what `w`
+ * shows as idle time). Null when that can't be told. Linux doesn't show a read in the first seconds, so there the shell must
+ * not have run at all since it started: somebody may have typed and cleared the screen (a resized window runs it too).
  */
 export function typedSince(pid: number): boolean | null {
   const t = shellTerminal(pid);
   if (!t) return null;
   try {
     const s = statSync(t.tty);
-    return s.isCharacterDevice() ? s.atimeMs - t.started > TYPED_SLACK_MS : null;
+    if (!s.isCharacterDevice()) return null;
+    const linux = existsSync("/proc/self/stat");
+    if (s.atimeMs - t.started > STARTUP_MS + (linux ? TTY_STEP_MS : 0)) return true;
+    if (!linux) return false;
+    const ago = sinceRan(pid);
+    return ago !== null && Date.now() - ago - t.started <= STARTUP_MS ? false : null;
   } catch {
     return null;
   }

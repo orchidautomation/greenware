@@ -11,7 +11,9 @@ import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
 import { type Factory, PACKAGE_ROOT, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { tellAboutWait } from "../core/notices.ts";
+import { unsentWords } from "../core/pane-text.ts";
 import { stageDef } from "../core/pipeline.ts";
+import { oneLine } from "../core/reasons.ts";
 import { appendEvent, loadPlay, loadReading, playDir, type PlayRef, readEvents, readingLines, refString } from "../core/play.ts";
 import { FactoryError } from "../core/fsutil.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
@@ -123,6 +125,7 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
       if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
+      if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept, and shown above";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
@@ -244,6 +247,9 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   if (play.attention) now.push(`${c.yellow}${one(`! ${play.attention}`, "  ")}${c.reset}`);
   const step = humanNext(play, nextStep(f, play));
+  for (const { words, file } of unsentWords(f, play).slice(0, 1)) {
+    now.push(...wrap(`You hadn't sent this to a stage's agent when its pane closed: "${truncate(oneLine(words), 300)}" It's kept in ${file}.`, width, "  "));
+  }
   if (play.status === "done") {
     const made = deliverables(f, play);
     if (made) now.push(...withCommand("deliverables:", made));

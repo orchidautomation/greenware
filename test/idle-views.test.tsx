@@ -226,6 +226,22 @@ test("a look every second starts no ps where there is no /proc, as on a Mac; a f
   }
 });
 
+test("the board's list and its panel, read again at every change, start no ps for the plays that run", async () => {
+  t = await factoryAtGateA();
+  hideProc();
+  if (!("info" in acquireLease(t.f, P, "run-1"))) throw new Error("expected the lease");
+  savePlay(t.f, { ...loadPlay(t.f, P), status: "running" });
+  const spawns = spyOn(Bun, "spawnSync"); // what node:child_process calls
+  try {
+    for (const client of [undefined, "acme"]) expect(loadBoard(t.f, Date.now(), client).rows.map((r) => r.play.status)).toEqual(["running"]);
+    expect(spawns.mock.calls.filter((c) => JSON.stringify(c).includes("lstart="))).toEqual([]);
+    inspectRun(t.f, loadPlay(t.f, P)); // the count sees one there is
+    expect(spawns.mock.calls.filter((c) => JSON.stringify(c).includes("lstart=")).length).toBeGreaterThan(0);
+  } finally {
+    spawns.mockRestore();
+  }
+});
+
 test("so does the board's client panel", async () => {
   t = await factoryAtGateA();
   const die = runElsewhere();

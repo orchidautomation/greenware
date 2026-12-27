@@ -3,11 +3,12 @@ import { shimExportCommand, shimPath } from "../core/factory.ts";
 import { writeAtomic } from "../core/fsutil.ts";
 import { agentName, type AgentStatus, type Herdr, HerdrError } from "../herdr/cli.ts";
 import { type ClaudeScreen, claudeScreen } from "../herdr/claude-ready.ts";
+import { savePaneText } from "../core/pane-text.ts";
 import { refString } from "../core/play.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { ensurePlayTab, herdrFor, letGoOfStagePane, openStagePane, savePaneText, stopStagePane } from "../herdr/layout.ts";
+import { ensurePlayTab, herdrFor, letGoOfStagePane, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
-import { AGENT_LINE, backAtPrompt, bareShell, LOOK_WAIT_MS } from "../herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, LOOK_WAIT_MS, onlyShell } from "../herdr/pane-use.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
 import { RESTRICTED_SETTINGS, removeStageSettings, removeStageSettingsOnExit, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -384,7 +385,7 @@ export class HerdrRunner implements Runner {
         if (!(e instanceof HerdrError)) return null;
         if (AGENT_ENDED.has(e.code)) return ended();
         return failed(e.code === NEVER_WORKED
-          ? `Claude Code took ${title}'s instructions and stopped at once, without working on them. Its pane shows why (no connection, say, or a usage limit). ${again}`
+          ? `Herdr saw no sign of Claude Code working on ${title}'s instructions in the first seconds after it got them, so the stage stopped. Look at its pane, which is still open: it may say why (no connection, say, or a usage limit). ${again}`
           : `herdr ${e.code}: ${e.message}${herdrHint(e)}`);
       };
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, closing.signal]) : closing.signal;
@@ -426,7 +427,7 @@ export class HerdrRunner implements Runner {
       stopWatchingPane();
       // Herdr calls an agent that ended while it worked done, and a pane closed at the last moment reads so too.
       if (await h.paneGone(pane)) return closed();
-      if (h.paneProcesses(pane)?.foreground.every(bareShell)) return await ended();
+      if (onlyShell(h.paneProcesses(pane))) return await ended();
       ctx.setAttention?.(null);
       ctx.onEvent?.("agent.result", { ok: SETTLED.includes(status), status, agent: name });
       // A pane that ended oddly stays up for inspection; the next attempt replaces it.

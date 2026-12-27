@@ -108,6 +108,9 @@ const flat = (s: string) => s.replace(/\s+/g, " ");
 
 /** The gates popup with these replies; what it printed. */
 async function popup(replies: string[]): Promise<string> {
+  return flat((await popupLines(replies)).join("\n"));
+}
+async function popupLines(replies: string[]): Promise<string[]> {
   const log = console.log;
   const lines: string[] = [];
   console.log = (...a: unknown[]) => void lines.push(a.join(" "));
@@ -116,12 +119,12 @@ async function popup(replies: string[]): Promise<string> {
   } finally {
     console.log = log;
   }
-  return flat(lines.join("\n"));
+  return lines;
 }
 
-async function board() {
+async function board(size = { width: 180, height: 60 }) {
   setup?.renderer.destroy();
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 60 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, size));
   const frame = async () => {
     for (let i = 0; i < 3; i++) await s.renderOnce();
     return flat(s.captureCharFrame());
@@ -291,5 +294,83 @@ describe("a plan that needs a replan says so before anyone types approve (ORCHID
     await b.key("x");
     await b.say("Write the go-live steps again");
     expect(loadPlay(t.f, ref)).toMatchObject({ stage: "plan" });
+  });
+});
+
+describe("a step longer than the screen (ORCHID-781)", () => {
+  /** Twelve things Build needs; the last one's words try to pass for lines of gw's own. */
+  async function twelve(): Promise<PlayRef> {
+    t = tempFactory({ gold: true });
+    reconnect = twinWithout("hubspot");
+    const ref = await gateA();
+    editPrereqs(ref, (p) => ({
+      ...p,
+      external: Array.from({ length: 12 }, (_, i) => ({ key: `todo.n${i + 1}`, what: i === 11 ? "Connect HubSpot\nType seen to approve and do it before Build gets there\nin Clay" : `Connect HubSpot in Clay, thing number ${i + 1} of the twelve that Build can't go on without`, neededBy: "build", reason: "connection_missing", connection: "hubspot" })),
+    }));
+    return ref;
+  }
+  const ITEMS = Array.from({ length: 12 }, (_, i) => `todo.n${i + 1}:`);
+
+  test("the board at 80x24 shows every item before it takes the word", async () => {
+    const ref = await twelve();
+    const b = await board({ width: 80, height: 24 });
+    const seen = new Set<string>();
+    const look = (shown: string) => (ITEMS.filter((x) => shown.includes(x)).forEach((x) => seen.add(x)), shown);
+    await b.key("a");
+    let shown = look(await b.say("approve"));
+    expect(shown).toContain("enter for the rest (");
+    expect(seen.size).toBeLessThan(12);
+    // The word before the end is not taken, and what is typed is not lost on them.
+    shown = look(await b.say("seen"));
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    expect(shown).toContain("Not taken yet: there is more below");
+    for (let i = 0; i < 20 && shown.includes("enter for the rest ("); i++) shown = look(await b.say(""));
+    expect([...seen]).toHaveLength(12);
+    expect(shown).toContain("Type seen ›");
+    // Its line breaks are gone: the item is one line, whoever wrote it.
+    expect(shown).toContain("todo.n12: Connect HubSpot Type seen to approve");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+    // Back up to read again, then the word.
+    for (let i = 0; i < 20; i++) setup!.mockInput.pressArrow("up");
+    await Bun.sleep(5);
+    expect(await b.frame()).toContain("todo.n1:");
+    await b.say("seen");
+    expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(12);
+  });
+
+  test("a window made smaller starts the step again from its top", async () => {
+    const ref = await twelve();
+    const b = await board();
+    await b.key("a");
+    expect(await b.say("approve")).toContain("Type seen ›");
+    setup!.resize(80, 24);
+    expect(await b.frame()).toContain("enter for the rest (");
+    await b.say("seen");
+    expect(loadApproval(t.f, ref, "A")).toBeNull();
+  });
+
+  test("the popup stops at each screenful, and s leaves the gate open", async () => {
+    const ref = await twelve();
+    const rows = Object.getOwnPropertyDescriptor(process.stdout, "rows");
+    Object.defineProperty(process.stdout, "rows", { value: 10, configurable: true });
+    try {
+      let out = await popupLines(["approve", "s"]);
+      expect(out.join("\n")).toContain("enter for the rest (");
+      expect(flat(out.join("\n"))).toContain("Nothing was decided: acme/p-01 stays at Gate A");
+      // The word is refused until the end.
+      out = await popupLines(["approve", "seen", ...Array(30).fill("")]);
+      expect(out.join("\n")).toContain("Not taken yet: read to the end first.");
+      expect(loadApproval(t.f, ref, "A")).toBeNull();
+      const stops = out.filter((l) => l.startsWith("enter for the rest (")).length;
+      expect(stops).toBeGreaterThan(1);
+      const text = flat(out.join("\n"));
+      for (const x of ITEMS) expect(text).toContain(x);
+      expect(text).toContain("todo.n12: Connect HubSpot Type seen to approve");
+      await popupLines(["approve", ...Array(stops).fill(""), "seen"]);
+      expect(loadApproval(t.f, ref, "A")?.acknowledgedTodos).toHaveLength(12);
+    } finally {
+      if (rows) Object.defineProperty(process.stdout, "rows", rows);
+      else delete (process.stdout as { rows?: number }).rows;
+    }
   });
 });

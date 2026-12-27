@@ -4,7 +4,7 @@ import { fieldMapAsk, gateBCoverage, gateBStandards, missingGold } from "./gates
 import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { playDir } from "./play.ts";
-import { requireSubstance } from "./reasons.ts";
+import { requireSubstance, visible } from "./reasons.ts";
 import type { PlayState } from "./schemas.ts";
 import { type ApprovalStep, loadPrereqs, pendingBuildTodos } from "./setup.ts";
 
@@ -64,6 +64,9 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B", hash
   }
   return steps;
 }
+
+/** What a step says, one line for each thing it lists: a line break in a plan's own words can't pass for a line of gw's. */
+export const stepLines = (step: ApprovalStep): string[] => step.lines.map(visible);
 
 /** What a typed reply to a step does: it gives it, or says why it doesn't. Nothing typed is never a yes. */
 export function takeStep(step: ApprovalStep, typed: string): { gives: ReturnType<ApprovalStep["gives"]> } | { problem: string } {

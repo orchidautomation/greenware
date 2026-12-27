@@ -63,6 +63,16 @@ export function onlySuggested(ansi: string): boolean {
   return seen && cursor <= 1;
 }
 
+/** What the person has typed in Claude's box and not sent, whole: Herdr's own preview of the box may be cut. */
+export async function boxWords(h: Herdr, pane: string): Promise<string> {
+  const lines = (await h.paneScreen(pane)).split("\n");
+  const from = lines.map((l) => /^\s*❯/.test(l)).lastIndexOf(true);
+  const rest = lines.slice(from + 1);
+  const end = rest.findIndex((l) => /^\s*[─━╌-]{5,}/.test(l));
+  const words = from < 0 ? "" : [inBox(lines[from]!), ...rest.slice(0, end < 0 ? 0 : end).map((l) => l.trim())].join("\n").trim();
+  return words || lines.join("\n").trim(); // a box drawn in a way gw doesn't know: all of it
+}
+
 /** What the agent `name` in `pane` shows now. Asked over Herdr's socket, so it can be asked every few seconds. */
 export async function claudeScreen(h: Herdr, name: string, pane: string): Promise<ClaudeScreen> {
   let x: AgentExplain;

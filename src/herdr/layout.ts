@@ -1,15 +1,17 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { ensureShim, type Factory } from "../core/factory.ts";
-import { readJson, writeAtomic, writeJson } from "../core/fsutil.ts";
+import { ensureShim, type Factory, FactoryError } from "../core/factory.ts";
+import { readJson, writeJson } from "../core/fsutil.ts";
+import { acquireLease, newRunId } from "../core/lease.ts";
+import { saveUnsent } from "../core/pane-text.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
-import { claudeScreen } from "./claude-ready.ts";
-import { Herdr } from "./cli.ts";
+import { boxWords, claudeScreen } from "./claude-ready.ts";
+import { Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
-import { bareShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
+import { onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
 
 /** Single-quote a value for a POSIX shell command line (Herdr `pane run` types the line into a shell). */
 export function shq(v: string): string {
@@ -20,7 +22,7 @@ export function shq(v: string): string {
 export const SOURCE = "greenware";
 export const AGENT_LABEL = "greenware";
 
-const HerdrMap = z.object({ clients: z.record(z.string(), z.object({ workspaceId: z.string(), /** The pane gw opened for the client's board. */ boardPaneId: z.string().optional() })).default({}) });
+const HerdrMap = z.object({ clients: z.record(z.string(), z.object({ workspaceId: z.string(), /** The pane gw opened for the client's board. */ boardPaneId: z.string().optional(), /** When gw last typed the board's command there (ms). */ boardTypedAt: z.number().optional() })).default({}) });
 type HerdrMap = z.infer<typeof HerdrMap>;
 
 function mapPath(f: Factory): string {
@@ -43,9 +45,15 @@ export function clientBoardCommand(f: Factory, client: string): string {
 
 /** Client = Herdr workspace ("gw:<client>"), created once and reused while it exists, with its board running (see restoreBoard). */
 export function ensureClientWorkspace(f: Factory, h: Herdr, client: string): string {
+  return onlyOneAtBoards(f, () => ensureWorkspace(f, h, client), () => {
+    throw new FactoryError(`Another gw is opening Herdr's tabs for this factory. Run the command again in a moment.`);
+  });
+}
+
+function ensureWorkspace(f: Factory, h: Herdr, client: string): string {
   const known = clientWorkspace(f, h, client);
   if (known) {
-    restoreBoard(f, h, client);
+    startBoard(f, h, client);
     return known;
   }
   const ws = h.workspaceCreate({ label: `gw:${client}`, cwd: f.root });
@@ -54,6 +62,32 @@ export function ensureClientWorkspace(f: Factory, h: Herdr, client: string): str
   h.paneRun(ws.rootPaneId, clientBoardCommand(f, client));
   recordBoard(f, client, ws.workspaceId, ws.rootPaneId);
   return ws.workspaceId;
+}
+
+const BOARDS_WAIT_MS = 10_000;
+/** No client, so its file is neither a play's nor listed as a run (liveRuns). */
+const BOARDS_LOCK: PlayRef = { client: "", id: "boards" };
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+
+/**
+ * Look at the boards' panes and type into them as the only gw doing so (the startup hook, a key and \`gw idea\` can come
+ * together): a start command typed twice reaches the running board as keys, and those retry and create plays. \`busy\` is
+ * what happens when another gw stays at it.
+ */
+function onlyOneAtBoards<T>(f: Factory, fn: () => T, busy: () => T): T {
+  const deadline = Date.now() + BOARDS_WAIT_MS;
+  for (;;) {
+    const lease = acquireLease(f, BOARDS_LOCK, newRunId());
+    if (!("busy" in lease)) {
+      try {
+        return fn();
+      } finally {
+        lease.release();
+      }
+    }
+    if (Date.now() > deadline) return busy();
+    Atomics.wait(sleeper, 0, 0, 25);
+  }
 }
 
 /** The workspace gw opened for a client, while it is there. */
@@ -65,9 +99,9 @@ function clientWorkspace(f: Factory, h: Herdr, client: string): string | null {
   return known && h.workspaceLabel(known) === `gw:${client}` ? known : null;
 }
 
-function recordBoard(f: Factory, client: string, workspaceId: string, boardPaneId: string): void {
+function recordBoard(f: Factory, client: string, workspaceId: string, boardPaneId: string, typed = true): void {
   const map = readMap(f);
-  map.clients[client] = { workspaceId, boardPaneId };
+  map.clients[client] = { workspaceId, boardPaneId, boardTypedAt: typed ? Date.now() : map.clients[client]?.boardTypedAt };
   writeJson(mapPath(f), map);
 }
 
@@ -89,14 +123,20 @@ function boardPane(f: Factory, h: Herdr, client: string, workspaceId: string): {
   return panes.length === 1 ? { pane: panes[0]!.pane_id, tab: tabs[0]!.tab_id } : null;
 }
 
+/** A board takes this long at most to start in its shell. */
+const BOARD_STARTS_MS = 10_000;
+
 /**
- * live: the board runs there, or Herdr can't say. shell: only a shell is left, in a tab still named `board` (Herdr can give
+ * live: the board runs there or is starting, or Herdr can't say. shell: only a shell is left, in a tab still named `board` (Herdr can give
  * a closed pane's id to a new one after a restart). busy: anything else, such as a shell's startup files.
  */
-function boardState(h: Herdr, { pane, tab }: { pane: string; tab: string }, client: string): "live" | "shell" | "busy" {
+function boardState(f: Factory, h: Herdr, { pane, tab }: { pane: string; tab: string }, client: string): "live" | "shell" | "busy" {
+  // Its command was typed a moment ago: the shell may not have started it yet, and a second one would be read as keys.
+  const known = readMap(f).clients[client];
+  if (known?.boardPaneId === pane && Math.abs(Date.now() - (known.boardTypedAt ?? 0)) < BOARD_STARTS_MS) return "live";
   const p = h.paneProcesses(pane);
   if (!p || p.foreground.some((x) => x.argv.some((a, i) => a === "board" && x.argv[i + 1] === "--client" && x.argv[i + 2] === client))) return "live";
-  return p.foreground.every(bareShell) && h.tabLabel(tab) === CLIENT_BOARD_TAB ? "shell" : "busy";
+  return onlyShell(p) && h.tabLabel(tab) === CLIENT_BOARD_TAB ? "shell" : "busy";
 }
 
 /**
@@ -105,10 +145,14 @@ function boardState(h: Herdr, { pane, tab }: { pane: string; tab: string }, clie
  * may still be starting) is worth another look a moment later.
  */
 export function restoreBoard(f: Factory, h: Herdr, client: string): "done" | "busy" {
+  return onlyOneAtBoards(f, () => startBoard(f, h, client), () => "busy" as const);
+}
+
+function startBoard(f: Factory, h: Herdr, client: string): "done" | "busy" {
   const workspaceId = clientWorkspace(f, h, client);
   const at = workspaceId && boardPane(f, h, client, workspaceId);
   if (!at) return "done";
-  const state = boardState(h, at, client);
+  const state = boardState(f, h, at, client);
   if (state === "live") return "done";
   if (state === "busy" || paneUse(h, at.pane) !== "unused") return "busy";
   h.paneRun(at.pane, clientBoardCommand(f, client));
@@ -121,12 +165,18 @@ export function restoreBoard(f: Factory, h: Herdr, client: string): "done" | "bu
  * or is a shell nobody uses, else a new `board` tab, so nothing is typed into a shell somebody works in.
  */
 export function openClientBoard(f: Factory, h: Herdr, client: string, workspaceId: string): void {
+  onlyOneAtBoards(f, () => bringUpBoard(f, h, client, workspaceId), () => {
+    throw new HerdrError("boards_busy", "another gw is opening Herdr's tabs for this factory");
+  });
+}
+
+function bringUpBoard(f: Factory, h: Herdr, client: string, workspaceId: string): void {
   const command = clientBoardCommand(f, client);
   const at = boardPane(f, h, client, workspaceId);
-  const state = at && boardState(h, at, client);
+  const state = at && boardState(f, h, at, client);
   if (at && (state === "live" || (state === "shell" && paneUse(h, at.pane, { command }) === "unused"))) {
     if (state === "shell") h.paneRun(at.pane, command);
-    recordBoard(f, client, workspaceId, at.pane);
+    recordBoard(f, client, workspaceId, at.pane, state === "shell");
     return h.focusTab(workspaceId, at.tab);
   }
   const tab = h.tabCreate({ workspaceId, label: CLIENT_BOARD_TAB, cwd: f.root });
@@ -165,43 +215,37 @@ export function stagePaneTitle(state: "working" | "stopped", stage: StageId, att
   return `${state} · ${stageDef(stage).title} (attempt ${attempt})`;
 }
 
-/**
- * Whether the person is using a stage's pane: their unsent words are in its Claude's box or, once Claude ended, somebody
- * typed in its shell. gw closes the pane otherwise.
- */
-async function stagePaneUse(h: Herdr, pane: string, agent: string | undefined, waitMs?: number): Promise<PaneUse> {
-  const screen = agent && h.agentGet(agent)?.pane_id === pane ? await claudeScreen(h, agent, pane) : "gone";
-  if (screen === "gone") return settledUse(h, pane, { waitMs });
-  return screen === "draft" ? "in_use" : "unused";
-}
+/** A title gw gives a stage's pane. */
+const STAGE_TITLE = /^(?:working|stopped) · /;
 
 /**
- * Close a stage's pane gw is done with (ORCHID-781), or leave it to the person who is using it: then it is titled theirs
- * and the play's activity says so. What it printed is in savePaneText's file either way.
+ * Close a stage's pane gw is done with (ORCHID-781), its agent with it, or leave it to the person who is using it: then it
+ * is titled theirs and the play's activity says so. What it printed is in savePaneText's file either way.
+ *
+ * A finished stage's agent never stays, because its rules' file goes with the stage: words the person had typed to it and
+ * not sent are kept, and the play's window shows them. A shell somebody typed in stays.
  */
 export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane: string, agent: string | undefined, waitMs?: number): Promise<PaneUse> {
-  const use = await stagePaneUse(h, pane, agent, waitMs);
+  if (h.paneTab(pane) === null) return "gone";
+  const live = agent !== undefined && h.agentGet(agent)?.pane_id === pane;
+  const title = h.paneList(pane.split(":")[0]!).find((p) => p.pane_id === pane)?.label ?? "";
+  // Herdr can give a closed pane's id to a new one, so gw's agent or gw's title has to be there. Any other pane isn't touched.
+  if (!live && !STAGE_TITLE.test(title)) return "in_use";
+  if (live) {
+    if ((await claudeScreen(h, agent, pane)) === "draft") {
+      saveUnsent(f, ref, agent, await boxWords(h, pane));
+      appendEvent(f, ref, "note", { stagePane: "closed with unsent words" });
+    }
+    h.paneClose(pane);
+    return "unused";
+  }
+  const use = await settledUse(h, pane, { waitMs });
   if (use === "unused") h.paneClose(pane);
-  if (use === "in_use") leaveStagePane(f, h, ref, pane);
+  if (use === "in_use") {
+    titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, "yours"));
+    appendEvent(f, ref, "note", { stagePane: "left open", pane });
+  }
   return use;
-}
-
-function leaveStagePane(f: Factory, h: Herdr, ref: PlayRef, pane: string): void {
-  const title = h.paneList(pane.split(":")[0]!).find((p) => p.pane_id === pane)?.label;
-  if (title) titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, "yours"));
-  appendEvent(f, ref, "note", { stagePane: "left open", pane });
-}
-
-/** Where a stage pane's text is kept: with the stage's prompts, in the folder the factory's .gitignore leaves out. */
-export const paneTextFile = (f: Factory, ref: PlayRef, stage: StageId, attempt: number): string => join(playDir(f, ref), ".greenware", "panes", `${stage}-${attempt}.txt`);
-
-/** Keep what a stage's pane printed: Claude Code clears its own screen when it ends, and a closed pane shows nothing. Null when there was nothing. */
-export function savePaneText(f: Factory, ref: PlayRef, stage: StageId, attempt: number, texts: (string | null | undefined)[]): string | null {
-  const kept = [...new Set(texts.map((t) => (t ?? "").split("\n").map((l) => l.trimEnd()).join("\n").trim()).filter(Boolean))];
-  if (!kept.length) return null;
-  const file = paneTextFile(f, ref, stage, attempt);
-  writeAtomic(file, `${kept.join("\n\n")}\n`, 0o600);
-  return file;
 }
 
 /**
@@ -262,11 +306,11 @@ export async function tidyStagePane(f: Factory, h: Herdr, ref: PlayRef, waitMs?:
 export function viewerState(h: Herdr, play: PlayState): "live" | "dead" | "busy" | "gone" {
   const pane = play.herdr.viewerPaneId;
   if (!pane || !h.paneExists(pane)) return "gone";
-  const fg = h.paneProcesses(pane)?.foreground;
-  if (!fg) return "live";
+  const p = h.paneProcesses(pane);
+  if (!p) return "live";
   const ref = refString(play);
-  if (fg.some((p) => p.argv.some((a, i) => a === "watch" && p.argv[i + 1] === ref))) return "live";
-  return fg.every(bareShell) ? "dead" : "busy";
+  if (p.foreground.some((x) => x.argv.some((a, i) => a === "watch" && x.argv[i + 1] === ref))) return "live";
+  return onlyShell(p) ? "dead" : "busy";
 }
 
 /**

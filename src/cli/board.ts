@@ -62,13 +62,13 @@ export function stageWords(play: PlayState, cells: string[], room: number): stri
  * then running, then stopped, then done; each group keeps the plays' own order. With the factory, a play whose
  * run died counts as needing someone.
  */
-export function boardOrder(plays: PlayState[], f?: Factory): PlayState[] {
-  const rank = (p: PlayState) => (f && runDied(f, p) ? 0 : attentionRank(p));
+export function boardOrder(plays: PlayState[], f?: Factory, o: { ps?: boolean } = {}): PlayState[] {
+  const rank = (p: PlayState) => (f && runDied(f, p, o) ? 0 : attentionRank(p));
   return plays.map((p, i) => ({ p, i, r: rank(p) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.p);
 }
 
 /** Its state says running, but the engine finds nobody running it. */
-const runDied = (f: Factory, play: PlayState): boolean => inspectRun(f, play).state === "stale";
+const runDied = (f: Factory, play: PlayState, o: { ps?: boolean } = {}): boolean => inspectRun(f, play, o).state === "stale";
 
 /**
  * Whether play refs are links: color is on (a terminal, NO_COLOR unset), the same rule as format.ts's colors,
