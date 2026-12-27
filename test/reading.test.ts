@@ -47,7 +47,7 @@ const written = (b: any) => {
   b.destinations = ["Alert to the requester (channel to be confirmed, U1)", "Rep task for the old AE (system to confirm, U2)", "Run export: deliverables/results.csv", "Slack, channel to be confirmed (U3)"];
 };
 
-test("round two opens with what the answers settled, never with an open item that has been answered", async () => {
+test("round two opens with every answer behind the line it settled", async () => {
   const runner = new Changed("many-p0s", "decompose", "breakdown.json", written);
   const ref = await start(runner);
   const by = (u: string) => loadQuestions(t.f, ref)!.questions.filter((q) => q.unknowns?.includes(u));
@@ -56,7 +56,7 @@ test("round two opens with what the answers settled, never with an open item tha
   expect(currentReading(t.f, ref)!.destinations[0]).toContain("channel to be confirmed, U1"); // still open: it stays
   for (const q of open) answerQuestion(t.f, ref, q.id, "A Slack direct message to me");
   const settled = currentReading(t.f, ref)!;
-  expect(settled.destinations[0]).toBe(`Alert to the requester (${by("U1").map((q) => `${q.id}: ${q.answer}`).join("; ")})`);
+  expect(settled.destinations[0]).toBe(`Alert to the requester (channel to be confirmed) (${by("U1").map((q) => `${q.id}: ${q.answer}`).join("; ")})`);
   acceptAllDefaults(t.f, ref);
   await advance(t.f, ref, { runner });
   expect([loadPlay(t.f, ref).clarifyRounds, openQuestions(loadQuestions(t.f, ref)).length]).toEqual([2, 1]);
@@ -72,15 +72,15 @@ test("round two opens with what the answers settled, never with an open item tha
   const view = renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 100, height: 80 }).replace(/\s+/g, " ");
   for (const shown of [popup, view]) {
     expect(shown).toContain("A Slack direct message to me");
-    expect(shown).not.toMatch(/to be confirmed|to confirm|\bU\d/);
+    expect(shown).not.toMatch(/\bU\d/);
     expect(shown).toContain("(webhook assumed; form tool unknown). Event-driven; volume unknown."); // no number: as written
-    expect(shown).toContain("Rep task for the old AE");
+    expect(shown).toContain("Rep task for the old AE (system to confirm) (Q");
   }
   // The file is Decompose's own, and stays as it wrote it.
   expect(loadReading(t.f, ref)!.destinations[0]).toBe("Alert to the requester (channel to be confirmed, U1)");
 }, 30_000);
 
-test("what the idea says is never cut from the reading, and an answered part gives way to its answer", async () => {
+test("no word of the reading is ever cut: only an answered number goes, and the answer stands behind the line", async () => {
   const keeps = [
     "Ops queue for accounts whose owner is unknown",
     "Alert in Slack (channel to be confirmed)",
@@ -89,20 +89,34 @@ test("what the idea says is never cut from the reading, and an answered part giv
     "Alert to the owner (system to confirm, U2)",
     "Audiences: status and the held list, in [GREENWARE] fields", "Leads to be confirmed by the AE each week", "CRM (Salesforce, sandbox); e.g. a task",
   ];
+  /** As written, and as shown with U1 answered and U2 still open. */
+  const lines: [string, string][] = [
+    ["Rep task (ops queue if unknown, U1)", "Rep task (ops queue if unknown)"],
+    ["A new deal in Salesforce, U1", "A new deal in Salesforce"],
+    ["Slack channel to be confirmed, U1", "Slack channel to be confirmed"],
+    ["Queue (accounts whose owner is unknown, U1)", "Queue (accounts whose owner is unknown)"],
+    ["CRM (which CRM is unknown, U1; sandbox first)", "CRM (which CRM is unknown; sandbox first)"],
+    ["Slack or email (to be decided, U1, U2)", "Slack or email (to be decided, U2)"],
+    ["Slack (U1 and U2)", "Slack (U2)"],
+    ["Slack (U1, channel unclear). Then a task", "Slack (channel unclear). Then a task"],
+    ["Slack, as U1 says", "Slack, as U1 says"],
+    ["U1", ""],
+  ];
   const ref = await start(
     new Changed("lookalikes", "decompose", "breakdown.json", (b) => {
       b.job = "Ops queue for accounts whose owner is unknown (U1), and leads the AE has to confirm, U1";
       b.trigger = "To be confirmed, U1";
-      b.destinations = [...keeps, "A new deal in Salesforce, U1", "Slack channel to be confirmed, U1", "Queue (accounts whose owner is unknown, U1)", "CRM (which CRM is unknown, U1; sandbox first)", "Slack or email (to be decided, U1, U2)"];
+      b.destinations = [...keeps, ...lines.map(([written]) => written)];
     }),
   );
   const q = loadQuestions(t.f, ref)!.questions.find((x) => x.unknowns?.includes("U1"))!;
   const answer = `${q.id}: ${q.answer}`;
   const now = currentReading(t.f, ref)!;
   expect(now.job).toBe(`Ops queue for accounts whose owner is unknown, and leads the AE has to confirm (${answer})`);
-  expect(now.trigger).toBe(answer);
-  // U2 is still open, so the words stay, with only its number.
-  expect(now.destinations).toEqual([...keeps, `A new deal in Salesforce (${answer})`, `Slack channel (${answer})`, `Queue (accounts whose owner is unknown) (${answer})`, `CRM (sandbox first) (${answer})`, `Slack or email (to be decided, U2) (${answer})`]);
+  expect(now.trigger).toBe(`To be confirmed (${answer})`);
+  expect(now.destinations).toEqual([...keeps, ...lines.map(([, shown]) => (shown ? `${shown} (${answer})` : answer))]);
+  const words = (x: string) => x.replace(/\bU\d+\b(?:\s+and(?=\s+U\d))?/g, " ").match(/[\p{L}\d]+/gu) ?? [];
+  for (const [i, [line]] of lines.entries()) expect(words(now.destinations[keeps.length + i]!.replace(answer, ""))).toEqual(words(line));
 }, 30_000);
 
 const ASKS_ID = "Which Salesforce opportunity record type ID means new business?";
