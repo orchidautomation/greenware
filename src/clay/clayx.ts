@@ -8,7 +8,7 @@ import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
 import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
-import { hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
+import { GENERATED_VALUE, hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
 import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
 import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
@@ -1843,10 +1843,12 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
   // What a read showed in a credential's place would replace the credential that works.
   const hidden = classified.help || classified.cls === "read" ? null : hiddenInWrite(args, callDir(o));
   if (hidden !== null) {
-    return deny(EXIT_DENIED, "hidden_value_in_write", `${hidden} holds a placeholder Greenware put where Clay has a credential; writing it would replace the working value`, {
+    // Hidden for its looks alone, so it may be an id the stage has every reason to send.
+    const maybeId = hiddenInWrite(args, callDir(o), GENERATED_VALUE) !== null;
+    return deny(EXIT_DENIED, "hidden_value_in_write", `${hidden} holds a placeholder Greenware put where Clay has ${maybeId ? "a generated value, which may be a key or an id (of a sheet, a base, a list)" : "a credential"}; writing it would replace the working value`, {
       retryable: true,
       permittedStages: [],
-      hint: "leave that setting out: an update changes only the settings you send. If the setting itself must change, stop and record it as a blocker: a person edits it in Clay",
+      hint: `leave that setting out: an update changes only the settings you send. ${maybeId ? `If it is an id and has to be sent, use the id itself: a person reads it in Clay and gives it in an answer, in clients/${o.client?.id ?? "<client>"}/CLAUDE.md, or in the comment of gw reopen; until then record it as a blocker. A key is never sent: a person edits it in Clay` : "If the setting itself must change, stop and record it as a blocker: a person edits it in Clay"}`,
     });
   }
 

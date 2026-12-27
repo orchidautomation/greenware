@@ -29,6 +29,8 @@ import { pathNodeChoices, type PathTrigger, pathTriggers, planGraph, resolvePath
 import type { z } from "zod";
 import { readWorkspaceFacts } from "./workspace.ts";
 import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolution.ts";
+import { holdsMarker } from "./private-data.ts";
+import { listValueErrors } from "./filter-lists.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
 import { type Applied, debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
 import { mapIn } from "./audience-roles.ts";
@@ -1009,6 +1011,28 @@ function checkPathNodes(dir: string, triggers: readonly PathTrigger[], errors: s
 
 /** Validate a stage's artifacts. Returns human-readable errors; empty means valid. Deterministic by design. */
 /** `atGate`: Gate A re-checks the artifacts after Verify may have written verdicts into contract.json, so statuses other than pending are allowed. */
+/** What a plan is made of. gw creates audiences from it and Build builds from it, so each value in it has to be the value itself. */
+const PLAN_VALUES = ["spec.md", "contract.json", "requirements.json", "plan.md", "workflow.mmd", "prereqs.json", "golive.md"] as const;
+
+/** The plan's files that hold a mark where Greenware left a value out: a filter made of one would let through who it names. */
+export function markedPlanErrors(dir: string): string[] {
+  const marked = (name: string) => {
+    try {
+      return holdsMarker(readFileSync(join(dir, name), "utf8"));
+    } catch {
+      return false; // not there, or a folder: its own check says so
+    }
+  };
+  return PLAN_VALUES.filter(marked).map((name) =>
+    `${name} holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself. Write what it stands for: who an audience leaves out is in .greenware/context/research/${AUDIENCES_FILE} or the client's workspace.json; for a key, say which setting in Clay has it`);
+}
+
+/** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
+export const ONE_VALUE = "write one condition per value, or use ContainAny";
+
+/** The plan's conditions that compare with a list Clay may not read as one. `own`: with the values in the list, for what is shown and not saved. */
+export const listedPlanErrors = (dir: string, own = false): string[] => listValueErrors(readOptionalJson(join(dir, "prereqs.json")), own);
+
 export function validateStage(stage: StageId, dir: string, config: FactoryConfig, play?: string, kind: Deliverable = "workflow", atGate = false): string[] {
   const errors: string[] = [];
   switch (stage) {
@@ -1239,6 +1263,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
     default:
       errors.push(`no validator for stage ${stage}`);
   }
+  if (stage === "spec" || stage === "plan") errors.push(...markedPlanErrors(dir));
+  if (stage === "plan") errors.push(...listedPlanErrors(dir, atGate));
   return errors;
 }
 

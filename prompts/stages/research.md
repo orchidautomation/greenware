@@ -47,7 +47,7 @@ Official Clay reference (when installed): read `{{claySkillsDir}}/audiences/SKIL
      }
      ```
      - `entityType`: `companies` or `people`, what the role's audience holds.
-     - `target`: the savable AST of the cut you sized, always an object. A field on a related record keeps its whole path, like the deal `stage` above.
+     - `target`: the savable AST of the cut you sized, always an object. Only `ContainAny` takes a list of values; for "none of these" write one condition per value in an `And` group. A field on a related record keeps its whole path, like the deal `stage` above.
      - `expected`: the cut's DSL count as a whole number, or `null` when it couldn't be counted. Always write it.
      - `chosen`: the `id` of a saved audience in `workspace.json` that has the role's entity type and shares a condition with the target, or `"new"` to build the target cut.
      - `reason`: one sentence on why this choice. Always write it: the engine ranks an exact match first, then the closest saved audience, then `"new"`, and refuses a choice below its first without a reason.
