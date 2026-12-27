@@ -50,10 +50,11 @@ export async function compareCompanies(read: Read, people: readonly TestedPerson
     const fields = clay.map((x) => companies.get(x)?.fields as Raw | undefined);
     if (p.companies.length !== clay.length || !p.owners || fields.some((x) => !x || !(ownerField in x))) return void out.unsure++;
     const owners = new Set(fields.map((x) => ownerKey(text(x![ownerField]))).filter(Boolean));
-    // Companies with different owners hold the person, so no owner was used that could be confirmed.
-    if (owners.size > 1) return void out.unsure++;
+    // First whether the step got the owners Clay has, however many: one left out makes a person of two owners look like one's.
     const used = new Set(p.owners.map(ownerKey).filter(Boolean));
     if (used.size !== owners.size || [...used].some((x) => !owners.has(x))) return void (out.otherOwner++, out.wrong.push(i));
+    // The same different owners hold the person, so nobody got them whom this could confirm.
+    if (owners.size > 1) return void out.unsure++;
     out.same++;
     if (clay.length > 1) out.several++;
   });

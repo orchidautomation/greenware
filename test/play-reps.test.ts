@@ -967,7 +967,9 @@ test("what the person or the engine wrote names whom it likes: the play gets to 
   mkdirSync(join(at, "test-rows"), { recursive: true });
   writeFileSync(join(at, "test-rows", "closed-won.csv"), rows);
   decideGate(t.f, ref, { gate: "A", decision: "approved", by: EMAIL, comment: `1: Riley Novak, ${EMAIL}, active`, asIs: true });
-  recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL });
+  // The value is typed too, so a rep's address is saved only with the person's yes to it.
+  expect(() => recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL })).toThrow("has an email address");
+  recordPersonTodoDone(t.f, ref, "slack.reviewer", { by: EMAIL, value: EMAIL, vouched: { address: [EMAIL] } });
   const built = await go();
   expect([built.stage, built.statusMessage && built.status, built.attempts.at(-1)!.errors ?? []]).toEqual(["gate_b", "gate", []]);
   decideShown(t.f, ref, { gate: "B", decision: "approved", by: EMAIL, ackNoStandards: true });

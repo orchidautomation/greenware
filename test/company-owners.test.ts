@@ -369,8 +369,17 @@ test("Gate B says how many companies Clay gave with each tested person, and that
     const line = (await tested(1, [2, unsure]))!;
     expect([unsure, line.tone, line.text.includes("can't tell whether the run had the right owner for 1 tested person"), line.text.includes(NOT_PROVEN), line.text.includes("with the owner Clay has"), wrong]).toEqual([unsure, "warn", true, true, false, null]);
   }
+  // One person who can't be judged keeps the warning, and the check by hand, also beside somebody who shows it.
+  const both = (await tested([2, { owners: [RILEY, SAM], used: [RILEY, SAM] }], 2))!;
+  expect([both.tone, both.text.includes("1 tested person with several companies got all of them"), both.text.includes(NOT_PROVEN), wrong]).toEqual(["warn", true, true, null]);
+  expect(twoCompaniesCheck(t.f, loadPlay(t.f, REF))).toContain("## Check a person with two companies");
+  // The step got only one of two owners, or somebody neither company has: that person goes to the wrong rep.
+  for (const used of [[RILEY], [RILEY, DEFAULT], [DEFAULT], [RILEY, SAM, DEFAULT], []]) {
+    const line = (await tested([2, { owners: [RILEY, SAM], used }], 2))!;
+    expect([used, line.tone, line.text.includes("The run of 1 tested person used another owner than Clay has on their companies"), line.text.includes(NOT_PROVEN), wrong?.includes("may give a person to the wrong rep")]).toEqual([used, "bad", true, true, true]);
+  }
   // Clay lists a company the run didn't get, or has another owner on it: Verify fails, naming the step.
-  for (const [person, says] of [[[1, { companies: 3 }], "Clay lists 2 companies of 1 tested person that the run didn't get"], [[1, { owners: [SAM] }], "The run of 1 tested person used another owner than Clay has on their companies, or none"]] as [[number, InClay], string][]) {
+  for (const [person, says] of [[[1, { companies: 3 }], "Clay lists 2 companies of 1 tested person that the run didn't get"], [[1, { owners: [SAM] }], "The run of 1 tested person used another owner than Clay has on their companies, not all of them, or none"]] as [[number, InClay], string][]) {
     const line = (await tested(2, person))!;
     expect([line.tone, line.text]).toEqual(["bad", expect.stringContaining(says)]);
     expect(line.text).toContain(NOT_PROVEN);
@@ -428,7 +437,7 @@ test("Verify's report is refused when a run had other companies or another owner
   expect(says().text).not.toContain(NOT_PROVEN);
 
   const missing = "that the run didn't get";
-  const other = "used another owner than Clay has on their companies, or none";
+  const other = "used another owner than Clay has on their companies, not all of them, or none";
   // One of the rows is enough, whatever the others show, and whoever the wrong one is.
   for (const [wrong, why] of [[{ ...right, companies: [101], owner: [RILEY] }, missing], [{ ...right, companies: [] , owner: [] }, missing], [{ ...right, owner: [SAM] }, other], [{ ...right, owner: [""] }, other], [{ person: 104, companies: [101], owner: [RILEY] }, missing]] as [Shown, string][]) {
     const errors = await judged((row) => (row === 1 ? wrong : right));

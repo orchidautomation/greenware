@@ -1264,14 +1264,14 @@ const testedPeople = (x: number) => (x === 1 ? "1 tested person" : `${x} tested 
 function notAsInClay(x: Compared): string {
   return [
     ...(x.missed ? [`Clay lists ${x.companies === 1 ? "1 company" : `${x.companies} companies`} of ${testedPeople(x.missed)} that the run didn't get`] : []),
-    ...(x.otherOwner ? [`The run of ${testedPeople(x.otherOwner)} used another owner than Clay has on their companies, or none`] : []),
+    ...(x.otherOwner ? [`The run of ${testedPeople(x.otherOwner)} used another owner than Clay has on their companies, not all of them, or none`] : []),
   ].join(". ");
 }
 
 /**
  * What the tests of this draft showed of how many companies Clay gives with a person, or null for a play it means nothing to.
  * Clay says nowhere that it gives all of them, so `proven` is false until a tested person had several, the run got every one
- * Clay lists, and the owner used is the one on them. `wrong`: a run that wasn't as Clay has it.
+ * Clay lists, and the owner used is the one on them, with nobody left of whom Greenware can't tell. `wrong`: a run that wasn't as Clay has it.
  */
 function companiesSeen(f: Factory, ref: PlayRef): { says: string; proven: boolean; wrong: boolean } | null {
   const { companies: by, inClay } = lastRepRows(f, ref) ?? {};
@@ -1284,7 +1284,7 @@ function companiesSeen(f: Factory, ref: PlayRef): { says: string; proven: boolea
     ...(wrong ? [wrong] : []),
     ...(inClay?.several ? [`${people(inClay.several)} with several companies got all of them, with the owner Clay has on them`] : []),
     ...(inClay?.unsure ? [`Greenware can't tell whether the run had the right owner for ${people(inClay.unsure)}: Clay didn't list all their companies and owners, or those have different owners`] : []),
-  ].join(". "), proven: !!inClay?.several && !wrong, wrong: !!wrong };
+  ].join(". "), proven: !!inClay?.several && !inClay.unsure && !wrong, wrong: !!wrong };
 }
 /** What nobody has seen on real Clay. Both gates say it. */
 const NOT_PROVEN = "Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them";

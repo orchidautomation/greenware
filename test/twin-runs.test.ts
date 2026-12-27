@@ -530,6 +530,8 @@ test("the steps the handoff reference gives for people read every company, and h
     const person = (id: number, companies: number, owners: string[]) => ({ id: String(id), companies: (clay("audiences", "records", "get", "--entity-type", "people", "--ids", String(id)).data[0].relatedRecords.items as { recordId: number }[]).slice(0, companies).map((x) => String(x.recordId)), owners });
     expect(await compareCompanies(read, [person(105, 2, [RILEY, RILEY]), person(104, 2, [RILEY, SAM]), person(108, 0, [])], "sfdc_owner_id")).toEqual({ same: 2, several: 1, unsure: 1, missed: 0, companies: 0, otherOwner: 0, wrong: [] });
     expect(await compareCompanies(read, [person(105, 1, [RILEY]), person(105, 2, [SAM, SAM])], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 1, companies: 1, otherOwner: 1, wrong: [0, 1] });
+    // Riley and Sam have a company each: the step got one of them, or a third person. Only the right two can't be told.
+    for (const used of [[RILEY], [SAM], [RILEY, OWNER_ID.replace("1AAA", "3AAA")]]) expect(await compareCompanies(read, [person(104, 2, used)], "sfdc_owner_id")).toEqual({ same: 0, several: 0, unsure: 0, missed: 0, companies: 0, otherOwner: 1, wrong: [0] });
     // One lookup failed and is left out of the list, or found nothing.
     const answer = (...records: object[]) => ({ success: true, result: { records } });
     const found = answer({ fields: { sfdc_owner_id: RILEY } });
