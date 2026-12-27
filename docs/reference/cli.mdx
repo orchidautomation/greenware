@@ -22,7 +22,7 @@ Every command except `gw clay` and `gw clay-read` exits with one of these. `gw c
 | `0` | Done, and the play is healthy: progressing, waiting on your answers, at a gate, or done |
 | `1` | The command failed or was refused (for example a missing play, or a gate decision on a play that isn't at that gate) |
 | `2` | Usage error: an unknown flag (with a did-you-mean), a bad value, a missing argument, an extra argument |
-| `3` | The play landed, or was found, `blocked`, `manual` or interrupted: it needs fixing. Also `gw run` with no play named, when a ready play couldn't start because it is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged) |
+| `3` | The play landed, or was found, `blocked`, `manual` or interrupted: it needs fixing. Also a play that is [damaged](/reference/troubleshooting#a-play-or-a-client-is-damaged): `gw run` starts none, and `gw wait` stops at one |
 | `4` | Busy: another live process is running this play |
 | `124` | `gw wait` timed out while the play was still running |
 

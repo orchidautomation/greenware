@@ -77,11 +77,21 @@ export function readFile(path: string): string {
   }
 }
 
+/** What a path leads to; undefined for a link whose file is gone, or that leads back to itself. */
+function leadsTo(path: string) {
+  try {
+    return statSync(path, { throwIfNoEntry: false });
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ELOOP") return undefined;
+    throw e;
+  }
+}
+
 /** Throws when something is at `path` and it is no file this user can read. Nothing there is fine. */
 export function requireReadable(path: string): void {
   const at = lstatSync(path, { throwIfNoEntry: false });
   if (!at) return;
-  const file = statSync(path, { throwIfNoEntry: false });
+  const file = leadsTo(path);
   if (!file) throw deadLink(path);
   if (file.isDirectory()) throw folderInstead(path);
   accessSync(path, constants.R_OK);
@@ -135,6 +145,8 @@ export function writeYaml(path: string, value: unknown): void {
 
 export function appendJsonl(path: string, value: unknown): void {
   mkdirSync(dirname(path), { recursive: true });
+  // Writing through a link whose file is gone would make a new, empty one, and what the old one held would read as nothing.
+  if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) requireReadable(path);
   // A line cut short by a killed process must not swallow the next record: start a fresh line.
   const line = `${endsMidLine(path) ? "\n" : ""}${JSON.stringify(value)}\n`;
   try {

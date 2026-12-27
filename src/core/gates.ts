@@ -1494,6 +1494,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   });
   let approval: Approval;
   try {
+    if (d.decision === "approved") refuseDamaged(f, state, d.gate); // again: what is above can take minutes in Clay
     approval = recorded();
     writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
   } catch (e) {

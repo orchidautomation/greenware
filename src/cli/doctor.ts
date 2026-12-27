@@ -3,12 +3,14 @@ import { commented } from "../core/comments.ts";
 import { damagedPlays } from "../core/inbox.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { repositoryAround } from "./update.ts";
+import { openAgain, putBack } from "./file-fix.ts";
 import { forPerson } from "./views.ts";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseDocument } from "yaml";
 import { clayConfigHome, clientDir, clientIdMismatch, type Factory, findFactoryRoot, listClients, loadClient, loadFactory, lostClients, PACKAGE_ROOT } from "../core/factory.ts";
+import { unreadLines } from "../core/ledger-notes.ts";
 import { interruptedLine, readLedger, resolveCallCommand } from "../core/ledger.ts";
 import { otherClientsPinning } from "../core/workspace-owner.ts";
 import { sharedFilterErrors } from "../core/field-budget.ts";
@@ -29,7 +31,7 @@ import { clayCatalogStaleReason, clayOfficialSkillsStaleReason } from "./clay-ma
 import { ignoreLinesCheck } from "./ignore-lines.ts";
 import { claudePlugins, skillChecks, skillFolders } from "./skills.ts";
 import { bold, dim, green, nextLine, red, termWidth, truncate, wrapHanging, yellow } from "./format.ts";
-import { neverInGit, writeAtomic } from "../core/fsutil.ts";
+import { writeAtomic } from "../core/fsutil.ts";
 
 export interface Check {
   name: string;
@@ -346,18 +348,6 @@ export function playScopedPrecedentChecks(f: Factory): Check[] {
   return checks;
 }
 
-/** How to get back into a folder this user can't open: restoring it from git wouldn't help. */
-function reopen(f: Factory, d: PlayDamage, folder: string): string | null {
-  return /no permission to read/.test(d.problem) ? `chmod -R u+rwX '${join(f.root, folder).replaceAll("'", `'\\''`)}' (with sudo if another user owns it), then run gw doctor again` : null;
-}
-
-/** How to put a file back that is no longer readable as one. A ledger is never in git, so only a copy of it helps. */
-function putBack(file: string): string {
-  return neverInGit(file)
-    ? `fix ${file} by hand or put a backup of it there (it is never in git; a new, empty one forgets what this client's plays spent)`
-    : `fix ${file} by hand or restore it from git`;
-}
-
 /** A play one unreadable file stops: the file, what is wrong with it, and how to put it back. */
 function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
   const inPlay = d.file?.startsWith("plays/");
@@ -365,11 +355,12 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
     name: `play ${d.ref}`,
     ok: false,
     detail: `${d.file ? join(f.root, d.file) : "one of its files"} can't be read, so gw can't show or run this play: ${d.problem.replace(`${d.file}: `, "")}`,
-    fix: reopen(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay
+    fix: openAgain(f, d, inPlay ? `plays/${d.ref}` : `clients/${d.client}`) ?? (inPlay
       ? `restore ${d.file} from git, or move plays/${d.ref} out of plays/, then run gw doctor again`
-      : d.file && !existsSync(join(f.root, d.file))
+      // Not existsSync, which says a link whose file is gone isn't there: the client's folder is, and git can't bring its ledger back.
+      : d.file && !lstatSync(join(f.root, d.file), { throwIfNoEntry: false })
       ? `put the client's folder back as clients/${d.client}, then run gw doctor again`
-      : `${d.file ? putBack(d.file) : "fix the file the message is about"}, then run gw doctor again`),
+      : d.file ? putBack(f, d.file) : "fix the file the message is about, then run gw doctor again"),
   };
 }
 
@@ -377,7 +368,7 @@ function damagedPlayCheck(f: Factory, d: PlayDamage): Check {
 function unreadableClientCheck(f: Factory, id: string, e: unknown): Check {
   const damage = damageFrom(f, { client: id, id }, e);
   const { file, problem } = damage;
-  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: reopen(f, damage, `clients/${id}`) ?? `${putBack(file ?? `the file in clients/${id} the message is about`)}, then run gw doctor again` };
+  return { name: `client ${id}`, ok: false, detail: `can't be read, so its plays can't go on: ${problem}`, fix: openAgain(f, damage, `clients/${id}`) ?? putBack(f, file ?? `the file in clients/${id} the message is about`) };
 }
 
 /** Remove the retired factory key only after preserving the original file, mirroring the trust fix's backup discipline. */
@@ -415,6 +406,18 @@ export function sharedWorkspaceCheck(f: Factory, id: string): Check | null {
     ok: false,
     detail: `Clay workspace ${ws} is also pinned to ${others.map((o) => `client ${o}`).join(", ")}; one workspace belongs to one client, so every Clay call for ${id} is refused`,
     fix: `give ${id} its own workspace: delete clients/${id}/.clay/ and clayWorkspaceId from clients/${id}/client.yaml, then gw client login ${id} (or fix the other client's client.yaml if it is the stale one)`,
+  };
+}
+
+/** Lines of the ledger that hold no record. A note: one is left by a `gw` killed as it wrote, and nothing may be lost by it. */
+export function unreadLedgerCheck(f: Factory, id: string): Check | null {
+  const unread = unreadLines(f, id);
+  if (!unread) return null;
+  return {
+    name: `client ${id} ledger`,
+    ok: null,
+    detail: `${unread}, so what they say was spent, or left unanswered, isn't counted`,
+    fix: "mend those lines by hand, or from a backup of the file (it is never in git); compare with the workspace's credit usage in Clay when you can't",
   };
 }
 
@@ -622,6 +625,8 @@ export function runDoctor(bun = bunCheck()): Check[] {
     // The same check stops its next play from starting; here it is found before someone tries.
     const doubt = workspaceDoubt(c);
     if (doubt) checks.push({ name: `client ${id} workspace`, ok: false, detail: `${c.clayWorkspaceId} may not be ${printable(c.name)}'s, and nobody has confirmed it: ${printable(doubt)}`, fix: `gw client login ${id}` });
+    const unread = unreadLedgerCheck(f, id);
+    if (unread) checks.push(unread);
     const interrupted = interruptedCallsCheck(f, id);
     if (interrupted) checks.push(interrupted);
     const facts = workspaceFactsCheck(f, id);
@@ -671,6 +676,8 @@ export function runDoctor(bun = bunCheck()): Check[] {
 
 /** The command a fix is, without what is said about it; null when the fix is in words. */
 export function fixCommand(fix: string | undefined): string | null {
+  // A quoted path can hold a " # ", and what is said about the command has no quote in it.
+  if (/^(chmod|sudo) /.test(fix ?? "")) return fix!.replace(/\s+# [^']*$/, "");
   return fix?.startsWith("gw ") ? fix.split(/\s+# /)[0]!.trim() : null;
 }
 

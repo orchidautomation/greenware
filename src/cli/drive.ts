@@ -10,6 +10,7 @@ import { clayBinEnv } from "../clay/bin.ts";
 import { advance, interruptCurrentRun, PlayBusyError } from "../core/engine.ts";
 import { BUN_RUN_FLAGS, type Factory, FactoryError, playConfigFile, playConfigMessage } from "../core/factory.ts";
 import { attemptChild, inspectRun, killGroupSync, openAttempt } from "../core/lease.ts";
+import { playDamage } from "../core/inbox.ts";
 import { type Next, nextStep, renderNext } from "../core/next.ts";
 import { tellAboutWait } from "../core/notices.ts";
 import { stageDef } from "../core/pipeline.ts";
@@ -17,7 +18,7 @@ import { loadPlay, type PlayRef, playDir, readEvents, refString } from "../core/
 import type { PlayState } from "../core/schemas.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
 import { forReader } from "./next-words.ts";
-import { playExitCode, playLine, runJson, runLines } from "./views.ts";
+import { playExitCode, playLine, repairStep, runJson, runLines } from "./views.ts";
 
 /** Where output goes: text lines, or (with --json) one JSON object on stdout. */
 export interface Io {
@@ -76,11 +77,13 @@ export function landing(f: Factory, l: Landing): Result {
       json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, detached: l.detached, ...l.extra, next },
     };
   }
-  const next = nextStep(f, play, run);
+  // Nothing goes on while a file of it can't be read, so no other step is offered, and a script hears of it (3).
+  const damage = playDamage(f, play);
+  const next = damage ? repairStep(damage) : nextStep(f, play, run);
   return {
-    code: playExitCode(f, play, run),
+    code: damage ? 3 : playExitCode(f, play, run),
     text: l.text ? l.text(play, next) : [playLine(play), ...(play.status === "running" ? runLines(play, run) : []), ...nextLines(f, play, next)],
-    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, next },
+    json: { command: l.command, ref, ok: true, ...(l.created ? { created: true } : {}), from: l.from ?? null, to: { ...state(play), message: play.statusMessage ?? null }, ran, ...l.extra, ...(damage ? { damaged: damage.problem } : {}), next },
   };
 }
 
@@ -218,7 +221,8 @@ export async function carryOn(
   say(opts.lines);
   const runnable = play.status === "ready" || (play.status === "running" && run.state === "stale");
   if (!opts.noRun && play.status === "running" && run.state === "live" && l.command === "run") throw new PlayBusyError(l.ref, run.lease!);
-  if (opts.noRun || !runnable) return emit(io, landing(f, { ...l, play }));
+  // A damaged play isn't started: its stage would stop at its first Clay call, with an attempt spent.
+  if (opts.noRun || !runnable || playDamage(f, play)) return emit(io, landing(f, { ...l, play }));
   if (usingHerdr(f)) {
     if (opts.herdrOpen) {
       const { herdrFor } = await import("../herdr/layout.ts");
