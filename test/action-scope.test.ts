@@ -144,7 +144,7 @@ test("a schedule that can't be paused is reported as active and still recorded",
 });
 
 test("retire previews pausing the play's signals and pausing its schedules, and keeps its alerts with their workflow", () => {
-  const { f, play, own } = setup();
+  const { f, play, own } = setup(`"workflows alerts") echo '{"data":[{"id":"war_a","name":"war_a"}]}';;`);
   setStatus(f, play, "stopped", "done");
   own("signal", "td_a", play);
   own("schedule", "sch_a", play);

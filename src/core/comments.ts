@@ -44,7 +44,7 @@ const COMMENTS: Readonly<Record<string, readonly string[]>> = {
   "herdr setup --chrome": ["to add them later"],
   "herdr setup --toasts": ["to add them later"],
   "herdr setup --chrome --toasts": ["to add them later"],
-  "herdr open": ["its Herdr tab runs it", "its agent needs you"],
+  "herdr open": ["its Herdr tab runs it", "starts it: nothing is running it", "goes on in a new tab: its window is paused", "its agent needs you"],
 
   pause: ["once that is fixed"],
   "pause --also": ["also stops what is named above"],

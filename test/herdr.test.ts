@@ -109,13 +109,16 @@ describe("HerdrRunner (stages as live Claude Code panes)", () => {
     expect(once.calls().filter((x) => x[0] === "agent" && x[1] === "start")).toHaveLength(2);
 
     const other = createPlay(t.f, "acme", "route inbound demo requests");
-    const never = fake({ inputFailedStarts: 99 });
-    const r = await new HerdrRunner(new Herdr({ bin: FAKE, startRetryMs: 3_000 })).runStage({
-      factory: t.f, play: loadPlay(t.f, other), stage: "decompose", dir: playDir(t.f, other), attempt: 1, previousErrors: [], prompt: "x", model: "sonnet", env: {},
-    });
-    expect(r.ok).toBe(false);
-    expect(r.error).toContain("couldn't type the stage's launch command");
-    expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
+    for (const [n, why] of [{ inputFailedStarts: 99 }, { busyStarts: 99 }].entries()) {
+      const never = fake(why);
+      const r = await new HerdrRunner(new Herdr({ bin: FAKE, startRetryMs: 3_000 })).runStage({
+        factory: t.f, play: loadPlay(t.f, other), stage: "decompose", dir: playDir(t.f, other), attempt: n + 1, previousErrors: [], prompt: "x", model: "sonnet", env: {},
+      });
+      expect(r.ok).toBe(false);
+      expect(r.error).toContain("The terminal in Decompose's pane is still starting, so Claude Code couldn't be started there");
+      expect(r.error).toContain("wait until it shows a prompt. To run the stage again: gw retry acme/route-inbound-demo-requests-01");
+      expect(never.calls().filter((x) => x[0] === "agent" && x[1] === "start").length).toBeGreaterThan(1);
+    }
   }, 30_000);
 
   // ORCHID-449: the stage's settings file (it may hold the user's API key) lives only while the stage runs.
@@ -593,7 +596,9 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
   const play = createPlay(t.f, "acme", "lookalikes off closed-won");
   process.env.FAKE_HERDR_CWD = playDir(t.f, play);
   const release = join(t.f.root, "release-start");
-  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startUntilFile: release });
+  // The line Herdr typed to start the agent has run and its Claude is gone, so nobody can have typed to it.
+  const shell = Bun.spawn(["sleep", "60"]);
+  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startUntilFile: release, foreground: { "*": [["bash"]] }, shellPids: { "*": shell.pid }, paneText: "$ claude --model sonnet --settings s.json\n$ " });
   const ctl = new AbortController();
   const run = advance(t.f, play, { runner: new HerdrRunner(herdr), signal: ctl.signal });
   await until(() => !!loadPlay(t.f, play).herdr.stagePaneId);
@@ -611,6 +616,7 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
     expect(stageSettingsFiles(t.f.root)).toEqual([]);
   } finally {
     writeFileSync(release, "");
+    shell.kill(9);
   }
 });
 

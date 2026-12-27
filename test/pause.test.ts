@@ -5,7 +5,9 @@ import { join } from "node:path";
 import { clayx } from "../src/clay/clayx.ts";
 import { pauseArgs } from "../src/clay/live-pause.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
-import { addResource } from "../src/clay/resources.ts";
+import { addResource, loadResources, resourcesPath } from "../src/clay/resources.ts";
+import { appendJsonl } from "../src/core/fsutil.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { pauseCommand, pauseLines, previewLines, resumeCommand } from "../src/cli/pause.ts";
 import { advance } from "../src/core/engine.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -14,6 +16,7 @@ import { loadPause, pausePath, provenPause } from "../src/core/pause-record.ts";
 import { type AlsoStarts, pausePlay, previewResume, resumePlay } from "../src/core/pause.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { checkClient } from "../src/core/check.ts";
+import { runPublish } from "../src/core/checks.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
@@ -706,3 +709,31 @@ test("after a reboot, gw resume goes on with the interrupted Build and leaves th
   expect(sent()).toHaveLength(before);
   expect(provenPause(f, ref)?.starts.map((x) => x.id)).toEqual([trigger]);
 }, 60_000);
+
+test("a saved answer that the schedule isn't the play's counts before anything is paused, also when the registry hasn't followed it (ORCHID-787)", async () => {
+  const c1 = { ts: "2026-12-01T00:00:01Z", play: "acme/lookalikes", stage: "human", mode: "twin", args: ["schedules", "create", "--input", '{"name":"Digest"}'], class: "gated", exitCode: 81, callId: "c1", unanswered: true };
+  for (const use of [undefined, "11111111-0000-4000-8000-0000000000aa"]) {
+    addSchedule(`Start ${wf}`);
+    writeFileSync(resourcesPath(f, "acme"), JSON.stringify({ resources: [...loadResources(f, loadClient(f, "acme")).filter((r) => r.kind !== "schedule"), { kind: "schedule", id: DIGEST, name: "Digest", createdAt: "2026-12-01T00:00:01Z", stage: "human", play: "acme/lookalikes", fromCall: "c1", takenAt: "2026-12-01T00:00:02Z" }] }));
+    appendJsonl(ledgerPath(f, "acme"), { ...c1, callId: use ? "c2" : "c1" });
+    if (use) writeFileSync(resourcesPath(f, "acme"), readFileSync(resourcesPath(f, "acme"), "utf8").replace('"c1"', '"c2"'));
+    appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: use ? "c2" : "c1", ts: new Date().toISOString(), outcome: use ? "happened" : "did-not-happen", by: "pat", ...(use ? { use } : {}) });
+    const r = await pausePlay(f, ref);
+    // It names the play's workflow, so a person is asked, as about any schedule that isn't the play's own.
+    expect(r).toMatchObject({ proven: false, also: [{ kind: "schedule", id: DIGEST, play: null }] });
+    expect(scheduleStatus()).toBe("active");
+    expect(loadResources(f, loadClient(f, "acme")).some((x) => x.id === DIGEST)).toBe(false);
+  }
+});
+
+test("Publish stops before Clay is changed when a saved answer comes too late: the play already changed something with it (ORCHID-787)", () => {
+  const signal = { kind: "signal" as const, id: "sig_theirs", name: "Funding", createdAt: "2026-12-01T00:00:01Z", stage: "human", play: "acme/lookalikes", fromCall: "c1", takenAt: "2026-12-01T00:00:02Z" };
+  addResource(f, loadClient(f, "acme"), signal);
+  const line = { play: "acme/lookalikes", stage: "human", mode: "twin", class: "gated" };
+  appendJsonl(ledgerPath(f, "acme"), { ...line, ts: "2026-12-01T00:00:01Z", args: ["signals", "create", "--name", "Funding"], exitCode: 81, callId: "c1", unanswered: true });
+  appendJsonl(ledgerPath(f, "acme"), { ...line, ts: "2026-12-01T00:00:05Z", args: ["signals", "update", "sig_theirs"], exitCode: 0, callId: "c2" });
+  appendJsonl(ledgerPath(f, "acme"), { phase: "resolved", callId: "c1", ts: new Date().toISOString(), outcome: "did-not-happen", by: "pat" });
+  const before = readFileSync(ledgerPath(f, "acme"), "utf8");
+  expect(runPublish(f, loadPlay(f, ref))).toMatchObject({ ok: false, error: expect.stringMatching(/that call c1 made nothing, but Greenware had taken the signal sig_theirs for it, and acme\/lookalikes has changed something in Clay with it since\..*stop it \(gw stop acme\/lookalikes\) and give the idea to a new one/) });
+  expect(readFileSync(ledgerPath(f, "acme"), "utf8")).toBe(before);
+});

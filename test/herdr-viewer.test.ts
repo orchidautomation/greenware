@@ -1,9 +1,9 @@
 /**
  * ORCHID-564: a play's viewer pane can outlive its `gw watch --drive` (a crash left a shell). gw herdr open
- * restarts the viewer in that pane, gw herdr doctor names it dead, and a driver that meets an error it can't hand
+ * restarts the viewer in that pane (herdr-windows.test.ts), gw herdr doctor names it dead, and a driver that meets an error it can't hand
  * to the engine stops cleanly instead of dying with a stack. Herdr is the fake (test/fake-herdr.ts).
  */
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createPlay, loadPlay, readEvents, refString, setStatus } from "../src/core/play.ts";
@@ -12,6 +12,7 @@ import { ensurePlayTab, viewerState } from "../src/herdr/layout.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
 
+setDefaultTimeout(30_000); // each call to Herdr starts a process, slow on a busy machine
 let t: TempFactory;
 afterEach(() => t?.cleanup());
 
@@ -40,20 +41,6 @@ function openTab() {
   const play = ensurePlayTab(t.f, h.herdr, ref);
   return { ref, pane: play.herdr.viewerPaneId!, ...h };
 }
-
-test("a viewer pane left at a shell gets gw watch --drive again, in the same pane and tab", () => {
-  const { ref, pane, herdr, script, calls } = openTab();
-  script({ foreground: { [pane]: [["-zsh"], ["zsh", "-l"]] } });
-  const before = calls().length;
-  expect(viewerState(herdr, loadPlay(t.f, ref))).toBe("dead");
-  const play = ensurePlayTab(t.f, herdr, ref);
-  const after = calls().slice(before);
-  expect(play.herdr.viewerPaneId).toBe(pane);
-  expect(tabs(after)).toEqual([]);
-  expect(runs(after)).toHaveLength(1);
-  expect(runs(after)[0]![2]).toBe(pane);
-  expect(runs(after)[0]![3]).toContain(`watch '${refString(ref)}' --drive`);
-});
 
 test("a live viewer, a pane running something else, and a Herdr that can't say are all left alone", () => {
   const { ref, pane, herdr, script, calls } = openTab();

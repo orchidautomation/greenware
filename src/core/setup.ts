@@ -2,7 +2,9 @@ import { writeSignedRecord } from "./artifacts.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, reconcilePending } from "../clay/clayx.ts";
+import { allPages, ClayUnavailableError, clayx, isClayUnavailableExit, lookAtPending, reconcilePending } from "../clay/clayx.ts";
+import { carryOut } from "../clay/answers.ts";
+import { foundLine } from "../clay/made-by.ts";
 import { loadResources, pendingResource } from "../clay/resources.ts";
 import { filterDiff, sameFilter } from "./audience-filter.ts";
 import { assessFieldBudget, fieldKey, sharedFilterErrors } from "./field-budget.ts";
@@ -544,6 +546,7 @@ export function applySetup(
   const play = loadPlay(f, ref);
   const client = loadClient(f, play.client);
   const o = { factory: f, client, stage: "gate_a" as const, play: ref, mode: f.config.clay };
+  if (!consent.preview) carryOut(f, client);
   // A Clay call that did not succeed stops Gate A before anything is approved.
   const failed = (args: string[], r: { exitCode: number; stderr: string }): never => {
     let msg = r.stderr.trim();
@@ -632,10 +635,10 @@ export function applySetup(
   for (const fld of prereqs.fields) {
     const pending = pendingResource(f, client, "field", fld.name, refString(ref));
     if (!pending || pending.entityType !== fld.entityType) continue;
-    const read = reconcilePending(o, pending);
+    const read = consent.preview ? lookAtPending(o, pending) : reconcilePending(o, pending);
     if (read.state === "refused") failed(["audiences", "fields", "list"], read.result);
-    if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.ids.join(", ")}) after an earlier create failed; a person removes the duplicates. No prerequisites were created.`);
-    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.`);
+    if (read.state === "ambiguous") throw new FactoryError(`Clay holds several fields named ${JSON.stringify(fld.name)} (${read.found.map(foundLine).join("; ")}) after an earlier create got no clear answer. No prerequisites were created. ${read.ask}.`);
+    if (read.state === "unreadable") throw new FactoryError(`An earlier create of field ${JSON.stringify(fld.name)} failed and Clay can't settle it: ${read.reason}. No prerequisites were created.${read.ask ? ` ${read.ask}.` : ""}`);
   }
 
   for (const entityType of ["people", "companies"] as const) {
