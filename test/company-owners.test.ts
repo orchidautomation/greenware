@@ -19,6 +19,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentRepsHash, loadReps, MAX_COUNTED, MAX_OWNERS, openChoice, readRep, repsInForce, repsPart, saveReps } from "../src/core/reps.ts";
 import { gateDecisions } from "../src/core/gate-decisions.ts";
 import { decideGate, gateReview } from "../src/core/gates.ts";
+import { snapshotOf, snapshotRecord } from "../src/core/snapshot.ts";
 import { gateBlock, gateReviewLines } from "../src/core/gate-block.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { handoffPlay } from "./handoff-play.ts";
@@ -560,6 +561,10 @@ test("Gate B says first that owners come from another field now, with one comman
   approveShown(t.f, REF, { by: "dana" });
   expect((await advance(t.f, REF, { runner: runner() })).stage).toBe("gate_b");
   expect(gate("B")).not.toContain("your yes at Gate A was to");
+  // Build couldn't tell from the draft where it reads the owner: said beside who gets the rows.
+  expect(gate("B")).not.toContain("can't tell from the draft");
+  writeSignedRecord(t.f, join(dir(), "snapshot.json"), "snapshot.json", snapshotRecord({ ...snapshotOf(t.f, loadPlay(t.f, REF))!, ownerFieldUnseen: ["the company field sfdc_owner_id"] }));
+  expect(gateReviewLines(t.f, loadPlay(t.f, REF), "B").find((l) => l.text.includes("can't tell from the draft that it reads a record's owner from the company field sfdc_owner_id"))?.tone).toBe("warn");
   movedTo("audf_owner", "Account Owner");
   const lines = gate("B").split("\n").map((l) => l.trim());
   const first = lines[lines.indexOf("READ THIS FIRST") + 1]!;
