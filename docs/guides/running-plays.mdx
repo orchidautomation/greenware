@@ -1190,16 +1190,26 @@ test runs on this draft, so it can't say how they ended.
 
 When no real record was tested at all, because every test was refused, the play first [goes back to Build once](/reference/troubleshooting#gate-b-greenware-runs-no-test-through-the-whole-draft) if Build can fix the cause. If it still can't be tested, Gate B says so in its opening, with the step and the reason.
 
-A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. It checks that the step stopped with the error Verify named, and that the words Verify quotes stand in the approved plan's own text about that step (its list item, section or table row), or in the contract's check of exactly that step. It can't tell whether that error is the stop the plan means, so Gate B shows you both and leaves that to you. However little Verify quoted, you see the whole passage, with the lines it hangs under:
+A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. It checks that the step stopped with the error Verify named, and that the words Verify quotes stand in the approved plan's own text about that step (its list item, section or table row), or in the contract's check of exactly that step. Whether the plan asks for this stop, Greenware can't judge: a label, an exception or a later paragraph can turn any line round. So Gate B asks you:
 
 ```txt
-To check: "Find account" stopped in 1 test on made-up inputs, and Verify says it was meant to. The approved
-plan, under "Find account", says: "Build steps › Code: `Find account`. Reads the lookup. A failed lookup stops the
-run here, with the reason.". The error it stopped with: "ValueError: the account lookup failed". That the two
-belong together is the agent's claim: Greenware can't tell whether this error is the stop the plan means.
+To check: "Find account" stopped in 1 test on made-up inputs. Does the plan ask for this stop? Verify says so,
+and Greenware can't judge that itself. The error it stopped with: "ValueError: the account lookup failed".
+Verify quotes plan.md line 63: gw show acme/la-01 has the whole section.
+
+The approved plan there, whole (plan.md, ">" is what Verify quotes):
+1 | # Plan
+60 | ## Build steps
+61 | 1. Trigger: `Closed-won accounts`.
+62 | 2. Tool: `Find account`. Looks the account up by domain.
+> 63 | A failed lookup stops the run here, with the reason.
+64 | 3. Code: `Score fit`. Adds up the points.
+The plan also names "Find account" on line 34 (Graph) and line 57 (Risks).
 ```
 
-Read the passage and the error side by side. If the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. The values of a link's query, a login before a host, and tokens in headers are left out of the error (`…`), and an error that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stands every other line of the plan that names the step, so you can look up a later change of mind. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve.
+
+Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. The values of a link's query, a login before a host, and tokens in headers are left out of the error (`…`), and an error that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
 
 Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
 

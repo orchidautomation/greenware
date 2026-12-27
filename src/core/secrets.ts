@@ -16,7 +16,7 @@
  */
 import { FactoryError } from "./fsutil.ts";
 import { printable } from "./printable.ts";
-import { ESCAPES, oneLine } from "./reasons.ts";
+import { ESCAPES, oneLine, visible } from "./reasons.ts";
 import type { TypedFlag } from "./typed-flags.ts";
 
 export interface Finding {
@@ -542,15 +542,22 @@ export function withoutTypedSecrets(message: string, args: readonly string[]): s
 /** What stands where something was left out. */
 export const HIDDEN = "…";
 
+/** Words that turn a sentence round: "x-check: not found" must never read "x-check: … found". */
+const TURNS = new Set("not no never none nothing nobody neither nor cannot can't won't don't doesn't isn't mustn't without unless except only must may nicht kein keine nie niemals ohne nur".split(" "));
+const hide = (value: string) => value.split(/(\s+)/).map((w) => (/^\s*$/.test(w) || TURNS.has(w.toLowerCase().replace(/’/g, "'").replace(/^[("']+|[)"',.:;!?]+$/g, "")) ? w : HIDDEN)).join("").replace(/…(?:\s+…)+/g, HIDDEN);
 /** `?key=…&next=…`: every value of a link's query, whatever its name. */
-const QUERY_VALUE = /((?:[?&#]|\\u0026)(?:amp;)?[A-Za-z0-9_.~%[\]-]{1,80}=)[^\s&#"'<>\\)]+/g;
+const QUERY_VALUE = /((?:[?&#]|\\u0026)(?:amp;)?[A-Za-z0-9_.~%[\]-]{1,80}=)([^\s&#"'<>\\)]+)/g;
 /** A field that signs in, by its name: any `X-…` header, and names such as `Authorization`, `auth_token`, `api-key`. */
 const SIGNS_IN = `(?:x-[a-z0-9-]{1,60}|(?:set-)?cookie|(?:[a-z0-9]{1,30}[-_]){0,4}(?:auth|authorization|token|api[-_]?key|access[-_]?key|secret|session(?:[-_]?id)?|signature|credentials?|passw(?:or)?d|pwd)(?:[-_][a-z0-9]{1,30}){0,3})`;
 /** `"X-Auth": "…"`, also with its quotes escaped or as a pair. */
-const QUOTED_FIELD = new RegExp(`(?<![A-Za-z0-9_-])((\\\\?["'])${SIGNS_IN}\\2\\s{0,5}(?::|=>?|,)\\s{0,5}b?)(?:(\\\\?["'])(?:(?!\\3)[^\\n]){0,4000}(?:\\3|$)|[^\\s,}\\])]{1,4000})`, "gim");
-/** `X-Auth: …` on a line of its own or in a sentence: with the word before a token (`Bearer …`), and a cookie to the end of its line. */
-const BARE_FIELD = new RegExp(`(?<![A-Za-z0-9_?&#;-])(${SIGNS_IN}[ \\t]{0,5}[:=][ \\t]{0,5})((?:bearer|basic|token|digest|apikey)[ \\t]{1,5})?[^\\s,;}\\])"']{1,4000}`, "gi");
-const COOKIES = /(?<![A-Za-z0-9_-])((?:set-)?cookie["']?[ \t]{0,5}[:=])(?![ \t]{0,5}…)[ \t]{0,5}[^\n"'}]{1,8000}/gi;
+const QUOTED_FIELD = new RegExp(`(?<![A-Za-z0-9_-])((\\\\?["'])${SIGNS_IN}\\2\\s{0,5}(?::|=>?|,)\\s{0,5}b?)(?:(\\\\?["'])((?:(?!\\3)[^\\n]){0,4000})(\\3|$)|([^\\s,}\\])]{1,4000}))`, "gim");
+/** `X-Auth: …` on a line of its own or in a sentence: with the word before a token (`Bearer …`), or the value alone on the next line. */
+const BARE_FIELD = new RegExp(`(?<![A-Za-z0-9_?&#;-])(${SIGNS_IN}[ \\t]{0,5}(?:=>|:=|[:=])(?:[ \\t]{0,5}\\n(?=[ \\t]{0,20}(?=\\S{0,200}\\d)\\S{1,4000}[ \\t]*(?:\\n|$)))?[ \\t]{0,20})((?:bearer|basic|token|digest|apikey)[ \\t]{1,5})?([^\\s,;}\\])"']{1,4000})`, "gi");
+/** `password "…"`, with nothing between the two. */
+const SPACED_FIELD = /(?<![A-Za-z0-9_-])((?:pass(?:word|wd|phrase|code)|pwd|secret|token|(?:api|access)[ _-]?key)[ \t]{1,5}(["'`]))([^"'`\n]{1,400})(?=\2)/gi;
+const COOKIES = /(?<![A-Za-z0-9_-])((?:set-)?cookie["']?[ \t]{0,5}[:=][ \t]{0,5})[\w.$-]{1,200}=[^\s;"'}]{0,4000}(?:;[ \t]{0,5}[\w.$-]{1,200}=[^\s;"'}]{0,4000}){0,200}/gi;
+/** A generated run of letters and digits standing alone: a key that is missing, one Clay calls invalid, or a part of a link's path. */
+const GENERATED = /(?<![A-Za-z0-9_~+=-])[A-Za-z0-9_~+=-]{16,4000}/g;
 
 /** `user:password@host`, with or without `https://` before it. One pass over each word. */
 const withoutLogins = (text: string) => text.replace(/[^\s"'<>]+/g, (word) => {
@@ -558,20 +565,36 @@ const withoutLogins = (text: string) => text.replace(/[^\s"'<>]+/g, (word) => {
   return at > 0 && word.slice(0, at).includes(":") && /[\w[]/.test(word[at + 1] ?? "") ? `${HIDDEN}${word.slice(at)}` : word;
 });
 
+/** `text` (as `plain` gives it) without what may sign in: a link's query, a login before a host, a field that holds a token, a generated key. Its lines stay. */
+const signedOut = (text: string): string => withoutLogins(text)
+  .replace(COOKIES, `$1${HIDDEN}`)
+  .replace(QUOTED_FIELD, (_all, name: string, _q, quote: string | undefined, value: string | undefined, end: string | undefined, alone: string | undefined) => (quote ? `${name}${quote}${hide(value!)}${end || quote}` : `${name}${hide(alone!)}`))
+  .replace(BARE_FIELD, (_all, name: string, _kind, value: string) => `${name}${hide(value)}`)
+  .replace(SPACED_FIELD, (_all, name: string, _q, value: string) => `${name}${hide(value)}`)
+  .replace(QUERY_VALUE, (_all, name: string, value: string) => `${name}${hide(value)}`)
+  .replace(GENERATED, (x) => (looksGenerated(x, 16) && !UUID.test(x) && !CLAY_ID.test(x) && !SALESFORCE_ID.test(x) ? HIDDEN : x));
+
 /**
- * An error Clay or a step gave, on one line and without what may sign in: the values of a link's query, a login before a
- * host, and the value of a header or field that holds a token. A step's error often repeats the call it made. Null when
- * something that looks like a secret is left even so, or when nothing is left to read.
+ * An error Clay or a step gave, on one line and without what may sign in: a step's error often repeats the call it made.
+ * Null when something that looks like a secret is left even so, or when nothing is left to read.
  */
 export function masked(text: string): string | null {
   // The escape codes go first, whole: without its escape character, a window title in one would read as words.
-  const said = withoutLogins(plain(text.replace(ESCAPES, "")))
-    .replace(COOKIES, `$1 ${HIDDEN}`)
-    .replace(QUOTED_FIELD, (_all, name: string, _q, quote?: string) => `${name}${quote ?? ""}${HIDDEN}${quote ?? ""}`)
-    .replace(BARE_FIELD, `$1${HIDDEN}`)
-    .replace(QUERY_VALUE, `$1${HIDDEN}`);
-  const shown = hideSecrets([oneLine(said)])[0] ?? null;
+  const shown = hideSecrets([oneLine(signedOut(plain(text.replace(ESCAPES, ""))))])[0] ?? null;
   return shown?.includes(HIDDEN) && !/[\p{L}\p{N}]/u.test(shown) ? null : shown;
+}
+
+/** The lines of a file, each as it is written, but without what may sign in and without control characters. As many lines as were given. */
+export function maskedLines(lines: readonly string[]): string[] {
+  const clean = lines.map((l) => visible(l.replaceAll("\t", "    ")));
+  let text = signedOut(plain(clean.join("\n")));
+  // What the rules for typed secrets still find goes too, wherever it stands; a line break in it stays.
+  for (let again = 0, found = findSecrets(text); found.length && again < 5; again++, found = findSecrets(text)) {
+    for (const x of [...found].sort((a, b) => b.start - a.start)) text = `${text.slice(0, x.start)}${text.slice(x.start, x.end).split("\n").map((part) => (part ? HIDDEN : "")).join("\n")}${text.slice(x.end)}`;
+  }
+  const out = text.split("\n");
+  // A line nothing was taken from keeps its own dashes and spaces.
+  return clean.map((l, i) => (out[i] === plain(l) ? l : out[i] ?? HIDDEN));
 }
 
 /** An error as it may be saved and shown: on one line, without control characters. What looks like a secret is never kept. */

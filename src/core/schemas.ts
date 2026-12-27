@@ -999,8 +999,6 @@ export const Verification = z.object({
     error: z.string().optional().catch(undefined),
     /** Written by the engine: that error holds what looks like a secret, so nothing of it is kept. */
     hidden: z.literal(true).optional().catch(undefined),
-    /** Written by the engine: the whole of what the approved files say where `line` stands. Gate B shows this, never `line`. */
-    asked: z.array(z.object({ file: z.enum(["plan.md", "contract.json"]), check: z.string().optional(), text: z.string() })).optional().catch(undefined),
   })).optional(),
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */

@@ -799,7 +799,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
       say(dim(`gate B hash ${gateB.hash}`));
       if (!replan && approval) say(dim(`approve with: ${forPerson(approval)}`));
     }
-    for (const l of gateReviewLines(f, play, "B", gateB)) say(block(l.text, "  "));
+    for (const l of gateReviewLines(f, play, "B", gateB, { planLines: Infinity })) say(block(l.text, "  "));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     for (const l of [...(play.liveNotes?.lines ?? []), ...(play.liveNotes?.unsure ?? [])]) say(`\n${play.liveNotes!.wrong ? red(block(l, "")) : yellow(block(l, ""))}`);
     const owed = [...owedLines(f, play), ...laterLines(f, play)];

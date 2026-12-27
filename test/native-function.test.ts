@@ -5,7 +5,7 @@ import { pathToFileURL } from "node:url";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
-import { confirmedOpening } from "../src/core/confirmed.ts";
+import { confirmedOpening, stopTexts } from "../src/core/confirmed.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -606,7 +606,8 @@ test("a function member that stopped as the plan asks, in a test Verify declared
   // The engine keeps the real error, for the person at Gate B to hold beside the line.
   const [stop] = json(ref, "verification.json").expectedStops;
   expect(stop.error).toContain(stop.says);
-  expect(confirmedOpening(t.f, loadPlay(t.f, ref)).join("\n")).toMatch(/says: "Code: `[^`]+`\. A domain that isn't text stops the step\.". The error it stopped with: "/);
+  expect(confirmedOpening(t.f, loadPlay(t.f, ref)).join("\n")).toMatch(/Does the plan ask for this stop\? .* The error it stopped with: ".*Verify quotes plan\.md line \d+/);
+  expect(stopTexts(t.f, loadPlay(t.f, ref), 40).join("\n")).toMatch(/> \d+ \| .*Code: `[^`]+`\. A domain that isn't text stops the step\./);
 }, 60_000);
 
 test("a function member whose latest node test failed isn't tested, though an earlier one passed (ORCHID-782)", async () => {

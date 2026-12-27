@@ -932,11 +932,11 @@ Verify declared a test in which a step was [meant to stop](/guides/running-plays
 |---|---|
 | `stopped with another error` | The step failed, but not in the way declared. That is a failure of the step |
 | `didn't stop in that run` | The step finished, so what the plan asks for didn't happen |
-| `"line" must quote, word for word, …` | The words don't stand in the plan's own text about that step (its list item, section or table row; a mention elsewhere doesn't count) or in the contract's check of exactly that step, or the whole sentence they stand in asks for no stop, or for the opposite ("must never stop the run", "leave it blank and go on") |
+| `"line" must quote, word for word, …` | The words don't stand in the plan's own text about that step (its list item, section or table row; a mention elsewhere doesn't count) or in the contract's check of exactly that step, or the sentence they stand in plainly asks for the opposite ("must never stop the run", "leave it blank and go on") |
 | `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
 | `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
 
-A declaration that holds is still only the agent's claim. Gate B shows it under "To check:", with the whole passage they stand in and the real error, because Greenware can't tell whether that error is the stop the plan means. Where part of the error is left out (`…`), or all of it because it holds what looks like a secret, the line prints the `gw clay workflows runs get` command that shows the run.
+A declaration that holds is still only the agent's claim, and Greenware can't judge whether the plan asks for the stop. Gate B asks you that under "To check:", with the real error, the plan's whole section with the quoted line marked, and every other line that names the step ([what it prints](/guides/running-plays#what-each-check-was-confirmed-by)). In the error and in the section, what may sign in (a token, a password, the values in a link) is left out as `…`. Where part of the error is left out, or all of it, the line prints the `gw clay workflows runs get` command that shows the run.
 
 Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
