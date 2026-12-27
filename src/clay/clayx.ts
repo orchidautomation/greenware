@@ -999,6 +999,8 @@ const PERSON_CONFIRMATION = new Set([
 /** What a stage's `runs bulk pause` may carry: runs by id, never a filter. */
 const BULK_PAUSE_FLAGS = new Set(["--run-id", "--dry-run", "--submission-id", "--intent"]);
 
+/** Commands that only name the runs they act on. */
+const NAMES_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs resume"]);
 /** Spend-class commands that only stop runs. */
 const STOPS_RUNS = new Set(["workflows runs pause", "workflows runs bulk pause", "workflows runs bulk stop"]);
 
@@ -1507,7 +1509,8 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 
   // Clay is started without this command's stdin, and gw couldn't check it for a value it had hidden.
-  if (!classified.help && classified.cls !== "read" && args.some((a) => a.trim() === "-" || /^--[a-z][a-z-]*=\s*-\s*$/.test(a))) {
+  // Pausing and resuming runs writes nothing into Clay, and has its own rule on which runs a call may name.
+  if (!classified.help && classified.cls !== "read" && !NAMES_RUNS.has(command) && args.some((a) => a.trim() === "-" || /^--[a-z][a-z-]*=\s*-\s*$/.test(a))) {
     return deny(EXIT_DENIED, "stdin_in_write", "`-` takes what to write from stdin, which Greenware can't check for a placeholder it put where Clay has a credential, so it isn't sent", {
       retryable: true,
       permittedStages: [],
@@ -1931,7 +1934,7 @@ function prepare(args: string[], o: ClayCallOptions, human?: HumanTestData): Pre
   }
 
   // A stage stops or resumes only runs its own play's calls started, never a client's: Clay must have named each one.
-  if (o.play && o.stage !== "human" && !classified.help && ["workflows runs pause", "workflows runs bulk pause", "workflows runs resume"].includes(command)) {
+  if (o.play && o.stage !== "human" && !classified.help && NAMES_RUNS.has(command)) {
     const bulk = command === "workflows runs bulk pause";
     const { given, positionals } = argParts(args, classified.path.length);
     const ids = bulk ? given.flatMap(([flag, id]) => (flag === "--run-id" ? [id] : [])) : [positionals[1] ?? ""];

@@ -24,7 +24,8 @@ import { blockedRequirements, keysLeftBlockedWithoutRuling, recordPrecedent, typ
 import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
 import { withPlayLease } from "./lease.ts";
-import { madeBefore, madeNow, missingFiles } from "./missing-files.ts";
+import { readyToCommit } from "../cli/private-files.ts";
+import { madeBefore, madeNow, missingFiles, writerOf } from "./missing-files.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -75,9 +76,31 @@ export function gateArtifacts(kind: Deliverable, gate: "A" | "B"): string[] {
   return GATE_ARTIFACTS[gate];
 }
 
-/** The stage a decision sends the play back to, or an earlier one when that stage needs a file that isn't here and the earlier one writes it. */
+/** The file of the approved plan that a stage before Plan writes and a save refuses (contacts, a key): only that stage can write it without them. */
+function refusedByGit(f: Factory, state: PlayState): { file: string; why: string; to: StageId } | null {
+  if (!f.config.saves || state.deliverable !== "workflow") return null;
+  const order = pipelineFor(state.deliverable).map((s) => s.id);
+  const early = gateArtifacts(state.deliverable, "A").map((x) => x.replace(/\?$/, "")).flatMap((file) => {
+    const to = writerOf(state.deliverable, file);
+    return to && order.indexOf(to) < order.indexOf("plan") && existsSync(join(playDir(f, state), file)) ? [{ file, to }] : [];
+  }).sort((a, b) => order.indexOf(a.to) - order.indexOf(b.to));
+  for (const x of early) {
+    const why = readyToCommit([{ path: `plays/${refString(state)}/${x.file}`, bytes: readFileSync(join(playDir(f, state), x.file)) }]).refused[0]?.why;
+    if (why) return { ...x, why };
+  }
+  return null;
+}
+
+/** The stage a decision sends the play back to, or an earlier one when that stage needs a file that isn't here, or that git can't have as it is, and the earlier one writes it. */
 function earlierWhenMissing(f: Factory, state: PlayState, back: StageId, report?: (line: string) => void): StageId {
   const gone = missingFiles(f, { ...state, stage: back, status: "ready" });
+  // At Gate A the person names the stage; from later on, "back to Plan" is all there is to say.
+  const refused = back === "plan" && state.stage !== "gate_a" ? refusedByGit(f, state) : null;
+  const order = pipelineFor(state.deliverable).map((s) => s.id);
+  if (refused && (!gone || order.indexOf(refused.to) <= order.indexOf(gone.to))) {
+    report?.(`Back to ${stageDef(refused.to).title}, before ${stageDef(back).title}: ${refused.file} ${refused.why}, so it can't be saved to git, and is written there`);
+    return refused.to;
+  }
   if (!gone || gone.to === back) return back;
   report?.(`Back to ${stageDef(gone.to, state.deliverable).title}, before ${stageDef(back, state.deliverable).title}: ${gone.files.join(", ")} ${gone.files.length === 1 ? "is" : "are"} missing here, and ${gone.files.length === 1 ? "is" : "are"} written there`);
   return gone.to;
@@ -283,7 +306,8 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
   const file = `approvals/${gate}.json`;
   const p = approvalPath(f, ref, gate);
   // Named before anything else: nothing was changed, and an approval doesn't stand without the file it covers.
-  const gone = missingFiles(f, loadPlay(f, ref));
+  // Without the signing secret nothing about the play can be read, and what follows says that.
+  const gone = hasFactorySecret(f.root) ? missingFiles(f, loadPlay(f, ref)) : null;
   if (gone) return gone.message;
   if (!existsSync(p)) return `Gate ${gate} isn't approved (no ${file}, which another computer may keep out of git); review and approve it: gw reopen ${where} --gate ${gate} --comment "approve again, ${file} isn't here"`;
   const raw = readRecord(p);

@@ -185,8 +185,6 @@ const printed = (message: string) => /gw (?:retry|reject|reopen) acme\/p-01(?: -
 function doAs(f: Factory, message: string): void {
   const command = printed(message);
   if (!command) throw new Error(`no command in: ${message}`);
-  const file = /plays\/acme\/p-01\/([\w./-]+)/.exec(message)?.[1];
-  if (message.includes("delete the file, then")) rmSync(join(playDir(f, ref), file!));
   for (const c of [...(/gw stop acme\/p-01 --comment "[^"]*"/.exec(message) ?? []), command]) {
     const r = type(f, c);
     if (r.code !== 0 && r.code !== 3) throw new Error(`${c}\nended with ${r.code}: ${r.said}\nafter: ${message}`);

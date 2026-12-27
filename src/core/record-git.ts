@@ -534,10 +534,7 @@ function wayOut(f: Factory, x: { path: string; why: string }): string {
   const read = gate && (gate === "B" || at > order.findIndex((s) => s.gate === "A"));
   if (!read || !writer || play.status === "done" || play.status === "retired") return `${byHand}. The play needs this file, so don't keep it out with .gitignore`;
   const again = againCommand(play, writer, `write ${file} again without names, addresses, phone numbers and keys`);
-  // Past Gate A, going back starts at Plan: the stages before it run again only for a file that is gone.
-  const stages = order.map((s) => s.id);
-  const first = play.stage !== "gate_a" && stages.indexOf(writer) < stages.indexOf("plan") ? `delete the file, then ` : "";
-  return `Gate ${gate} covers this file, so changing it by hand or keeping it out with .gitignore would stop the play. Have ${stageDef(writer, play.deliverable).title} write it again: ${first}${stop}${again}`;
+  return `Gate ${gate} covers this file, so changing it by hand or keeping it out with .gitignore would stop the play. Have ${stageDef(writer, play.deliverable).title} write it again: ${stop}${again}`;
 }
 
 /** Lines of answers.jsonl, or recipes of audience-recipes.json, each as one text, split into this play's and everyone else's. */
