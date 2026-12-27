@@ -13,7 +13,7 @@ import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { gateAList, previewAudienceChanges } from "../src/core/gate-asks.ts";
 import { renderDecisions, settledInClarify } from "../src/core/gate-decisions.ts";
-import { type GateDecision, decideGate, loadApproval, reopenGate, reviewGate } from "../src/core/gates.ts";
+import { type GateDecision, loadApproval, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
@@ -23,7 +23,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { App } from "../src/tui/App.tsx";
 import { detailLines } from "../src/tui/model.ts";
-import { approveShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 

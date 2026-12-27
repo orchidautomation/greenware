@@ -4,13 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SHARED_ARTIFACTS, sharedArtifactStamps, stageArtifactErrors, writeArtifact, writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance } from "../src/core/engine.ts";
-import { approvalPath, decideGate, loadApproval } from "../src/core/gates.ts";
+import { approvalPath, loadApproval } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory | undefined;
 let scratch: string | undefined;

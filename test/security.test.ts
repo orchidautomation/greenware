@@ -6,7 +6,7 @@ import { classify } from "../src/clay/classes.ts";
 import { clayx, EXIT_DENIED, unsafePathArg } from "../src/clay/clayx.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient, loadFactory } from "../src/core/factory.ts";
-import { decideGate, gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
+import { gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -14,7 +14,7 @@ import { setupProblem } from "../src/core/setup.ts";
 import { stageDisallowedTools } from "../src/runner/headless.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { CLAY_VERSION_LINE, type TempFactory, tempFactory, metered } from "./helpers.ts";
+import { decideConfirmed as decideGate, CLAY_VERSION_LINE, type TempFactory, tempFactory, metered } from "./helpers.ts";
 
 const MAIN = join(import.meta.dir, "..", "src", "cli", "main.ts");
 

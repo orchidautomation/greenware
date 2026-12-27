@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { gateCreditWarning } from "../src/core/checks.ts";
 import { costCapWarnings } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, gateHash } from "../src/core/gates.ts";
+import { gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -16,7 +16,7 @@ import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses; bun's 5 s default is too tight when the machine is busy.
 setDefaultTimeout(30_000);

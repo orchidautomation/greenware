@@ -8,7 +8,6 @@ import { join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { confirmedLines } from "../src/core/confirmed.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { checkOwedTodos, connectionIn, owedLines, owedTodos, readProvesIt, withOwedSection } from "../src/core/owed.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, savePlay } from "../src/core/play.ts";
@@ -19,7 +18,7 @@ import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { showJson } from "../src/cli/views.ts";
 import { nowLines } from "../src/tui/now.ts";
-import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);

@@ -158,7 +158,7 @@ gw approve acme/lookalikes-01 --gate A         # Build → Verify → Audit, sto
                                                # (no holdout: Gate B asks for a reason)
 gw show acme/lookalikes-01                     # Gate B: read verification.md
 gw approve acme/lookalikes-01 --gate B         # Publish (never launches sequences) → Document
-                                               # (no holdout data: add --accept-unverified '<reason>';
+                                               # (no holdout data: run the command gw show printed;
                                                #  no client standards yet: add --ack-no-standards)
 gw board                                       # or gw status
 ```
@@ -168,9 +168,9 @@ In [a practice factory](index.md#try-any-recipe-on-the-twin-first), skip the `gw
 <!-- walkthrough: practice-gates -->
 
 ```bash
-gw approve acme/lookalikes-01 --gate A --waive-gold 'practice run'
+gw approve acme/lookalikes-01 --gate A --waive-gold 'Going ahead without past results'
 gw show acme/lookalikes-01
-gw approve acme/lookalikes-01 --gate B --accept-unverified 'practice run' --ack-no-standards
+gw approve acme/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 ```
 
 ## Cost levers

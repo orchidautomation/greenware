@@ -34,10 +34,10 @@ import { playDamage } from "./inbox.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
-import { checkOwedTodos, owedTodos } from "./owed.ts";
+import { ackableTodos, checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
-import { isNoReason, reasonInDoubt, saysNoPastResults } from "./no-data.ts";
+import { saysNoPastResults } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, reachMark, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
 import { listedPlanErrors, ONE_VALUE, validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
@@ -45,12 +45,13 @@ import { writeNativeOps } from "./handoff.ts";
 import { saveSegment, segmentListErrors } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { carryingReviews, kept as keepIfPossible, onceRefused } from "./printed.ts";
-import { fitsNow, isAltered, isReady, listChanged, type ReadyFlag, readyFlag, readyReason } from "./ready-reason.ts";
+import { changesNothing, confirmToken, isConfirmed, type OwnReason, ownReasons, WITHOUT_RESULTS } from "./own-reason.ts";
+import { fitsNow, isReady, listChanged, type ReadyFlag, readyFlag, readyReason } from "./ready-reason.ts";
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
-import { describeSibling, liveSiblingsAtGateB } from "./live-workflows.ts";
+import { describeSibling, liveSiblingsAtGateB, recordedLiveSiblings } from "./live-workflows.ts";
 import { changedDecisions, changedParts, mostAtGate, numbersAtGate, shownAtGate, shownChanged } from "./shown.ts";
 import { decidedChanges, decidedKeys, decidedNow, decidedSinceLines, decidedSincePlan, howToCount } from "./decided.ts";
 import { numbersAtGateB } from "./plan-audiences.ts";
@@ -535,6 +536,11 @@ export interface GateDecision {
    * the board, covers exactly the words the person was shown and let stand, never ones typed after that.
    */
   asIs?: boolean | string[];
+  /**
+   * The person's second yes to a reason in their own words, after it was shown back (own-reason.ts): the value of
+   * `--confirm`, or, from the popup and the board, exactly the words they were shown and typed yes to. gw's own reasons need none.
+   */
+  confirmed?: string | string[];
   /** Lines the person approving should see as Gate A applies: replaced filters, both counts, a boundary tolerance. */
   report?: (line: string) => void;
   /** Called once Gate B is approved without a hash: which review that covered, to say after the decision. Without this it goes to `report`. */
@@ -844,8 +850,10 @@ type ApprovalFlags = Partial<Omit<GateDecision, "gate" | "decision" | "comment">
  * the flags whose value gw may have settled since (a reused reason, a to-do it names). Any other flag, one gw takes on
  * later included, goes along as typed.
  */
-function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, words?: string, asIs = true): string {
+function approveCommand(f: Factory, state: PlayState, gate: "A" | "B", d: ApprovalFlags, words?: string, asIs = true): string {
   const text = (value: string | undefined) => (value?.trim() ? [quoteArg(oneLine(value))] : []);
+  // Only reasons the person already said yes to go along confirmed; any other is shown back when the command is run.
+  const reasons = d.confirmed === undefined || !d.expectedArtifactHash ? [] : ownReasons(d);
   const own: Record<string, readonly string[]> = {
     gate: [gate], comment: text(words && asTyped(words)),
     // A reason taken again with --reuse-waive-gold is written out.
@@ -853,6 +861,7 @@ function approveCommand(state: PlayState, gate: "A" | "B", d: ApprovalFlags, wor
     "ack-no-standards": d.ackNoStandards ? [""] : [], ...Object.fromEntries(Object.entries({
       "ack-live": d.ackLive, "ack-todo": d.ackTodos, "allow-table": d.allowTables, "update-audience": d.updateAudiences,
       "waive-field-budget": d.waiveFieldBudget ? [d.waiveFieldBudget] : [], "waive-field-map": d.waiveFieldMap ? [d.waiveFieldMap] : [], expect: d.expectedArtifactHash ? [d.expectedArtifactHash] : [],
+      confirm: reasons.length ? [confirmToken(f, state, gate, d.expectedArtifactHash!, reasons)] : [],
     }).map(([flag, values]) => [flag, (values ?? []).map((v) => (/^[\w.:/-]+$/.test(v) ? v : quoteArg(oneLine(v))))])),
   };
   const settled = Object.entries(own).flatMap(([flag, values]) => values.map((v) => ` --${flag}${v && ` ${v}`}`)).join("");
@@ -1499,9 +1508,11 @@ function wordsWithout(f: Factory, state: PlayState, words: string): { without: s
 /**
  * A refusal of the words beside a reason for missing past results keeps that reason. Where none was given, the refusal
  * says what to type and ends in the command that goes ahead without that data, so whatever a person wrote about it, one
- * more step takes them on. Their own words are the reason in it, unless they ask something, or say no or wait.
+ * more step takes them on. The reason in it is gw's own, which says only what the person does.
  */
-function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string, without: string[], flags: ApprovalFlags): WordsRefused {
+function besideGold(f: Factory, state: PlayState, gate: "A" | "B", e: WordsRefused, typed: string, without: string[], flags: ApprovalFlags): WordsRefused {
+  // Only Gate A takes that reason: at Gate B the plan is built, and the checks without data are named there.
+  if (gate === "B") return e;
   const ids = withoutGold(f, state);
   const commands = e.message.slice(e.why.length + 1);
   if (without.length) return new WordsRefused(e.why, commands, typed, e.canStand, { ...e.parts, settled: [...without, ...e.parts.settled], means: [goldMeans(ids), ...e.parts.means] }, e.isReason);
@@ -1511,35 +1522,14 @@ function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string
   // Words that are, or could be, a ruling are not about this data.
   const about = e.parts.left.filter((line) => !numberedAs(line));
   if (!about.length || about.length < e.parts.left.length || e.parts.asked.length) return new WordsRefused(why, commands, e.words, e.canStand, parts, e.isReason);
-  const said = about.join("; ");
-  const reason = isNoReason(said) || about.some((x) => isNoReason(x) || asksToWait(x)) || isBareAcknowledgement(said) || isPlaceholder(said) ? null : said;
   const open = openDecisions(f, state).filter((d) => e.parts.open.includes(d.name));
   const comment = [...e.parts.settled, ...open.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].join("\n");
-  const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_PAST_RESULTS }, comment || undefined, flags.asIs === true);
-  return new WordsRefused(why, `${commands} ${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them"}: ${go}`, e.words, e.canStand, parts, e.isReason);
+  const go = approveCommand(f, state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: WITHOUT_RESULTS }, comment || undefined, flags.asIs === true);
+  return new WordsRefused(why, `${commands} If you have no past results to check the play against, this goes ahead without them: ${go}`, e.words, e.canStand, parts, e.isReason);
 }
 
-const NO_PAST_RESULTS = "We have no past results";
-const aboutGold = (ids: readonly string[]): string => `This plan would check itself against a list of past results (${ids.join(", ")}), and none is on file. If you have none, say so: type "${NO_PAST_RESULTS}".`;
+const aboutGold = (ids: readonly string[]): string => `This plan would check itself against a list of past results (${ids.join(", ")}), and none is on file. If you have none, say so: type "We have no past results".`;
 const goldMeans = (ids: readonly string[]): string => `the past results to check the play against (${ids.join(", ")}) → it goes ahead without them, and Gate B says why`;
-
-/** A `--waive-gold` that asks something, or says no or wait, is no reason: nothing goes ahead on it. */
-function refuseNoGoldReason(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags): void {
-  const reason = d.waiveGold?.trim();
-  const not = reason ? isNoReason(reason) : null;
-  if (!reason || !not || linesOf(reason).every((line) => letStand(d.asIs, line))) return;
-  refuseUnapprovable(f, state, "A");
-  const all = withMissingConsents(f, state, "A", flags);
-  const ids = withoutGold(f, state);
-  throw new WordsRefused(
-    `Nothing was approved: --waive-gold "${oneLine(reason)}" ${not === "question" ? "asks something" : "says no, or to wait"}, and approving ${approvingDoes(state, "A")}. ${ids.length ? aboutGold(ids) : ""}${all.also}`.trim(),
-    `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: NO_PAST_RESULTS }, d.comment, d.asIs === true)}. To send it back: ${rejectCommand(state, "A", "", flags)}.`,
-    reason,
-    true,
-    undefined,
-    true,
-  );
-}
 
 /**
  * The one reading of an approval's words, for the CLI, the popup and the board (ORCHID-756). A comment is a yes only when
@@ -1554,7 +1544,7 @@ function readApproval(f: Factory, state: PlayState, gate: "A" | "B", comment: st
   const sort = (pending: PendingRulings, maybe: OpenDecision[] = []): SortedWords & { open: OpenDecision[] } => {
     const open = gate === "A" ? [...openDecisions(f, state, pending), ...maybe] : [];
     const sorted = sortWords(state, yes ? "" : words, pending, open, flags.asIs);
-    if (sorted.unsettled.length || sorted.refused.length) throw besideGold(f, state, wordsRefused(f, state, gate, words, sorted, open, pending, flags), typed, without, flags);
+    if (sorted.unsettled.length || sorted.refused.length) throw besideGold(f, state, gate, wordsRefused(f, state, gate, words, sorted, open, pending, flags), typed, without, flags);
     return { ...sorted, open };
   };
   // Any audience cut may turn out to be empty; nothing else that can be ruled on depends on Clay.
@@ -1639,7 +1629,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const others = sorted.rest.filter((l) => !sorted.unsettled.some((u) => u.line === l) && !sorted.twice.includes(l));
     return new WordsRefused(
       `Nothing was approved${elsewhere ? `. ${elsewhere} ` : ": "}${what ? `${what}, so ` : ""}${what || !elsewhere ? names.join(" and ") : names.join(" and ").replace(/^question/, "Question")} still need${names.length === 1 ? "s" : ""} your decision, and approving ${approvingDoes(state, gate)}.${still}`,
-      `To approve, put your decision in: ${approveCommand(state, gate, flags, finish([...sorted.rulings, ...others]), flags.asIs === true)}. To send it back: ${rejectCommand(state, gate, "", flags)}.`,
+      `To approve, put your decision in: ${approveCommand(f, state, gate, flags, finish([...sorted.rulings, ...others]), flags.asIs === true)}. To send it back: ${rejectCommand(state, gate, "", flags)}.`,
       words,
       false,
       { ...settled, left: sorted.rest },
@@ -1664,7 +1654,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const filled = missing.length > asks.length;
     return new WordsRefused(
       `Nothing was approved: ${problem}, and approving ${approvingDoes(state, gate)}.${still}`,
-      `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""} To send it back with your words: ${rejectCommand(state, gate, typed, flags)}.`,
+      `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(f, state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""} To send it back with your words: ${rejectCommand(state, gate, typed, flags)}.`,
       typed,
       canStand,
       { ...settled, left: sorted.refused },
@@ -1675,7 +1665,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const bare = words && !flags.asIs && isBareAcknowledgement(words) ? `A ruling needs more than an acknowledgement (got "${oneLine(words)}"). ` : "";
     return new WordsRefused(
       `${bare}Gate A has decisions only you can make: ${describePending(pending, open)}. Nothing was approved.${still}`,
-      `To approve, ${missing.length > asks.length ? `${sorted.rulings.length ? "keeping your rulings and " : ""}taking the recommendation where you gave no ruling` : "put your decision in"}: ${approveCommand(state, gate, flags, finish([...sorted.rulings, ...sorted.rest]), flags.asIs === true)}. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject ${refString(state)} --gate A${goOnWords(flags.vouched?.typed)} --comment "<what to change>".`,
+      `To approve, ${missing.length > asks.length ? `${sorted.rulings.length ? "keeping your rulings and " : ""}taking the recommendation where you gave no ruling` : "put your decision in"}: ${approveCommand(f, state, gate, flags, finish([...sorted.rulings, ...sorted.rest]), flags.asIs === true)}. Change any answer first: --comment "<number or key>: <your ruling>". To replan instead: gw reject ${refString(state)} --gate A${goOnWords(flags.vouched?.typed)} --comment "<what to change>".`,
       words,
       false,
       { ...settled, left: sorted.rest },
@@ -1706,7 +1696,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest])))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words, flags)}.`,
+    `To approve exactly what the gate shows, ${what}: ${approveCommand(f, state, gate, flags, inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest])))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words, flags)}.`,
     words,
     canStand,
     { ...settled, left: sorted.refused },
@@ -1738,17 +1728,68 @@ function asShown(f: Factory, state: PlayState, gate: "A" | "B", flags: ApprovalF
   return { flags: { ...flags, expectedArtifactHash: now.hash }, shown: now.list ? coveredLines(now.list, { ...flags, repsNamed }) : [] };
 }
 
-/** The approval's flags with a yes to each consent Gate A still needs, and the sentence that says what those are: a refusal names all of it, and its command settles all of it. */
+/**
+ * What an approval of Gate B still lacks, for a refusal whose command settles all of it: a yes to each open check, to-do
+ * and workflow by name, bound to the review they were shown. Clay is asked only when nobody was shown one: the review is
+ * then printed with the refusal. Should Clay show something else by the time the command is run, that is refused and shown.
+ */
+function withMissingAtB(f: Factory, state: PlayState, given: ApprovalFlags): { flags: ApprovalFlags; also: string } {
+  const flags: ApprovalFlags = { ...given };
+  const needs: string[] = [];
+  const first: string[] = [];
+  if (state.deliverable === "workflow" || buildsFunction(state.deliverable)) {
+    const coverage = gateBCoverage(f, state);
+    const open = needsReason(coverage);
+    if (open["--accept-failed"].length && !given.acceptFailed?.trim()) {
+      flags.acceptFailed = readyReason("--accept-failed", open["--accept-failed"]);
+      needs.push(`${open["--accept-failed"].join(", ")}, which failed (--accept-failed)`);
+    }
+    if (open["--accept-unverified"].length && !given.acceptUnverified?.trim()) {
+      flags.acceptUnverified = readyReason("--accept-unverified", open["--accept-unverified"]);
+      needs.push(`${open["--accept-unverified"].join(", ")}, not confirmed on real records: ${acceptanceWhy(coverage).join("; ")} (--accept-unverified)`);
+    }
+  }
+  if (state.deliverable === "workflow") {
+    if (gateBStandards(f, state).requiresAck && !given.ackNoStandards) {
+      flags.ackNoStandards = true;
+      needs.push("publishing without client standards, because none applies to this plan (--ack-no-standards)");
+    }
+    const live = recordedLiveSiblings(f, state).filter((x) => !given.ackLive?.includes(x.id));
+    if (live.length) {
+      flags.ackLive = [...(given.ackLive ?? []), ...live.map((x) => x.id)];
+      needs.push(`${live.map(describeSibling).join("; ")} staying live next to this one (--ack-live)`);
+    }
+    const todos = ackableTodos(f, state).filter((x) => !given.ackTodos?.includes(x.key));
+    if (todos.length) {
+      flags.ackTodos = [...(given.ackTodos ?? []), ...todos.map((x) => x.key)];
+      needs.push(`publishing without ${todos.map((x) => `${x.key} (${x.what}; until then: ${x.without})`).join(" and ")} (--ack-todo)`);
+    }
+    // No yes gets past a value only they have.
+    first.push(...owedTodos(f, state).filter((x) => x.holds && x.needsValue).map((x) => x.command));
+  }
+  const also = () => `${first.length ? ` Nothing publishes until you have run: ${first.join(" && ")}.` : ""}${needsByName(needs)}`;
+  const shown = asShown(f, state, "B", flags).flags;
+  if (shown.expectedArtifactHash) return { flags: shown, also: also() };
+  const now = gateBNow(f, state, { ...flags, gate: "B", decision: "approved" });
+  return "lines" in now ? { flags: { ...flags, expectedArtifactHash: now.hash }, also: `\n${now.lines.join("\n")}\n${also()}` } : { flags, also: also() };
+}
+const needsByName = (needs: readonly string[]): string =>
+  needs.length ? ` It also needs your yes to ${needs.length === 1 ? "one thing" : `${needs.length} things`} by name, which the command below gives: ${needs.join("; ")}.` : "";
+
+/** The approval's flags with a yes to each consent the gate still needs, and the sentence that says what those are: a refusal names all of it, and its command settles all of it. */
 function withMissingConsents(f: Factory, state: PlayState, gate: "A" | "B", given: ApprovalFlags): { flags: ApprovalFlags; also: string } {
+  // The popup and the board read the words before they decide (no `confirmed` yet): they ask for each thing themselves, and print no command.
+  if (gate === "B" && given.confirmed === undefined) return { flags: asShown(f, state, gate, given).flags, also: "" };
+  if (gate === "B") return withMissingAtB(f, state, given);
   const { flags, shown } = asShown(f, state, gate, given);
   // The command holds the hash of a review this refusal may be the first to show, so what a review names is named here.
   const all = [...(given.expectedArtifactHash ? [] : decidedSinceLines(f, state, gate).map((l) => l.text)), ...shown];
   const covers = all.length ? ` A yes here also covers this:\n${all.join("\n")}\n` : "";
-  const missing = gate === "A" ? missingConsents(consentAsks(f, state), flags) : [];
+  const missing = missingConsents(consentAsks(f, state), flags);
   if (!missing.length) return { flags, also: covers };
   return {
     flags: { ...flags, ...withConsents(missing, flags) },
-    also: `${covers} It also needs your yes to ${missing.length === 1 ? "one thing" : `${missing.length} things`} by name, which the command below gives: ${missing.map((a) => `${a.text} (${a.flag!.name})`).join("; ")}.`,
+    also: `${covers}${needsByName(missing.map((a) => `${a.text} (${a.flag!.name})`))}`,
   };
 }
 
@@ -1777,7 +1818,7 @@ function notShown(f: Factory, state: PlayState, d: GateDecision, given: Approval
       ...(d.expectedArtifactHash ? [] : decidedSinceLines(f, state, "A").map((l) => l.text)),
       ...named.map((a) => `- ${a.text}`),
       ...shown,
-      ...eitherWay(state, n === 1 && !shown.length, approveCommand(state, "A", { ...flags, ...withConsents(named, flags) }, d.comment, d.asIs === true)),
+      ...eitherWay(state, n === 1 && !shown.length, approveCommand(f, state, "A", { ...flags, ...withConsents(named, flags) }, d.comment, d.asIs === true)),
     ].join("\n"),
   );
 }
@@ -1844,7 +1885,7 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
   if (d.gate === "B" && (keys.length || moved.length) && !files.length && isGateApproved(f, state, "A")) {
     const review = reviewInRefusal(f, state, "B");
     const standards = noStandards(f, state, d);
-    const command = approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
+    const command = approveCommand(f, state, "B", { ...d, ...standards.flags, expectedArtifactHash: review.hash }, d.comment, d.asIs === true);
     throw new ListChanged(why, [why, ...standards.also, "Nothing was approved. The review now:", ...gateReviewLines(f, state, "B", review).map((l) => l.text), `If you want it live as it is${count ? ", without that decision in it" : ""}: ${command}`].join("\n"), command);
   }
   if (d.gate === "B" || gateAArtifactProblem(f, state, state)) throw new ListChanged(why, [`${why} ${again}`, ...notSaved(d)].join("\n"));
@@ -1855,7 +1896,7 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
 function gateANow(f: Factory, state: PlayState, d: GateDecision, why: string, news: string[], whole = why): ListChanged {
   const { hash, list } = reviewInRefusal(f, state, "A");
   const words = takesRecommendations(d.comment) ? undefined : "<your rulings on the list above>";
-  const command = gateACommand(state, list!.asks, hash, words, d.waiveGold, d.vouched);
+  const command = gateACommand(f, state, list!.asks, hash, words, { waiveGold: d.waiveGold, confirmed: d.confirmed, vouched: d.vouched });
   return new ListChanged(why, [`${whole} This is what it needs now:`, ...notSaved(d), ...news, ...askLines(list!).map((l) => l.text), ...eitherWay(state, false, command)].join("\n"), command);
 }
 
@@ -1876,13 +1917,13 @@ const listsSteps = (f: Factory, state: PlayState, d: Pick<GateDecision, "gate" |
   d.gate === "B" && d.decision === "approved" && (state.deliverable === "workflow" || buildsFunction(state.deliverable)) && !!snapshotOf(f, state)?.workflowId;
 
 /** The one command that approves Gate A as its list stands: a yes to every consent and, for every decision, its recommendation, or a place for the person's ruling where there is none. */
-export function gateACommand(state: PlayState, asks: readonly GateAsk[], hash: string, words = rulingsFor(asks), waiveGold?: string, vouched?: GateDecision["vouched"]): string {
-  return approveCommand(state, "A", { ...withConsents(asks), waiveGold, vouched, expectedArtifactHash: hash }, words || undefined, false);
+export function gateACommand(f: Factory, state: PlayState, asks: readonly GateAsk[], hash: string, words = rulingsFor(asks), given: Pick<GateDecision, "waiveGold" | "confirmed" | "vouched"> = {}): string {
+  return approveCommand(f, state, "A", { ...withConsents(asks), ...given, expectedArtifactHash: hash }, words || undefined, false);
 }
 
 /**
  * A reason gw wrote for a printed command counts only for the checks it names: once others are open, it is refused with
- * the command for those. Somebody's own words are left to refuseReasonInDoubt.
+ * the command for those. Somebody's own words are left to showReasonBack.
  */
 function refuseChangedList(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags): void {
   const typed: [ReadyFlag, "acceptUnverified" | "acceptFailed"][] = [["--accept-unverified", "acceptUnverified"], ["--accept-failed", "acceptFailed"]];
@@ -1896,22 +1937,61 @@ function refuseChangedList(f: Factory, state: PlayState, d: GateDecision, flags:
   const [flag, key] = changed;
   const reasons = Object.fromEntries(typed.map(([x, k]) => [k, open[x].length ? (d[k]?.trim() && !ours.some(([, o]) => o === k) ? d[k] : readyReason(x, open[x])) : undefined]));
   const besides = typed.filter(([x, k]) => k !== key && open[x].length && !d[k]?.trim()).map(([x]) => ` The command also accepts ${open[x].join(", ")}, ${x === "--accept-failed" ? "which failed" : "which nothing confirmed on real records"}.`).join("");
-  throw listChanged(flag, d[key]!, open[flag], flag === "--accept-unverified" ? acceptanceWhy(coverage) : [], approveCommand(state, "B", { ...asShown(f, state, "B", flags).flags, ...reasons }, d.comment, d.asIs === true), besides);
+  // The review they read is another one too: the command carries the hash of the one there is now, so it is shown with it.
+  const now = gateBNow(f, state, d);
+  const moved = "lines" in now ? `\n${now.lines.join("\n")}\n` : "";
+  throw listChanged(flag, d[key]!, open[flag], flag === "--accept-unverified" ? acceptanceWhy(coverage) : [], approveCommand(f, state, "B", { ...asShown(f, state, "B", flags).flags, ...("lines" in now ? { expectedArtifactHash: now.hash } : {}), ...reasons }, d.comment, d.asIs === true), `${besides}${moved}`);
 }
 
-/** A typed reason to approve past a gap that could mean "not yet", "only some of it" or "no" is refused like a comment. */
-function refuseReasonInDoubt(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags, flag: ReadyFlag, reason: string | undefined): void {
-  if (!reason?.trim() || !(reasonInDoubt(reason) || isAltered(flag, reason)) || linesOf(reason).every((line) => letStand(d.asIs, line))) return;
+/**
+ * A reason in the person's own words is shown back once, with what it doesn't do, and counts only once they said yes to
+ * it (own-reason.ts). Whatever the words are: gw doesn't guess which of them mean a limit, a wait or a no.
+ */
+function showReasonBack(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags, own: readonly OwnReason[]): never {
+  if (d.byRuling) throw new FactoryError(`${own.map((x) => x.flag).join(" and ")} takes a reason only on your own approval, once you have seen it shown back`);
   refuseUnapprovable(f, state, d.gate);
-  const all = withMissingConsents(f, state, d.gate, flags);
-  throw new WordsRefused(
-    `Nothing was approved: ${flag} "${oneLine(reason)}" could mean a wait, a limit or a no, and approving ${approvingDoes(state, d.gate)}.${all.also}`,
-    `To approve exactly what the gate shows, with that reason on record: ${approveCommand(state, d.gate, all.flags, d.comment)}. To send it back with your words: ${rejectCommand(state, d.gate, reason, flags)}.`,
-    reason,
-    true,
-    undefined,
-    true,
+  const { flags: all, also } = withMissingConsents(f, state, d.gate, { ...flags, confirmed: [] });
+  const said = own.map((x) => `${x.flag} "${shownBack(x.words, 400)}"`).join(" and ");
+  throw new FactoryError(
+    `Nothing was approved yet. ${own.length === 1 ? "This is your reason" : "These are your reasons"}: ${said}. ${changesNothing(d.gate)}${also}\n` +
+      `If you want that, this is your yes, with ${own.length === 1 ? "that reason" : "those reasons"} on record: ${approveCommand(f, state, d.gate, all, d.comment, d.asIs === true)}. To leave it unapproved, run nothing. To send it back with your words: ${rejectCommand(state, d.gate, own[0]!.words, flags)}.`,
   );
+}
+
+/**
+ * Gate B's review as it stands, when it isn't the one this approval is about: what changed, and the review itself, for
+ * the refusal to print, with the hash that approves it. Else which review the approval covers.
+ */
+function gateBNow(f: Factory, state: PlayState, d: GateDecision): { covers?: CoveredReview } | { hash: string; lines: string[] } {
+  if (listsSteps(f, state, d)) {
+    // One a kill cut short was held against all else it showed before this, so here only its steps are.
+    const read = d.recorded ? reviewRead(f, state, "B", d.expectedArtifactHash)?.bound : undefined;
+    const compared = comparedSteps(f, state, read ?? readGate(f, state, "B").hash, d.expectedArtifactHash);
+    if (!compared) return {};
+    if ("covers" in compared) return { covers: compared.covers };
+    const files = readGate(f, state, "B");
+    const preview: GatePreview = { hash: compared.hash, files: files.files, at: nowIso(), decided: files.decided, numbers: numbersShown(f, state, "B"), bound: files.hash };
+    onceRefused(() => {
+      compared.printed();
+      keepPreview(f, state, "B", preview);
+    });
+    return {
+      hash: compared.hash,
+      lines: [
+        compared.first ? `${UNSEEN}${compared.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
+        ...compared.changed.map((x) => `- ${x}`),
+        ...noStandards(f, state, d).also,
+        "The review now:",
+        ...(compared.first ? gateReviewLines(f, state, "B", { steps: compared.list }) : [...staysOffLines(compared.list), ...draftStepLines(compared.list)]).map((l) => l.text),
+      ],
+    };
+  }
+  if (d.expectedArtifactHash !== undefined) return {};
+  // No step to list, and still nobody approves what they weren't shown.
+  const last = previews(f, state, "B")[0];
+  if ((last?.bound ?? last?.hash) === readGate(f, state, "B").hash) return { covers: { hash: last!.hash, at: last!.at } };
+  const { hash } = reviewInRefusal(f, state, "B");
+  return { hash, lines: [last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN, ...noStandards(f, state, d).also, "The review now:", ...gateReviewLines(f, state, "B").map((l) => l.text)] };
 }
 
 /** What an approval's words do once it is recorded, in the words every surface shows. */
@@ -2323,19 +2403,22 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     requireSpecific(d.comment!, sayWhatIsWrong("reject", ref, d.gate, d.vouched?.typed));
   }
   // Only what they typed now: a reason kept from an earlier approval is on the list, and a command doesn't say it for them.
-  let flags: ApprovalFlags = { ...d, waiveGold: d.waiveGold === undefined ? undefined : waiveGold };
+  const reasons = { waiveGold: d.waiveGold === undefined ? undefined : waiveGold, acceptUnverified: d.acceptUnverified, acceptFailed: d.acceptFailed };
+  for (const [reason, flag] of [[reasons.waiveGold, "--waive-gold"], [reasons.acceptUnverified, "--accept-unverified"], [reasons.acceptFailed, "--accept-failed"]] as const) if (reason !== undefined) requireSubstance(reason, flag);
+  // From here on: set once the person said yes to every reason of their own, so a command printed below keeps that yes.
+  const own = ownReasons(reasons);
+  d = { ...d, confirmed: d.recorded || isConfirmed(f, state, d, own) ? (d.confirmed ?? []) : undefined };
+  let flags: ApprovalFlags = { ...d, waiveGold: reasons.waiveGold };
   // The numbers the person read, before anything below counts again: the record says they saw these, and no others.
   const opened = d.decision === "approved" && !d.recorded ? reviewRead(f, state, d.gate, d.expectedArtifactHash) : undefined;
   const printed = d.decision === "approved" && !d.recorded ? opened?.numbers ?? numbersShown(f, state, d.gate) : undefined;
   // Before their words are read: words about another list mean nothing here.
   if (d.decision === "approved" && !d.byRuling && !d.recorded) refuseIfMoved(f, state, d);
   if (d.decision === "approved" && !d.byRuling) {
-    // --waive-gold approves nothing past a result, and Gate B still asks. It says why data is missing, so any reason is kept as typed.
-    refuseNoGoldReason(f, state, d, flags);
     refuseChangedList(f, state, d, flags);
-    refuseReasonInDoubt(f, state, d, flags, "--accept-unverified", d.acceptUnverified);
-    refuseReasonInDoubt(f, state, d, flags, "--accept-failed", d.acceptFailed);
   }
+  // One being finished was signed after its second yes. Any other reason in their own words needs one, whoever approves.
+  if (d.decision === "approved" && !d.recorded && d.confirmed === undefined) showReasonBack(f, state, d, flags, own);
   // A standing --approve was read when it was given. A cut that just became empty still declines it.
   let read = d.decision === "approved" ? readApproval(f, state, d.gate, d.comment, d.byRuling ? { asIs: true, byRuling: true } : flags) : null;
   const without = read?.without ?? [];
@@ -2370,7 +2453,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     // Counts that only just became empty stay recorded, so the person is shown them; else the play is left as it was.
     if (!live?.justEmptied.length) live?.forget();
     else reviewInRefusal(f, state, d.gate);
-    throw besideGold(f, state, wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags), everything, without, flags);
+    throw besideGold(f, state, d.gate, wordsRefused(f, state, d.gate, d.comment?.trim() ?? "", read, read.open, pending, flags), everything, without, flags);
   }
   // Who a client's reps are is saved on the client's own private list. From here on the approval says only that the list is used.
   const typed = d.comment;
@@ -2382,9 +2465,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     rulings = d.byRuling ? [] : read.rulings;
     decided = d.byRuling ? [] : ruledOn(read);
   }
-  if (d.waiveGold !== undefined && waiveGold !== undefined) requireSubstance(waiveGold, "--waive-gold");
-  if (d.acceptUnverified !== undefined) requireSubstance(d.acceptUnverified, "--accept-unverified");
-  if (d.acceptFailed !== undefined) requireSubstance(d.acceptFailed, "--accept-failed");
   if (d.gate === "A" && d.decision === "approved") {
     const left = keysLeftBlockedWithoutRuling(f, ref, rulings.join("\n"));
     if (left.length) {
@@ -2443,7 +2523,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       },
       showInstead: (now) => {
         noteAudienceChanges(f, state, now);
-        return approveCommand(state, "A", { ...flags, expectedArtifactHash: reviewInRefusal(f, state, "A").hash, updateAudiences: [...new Set([...(d.updateAudiences ?? []), ...now.map((c) => c.id)])] }, typed, d.asIs === true);
+        return approveCommand(f, state, "A", { ...flags, expectedArtifactHash: reviewInRefusal(f, state, "A").hash, updateAudiences: [...new Set([...(d.updateAudiences ?? []), ...now.map((c) => c.id)])] }, typed, d.asIs === true);
       },
     }));
   }
@@ -2481,7 +2561,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     if (open.length) {
       const them = open.length === 1 ? "it" : "them";
       throw new FactoryError(
-        `Gate B: ${open.length === 1 ? "another workflow" : "other workflows"} of this client would stay live next to this one: ${open.map(describeSibling).join("; ")}. Greenware cannot unpublish: unpublish ${them} in Clay and approve again, or approve with ${open.map((s) => `--ack-live ${s.id}`).join(" ")} to keep ${them} live.${acked.size ? ` The whole command: ${approveCommand(state, "B", { ...asShown(f, state, "B", flags).flags, ackLive: siblings.map((s) => s.id) }, d.comment, d.asIs === true)}` : ""}`,
+        `Gate B: ${open.length === 1 ? "another workflow" : "other workflows"} of this client would stay live next to this one: ${open.map(describeSibling).join("; ")}. Greenware cannot unpublish: unpublish ${them} in Clay and approve again, or approve with ${open.map((s) => `--ack-live ${s.id}`).join(" ")} to keep ${them} live.${acked.size ? ` The whole command: ${approveCommand(f, state, "B", { ...asShown(f, state, "B", flags).flags, ackLive: siblings.map((s) => s.id) }, d.comment, d.asIs === true)}` : ""}`,
       );
     }
     if (siblings.length) acknowledgedLive = siblings.map((s) => ({ id: s.id, name: s.name, reasons: s.reasons }));
@@ -2510,48 +2590,12 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // Said together with a review they haven't seen, so that both take one more try and not two.
   const standards = noStandards(f, state, d);
   let covers: CoveredReview | undefined;
-  if (coversSteps) {
+  if (d.gate === "B" && d.decision === "approved") {
     // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't
     // shown. Last of all the checks, so a refusal for a missing flag never costs a second look.
-    // One a kill cut short was held against all else it showed above, so here only its steps are.
-    const read = d.recorded ? reviewRead(f, state, "B", d.expectedArtifactHash)?.bound : undefined;
-    const compared = comparedSteps(f, state, read ?? readGate(f, state, "B").hash, d.expectedArtifactHash);
-    if (compared && "covers" in compared) covers = compared.covers;
-    else if (compared) {
-      const refused = compared;
-      const files = readGate(f, ref, "B");
-      const preview: GatePreview = { hash: refused.hash, files: files.files, at: nowIso(), decided: files.decided, numbers: numbersShown(f, state, "B"), bound: files.hash };
-      onceRefused(() => {
-        refused.printed();
-        keepPreview(f, ref, "B", preview);
-      });
-      throw new FactoryError(
-        [
-          refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
-          ...refused.changed.map((x) => `- ${x}`),
-          ...standards.also,
-          "The review now:",
-          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list)]).map((l) => l.text),
-          `If that is what you want live: ${approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
-        ].join("\n"),
-      );
-    }
-  } else if (d.gate === "B" && d.decision === "approved" && d.expectedArtifactHash === undefined) {
-    // No step to list, and still nobody approves what they weren't shown.
-    const last = previews(f, ref, "B")[0];
-    if ((last?.bound ?? last?.hash) !== readGate(f, ref, "B").hash) {
-      const { hash } = reviewInRefusal(f, ref, "B");
-      throw new FactoryError(
-        [
-          last ? "Gate B: nothing was approved, because it changed since the review last shown." : UNSEEN,
-          ...standards.also,
-          "The review now:",
-          ...gateReviewLines(f, state, "B").map((l) => l.text),
-          `If that is what you want live: ${approveCommand(state, "B", { ...d, ...standards.flags, expectedArtifactHash: hash }, d.comment, !!d.asIs)}`,
-        ].join("\n"),
-      );
-    }
-    covers = { hash: last!.hash, at: last!.at };
+    const now = gateBNow(f, state, d);
+    if ("lines" in now) throw new FactoryError([...now.lines, `If that is what you want live: ${approveCommand(f, state, "B", { ...d, ...standards.flags, expectedArtifactHash: now.hash }, d.comment, !!d.asIs)}`].join("\n"));
+    covers = now.covers;
   }
   if (standards.refusal) throw new FactoryError(standards.refusal);
   // After the reading above, so it judges the draft as Clay shows it now.

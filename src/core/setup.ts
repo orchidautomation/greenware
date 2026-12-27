@@ -464,7 +464,7 @@ export interface ApprovalStep {
   /** The reason gw writes itself, naming exactly what is accepted: typing accept gives it. */
   ready?: string;
   /** What it adds to the approval. */
-  gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "ackLive" | "ackNoStandards">;
+  gives: (typed: string) => Pick<GateDecision, "waiveGold" | "waiveFieldMap" | "waiveFieldBudget" | "updateAudiences" | "ackTodos" | "allowTables" | "acceptFailed" | "acceptUnverified" | "confirmed" | "ackLive" | "ackNoStandards">;
 }
 
 /** An approval refused for want of something only a read of Clay shows. The popup and the board ask `step` and approve again. */

@@ -6,20 +6,19 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
-import { reasonInDoubt } from "../src/core/no-data.ts";
 import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { approveShown, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 
@@ -254,7 +253,7 @@ test("as-is: a ruling that decides nothing is refused, says what is still open a
   await atGateA(false);
   writeFileSync(join(playDir(t.f, REF), "needs-ruling.md"), ASKED);
   const calls = clayCalls();
-  const waiveGold = "Twin demo has no holdouts";
+  const waiveGold = "Going ahead without past results";
   const approve = (comment: string, asIs?: boolean) => refusal(() => decideGate(t.f, REF, { gate: "A", decision: "approved", comment, waiveGold, asIs }));
   for (const answer of [...UNDECIDED, ...UNREAD]) {
     for (const [key, name] of [["1", "question 1"], ["consent.eu", "consent.eu"]] as const) {
@@ -520,36 +519,14 @@ test("as-is: a ruling names what it answers; the other lines are refused, or sta
 
 // Reasons: --accept-unverified, --accept-failed, --waive-gold -----------------------------------------------------
 
-/** About the publishing itself, or a no: shown back for one more yes. */
-const DOUBTFUL = [
-  "legal is still reviewing it, publish on Monday", "only publish for the US accounts, the rest are unverified", "once Sam is back",
-  "wait", "not yet", "hold off until the client signs", "don't publish yet", "don’t publish", "donʼt publish", "do not publish", "not sure", "if the client agrees", "after the call", "when Sam says so", "unless legal objects", "tomorrow", "next week",
-  "no", "No, thanks", "nope", "rejected", "denied", "I disagree", "noch nicht", "pas encore", "米国のみ", "нет", "is that ok?", "w\u200bait for Sam", "ｗａｉｔ", "WAIT", "hold",
-  "no data yet, hold", "no data yet?", "no data yet, ask Dana", "no closed-won data yet but wait", "publish to all, no customer data yet", "publish to staging", "Publish to US accounts", "only publish 3 closed-won deals", "never launch this on a Friday",
-];
-const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "no closed-won data yet", "We don’t have labelled data yet.", "No historical deals to test on", "new client, no data yet", "the client doesn't have past examples", "not enough closed-won deals", "I accept the risk, no backtest data yet", "No holdout in this fixture", "No holdout rows exist", "Pilot cohort, no labels in the CRM", "no holdouts in the fixture", "No holdout labels exist for this client", "Kundin hat keine Vergleichsdaten",
-  // Said as lacking: in front, by the kind of data, or by how it ends.
-  "the client has no deals", "we don't have records", "there are no customer records", "there's no data", "not enough data", "No labeled domains", "no past deals", "no known customer records", "no test data", "no customer records exist", "no data available", "no deals to test against", "no data for this play yet", "The twin has no holdout data", "small client with no deal history yet", "3 markets passed, the twin has no holdouts", "scored 12 separate rows, no data to test on",
-  // Everyday ways to say there is nothing to test on, or that this run doesn't need it (ORCHID-739).
-  "No history to hold out", "Nothing to hold out", "Nothing to hold out.", "No hold-out set", "no hold out data", "No job-change history", "No past job moves recorded", "No outcomes recorded", "No events yet", "No backtest possible",
-  "No answer key", "No past closed-won list to hand", "No gold history for A2", "Client has no history with this signal", "The twin holds no history", "Only 3 closed-won deals", "Only 12 closed-won deals so far", "First run for this client", "This is the first run for this client", "Not needed for a demo",
-  "First run for this client, no history to hold out",
-  // What people gave as a reason and gw didn't take (ORCHID-793). "not", "yet", "before", "only" and "without" are ordinary words in one.
-  "We have no labelled list", "We don't have a labelled list yet, and the schedule stays off anyway", "There is no labelled list to check it against, and I'm happy with the customers it picked",
-  "I read every draft myself before anything goes out", "It only writes drafts and sends nothing, so I accept the checks that aren't confirmed", "None of this could be tested here, I'll watch the first run closely",
-  "No, we have no list", "no customer records", "The first run is small and I check it by hand", "It doesn't publish or send anything by itself", "Legal reviewed the texts on Monday", "Wir haben noch keine Liste", "Nothing goes out until I press send",
-];
+/** In any language and about anything: every reason is shown back, and no list of words decides which (ORCHID-793). own-reason.test.tsx has the rest. */
+const OWN = ["legal is still reviewing it, publish on Monday", "once Sam is back", "wait", "not yet", "no", "tomorrow", "noch nicht", "米国のみ", "нет", "is that ok?", "w\u200bait for Sam", "ｗａｉｔ", "Publish to US accounts", "Twin demo has no holdouts", "No labels for this pilot", "First run for this client", "Kundin hat keine Vergleichsdaten"];
 
-test("a reason is taken as the person's words, unless it is about the publishing itself or says no (ORCHID-793)", () => {
-  expect(DOUBTFUL.filter((x) => !reasonInDoubt(x))).toEqual([]);
-  expect(FINE.filter(reasonInDoubt)).toEqual([]);
-});
-
-test("a reason in ordinary words is recorded word for word and read back, and publishes what the gate showed", async () => {
+test("a reason the person confirmed is recorded word for word and read back, and publishes what the gate showed", async () => {
   for (const acceptUnverified of ["We have no labelled list", "We don't have a labelled list yet, and the schedule stays off anyway", "There is no labelled list to check it against, and I'm happy with the customers it picked"]) {
     await atGateB();
     const said: string[] = [];
-    decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true, report: (l) => said.push(l) });
+    decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, confirmed: [acceptUnverified], ackNoStandards: true, report: (l) => said.push(l) });
     expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", acceptUnverified });
     expect(said).toContain(`Recorded as your reason (--accept-unverified): "${acceptUnverified}". It is on record only: what the gate showed is what goes ahead.`);
     t.cleanup();
@@ -571,15 +548,15 @@ test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate
   for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
 });
 
-test("as-is: a reason in doubt publishes nothing and starts nothing until the person adds the flag", async () => {
+test("a reason in the person's own words publishes nothing and starts nothing until they say yes to it, and --as-is is not that yes", async () => {
   await atGateB();
-  for (const acceptUnverified of DOUBTFUL) {
-    const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true }));
-    expect([acceptUnverified, said]).toEqual([acceptUnverified, expect.stringMatching(/^Nothing was approved: --accept-unverified ".*" could mean a wait, a limit or a no, and approving publishes the draft right away\. .* --ack-no-standards --as-is\. To send it back with your words: gw reject /)]);
+  for (const acceptUnverified of OWN) {
+    for (const asIs of [undefined, true]) {
+      const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true, asIs, confirmed: undefined }));
+      expect([acceptUnverified, said]).toEqual([acceptUnverified, expect.stringMatching(/^Nothing was approved yet\. This is your reason: --accept-unverified ".*"\. A reason is only kept on record\. It limits and delays nothing: [^]* --ack-no-standards --confirm \w{12}( --as-is)?\. To leave it unapproved, run nothing\. To send it back with your words: gw reject /)]);
+    }
   }
-  expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", ...TWIN, acceptFailed: "once Sam is back" }))).toContain('--accept-failed "once Sam is back" could mean');
-  decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified: "the backtest runs next month", ackNoStandards: true, asIs: true });
-  expect(loadApproval(t.f, REF, "B")).toMatchObject({ acceptUnverified: "the backtest runs next month" });
+  expect(loadApproval(t.f, REF, "B")).toBeNull();
 });
 
 // --approve on a rejection or a reopening ------------------------------------------------------------------------
@@ -657,18 +634,18 @@ test("as-is: the popup asks the same about a reason, and about words given with 
   // Without gold data Gate B needs a reason, so the popup asks for one.
   await atGateB(false);
   const why = "once Sam is back";
-  const cancelled = await popup(gatesPopup, ["approve", why, "no standards", "approve"]);
-  expect(cancelled.out).toContain(`--accept-unverified "${why}" could mean a wait`);
+  const cancelled = await popup(gatesPopup, ["approve", why, "approve"]);
+  expect(cancelled.out).toContain(`Your reason: "${why}"`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["approve", why, "no standards", "as is"]);
+  await popup(gatesPopup, ["approve", why, "yes", "no standards"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", acceptUnverified: why });
   t.cleanup();
   await atGateB(false);
-  // as is covers the words it was typed for: a doubtful reason typed after it is asked about on its own.
-  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "cancel"]);
-  expect(later.out).toContain(`--accept-unverified "${why}" could mean a wait`);
+  // as is covers the words it was typed for: a reason typed after it is asked about on its own.
+  const later = await popup(gatesPopup, ["Bob wants a copy", "as is", why, "as is"]);
+  expect(later.out).toContain(`Your reason: "${why}"`);
   expect(loadPlay(t.f, REF)).toMatchObject({ stage: "gate_b", status: "gate" });
-  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "no standards", "as is"]);
+  await popup(gatesPopup, ["Bob wants a copy", "as is", why, "yes", "no standards"]);
   expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", comment: "Bob wants a copy", acceptUnverified: why });
   t.cleanup();
   await atGateA();

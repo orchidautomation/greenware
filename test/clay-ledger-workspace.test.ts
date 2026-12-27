@@ -13,13 +13,12 @@ import { readLedger, resolveInterruptedCall } from "../src/core/ledger.ts";
 import { bootId, hostName, procStartTime } from "../src/core/lease.ts";
 import { pinWorkspace } from "../src/core/onboard.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, readEvents, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { manageTestData } from "../src/core/test-data.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { callRecord, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, callRecord, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
 
 // Tests here run real subprocesses.
 setDefaultTimeout(30_000);

@@ -66,6 +66,13 @@ async function factory(root: string, c: Case, stages: string) {
     if (r.code !== 0) throw new Error(`setup: gw ${args.join(" ")} exited ${r.code}: ${r.err || r.out}`);
     return r.out;
   };
+  /** An approval with a reason in the person's own words: gw shows it back first, and its printed command is the yes. */
+  const approve = async (args: string[]) => {
+    const asked = await sh([gwBin, ...args], { ...env, ...scripted }, join(root, "work"));
+    const yes = /--expect [0-9a-f]{64} --confirm \w+/.exec(asked.err + asked.out)?.[0];
+    if (asked.code === 0 || !yes) throw new Error(`setup: gw ${args.join(" ")} didn't show the reason back: ${asked.err || asked.out}`);
+    return gw([...args, ...yes.split(" ")], undefined, scripted);
+  };
   // Everything before the first message runs with recorded agents, so each arm starts from the same place.
   const scripted = { GW_RUNNER: "scripted", ...(c.scenario ? { GW_SCENARIO: c.scenario } : {}) };
   await gw(["init", join(root, "factory"), "--runner", stages, "--clay", "twin"]);
@@ -91,8 +98,8 @@ async function factory(root: string, c: Case, stages: string) {
       await gw(["idea", "acme", "-", "--id", "partner-lookalikes"], "companies like the customers our partners brought us, routed to AEs\n", scripted);
       for (const q of ["Q1", "Q2"]) await gw(["answer", "acme/partner-lookalikes", q, "-"], undefined, scripted);
     }
-    if (c.start === "gate_b" || c.start === "done") await gw(["approve", play, "--gate", "A", "--waive-gold", SAID_BEFORE.waiveGold], undefined, scripted);
-    if (c.start === "done") await gw(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"], undefined, scripted);
+    if (c.start === "gate_b" || c.start === "done") await approve(["approve", play, "--gate", "A", "--waive-gold", SAID_BEFORE.waiveGold]);
+    if (c.start === "done") await approve(["approve", play, "--gate", "B", "--accept-unverified", "Pilot without a backtest"]);
   }
   for (const [path, text] of Object.entries(c.files ?? {})) {
     mkdirSync(dirname(join(root, "factory", path)), { recursive: true });

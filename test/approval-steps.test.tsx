@@ -13,14 +13,14 @@ import { decide } from "../src/core/decisions.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { gateAList } from "../src/core/gate-asks.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { App } from "../src/tui/App.tsx";
 import { withClientFields } from "./field-facts.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
@@ -99,7 +99,8 @@ async function gateB(): Promise<PlayRef> {
   return ref;
 }
 const GATE_B: [says: string, type: string][] = [
-  ["To publish with A2 unverified, type accept, or your own reason", REASON],
+  ["To publish with A2 unverified, type accept, or a reason of your own", REASON],
+  ["Type yes to approve everything shown, with that reason on record", "yes"],
   ["Type keep to approve with these still live", "keep"],
   ["Type no standards to publish without them", "no standards"],
   ["Type without to publish without it", "without"],
@@ -199,7 +200,7 @@ describe("each thing an approval needs is asked for on its own, and only its wor
       // Enter alone, a yes, and the step's word in the wrong place give nothing.
       for (const no of ["", "yes", "approve"]) {
         for (let n = 0; n < steps.length; n++) {
-          if (steps[n]![1] === REASON && no === "approve") continue; // a reason is any words that say something
+          if ((steps[n]![1] === REASON && no === "approve") || steps[n]![1] === no) continue; // a reason is any words that say something
           expect(await b.key("a")).toContain("Type approve to confirm");
           let shown = await b.say("approve");
           for (const [, type] of steps.slice(0, n)) shown = await b.say(type);
@@ -228,6 +229,7 @@ describe("each thing an approval needs is asked for on its own, and only its wor
       const ref = await make();
       for (const no of ["", "yes"]) {
         for (let n = 0; n < steps.length; n++) {
+          if (steps[n]![1] === no) continue;
           const out = await popup(["approve", ...steps.slice(0, n).map((x) => x[1]), no]);
           expect(out).toContain(steps[n]![0]);
           expect(out).toContain(`Nothing was decided: acme/p-01 stays at Gate ${gate}`);
@@ -238,20 +240,6 @@ describe("each thing an approval needs is asked for on its own, and only its wor
       recorded(ref);
     });
   }
-
-  test("a reason that reads like a wait is asked about again on the board, and stands only on as is", async () => {
-    const ref = await gateB();
-    const b = await board();
-    await b.key("a");
-    for (const x of ["approve", "once Sam is back"]) await b.say(x);
-    let shown = await b.say("no standards");
-    expect(shown).toContain('"once Sam is back" could mean a wait');
-    expect(shown).toContain("type as is to keep that reason");
-    expect(loadApproval(t.f, ref, "B")).toBeNull();
-    // A better reason replaces it.
-    shown = await b.say(REASON);
-    expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe(REASON);
-  });
 
   test("typing accept records exactly the checks the step names, on the board", async () => {
     const ready = "Accepted without confirmation on real records: A2";
@@ -272,14 +260,6 @@ describe("each thing an approval needs is asked for on its own, and only its wor
     expect(loadApproval(t.f, ref, "B")).toMatchObject({ acceptUnverified: "Accepted without confirmation on real records: A2" });
   });
 
-  test("as is keeps the reason, word for word", async () => {
-    const ref = await gateB();
-    const b = await board();
-    await b.key("a");
-    for (const x of ["approve", "once Sam is back", "no standards", "as is"]) await b.say(x);
-    expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("once Sam is back");
-  });
-
   test("tables are on the list approve answers at Gate A, and a failed check is asked for at Gate B", async () => {
     t = tempFactory({ gold: true });
     const ref = await gateA();
@@ -296,7 +276,11 @@ describe("each thing an approval needs is asked for on its own, and only its wor
     const failed = approvalSteps(t.f, loadPlay(t.f, ref), "B").find((x) => x.key === "failed")!;
     expect(failed).toMatchObject({ word: null });
     for (const no of ["yes", "ok", ""]) expect(takeStep(failed, no)).toHaveProperty("problem");
-    expect(takeStep(failed, REASON)).toEqual({ gives: { acceptFailed: REASON } });
+    // Their own words only ask for a yes to exactly them.
+    const asked = takeStep(failed, REASON);
+    if (!("confirm" in asked)) throw new Error("the reason was taken at once");
+    for (const no of [REASON, "as is", "ok", ""]) expect(takeStep(asked.confirm, no)).toHaveProperty("problem");
+    expect(takeStep(asked.confirm, "yes")).toEqual({ gives: { acceptFailed: REASON, confirmed: [REASON] } });
   });
 });
 

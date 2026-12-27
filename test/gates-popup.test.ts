@@ -144,7 +144,7 @@ test("at Gate B the popup names each check that needs the one reason, and says w
     console.log = log;
   }
   const reason = asked.find((q) => q.startsWith("To publish with "))!;
-  expect(reason).toContain("A2, A1, A3, A4 unverified, type accept, or your own reason");
+  expect(reason).toContain("A2, A1, A3, A4 unverified, type accept, or a reason of your own. A reason is only kept on record. It limits and delays nothing: everything shown goes live right away. Enter with nothing typed leaves without approving");
   // Shown whole beside the question, not only in the review above it.
   const step = shown.join("\n").replace(/\x1b\[\d+m/g, "").replace(/\s+/g, " ").split("Not confirmed on real records: A2, A1, A3, A4.")[1]!;
   expect(step).toContain("A1, A2, A3, A4 are confirmed only by step tests on made-up inputs");

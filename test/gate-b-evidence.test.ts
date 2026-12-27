@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { confirmedLines } from "../src/core/confirmed.ts";
 import { unverifiedCoverage } from "../src/core/coverage.ts";
 import { acceptFindings, advance, resetForRetry } from "../src/core/engine.ts";
-import { decideGate, gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
+import { gateBCoverage, gateHash, isGateApproved, loadApproval } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { currentRulings } from "../src/core/rulings.ts";
@@ -14,7 +14,7 @@ import { snapshotOf } from "../src/core/snapshot.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

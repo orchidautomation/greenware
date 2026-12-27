@@ -818,7 +818,7 @@ It stopped at "Find recent wins", the first step: all 3 real records that were r
 The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. When the first line ends with `checks passed on a file Greenware can't show is the client's own`, the rows came from a CSV file an agent uploaded: save your own list as `test-rows/<trigger>.csv` in the play folder, or add rows you know with `gw test-data <client>/<play> add --rows '[…]'`, and have it verified again. You decide:
 
 - **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment '<what you fixed>'`. A play from an older Greenware may run Build again first, because that version didn't record all that Verify needs. When the step itself is wrong, use `--to build`.
-- **Publish anyway.** Run the approve command `gw show <client>/<play>` prints. It names the checks you accept (`Accepted without confirmation on real records: A2, A3`). To say why in your own words, put them there: `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`. The reason stays on record, and `deliverables/README.md` opens with the same line.
+- **Publish anyway.** Run the approve command `gw show <client>/<play>` prints. It names the checks you accept (`Accepted without confirmation on real records: A2, A3`). To say why in your own words, put them there: `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`, then run the command that prints your reason back. The reason stays on record, and `deliverables/README.md` opens with the same line.
 
 A play that reached Gate B under an older Greenware shows the line too, worked out from its files. It can't name the step that stopped the records, because older versions didn't record it, so it quotes what Verify wrote.
 
@@ -1103,7 +1103,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
-The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold '<reason>'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
+The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold 'Going ahead without past results'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
 
 ### Plan fails: "needs capability … at node …"
 
@@ -2250,11 +2250,14 @@ A line of your comment starts with the number or key of an open decision and doe
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
 
-### "Nothing was approved: --… could mean a wait, a limit or a no"
+### "Nothing was approved yet. This is your reason: …"
 
-The reason you gave with `--accept-unverified` or `--accept-failed` says when, where or whether to publish ("once Sam is back", "publish to US accounts", "don't publish yet"), says only no, asks something, or is in a script `gw` can't read. Approving goes ahead at once and for everything the gate shows, so `gw` shows such words back and approves nothing. Run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+You gave a reason in your own words with `--accept-unverified`, `--accept-failed` or `--waive-gold`. A reason is only kept on record: it doesn't limit who is reached, and it doesn't make anything wait. `gw` doesn't guess whether yours was meant to, so it shows every one back once and approves nothing.
 
-Any other reason is taken as you wrote it, recorded, and read back: `Recorded as your reason (--accept-unverified): "We have no labelled list". It is on record only: what the gate showed is what goes ahead.` The reason in the command `gw show` prints names the checks you accept, so it works as printed.
+- **You want everything the gate shows, now:** run the `gw approve` command it prints. It holds `--confirm` with a code for exactly those words on that review. With other words, or after the gate changed, your reason is shown back again.
+- **You meant a limit, a wait or a no:** run nothing, and the play stays at the gate. To have it changed, run the `gw reject` command.
+
+`--as-is` doesn't get past this. The reason in the command `gw show` prints names the checks you accept, so it works as printed. A script can't answer the question: let a person approve, or use the reason `gw` prints.
 
 ### "Gate B: nothing was approved, because the checks that --accept-unverified … names aren't the ones open now"
 
@@ -2262,7 +2265,7 @@ Any other reason is taken as you wrote it, recorded, and read back: `Recorded as
 gw: Gate B: nothing was approved, because the checks that --accept-unverified "Accepted without confirmation on real records: A2" names aren't the ones open now. Now A2, A3 are not confirmed on real records: 2/4 assertions unverified (A2, A3). If that is what you accept: gw approve acme/lookalikes-01 --gate B --accept-unverified "Accepted without confirmation on real records: A2, A3" --ack-no-standards --expect 4bdb7d13…
 ```
 
-The approve command that Gate B prints names exactly the checks you accept, and it counts only while those are the ones open. Verify ran again since it was printed, or a name in it was changed. Read the checks the message lists, then run the command it ends with if you accept those. The reason for failed checks, `Accepted although failed: A3`, works the same way. A reason in your own words isn't compared with the list.
+The approve command that Gate B prints names exactly the checks you accept, and it counts only while those are the ones open. Verify ran again since it was printed, or a name in it was changed. Read the checks the message lists, then run the command it ends with if you accept those. The reason for failed checks, `Accepted although failed: A3`, works the same way. A reason in your own words isn't compared with the list; it is [shown back](#nothing-was-approved-yet-this-is-your-reason) instead. When the review changed too, the message lists what changed, and its command holds the hash of the review as it is now.
 
 ### "Nothing was approved or sent back: --approve covers the Plan limit line only"
 

@@ -3,7 +3,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayUnavailableError } from "../src/clay/clayx.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { liveSiblings } from "../src/core/live-workflows.ts";
 import { nextStep, renderNext, waysOf } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
@@ -11,7 +11,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const original = process.env.GW_CLAY_BIN;

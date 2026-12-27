@@ -7,7 +7,7 @@ import { settledItems, settledPrompt } from "../src/core/blocked-build.ts";
 import { showJson } from "../src/cli/views.ts";
 import { advance } from "../src/core/engine.ts";
 import { DECISION_ACTIONS, decisionErrors, decisionsText, gateDecisions, plannerText, renderDecisions } from "../src/core/gate-decisions.ts";
-import { decideGate, gateHash, isGateApproved, openDecisions, pendingRulings } from "../src/core/gates.ts";
+import { gateHash, isGateApproved, openDecisions, pendingRulings } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { personsWords } from "../src/core/open-decisions.ts";
@@ -16,7 +16,7 @@ import { gateReviewLines, laterLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA, readBy, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory | undefined;

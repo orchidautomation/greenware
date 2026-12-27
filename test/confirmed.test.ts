@@ -10,7 +10,7 @@ import { confirmedChecks, confirmedLine, confirmedLines, confirmedOpening, noteC
 import { isRealOrigin } from "../src/core/coverage.ts";
 import { advance } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
-import { acceptanceIds, acceptanceWhy, decideGate, gateBCoverage } from "../src/core/gates.ts";
+import { acceptanceIds, acceptanceWhy, gateBCoverage } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { nextStep } from "../src/core/next.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
@@ -28,7 +28,7 @@ import { maestroMessage } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-782: a play in which nothing was confirmed on a real record says so first, everywhere, and counts apart what
 // was confirmed another way.

@@ -190,7 +190,7 @@ Decide
         [--waive-field-budget <token>] [--waive-field-map <token>]
         [--waive-gold '<reason>' | --reuse-waive-gold |
         --accept-unverified '<reason>' | --accept-failed '<reason>']
-        [--ack-no-standards]
+        [--confirm <code>] [--ack-no-standards]
         [--ack-live <wf_ID>]... [--ack-todo <key>]... [--max-fanout <N>]
         [--expect <gate hash>] [--not-a-secret] [--no-run | --detach] [--json]
       approve a gate (A: plan, B: publishing)
@@ -198,8 +198,11 @@ Decide
       "ship it"), or, at A, rulings on what is open. Anything else approves
       nothing and prints two commands to choose from
       --as-is: approve exactly what the gate shows, now; the words in --comment
-      and the reasons go on record and change nothing. A person's to add, never
-      an agent's
+      go on record and change nothing. A person's to add, never an agent's
+      A reason in your own words limits and delays nothing. It approves nothing
+      the first time: gw shows it back with the command that is your yes to
+      exactly those words, which holds --confirm <code>. The reason in a command
+      gw prints needs no second yes
       When the planner asked for rulings (needs-ruling.md) or a requirement is
       blocked, --comment '<your rulings>' is required and goes to Build: one
       per line (or ; between them), each starting with its number or key
@@ -694,7 +697,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef): number {
   const gateA = play.stage === "gate_a" ? tryReview(f, ref, "A") : null;
   const gateB = play.stage === "gate_b" ? tryReview(f, ref, "B") : null;
   const found = boundTo(forReader(nextStep(f, play, run)), (gateA ?? gateB)?.hash);
-  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, gateA.list.asks, gateA.hash) } : found;
+  const next = !replan && gateA?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(f, play, gateA.list.asks, gateA.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   // What was confirmed on real records, before anything else about a play at Gate B (ORCHID-782).
   const confirmed = play.stage === "gate_b" ? confirmedOpening(f, play) : [];
@@ -1768,6 +1771,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
           asIs: p.bool("as-is"),
+          confirmed: cmd === "approve" ? p.str("confirm") : undefined,
           to: cmd === "reject" ? p.str("to") : undefined,
           rows: cmd === "reject" && p.str("rows") !== undefined ? p.str("rows")!.split(",").map((x) => x.trim()) : undefined,
           waiveGold: cmd === "approve" ? (p.bool("reuse-waive-gold") ? "" : p.str("waive-gold")) : undefined,

@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptFindings, advance } from "../src/core/engine.ts";
 import { decide, holdoutsDecision } from "../src/core/decisions.ts";
-import { decideGate, gateBCoverage, loadApproval, missingGold } from "../src/core/gates.ts";
+import { gateBCoverage, loadApproval, missingGold } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -12,7 +12,7 @@ import { gateReviewLines } from "../src/core/review.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { approveShown, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, approveShown, decideShown, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 /**
  * ORCHID-281: a client's standing "no holdouts" decision (gw client decide <id> verify.holdouts "none: <reason>")

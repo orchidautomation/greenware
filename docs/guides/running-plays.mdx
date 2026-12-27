@@ -380,7 +380,7 @@ Approving also accepts:
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
 ```
 
-A reason you type yourself (`--waive-gold '<reason>'`) is your own word for the missing data, so it needs no second yes.
+A reason you type yourself (`--waive-gold '<reason>'`) is [shown back once](#approve-with-a-condition) before it counts. `--waive-gold 'Going ahead without past results'` says only what you do, so it isn't.
 
 When Greenware sends a plan back by itself, what you had allowed is kept for your next approval, and the list says so: `Kept from your earlier approval: no gold data (your reason: …)`. Once you've decided again, nothing older is kept, and a new plan asks for it anew.
 
@@ -480,7 +480,7 @@ Greenware reads the built workflow back from Clay. Build fails if the step is mi
 Supply a value whenever you have it. Gate B names what is still missing, and nothing publishes without it:
 
 ```txt
-$ gw approve acme/owed --gate B --accept-unverified 'No gold history' --ack-no-standards
+$ gw approve acme/owed --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards
 gw: Gate B: one thing only you can supply is still missing: fallback_owner_id (The Salesforce User Id that reviews accounts with no owner; find it in Salesforce > Setup > Users > the person's page): gw todo done acme/owed owner.fallback --value "<value>". Then run gw reject acme/owed --gate B --to build --comment "use the values I supplied": Build puts them in, and Verify tests that draft.
 
 $ gw todo done acme/owed owner.fallback --value 005XX000001Sv6AAA
@@ -897,7 +897,15 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
   comment: Bob in finance wants a copy
 ```
 
-**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. What you write there is your reason: it is recorded word for word and read back to you, and it changes nothing about what publishes. "Only the US accounts" as a reason doesn't limit anything; reject to change that. Words about the publishing itself ("once Sam is back", "don't publish yet", "publish to US accounts"), a plain "no", a question, or a script Greenware can't read are shown back first, and approve nothing until you add `--as-is`. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
+**A reason in your own words** (`--waive-gold`, `--accept-unverified`, `--accept-failed`) is only kept on record. It limits and delays nothing: "only the US accounts" publishes to everyone the gate shows, and "once legal signs" publishes now. Greenware doesn't guess which words mean a limit, a wait or a no. It shows every reason back once and approves nothing:
+
+```txt
+$ gw approve acme/lookalikes-01 --gate B --accept-unverified 'only the US accounts' --ack-no-standards
+gw: Nothing was approved yet. This is your reason: --accept-unverified "only the US accounts". A reason is only kept on record. It limits and delays nothing: everything shown goes live right away.
+If you want that, this is your yes, with that reason on record: gw approve acme/lookalikes-01 --gate B --accept-unverified "only the US accounts" --ack-no-standards --expect 4bdb7d13… --confirm 9f2c41d07ab3. To leave it unapproved, run nothing. To send it back with your words: gw reject acme/lookalikes-01 --gate B --to plan --comment "only the US accounts".
+```
+
+`--confirm` holds a code for exactly those words and that review. Change a word, or let the gate change, and your reason is shown back again. The board and the gates popup show it back too, and go on only when you type `yes`. The reason in a command Greenware prints (`Accepted without confirmation on real records: A2`, `Going ahead without past results`) says only what you accept, so it needs no second yes; `accept` in the board and the popup gives the same one.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 
@@ -1234,7 +1242,7 @@ A check that nothing confirmed, or only a step test, rows nobody can show are th
 3/10 assertions unverified (A2, A6, A7); A9, A10 are confirmed only by step tests on made-up inputs: publishing needs --accept-unverified "Accepted without confirmation on real records: A2, A6, A7, A9, A10"
 ```
 
-The command works as printed, and only while those are the open checks. If the list changed since, it is refused and you're shown the new one ([troubleshooting](/reference/troubleshooting)). To say why in your own words, put them in its place: `--accept-unverified 'We check the first run by hand'`.
+The command works as printed, and only while those are the open checks. If the list changed since, it is refused and you're shown the new one ([troubleshooting](/reference/troubleshooting)). To say why in your own words, put them in its place, `--accept-unverified 'We check the first run by hand'`, and run the command that Greenware prints back ([why](#approve-with-a-condition)).
 
 What to do next is in [troubleshooting](/reference/troubleshooting#gate-b-nothing-was-confirmed-on-real-records).
 
@@ -1248,19 +1256,19 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 `--ack-no-standards` says you know no client standard was checked. Gate B needs it until at least one of the client's standards applies to the plan (until then `gw show` prints `Client standards: 0 apply`); add them with [`gw client standard`](/reference/cli#gw-client-standard) and approve without it.
 
-On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "Accepted without confirmation on real records: A2", or your own reason, to publish: one reason covers it.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards`. The `next:` lines of `gw show` always print the flags this gate needs with their values, and `--expect` with the hash of the review it just printed. When the choice is yours, they print each way on whole ([below](#what-still-needs-you-at-gate-b) for open to-dos).
+On the twin, where you approved Gate A without the holdout and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout whose gold data was missing at Gate A, so it didn't pass. Review A2 and pass --accept-unverified "Accepted without confirmation on real records: A2", or your own reason, to publish: one reason covers it.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified 'Accepted without confirmation on real records: A2' --ack-no-standards`. The `next:` lines of `gw show` always print the flags this gate needs with their values, and `--expect` with the hash of the review it just printed. When the choice is yours, they print each way on whole ([below](#what-still-needs-you-at-gate-b) for open to-dos).
 
 ### What an approval can ask for
 
-Some gates need more than `approve`: a holdout nobody verified, a client with no standards, a to-do still open. On the command line each is a flag, and a refused approval names it. The board and the gates popup ask instead, after you type `approve`: one thing at a time, what it means in plain words, and the word or the reason to type. For checks nothing confirmed, or that failed, `accept` records exactly which ones, as the screen shows, and any other reason is recorded in your words. Nothing is filled in for you. A blank, `yes`, or any other word leaves the gate open and approves nothing.
+Some gates need more than `approve`: a holdout nobody verified, a client with no standards, a to-do still open. On the command line each is a flag, and a refused approval names it. The board and the gates popup ask instead, after you type `approve`: one thing at a time, what it means in plain words, and the word or the reason to type. For checks nothing confirmed, or that failed, `accept` records exactly which ones, as the screen shows, and any other reason is kept in your words. A reason of your own limits and delays nothing, so it is shown back first, and only `yes` goes on with it. Nothing is filled in for you. A blank, or any other word, leaves the gate open and approves nothing.
 
 At Gate A the review lists everything your approval says yes to (to-dos Build needs, tables it uses, fields it duplicates or adds past the limit, checks with no gold data), and `approve` answers all of it at once. Only what the list couldn't show is asked for after that.
 
 | Gate | It asks when | You type | The flag |
 | --- | --- | --- | --- |
 | A | approving changes a saved audience's filter, and the review didn't list it | `update` | `--update-audience` |
-| B | an assertion failed | `accept`, or your own reason | `--accept-failed` |
-| B | an assertion or a holdout wasn't verified | `accept`, or your own reason | `--accept-unverified` |
+| B | an assertion failed | `accept`, or a reason of your own and then `yes` | `--accept-failed` |
+| B | an assertion or a holdout wasn't verified | `accept`, or a reason of your own and then `yes` | `--accept-unverified` |
 | B | a published workflow has the same name or the same trigger | `keep` | `--ack-live` |
 | B | no client standard applies | `no standards` | `--ack-no-standards` |
 | B | a to-do is still open | `without` | `--ack-todo` |
@@ -1271,7 +1279,8 @@ For example, at Gate B in the popup, stopping at the last step:
 type approve · [r]eject · [s]kip › approve
 Not confirmed on real records: A2.
 Typing accept records: "Accepted without confirmation on real records: A2".
-To publish with A2 unverified, type accept, or your own reason (blank = wait) › accept
+To publish with A2 unverified, type accept, or a reason of your own. A reason is only kept on record. It limits
+  and delays nothing: everything shown goes live right away. Enter with nothing typed leaves without approving › accept
 acme has no standards (who counts as a customer, who never to contact), so nothing checked the
   workflow against any. To add one first: gw client standard acme
 Type no standards to publish without them (blank = wait) › no standards
@@ -1281,7 +1290,16 @@ Type without to publish without it (blank = wait) › yes
 You didn't type "without", so nothing was approved. Nothing was decided: acme/lookalikes-01 stays at Gate B.
 ```
 
-On the board, `esc` leaves the gate open too, and a reason that reads like "not yet" is asked again: type `as is` to keep it.
+With a reason of your own instead of `accept`, one more step comes before the rest:
+
+```txt
+Nothing is approved yet. Your reason: "only the US accounts"
+A reason is only kept on record. It limits and delays nothing: everything shown goes live right away.
+To change what goes live, leave without approving, then reject with those words.
+Type yes to approve everything shown, with that reason on record. Enter with nothing typed leaves without approving ›
+```
+
+On the board, `esc` leaves the gate open too.
 
 ### Gate B records the cuts as recipes
 
@@ -2173,7 +2191,7 @@ waiting  acme/heat-01        Clarify: 2 questions waiting · 5 hours
 | `drift` | what runs in Clay isn't what Gate B approved: a step, a trigger or its schedule, an audience filter, the budget; or something can still start it after `gw pause`; or a workflow function it calls returns fields its published contract doesn't list (or lists fields it no longer returns) |
 | `spend` | the runs of the last 30 days cost 1.5× or more over what the tests measured |
 | `overlap` | another live play writes to the same campaign, list or field |
-| `quiet` | a scheduled trigger has missed 2 of its periods, counted from its start date when that is later than the publish or its last run, or its schedule ended |
+| `quiet` | a scheduled trigger has missed 2 of its periods, counted from its start date when that is later than the publish or its last run; or its schedule ended, or starts only more than 30 days from now (the title names the date, which may be a typing mistake) |
 | `stopped`, `waiting` | a play in progress needs you (questions, a gate, a stop) |
 | `stale` | a brief was written before the workflow, plan, standards or decisions changed |
 

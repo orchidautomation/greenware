@@ -9,7 +9,7 @@ import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { saysNoPastResults } from "../core/no-data.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, tryReview, WordsRefused } from "../core/gates.ts";
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
-import { approvalSteps, takeStep } from "../core/approval-steps.ts";
+import { approvalSteps, givenWith, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
@@ -563,8 +563,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           const held = holdWords(e, before);
           const choice = await chooseFor(r, e, held, d.decision === "rejected", about);
           const stood = Array.isArray(d.asIs) ? d.asIs : [];
-          // A reason in doubt is a flag's, not the comment's: it stands or it doesn't, and the comment stays as it was.
-          if (choice === "as-is" && (d.decision === "rejected" || (e.isReason && !e.parts.asked.length))) return decide({ ...d, asIs: [...stood, e.words] }, before);
+          if (choice === "as-is" && d.decision === "rejected") return decide({ ...d, asIs: [...stood, e.words] }, before);
           const go = (how: "as is" | "approve", x: HeldWords) => {
             const { comment, asIs = [] } = approveWith(x, how);
             return decide({ ...d, comment, asIs: [...stood, ...asIs] }, x);
@@ -594,7 +593,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (e instanceof WordsRefused) return onWords(e, before);
           if (e instanceof StepNeeded && e.step) {
             const given = await askStep(e.step);
-            return given ? decide({ ...d, ...given }, before) : undefined;
+            return given ? decide({ ...d, ...givenWith(d, given) }, before) : undefined;
           }
           say(`Nothing decided: ${e.message}`, red);
           refusalPrinted(e);
@@ -617,10 +616,11 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           leave(early === undefined ? `${tooSmall()} ` : "");
           return null;
         }
-        const prompt = `${step.ask} (blank = wait) › `;
+        const prompt = `${step.ask}${/nothing typed/.test(step.ask) ? "" : " (blank = wait)"} › `;
         const typed = step.word === null ? ((await reason(prompt)) ?? "") : ((await r.question(prompt)) ?? "").trim();
         const took = typed ? takeStep(step, typed) : null;
         if (took && "gives" in took) return took.gives;
+        if (took && "confirm" in took) return askStep(took.confirm);
         if (took) refused = true;
         leave(took ? `${took.problem} ` : "");
         return null;
@@ -777,7 +777,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         let given: ReturnType<ApprovalStep["gives"]> | null = {};
         for (const step of steps) {
           const gives = await askStep(step);
-          given = gives && { ...given, ...gives };
+          given = gives && givenWith(given, gives);
           if (!given) break;
         }
         if (!given) continue;

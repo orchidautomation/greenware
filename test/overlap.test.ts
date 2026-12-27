@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { previewCuts } from "../src/core/cuts.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, gateReview, loadApproval } from "../src/core/gates.ts";
+import { gateReview, loadApproval } from "../src/core/gates.ts";
 import { acquireLease, type Lease, leasePath, liveRuns } from "../src/core/lease.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep, waysOf } from "../src/core/next.ts";
@@ -17,7 +17,7 @@ import { RECORDS } from "../src/clay/twin-records.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { expectedMost } from "../src/core/plan-audiences.ts";
 import { shownChanged } from "../src/core/shown.ts";
-import { decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, factoryAtGateA, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 afterEach(() => t?.cleanup());

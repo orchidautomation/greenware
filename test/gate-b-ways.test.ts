@@ -197,7 +197,7 @@ test("gw's reason with anything added is shown back, and somebody's own words ar
   const ready = readyReason("--accept-unverified", ["A2", "A3"]);
   for (const own of [`${ready} once Sam is back`, `${ready}. Not before Monday`, `${readyReason("--accept-unverified", ["A2"])} and the rest`, "once Sam is back"]) {
     expect([own, isReady("--accept-unverified", own)]).toEqual([own, false]);
-    expect([own, refusal(() => decideShown(f, REF, { ...B, acceptUnverified: own }))]).toEqual([own, expect.stringContaining("could mean a wait, a limit or a no")]);
+    expect([own, refusal(() => decideShown(f, REF, { ...B, acceptUnverified: own, confirmed: undefined }))]).toEqual([own, expect.stringContaining("Nothing was approved yet. This is your reason")]);
   }
   decideShown(f, REF, { ...B, acceptUnverified: "I read every draft myself before anything goes out" });
   expect(loadApproval(f, REF, "B")!.acceptUnverified).toBe("I read every draft myself before anything goes out");
@@ -242,4 +242,28 @@ test("a cost nobody knows is said in words, with why", () => {
   expect(unknownCost(f, REF)).toBe("cost per run not known: no whole test run has finished, there is no draft yet for Clay to estimate, and there is no plan yet");
   writeFileSync(join(playDir(f, REF), "plan.md"), "# Plan\n\n## Cost estimate\n\n- one enrichment per account\n");
   expect(unknownCost(f, REF)).toEndWith("and the plan gives no figure");
+});
+
+test("a comment that isn't a yes: the command its refusal prints is for Gate B, holds all the approval needs, and works as pasted", async () => {
+  const words = "hold off until the client signs";
+  for (const [checks, todos, standards, seen] of [["unverified", "none", false, false], ["both", "two", false, true], ["confirmed", "one", true, true]] as const) {
+    const at = `${checks}, to-dos ${todos}, shown ${seen}`;
+    const f = play(checks, todos, standards);
+    // As a client without past results has it: only Gate A can take a reason for that.
+    rmSync(join(f.root, "clients", "acme", "gold"), { recursive: true, force: true });
+    if (seen) await paste(f, "gw show acme/p-01");
+    const r = await paste(f, `gw approve acme/p-01 --gate B --comment '${words}' --ack-no-standards`);
+    expect([at, r.code, loadApproval(f, REF, "B")]).toEqual([at, 1, null]);
+    expect(r.err).toContain(`Nothing was approved: "${words}" isn't a plain yes`);
+    expect([at, r.err + r.out]).toEqual([at, expect.not.stringMatching(/--gate A|waive-gold|past results/)]);
+    // What it gives a yes to is named, and the review nobody was shown is printed.
+    if (checks !== "confirmed") expect(r.err).toContain("A2, not confirmed on real records".replace("A2", checks === "both" ? "A2" : "A2, A3"));
+    if (todos !== "none") expect(r.err).toContain("publishing without salesforce.org");
+    expect([at, r.err.includes("The review now:")]).toEqual([at, !seen]);
+    const command = /changing nothing: (gw approve .* --as-is)\. To send it back/.exec(r.err)![1]!;
+    expect(command).toMatch(/^gw approve acme\/p-01 --gate B .* --expect [0-9a-f]{64} --as-is$/);
+    const yes = await paste(f, `${command} --no-run`);
+    expect([at, yes.code, yes.err]).toEqual([at, 0, expect.not.stringContaining("gw: ")]);
+    expect(loadApproval(f, REF, "B")).toMatchObject({ decision: "approved", comment: words });
+  }
 });

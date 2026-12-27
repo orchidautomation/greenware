@@ -3,10 +3,14 @@ import type { Factory } from "./factory.ts";
 import { acceptanceWhy, gateBCoverage, gateBStandards, needsReason, notCheckedLine } from "./gates.ts";
 import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
+import { changesNothing } from "./own-reason.ts";
 import { readyReason } from "./ready-reason.ts";
 import { requireSubstance } from "./reasons.ts";
+import { shownBack } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
 import type { ApprovalStep } from "./setup.ts";
+
+const LEAVE = "Enter with nothing typed leaves without approving";
 
 /**
  * What approving this gate needs besides the word approve, in the order the popup and the board ask: each is one thing
@@ -23,15 +27,15 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B"): App
   if (gate === "A" || (!workflow && !buildsFunction(play.deliverable))) return steps;
   const coverage = gateBCoverage(f, play);
   const open = needsReason(coverage);
-  const orAccept = "type accept, or your own reason";
+  const how = `type accept, or a reason of your own. ${changesNothing("B")} ${LEAVE}`;
   if (coverage.requiresFailedAcceptance) {
     const ready = readyReason("--accept-failed", open["--accept-failed"]);
-    steps.push({ key: "failed", lines: [`Failed: ${coverage.failedIds.join(", ")}.`, `Typing accept records: "${ready}".`], ask: `To publish with ${coverage.failedIds.join(", ")} failed, ${orAccept}`, word: null, ready, gives: (acceptFailed) => ({ acceptFailed }) });
+    steps.push({ key: "failed", lines: [`Failed: ${coverage.failedIds.join(", ")}.`, `Typing accept records: "${ready}".`], ask: `To publish with ${coverage.failedIds.join(", ")} failed, ${how}`, word: null, ready, gives: (acceptFailed) => ({ acceptFailed }) });
   }
   if (coverage.requiresAcceptance) {
     const ids = open["--accept-unverified"].join(", ");
     const ready = readyReason("--accept-unverified", open["--accept-unverified"]);
-    steps.push({ key: "unverified", lines: [`Not confirmed on real records: ${ids}.`, ...acceptanceWhy(coverage), ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : []), `Typing accept records: "${ready}".`], ask: `To publish with ${ids} unverified, ${orAccept}`, word: null, ready, gives: (acceptUnverified) => ({ acceptUnverified }) });
+    steps.push({ key: "unverified", lines: [`Not confirmed on real records: ${ids}.`, ...acceptanceWhy(coverage), ...(coverage.notChecked ? [`${notCheckedLine(coverage.notChecked)}.`] : []), `Typing accept records: "${ready}".`], ask: `To publish with ${ids} unverified, ${how}`, word: null, ready, gives: (acceptUnverified) => ({ acceptUnverified }) });
   }
   if (!workflow) return steps;
   const live = liveSiblingsAtGateB(f, play);
@@ -50,8 +54,23 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B"): App
   return steps;
 }
 
-/** What a typed reply to a step does: it gives it, or says why it doesn't. Nothing typed is never a yes. */
-export function takeStep(step: ApprovalStep, typed: string): { gives: ReturnType<ApprovalStep["gives"]> } | { problem: string } {
+type Given = ReturnType<ApprovalStep["gives"]>;
+/** What two steps give together: a yes to one reason never drops the yes to another. */
+export const givenWith = (a: Given, b: Given): Given => ({ ...a, ...b, ...(a.confirmed || b.confirmed ? { confirmed: [a.confirmed ?? [], b.confirmed ?? []].flat() } : {}) });
+
+/** A reason in their own words, shown back: only yes, typed, gives it. */
+function shownBackStep(step: ApprovalStep, words: string): ApprovalStep {
+  return {
+    key: step.key,
+    lines: [`Nothing is approved yet. Your reason: "${shownBack(words, 400)}"`, changesNothing("B"), "To change what goes live, leave without approving, then reject with those words."],
+    ask: `Type yes to approve everything shown, with that reason on record. ${LEAVE}`,
+    word: "yes",
+    gives: () => ({ ...step.gives(words), confirmed: [words] }),
+  };
+}
+
+/** What a typed reply to a step does: it gives it, asks for a yes to their own words (`confirm`), or says why it does neither. Nothing typed is never a yes. */
+export function takeStep(step: ApprovalStep, typed: string): { gives: Given } | { confirm: ApprovalStep } | { problem: string } {
   const text = typed.trim();
   if (step.word !== null) {
     return text.toLowerCase().replace(/[.!]+$/, "") === step.word ? { gives: step.gives(text) } : { problem: `You didn't type "${step.word}", so nothing was approved.` };
@@ -62,5 +81,5 @@ export function takeStep(step: ApprovalStep, typed: string): { gives: ReturnType
   } catch (e) {
     return { problem: (e as Error).message };
   }
-  return { gives: step.gives(text) };
+  return { confirm: shownBackStep(step, text) };
 }
