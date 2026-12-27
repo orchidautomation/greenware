@@ -8,6 +8,7 @@ import { runStart } from "../src/cli/start.ts";
 import { addClient, clientDir, findFactoryRoot, type Factory, initFactory, loadClient, rememberFactory, stateDir } from "../src/core/factory.ts";
 import { clientReadiness, CORE_STANDARDS } from "../src/core/readiness.ts";
 import { acceptProposedStandards } from "../src/core/standards.ts";
+import { approveSheet, buildSheet } from "../src/core/client-sheet.ts";
 import { createPlay, listPlays, playDir } from "../src/core/play.ts";
 import type { Asker } from "../src/herdr/interactive.ts";
 import { tempFactory, wsFacts } from "./helpers.ts";
@@ -124,6 +125,23 @@ test("gw start records completed live setup after checking the pinned Clay login
     if (previous === undefined) delete process.env.GW_CLAY_BIN;
     else process.env.GW_CLAY_BIN = previous;
   }
+});
+
+test("gw start: going on without showing the client's sheet, it says when nobody approved it (ORCHID-763)", async () => {
+  process.env.GW_CLAY = "twin";
+  const f = initFactory(tmp(), { runner: "scripted", clay: "twin" });
+  addClient(f, { id: "acme", name: "Acme", domain: "acme.com", clayWorkspaceId: "ws_demo" });
+  rememberFactory(f.root);
+  await fakeResearch(f, "acme");
+  acceptProposedStandards(f, "acme");
+  const run = async () => {
+    const log: string[] = [];
+    await runStart({ asker: answers(["", "", "", ""]), log: (l) => log.push(l), hasClaude: () => true, hasClay: () => true, hasHerdr: () => false, research: fakeResearch });
+    return log.join("\n");
+  };
+  expect(await run()).toContain("acme's sheet isn't approved yet: gw client sheet acme");
+  approveSheet(f, "acme", { expect: buildSheet(f, "acme").hash, by: "dana" });
+  expect(await run()).not.toContain("acme's sheet");
 });
 
 test("gw start: without the Clay CLI it offers to install it", async () => {

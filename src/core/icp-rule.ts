@@ -59,6 +59,7 @@ const COUNTRIES: ReadonlyMap<string, string> = (() => {
 
 /** One name per country, however it is spelled; a value that is no known country stays as it is. */
 export const countryKey = (value: string): string => COUNTRIES.get(squash(value).toLowerCase()) ?? squash(value);
+export const isCountry = (value: string): boolean => COUNTRIES.has(squash(value).toLowerCase());
 /** One key per industry, whatever its case. */
 export const valueKey = (value: string): string => squash(value).toLowerCase();
 
@@ -159,6 +160,8 @@ export function sizeInside(size: { lo: number; hi: number }, range: SizeRange): 
 }
 
 export const ALSO_PREFIX = "Also, as stated and not checked against deals";
+/** The words are kept whole, so a line can still hold the number a person corrected. A "no" in them still counts. */
+export const LIMITS_WIN = "(the limits above win over any other target or number here; whatever is ruled out here stays ruled out)";
 export const overlaps = (a: SizeRange, b: SizeRange): boolean => (a.min ?? 0) <= (b.max ?? Infinity) && (b.min ?? 0) <= (a.max ?? Infinity);
 
 // A rule in words.
@@ -170,6 +173,7 @@ export function sizeWords(s: SizeRange): string {
   return s.min !== null ? `${n(s.min)} or more employees` : `up to ${n(s.max!)} employees`;
 }
 
+export const andList = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 export const orList = (xs: readonly string[]): string => (xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} or ${xs.at(-1)}`);
 
 /** The spelling a person sees for each key. */
@@ -193,7 +197,7 @@ export function ruleSentence(r: Rule, labels: Labels = {}): string {
   const data = (key: string) => `"${label(labels)(key)}"`;
   const country = (key: string) => (COUNTRIES.has(key.toLowerCase()) ? `${THE.test(key) ? "the " : ""}${key}` : data(key));
   const parts = [r.size ? `with ${sizeWords(r.size)}` : "", r.countries ? `based in ${orList(r.countries.map(country))}` : "", r.industries ? `whose industry is ${orList(r.industries.map(data))}` : ""].filter(Boolean);
-  return `${parts.length ? `Companies ${parts.join(", ")}` : "Any company"}.${r.also.length ? ` ${ALSO_PREFIX}: ${r.also.join("; ")}.` : ""}`;
+  return `${parts.length ? `Companies ${parts.join(", ")}` : "Any company"}.${r.also.length ? ` ${ALSO_PREFIX} ${LIMITS_WIN}: ${r.also.join("; ")}.` : ""}`;
 }
 
 // A rule as a cut.

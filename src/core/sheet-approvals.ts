@@ -10,7 +10,7 @@ import { parseClientLine } from "./standards.ts";
  */
 export const APPROVALS_FILE = "sheet-approvals.jsonl";
 
-const ApprovedFact = z.object({ key: z.string(), says: z.string(), state: z.enum(["confirmed", "proposed", "gap"]), words: z.string().optional() });
+const ApprovedFact = z.object({ key: z.string(), says: z.string(), state: z.enum(["confirmed", "proposed", "gap"]), words: z.string().optional(), /** A fingerprint of the question the line still had. */ ask: z.string().optional(), against: z.array(z.object({ what: z.string(), count: z.number(), says: z.string() })).optional() });
 export const SheetApproval = z.object({
   at: z.string(),
   by: z.string(),
