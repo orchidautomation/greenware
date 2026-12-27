@@ -351,6 +351,9 @@ function insideClayTool(tool: string): boolean {
   return !m[3] && actionReach(m[1]!, m[2]!).reach === "inside";
 }
 
+/** A tool nodeFacts could name: a Clay action by its key, a function by its id, a message or a task. */
+const KNOWN_TOOL = /^(?:clay_action:[^/]*\/[^?]|clay_function:[^/]|subworkflow:|message$|rep_task$)/;
+
 /** A tool as a person reads it: the action's key, or the function it calls. */
 const toolName = (tool: string) => tool.replace(/^clay_action:[^/]*\//, "").replace(CLASSIFY, "");
 
@@ -479,6 +482,8 @@ export function nodeReach(nodeType: string, tools: readonly string[] | undefined
   const isStep = nodeType === "tool" || nodeType === "agent";
   if (!isStep && !INSIDE_CLAY_NODE_TYPES.has(nodeType) && !list.length) return { inside: false, why: `a ${nodeType} node: Greenware can't tell what it reaches` };
   const outside = list.filter((x) => !insideClayTool(x));
+  // A tool whose type or name can't be read may be anything, so it isn't said to reach out.
+  if (outside.length && outside.every((x) => !KNOWN_TOOL.test(x))) return { inside: false, why: "holds a tool with no type or name that Greenware knows: Greenware can't tell what it reaches" };
   if (outside.length) return { inside: false, why: `calls ${outside.map(toolName).join(", ")}, which can reach outside Clay` };
   // No recorded tool is absence of evidence, not evidence of none.
   if (isStep && !list.length) return { inside: false, why: `${nodeType === "agent" ? "an agent" : "a tool node"} with no recorded tool: Greenware can't tell what it reaches` };

@@ -47,7 +47,7 @@ test("scripted twin: a person waives the reviewed field proposal, publishes, and
     const ok = approve("--waive-gold", "Going ahead without past results", "--expect", reviewed!);
     expect(ok.code).toBe(0);
     expect(creates()).toBeGreaterThan(0);
-    expect(loadApproval(f, ref, "A")?.waiveGold).toBe("No labels for this pilot");
+    expect(loadApproval(f, ref, "A")?.waiveGold).toBe("Going ahead without past results");
     const setup = loadSetup(f, ref)!;
     expect(new Set(extra.map(({ name }) => setup.fields[name])).size).toBe(6);
     expect(loadApproval(f, ref, "A")?.fieldBudgetWaiver?.token).toBe(token!);

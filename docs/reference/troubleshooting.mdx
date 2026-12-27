@@ -19,7 +19,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | `4` | Another live process runs this play. | ["busy"](#busy-exit-4) |
 | `77` | Greenware refused a Clay command. | [`run_not_started_by_play`](#run_not_started_by_play-exit-77), [`test_writes_outside`](#test_writes_outside-exit-77), [`test_unverifiable`](#test_unverifiable-exit-77), [`draft_busy`](#draft_busy-exit-77), [`file_unreadable`](#file_unreadable-exit-77), [`test_call_unclear`](#test_call_unclear-exit-77), [`downstream_writes_outside`](#downstream_writes_outside-exit-77), [`approval_requires_person`](#approval_requires_person-exit-77), [`approval_resubmit_requires_person`](#approval_resubmit_requires_person-exit-77), [`go_live_no_spend`](#go_live_no_spend-exit-77), [`go_live_edit_denied`](#go_live_edit_denied-exit-77), [`stage_permission_denied`](#stage_permission_denied-exit-77), ["a run export must name a workflow this play owns"](#a-run-export-must-name-a-workflow-this-play-owns-exit-77), [`unknown_command`](#unknown_command-exit-77), ["Not run: a play or onboarding folder may not hold a tsconfig.json or jsconfig.json"](#not-run-a-play-or-onboarding-folder-may-not-hold-a-tsconfigjson-or-jsconfigjson-exit-77) |
 | `78` | The Clay sign-in or workspace isn't the client's. | [`workspace_mismatch`](#workspace-check-failed--workspace_mismatch-exit-78), [`clay_session_expired`](#clay-session-expired--clay_session_expired-exit-78), [`workspace_shared`](#workspace_shared-exit-78-or-is-already-pinned-to-client) |
-| `79` | The play's test credit limit. | [`budget_exhausted`](#budget_exhausted-exit-79), [`budget_would_exceed`](#budget_would_exceed-exit-79), [`budget_unverifiable`](#budget_unverifiable-exit-79), [`budget_unbounded`](#budget_unbounded-exit-79) |
+| `79` | The play's test credit limit. | [`budget_exhausted`](#budget_exhausted-exit-79), [`budget_would_exceed`](#budget_would_exceed-exit-79), [`sample_full`](#sample_full-exit-79), [`budget_unverifiable`](#budget_unverifiable-exit-79), [`budget_unbounded`](#budget_unbounded-exit-79) |
 | `82` | Clay couldn't confirm the workspace. | [`workspace_check_unavailable`](#workspace_check_unavailable-exit-82) |
 | `124` | `gw wait` timed out, and the play still runs. Run it again. | – |
 
@@ -924,9 +924,29 @@ verification.json: A1 can't pass on row tdr_4: only simulated Clay completed "En
 
 The assertion passed on a run that only simulated Clay finishes. On real Clay the run stops at that step, so the step proves nothing, and neither does any step after it in that run ("an earlier step" in the message). The step can sit inside a function the play calls: the message then says `inside the function: <step>`.
 
-A pass that rests on `nodes test` is refused the same way ("only simulated Clay completed its node test"), also when the test starts from a run real Clay would not have finished (`--source-run`). The latest test of that step on the draft counts, so a new test with every input typed in (`--inputs`) settles it. Testing again from a refused test's own run doesn't. If the latest one failed, the message is "its latest node test on this draft failed", and an earlier pass no longer counts. For a function play the message is "Verify can't count a function group member as tested: …".
+A pass that rests on `nodes test` is refused the same way ("only simulated Clay completed its node test"), also when the test starts from a run real Clay would not have finished (`--source-run`). The latest test of that step on the draft counts, so a new test with every input typed in (`--inputs`) settles it. Testing again from a refused test's own run doesn't. If the latest one failed, the message is "its latest node test on this draft failed", and an earlier pass no longer counts, unless Verify declared that the step was [meant to stop](#verify-fails-expectedstops-for-run--doesnt-hold) there. For a function play the message is "Verify can't count a function group member as tested: …".
 
 Fix what the text after `REAL CLAY WOULD FAIL THIS STEP` names, usually an input the step reads but never declares, or a trigger field the test record doesn't hold.
+
+### Verify fails: "expectedStops for run … doesn't hold"
+
+```txt
+verification.json: expectedStops for run wfr_12 doesn't hold: "Find account" stopped with another error than "says" gives (gw clay workflows runs get wfr_12 --nodes has it), so it counts against the step. Correct it or leave it out
+```
+
+Verify declared a test in which a step was [meant to stop](/guides/running-plays#what-each-check-was-confirmed-by), and what it declared isn't so. The message says which part:
+
+| What it says | What it means |
+|---|---|
+| `stopped with another error` | The step failed, but not in the way declared. That is a failure of the step |
+| `didn't stop in that run` | The step finished, so what the plan asks for didn't happen |
+| `"line" must quote, word for word, …` | The words don't stand in the plan's own text about that step (its list item, section or table row; a mention elsewhere doesn't count) or in the contract's check of exactly that step, or the sentence they stand in plainly asks for the opposite ("must never stop the run", "leave it blank and go on") |
+| `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
+| `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
+
+A declaration that holds is still only the agent's claim, and Greenware can't judge whether the plan asks for the stop. Gate B asks you that under "To check:", with the real error, the plan's whole section with the quoted line marked, the contract's checks of the step, every other line that names the step or its number, and how many lines it doesn't show ([what it prints](/guides/running-plays#what-each-check-was-confirmed-by)). In the error, what may sign in (a token, a password, the values in a link) is left out as `…`; in the plan's text, only what looks like a key or a password by itself, and the line says where to read it. Where part of the error is left out, or all of it, the line prints the `gw clay workflows runs get` command that shows the run.
+
+Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
 ### Verify skips a trigger that has no test dataset
 
@@ -985,7 +1005,7 @@ The step "Suppression check" calls the table function t_suppress, and Clay gave 
 
 An earlier [`gw client read-only`](/reference/cli#gw-client-read-only) doesn't count while the read fails. It counts again when Clay answers as it did then, and nobody has to say it twice. If the message says `so that answer is over`, Clay has shown something else since. Look at what changed before you say it again.
 
-The play doesn't stop. Verify reports what the test would have shown as `unverified`. To have it tested, send the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
+The play doesn't stop. Verify reports what the test would have shown as `unverified`. Gate B prints a command when one can get it tested. For a write that nothing holds off, that sends the play back to Build so every write sits behind a rules route on `run_mode` = `live`, with `run_mode` fixed at `test` in a merge step ([the rule](/guides/running-plays#real-events-for-a-signal-trigger)). When the message names a table function or an agent that Clay doesn't show in full, and it only reads, the command it prints is enough. Events that really happened, added with `--signal-event`, are never refused.
 
 ### A test row is refused: `test_rows_refused`
 
@@ -1006,6 +1026,60 @@ A test of this draft would really create the task. Build gets its normal retry w
 The message can also name a gate that is there and proves nothing, because its value comes from the row or from a code step that does more than hold fixed values. It then prints the step to add. Build does that alone and records the added step in `build.json` `planDeltas`, so Gate B shows it.
 
 `only Plan writes golive.md, so Build can't settle this` means the approved plan has no edit that would turn the step on after Gate B. The play then [goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on).
+
+### Build fails: the step "…" has no "toolType"
+
+```txt
+the step "Find account" (wfn_…) has no "toolType" in its tools entry (it has "type": "clay_action" instead). "toolType" must be "clay_action" (a Clay action) or "clay_function" (a table function). Correct it with `nodes update` and read the step back
+```
+
+A step in the draft has a field under a name that Clay's documentation doesn't use, or doesn't have the field at all. Greenware then can't tell what the step runs, so no test could run through it. The message names the step, the field, what is there instead and what to write. It never repeats what the field holds, because that could be a key or a password; only a tool type (`clay_action`, `clay_function`) is shown. Build gets it with its normal retry, so there is usually nothing to do. If the retry leaves it as it was, the play stops in `manual`: `gw retry <client>/<play>` starts Build again.
+
+Build checks these fields:
+
+| Step | Must have |
+|---|---|
+| Every step | `nodeType` |
+| A `tool` step | `tools`, with one entry whose `toolType` is `clay_action` or `clay_function` (a message or a task needs none) |
+| A `clay_action` entry | `actionKey` and `actionPackageId` |
+| A `clay_function` entry | `tableId` |
+| Each input of a tool | a `type`, such as `static` or `reference` |
+| A `waterfall` step | `waterfallConfig` with `providers`, each with `actionKey` and `actionPackageId` |
+| Any step or tool | its inputs under `inputMappingConfig`, never `inputMapping`, and a waterfall's settings under `waterfallConfig`, never `waterfall`. Such a name beside the right field is fine |
+| A `subworkflow_call` step | `subworkflowId` |
+| An `agent` step | `agentPrompt` or `agentClaygentId` |
+
+A play that an older `gw` built keeps going after you update. What happens depends on where it is:
+
+- **At Verify, on simulated Clay:** the draft no longer validates, so the play [goes to Build](#verify-goes-back-to-build-clay-refuses-the-draft) before any test and comes back corrected.
+- **At Verify, on live Clay:** Verify runs. If the field kept every test off your real records, the play [goes back to Build once](#gate-b-greenware-runs-no-test-through-the-whole-draft).
+- **Waiting at Gate B:** it stays there. The review names the step and the field, and prints the `gw reject … --to build` command that has Build correct it.
+- **Published:** nothing changes. Build checks it the next time you change the play.
+
+### Gate B: "Greenware runs no test through the whole draft"
+
+```txt
+Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
+Greenware runs no test through the whole draft, because "Find account" is a step Greenware can't read, so it can't tell what it does: it has no "toolType" in its tools entry (it has "type": "clay_action" instead). Build was sent this once, and it is still so.
+```
+
+No real record was tested, because a test would have run a step that may leave Clay, or one Greenware can't judge. The line names up to three of those steps and says why for each.
+
+When Build can fix the cause (a wrongly named field, or a write with no live-run check before it), the play goes back to Build by itself, once for each plan. The reason is in `feedback/verify-….md`. If a test is still refused after that, or no build loop is left, the play goes on to Gate B, which prints the way back:
+
+```txt
+To have Build correct this and the steps tested before you publish: gw reject acme/lookalikes-01 --gate B --to build --comment "Correct the wrongly named field of each step Greenware can't read"
+```
+
+When the wrongly named field is in a step inside a function the play calls, Build of this play can't correct it. The review says which function, and how to go on:
+
+```txt
+Build can't change a function this play calls. Correct the wrongly named field in wf_123 in Clay, publish that function, then have its steps tested: gw reject acme/lookalikes-01 --gate B --to verify --comment "test it now"
+```
+
+When Clay didn't show the draft, Gate B says "Greenware couldn't read the draft in Clay after its tests, so it can't tell whether a step in it kept every test off the real records." To test again: `gw reject <client>/<play> --gate B --to verify --comment 'test it now'`.
+
+When no command is printed, Build can't change what stands in the way. A table function, a Claygent or a `GET` to a fixed address may be one you can [vouch for](/reference/cli#gw-client-read-only), and the review prints that command beside the step. For anything else, approve with your reason, then try it on [a few records first](/guides/running-plays#steps-no-test-proves).
 
 ### Build goes back to Plan: "the plan didn't say how the workflow is switched on"
 
@@ -1282,6 +1356,24 @@ The play's test runs have spent `maxCreditsPerPlay`. The message says how much o
 
 The call starts more rows than fit. Before a first run of the draft has completed at a cost Clay has settled, that is more than one row (0 credits counts as settled about a minute after the run finished); after, more than what is left divided by the costliest run measured, or more than 10 rows for each finished run. The error's `runsThatFit` is the number to send. At `0`, one more run wouldn't fit: raise `maxCreditsPerPlay`, or approve with those assertions unverified.
 
+For Verify, the message may name what this round of tests may use instead of the whole limit: the first round uses at most half of what is left, so another fits after a repair. When Clay hasn't shown what any run of this draft costs, each counts as a tenth of `maxCreditsPerPlay`, and the message says so; with `retryAfterSeconds`, a run that just finished at 0 credits is about to be read again, so retry then. Otherwise, at `0` Verify finishes, and Gate B prints the `gw test-more` command that goes on.
+
+### `sample_full` (exit 79)
+
+Verify tests [a sample of the source](/guides/running-plays#a-sample-of-the-source), and this call would test more different real records than one round may. `runsThatFit` is how many more it may add. To have more tested, run the `gw test-more` command at Gate B: it starts another round on the same draft and keeps what is proven. To have certain records tested, reject with `--to verify --rows <ids>`: rows you require are never held back.
+
+### Gate B: "A4 failed in an earlier test, and no test on real records has shown it working since"
+
+The latest report doesn't call the check failed, but an earlier one on this play did. Greenware keeps that until a report proves the check on real records, whether you tested again with `gw test-more`, retried Verify, or had Build repair the draft. A step test on made-up inputs, or a pass on rows nobody can show are the client's own, doesn't clear it. A check that only asks how the draft is built is cleared by a read of the draft. Test it again with `gw test-more <client>/<play>`, send it back with `gw reject`, or approve with `--accept-unverified '<reason>'` knowing that it failed. A check that a new plan words otherwise starts over.
+
+### `gw test-more` says the play isn't waiting at Gate B
+
+It goes on only with a workflow that waits at Gate B, or that Verify stopped on (`blocked` or `manual`). `gw show <play>` says where the play is and what to run there. When it says `verify · ready`, an earlier `gw test-more` already went through, and this one added no credits.
+
+### "A1 is proven on this draft already"
+
+After `gw test-more`, Verify's report took back a check that was proven on the same draft. Verify gets one retry with this message. If it stops again, run `gw test-more` once more: what was proven still stands. A check whose test rows were deleted (`gw test-data <play> delete`) no longer counts as proven, so Verify may test it on other rows or leave it unverified.
+
 ### `budget_unverifiable` (exit 79)
 
 What the play has spent isn't known yet, so nothing new starts. The message says which:
@@ -1321,6 +1413,15 @@ A test runs every step for real, so before each one Greenware reads the draft an
 this test would run the step "Tell the AE" (wfn_…), which writes or sends outside Clay
 (send-message-to-channel-botname). Greenware never runs a step from a test unless it is proven to stay inside Clay
 ```
+
+When Greenware can't tell what a step does, it says so and names what it couldn't read. It never runs such a step from a test either:
+
+```txt
+this test would run the step "Find account" (wfn_…), which is a step Greenware can't read, so it can't tell what it does:
+it has no "toolType" in its tools entry (it has "type": "clay_action" instead). …
+```
+
+That is a wrongly named field, which [Build is told to correct](#build-fails-the-step--has-no-tooltype). When the step is inside a function (`calls the function wf_…, whose step "…"`), [you correct it there](#gate-b-greenware-runs-no-test-through-the-whole-draft). "Runs the action "…", and Greenware can't tell whether it only reads" is about an action that Greenware's list of Clay actions doesn't have, or that Clay gives no type.
 
 Nothing ran, and the play goes on without you. The stage tests each step before the refused one, reads the message or record that step would receive, and marks it "not run for real". Gate B lists it, and `ops.md` says how to try it on a few records first.
 

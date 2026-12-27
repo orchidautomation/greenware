@@ -481,7 +481,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     const v = await verified({ failed: [0], error: `401 for key ${secret}`, checks: reached });
     expect(v.errors).toBe("");
     expect(readFileSync(join(v.dir, "verification.json"), "utf8")).not.toContain(secret);
-    expect(confirmedOpening(v.f, v.play)[1]).toContain('failed there (its error holds what looks like a secret, so it isn\'t shown here)');
+    expect(confirmedOpening(v.f, v.play)[1]).toContain("failed there (401 for key …)");
     // One an earlier Greenware saved as it was.
     edit(v, "verification.json", (r) => { r.stopped.error = `401 for key ${secret}`; });
     expect(confirmedLines(v.f, v.play).join("\n")).not.toContain(secret);

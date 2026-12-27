@@ -319,7 +319,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     const g = stageDef(play.stage).gate!;
     const tones = { heading: c.bold, dim: c.dim, good: c.green, bad: c.red, warn: c.yellow } as const;
     const r = ["", `${c.bold}Gate ${g}${c.reset} ${c.dim}${truncate(`review ${gateReviewFiles(f, play, g).join(", ")}`, width - 8)}${c.reset}`];
-    for (const l of gateReviewLines(f, play, g)) r.push(`${l.tone ? tones[l.tone] : ""}${one(l.text, "  ")}${l.tone ? c.reset : ""}`);
+    // A line is cut to the width here, so the plan's text about a declared stop is only named, never shown in part.
+    for (const l of gateReviewLines(f, play, g, null, { planLines: 0 })) r.push(`${l.tone ? tones[l.tone] : ""}${one(l.text, "  ")}${l.tone ? c.reset : ""}`);
     const pending = g === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] as Array<{ key: string; need: string }> };
     if (pending.needsRuling) r.push(`  ${c.yellow}The planner needs your ruling${c.reset} ${c.dim}(needs-ruling.md)${c.reset}`);
     for (const b of pending.blocked) r.push(`  ${c.red}✗${c.reset} ${truncate(`${b.key}: ${b.need}`, width - 4)}`);

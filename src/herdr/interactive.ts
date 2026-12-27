@@ -11,7 +11,7 @@ import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, 
 import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, givenWith, stepLines, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
-import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
+import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText, underLead } from "../core/review.ts";
 import { gateCreditWarning } from "../core/checks.ts";
 import { ledgerNotes } from "../core/ledger-notes.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
@@ -706,7 +706,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         if (gate === "A") for (const l of ledgerNotes(f, play)) show(l, bold);
         show(plainText(play.statusMessage ?? ""));
         show(plainText(clayTarget(f, play)));
-        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        if (gate === "B" && buildsFunction(play.deliverable)) for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined, underLead(l));
         for (const file of gateArtifacts(play.deliverable, gate)) {
           show(file, bold, 0);
           show(read(file), undefined, 0);
@@ -736,7 +736,7 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       } else {
         show(plainText(play.statusMessage ?? ""));
         // The engine's records (verification.json, contract.json, audit.json), not the agents' prose about them.
-        for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined);
+        for (const l of gateReviewLines(f, play, "B", opened)) show(l.text, l.tone === "bad" ? bold : l.tone === "dim" ? dim : undefined, underLead(l));
         show(`full review, in ${dir}: ${gateReviewFiles(f, play, "B").join(", ")}`, dim);
       }
       // The same warning the board and gw show give: a measured cost above a cap a person set.
