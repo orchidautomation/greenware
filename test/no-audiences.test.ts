@@ -505,6 +505,45 @@ test("gw export keeps a file somebody changed under its own date, and replaces o
   }
 });
 
+test("gw export says where the older file is when it can't note what it wrote, and refuses a folder in the file's place", () => {
+  const { ref, dir } = exporting([live("wfr_1")], results({ domain: "acme.com" }));
+  const path = join(dir, "deliverables", "results.csv");
+  mkdirSync(join(dir, "deliverables"), { recursive: true });
+  writeFileSync(path, "mine");
+  utimesSync(path, new Date("2026-12-09T10:15:00.000Z"), new Date("2026-12-09T10:15:00.000Z"));
+  // A file where the folder of records belongs: nobody can write in there, whoever runs the test.
+  writeFileSync(join(t.f.root, ".greenware", "exports"), "");
+  const kept = join(dir, "deliverables", "results-2026-12-09-1015.csv");
+  const said = cliExport();
+  expect(said).toContain(`  The older file wasn't as Greenware last wrote it, so it's kept: ${kept}\n`);
+  expect(said).toMatch(/⚠ Greenware couldn't note what it wrote in \.greenware\/exports \(.+\), so the next export will keep this file under its own date too/);
+  expect([readFileSync(kept, "utf8"), readFileSync(path, "utf8")]).toEqual(["mine", '"domain"\r\n"acme.com"\r\n']);
+  rmSync(path);
+  mkdirSync(path);
+  expect(() => exportResults(t.f, ref)).toThrow(`${path} is a folder, and the results go into a file with that name. No CSV was written: move the folder away or rename it, then export again.`);
+});
+
+test("with a signed snapshot from before it listed steps, Clay says which step holds the results", () => {
+  const { ref, dir, calls } = exporting([live("wfr_1")], `${file("nd_res,nd_raw", '"{""domain"":""acme.com""}","{""phone"":""1""}"')}; ${say("finished")}`);
+  const files = ["build.json", "snapshot.json"].map((name) => join(dir, name));
+  const [build, snapshot] = files.map((path) => readFileSync(path, "utf8")) as [string, string];
+  const { mac: _, draftNodes: __, ...older } = JSON.parse(snapshot);
+  writeFileSync(files[1]!, JSON.stringify(signRecord(t.f.root, older)));
+  const bin = process.env.GW_CLAY_BIN!;
+  const clay = readFileSync(bin, "utf8");
+  const nodes = (answer: string) => writeFileSync(bin, clay.replace('  "workflows runs")', `  "workflows nodes") ${answer};;\n  "workflows runs")`));
+  const node = `case "$5" in nd_res) n="[GREENWARE] result";; *) n="Look up person";; esac; echo "{\\"workspace\\":{\\"id\\":\\"ws_demo\\"},\\"node\\":{\\"id\\":\\"$5\\",\\"nodeType\\":\\"code\\",\\"name\\":\\"$n\\"}}"`;
+  nodes(node);
+  // build.json calls the step with the phone numbers the result.
+  writeFileSync(files[0]!, build.replace("nd_res", "nd_raw"));
+  expect(() => exportResults(t.f, ref)).toThrow(/build\.json says the step nd_raw is "\[GREENWARE\] result", .* and Clay says it is "Look up person", .*No CSV was written\. Restore build\.json from git/);
+  expect(calls()).toEqual([]);
+  writeFileSync(files[0]!, build);
+  expect(exportResults(t.f, ref)).toMatchObject({ nodeId: "nd_res", columns: ["domain"] });
+  nodes(`echo '{"error":{"code":"not_found","message":"no such node"}}' >&2; exit 6`);
+  expect(() => exportResults(t.f, ref)).toThrow(/Clay didn't show that step \(exit 6: .*No CSV was written/);
+});
+
 /** What `gw export acme/p1` prints. */
 function cliExport(...more: string[]): string {
   const r = Bun.spawnSync([process.execPath, join(PACKAGE_ROOT, "src", "cli", "main.ts"), "export", "acme/p1", ...more], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "live", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1" } });

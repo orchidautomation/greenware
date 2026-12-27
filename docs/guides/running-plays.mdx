@@ -1424,6 +1424,14 @@ When the body of an HTTP step still says `"mode": "test"` once `golive.md`'s edi
 
 Tests never take a step off this list, with one exception: a save to Audiences that a test ran as it is now, while nothing live in the workspace starts from Audiences.
 
+A save inside a function counts only once a test ran that save. A function can take another branch and still complete, so its step stays on the list until each save in there has run in some test:
+
+```txt
+  "Update the account": calls a function that runs "Mark handled", which writes to Audiences. Tests ran it for 1 test row. It completed there, but inside the function: "Mark handled" ran in no test. Once live, it writes to real records in Audiences
+```
+
+This stops nothing. To clear it, reject to Verify and ask for a test row that takes that branch, or approve and look at the first live runs. Real Clay's runs don't show what ran inside a function, so there the line always says that Greenware can't tell. The same goes for a table function, and for an agent that may save.
+
 A function or a Claygent can change while the draft that calls it stays the same. When a step didn't send or write outside Clay in the last test and does now, Gate B says that first:
 
 ```txt

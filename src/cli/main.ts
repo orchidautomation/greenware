@@ -1670,6 +1670,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (r.withoutResult) console.log(`  ${r.withoutResult} run${s(r.withoutResult)} ended before the result step, so ${r.withoutResult === 1 ? "it has" : "they have"} no row`);
       if (r.escaped) console.log(`  ${r.escaped} cell${s(r.escaped)} that a spreadsheet could read as a formula start${r.escaped === 1 ? "s" : ""} with an apostrophe (')`);
       if (r.kept) console.log(`  The older file wasn't as Greenware last wrote it, so it's kept: ${r.kept}`);
+      if (r.unnoted) console.log(yellow(`  ⚠ Greenware couldn't note what it wrote in .greenware/exports (${r.unnoted}), so the next export will keep this file under its own date too`));
       if (r.missing.length) console.log(yellow(`  ⚠ deliverables/README.md names ${r.missing.join(", ")}, which no result has`));
       return 0;
     }

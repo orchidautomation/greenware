@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { handoffAnswer } from "../src/clay/twin-crm.ts";
 import { directoryAnswer } from "../src/clay/twin-directory.ts";
@@ -280,6 +281,73 @@ test("a save inside a function that proves nothing counts against the step that 
       expect(unprovenNodeTest(d.t.f, id, [run], () => nodes) ?? null, name).toEqual(why && expect.stringContaining(why));
       expect(lines.filter((l) => l.includes(name)), name).toEqual(why ? [expect.stringContaining(`It completed there, but ${why}`)] : []);
     }
+  } finally {
+    d.t.cleanup();
+  }
+});
+
+test("a save inside a function that ran in no test stays on Gate B's list by name, and a create-or-update function still passes Verify", async () => {
+  const d = await builtDraft("brief-branches");
+  try {
+    /** A function whose rule sends Globex to `yes`, and every other company to `no`. Its own first step saves when `first` is given. */
+    const branches = (yes: Json, no: Json, first?: Json): Json => {
+      const wf = d.twin("workflows", "create", "--name", "Function").id as string;
+      const start = d.twin("workflows", "triggers", "create", wf, "--input", JSON.stringify({ triggerType: "manual", inputSchema: { type: "object", properties: { domain: { type: "string" } } } })).workflowNodeId as string;
+      const node = (spec: Json, from: object) => d.twin("workflows", "nodes", "create", wf, "--input", JSON.stringify({ ...spec, incomingEdges: [from] })).nodeId as string;
+      const before = first ? node(first, { sourceNode: start }) : start;
+      const rule = node({ name: "Which one", nodeType: "conditional", conditionalMode: "rules", inputSchema: { type: "object", properties: { domain: { type: "string", sourceNodeId: start, sourcePath: "$.domain" } } }, rulesConditionalConfig: { rules: [{ id: "globex", name: "Globex", condition: { type: "GroupOp", combinationMode: "And", items: [{ type: "BinOp", dataPath: ["domain"], operator: "Equal", value: "globex.example" }] } }] } }, { sourceNode: before });
+      node(yes, { sourceNode: rule, ruleId: "globex" });
+      node(no, { sourceNode: rule, isDefaultRoute: true });
+      d.twin("workflows", "publish", wf, "--no-launch-sequences");
+      return { nodeType: "subworkflow_call", subworkflowId: wf, inputMappingConfig: { domain: ref("{{domain}}") } };
+    };
+    const mark = { name: "Mark handled", ...saveIndustry(lit("Handled")) };
+    const other = { name: "Save the other", ...saveIndustry(lit("Other")) };
+    const rest = { name: "Nothing to do", nodeType: "code", code: "def handler(context):\n    return {}\n" };
+    const made = {
+      branch: add(d, "Call branch", branches(mark, rest)),
+      two: add(d, "Call two saves", branches(mark, rest, other)),
+      either: add(d, "Create or update", branches(mark, other)),
+      deep: add(d, "Call deep", asFunction(d.twin, { domain: ref("{{domain}}") }, { domain: "string" }, [{ name: "Call inside", ...branches(mark, rest) }])),
+    };
+    const row = (record: number) => d.twin("workflows", "test-data", "add", d.wf, "--trigger", d.segment, "--rows", JSON.stringify([{ recordId: record }])).data[0].id as string;
+    const lines = () => draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text);
+    const about = (name: string) => lines().filter((l) => l.includes(`"${name}":`));
+    const never = 'It completed there, but inside the function: "Mark handled" ran in no test';
+
+    const run = d.ran(row(101));
+    const nodes = runNodes(d.t.f, loadPlay(d.t.f, d.play), run);
+    // Verify counts every one of them: a row takes one of two branches, so nothing could pass if it had to take both.
+    const { proven, unproven } = provenNodes(nodes);
+    for (const [name, id] of Object.entries(made)) expect([name, proven.some((n) => n.nodeId === id), unproven.get(id), unprovenNodeTest(d.t.f, id, [run], () => nodes)]).toEqual([name, true, undefined, undefined]);
+    for (const name of ["Call branch", "Call two saves", "Create or update"]) expect(about(name)).toEqual([expect.stringContaining(never)]);
+    expect(about("Call two saves")[0]).not.toContain('"Save the other" ran in no test');
+    expect(about("Call deep")).toEqual([expect.stringContaining('It completed there, but inside the function: Call inside: inside the function: "Mark handled" ran in no test')]);
+
+    // Once a second row took the other branch, each save has run in some test.
+    d.ran(row(102));
+    for (const name of ["Call branch", "Call two saves", "Create or update", "Call deep"]) expect(about(name)).toEqual([]);
+  } finally {
+    d.t.cleanup();
+  }
+});
+
+test("where a run doesn't say what ran inside a function, as on real Clay, Gate B says it can't tell", async () => {
+  const d = await builtDraft("brief-unseen");
+  try {
+    add(d, "Call saver", asFunction(d.twin, { domain: ref("{{domain}}") }, { domain: "string" }, [{ name: "Mark handled", ...saveIndustry(lit("Handled")) }]));
+    const row = (record: number) => d.twin("workflows", "test-data", "add", d.wf, "--trigger", d.segment, "--rows", JSON.stringify([{ recordId: record }])).data[0].id as string;
+    const about = () => draftStepLines(openSteps(d.t.f, loadPlay(d.t.f, d.play), "files")!.list).map((l) => l.text).filter((l) => l.includes('"Call saver":'));
+    const run = d.ran(row(101));
+    const [path] = [...new Bun.Glob(`**/runs/*/${run}.json`).scanSync({ cwd: d.t.f.root, dot: true })];
+    const file = join(d.t.f.root, path!);
+    const record = JSON.parse(readFileSync(file, "utf8")) as { steps: Json[] };
+    expect(record.steps.some((s) => s.savesInside)).toBe(true);
+    writeFileSync(file, JSON.stringify({ ...record, steps: record.steps.map(({ savesInside: _, ...s }) => s) }));
+    expect(about()).toEqual([expect.stringContaining("Tests ran it for 1 test row. Clay's runs don't show what ran inside what it calls, so Greenware can't tell whether the saves in there were tested")]);
+    // A run that does say settles it.
+    d.ran(row(102));
+    expect(about()).toEqual([]);
   } finally {
     d.t.cleanup();
   }

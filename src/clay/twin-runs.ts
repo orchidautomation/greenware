@@ -1,7 +1,7 @@
 import { type CodeBudget, type HandlerCall, type HandlerOptions, type HandlerResult, runHandlers } from "./twin-code.ts";
 import { fill, holds, mapped, namesIn, namesOf, readPath, type Variables } from "./twin-paths.ts";
 import { nodeFacts } from "../core/golive.ts";
-import { actionReach } from "./action-reach.ts";
+import { actionReach, writesAudiences } from "./action-reach.ts";
 import { handoffAnswer } from "./twin-crm.ts";
 import { directoryAnswer } from "./twin-directory.ts";
 import { deals, type EntityType, type FieldTypes, RECORDS, type TwinRecord } from "./twin-records.ts";
@@ -30,6 +30,13 @@ export interface Edge {
   isDefaultRoute?: boolean;
 }
 
+/** A step that saves to Audiences inside a function: where it is, by step ids, and the names of the calls on the way to it. */
+const SaveInside = z.object({
+  at: z.string(), name: z.string(), via: z.array(z.string()),
+  ran: z.boolean(),
+  /** It ran, and that proves nothing: why (see unprovenSave). */
+  why: z.string().optional(),
+});
 const Entry = z.object({ index: z.number(), status: z.enum(["complete", "failed"]), input: z.unknown(), output: z.unknown(), error: z.string().optional(), credits: z.number() });
 export const Step = z.object({
   nodeId: z.string(), name: z.string(), nodeType: z.string(),
@@ -55,11 +62,14 @@ export const Step = z.object({
    * Gate B count no such save as tested.
    */
   unprovenSave: z.string().optional(),
+  /** Every save to an Audiences record in the function it calls, those that didn't run included. Gate B lists the step until each has run in a test. */
+  savesInside: z.array(SaveInside).optional(),
   /** A Repeat step's items. */
   entries: z.array(Entry).optional(),
 });
 export type Step = z.infer<typeof Step>;
 type Entry = z.infer<typeof Entry>;
+type SaveInside = z.infer<typeof SaveInside>;
 
 export interface Claygent {
   agentType: string | null;
@@ -228,6 +238,31 @@ interface Call {
 /** What a run costs: the sum of its steps. */
 export const runCost = (steps: Step[]) => ({ data: steps.reduce((n, s) => n + s.credits, 0), action: steps.reduce((n, s) => n + s.actions, 0) });
 
+/** Whether one of the tools nodeFacts lists writes to Audiences: an action, or a table function with such a column. */
+function savesWith(world: World, tool: string): boolean {
+  const action = /^clay_action:([^/]*)\/([^?]*)/.exec(tool);
+  if (action) return writesAudiences(action[1]!, action[2]!);
+  const table = /^clay_function:([^/]+)\//.exec(tool)?.[1];
+  const columns = table ? world.tableFunction(table)?.columns : undefined;
+  return Array.isArray(columns) && columns.some((c) => isObject(c) && isObject(c.settings) && writesAudiences(String(c.settings.actionPackageId), String(c.settings.actionKey)));
+}
+const isSave = (world: World, n: Node): boolean => (nodeFacts(n).tools ?? []).some((t) => savesWith(world, t));
+
+/** Every step that saves to Audiences in the function a step calls, and in the functions called there, that its trigger leads to. */
+function savesInside(world: World, call: Node, depth = 0): Omit<SaveInside, "ran" | "why">[] {
+  const fn = call.nodeType === "subworkflow_call" ? world.workflowFunction(String(call.subworkflowId ?? "")) : undefined;
+  if (!fn || "outputSchema" in fn || depth >= MAX_DEPTH) return [];
+  const reached = new Set(fn.world.triggerIds);
+  for (let before = -1; before !== reached.size; ) {
+    before = reached.size;
+    for (const n of fn.world.nodes) if (fn.world.edges(n).some((e) => reached.has(e.sourceNode))) reached.add(n.id);
+  }
+  return fn.world.nodes.filter((n) => reached.has(n.id)).flatMap((n) => [
+    ...(isSave(fn.world, n) ? [{ at: n.id, name: n.name, via: [] }] : []),
+    ...savesInside(fn.world, n, depth + 1).map((s) => ({ ...s, at: `${n.id}/${s.at}`, via: [n.name, ...s.via] })),
+  ]);
+}
+
 /** The runs move through the graph together, so a code node starts one interpreter for all of them. */
 export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, depth = 0): Ran[] {
   const { order, looped } = ordered(world, only);
@@ -279,8 +314,14 @@ export function runGraph(world: World, jobs: Job[], only?: ReadonlySet<string>, 
       const saves = mine.flatMap((o) => (o.saves ?? []).filter((s) => s.nothing !== undefined || s.open !== undefined || !(leavesOut && o.clayWouldFail !== undefined)));
       const unprovenSave = unproven(saves);
       if (unprovenSave !== undefined) step.unprovenSave = unprovenSave;
+      const held = savesInside(world, n).map((s): SaveInside => {
+        const tries = saves.filter((x) => x.at === s.at);
+        const why = unproven(tries);
+        return { ...s, ran: tries.length > 0, ...(why === undefined ? {} : { why }) };
+      });
+      if (held.length) step.savesInside = held;
       const inside = (what: string | undefined) => what && `inside the function: ${n.name}: ${what}`;
-      run.saves.push(...saves.map((s) => ({ at: `${n.id}/${s.at}`, nothing: inside(s.nothing), open: inside(s.open) })));
+      run.saves.push(...saves.map((s) => ({ at: s.at ? `${n.id}/${s.at}` : n.id, nothing: inside(s.nothing), open: inside(s.open) })));
       // Inputs the source run recorded came from the same steps the node reads now.
       const { start } = run.job;
       if (start?.nodeId === n.id && start.typed) for (const id of prepare(world, n, run.outputs, start.typed).reads) reads.add(id);
@@ -451,7 +492,11 @@ function execute(world: World, n: Node, calls: Call[], depth: number): Outcome[]
     case "code": return code(world, n, calls);
     case "conditional": return conditional(world, n, calls);
     case "agent": return calls.map((c) => agent(world, n, c));
-    case "tool": return calls.map((c) => tool(world, n, c));
+    case "tool": return calls.map((c) => {
+      const o = tool(world, n, c);
+      // A write to Audiences that nothing here judges, such as an activity: it ran, which is all there is to say.
+      return o.saves || o.error !== undefined || !isSave(world, n) ? o : { ...o, saves: [{ at: "" }] };
+    });
     case "subworkflow_call": return workflowFunction(world, String(n.subworkflowId ?? ""), calls, depth);
     case "merge": return calls.map((c) => {
       const why = outputProblem(n.outputSchema, c.inputs);

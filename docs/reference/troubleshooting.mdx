@@ -1754,9 +1754,11 @@ Only plays that end in a `[GREENWARE] result` node export a CSV (every play on a
 
 `The older file wasn't as Greenware last wrote it, so it's kept: …/results-2026-12-09-1015.csv`. Somebody changed the file since the last export, or Greenware has no record of writing it (an older version did, or this is a copy of the factory). The new results are in the usual file. Copy over what you need from the older one, then delete it.
 
+`Greenware couldn't note what it wrote in .greenware/exports`: the new file is fine, but the next export won't know it as its own and keeps it too. Make that folder writable.
+
 ### `gw export` says build.json and the signed snapshot name different workflows
 
-`build.json names the workflow wf_…, and the signed snapshot names wf_…`, or the same about the result step. Greenware signs `snapshot.json` when Build ends; `build.json` is an ordinary file, and something changed it since. Look at what changed it (`git log -p` on the file), and restore it from git. The same goes for `snapshot.json isn't as this factory signed it`, and for `no signed snapshot`: restore `snapshot.json`. If git doesn't have it, export the runs in Clay instead.
+`build.json names the workflow wf_…, and the signed snapshot names wf_…`, or the same about the result step. Greenware signs `snapshot.json` when Build ends; `build.json` is an ordinary file, and something changed it since. Look at what changed it (`git log -p` on the file), and restore it from git. `its signed snapshot is from an older Greenware and lists no steps`: Greenware then asks Clay for the step's name, and it isn't the one in `build.json`, or Clay didn't show the step. Restore `build.json` the same way. The same goes for `snapshot.json isn't as this factory signed it`, and for `no signed snapshot`: restore `snapshot.json`. If git doesn't have it, export the runs in Clay instead.
 
 ### `gw export` can't tell test runs from live ones
 
@@ -1771,6 +1773,7 @@ The command it prints, `gw export <client>/<play> --test-runs`, exports every ru
 
 ### `gw export` refuses the folder, the shell or a field name
 
+- **`results.csv is a folder`**: the results go into a file with that name. Move the folder away or rename it.
 - **`deliverables is a link`**: the results would land wherever it points. Replace the link with a folder.
 - **`a person runs it, outside a play stage`**: `GW_STAGE`, `GW_PLAY` or `GW_STAGE_PROOF` is set. Run it from your own shell.
 - **`A result has a field named "greenware_test_run"`**: that is the column that marks tests. Rename the field in the result step.
@@ -1782,6 +1785,12 @@ The command it prints, `gw export <client>/<play> --test-runs`, exports every ru
 ### Document fails: the README must say what is in the results file
 
 `"## Runbook" must say what is in the results file, on one line of its own`, or the line ``Columns of `deliverables/results.csv`:`` `leaves out` a column or `names` one `which the "[GREENWARE] result" step doesn't return`. The client opens the file with this README beside it, so the engine compares the line with the outputs that step declares in the built workflow. The error shows the line as it should read. Document tries once more with it; after that, correct `deliverables/README.md` by hand and run `gw retry <client>/<play>`.
+
+### A save inside a function ran in no test
+
+Gate B says `It completed there, but inside the function: "Mark handled" ran in no test`. The step that calls the function completed, and the tested rows took a branch in there that doesn't reach that save. Verify passes, because a row can take only one branch. Before you approve, reject to Verify and ask for a test row that takes the other branch. Or approve, and read the first record it should have saved.
+
+`Clay's runs don't show what ran inside what it calls, so Greenware can't tell whether the saves in there were tested` is what it says on real Clay, and for a table function or an agent. Read a record after the test: `gw clay --client <client> audiences records get --entity-type companies --ids <id>`.
 
 ### A saving step completed, but proves nothing
 

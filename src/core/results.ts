@@ -72,8 +72,11 @@ function lastWritten(f: Factory, ref: PlayRef): Record<string, unknown> {
   }
 }
 
-/** Writes the CSV. A file in its place that isn't as Greenware last wrote it is kept beside it first, under its own date: the path of that copy. */
-function replaceCsv(f: Factory, ref: PlayRef, path: string, csv: string): string | undefined {
+/**
+ * Writes the CSV. A file in its place that isn't as Greenware last wrote it is kept beside it first, under its own date:
+ * `kept` is that copy. `unnoted`: the CSV is there, and why Greenware couldn't note that it wrote it.
+ */
+function replaceCsv(f: Factory, ref: PlayRef, path: string, csv: string): { kept?: string; unnoted?: string } {
   const name = basename(path);
   const written = lastWritten(f, ref);
   let kept: string | undefined;
@@ -90,9 +93,18 @@ function replaceCsv(f: Factory, ref: PlayRef, path: string, csv: string): string
       }
     }
   }
-  writeAtomic(path, csv);
-  writeJson(writtenPath(f, ref), { ...written, [name]: hash(csv) });
-  return kept;
+  const held = kept === undefined ? {} : { kept };
+  try {
+    writeAtomic(path, csv);
+  } catch (e) {
+    throw new FactoryError(`The new ${name} couldn't be written (${(e as Error).message}).${kept ? ` The one that was there is as it was, and a copy of it is ${kept}.` : ""}`);
+  }
+  try {
+    writeJson(writtenPath(f, ref), { ...written, [name]: hash(csv) });
+  } catch (e) {
+    return { ...held, unnoted: (e as Error).message };
+  }
+  return held;
 }
 
 /** The runs a file of `status` runs lacks for their status, by status: "2 failed live runs (wfr_1, wfr_2)". */
@@ -136,6 +148,8 @@ export interface Exported {
   escaped: number;
   /** Where the older file is kept, when it wasn't as Greenware last wrote it. */
   kept?: string;
+  /** Why Greenware couldn't note what it wrote, so that the next export keeps this file too. */
+  unnoted?: string;
   /** Columns the README names and the file doesn't have. */
   missing: string[];
 }
@@ -156,6 +170,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: ExportOptions = {}
   const folder = join(playDir(f, ref), "deliverables");
   if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new FactoryError(`${folder} is a link, so the results would land wherever it points. No CSV was written: replace it with a folder.`);
   const path = join(folder, opts.table !== undefined ? `${opts.table}.csv` : opts.testRuns ? "results-with-tests.csv" : "results.csv");
+  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new FactoryError(`${path} is a folder, and the results go into a file with that name. No CSV was written: move the folder away or rename it, then export again.`);
   try {
     return writeResults(f, ref, opts, path);
   } catch (e) {
@@ -184,15 +199,19 @@ function writeResults(f: Factory, ref: PlayRef, opts: ExportOptions, path: strin
     ? build.nodes.find((n) => n.name === name) ?? build.nodes.find((n) => n.name.startsWith(name))
     : build.nodes.find((n) => n.name === name && n.nodeType === "code");
   if (!node) throw new FactoryError(`${refString(ref)}'s workflow has no "${name}" node to export; it writes its results elsewhere (see deliverables/README.md).`);
-  // Which step holds the results is build.json's word too. A snapshot from before the draft freeze lists no steps.
+  // Which step holds the results is build.json's word too. A snapshot from before the draft freeze lists no steps, so Clay is asked.
   const signed = snap.draftNodes;
   if (signed && signed[node.id]?.name !== node.name) throw new FactoryError(`${refString(ref)}: build.json says the step ${node.id} is "${node.name}", and the signed snapshot ${signed[node.id] ? `says it is "${signed[node.id]!.name}"` : "has no such step"}, so Greenware can't tell which step holds the results. No CSV was written.`);
   const options = { factory: f, client: loadClient(f, play.client), stage: "human" as const, play: ref, mode: f.config.clay };
-  if (table !== undefined) {
+  if (table !== undefined || !signed) {
     const r = clayx(["workflows", "nodes", "get", workflowId, node.id], options);
     const actual = (r.json as { node?: { id?: string; nodeType?: string; name?: string } } | undefined)?.node;
-    if (r.exitCode || !actual || actual.id !== node.id || actual.name !== name || actual.nodeType !== "code") {
+    if (table !== undefined && (r.exitCode || !actual || actual.id !== node.id || actual.name !== name || actual.nodeType !== "code")) {
       throw new FactoryError(`Clay did not confirm the code node "${name}" in this play's recorded workflow.`);
+    }
+    if (r.exitCode || actual?.id !== node.id || actual.name !== node.name) {
+      const why = !r.exitCode && actual?.id === node.id ? `Clay says it is "${actual.name}"` : `Clay didn't show that step (${r.exitCode ? `exit ${r.exitCode}: ${r.stderr.trim().slice(0, 200)}` : "another answer came back"})`;
+      throw new FactoryError(`${refString(ref)}: build.json says the step ${node.id} is "${node.name}", its signed snapshot is from an older Greenware and lists no steps, and ${why}, so Greenware can't tell which step holds the results. No CSV was written. Restore build.json from git (git log -p shows what changed it), then export again.`);
     }
   }
   const status = opts.status ?? "completed";
@@ -242,10 +261,10 @@ function writeResults(f: Factory, ref: PlayRef, opts: ExportOptions, path: strin
     }
     if (!records.length) throw new FactoryError(table === undefined ? `None of the ${withoutResult} ${status} runs reached "${name}", so there are no results. No CSV was written.` : "No completed runs have a table result to import.");
     const { csv, columns, escaped } = columnsCsv(records, table === undefined);
-    const kept = replaceCsv(f, ref, path, csv);
+    const replaced = replaceCsv(f, ref, path, csv);
     const readme = join(dir, "deliverables", "README.md");
     const promised = table === undefined && existsSync(readme) ? (readmeColumns(readFileSync(readme, "utf8")) ?? []) : [];
-    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, unknown: runs.unknown.length, withoutResult, others: notIn(runs, Boolean(opts.testRuns)), escaped, ...(kept === undefined ? {} : { kept }), missing: promised.filter((c) => !columns.includes(c)) };
+    return { path, workflowId, nodeId: node.id, rows: records.length, columns, tests, unknown: runs.unknown.length, withoutResult, others: notIn(runs, Boolean(opts.testRuns)), escaped, ...replaced, missing: promised.filter((c) => !columns.includes(c)) };
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

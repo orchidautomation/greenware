@@ -1148,7 +1148,7 @@ An export replaces the file of the last one. A file that isn't as Greenware last
 
 Cells and column names that a spreadsheet could read as a formula start with an apostrophe: any text that begins with `=`, `+`, `-`, `@`, a tab or a line break. Numbers and phone numbers like `+1 415 555 0100` stay as they are.
 
-The workflow and its result step come from the play's signed `snapshot.json`. If `build.json` names another one, the export refuses and names both.
+The workflow and its result step come from the play's signed `snapshot.json`. If `build.json` names another one, the export refuses and names both. A snapshot from an older Greenware lists no steps, so there Clay is asked for the step's name.
 
 Nothing is written when Clay's export fails, isn't done after 16 minutes, or holds another number of rows than the runs asked for, or when `deliverables` is a link. If an older file is there, the error says so and from when. A person runs `gw export`: inside a play stage it refuses. A stage agent may run the same `workflows runs export start` only for its own play's workflow; without a workflow ID Clay exports every run in the workspace, so that form is refused. To read another workflow's runs, use `workflows runs list <workflowId>` or `workflows runs get <runId>`.
 
