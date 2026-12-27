@@ -12,7 +12,7 @@ import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, type Ledg
 import { GENERATED_VALUE, hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
 import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
-import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
+import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditLimit, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, nextRunCost, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, settlesIn, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
 import { otherClientsPinning, sharedWorkspaceMessage, withoutOtherClients } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
@@ -23,7 +23,8 @@ import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import { answered } from "../core/read-only-functions.ts";
-import { agentTestRows, typedByAgent } from "../core/row-source.ts";
+import { agentTestRows, rowSources, typedByAgent } from "../core/row-source.ts";
+import { roundOf, rowsNamed, sampleOf } from "../core/test-sample.ts";
 import { clayPassing, errorOf, type Passing } from "../core/passing.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
@@ -1217,9 +1218,10 @@ function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>,
  */
 function pauseOverLimit(o: ClayCallOptions, human?: HumanTestData): string[] {
   if (!o.play || !(human || o.stage === "build" || o.stage === "verify")) return [];
-  const cap = o.factory.config.maxCreditsPerPlay;
+  const play = loadPlay(o.factory, o.play);
+  const cap = creditLimit(o.factory, play);
   const meter = readMeter(o.factory, o.play, o.mode);
-  const { total, assumed } = creditsSpent(meter, loadPlay(o.factory, o.play).spend, cap);
+  const { total, assumed } = creditsSpent(meter, play.spend, o.factory.config.maxCreditsPerPlay);
   const spent = total - assumed;
   const owned = workflowScope(o.factory, o.client, o.play).ids;
   const going = [...meter.runs.values()].filter((r) => r.kind && !r.found && unfinished(r) && !r.pauseRefused && owned.has(r.workflowId));
@@ -1490,8 +1492,11 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
   return response.exitCode === 0 && (!ws || ws === o.client.clayWorkspaceId) && wf?.id === workflowId && wf.publishedSnapshotId === null;
 }
 
-/** `part`: not whole runs of the draft. `seed`: it starts none, and may charge credits. */
-interface SpendPlan { runs: number; part?: true; seed?: true }
+/**
+ * `part`: not whole runs of the draft. `onward`: one that runs every step after its own too, so it may cost what a whole
+ * run costs and is held to the same limits. `seed`: it starts none, and may charge credits.
+ */
+interface SpendPlan { runs: number; part?: true; onward?: true; seed?: true }
 
 type DraftTrigger = { id: string; triggerType: string };
 
@@ -1509,7 +1514,7 @@ function unnamedRuns(command: string, wf: string, trigger: DraftTrigger | null |
 }
 
 /** What a spend call will start; a string says why the call can't be bounded. */
-function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, held: { runs?: number; part: boolean } | undefined, wf: string, datasetTrigger: () => DraftTrigger | null | undefined): SpendPlan | string {
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, held: { runs?: number; part: boolean; onward: boolean } | undefined, wf: string, datasetTrigger: () => DraftTrigger | null | undefined): SpendPlan | string {
   const { flags } = argParts(args, pathLen);
   // Clay takes the word after a flag such as --intent as its text, `--dry-run` and `--limit` included. So a flag that
   // makes a call cheaper counts only where Clay reads it as a flag, and one that makes it bigger counts anywhere.
@@ -1518,7 +1523,7 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
   const unbounded = (what: string) => `\`clay ${command}\` ${what}, so the credits it spends can't be bounded; refused`;
   if (command === "approvals approve") {
     if (nodeId) return { runs: 1, part: true };
-    if (held?.runs !== undefined) return { runs: held.runs, ...(held.part ? { part: true } : {}) };
+    if (held?.runs !== undefined) return { runs: held.runs, ...(held.part ? { part: true } : {}), ...(held.onward ? { onward: true } : {}) };
     return unbounded("holds a request that doesn't say how many runs it starts");
   }
   // Clay reads everything after `--` as plain words, so a `--limit` or `--dry-run` there bounds nothing.
@@ -1552,7 +1557,7 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
       // Clay CLI 1.32: --from-here runs the node and its downstream path from a source run's saved upstream results.
       if (mentions("--from-here")) {
         if (!has("--source-run") || mentions("--inputs")) return unbounded("uses --from-here, which needs --source-run <run> and no --inputs");
-        return nodeId ? { runs: 1, part: true } : unbounded("names no node");
+        return nodeId ? { runs: 1, part: true, onward: true } : unbounded("names no node");
       }
       return nodeId ? { runs: 1, part: true } : unbounded("names no node");
     case "workflows test-data seed":
@@ -1642,9 +1647,18 @@ function foundPart(s: PlaySpend): string {
   return `; ${round(credits)} of them from ${runs.length} run${one ? "" : "s"} that appeared after a test call whose answer didn't name its runs, so ${one ? "it counts" : "they count"} even if a person started ${one ? "it" : "some of them"} (${someOf(runs)})`;
 }
 
-/** Seconds until Clay's figure for a run that just finished at 0 credits stands; 0 when none is waiting for that. */
-function settlesIn(runs: PlaySpend["runs"]): number {
-  return Math.max(0, ...runs.map((r) => (r.cost && r.settledAt !== undefined && SETTLED_RUN.includes(r.status) ? Math.ceil((SETTLE_MS - since(r.settledAt)) / 1000) : 0)));
+/** The test rows of a draft that are the source's own: not typed by an agent, and not a person's. Null when Clay didn't show them. */
+function sourceRowsOf(o: ClayCallOptions, wf: string, triggers: readonly ({ id?: string; triggerType?: string } | null | undefined)[], deadline: number): Set<string> | null {
+  const sourceOf = rowSources(o.factory, o.play!, wf);
+  const own = new Set<string>();
+  for (const t of triggers) {
+    if (!t?.id) return null;
+    if (t.triggerType && !holdsTestDataset(t.triggerType)) continue;
+    const list = meterRead(["workflows", "test-data", "list", wf, "--trigger", t.id], o, deadline) as { data?: { id: string }[] } | null | undefined;
+    if (!Array.isArray(list?.data)) return null;
+    for (const row of list.data) if (!["typed", "person"].includes(sourceOf(row))) own.add(row.id);
+  }
+  return own;
 }
 
 /**
@@ -1656,9 +1670,9 @@ function settlesIn(runs: PlaySpend["runs"]): number {
  * - Whole runs of the draft: one until a run of it has completed, then as many as fit at the costliest measured cost.
  */
 function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<string>, call: {
-  plan: SpendPlan; buildTest: boolean; workflowId?: string;
+  plan: SpendPlan; buildTest: boolean; workflowId?: string; rows: string[];
 }): SpendStart | undefined | ((deny: Deny) => Prepared) {
-  const { plan, buildTest, workflowId } = call;
+  const { plan, buildTest, workflowId, rows } = call;
   const refuse = (exitCode: number, code: string, msg: string, d: DenialDetails) => (deny: Deny) => deny(exitCode, code, msg, d);
   const deadline = Date.now() + METER_DEADLINE_MS;
   const spare: MeteredRun[] = [];
@@ -1674,8 +1688,8 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
   for (const run of spare) if (!meterRunById(o, run, confirmBy)) break;
   const play = loadPlay(o.factory, ref);
   const meter = readMeter(o.factory, ref, o.mode);
-  const cap = o.factory.config.maxCreditsPerPlay;
-  const spend = creditsSpent(meter, play.spend, cap);
+  const cap = creditLimit(o.factory, play);
+  const spend = creditsSpent(meter, play.spend, o.factory.config.maxCreditsPerPlay);
   const settles = settlesIn(spend.runs);
   if (spend.total >= cap) {
     const soon = settles > 0 && spend.total - spend.assumed < cap;
@@ -1724,13 +1738,52 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
     });
   }
   const starts = { workflowId, runs: plan.runs };
-  if (plan.part && plan.runs === 1) return { ...starts, kind: "part", shape: null };
+  if (plan.part && !plan.onward && plan.runs === 1) return { ...starts, kind: "part", shape: null };
   // A draft that can't be read has no measurement, so the call is held to one run. It never stops one.
-  const shape = readDraft(o, workflowId, deadline)?.shape ?? null;
-  const room = cap - spend.total;
-  const { fit, highest, completed } = runsThatFit(meter, shape, room);
+  const draft = readDraft(o, workflowId, deadline);
+  const shape = draft?.shape ?? null;
+  const sample = o.stage === "verify" ? sampleOf(o.factory, play) : null;
+  const testRound = sample && roundOf(o.factory, play, sample.snap);
+  if (sample && testRound && rows.length) {
+    const required = new Set(play.gateFeedback?.rowIds ?? []);
+    const tested = [...testRound.rows].filter((id) => !required.has(id));
+    const added = rows.filter((id) => !required.has(id) && !testRound.rows.has(id));
+    // Whose rows they are is read only when they could be too many: invented and golden rows aren't the source's.
+    if (added.length && new Set([...tested, ...added]).size > sample.most) {
+      const own = draft ? sourceRowsOf(o, workflowId, draft.triggers, deadline) : null;
+      const count = (ids: string[]) => new Set(own ? ids.filter((id) => own.has(id)) : ids).size;
+      const left = Math.max(0, sample.most - count(tested));
+      if (count(added) > left) {
+        return refuse(EXIT_BUDGET, "sample_full", `Verify tests a sample of the source, never all of it: this round may test ${sample.most} different real rows, it has tested ${count(tested)}, and this call adds ${count(added)}`, {
+          retryable: left > 0,
+          runsThatFit: left,
+          hint: `${left > 0 ? `add at most ${left}, and pick the ones that reach a check, a way through or a rule's edge no row has shown yet` : "test no more rows"}. Mark what stays unproven unverified, saying which records would show it, and finish: a person can go on from Gate B`,
+        });
+      }
+    }
+  }
+  const ofRound = testRound ? testRound.share - testRound.spent : Infinity;
+  const inRound = ofRound < cap - spend.total;
+  const room = Math.max(0, Math.min(cap - spend.total, ofRound));
+  const { fit: sized, highest, completed } = runsThatFit(meter, shape, room);
+  // With no known cost, one more run may start only while the round still has the credits it will count as.
+  const next = nextRunCost(meter, shape, o.factory.config.maxCreditsPerPlay);
+  const spentUp = highest === null && !!testRound && testRound.spent > 0 && ofRound < next;
+  const fit = spentUp ? 0 : sized;
+  if (spentUp) {
+    return refuse(EXIT_BUDGET, "budget_would_exceed", `Clay hasn't shown what a run of this draft costs, so each counts as ${round(next)} credits, but only ${round(room)} of the ${round(testRound!.share)} credits this round of tests may use are left: 0 fit`, {
+      retryable: settles > 0,
+      runsThatFit: 0,
+      ...(settles ? { retryAfterSeconds: settles } : {}),
+      hint: settles
+        ? `retry in ${settles} seconds: Clay's figure for the run that just finished then replaces what is assumed`
+        : "stop and record what is untested in your artifact; a person can go on from Gate B, and nothing proven is lost",
+    });
+  }
   if (plan.runs > fit) {
-    const left = `${round(room)} of the play's ${cap} credits are left`;
+    const left = inRound
+      ? `${round(room)} of the ${round(testRound!.share)} credits this round of tests may use are left${testRound!.share < testRound!.left ? " (as many again are kept for one more round after a repair)" : ""}`
+      : `${round(room)} of the play's ${cap} credits are left`;
     return refuse(EXIT_BUDGET, "budget_would_exceed", highest === null
       ? `this call starts ${plan.runs} runs, but ${settles ? "Clay may still correct the 0 credits of the run that just finished" : "no run of this draft has completed at a known cost yet"}, so what one costs isn't known: start exactly 1`
       : fit === completed * RUNS_PER_FINISHED
@@ -1743,7 +1796,7 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
         ? `retry in ${settles} seconds, or run 1 row now`
         : fit > 0
         ? `run ${fit} row${fit === 1 ? "" : "s"}${highest === null || fit === completed * RUNS_PER_FINISHED ? ", wait for it to finish, then run the rest: they are sized from what it cost" : ""}`
-        : "stop and record what is untested in your artifact; a person may raise maxCreditsPerPlay in the factory config",
+        : `stop and record what is untested in your artifact; ${o.stage === "verify" ? "a person can go on from Gate B, and nothing proven is lost" : "a person may raise maxCreditsPerPlay in the factory config"}`,
     });
   }
   return plan.part ? { ...starts, kind: "part", shape: null } : { ...starts, kind: "full", shape };
@@ -2476,7 +2529,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       }
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
-    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart } : undefined, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
+    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart, onward: heldPart && heldFromSource } : undefined, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
     if (typeof plan === "string") {
       return deny(EXIT_BUDGET, "budget_unbounded", plan, {
         retryable: true,
@@ -2487,7 +2540,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     }
     // Stopping runs is never refused for money.
     if (!STOPS_RUNS.has(command)) {
-      const refusal = spendRefusal(o, o.play, scope?.ids ?? new Set(), { plan, buildTest, workflowId });
+      const refusal = spendRefusal(o, o.play, scope?.ids ?? new Set(), { plan, buildTest, workflowId, rows: rowsNamed(args) });
       if (typeof refusal === "function") return refusal(deny);
       starts = refusal;
     }
