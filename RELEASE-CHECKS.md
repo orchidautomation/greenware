@@ -35,17 +35,17 @@ bun scripts/release-checks.ts a
 
 **If A9 says the installed gw isn't built from this commit,** do step 1, then run `bun scripts/release-checks.ts a --only A9`.
 
-## 3. Live Clay, read only (about 9 minutes)
+## 3. Live Clay, read only (about 11 minutes)
 
 ```sh
 bun scripts/release-checks.ts b --client <client>
 ```
 
-1. Type `yes` to see which workspace opens. Check its name, then type the client's name.
+1. Type `yes` to see which workspace opens. Check its name, then type the client's name. For one minute it only reads the balance, to see whether this workspace spends on its own.
 2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query. B10 then ends at "couldn't tell", and that is right: don't run it again for that.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
-4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". It may read up to three records to find a dropdown value, which it never shows. Its last question may stand for up to 99 reads, because it counts again when records change meanwhile. **If it says "not answered" about a select field,** it gives the reason. Most often this client has no dropdown that is blank on enough records: run `--only B12` with another client.
-5. B10 comes last, without a question: it reads the balance again and compares it. It does that after a stop or Ctrl-C too.
+4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". It may read up to three records to find a dropdown value, which it never shows. Its last question may stand for up to 99 reads, because it counts again when records change meanwhile. **If it says "not answered" about a select field,** it gives the reason. Most often this client has no dropdown that is blank on enough records: run `--only B12` with another client. The list at the end says which other kinds of field are answered; those need no second run.
+5. B10 comes last, without a question: it reads the balance again and compares it, then reads it for one more minute while nothing runs. It also adds up what Clay says each Salesforce query cost. After a stop or Ctrl-C it reads the balance once.
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
 
@@ -95,9 +95,12 @@ Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, 
 - **It says a file is damaged.** It names the file and runs nothing. Rename that file and run step 4 again. If it was the list of what the script made, first delete everything in Clay that starts with `[GREENWARE CHECK]`.
 - **It stops before writing anything.** It says why: you aren't an admin, the login opens another workspace, or an earlier clean-up didn't finish.
 - **It says no client or factory is found.** Add `--factory <folder>`.
-- **One check of step 2 or 3 couldn't tell.** Run only that one: `bun scripts/release-checks.ts b --client <client> --only B12`. The others keep their results, and B10 is made anew: it speaks for every run on this commit.
-- **B10 fails.** The credit balance fell during step 3. Someone else in that workspace may have used credits at the same time. Pick a quiet moment and run all of step 3 once more. If B10 passes, it was someone else. If it fails again, a check may cost credits, or this workspace is never quiet: stop there, and hand the results over as they are.
-- **B10 couldn't tell.** If you said `no` because a query isn't free, or a check always ends in an error, this is the right ending: leave it so. If not, a check didn't run on this commit, or the balance wasn't read at the end of a run, or it rose: run all of step 3 again.
+- **One check of step 2 or 3 couldn't tell.** Run only that one: `bun scripts/release-checks.ts b --client <client> --only B12`. The others keep their results, and B10 is made anew: it speaks for every run on this commit. If B12 only lacks a dropdown because this client has none, another run for this client changes nothing: use a client that has one.
+- **B7 says some Claygents are gone.** Clay still lists them but no longer finds them. They are skipped, and the result is about the others.
+- **B10 fails.** Clay itself said that a Salesforce query cost credits. Say `no` to those queries from now on, and hand the results over as they are.
+- **B10 says the balance fell, and not by what.** A workspace with live workflows also spends on its own, in bursts with quiet minutes in between. So this is neither a failure nor a pass. Run all of step 3 once more. If it falls again, leave it so and hand the results over as they are.
+- **B10 says this workspace spends on its own.** The balance also fell while nothing ran, so nobody can say what a check cost. That isn't a pass, and another run there won't settle it: run all of step 3 with a client whose workspace runs nothing by itself.
+- **B10 couldn't tell for another reason.** If you said `no` because a query isn't free, or a check always ends in an error, this is the right ending: leave it so. If not, a check didn't run on this commit, or the balance wasn't read at the end of a run, or it rose: run all of step 3 again.
 - **A check fails.** Go on with the rest. The result file tells the agent what to do.
 - **C1, C2 or C5 says Clay didn't ask you first.** This workspace lets the Clay CLI act without your approval. Those three can't be settled there.
 
@@ -136,7 +139,7 @@ These have to be repeated in any case, because they test the release build itsel
 | B9 | This build's own reading commands | Reps, audience map and sheet match what you know (#369, #355, #359) |
 | B11 | Whether not_in counts records with a blank field | A cut by `not_in` keeps the blank ones (#359) |
 | B12 | Which filters count a record whose field is blank | Counts and warnings about who gets contacted are right in live Clay, and a dropdown can leave out a value added later (#355, #359) |
-| B10 | The credit balance, before and after Part B | No run of step 3 on this commit cost anything |
+| B10 | What Part B cost: Clay's own answers, and the balance before and after | No run of step 3 on this commit cost anything |
 | C1 | What Clay shows of a held test | `gw` can recognise its own test and find its run (#340, #347) |
 | C2 | Whether sourceRunId is ever null | `gw` knows everything in a held step test (#340, #343, #368, #369) |
 | C11 | What Clay returns for a step test that fails | A failed test can be found (#387) |
@@ -152,7 +155,7 @@ These have to be repeated in any case, because they test the release build itsel
 
 ## Why it works this way
 
-- Clay's help says a Salesforce query "consumes credits", though its catalog should price one at 0. So step 3 shows the price first and compares the balance after every run. A charge Clay books later than that isn't seen.
+- Clay's help says a Salesforce query "consumes credits", though its catalog should price one at 0. So step 3 shows the price first and adds up what Clay's answers say each query cost, and compares the balance after every run. The answer to any other command names no cost, so there only the balance can show one, and it can't say whose it was. A charge Clay books more than a minute later isn't seen.
 - Step 4 makes three workflows and one saved audience. Their steps are code only: nothing in them can send anything.
 - C4 is posted before C5 and judged after C6, because only C6 measures how long Clay takes to show a run.
 - What step 4 made and what it cost is kept in `~/.greenware/release-checks/`, so a run that is cut off can be cleaned up later.

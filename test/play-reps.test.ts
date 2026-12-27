@@ -168,7 +168,7 @@ test("several owners: in the order asked, or by ID", () => {
 /** The list as a read that found these owners left it, with the question Plan asks about them. */
 function found(owners: { ownerId: string; won: number; open: number; name?: string; email?: string; from?: string; active?: true; says?: { name?: string; email?: string; won: number; open: number }[] }[]): Record<string, unknown> {
   const { mac: _, ...was } = loadReps(t.f, "acme");
-  const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", owners, noOwner: 0, partial: false } };
+  const record: RepsRecord = { ...was, found: { at: "2026-12-25T00:00:00.000Z", workspace: "ws_demo", owners, noOwner: 0, partial: false } };
   writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", record as unknown as Record<string, unknown>);
   const decision = repsDecision("acme", record)!;
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), decisions: [decision] }));
@@ -956,7 +956,7 @@ test("whatever a step, a rep, a field or a rule is called, each command gw print
     // A person Clay names.
     const says = [{ name, email: "x@acme.example", won: 2, open: 0 }, { name: "Pat Osei", email: "pat@acme.example", won: 1, open: 0 }];
     const { mac: _, ...was } = loadReps(t.f, "acme");
-    writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { ...was, found: { at: "2026-12-27T00:00:00.000Z", owners: [{ ownerId: RILEY, won: 3, open: 0, says }, { ownerId: SAM, won: 3, open: 0, says }], noOwner: 0, partial: false } });
+    writeSignedRecord(t.f, join(clientDir(t.f, "acme"), "reps", "reps.json"), "reps.json", { ...was, found: { at: "2026-12-27T00:00:00.000Z", workspace: "ws_demo", owners: [{ ownerId: RILEY, won: 3, open: 0, says }, { ownerId: SAM, won: 3, open: 0, says }], noOwner: 0, partial: false } });
     const shown = renderReps("acme", { record: loadReps(t.f, "acme"), problems: [], saved: [], plays: [], settled: [] }).split("\n");
     expect(shown.filter((x) => x.includes(": gw ")).length, shown.join("\n")).toBeGreaterThan(0);
     for (const x of shown.filter((x) => x.includes(": gw "))) one(x.slice(x.lastIndexOf(": gw ") + 2), "client", "reps", "acme", "--rep");

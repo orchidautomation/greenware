@@ -9,14 +9,14 @@ import type { Factory } from "../core/factory.ts";
 import { loadClient } from "../core/factory.ts";
 import { heldFor, heldPlay, isHeld, settleLines } from "../core/hold.ts";
 import { type InboxItem, listInbox } from "../core/inbox.ts";
-import { inspectRun } from "../core/lease.ts";
+import { inspectRun, unrun } from "../core/lease.ts";
 import { nextStep } from "../core/next.ts";
 import { gateACommand, type GateReview, type OpenedReview, tryReview } from "../core/gates.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { pendingWait } from "../core/wait-out.ts";
 import { owedLines } from "../core/owed.ts";
 import { listPlays, playDir, readEvents, refString } from "../core/play.ts";
-import { assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
+import { assumedAnswers, changeAssumed, expectFlag, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import { clientReadiness } from "../core/readiness.ts";
 import { gateReviewLines, plainText, repsChangedLines } from "../core/review.ts";
 import { Contract, type PlayState } from "../core/schemas.ts";
@@ -93,7 +93,7 @@ function working(f: Factory, play: PlayState, now: number): DetailLine[] {
   const started = [...readEvents(f, play)].reverse().find((e) => e.type === "stage.started" && e.stage === play.stage);
   const attempt = started ? Number((started.data as { attempt?: number }).attempt ?? 1) : null;
   const lines: DetailLine[] = [
-    play.status === "running" ? { text: `◐ ${title} is running. Nothing needed from you.`, tone: "work" } : { text: (pendingWait(play) && play.statusMessage) || `${title} is next. Nothing needed from you.`, tone: "work" },
+    { text: `${play.status === "running" ? `◐ ${title} is running.` : (pendingWait(play) && play.statusMessage) || `${title} is next.`}${play.attention || (pendingWait(play) && play.statusMessage) ? "" : " Nothing needed from you."}`, tone: "work" },
   ];
   if (play.status === "running" && started) lines.push({ text: `${title} · ${ago(now - Date.parse(started.ts))} so far${attempt && attempt > 1 ? ` · attempt ${attempt}` : ""}`, tone: "dim" });
   if (play.attention) lines.push({ text: `! ${play.attention}`, tone: "warn" });
@@ -137,11 +137,11 @@ function questions(f: Factory, play: PlayState, besideInbox: boolean): DetailLin
   const facts = [answered ? `${answered} answered` : null, assumed ? plural(assumed, "assumed answer") : null].filter(Boolean).join(" · ");
   const commands: DetailLine[] = [
     // Two lines, not one with a trailing comment: a long play ref wrapped the comment mid-sentence.
-    { text: `next: gw answer ${ref} --defaults`, tone: "id" },
+    { text: `next: gw answer ${ref} --defaults${expectFlag(f, play)}`, tone: "id" },
     { text: `or one at a time: gw questions ${ref}`, tone: "id" },
   ];
   if (besideInbox) {
-    const change = changeAssumed(play);
+    const change = changeAssumed(f, play);
     return [
       { text: `? ${open.length} question${open.length === 1 ? "" : "s"} waiting, answer at left.`, tone: "warn" },
       ...(facts ? [{ text: facts, tone: "dim" as const }] : []),
@@ -298,6 +298,7 @@ export function nowLines(f: Factory, play: PlayState, now = Date.now(), opts: No
       return run.state === "stale" ? interrupted(f, play, run.reason) : working(f, play, now);
     }
     case "ready":
+      if (unrun(f, play, now)) return [{ text: `✗ ${stageDef(play.stage, play.deliverable).title} hasn't started, and nothing is running it.`, tone: "bad" }, { text: "" }, { text: "Press r to start it.", tone: "dim" }, ...nextLines(f, play)];
       return working(f, play, now);
     case "waiting_human":
       return questions(f, play, Boolean(opts.besideInbox));

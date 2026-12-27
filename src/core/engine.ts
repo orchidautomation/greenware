@@ -1,3 +1,4 @@
+import { refuseAdvice } from "./advice.ts";
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import knownClay from "../clay/commands.json" with { type: "json" };
@@ -21,11 +22,11 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsAsked, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsMayChange, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BuildRecord, BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
-import { planListsMissing } from "./suppression.ts";
+import { planListsMissing, refreshListCode } from "./suppression.ts";
 import { audienceResolutionInputs, markedPlanErrors, validateStage } from "./validate.ts";
 import { hiddenWords } from "./audience-map-hidden.ts";
 import { audienceMapWarnings, recheckAudienceMap } from "./audience-map.ts";
@@ -58,7 +59,8 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
@@ -104,7 +106,8 @@ import { checkSegmentCount } from "./segments.ts";
 import { confirmedLines, noteConfirmed, planHash } from "./confirmed.ts";
 import { cutLine, previewCuts, utc } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
+import { settleSaid } from "./said-done.ts";
+import { afterDeath, blockedIfOpen, clayTrouble, clearUntold, type Clock, goOnAfterLogin, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, stoppedToLook, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
 import { markLedger } from "./ledger-mark.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
@@ -773,7 +776,8 @@ function audienceAtGateB(f: Factory, play: PlayState): string {
 
 /** What a play says when it arrives at Gate B. Kept with the play. */
 export function gateBMessage(f: Factory, play: PlayState): string {
-  const snap = snapshotOf(f, play);
+  const { snap, problem } = readSnapshot(f, play);
+  if (problem) return `Gate B can't be approved: ${snapshotMismatch(f, play, problem)}`;
   const coverage = gateBCoverage(f, play);
   const unverified = coverage.unverifiedIds.length;
   const { accepted, earlier, neither } = failedRulings(f, play, coverage.failedIds);
@@ -971,6 +975,14 @@ export function releasePlaysWaitingOnLists(f: Factory, clientId: string): ListRe
     });
 }
 
+/** After a list is saved: a function Clay holds for approval was submitted with the list as it was, so its message is written again. */
+export function refreshPendingFunctions(f: Factory, clientId: string): PlayState[] {
+  return listPlays(f, clientId).flatMap((p) => {
+    const said = pendingFunction(f, p);
+    return said && `Publish: ${said}` !== p.statusMessage ? [setStatus(f, p, "blocked", `Publish: ${said}`)] : [];
+  });
+}
+
 /**
  * Audit passed (or a person accepted its findings): Gate B. The plan's go-live edits (golive.md) are not
  * applied here: the draft stays as tested, and Publish applies them after Gate B approves.
@@ -1024,6 +1036,7 @@ export function acceptFindingsRuled(f: Factory, ref: PlayRef, d: { comment: stri
     throw new FactoryError("A ruling on what Verify or Audit stopped on must be made by a person outside a stage session: run gw accept from your own shell, with GW_STAGE, GW_PLAY and GW_STAGE_PROOF unset.");
   }
   refuseSecrets(d.comment, "--comment", d.vouched);
+  refuseAdvice(d.comment, "--comment");
   return withPlayLease(f, ref, () => acceptFindingsLocked(f, ref, d));
 }
 
@@ -1423,6 +1436,9 @@ function inventedRowErrors(f: Factory, play: PlayState): string[] {
   return inventedRows(playDir(f, play), rows, verdicts, rememberedInvented(f, play));
 }
 
+/** The stages that work on the draft Build recorded in snapshot.json. */
+const AFTER_BUILD: ReadonlySet<StageId> = new Set(["verify", "audit", "publish", "document"]);
+
 async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run: Run): Promise<PlayState> {
   let play = tryNow(f, loadPlay(f, ref));
   const held = holdLegacyContract(f, play) ?? holdOldGoLive(f, play);
@@ -1470,6 +1486,13 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
       appendEvent(f, ref, "note", { buildBlocked: { todo: missing.key, agentRan: false } }, "build");
       return setStatus(f, play, "blocked", missing.message);
     }
+  }
+  // Build copies the saved lists into its steps: in the form this gw checks for, whichever gw saved them.
+  if (play.stage === "build") refreshListCode(f, play.client);
+  if (AFTER_BUILD.has(play.stage)) {
+    // Every one of these reads the draft Build recorded: another play's, or another version's, is never read for it.
+    const { problem } = readSnapshot(f, play);
+    if (problem) return setStatus(f, play, "blocked", snapshotMismatch(f, play, problem));
   }
   takeOffNeeded(f, play);
   if (def.system) {
@@ -1873,11 +1896,17 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   }
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
-  if (play.stage === "clarify") questionsAsked(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});
   return afterSuccess(f, play);
+}
+
+export interface RetryOptions {
+  clearRows?: boolean;
+  freshBudget?: boolean;
+  /** The code of what the person looked for in Clay (refuseWhileOpen). */
+  looked?: string;
 }
 
 /**
@@ -1886,7 +1915,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
  * A play left `running` by a process that is gone is recovered first (its attempt closed as interrupted);
  * a live run throws PlayBusyError naming its pid, host and start time.
  */
-export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
+export function resetForRetry(f: Factory, ref: PlayRef, from?: StageId, opts: RetryOptions = {}): PlayState {
   const before = loadPlay(f, ref);
   assertNotRetired(before, "be retried");
   const inspected = before.status === "running" ? inspectRun(f, before) : undefined;
@@ -1907,15 +1936,17 @@ function keptOnRetry(play: PlayState, stage: StageId): StageAttempt[] {
   return play.attempts.filter((a) => a.stage !== stage || a.outcome === "success" || a.outcome === "blocked");
 }
 
-function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: { clearRows?: boolean; freshBudget?: boolean } = {}): PlayState {
+function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspected?: RunInspection, opts: RetryOptions = {}): PlayState {
   let play = loadPlay(f, ref);
   assertNotRetired(play, "be retried");
   refuseWhileMoving(f, play);
   const recovered = play.status === "running";
-  play = recoverIfRunning(f, play, inspected);
+  play = blockedIfOpen(f, recoverIfRunning(f, play, inspected));
+  refuseWhileOpen(f, play, opts.looked);
+  if (opts.looked) play = clearUntold(f, play);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
   if (play.died) play = savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
-  if (recovered && !from && !opts.freshBudget) return play;
+  if (recovered && play.status === "ready" && !from && !opts.freshBudget) return play;
   if (play.status === "ready" && pendingWait(play) && (from || opts.freshBudget || opts.clearRows)) {
     const name = refString(play);
     const flags = `${from ? ` --from ${from}` : ""}${opts.freshBudget ? " --fresh-budget" : ""}${opts.clearRows ? " --clear-rows" : ""}`;
@@ -1924,12 +1955,12 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   // Signed in again: the stage goes on from the attempts and finished files it has, as it does by itself.
   if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play, true);
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
-  if (play.status === "stopped" && (!from || stoppedWhileHeld(f, play))) {
+  if (play.status === "stopped" && !stoppedToLook(play) && (!from || stoppedWhileHeld(f, play))) {
     const back = resumeStopped(f, play);
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
   if (!recovered && play.status !== "blocked" && play.status !== "manual" && play.status !== "stopped") {
-    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(play)}` : ""}`);
+    throw new FactoryError(`${refString(play)} is ${play.status}; only blocked, manual or stopped plays can be retried.${play.status === "done" ? ` ${changeCommand(f, play)}` : ""}`);
   }
   // A needs-a-human stop is decided by a person: re-running the stage would drop it and could pass with nobody having ruled.
   const waiting = from ? [] : awaitingRuling(f, play);
@@ -1964,14 +1995,17 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
     // A segment, function, routine or search play skips stages a workflow has: name the ones it has, not a position.
     if (target < 0) throw new FactoryError(`--from ${from} isn't a stage of a ${play.deliverable.replace(/_/g, " ")} play; it runs ${route.filter((p) => !p.gate && !p.system).map((p) => p.id).join(", ")}`);
     if (target > order.indexOf(play.stage)) throw new FactoryError(`--from must be ${play.stage} or an earlier stage`);
-    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(play)}`);
+    if (target <= lastGate) throw new FactoryError(`--from ${from} would undo an approved gate. ${changeCommand(f, play)}`);
     if (stageDef(from).gate || stageDef(from).system) throw new FactoryError(`--from must be an agent stage`);
     stage = from;
   }
   if (from) appendEvent(f, ref, "note", { retryFrom: from }, from);
-  // Starting over at Clarify (or before it) gives Clarify a fresh round budget.
+  // Starting over at Clarify (or before it) gives Clarify a fresh round budget, and it may ask something else.
   const freshRounds = from === "decompose" || from === "clarify";
-  if (freshRounds) clearRounds(playDir(f, play));
+  if (freshRounds) {
+    clearRounds(playDir(f, play));
+    questionsMayChange(f, play);
+  }
   const kept = keptOnRetry(play, stage);
   // The loop budget resets only when a person starts over on purpose (--from, --fresh-budget): a crash or a Clay error retried in the middle of the loops keeps its count.
   const fresh = from || opts.freshBudget ? { buildLoops: 0 } : {};
@@ -2037,7 +2071,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
     if (opts.mayGoOn && !opts.mayGoOn(found)) return found;
     const away = opts.mayGoOn ? await stillAway(f, found, opts) : null;
     if (away) return away;
-    let play = carryOnIfDead(f, found, inspected);
+    let play = blockedIfOpen(f, carryOnIfDead(f, found, inspected));
     if (opts.mayGoOn && loginWait(play)) play = goOnAfterLogin(f, play, false);
     play = pickUp(f, play);
     if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
@@ -2051,6 +2085,10 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
       if (play.status !== "ready" || run.signal.aborted || !run.lease.held()) return play;
       try {
         const resumed = resumeAnsweredClarify(f, play);
+        if (!resumed) {
+          play = settleSaid(f, play);
+          if (play.status !== "ready") return play;
+        }
         play = resumed ?? (await runStageHeld(f, ref, opts, run));
       } catch (e) {
         return blockOnEngineError(f, ref, run, e, clockNow(opts));
@@ -2087,7 +2125,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     const lease = inspected.lease!;
     if (!d.force) throw new PlayBusyError(ref, lease, `stop it when the stage finishes, or force it: gw stop ${refString(ref)} --force --comment "<why>"`);
     if (!onThisHost(lease)) {
-      throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat)");
+      throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat, longer during a long Clay call)");
     }
     const doubt = leaseDoubt(lease);
     forceEnd(f, before, lease, d.killGraceMs ?? KILL_GRACE_MS);
@@ -2122,7 +2160,11 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
     if (unsignalled) d.unsignalled?.(unsignalled);
-    const stopped = recordStop(f, play, by, d.comment.trim(), unsignalled);
+    // What the run left open in Clay is said now, and gw retry and gw reopen hold to it: the run would start over, and send it again.
+    play = blockedIfOpen(f, play);
+    const open = lookFirst(f, play);
+    let stopped = recordStop(f, play, by, d.comment.trim(), unsignalled);
+    if (open) stopped = setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${open.why}`);
     // Whoever takes the play off the board has to know when a version of it runs on, or may start to.
     const left = leftByPublish(f, play);
     if (left) return setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${left.what}. ${left.todo ?? "It keeps running until somebody unpublishes it in Clay"}`);
@@ -2221,7 +2263,7 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
 
 /** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
 function stuckOnRetest(f: Factory, play: PlayState): boolean {
-  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && snapshotOf(f, play) !== null;
+  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
 }
 
 /** Put a stopped play back exactly where it was (waiting on questions, at a gate, ready, blocked …). */

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { type ClayCallResult, clayxReads } from "../clay/clayx.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import type { ClientPart, ReadBack, SheetFact, SheetSection, Unread } from "./client-facts.ts";
+import { type ClientPart, type ReadBack, readFrom, readHere, type SheetFact, type SheetSection, type Unread } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, sha256, writeAtomic } from "./fsutil.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
@@ -11,7 +11,7 @@ import { refuseInStage } from "./questions.ts";
 import { visible } from "./reasons.ts";
 import type { ClientConfig } from "./schemas.ts";
 import { withClientLock } from "./standards.ts";
-import { normalizeSuppressionEmail } from "./suppression.ts";
+import { readValue } from "./suppression.ts";
 
 /**
  * A client's sales reps (ORCHID-772): one list of who each CRM owner ID is, confirmed once by a person and used by every
@@ -87,7 +87,7 @@ export type FoundOwner = z.infer<typeof FoundOwner>;
 export const RepsRecord = z.object({
   reps: z.array(Rep),
   /** What the last read of the client's deals found. Null before one worked. */
-  found: z.object({ at: z.string().min(1), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional() }).nullable(),
+  found: z.object({ at: z.string().min(1), /** The Clay workspace they were read from. */ workspace: z.string().optional(), owners: z.array(FoundOwner), noOwner: z.number().int().nonnegative(), partial: z.boolean(), /** Clay answered for every one of its users, so one that isn't there is gone. */ users: z.literal(true).optional() }).nullable(),
   /** Every version of who.py, oldest first, with whose work goes to whom in it, so a draft built on an older one can be judged. */
   versions: z.array(z.object({ hash: z.string().min(1), at: z.string().min(1), receives: z.array(z.object({ ownerId: OwnerId, to: OwnerId, name: z.string().min(1), email: z.string().min(3) })) })),
   mac: z.string().optional(),
@@ -97,14 +97,14 @@ export type RepsRecord = z.infer<typeof RepsRecord>;
 const EMPTY: RepsRecord = { reps: [], found: null, versions: [] };
 const dirOf = (f: Factory, clientId: string) => join(clientDir(f, clientId), REPS_DIR);
 
-/** The client's reps. A file that was edited or can't be read stops whoever needs it: it never counts as "no reps". */
+/** The client's reps, with what was last read of their deals unless that was another workspace. A file that was edited or can't be read stops whoever needs it: it never counts as "no reps". */
 export function loadReps(f: Factory, clientId: string): RepsRecord {
   const path = join(dirOf(f, clientId), REPS_FILE);
   if (!existsSync(path)) return EMPTY;
   try {
     const raw = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
     const parsed = RepsRecord.safeParse(raw);
-    if (parsed.success && verifyRecord(f.root, raw)) return parsed.data;
+    if (parsed.success && verifyRecord(f.root, raw)) return parsed.data.found && !readHere(loadClient(f, clientId), parsed.data.found.workspace) ? { ...parsed.data, found: null } : parsed.data;
   } catch {
     /* not JSON: the same answer */
   }
@@ -361,7 +361,7 @@ export function readRep(ownerId: string, text: string): RepSaid {
   const emails = who.filter((p) => p.includes("@"));
   const names = who.filter((p) => !p.includes("@"));
   if (emails.length > 1 || names.length > 1) bad("that is more than one name or address");
-  const email = emails[0] ? normalizeSuppressionEmail(emails[0]) : null;
+  const email = emails[0] ? readValue("email", emails[0]) : null;
   if (emails[0] && !email) bad(`"${emails[0]}" isn't an email address`);
   const name = names[0] ?? null;
   const odd = name ? notNameLike(name) : null;
@@ -579,7 +579,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<Unread[]> {
       const o = owners.get(ownerKey(id)) ?? { ownerId: id, won: 0, open: 0, says: [] };
       o[kind]++;
       const name = picked.name ? text(values[picked.name]) : "";
-      const email = picked.email ? normalizeSuppressionEmail(text(values[picked.email])) : null;
+      const email = picked.email ? readValue("email", text(values[picked.email])) : null;
       if (name || email) {
         const same = o.says.find((x) => flat(x.name) === flat(name) && (x.email ?? null) === email);
         const says = same ?? { ...(name ? { name } : {}), ...(email ? { email } : {}), won: 0, open: 0 };
@@ -615,7 +615,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<Unread[]> {
           // A bare number may be somebody else's in another tool. Salesforce's IDs are its own.
           return owners.has(id) && (id.startsWith("005") || !text(x?.source) || /hubspot|crm/i.test(text(x?.source))) ? [id] : [];
         }));
-        const email = normalizeSuppressionEmail(text(user.email));
+        const email = readValue("email", text(user.email));
         // Clay shows the address where a user has no name.
         const name = text(user.name).includes("@") ? "" : text(user.name);
         if (name || email) for (const id of hit) owners.get(id)!.says.push({ ...(name ? { name } : {}), ...(email ? { email } : {}), won: 0, open: 0, user: !status ? "unknown" : status === "active" ? "active" : "not active" });
@@ -625,7 +625,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<Unread[]> {
   const sorted = [...owners.values()].map(settled).sort((a, b) => b.won + b.open - (a.won + a.open) || (a.ownerId < b.ownerId ? -1 : 1));
   withClientLock(f, client.id, () => {
     const before = loadReps(f, client.id);
-    save(f, client.id, { reps: before.reps, found: { at: nowIso(), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}) } }, before);
+    save(f, client.id, { reps: before.reps, found: { at: nowIso(), ...readFrom(client), owners: sorted, noOwner, partial, ...(everyUser ? { users: true as const } : {}) } }, before);
   });
   return problems;
 }
@@ -699,7 +699,7 @@ export function repsInForce(f: Factory, clientId: string): Array<{ key: string; 
 function section(f: Factory, clientId: string): SheetSection | null {
   const r = loadReps(f, clientId);
   if (!r.found && !r.reps.length) return null;
-  const counts = (id: string) => dealsOf(r.found?.owners.find((o) => sameOwner(o.ownerId, id)));
+  const counts = (id: string) => (!r.found ? "their deals aren't read yet" : dealsOf(r.found.owners.find((o) => sameOwner(o.ownerId, id))));
   const noneLeft = heldReps(r.reps);
   const changed = changedReps(r);
   const keys = keysOf(r);

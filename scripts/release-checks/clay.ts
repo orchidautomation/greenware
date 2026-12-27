@@ -161,6 +161,8 @@ export class Clay {
   /** How many commands were sent for a check, answered or not. */
   sends = 0;
   beforeSend = () => {};
+  /** Every answer to a command of a check, with what was sent. */
+  answered = (_args: readonly string[], _a: Answer): void => {};
 
   constructor(
     readonly factory: Factory,
@@ -207,6 +209,7 @@ export class Clay {
     this.sends++;
     this.beforeSend();
     const a = this.send(args);
+    this.answered(args, a);
     if (!o.quiet) {
       const answer = kept(a, this.known, { ...o, screen: true });
       ran.push({ command: saved(args), exitCode: a.exitCode, answer: kept(a, this.known, o) });

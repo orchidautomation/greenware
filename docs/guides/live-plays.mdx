@@ -76,7 +76,11 @@ Pause it now, until updated? [y/N] › y
 
 Greenware reads Clay at that moment to say which plays can still start. One it couldn't read counts as contacting people, with the reason. One that nothing can start says `stopped`, whoever stopped it.
 
-The question covers only the plays that can reach someone outside Clay, and Enter pauses none. Each play stays at the top of `gw inbox` as `opt-out` until the updated play is live and this one is retired. For a paused play the item says so and when Clay was last read, because the inbox itself never calls Clay. A play that sends nothing outside Clay is listed too, in those words, and so is one whose list version no record holds.
+The question covers only the plays that can reach someone outside Clay, and Enter pauses none. Each play stays at the top of `gw inbox` as `opt-out` until the updated play is live and this one is retired. For a paused play the item says so and when Clay was last read, because the inbox itself never calls Clay. A play that sends nothing outside Clay is listed too, in those words. A function counts as contacting people, through what calls it.
+
+What Build recorded counts only while the version Greenware published is the one that is live. When somebody published another one in Clay, or an older Greenware built the play and didn't record every list, Greenware reads its live steps when you save a list, before a start, and in `gw check`. The inbox asks for a `gw check` until one has run. If Clay doesn't show a step's code, the play is listed as one that may hold the old list, with the reason and the command that rebuilds it.
+
+A function Clay still holds for approval was submitted with the list as it was. Saving a new one changes its message in `gw inbox` and `gw show` to say so: don't approve it, and make a new version with the command given.
 
 With Audiences, the lists live in Clay and Greenware can't see one change, so this doesn't cover them.
 
@@ -185,16 +189,20 @@ What changed since the pause is listed first: the steps, the triggers, the filte
     fix it: gw idea acme "change acme/lookalikes-01: use the updated customers suppression list"
 ```
 
-It refuses the same way when nobody can tell which list a play holds. Pausing always works.
+Pausing always works.
 
-**What it can't check, it asks about.** A workflow no play here made may hold a list too, and a schedule's instructions are free text. Those are named under `Opt-out lists not checked:`, and you're asked even with `--yes`:
+**What it can't check, it asks about.** A workflow no play here made may hold a list too, a schedule's instructions are free text, and Clay may not show the code of a step that holds a list. Those are named under `Opt-out lists not checked:`, and you're asked even with `--yes`:
 
 ```txt
 Opt-out lists not checked:
   - the Clay schedule "Monday run" names wf_elsewhere, which no play here made
+If it holds an old list, people who opted out will be contacted. Compare the step with
+clients/acme/suppression/customers.py.
 
 Did you check those opt-out lists yourself, and start these 2 again? [y/N] ›
 ```
+
+You're asked once. Your yes is kept, signed, for the version that is live and the lists as they are saved, and the next start only says who checked it and when. Another version published in Clay, or a list saved again, asks again. A schedule that names no workflow is asked about every time.
 
 **A paused play stays paused until somebody names it.** If a [`gw action`](/reference/cli#gw-action) would run it, for example by turning on a schedule for another play that calls it, the question names the paused play, and Enter starts nothing.
 

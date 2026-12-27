@@ -123,3 +123,55 @@ test("a client with more deals than are read isn't read again each time, and the
   await showSheet(t.f, "acme", { parts, again: true });
   expect(calls().length).toBeGreaterThan(20);
 });
+
+test("a refresh that fails, or misses something, leaves the page as old as its last good reading", async () => {
+  const said: { now: Awaited<ReturnType<ClientPart["collect"]>> | Error } = { now: [] };
+  const parts = [part("reps", async () => { if (said.now instanceof Error) throw said.now; return said.now; })];
+  const notes = join(t.f.root, ".greenware", "client-sheets", "acme.json");
+  const page = () => sheetLines(t.f, buildSheet(t.f, "acme", parts), 80).join("\n");
+  await collectSheet(t.f, "acme", { parts });
+  const old = JSON.parse(readFileSync(notes, "utf8"));
+  old.read.reps.at = new Date(Date.now() - 3.5 * 86_400_000).toISOString();
+  writeFileSync(notes, JSON.stringify(old));
+  expect(page()).toContain("Read from Clay 3 days ago.");
+  // Twice: the time of the first failure is no good reading either.
+  for (const now of [new Error("the login has expired"), new Error("the login has expired"), ["the deals fields"]]) {
+    said.now = now;
+    await collectSheet(t.f, "acme", { parts });
+    expect([String(now), page()]).toEqual([String(now), expect.stringContaining("Read from Clay 3 days ago.")]);
+  }
+  said.now = [];
+  await collectSheet(t.f, "acme", { parts });
+  expect(page()).not.toContain("Read from Clay");
+  // One that never worked has no time to show.
+  rmSync(notes);
+  said.now = new Error("no login");
+  await collectSheet(t.f, "acme", { parts });
+  expect(buildSheet(t.f, "acme", parts).readAt).toEqual({});
+});
+
+test("what was read from another workspace is never shown, and every part is read again", async () => {
+  const pin = (id: string) => {
+    const file = join(t.f.root, "clients", "acme", "client.yaml");
+    writeFileSync(file, readFileSync(file, "utf8").replace(/^clayWorkspaceId:.*\n/m, "") + `clayWorkspaceId: ${id}\n`);
+  };
+  await collectSheet(t.f, "acme");
+  const before = buildSheet(t.f, "acme");
+  expect(before.sections.map((s) => s.id)).toEqual(expect.arrayContaining(["icp", "reps", "fields"]));
+  const reads = clientParts().filter((p) => p.id !== "rules");
+  pin("ws_new");
+  const after = buildSheet(t.f, "acme", reads);
+  expect([after.sections, after.unread, after.readAt, after.gaps.map((g) => [g.id, g.why])]).toEqual([[], [], {}, reads.map((p) => [p.id, "not read yet"])]);
+  const read: string[] = [];
+  await collectSheet(t.f, "acme", { parts: reads.map((p) => ({ ...p, collect: async () => (read.push(p.id), []) })), onlyMissing: true });
+  expect(read.sort()).toEqual(["fields", "icp", "reps"]);
+  // A page that stands on what a person approved is read again too: it isn't enough that there is something to show.
+  const approvedOnly = [part("reps", async () => (read.push("approved"), []))];
+  await collectSheet(t.f, "acme", { parts: approvedOnly, onlyMissing: true });
+  pin("ws_third");
+  await collectSheet(t.f, "acme", { parts: approvedOnly, onlyMissing: true });
+  expect(read.filter((x) => x === "approved")).toHaveLength(1);
+  // Pinned back, the old reading is this client's again only if nothing newer replaced it.
+  pin("ws_demo");
+  expect(buildSheet(t.f, "acme", reads).sections.map((s) => s.id).sort()).toEqual(["fields", "icp", "reps"]);
+});

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { clayxReads, loginRejected } from "../clay/clayx.ts";
-import { type Against, type ClientPart, factsHash, MADE_FROM, madeFrom, type SheetFact, type SheetSection, type Unread } from "./client-facts.ts";
+import { type Against, type ClientPart, factsHash, MADE_FROM, madeFrom, readFrom, readHere, type SheetFact, type SheetSection, type Unread } from "./client-facts.ts";
 import { clayText, plainId, showable } from "./client-text.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { COMMON_CONCEPTS, decideField, describeEntry, type FieldEntity, type FieldMap, isMapped, loadFieldMap, parseFieldMap, resolveFieldProposal } from "./fields.ts";
@@ -106,6 +106,8 @@ type Choice = z.infer<typeof Choice>;
 
 const Reading = z.object({
   collectedAt: z.string(),
+  /** The Clay workspace it was read from. */
+  workspace: z.string().optional(),
   meanings: z.record(z.string(), Meaning.extend({ problem: z.string().optional(), ask: Choice.optional() })),
   /** How many records a yes/no field is on for, by concept. */
   on: z.record(z.string(), z.object({ on: z.number().int().nonnegative(), off: z.number().int().nonnegative().optional(), field: z.string().optional(), of: z.number().int().nonnegative() })).default({}),
@@ -145,10 +147,11 @@ function loadFile(f: Factory, clientId: string): z.infer<typeof MeaningsFile> | 
 
 const readingPath = (f: Factory, clientId: string) => join(f.root, ".greenware", "client-readings", clientId, MEANINGS_FILE);
 
-/** What was last read. Scratch: one that can't be parsed counts as none, and the next reading replaces it. */
+/** What was last read. Scratch: one that can't be parsed, or that came from another workspace, counts as none, and the next reading replaces it. */
 function loadReading(f: Factory, clientId: string): Reading | null {
   try {
-    return Reading.parse(JSON.parse(readFileSync(readingPath(f, clientId), "utf8")));
+    const reading = Reading.parse(JSON.parse(readFileSync(readingPath(f, clientId), "utf8")));
+    return readHere(loadClient(f, clientId), reading.workspace) ? reading : null;
   } catch {
     return null;
   }
@@ -418,7 +421,7 @@ export async function collectFieldMeanings(f: Factory, client: ClientConfig): Pr
   }
 
   // Under the client's lock, so an approval never sees half of one reading and half of the next.
-  withClientLock(f, client.id, () => writeJson(readingPath(f, client.id), Reading.parse({ collectedAt, meanings, on, ...(dealFields ? { dealFields } : {}), fields: Object.fromEntries(ENTITIES.map((t) => [t, fields[t]?.map((x) => x.id) ?? null])) })));
+  withClientLock(f, client.id, () => writeJson(readingPath(f, client.id), Reading.parse({ collectedAt, ...readFrom(client), meanings, on, ...(dealFields ? { dealFields } : {}), fields: Object.fromEntries(ENTITIES.map((t) => [t, fields[t]?.map((x) => x.id) ?? null])) })));
   return [...problems, ...lasting];
 }
 
@@ -463,10 +466,10 @@ function flagMisses(m: Meaning): Against[] {
 /** Whether the CRM's own won and closed marks say the same for every record, so there is nothing for a person to judge. */
 function isPlain(key: string, m: Meaning): boolean {
   if (key === "closed_won") return flagAgrees(m) === true && !m.values.some((v) => LOST.test(terms(v)));
-  if (!["closed_lost", "open_deal"].includes(key) || !m.values.length || m.truncated || m.blank || m.leftOut) return false;
+  // Clay answers a closed flag that is no and one nobody filled in alike, so all of an open stage's deals could be blank.
+  if (key !== "closed_lost" || !m.values.length || m.truncated || m.blank || m.leftOut) return false;
   // A name that reads as won is never settled as something else, and a won flag that is on for no deal settles nothing.
   if (m.values.some((v) => isWonName(terms(v))) || m.seen.some((v) => m.values.includes(v.value) && v.wonYes)) return false;
-  if (key === "open_deal") return m.seen.every((v) => v.count === 0 || v.closed === (m.values.includes(v.value) ? "none" : "all"));
   return m.seen.some((v) => v.wonYes) && m.seen.every((v) => v.count === 0 || (m.values.includes(v.value) ? v.won === "none" && v.closed === "all" : v.won === "all" || v.closed === "none"));
 }
 
@@ -563,6 +566,8 @@ function meaningEvidence(m: Meaning, others = true): string {
   const hit = m.seen.filter((v) => m.values.includes(v.value)).reduce((sum, v) => sum + v.count, 0);
   const rest = uncounted(m);
   const agrees = flagAgrees(m);
+  // Stages the closed flag is on for no deal at: that is all gw knows of them, and it isn't the same as open.
+  const notClosed = m.marks?.closed ? m.seen.filter((v) => m.values.includes(v.value) && v.closed === "none").reduce((sum, v) => sum + v.count, 0) : 0;
   const unchecked = m.flag ? m.seen.filter((v) => v.count > 0 && v.won === undefined).length : 0;
   return [
     `${n(hit)} of ${m.truncated ? "at least " : ""}${n(total)} ${m.entityType}`,
@@ -570,6 +575,7 @@ function meaningEvidence(m: Meaning, others = true): string {
     m.blank ? `${n(m.blank)} are blank` : "",
     m.leftOut ? `${n(m.leftOut)} hold text that isn't shown or used (an address, a quote or other odd characters, or over 80 long)` : "",
     ...(agrees ? [`"${m.flag!.name}" is on for the same deals`] : flagMisses(m).map((x) => x.says)),
+    notClosed ? `"${m.marks!.closed!.name}" is ${NOT_YES}, for ${notClosed === hit ? `${hit === 1 ? "it" : `all ${n(hit)}`}` : `${n(notClosed)} of them`}` : "",
     unchecked ? `"${m.flag!.name}" wasn't compared for ${n(unchecked)} of its values` : "",
   ].filter(Boolean).join("; ");
 }

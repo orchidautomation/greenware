@@ -7,7 +7,7 @@
 import type { Next } from "../core/next.ts";
 
 const REASONS: readonly [RegExp, string][] = [
-  [/the user answers these; record their words with (gw answer \S+ Qn) "…" \(- accepts a default they chose\)/, 'answer each one with $1 "…" (- takes its default)'],
+  [/the user answers these; record their words with (gw answer \S+ Qn(?: --expect <print>)?) "…" \(- accepts a default they chose\)/, 'answer each one with $1 "…" (- takes its default)'],
   [/: the user reopens Gate A (to rerun .*?|so Plan .*?), then approves again/, ": reopen Gate A $1, then approve again"],
   [/( needs it): the user signs in again in their own terminal first$/, "$1: sign in again first"],
   [/'s agent needs the user: /, "'s agent needs you: "],
@@ -66,6 +66,9 @@ const REASONS: readonly [RegExp, string][] = [
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
   [/: ask which client it is for before running it$/, ": settle which client it is for"],
   [/^a person stopped it /, "it was stopped "],
+  [/ first: only the user says what they found, and gw retry goes on once it is recorded\. If they can't tell, /, " first: record what you found, and gw retry goes on. If you can't tell, "],
+  [/\. Only the user says that they looked\. If they can't tell, /, ". The code says that you looked. If you can't tell, "],
+  [/\. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on/, ". Look in Clay and answer again, with --use and the id when Clay shows what it made; then gw retry goes on"],
   [/; resume only with their OK$/, "; resume it when you're ready"],
   [/\. A person signs in once with `(gw client login \S+)` in their own terminal; /, ". Sign in once with `$1`; "],
 ];

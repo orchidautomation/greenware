@@ -971,11 +971,12 @@ function comparesOn(text: string, { entityType, field }: Mapped): string[] {
 
 /** A line of a block that goes on with the query above it, not with the next command or line of code. */
 const GOES_ON = /\n(?!\s*(?:(?:and|or|not|where)\b|[()]))/i;
-const A_QUERY = /^\s*(?:count|select)\b[^\n]*?\bfrom\s+(?:people|companies|opportunities|deals)\b/i;
+/** Clay's own search language names no columns: `select id from companies` in a plan is Snowflake's or Salesforce's, where `not in` is right. */
+const A_QUERY = /^\s*(?:count|select)\s+from\s+(?:people|companies|opportunities|deals)\b/i;
 
 /** What live Clay refuses in the queries a play runs, each with the spelling it takes, so a plan is corrected before anybody approves it. */
 export function checkQuerySpelling(dir: string): string[] {
-  const all = cutsOf(dir).filter((x) => x.runs && A_QUERY.test(x.text)).flatMap(({ where, text }) => refusedByClay(where === "plan.md" ? text.split(GOES_ON)[0]! : text).map((why) => `${where}: ${why}`));
+  const all = cutsOf(dir).filter((x) => x.runs && (x.where !== "plan.md" || A_QUERY.test(x.text))).flatMap(({ where, text }) => refusedByClay(where === "plan.md" ? text.split(GOES_ON)[0]! : text).map((why) => `${where}: ${why}`));
   return [...new Set(all)];
 }
 

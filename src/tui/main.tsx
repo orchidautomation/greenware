@@ -8,9 +8,9 @@ import { gwProcess, KEEP_WAITING } from "../cli/drive.ts";
 import { terminalGone } from "../cli/terminal-gone.ts";
 import { resetForRetry } from "../core/engine.ts";
 import { loadFactory, playConfigFile } from "../core/factory.ts";
+import { driverOf } from "../core/lease.ts";
 import { loadPlay, playDir, refString } from "../core/play.ts";
 import { openPlay, usingHerdr } from "../herdr/commands.ts";
-import { herdrFor, viewerState } from "../herdr/layout.ts";
 import { App, type BoardActions } from "./App.tsx";
 
 const f = loadFactory();
@@ -19,9 +19,7 @@ const f = loadFactory();
 function kick(ref: { client: string; id: string }, byItself = false) {
   const play = loadPlay(f, ref);
   if (usingHerdr(f)) {
-    const h = herdrFor(f);
-    const viewer = viewerState(h, play);
-    if (viewer === "gone" || viewer === "dead") openPlay(f, play);
+    if (!driverOf(f, play)) openPlay(f, play, Date.now()); // the board shows by itself whether it came up
     return;
   }
   // The play stays ready. The board shows an error on one line for a few seconds, so this one leads with what to do;
@@ -41,7 +39,7 @@ function Root() {
   const actions: BoardActions = {
     kick,
     retry: (ref) => {
-      resetForRetry(f, ref);
+      if (loadPlay(f, ref).status !== "ready") resetForRetry(f, ref); // one nobody has started only needs that
       kick(ref);
     },
     quit: () => {

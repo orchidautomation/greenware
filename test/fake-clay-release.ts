@@ -20,12 +20,14 @@
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not_in` doesn't count a record whose field is blank
 //   ownerOn: "companies" when the owner's ID is a field of companies and not of deals, "nowhere" when it is on neither
-//   agents: the Claygents, and which of them have a tool: [false, true]     dates: how many companies hold each date field: { audf_old: 0 }
+//   agents: the Claygents, and which of them have a tool: [false, true], or "gone" or "busy" for one Clay lists but doesn't find, or gives no answer about     dates: how many companies hold each date field: { audf_old: 0 }
 //   whoami: { exit, times, after }: whoami fails so often with this exit, once there were so many calls
 //   noSalesforce: none is connected
 //   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
+//   drift: { data, action, after }: what each reading of the balance finds gone, whoever spent it, once a command with that word came
 //   topUp: credits that come in with the first query                         killed: the command with this word kills the script that sent it
-//   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance
+//   moveAfter: after this many calls the login opens another workspace     queryCost: what one Salesforce query takes off the balance, and says it cost
+//   silentCost: a query's answer doesn't say what it cost
 // What goes wrong:
 //   create: how the first create goes wrong though it worked: "exit 1", "exit 5", "cut" (Ctrl-C). It didn't work: "held", "lost"
 //   elsewhere: the action somebody approves in Clay itself, the moment it is held
@@ -39,18 +41,39 @@
 //   runLateMs: { <row>: ms }: that post's run is listed late               resumeRuns: resuming runs what was posted while paused
 //   noSteps: the posts whose run shows no steps                             blankMs: { <row>: ms }: that post's run shows blank steps at first
 //   lostRun: the test run of a row starts nothing, and its answer is lost  approveFails: approving a publish does nothing, with exit 1
-import { readFileSync, writeFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 if (process.argv[2] === "--version" && process.env.FAKE_CLAY_SLOW) Bun.sleepSync(Number(process.env.FAKE_CLAY_SLOW));
 if (process.argv[2] === "--version") (console.log("1.39.0"), process.exit(0));
 const path = join(process.env.CLAY_CONFIG_HOME!, "fake.json");
+// gw asks several things at once: one call at a time reads the state, changes it and writes it back, and whoever only
+// looks at the file never sees half of it.
+const lock = `${path}.lock`;
+for (const until = Date.now() + 30_000; ; Bun.sleepSync(5)) {
+  try {
+    closeSync(openSync(lock, "wx"));
+    break;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST" || Date.now() > until) throw e;
+  }
+}
+let held = true;
+const release = () => {
+  if (held) rmSync(lock, { force: true });
+  held = false;
+};
+process.on("exit", release);
 const s = JSON.parse(readFileSync(path, "utf8"));
 const args = process.argv.slice(2);
 s.calls.push(args);
 // What a gw command of B9 asks for itself: the script starts gw with GW_HOME set, and Clay without.
 if (process.env.GW_HOME) (s.byGw ??= []).push(JSON.stringify(args));
-const save = () => writeFileSync(path, JSON.stringify(s));
+const save = () => {
+  writeFileSync(`${path}.${process.pid}`, JSON.stringify(s));
+  renameSync(`${path}.${process.pid}`, path);
+  release();
+};
 const ok = (v: unknown): never => (save(), process.stdout.write(`${JSON.stringify(v)}\n`), process.exit(0));
 const fail = (exit: number, code: string, message: string, details?: unknown): never => (save(), process.stderr.write(`${JSON.stringify({ error: { code, message, details } })}\n`), process.exit(exit));
 const flag = (n: string) => (args.includes(n) ? args[args.indexOf(n) + 1]! : undefined);
@@ -109,7 +132,11 @@ if (args[0] === "whoami" && s.is.whoami && s.calls.length > s.is.whoami.after &&
 if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
 if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: s.is.role ?? "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
 if (s.is.killed && args.join(" ").includes(s.is.killed)) process.kill(process.ppid, "SIGKILL");
-if (two === "credits balance") ok({ balance: s.is.balanceIs ?? s.balance, actionExecutionBalance: 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
+if (two === "credits balance") {
+  const { data = 0, action = 0, after = "" } = s.is.drift ?? {};
+  if (s.calls.some((c: string[]) => c.join(" ").includes(after))) (s.balance -= data), (s.action = (s.action ?? 900) - action);
+}
+if (two === "credits balance") ok({ balance: s.is.balanceIs ?? s.balance, actionExecutionBalance: s.action ?? 900, user: { id: "7", name: "Robin Quill", email: "robin@client.example" } });
 if (two === "budgets list" && s.is.budgetsFail) fail(1, s.is.budgetsFail, "The plan of Ptarmigan Ltd has no budgets");
 if (two === "budgets list") ok({ data: [{ id: "budget_1a2b3", name: "Kestrel tests" }] });
 
@@ -294,9 +321,12 @@ if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "ro
 if (two === "users external-ids") ok({ identities: [{ source: "salesforce", externalId: "005SIM000000001AAA" }] });
 if (two === "app-accounts list" && s.is.noSalesforce) ok({ data: [] });
 if (two === "app-accounts list") ok({ data: [{ id: "aa_9z8y7", name: "Kestrel CRM", type: "salesforce", isClayManaged: false }] });
-const agents: boolean[] = s.is.agents ?? [true];
+const agents: (boolean | string)[] = s.is.agents ?? [true];
+const agent = two === "claygents get" ? agents[Number(args[2]!.slice("c_1a2b".length)) - 3] : undefined;
+if (agent === "gone") fail(6, "not_found", "No such Claygent");
+if (agent === "busy") fail(5, "server_error", "try later");
 if (two === "claygents list") ok({ data: agents.map((_, i) => ({ id: `c_1a2b${3 + i}`, name: "Ptarmigan researcher" })) });
-if (two === "claygents get") ok({ id: args[2], name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: !agents[Number(args[2]!.slice("c_1a2b".length)) - 3] ? [] : [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
+if (two === "claygents get") ok({ id: args[2], name: "Ptarmigan researcher", prompt: "Find Ptarmigan Ltd's buyer", tools: !agent ? [] : [{ type: "integration", key: "salesforce-lookup-via-soql", appAccount: { id: "aa_9z8y7" }, config: { status: "Ptarmigan", ptarmigan_region: "x" } }, { type: "mcp", key: "ptarmigan-crm" }] });
 if (two === "functions list") ok({ data: [{ id: "workflow:wf_theirs1", kind: "workflow_function", name: "Ptarmigan check" }] });
 if (three === "workflows actions list") ok({ data: [{ packageId: "d0c0a70d-7c1e-40de-b214-9d8d82672770", actionKey: "salesforce-lookup-via-soql", creditCost: s.is.queryCost ?? 0 }] });
 if (three === "workflows actions test") {
@@ -308,6 +338,6 @@ if (three === "workflows actions test") {
     : q.includes("NOT IN (SELECT AccountId FROM Opportunity)") && s.is.blanksEmpty ? []
     : q.includes("IsWon = true") ? [{ Id: "006SIM000000001AAA", Name: "Ptarmigan renewal", IsWon: true, CloseDate: new Date().toISOString().slice(0, 10), Account: { Name: "Ptarmigan Ltd", Website: "ptarmigan.example" }, Owner: { Id: "005SIM000000001AAA", Name: "Robin Quill", Email: "robin@client.example", IsActive: true } }]
     : [{ Id: "001SIM000000001AAA" }];
-  ok({ result: records.length ? { success: true, records } : null });
+  ok({ result: records.length ? { success: true, records } : null, ...(s.is.silentCost ? {} : { metadata: { isRefunded: false, upfrontCreditUsage: { totalCost: s.is.queryCost ?? 0 } } }) });
 }
 fail(2, "validation_error", `unknown command ${args.join(" ")}`);

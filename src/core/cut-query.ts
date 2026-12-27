@@ -218,9 +218,11 @@ export function refusedByClay(query: string): string[] {
   } catch {
     return [];
   }
+  // A field's name, also in quotes. After an operator quotes hold a value.
+  const named = (x: Token, i: number) => (x.kind === "word" ? !WORDS_BETWEEN.test(x.text) : x.kind === "text" && all[i - 2]?.kind !== "op");
   return all.flatMap((t, i) => {
     const [field, operator] = [all[i - 1], all[i + 1]];
-    if (t.kind !== "word" || t.text.toLowerCase() !== "not" || field?.kind !== "word" || WORDS_BETWEEN.test(field.text) || operator?.kind !== "word") return [];
+    if (t.kind !== "word" || t.text.toLowerCase() !== "not" || !field || !named(field, i) || operator?.kind !== "word") return [];
     const said = operator.text.toLowerCase();
     return [said === "in"
       ? `Clay refuses "${field.text} not in (…)". Write ${field.text} not_in (…), or not (${field.text} in (…))`

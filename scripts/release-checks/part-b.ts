@@ -51,8 +51,8 @@ export const CHECKS_B = {
     otherwise: "Make simulated Clay count blanks as live Clay does (src/clay/twin-records.ts), then recheck every count and warning about who gets contacted that uses the filter named here (outcome in src/core/cut-query.ts). When Clay refuses or ignores NotEqual null, or counts nobody by it, #355 must keep asking a dropdown for today's values only.",
   },
   credits: {
-    id: "B10", title: "The credit balance, before and after Part B", settles: "No run of Part B on this commit cost anything, and Clay reports data credits and action credits apart",
-    otherwise: "A check may cost credits, or someone else used the workspace at the same time: the runs under balance in this file say which checks ran in each. When it isn't settled because a query isn't free, nothing is wrong with the check.",
+    id: "B10", title: "What Part B cost: Clay's own answers, and the balance before and after", settles: "No run of Part B on this commit cost anything, and Clay reports data credits and action credits apart",
+    otherwise: "A Salesforce query costs credits: Clay said so in its answer. A balance that only fell is never a failure or a pass, because the workspace may have spent that on its own. The runs under balance in this file say which checks ran in each. When it isn't settled because a query isn't free, nothing is wrong with the check.",
   },
 } satisfies Record<string, Check>;
 
@@ -145,9 +145,11 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
   const check = async (c: Check, body: (ran: Ran[]) => Promise<Outcome>): Promise<void> => {
     if (o.only && !o.only.includes(c.id)) return;
     let ended = false;
+    let again = true;
     const result = await rec.run(c, async (ran) => {
       try {
         const outcome = await body(ran);
+        again = outcome.again !== false;
         ended = true;
         return outcome;
       } catch (e) {
@@ -159,7 +161,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
         if (ended && sent && ran.every((r) => [0, 2, 6].includes(r.exitCode))) balance.ran(c.id);
       }
     });
-    if (result.verdict === "couldn't tell") clay.io.say(`  To run this one again: ${o.command(c.id)}`);
+    if (result.verdict === "couldn't tell" && again) clay.io.say(`  To run this one again: ${o.command(c.id)}`);
   };
   let salesforce: string | undefined;
 
@@ -332,15 +334,20 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       answers.push(clay.run(ran, show(a)));
       if (tools(answers.at(-1)!).length) break;
     }
-    const read = answers.filter((a) => a.exitCode === 0);
-    const bad = refusedBy(answers);
-    if (bad && !read.length) return { verdict: "fail", why: `Clay wouldn't show one (${said(bad)}).` };
+    // One that was deleted since, or that the list still names: Clay's own "not found" and nothing else.
+    const gone = answers.filter((a) => a.exitCode === 6 && a.error?.code === "not_found");
+    const skipped = gone.length ? ` ${gone.length} of the ${agents.length} listed ${gone.length === 1 ? "is" : "are"} gone from Clay and ${gone.length === 1 ? "was" : "were"} skipped.` : "";
+    const rest = answers.filter((a) => !gone.includes(a));
+    const read = rest.filter((a) => a.exitCode === 0);
+    const bad = refusedBy(rest);
+    if (bad) return read.length ? { verdict: "couldn't tell", why: `Clay wouldn't show one of them (${said(bad)}).${skipped}` } : { verdict: "fail", why: `Clay wouldn't show one (${said(bad)}).${skipped}` };
+    if (!read.length) return { verdict: "couldn't tell", why: `No Claygent could be read.${skipped}` };
     if (read.some((a) => !Array.isArray(obj(a.json).tools))) return { verdict: "fail", why: "A Claygent came back without its list of tools." };
     const keys = read.flatMap(tools).map((t) => String(t.key));
-    if (!keys.length) return { verdict: "couldn't tell", why: `None of this client's ${agents.length} Claygents has an integration tool, so no key was seen.` };
+    if (!keys.length) return { verdict: "couldn't tell", why: `None of the ${read.length} Claygents read has an integration tool, so no key was seen.${skipped}` };
     const known = new Set((catalog.actions as { key: string }[]).map((a) => a.key));
     const strange = keys.filter((k) => !known.has(k)).length;
-    return strange ? { verdict: "fail", why: `${strange} of ${keys.length} tool keys aren't in gw's copy of Clay's action list.` } : { verdict: "pass", why: `All ${keys.length} tool keys are in gw's copy of Clay's action list.` };
+    return strange ? { verdict: "fail", why: `${strange} of ${keys.length} tool keys aren't in gw's copy of Clay's action list.${skipped}` } : { verdict: "pass", why: `All ${keys.length} tool keys are in gw's copy of Clay's action list.${skipped}` };
   });
 
   await check(C.published, async (ran): Promise<Outcome> => {
@@ -526,6 +533,8 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const good: string[] = [];
     const short: string[] = [];
     let compared = 0;
+    /** The other kinds of field that have their answer, so that nobody counts them again for a dropdown's sake. */
+    const answered: string[] = [];
     const lost = (b: Batch): string | null => {
       const last = b.answers.at(-1)!;
       return [0, 2].includes(last.exitCode) ? null : `Clay gave no usable answer (${said(last)})`;
@@ -543,6 +552,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const EITHER = "as many records are blank as it counted, so which ones it counted is unknown (try another client)";
     const compare = (live: Record<string, boolean>) => {
       compared++;
+      answered.push("text");
       for (const [filter, counts] of Object.entries(live)) {
         const simulated = simulatedCounts(filter === "is empty" ? "is_null" : `!= "${NOBODY}"`);
         if (counts !== simulated) wrong.push(`${filter} on a text field: live Clay ${counts ? "counts" : "leaves out"} the blank records, simulated Clay ${simulated ? "counts them" : "leaves them out"}`);
@@ -573,6 +583,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
         if (why) open.push(why);
         else {
           compared++;
+          answered.push("yes/no");
           const sides = yesNoSides({ all: every, yes, counts: [no, notYes, both, filled, blank] });
           for (const s of sides) if (s.live !== s.simulated) wrong.push(`${s.filter} on a yes/no field: live Clay counts ${s.live}, simulated Clay ${s.simulated}`);
           pattern.push(`On a yes/no field, ${[...new Set(sides.map((s) => s.live))].map((live) => `${live} counted by ${sides.filter((s) => s.live === live).map((s) => s.filter).join(", ")}`).join("; ")}.`);
@@ -678,9 +689,13 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const dropdown = (says: string[], intro = "On a dropdown (select field)") => (says.length ? `${intro}: ${says.join(". ")}. ` : "");
     const seen = `${dropdown(good, bad.length ? "The rest of the dropdown" : undefined)}${pattern.join(" ")}`;
     const left = open.length ? `${compared || wrong.length || bad.length ? "Not everything was compared" : "Nothing was compared"}: ${open.join("; ")}. ` : "";
-    const answer = `On a dropdown: ${short.length ? short.join("; ") : "not answered"}.${wrong.length ? ` Elsewhere simulated Clay differs from live Clay: ${wrong.map((w) => w.split(":")[0]).join("; ")}.` : ""}`;
+    // Another run for this client would find no dropdown either.
+    const again = !!select || open.length > 1;
+    const dropdownOpen = !select || open.some((x) => /select field/.test(x));
+    const parts = open.length && dropdownOpen && answered.length ? ` The ${answered.join(" and ")} ${answered.length > 1 ? "fields are" : "field is"} answered${again ? "" : ", so don't run B12 again for this client: only one with a dropdown can settle the rest"}.` : "";
+    const answer = `On a dropdown: ${short.length ? short.join("; ") : `not answered${select ? "" : ", because this client has none on people or companies"}`}.${parts}${wrong.length ? ` Elsewhere simulated Clay differs from live Clay: ${wrong.map((w) => w.split(":")[0]).join("; ")}.` : ""}`;
     if (bad.length || wrong.length) return { verdict: "fail", answer, why: `${dropdown(bad)}${wrong.length ? `Live and simulated Clay differ on ${wrong.join("; and on ")}. ` : ""}${left}${seen}`.trim() };
-    if (open.length) return { verdict: "couldn't tell", answer, why: `${left}${seen}${seen ? " " : ""}To run it again: bun scripts/release-checks.ts b --client <client> --only B12` };
+    if (open.length) return { verdict: "couldn't tell", answer, again, why: `${left}${seen}${seen ? " " : ""}To run it ${again ? "again" : "for a client that has a dropdown"}: bun scripts/release-checks.ts b --client <client> --only B12` };
     return { verdict: "pass", answer, why: `${dropdown(good)}Each filter that #355 and #359 use counts a blank in live Clay as it does in simulated Clay. ${pattern.join(" ")}` };
   });
 }

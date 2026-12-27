@@ -5,7 +5,7 @@ import { goesOnUnasked } from "./pick-up.ts";
 import { stageDef } from "./pipeline.ts";
 import { listPlaysWithProblems, type PlayRef, refString } from "./play.ts";
 import type { PlayState } from "./schemas.ts";
-import { diedLongAgo, goesOnByItself, longDead, pendingWait } from "./wait-out.ts";
+import { diedLongAgo, goesOnByItself, longDead, lookFirst, pendingWait } from "./wait-out.ts";
 
 /** One play as `gw resume` sees it: whether its run died, and why it is resumed or left. */
 export interface ResumeItem {
@@ -60,8 +60,10 @@ function judge(f: Factory, play: PlayState): { resume: boolean; why: string } {
       return leave(`waits for your decision at ${stageDef(play.stage, play.deliverable).title}`);
     case "waiting_human":
       return leave(isHeld(play) ? "waits for you to say which client it is for" : "waits for you");
-    case "stopped":
-      return leave("a person stopped it");
+    case "stopped": {
+      const open = lookFirst(f, play);
+      return leave(`a person stopped it${open ? `, and ${open.why}` : ""}`);
+    }
     default:
       return leave(`stopped at ${stageDef(play.stage, play.deliverable).title} (${play.status})`);
   }

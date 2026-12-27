@@ -35,6 +35,7 @@ test("a query with a `not` after a field is one Clay refuses, and it is told how
     ['industry not in ("a", "b")', "Write industry not_in (…), or not (industry in (…))"],
     ['size > 5 and (account.status NOT IN ("a"))', "Write account.status not_in (…), or not (account.status in (…))"],
     ['opportunities.exists(stage not in ("a") and type not in ("b"))', "Write stage not_in (…)", "Write type not_in (…)"],
+    ['"industry" not in ("x")', "Write industry not_in (…), or not (industry in (…))"],
     ['title not contains "CEO"', "not (title contains …)"],
     ...['industry not_in ("a")', 'not industry in ("a")', 'not (industry in ("a"))', "not opportunities.exists(is_won = true) and not in_scope = true", 'name = "x not in y"', "industry is not null", 'a = "1" or not b in ("2")', 'name = "unclosed'].map((x): [string] => [x]),
   ] as Array<[string, ...string[]]>) {
