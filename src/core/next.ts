@@ -102,10 +102,11 @@ function firstError(play: PlayState): string {
 }
 
 /** The steps of a function that no test ran, as Verify's last attempt named them (functionEvidenceErrors); null when it stopped on something else. */
-function untestedSteps(play: PlayState): string | null {
+function untestedSteps(play: PlayState): { names: string; rowless: boolean } | null {
   for (const e of play.attempts.at(-1)?.errors ?? []) {
-    const names = /every function group member on the reviewed snapshot\. No test ran (".+")$/.exec(e)?.[1];
-    if (names) return cut(names, 120);
+    const [, kind, names] = /^No completed (.+) every function group member on the reviewed snapshot\. No test ran (".+")$/.exec(e) ?? [];
+    // A function started by hand has no source of real rows: Verify counts any row there, and a test of one step.
+    if (names) return { names: cut(names, 120), rowless: /\bnode test covers$/.test(kind!) };
   }
   return null;
 }
@@ -585,8 +586,10 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
             action: "retry",
             command: `gw retry ${ref}`,
             needsHuman: true,
-            when: "to keep the step, once a new row from a real source gets to it",
-            reason: `no test ran ${unrun}, and another Verify of the same draft stops there again unless a new test row gets to the step. The user decides which: keep the step, add a real source row that gets to it, then retry; or change or remove the step`,
+            when: unrun.rowless ? "to keep the step, once a test gets to it: here a row you type in counts" : "to keep the step, once a new row from a real source gets to it",
+            reason: unrun.rowless
+              ? `no test ran ${unrun.names}, and another Verify of the same draft stops there again unless a test gets to the step. This function is started by hand and has no source of real rows, so any row with the values that lead to the step counts, a typed one too, and so does a test of that step alone. The user decides which: keep the step, have it tested that way, then retry; or change or remove the step`
+              : `no test ran ${unrun.names}, and another Verify of the same draft stops there again unless a new test row gets to the step. The user decides which: keep the step, add a real source row that gets to it, then retry; or change or remove the step`,
             review: existing(f, play, ["verification.md"]),
             alternatives: [
               { action: "reopen", command: `gw reopen ${ref} --gate A --comment "<their words: what the step should do>"`, needsHuman: true, when: "to change or remove the step", reason: "the comment goes to Build, once Gate A is approved again" },

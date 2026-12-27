@@ -9,7 +9,7 @@ import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts"
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, refString, savePlay, setStatus } from "./play.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { canonical, hasFactorySecret, unverifiedRecordProblem, verifyRecord } from "./integrity.ts";
-import { Approval, Contract, type Deliverable, type FactoryConfig, type PlayState, type StageId, Verification } from "./schemas.ts";
+import { Approval, Contract, type Deliverable, type FactoryConfig, type PersonWords, type PlayState, type StageId, Verification } from "./schemas.ts";
 import { holdoutGoldGaps, unverifiedCoverage } from "./coverage.ts";
 import { constraintDecisionsIn, constraintFingerprint, type HoldoutsDecision, holdoutsDecision } from "./decisions.ts";
 import { type FieldMap, fieldMapFingerprint, fieldMapIn, loadFieldMap } from "./fields.ts";
@@ -608,9 +608,12 @@ function gateBAcceptanceError(coverage: ReturnType<typeof gateBCoverage>, d: Pic
  * `--rows` (checked against the dataset then); a row id in a comment is just words. Rows still outstanding from an
  * earlier rejection carry forward until Verify passes, unless `carry` is false (a reopen starts over).
  */
-function feedbackCheckpoint(state: PlayState, approval: Approval, rows: string[] = [], carry = true) {
+function feedbackCheckpoint(state: PlayState, approval: Approval, did: PersonWords["did"], words: string | undefined, rows: string[] = [], carry = true) {
   const outstanding = carry && !state.verifiedReportHash ? state.gateFeedback?.rowIds ?? [] : [];
-  return { at: approval.at, rowIds: [...new Set([...outstanding, ...rows])], buildPending: true, gate: approval.gate };
+  // Words Build hasn't finished on yet are still owed an answer when the next ruling comes.
+  const earlier = state.gateFeedback?.buildPending ? (state.gateFeedback.said ?? []) : [];
+  const said = [...earlier, ...(words?.trim() ? [{ gate: approval.gate, did, at: approval.at, text: words.trim() }] : [])];
+  return { at: approval.at, rowIds: [...new Set([...outstanding, ...rows])], buildPending: true, gate: approval.gate, said };
 }
 
 /** The stages that read questions.json again when a play goes back to them. */
@@ -1621,7 +1624,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       testedDraft: undefined,
       verifiedReportHash: undefined,
       ...(d.gate === "A" || back === "plan" ? { planAsks: stillOpen ? { wrote: [], aside: stillOpen } : undefined } : {}),
-      gateFeedback: feedbackCheckpoint(state, approval, rows),
+      gateFeedback: feedbackCheckpoint(state, approval, "rejected", d.comment, rows),
       buildLoops: loops,
       // A re-read starts Clarify afresh: its old "waiting on answers" outcome must not skip it.
       ...(back === "decompose" ? { clarifyRounds: 0, attempts: state.attempts.filter((a) => a.outcome !== "needs_clarification") } : {}),
@@ -1645,7 +1648,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, stage: next, autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval, "approved", d.comment) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {
@@ -1779,7 +1782,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
   const kept = state.attempts.filter((a) => a.stage !== back || a.outcome === "success");
   for (const name of [NEEDS_RULING, PLANNER_FILE]) rmSync(join(playDir(f, ref), name), { force: true });
   const autoApprove = standing ? { gate: d.gate, by: voided.by, at: voided.at, ...standing } : undefined;
-  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
+  setStatus(f, { ...state, stage: back, attempts: kept, buildLoops: 0, autoApprove, planAsks: undefined, gateFeedback: feedbackCheckpoint(state, voided, "reopened", d.comment, [], false), goLive: undefined, testedDraft: undefined, verifiedReportHash: undefined, accepted: undefined, fixed: undefined }, "ready", `Gate ${d.gate} reopened from ${state.stage}: ${back === "spec" ? "rerunning Spec" : back === "research" ? "rerunning Research on your answers" : "replanning"} with feedback`);
 }
 
 /** Thrown when what was typed as a correction confirms the reading ("yes", "looks right"): nothing was wrong, so nothing changed. */

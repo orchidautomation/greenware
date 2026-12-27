@@ -21,6 +21,7 @@ import { sameApproval, unconfirmedMessage } from "./journal.ts";
 import { ownLists, publishProblem, rebuildListsCommand, submittedProblem } from "./live-lists.ts";
 import { type BuiltLists, builtLists, specLists, stepScript } from "./held-lists.ts";
 import { rememberListCheck } from "./list-checks.ts";
+import { keptDraftNow } from "./kept-draft.ts";
 import { withOutputs } from "./list-reads.ts";
 import { asideSteps, ListTests } from "./list-tests.ts";
 import { functionEvidenceHash, readSnapshot, snapshotOf, snapshotRecord } from "./snapshot.ts";
@@ -150,16 +151,18 @@ export function fieldMapErrors(f: Factory, play: PlayState, stage: "build" | "ve
 
 /** How Build's stop begins when a ruling sent the play back and the draft in Clay is as it was. */
 const NO_CHANGES = "No Clay changes since the last rejection or Gate A ruling";
+/** Build's checks found nothing wrong with the draft, only that it is as it was. */
+export const onlyUnchanged = (errors: string[]): boolean => errors.length === 1 && errors[0]!.startsWith(NO_CHANGES);
 
 /**
- * Build stopped because it changed nothing, and the draft it built before is there to test again: a person may say
- * that it stands. Never after a fix list from Verify or Audit, which asks for a change.
+ * Build stopped because it changed nothing, and nothing else is wrong with the draft (postBuildChecks says that first):
+ * a person may say that it stands. Never after a fix list from Verify or Audit, which asks for a change.
  */
 export function draftMayStand(f: Factory, play: PlayState): boolean {
   const feedback = play.gateFeedback;
   if (play.stage !== "build" || play.goLive || !feedback?.buildPending || feedback.loop) return false;
   const last = play.attempts.at(-1);
-  return last?.stage === "build" && last.outcome === "flawed" && last.errors.some((e) => e.startsWith(NO_CHANGES)) && readSnapshot(f, play).snap !== null;
+  return last?.stage === "build" && last.outcome === "flawed" && onlyUnchanged(last.errors) && readSnapshot(f, play).snap !== null;
 }
 
 /**
@@ -283,24 +286,26 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   const rerecord = needsFreezeRecord(f, play);
   const freeze = readDraftFreeze(f, play, wf, "build");
   if (typeof freeze === "string") return [freeze];
+  // Not this play's own: Build writes it anew below, whatever the draft was before (needsFreezeRecord).
+  const before = readSnapshot(f, play).snap;
+  // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
+  // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
+  const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
+  const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
+    ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(before.triggerSettings ?? null) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
+    : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
+  const calledSince = (since: string) => buildCalls.filter((e) => e.ts >= since && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)));
+  let unchanged: string | null = null;
   if (feedback?.buildPending && !rerecord) {
-    // Not this play's own: Build writes it anew below, whatever the draft was before (needsFreezeRecord).
-    const before = readSnapshot(f, play).snap;
-    // On content when Build recorded it: Clay re-creates a node's edges (new ids) on any update, so a no-op write
-    // moves the snapshot without changing the draft (GitHub #163). Older records fall back to the snapshot.
-    const fingerprints = (nodes: NonNullable<SnapshotRecord["draftNodes"]>) => canonical(Object.fromEntries(Object.entries(nodes).map(([id, n]) => [id, n.hash])));
-    const changedDraft = !before || before.workflowId !== wf || (before.draftNodes
-      ? fingerprints(before.draftNodes) !== fingerprints(freeze.draftNodes) || canonical(before.triggerSettings ?? null) !== canonical(freeze.triggerSettings) || canonical(before.workflowSettings ?? null) !== canonical(freeze.workflowSettings)
-      : before.hash && latest.hash ? before.hash !== latest.hash : before.snapshotId !== latest.id);
-    const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
-      (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
+    const changed = calledSince(feedback.at).some((e) => e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows)));
     // A ruling may leave nothing to change in the draft: a Gate B rejection that only asks for new test runs, or a Gate A
     // approved again for what this draft already does. Build says so in build.json, or a person does (`stands`), and
-    // the play goes on to Verify. Every other check below still runs. A fix list from Verify or Audit is never that.
-    const mayStand = feedback.gate === "B" || (feedback.gate === "A" && before?.workflowId === wf);
+    // the play goes on to Verify; Gate B shows either next to what the person asked for (kept-draft.ts). A fix list from
+    // Verify or Audit is never that.
+    const mayStand = !feedback.loop && (feedback.gate === "A" ? before?.workflowId === wf : feedback.gate === "B" || stands);
     if (!changed && !(mayStand && (stands || build.retestOnly))) {
       const without = feedback.gate === "B" ? "if it only calls for new test runs" : "if the draft already does all that the approved spec and plan ask for";
-      return [`${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify` : ""}.`];
+      unchanged = `${NO_CHANGES}. Apply the feedback to the draft and read it back${mayStand ? `; ${without}, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify` : ""}.`;
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
@@ -340,7 +345,12 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     lists = builtLists(f, play, graphBody, read, members ?? undefined, goLiveChanges);
     if (lists.errors.length) return lists.errors;
   }
+  // Last, so it stands alone only when nothing else is wrong: what the draft does lack is said first, and keeping the draft
+  // as it is (`gw retry --from verify`) is offered only where that works.
+  if (unchanged) return [unchanged];
   const takenAt = nowIso();
+  const edited = changedDraft && calledSince(before?.takenAt ?? "").some((e) => e.class === "build" && e.args.includes(wf));
+  const keptDraft = keptDraftNow(before, feedback, edited, { person: stands, reason: build.retestOnly }, takenAt);
   const est = clay(f, play, "build", ["workflows", "estimate-credits", wf, "--snapshot-id", latest.id]);
   const ec = SnapshotRecord.shape.estimatedCredits.safeParse((est.json as { estimatedCredits?: unknown } | undefined)?.estimatedCredits);
   writeSignedRecord(
@@ -360,6 +370,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       ...(lists ? { suppressionHashes: lists.hashes, suppressionFrom: "steps" as const, ...(lists.unknown.length ? { uncheckedLists: lists.unknown, ...(lists.unnamed ? { uncheckedUnnamed: true as const } : {}) } : {}), ...(Object.keys(lists.onlyChecked).length ? { onlyCheckedLists: lists.onlyChecked } : {}), ...(Object.keys(lists.applied).length ? { appliedLists: lists.applied } : {}), ...(Object.keys(lists.steps).length ? { listSteps: lists.steps } : {}) } : {}),
       draftNodes: freeze.draftNodes,
       ...(planDiff ? { planGraph: planDiff } : {}),
+      ...(keptDraft.length ? { keptDraft } : {}),
       takenAt,
       estimatedCredits: est.exitCode === 0 && ec.success ? ec.data : null,
     }),

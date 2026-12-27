@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, setDefaultTimeout, t
 import { copyFileSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { asPerson } from "../src/cli/person.ts";
@@ -12,12 +13,13 @@ import { checkAll } from "../src/core/check.ts";
 import { draftMayStand, runPublish } from "../src/core/checks.ts";
 import { draftEstimate } from "../src/core/credits.ts";
 import { advance, refreshPendingFunctions, resetForRetry } from "../src/core/engine.ts";
-import { type Factory, loadFactory } from "../src/core/factory.ts";
+import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { draftDrift, draftLists, readDraftFreeze } from "../src/core/freeze.ts";
-import { decideGate, type GateDecision, gateApprovalProblem, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { decideGate, type GateDecision, gateApprovalProblem, gateHash, loadApproval, reopenGate } from "../src/core/gates.ts";
 import { idleLists, listEdits, listVerdicts, stepLists, stepScript, withCode } from "../src/core/held-lists.ts";
 import { listInbox, playItems } from "../src/core/inbox.ts";
 import { undeclared } from "../src/core/list-reads.ts";
+import { keptDraftLines, keptDraftNow, keptDraftShort } from "../src/core/kept-draft.ts";
 import { listInput, listPaths, listUse } from "../src/core/list-use.ts";
 import { ListTests } from "../src/core/list-tests.ts";
 import { docsFor } from "../src/cli/docs-links.ts";
@@ -32,9 +34,9 @@ import { pausePath } from "../src/core/pause-record.ts";
 import { pausePlay, previewResume } from "../src/core/pause.ts";
 import { optOutLineErrors, optOutLines } from "../src/core/opt-out-lines.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import type { PlayState } from "../src/core/schemas.ts";
+import type { KeptDraft, PlayState } from "../src/core/schemas.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateBReport, gateReviewLines } from "../src/core/review.ts";
+import { gateBReport, gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { readSuppressionCsv, saveSuppressionList, stepNamedFor, suppressionCode, suppressionListHash } from "../src/core/suppression.ts";
 import { validateStage } from "../src/core/validate.ts";
@@ -1672,10 +1674,10 @@ describe("after Verify stopped on a step no test ran", () => {
     return got;
   };
   /** A row of the source, with somebody who is on the list. */
-  const addRow = () => editTwin(f, (s) => {
+  const addRow = (origin?: string) => editTwin(f, (s) => {
     const triggers = s.workflows[snapshotOf(f, fn)!.workflowId]!.triggers as unknown as Array<{ testRows: Array<{ id: string; label: string; inputs: Record<string, unknown> }> }>;
     const rows = triggers.find((x) => x.testRows.length)!.testRows;
-    rows.unshift({ ...structuredClone(rows[0]!), id: "wfts_listed", label: "old.example", inputs: { ...rows[0]!.inputs, domain: "old.example" } });
+    rows.unshift({ ...structuredClone(rows[0]!), ...(origin ? { origin } : {}), id: "wfts_listed", label: "old.example", inputs: { ...rows[0]!.inputs, domain: "old.example" } });
   });
   const cli = (args: string[]) => {
     const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...args], { env: { ...process.env, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_SCENARIO: "function", GW_NO_UPDATE_CHECK: "1", NO_COLOR: "1", COLUMNS: "400" } });
@@ -1800,14 +1802,170 @@ describe("after Verify stopped on a step no test ran", () => {
         saveSuppressionList(f, "acme", { name: "partners", kind: "email", values: ["b@old.example"], skipped: 0, source: "p.csv" });
         writeFileSync(file(fn, "spec.md"), text(fn, "spec.md").replace("## Acceptance criteria", "Opt-out list: `suppression/partners`\n## Acceptance criteria"));
       });
-      if (way === "person") {
-        await advance(f, fn, { runner: idle() });
-        resetForRetry(f, fn, "verify");
-        expect(at()).toEqual(["build", "ready"]);
-      }
+      // What the draft lacks is said first, so keeping it as it is isn't offered where it can't work.
       await advance(f, fn, { runner: idle(way === "agent" ? { retestOnly: "Nothing to change." } : {}) });
+      expect(nextStep(f, loadPlay(f, fn)).command).toBe("gw retry acme/fn");
       expect([way, at(), loadPlay(f, fn).attempts.flatMap((x) => x.errors).join()]).toEqual([way, ["build", "manual"], expect.stringContaining('the opt-out list "partners", and no step of it holds it')]);
     }
+  });
+
+  /** What each gate screen and record says about a draft that was kept as it is. */
+  const kept = () => {
+    const play = loadPlay(f, fn);
+    const { out } = cli(["show", "acme/fn"]);
+    const shown = JSON.parse(cli(["show", "acme/fn", "--json"]).out.trim().split("\n").at(-1)!) as { gate: { report: { keptDraft?: unknown }; summary: string[] } };
+    return { lines: gateReviewLines(f, play, "B").map((x) => x.text), report: gateBReport(f, play).keptDraft, json: shown.gate.report.keptDraft, summary: shown.gate.summary, out, short: [gateSummary(f, play, "B"), play.statusMessage!, playItems(f, play)[0]!.title] };
+  };
+  const REASON = 'the draft already does\nwhat was "asked"';
+  const YOURS = /^You said when you (reopened|rejected) Gate ([AB]) \(\d{4}-\d\d-\d\d\): "(.+)"$/;
+
+  test("Gate B says first that Build changed nothing since the person's words, with its reason as a claim, wherever the gate is shown", async () => {
+    await stuck();
+    addRow();
+    reopened();
+    await advance(f, fn, { runner: idle({ retestOnly: REASON }) });
+    expect(at()).toEqual(["gate_b", "gate"]);
+    const x = kept();
+    const claim = "  Build changed nothing in the draft since you said this. Its reason: \"the draft already does what was 'asked'\" (Build says so; nothing has checked it).";
+    expect(YOURS.exec(x.lines[0]!)?.slice(1)).toEqual(["reopened", "A", words]);
+    expect([x.lines[1], x.summary[1]]).toEqual([claim, claim]);
+    expect(x.report).toEqual([{ by: "build", reason: REASON, ruledAt: expect.any(String), at: expect.any(String), said: [{ gate: "A", did: "reopened", at: expect.any(String), text: words }] }]);
+    expect(x.json).toEqual(x.report);
+    expect(x.out).toContain("Build changed nothing in the draft since you said this. Its reason:");
+    for (const text of [...x.short, x.out]) expect(text).toContain(`Build changed nothing in the draft since you said "${words}"`);
+    // The approval covers it: without it, this is another record than the one the person approved.
+    const hash = gateHash(f, fn, "B");
+    signSnapshot(f, fn, (s) => void delete s.keptDraft);
+    expect(gateHash(f, fn, "B")).not.toBe(hash);
+  });
+
+  test("Gate B says that the person kept the draft, and keeps saying what an earlier ruling asked for until the draft changes", async () => {
+    await stuck();
+    addRow();
+    reopened();
+    await advance(f, fn, { runner: idle() });
+    resetForRetry(f, fn, "verify");
+    await advance(f, fn, { runner: idle() });
+    const x = kept();
+    expect([YOURS.exec(x.lines[0]!)?.[3], x.lines[1]]).toEqual([words, "  You kept the draft as it is after you said this."]);
+    for (const text of x.short) expect(text).toContain(`you kept the draft as it is after you said "${words}"`);
+    // After a Gate B rejection too, by Build and by the person. The words of before still have no change.
+    const second = "the mail step must go", third = "I still want the mail step gone";
+    decideGate(f, fn, { gate: "B", decision: "rejected", comment: second });
+    await advance(f, fn, { runner: idle({ retestOnly: "It is gone." }) });
+    decideGate(f, fn, { gate: "B", decision: "rejected", comment: third });
+    await advance(f, fn, { runner: idle() });
+    resetForRetry(f, fn, "verify");
+    await advance(f, fn, { runner: idle() });
+    const y = kept();
+    expect(y.lines.slice(0, 6).map((l) => YOURS.exec(l)?.slice(1).join(" ") ?? l)).toEqual([
+      `reopened A ${words}`, "  You kept the draft as it is after you said this.",
+      `rejected B ${second}`, '  Build changed nothing in the draft since you said this. Its reason: "It is gone." (Build says so; nothing has checked it).',
+      `rejected B ${third}`, "  You kept the draft as it is after you said this.",
+    ]);
+    for (const text of y.short) expect(text).toContain(`you said "${third}" (and 2 more)`);
+    // Build then does it: nothing is left to say.
+    decideGate(f, fn, { gate: "B", decision: "rejected", comment: third });
+    await advance(f, fn, { runner: building("function", holding) });
+    expect(at()).toEqual(["gate_b", "gate"]);
+    const z = kept();
+    expect([z.report, z.json, z.out.includes("changed nothing")]).toEqual([undefined, undefined, false]);
+  });
+
+  test("a draft that Build changed says nothing of the kind, and one changed later for a fix list still says what was left", () => {
+    const at = "2026-01-02T00:00:00.000Z";
+    const said = [{ gate: "A" as const, did: "reopened" as const, at, text: "take the step out" }];
+    const pending = { at, rowIds: [], buildPending: true, said };
+    const by = { person: false, reason: "done already" };
+    const before = (keptDraft?: KeptDraft[]) => ({ keptDraft }) as never;
+    expect(keptDraftNow(null, { ...pending, gate: "A" }, true, by, at)).toEqual([]);
+    const left = keptDraftNow(before(), { ...pending, gate: "A" }, false, by, at);
+    expect(left).toEqual([{ by: "build", reason: "done already", ruledAt: at, at, said }]);
+    // A fix list isn't the person's, so it adds nothing, and what it changes doesn't answer them.
+    const fixed = keptDraftNow(before(left), { at, rowIds: [], buildPending: true, loop: true }, true, by, at);
+    expect(keptDraftLines(fixed).map((l) => l.text)).toEqual(['You said when you reopened Gate A (2026-01-02): "take the step out"', '  Build changed nothing in the draft then. Its reason: "done already" (Build says so; nothing has checked it). The draft has changed since: look whether it does this now.']);
+    expect(keptDraftShort(fixed)).toBe('Build changed nothing in the draft when you said "take the step out"');
+    // They read it at Gate B and rejected, and Build changed the draft for that.
+    expect(keptDraftNow(before(fixed), { ...pending, gate: "B" }, true, by, at)).toEqual([]);
+    // A ruling an earlier gw recorded has no words with it, and a Build may give no reason.
+    expect(keptDraftLines(keptDraftNow(before(), { at, rowIds: [], buildPending: true, gate: "B" }, false, { person: false }, at)).map((l) => l.text)).toEqual(["Your ruling of 2026-01-02 sent this back to Build", "  Build changed nothing in the draft since that ruling. It gave no reason."]);
+  });
+
+  test("keeping the draft as it is is a person's word: a stage can't say it", async () => {
+    await stuck();
+    addRow();
+    reopened();
+    await advance(f, fn, { runner: idle() });
+    const before = readFileSync(file(fn, "state.json"), "utf8");
+    for (const name of ["GW_STAGE", "GW_PLAY", "GW_STAGE_PROOF"]) {
+      process.env[name] = name === "GW_STAGE" ? "build" : "acme/fn";
+      try {
+        expect(() => resetForRetry(f, fn, "verify")).toThrow("Keeping the draft as it is is a person's to decide");
+      } finally {
+        delete process.env[name];
+      }
+      expect(readFileSync(file(fn, "state.json"), "utf8")).toBe(before);
+    }
+  });
+
+  test("after a Gate B rejection, a list saved again is what stops an unchanged draft, never the same stop twice", async () => {
+    const { play } = await functionAtGateB(holding);
+    expect(play.stage).toBe("gate_b");
+    const still: Runner = { name: "scripted", async runStage(ctx) {
+      if (ctx.stage !== "build") return building("function", holding).runStage(ctx);
+      writeFileSync(file(fn, "build.json"), text(fn, "build.json"));
+      writeFileSync(file(fn, "build.md"), `${text(fn, "build.md")}\nNothing to change.\n`);
+      return { ok: true };
+    } };
+    decideGate(f, fn, { gate: "B", decision: "rejected", comment: "run the test rows again" });
+    await advance(f, fn, { runner: still });
+    expect(nextStep(f, loadPlay(f, fn)).command).toBe("gw retry acme/fn --from verify");
+    save("a@old.example", "b@new.example");
+    const since = loadPlay(f, fn).attemptSeq;
+    resetForRetry(f, fn, "verify");
+    await advance(f, fn, { runner: still });
+    const stopped = loadPlay(f, fn);
+    expect([at(), stopped.attemptSeq > since]).toEqual([["build", "manual"], true]);
+    const errors = stopped.attempts.filter((x) => x.outcome === "flawed").flatMap((x) => x.errors);
+    expect(errors.length).toBeGreaterThan(0);
+    for (const e of errors) expect(e).toContain("holds other code than clients/acme/suppression/customers.py as it is saved now");
+    expect(stopped.statusMessage).toContain("holds other code than");
+    // The way it prints works: Build puts the saved list in.
+    expect(nextStep(f, stopped).command).toBe("gw retry acme/fn");
+    resetForRetry(f, fn);
+    expect((await advance(f, fn, { runner: building("function", holding) })).stage).toBe("gate_b");
+    // A rejection for the lists themselves stops on the same reason straight away.
+    save("a@old.example", "c@new.example");
+    decideGate(f, fn, { gate: "B", decision: "rejected", comment: "check the opt-out lists again" });
+    await advance(f, fn, { runner: still });
+    expect([at(), lastErrors()]).toEqual([["build", "manual"], expect.stringContaining("holds other code than")]);
+    expect(lastErrors()).not.toContain("No Clay changes");
+  });
+
+  test("a function started by hand isn't asked for a row from a real source, and a typed row gets its step to Gate B", async () => {
+    await functionAtGateB(mailing, { kind: "routine" });
+    expect(at()).toEqual(["verify", "manual"]);
+    const wf = snapshotOf(f, fn)!.workflowId;
+    signSnapshot(f, fn, (s) => void (s.triggerSettings = Object.fromEntries(Object.entries(s.triggerSettings as Record<string, object>).map(([id, x]) => [id, { ...x, triggerType: "manual" }]))));
+    resetForRetry(f, fn);
+    const inner = building("routine", mailing);
+    // Verify also runs the typed row, once there is one.
+    let typed = false;
+    const runner: Runner = { name: "scripted", async runStage(ctx) {
+      const r = await inner.runStage(ctx);
+      if (typed && ctx.stage === "verify") expect(clayx(["workflows", "test-data", "run", wf, "--rows", "wfts_listed"], { factory: f, client: loadClient(f, "acme"), mode: "twin", stage: "verify", play: fn }).exitCode).toBe(0);
+      return r;
+    } };
+    await advance(f, fn, { runner });
+    expect([at(), lastErrors()]).toEqual([["verify", "manual"], expect.stringContaining('No completed test run or node test covers every function group member on the reviewed snapshot. No test ran "Mail them"')]);
+    const step = nextStep(f, loadPlay(f, fn));
+    expect([step.command, step.when]).toEqual(["gw retry acme/fn", "to keep the step, once a test gets to it: here a row you type in counts"]);
+    expect(step.reason).toContain("has no source of real rows, so any row with the values that lead to the step counts, a typed one too");
+    expect(cli(["show", "acme/fn"]).out).not.toContain("real source");
+    addRow("manual");
+    typed = true;
+    resetForRetry(f, fn);
+    expect((await advance(f, fn, { runner })).stage).toBe("gate_b");
   });
 
   test("after a fix list from Verify or Audit, a Build that changed nothing can't be waved through", async () => {

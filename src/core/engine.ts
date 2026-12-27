@@ -50,8 +50,9 @@ import {
   withPlayLease,
 } from "./lease.ts";
 export { inspectRun, PlayBusyError } from "./lease.ts";
-import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, draftMayStand, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
+import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, draftMayStand, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, onlyUnchanged, postBuildChecks, pendingFunction, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
+import { keptDraftShort } from "./kept-draft.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval } from "./gates.ts";
@@ -660,11 +661,12 @@ function gateBMessage(f: Factory, play: PlayState): string {
     std?.requiresAck && "--ack-no-standards (no client standards apply)",
   ].filter(Boolean).join(" and ");
   const target = buildsFunction(play.deliverable) ? `group ${snap?.functionTarget?.groupId ?? "?"} of ${snap?.workflowId ?? "the draft"} as a function${play.deliverable === "routine" ? " and registering it as a routine" : ""}` : (snap?.workflowId ?? "the workflow");
-  const unchanged = play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
+  const kept = keptDraftShort(snap?.keptDraft);
+  const unchanged = kept ? ` · ${kept}` : play.gateFeedback?.buildPending ? " · Build recorded no Clay changes since the last rejection" : "";
   const edits = play.deliverable === "workflow" ? goLiveEdits(f, play) : [];
   const goLive = typeof edits === "string" ? " · golive.md can't be applied as written: reject to Plan" : edits.length ? ` · Publish then applies ${edits.length} go-live edit${edits.length === 1 ? "" : "s"} from golive.md (see "Will go live as")` : "";
   const stdNote = std && !std.requiresAck ? ` · ${std.applied.length} client standard${std.applied.length === 1 ? " applies" : "s apply"} (${std.applied.join(", ")})` : "";
-  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}${unchanged}`;
+  return `Gate B: approve publishing ${target} at snapshot ${snap?.snapshotId ?? "?"}${unchanged}${goLive}${unverified ? ` · ${unverified} assertion${unverified === 1 ? "" : "s"} unverified` : ""}${failed}${coverage.waivedHoldoutIds.length ? ` · holdout ${coverage.waivedHoldoutIds.join(", ")} waived at Gate A` : ""}${coverage.unverifiedHoldoutIds.length ? ` · holdout ${coverage.unverifiedHoldoutIds.join(", ")} did not pass` : ""}${coverage.excusedHoldoutIds.length ? ` · holdout ${coverage.excusedHoldoutIds.join(", ")} has no gold: client decision (verify.holdouts)` : ""}${stdNote}${required ? ` · ${required} required` : ""}`;
 }
 
 const findingLine = (x: HumanFinding) => `${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`;
@@ -1478,7 +1480,10 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     if (!errors.length && play.deliverable === "one_off_search" && play.stage === "spec") errors = sizeSearch(f, play);
     const started = recheck?.startedAt ?? play.attempts.at(-1)?.startedAt ?? nowIso();
     if (!errors.length && play.stage === "build") errors = postBuildChecks(f, play, started, recheck?.stands);
-    if (!errors.length && play.stage === "build") errors = settingsErrors(f, play);
+    if (play.stage === "build" && (!errors.length || onlyUnchanged(errors))) {
+      const settings = settingsErrors(f, play);
+      if (settings.length) errors = settings;
+    }
     if (!errors.length && buildsFunction(play.deliverable) && play.stage === "verify") {
       errors = postFunctionVerifyChecks(f, play, started);
     } else if (!errors.length && play.stage === "verify") {
@@ -1582,19 +1587,15 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   const stub = join(playDir(f, play), "build.json");
   if (from === "build" && existsSync(stub) && /"blocked"\s*:\s*true/.test(readFileSync(stub, "utf8"))) rmSync(stub);
   let stage = play.stage;
-  if (from === "verify" && stuckOnRetest(f, play)) {
-    // Build changed nothing because the feedback only calls for new test runs: the tested draft stands, so go on to Verify.
-    const moved = savePlay(f, { ...play, stage: "verify", gateFeedback: { ...play.gateFeedback!, buildPending: false }, attempts: keptOnRetry(play, "verify"), buildLoops: 0 });
-    return setStatus(f, moved, "ready", "Retrying Verify: Build had nothing to change");
-  }
-  if (from === "verify" && play.gateFeedback?.gate === "A" && draftMayStand(f, play)) {
-    // After Gate A the spec and the plan may ask for something new, so the person's word covers only that nothing was
-    // changed: Build's other checks run on the draft, without its agent, and the play then goes on to Verify.
-    const startedAt = play.attempts.at(-1)!.startedAt;
+  if (from === "verify" && mayKeepDraft(f, play)) {
+    // A person says that the draft stands as it is. That covers only that nothing was changed: the ruling, a new spec or a
+    // list saved since may ask for something the draft doesn't have. So Build's other checks run on it, without its agent,
+    // and the play then goes on to Verify. If one refuses, Build runs again with that error.
+    refuseInStage("Keeping the draft as it is");
     const attempts = keptOnRetry(play, "build");
     appendEvent(f, ref, "note", { retryFrom: from, draftStands: true }, "build");
     const moved = savePlay(f, { ...play, attempts, buildLoops: 0 });
-    leaveRecheck(f, play, { stage: "build", startedAt, kept: attempts.length, stands: true });
+    leaveRecheck(f, play, { stage: "build", startedAt: play.gateFeedback!.at, kept: attempts.length, stands: true });
     return setStatus(f, moved, "ready", "Retrying Verify: the draft stays as it is, so only Build's checks run first");
   }
   if (from) {
@@ -1819,9 +1820,14 @@ function forceEnd(f: Factory, play: PlayState, lease: LeaseInfo, graceMs: number
   if (readLease(f, play)?.runId === runId) breakLease(f, play);
 }
 
-/** Build stopped on the no-change check after a Gate B rejection, and a tested draft exists to run again. */
-function stuckOnRetest(f: Factory, play: PlayState): boolean {
-  return play.stage === "build" && !play.goLive && play.gateFeedback?.buildPending === true && play.gateFeedback.gate !== "A" && !play.gateFeedback.loop && readSnapshot(f, play).snap !== null;
+/**
+ * Whether a person may say at Build that the draft stays as it is: once Build found nothing to change, or straight after a
+ * Gate B rejection, whose draft was tested already. Never after a fix list from Verify or Audit.
+ */
+function mayKeepDraft(f: Factory, play: PlayState): boolean {
+  if (draftMayStand(f, play)) return true;
+  const feedback = play.gateFeedback;
+  return play.stage === "build" && !play.goLive && feedback?.buildPending === true && feedback.gate !== "A" && !feedback.loop && readSnapshot(f, play).snap !== null;
 }
 
 /** Clarify has asked its questions and none is open any more. */

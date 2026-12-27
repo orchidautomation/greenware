@@ -23,6 +23,8 @@ import { listPlaysWithProblems, refString } from "./play.ts";
 import { loadQuestions, openQuestions } from "./questions.ts";
 import type { PlayState } from "./schemas.ts";
 import { waitOf } from "./waits.ts";
+import { keptDraftShort } from "./kept-draft.ts";
+import { readSnapshot } from "./snapshot.ts";
 
 /** Worst first: the order the inbox lists kinds in. */
 export const INBOX_KINDS = ["opt-out", "broken", "off", "drift", "spend", "overlap", "quiet", "stopped", "waiting", "stale"] as const;
@@ -107,7 +109,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
       // A gate its approval would refuse (ORCHID-565) says so, so nobody reviews what only a replan can fix.
       const replan = gateReplan(f, play);
       const title = replan ? `Gate ${replan.gate}: ${replanSummary(replan)}` : `Gate ${stageDef(play.stage).gate}: ${step.action === "login" ? "sign in to Clay again, then review and decide" : "review and decide"}`;
-      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
+      const kept = play.stage === "gate_b" ? keptDraftShort(readSnapshot(f, play).snap?.keptDraft) : null;
+      return [{ ...base, key: `waiting:${ref}`, kind: "waiting", title: kept ? `${title}: ${kept}` : title, next, ...(replan ? { detail: `fails today's checks: ${replan.checks[0]}${replan.checks.length > 1 ? ` (and ${replan.checks.length - 1} more: gw show ${ref})` : ""}` } : {}) }];
     }
     case "manual":
     case "blocked":

@@ -750,6 +750,17 @@ gw approve acme/lookalikes-01 --gate B --ack-no-standards   # drop the flag once
 
 On the twin, where you waived the holdout at Gate A and the client has no standards yet, a bare approval is refused (`gw: Gate B: A2 is a holdout that was waived at Gate A and didn't pass. Review A2 and pass --accept-unverified "<reason>" to publish.`), so approve with `gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards`. The `next:` line of `gw show` always prints the flags this gate needs.
 
+### When Build left the draft as it was
+
+You sent a play back with words for Build, and Build may decide that there is nothing to change. Its reason is only its own claim, so Gate B opens with it, right under what you said:
+
+```text
+You said when you reopened Gate A (2026-12-27): "Take the step Mail them out"
+  Build changed nothing in the draft since you said this. Its reason: "the draft already does what was asked" (Build says so; nothing has checked it).
+```
+
+Look at the draft before you approve. If it doesn't do what you asked, reject and say so again: `gw reject <client>/<play> --gate B --comment "…"`. When you kept the draft yourself with `gw retry <play> --from verify`, the second line reads `You kept the draft as it is after you said this.` The lines stay until Build changes the draft, and they are in `--json` as `gate.report.keptDraft`, in the board's confirmation and in `gw inbox`. Your approval covers them. A rejection with `--to verify` asks Build for nothing, so it adds none.
+
 ### Gate B records the cuts as recipes
 
 Approving Gate B also records the audiences the play ran on as the client's **audience recipes**, so the next play starts from them. Each `source` and `suppression` row of `plan.md`'s `## Audiences` table that has a key becomes one recipe in `clients/<client>/audience-recipes.json`: the saved audience and its name, its filter AST as Clay holds it, the DSL count query when the play had one, the member count that day, the `std:` keys and the justification behind it, the functions the plan reused, and the play. `staging`, `held` and `output` rows are the play's own plumbing and stay with it. A rejected Gate B records nothing. The approval's status line names what it recorded:

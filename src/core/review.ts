@@ -9,7 +9,7 @@ import { buildsFunction } from "./pipeline.ts";
 import { quoted } from "./printable.ts";
 import { type PlayRef, playDir, readEvents } from "./play.ts";
 import { oneLine, quoteArg, rulingAnswers, visible } from "./reasons.ts";
-import { AuditRecord, Contract, type PlayState, Verification } from "./schemas.ts";
+import { AuditRecord, Contract, type KeptDraft, type PlayState, Verification } from "./schemas.ts";
 import { readinessWarning } from "./readiness.ts";
 import { loadQuestions } from "./questions.ts";
 import { humanAnswered } from "./requirements.ts";
@@ -24,6 +24,7 @@ import { currentRulings, ruledOnFailure } from "./rulings.ts";
 import { underRuling } from "./blocked-build.ts";
 import { casesCoverSignal, personRowUses, TEST_ROWS_DIR } from "./test-rows.ts";
 import { rebuildCommand } from "./freeze.ts";
+import { keptDraftLines, keptDraftShort } from "./kept-draft.ts";
 import { readSnapshot, snapshotMismatch } from "./snapshot.ts";
 import { declaredWriteSwitches } from "./standard-constraints.ts";
 import { goLiveClaims, goLiveLines, type GoLiveView, goLiveView, loadGoLive } from "./golive.ts";
@@ -382,7 +383,7 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
     return plainLines([target, ...cost, ...optOutListLines(f, play, "A"), ...questionLines(f, play), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
-  return [...plainLines([...owedLines(f, play), target, ...cost, ...optOutListLines(f, play, "B")]), ...gateBLines(report)];
+  return [...plainLines([...keptDraftLines(report.keptDraft), ...owedLines(f, play), target, ...cost, ...optOutListLines(f, play, "B")]), ...gateBLines(report)];
 }
 
 /** One line saying what approving the gate commits to: for a confirm step, where a person decides on a single keystroke's worth of context. */
@@ -400,6 +401,8 @@ export function gateSummary(f: Factory, play: PlayState, gate: "A" | "B"): strin
     return plainLine(parts.join(" · "));
   }
   const r = gateBReport(f, play);
+  const kept = keptDraftShort(r.keptDraft);
+  if (kept) parts.unshift(kept);
   if (r.publishesSnapshotId) parts.push(`publishes snapshot ${r.publishesSnapshotId}`);
   if (r.assertions.length) parts.push(`${r.counts.passed} passed, ${r.counts.failed} failed, ${r.counts.unverified} unverified`);
   const open = r.assertions.filter((a) => a.status !== "passed").map((a) => a.id);
@@ -477,6 +480,8 @@ export interface GateBReport {
   gateAComments: GateAComment[];
   /** What was built, to read those comments against: the draft's steps by name, from the signed snapshot. Empty when it doesn't record them. */
   builtSteps: string[];
+  /** Rulings Build finished on without changing the draft, from the signed snapshot (kept-draft.ts). Every gate screen shows them first, with keptDraftLines. */
+  keptDraft?: KeptDraft[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
   coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
@@ -582,6 +587,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef): GateBReport {
     fixed: rulings.fixed.map(({ finding, text }) => ({ finding, text })),
     gateAComments: gateAComments(f, ref, contract.value),
     builtSteps: Object.entries(snap?.draftNodes ?? {}).filter(([id, n]) => id !== "(edges)" && n.name).map(([, n]) => n.name),
+    ...(snap?.keptDraft?.length ? { keptDraft: snap.keptDraft } : {}),
     otherRulings: rulings.other,
     coverage,
     mismatches: [

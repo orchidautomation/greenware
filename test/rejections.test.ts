@@ -7,6 +7,7 @@ import { correctReading, decideGate, reopenGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, loadReading, type PlayRef, playDir, readingLines, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, loadQuestions } from "../src/core/questions.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import type { StageId } from "../src/core/schemas.ts";
 import { verifyRows } from "../src/core/verify-evidence.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -313,7 +314,14 @@ test("Build with nothing to change after a re-test rejection goes on to Verify i
   const p = await advance(t.f, ref, { runner: honest, maxSteps: 1 });
   expect(p).toMatchObject({ stage: "verify", status: "ready" });
   expect(p.gateFeedback?.buildPending).toBe(false);
-  expect((await advance(t.f, ref, { runner: scripted })).stage).toBe("gate_b");
+  const again = await advance(t.f, ref, { runner: scripted });
+  expect(again.stage).toBe("gate_b");
+  // A workflow's Gate B says so too, first, and in its short text.
+  expect(gateReviewLines(t.f, again, "B").slice(0, 2).map((l) => l.text)).toEqual([
+    expect.stringMatching(/^You said when you rejected Gate B \(.+\): "closed_won holdout added; run the A2 backtest"$/),
+    '  Build changed nothing in the draft since you said this. Its reason: "The feedback only asks for a new backtest run; the draft is unchanged." (Build says so; nothing has checked it).',
+  ]);
+  expect(again.statusMessage).toContain('Build changed nothing in the draft since you said "closed_won holdout added; run the A2 backtest"');
 }, 40_000);
 
 test("a Build stopped on the no-change check can retry from Verify when only new runs are needed (GREE-14 #5)", async () => {
@@ -333,7 +341,8 @@ test("a Build stopped on the no-change check can retry from Verify when only new
   expect(p).toMatchObject({ stage: "build", status: "manual" });
   expect(p.attempts.at(-1)?.errors.join(" ")).toContain("retestOnly");
   resetForRetry(t.f, ref, "verify");
-  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "verify", status: "ready" });
+  // Build's checks run on the draft first, without its agent.
+  expect(loadPlay(t.f, ref)).toMatchObject({ stage: "build", status: "ready" });
   p = await advance(t.f, ref, { runner: scripted });
   expect(p.stage).toBe("gate_b");
 }, 60_000);

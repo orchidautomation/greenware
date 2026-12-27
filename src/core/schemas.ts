@@ -144,6 +144,10 @@ export type Unruled = z.infer<typeof Unruled>;
 const rulings = (legacy: Pick<Ruling, "state">) =>
   z.array(z.preprocess((x) => (typeof x === "string" ? { finding: null, stage: /^audit\b/i.test(x) ? "audit" : "verify", text: x, snapshotId: null, ...legacy } : x), Ruling));
 
+/** What a person said when a gate sent the play to Build, as they typed it. */
+export const PersonWords = z.object({ gate: z.enum(["A", "B"]), did: z.enum(["reopened", "rejected", "approved"]), at: z.string(), text: z.string() });
+export type PersonWords = z.infer<typeof PersonWords>;
+
 export const PlayState = z.object({
   schema: z.literal("greenware.play/v1"),
   id: z.string().regex(/^[a-z0-9][a-z0-9-]*$/),
@@ -165,7 +169,7 @@ export const PlayState = z.object({
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
-  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional() }).optional(),
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** The person's words since Build last finished. Missing: an earlier gw recorded the ruling. */ said: z.array(PersonWords).optional() }).optional(),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
@@ -373,6 +377,16 @@ export const BuildBlocked = z.object({
 });
 export type BuildBlocked = z.infer<typeof BuildBlocked>;
 
+const KeptDraft = z.object({
+  by: z.enum(["build", "person"]),
+  reason: z.string().optional(),
+  ruledAt: z.string(),
+  at: z.string(),
+  said: z.array(PersonWords),
+  changedSince: z.literal(true).optional(),
+});
+export type KeptDraft = z.infer<typeof KeptDraft>;
+
 /** Engine-written after Build: the exact draft that Verify, Audit and Gate B review. */
 export const SnapshotRecord = z.object({
   play: z.string().optional(),
@@ -445,6 +459,11 @@ export const SnapshotRecord = z.object({
     /** The ids of the nodes wired into it, so Gate B can tell which steps run after an edited one. Without it, every step counts. */
     from: z.array(z.string()).optional(),
   })).optional(),
+  /**
+   * The rulings Build finished on with nothing changed in the draft (kept-draft.ts): who kept it, the reason Build gave
+   * (an agent's claim), and the person's words it follows. `changedSince`: the draft was changed later, before they saw it.
+   */
+  keptDraft: z.array(KeptDraft).optional(),
   /**
    * The structural differences between the graph Gate A approved and the draft, as Build recorded them. Empty
    * differences mean the draft is the approved graph. Gate B shows these beside the graph.
