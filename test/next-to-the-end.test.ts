@@ -90,22 +90,11 @@ function shown(ref: PlayRef): { play: PlayState; step: Next } {
   const review = play.stage === "gate_a" ? tryReview(t.f, ref, "A") : play.stage === "gate_b" ? tryReview(t.f, ref, "B") : null;
   const step = boundTo(forReader(nextStep(t.f, play)), review?.hash);
   review?.printed(); // on record as read, as when gw has printed it
-  return { play, step: play.stage === "gate_a" && review?.list && /^gw approve /.test(step.command ?? "") ? { ...step, command: gateACommand(play, review.list.asks, review.hash) } : step };
+  return { play, step: play.stage === "gate_a" && review?.list && /^gw approve /.test(step.command ?? "") ? { ...step, command: gateACommand(t.f, play, review.list.asks, review.hash) } : step };
 }
-
-/**
- * Waiting for #406 (ORCHID-793): the gate command printed for these samples is refused, and the refusal names what to run
- * instead. Until it is in, these follow that; every other refused command fails its test. Then this list can go.
- */
-const WAITS_FOR_406: ReadonlySet<string> = new Set(["inbound", "engine-signal", "open-rulings-hold"]);
 
 /** The command a step prints. Where the choice between several is the person's (`command` is null), the first of them. */
-function commandOf(step: Next, waits: boolean): string {
-  const command = step.command ?? step.alternatives?.find((a) => a.command)?.command ?? "";
-  if (!waits || step.action !== "approve_gate") return command;
-  const todos = [...step.reason.matchAll(/gw todo done \S+ [\w-]+(?:\.[\w-]+)*(?: --value "<[^"]*>")?/g)].map(([c]) => c);
-  return [...new Set([...todos, command])].join(" && ");
-}
+const commandOf = (step: Next): string => step.command ?? step.alternatives?.find((a) => a.command)?.command ?? "";
 
 const stopOf = (play: PlayState) => `${play.stage} ${play.status}: ${play.statusMessage ?? ""}`;
 
@@ -123,22 +112,17 @@ async function follow(scenario: string, most = MOST): Promise<{ ref: PlayRef; pl
   const ref = createPlay(t.f, "acme", "an idea", { id: "p" });
   await advance(t.f, ref, { runner, maxSteps: 20 });
   const path: string[] = [];
-  const waits = WAITS_FOR_406.has(scenario);
-  let refusal: string | null = null;
   for (;;) {
     const { play, step } = shown(ref);
     if (play.status === "done" || path.length >= most) return { ref, play, path };
-    const line = refusal ?? commandOf(step, waits);
+    const line = commandOf(step);
     const at = `${stopOf(play)}\n  ${line.replace(/ --expect \S+/, "")}`;
     if (!line || path.includes(at)) throw new Error(`${line ? "back where it was, with the same command" : "no command"}, after:\n${[...path, at].join("\n")}`);
     path.push(at);
     try {
       for (const words of wordsOf(line)) await run(ref, runner, words);
-      refusal = null;
     } catch (e) {
-      const instead = /gw (?:approve|reject|reopen) \S+ --gate [AB](?: --(?:to \w+|as-is|comment "[^"]*"|expect [0-9a-f]{64}))+/.exec((e as Error).message)?.[0];
-      if (!instead || !waits) throw new Error(`${(e as Error).message}\n\nafter:\n${path.join("\n")}`);
-      refusal = instead;
+      throw new Error(`${(e as Error).message}\n\nafter:\n${path.join("\n")}`);
     }
   }
 }

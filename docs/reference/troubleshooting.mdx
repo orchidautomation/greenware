@@ -834,7 +834,7 @@ It stopped at "Find recent wins", the first step: all 3 real records that were r
 The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. When the first line ends with `checks passed on a file Greenware can't show is the client's own`, the rows came from a CSV file an agent uploaded: save your own list as `test-rows/<trigger>.csv` in the play folder, or add rows you know with `gw test-data <client>/<play> add --rows '[…]'`, and have it verified again. You decide:
 
 - **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment '<what you fixed>'`. A play from an older Greenware may run Build again first, because that version didn't record all that Verify needs. When the step itself is wrong, use `--to build`.
-- **Publish anyway.** `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`. Your reason stays on record, and `deliverables/README.md` opens with the same line.
+- **Publish anyway.** Run the approve command `gw show <client>/<play>` prints. It names the checks you accept (`Accepted without confirmation on real records: A2, A3`). To say why in your own words, put them there: `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`, then run the command that prints your reason back. The reason stays on record, and `deliverables/README.md` opens with the same line.
 
 A play that reached Gate B under an older Greenware shows the line too, worked out from its files. It can't name the step that stopped the records, because older versions didn't record it, so it quotes what Verify wrote.
 
@@ -1119,7 +1119,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
-The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold '<reason>'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
+The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold 'Going ahead without past results'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
 
 ### Plan fails: "needs capability … at node …"
 
@@ -1160,7 +1160,7 @@ These never stop a plan. Each is one line about the plan's lookups and messages:
 - **`You answered "Signed rather than Closed Won"; the query of Find won deals looks for StageName 'Closed Won'.`**: your answer names another value than the query uses. `You answered "Closed Won" to "Which Salesforce stage should we leave out?"; …` means the query looks for what you asked to leave out. Reject to Plan if the query is wrong: `gw reject <client>/<play> --gate A --to plan --comment 'the won stage is Signed'`.
 - **`Guess: nothing confirms for this client's Salesforce …`**: a field, record type, stage or fixed ID in a query that nobody has confirmed. Two things confirm one: your own answer to a question about that field, when it gives the value and says little else (`Closed Won`, `Yes, New_Business`, `Closed Won, not Closed Lost`, or `Yes` to a question that offers the one value), or a lookup in the client's Salesforce that Research cites with what it brought back and that this play's Clay log shows. Either counts only for the object it is about: a case's status says nothing about a lead's. A longer answer keeps the line, because Greenware can't tell what it means, and so does an answer to a question about what to leave out, about lost deals, or that mentions Clay. A question that names neither Salesforce nor opportunities settles a stage only when it is as plain as `Which stage means won?`. A lookup that found nothing or failed doesn't confirm a value, and neither does a value read from Clay's synced fields or on simulated Clay. The line says what happens if it is wrong. A value the query looks for: the lookup finds nothing or fails, and if a later step leaves out what it finds, nothing is left out. The first you see; the second you may not, for example when one step looks customers up and a later one takes them off the list. **A value the query leaves out**, after `!=` or `NOT`, or inside `NOT IN (SELECT …)`: `nothing is left out, so records meant to be excluded, such as customers, stay on the list`, and no step fails. Settle that one before you approve. A value after `!=` inside `NOT IN (SELECT …)` leaves out too much instead. Check it with whoever runs their Salesforce, then approve, or reject with the right value: `gw reject <client>/<play> --gate A --to plan --comment 'their record type is Net_New'`.
 - **`Not checked in the plan's Salesforce queries: …`**: a query the plan doesn't write out, an object or a related record's field Greenware has no list for, such as `Owner.UserRole.Name` (check its name and its value), or a part of a query the check can't judge: something a step fills in, a value with no quotes (text fails without them), a function in `WHERE`, `HAVING`, two IDs that can never match, such as a lead's `OwnerId` and a contact, or a form Salesforce's own pages don't settle. Approve and let Build try it, or reject to Plan to have it written out.
-- **`Values put into a Salesforce query: nothing says {{company}} is escaped …`**: an apostrophe or a backslash in the value, as in O'Neil, can break the query or change what it finds. The plan should have a code step that escapes it and returns `company_soql`. The same line says when the plan doesn't say what an empty value does: in a `LIKE` search it matches every record.
+- **`Values put into a Salesforce query: the steps under "## Primitives" in plan.md, the only place Greenware looks, don't say in words it recognises that {{company}} is escaped …`**: an apostrophe or a backslash in the value, as in O'Neil, can break the query or change what it finds. The plan should have a code step that escapes it and returns `company_soql`. The plan may well say it in another section or in other words: look there first, and approve if it does. The same line says when the plan doesn't say what an empty value does: in a `LIKE` search it matches every record.
 - **`May not work, and Build will show it: …`**: something that looks wrong but may be right, such as an owner ID that comes from a value named `owner_email`, a Slack message with no `recipientType`, or a query that can find nothing, such as one with `LIMIT 0` or two date limits that may leave no day. Inside `NOT IN (SELECT …)`, such limits leave nothing out, so customers stay on the list. Build doesn't show that, and the line starts with `May not work:` alone. It names another way to write the dates only when that surely means the same.
 - **`Simulated Clay can't answer …`**: only on simulated Clay. Salesforce takes the query, but Build here can't test it and will stop. Reject to Plan for another form, or run the play on live Clay. A play on live Clay never shows this.
 
@@ -2469,7 +2469,7 @@ Your answer to one of the plan's decisions isn't an option's name or `as recomme
 
 `yes → "…" (the recommended option …)` or `(not the recommended option …)` is the same for a plain yes. It goes through at once only when the plan says a yes means the option it recommends. Otherwise the option can say the opposite of what you meant. Read it, then run the command, or type the name of the one you want.
 
-`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open.
+`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open. The command `gw show` prints, with `--comment 'all as recommended'` and its `--expect`, goes through at once: the screen it stands under shows every recommendation in full.
 
 The command ends in `--expect <hash> --as-is`. If it says `Gate A changed since you reviewed it`, the plan changed in between: read it again with `gw show`.
 
@@ -2494,9 +2494,28 @@ A line of your comment starts with the number or key of an open decision and doe
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
 
-### "Nothing was approved: --… could mean a wait, a limit or a no"
+### "Nothing was approved yet. This is your reason: …"
 
-The reason you gave with `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+In a terminal, `gw` then asks `Approve with that on record? [y/N]`: `y` approves everything the gate shows, and Enter leaves it. This refusal is what you get where nobody can answer.
+
+You gave a reason in your own words with `--accept-unverified`, `--accept-failed` or `--waive-gold`. A reason is only kept on record: it doesn't limit who is reached, and it doesn't make anything wait. `gw` doesn't guess whether yours was meant to, so it shows every one back once and approves nothing.
+
+- **You want everything the gate shows, now:** run the `gw approve` command it prints. It holds `--confirm` with a code for exactly those words on that review. With other words, or after the gate changed, your reason is shown back again.
+- **You meant a limit, a wait or a no:** run nothing, and the play stays at the gate. To have it changed, run the `gw reject` command.
+
+`--as-is` doesn't get past this. The reason in the command `gw show` prints names the checks you accept, so it works as printed. A script can't answer the question: let a person approve, or use the reason `gw` prints.
+
+### "… reads as an answer to an open question, not as a reason"
+
+What you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` starts with the number or name of an open question, or takes the recommendations. As a reason it would answer nothing. If it is your answer, run the command the message prints, which gives it with `--comment`. If it is your reason, put a word before the number and approve again.
+
+### "Gate B: nothing was approved, because the checks that --accept-unverified … names aren't the ones open now"
+
+```txt
+gw: Gate B: nothing was approved, because the checks that --accept-unverified "Accepted without confirmation on real records: A2" names aren't the ones open now. Now A2, A3 are not confirmed on real records: 2/4 assertions unverified (A2, A3). If that is what you accept: gw approve acme/lookalikes-01 --gate B --accept-unverified "Accepted without confirmation on real records: A2, A3" --ack-no-standards --expect 4bdb7d13…
+```
+
+The approve command that Gate B prints names exactly the checks you accept, and it counts only while those are the ones open. Verify ran again since it was printed, or a name in it was changed. Read the checks the message lists, then run the command it ends with if you accept those. The reason for failed checks, `Accepted although failed: A3`, works the same way. A reason in your own words isn't compared with the list; it is [shown back](#nothing-was-approved-yet-this-is-your-reason) instead. When the review changed too, the message lists what changed, and its command holds the hash of the review as it is now.
 
 ### "Nothing was approved or sent back: --approve covers the Plan limit line only"
 
@@ -2751,10 +2770,10 @@ gw: Nothing was approved: "We can't share this" isn't a plain yes, and approving
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 This plan would check itself against a list of past results (A2), and none is on file. If you have none, say so: type "We have no past results". …
-If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
+If you have no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "Going ahead without past results" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
 ```
 
-The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: it keeps your words as the reason. When your words ask something, or say no or wait, it has `<why there are none>` for you to fill in, because Gate B quotes the reason as yours. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
+The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: the reason in it is `gw`'s own and says only that you went ahead without them. Put your own there instead if you like, and `gw` shows it back once. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
 
 ### "Gate A needs gold data"
 
@@ -2766,23 +2785,23 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 
 ### "Gate B: A2 is a holdout whose gold data was missing at Gate A"
 
-Any holdout that did not verify (its gold data was missing at Gate A, or too thin to score it) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified '<reason>'`, or reject.
+Any holdout that did not verify (its gold data was missing at Gate A, or too thin to score it) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with the command it prints, or reject.
 
 ### Gate B: "A1, A3 are confirmed only by step tests on made-up inputs"
 
 ```txt
-Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests on made-up inputs. Review A5, A1, A3 and pass --accept-unverified "<reason>" to publish: one reason covers all of them.
+Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests on made-up inputs. Review A5, A1, A3 and pass --accept-unverified "Accepted without confirmation on real records: A5, A1, A3", or your own reason, to publish: one reason covers all of them.
 ```
 
-Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified '<reason>'`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
+Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with the reason it prints or with your own, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
 
 ### Gate B: "A2 passed only on a file Greenware can't show is the client's own"
 
-The rows that carried A2 came from a CSV file an agent uploaded, or were copied from earlier runs, so nothing shows that they are the client's records. If you know the rows, approve with `--accept-unverified '<reason>'`. To have them count, save the list yourself as `test-rows/<trigger>.csv` in the play folder, or add rows with `gw test-data <client>/<play> add`, then reject with `--to verify`.
+The rows that carried A2 came from a CSV file an agent uploaded, or were copied from earlier runs, so nothing shows that they are the client's records. If you know the rows, approve with the command `gw show` prints, or with your own `--accept-unverified '<reason>'`. To have them count, save the list yourself as `test-rows/<trigger>.csv` in the play folder, or add rows with `gw test-data <client>/<play> add`, then reject with `--to verify`.
 
 ### Gate B: "what A4 rests on couldn't be read"
 
-A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again (an older play may run Build again first), or approve with `--accept-unverified '<reason>'`.
+A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again (an older play may run Build again first), or approve with the command `gw show` prints.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 

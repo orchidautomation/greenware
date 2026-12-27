@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { buildFixableFindings, fixableFindings, noBuildLoopLeft, stoppedOn } from "./checks.ts";
 import { readSnapshot } from "./snapshot.ts";
@@ -9,7 +9,7 @@ import { type GateAList, gateAList } from "./gate-asks.ts";
 import { oneLine } from "./reasons.ts";
 import { isNumberName } from "./open-decisions.ts";
 import { neverOnCommand } from "./gate-steps.ts";
-import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBCoverage, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
+import { backToGateA, gateAArtifactProblem, gateApprovalProblem, gateBStandards, hasPendingRulings, isGateApproved, keptTables, keptTodos, listedAfterGateA, loadApproval, NEEDS_RULING, openDecisions, pendingRulings } from "./gates.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, hadGateA, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
@@ -23,6 +23,7 @@ import { driverOf, holderName, inspectRun, openAttempt, pausedDriver, type RunIn
 import { clockTime, diedLongAgo, gaveUp, longDead, loginCommand, lookFirst, waiterAlive, pendingWait } from "./wait-out.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { notAgain } from "./same-stop.ts";
+import { exportCommands, gateBWays, rebuildWithValues } from "./gate-b-ways.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
 import { assumedAnswers, expectFlag, loadQuestions, openQuestions } from "./questions.ts";
@@ -49,7 +50,7 @@ import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
  */
 export interface Next {
   action: NextAction;
-  /** The command to run (placeholders in <angle brackets>), or null when there is nothing to run. */
+  /** The command to run (placeholders in <angle brackets>), or null when there is nothing to run, or when there are several ways on and gw recommends none: `alternatives` has each (waysOf). */
   command: string | null;
   needsHuman: boolean;
   reason: string;
@@ -58,6 +59,8 @@ export interface Next {
   alternatives?: Next[];
   /** At Gate A: everything approving needs from the person, each with the flag or the ruling that answers it, and what approving accepts by itself. An agent shows them all of it and passes on only what they agree to. */
   gate?: GateAList;
+  /** What fetches the play's results, at Gate B (once it is live) and when it is done. Absent when `gw export` has nothing to read. */
+  results?: string[];
   /** Set when the play waits at a gate its approval would refuse until it's replanned (gateReplan). */
   replan?: true;
 }
@@ -102,16 +105,6 @@ function existing(f: Factory, play: PlayState, files: string[]): string[] {
   return files.filter((x) => existsSync(join(dir, x)));
 }
 
-/** `gw export` reads the [GREENWARE] result node: a play whose workflow has none writes its results elsewhere (README). */
-function exportsResults(f: Factory, play: PlayState): boolean {
-  try {
-    const build = BuildRecord.parse(JSON.parse(readFileSync(join(playDir(f, play), "build.json"), "utf8")));
-    return build.nodes.some((n) => n.name.startsWith(RESULT_NODE));
-  } catch {
-    return false;
-  }
-}
-
 function cut(text: string, max = 300): string {
   // Often an agent's words, on their way to a terminal.
   const t = oneLine(text);
@@ -144,11 +137,6 @@ const acceptsNote = (list: GateAList | null): string =>
     list?.settled ? `; the plan keeps answers from Clarify and doesn't ask again, so read the user each: ${list.settled.lines.join("; ")}` : "",
     list?.accepts.length ? `; approving also accepts, so tell the user first: ${list.accepts.map((x) => x.what).join("; ")}` : "",
   ].join("");
-
-/** The reasons only the person can give at Gate B, as placeholders the maestro fills from their words. */
-function acceptFlags(coverage: ReturnType<typeof gateBCoverage> | null): string {
-  return `${coverage?.requiresAcceptance ? ' --accept-unverified "<the user\'s reason>"' : ""}${coverage?.requiresFailedAcceptance ? ' --accept-failed "<the user\'s reason>"' : ""}`;
-}
 
 /** The Verify report Gate B approves is the one Verify's evidence checks passed (the same test decideGate applies). */
 function verifiedReport(f: Factory, play: PlayState): boolean {
@@ -389,10 +377,9 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const fn = buildsFunction(play.deliverable);
         const list = fn && gate === "A" ? gateAList(f, play) : null;
         const asks = (list?.asks ?? []).flatMap((a) => a.decision?.name ?? []);
-        const coverage = fn && gate === "B" && existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
         return {
           action: asks.length ? "rule" : "approve_gate",
-          command: `gw approve ${ref} --gate ${gate}${asks.length ? ' --comment "<the user\'s rulings>"' : ""}${acceptFlags(coverage)}`,
+          command: fn && gate === "B" ? gateBWays(f, play).approve : `gw approve ${ref} --gate ${gate}${asks.length ? ' --comment "<the user\'s rulings>"' : ""}`,
           needsHuman: true,
           reason: `${asks.length ? `Gate A needs the user's rulings on its open decisions (${asks.join(", ")}): show them, then pass their words. ` : ""}${msg}` || `Review the ${play.deliverable.replace(/_/g, " ")} before approving Gate ${gate}${acceptsNote(list)}`,
           review: gateReviewFiles(f, play, gate),
@@ -405,7 +392,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
         const list = gateAList(f, play);
         const accepts = acceptsNote(list);
         const assumed = assumedAnswers(loadQuestions(f, play)).length;
-        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject --gate A --to research --comment "Qn: <their answer>"${expectFlag(f, play)}` : "";
+        const assumedNote = assumed ? `, and the ${assumed} answer${assumed === 1 ? "" : "s"} Clarify assumed (gw show ${ref}); to change one: gw reject ${ref} --gate A --to research --comment "Qn: <their answer>"${expectFlag(f, play)}` : "";
         // A table use is the person's call, use by use: the command carries a placeholder, never the planner's own list.
         const tables = (loadPrereqs(playDir(f, play))?.existingTables ?? []).filter((u) => !keptTables(f, play).includes(u));
         const tableFlags = tables.map((_, i) => ` --allow-table "<use ${i + 1}, only if the user approved it>"`).join("");
@@ -499,29 +486,42 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
           review: gateReviewFiles(f, play, "B"),
         };
       }
-      const coverage = existsSync(join(playDir(f, play), "verification.json")) ? gateBCoverage(f, play) : null;
+      const { approve, values, late, ways } = gateBWays(f, play);
+      const review = gateReviewFiles(f, play, "B");
+      if (values.length || late.length) {
+        // Approving is refused until the draft holds them, so the step is the value, then the build that puts it in.
+        const [first] = values;
+        const wanted = values.map((x) => `${x.key} (${x.what}; until then, ${x.without})`).join("; ");
+        return {
+          action: first ? "record_todo" : "reject_gate",
+          command: first ? first.command : rebuildWithValues(play),
+          needsHuman: true,
+          reason: first
+            ? `nothing publishes without ${wanted}: the user gives the value of each, and then Build puts it in the draft`
+            : `the draft was built before ${late.map((x) => x.setting?.name ?? x.key).join(", ")} ${late.length === 1 ? "was" : "were"} supplied, so nothing publishes yet: this has Build put ${late.length === 1 ? "it" : "them"} in, and the play is tested and comes back to Gate B`,
+          review,
+          alternatives: [reject],
+        };
+      }
       const opening = confirmedOpening(f, play).join(" ");
       const live = recordedLiveSiblings(f, play);
       const noStd = gateBStandards(f, play).requiresAck;
-      const owed = play.deliverable === "workflow" ? owedTodos(f, play).filter((x) => x.holds) : [];
-      const free = owed.filter((x) => !x.needsValue);
+      const owed = owedTodos(f, play).filter((x) => x.holds);
       const settled = [...settledIds(f, play)];
+      const results = exportCommands(f, play);
       // The line may quote Clay, so it is written escaped, and next-words.ts reads it back for a person.
       const escaped = JSON.stringify(opening).slice(1, -1);
       const openingNote = opening ? `tell the user this before anything else, word for word: "${escaped}" Then ` : "";
       const owedNote = owed.length ? `tell the user what still needs them, because nothing publishes without ${owed.length === 1 ? "it" : "them"}: ${owed.map((x) => `${x.key} (${x.what}; until then, ${x.without}): ${x.command}`).join("; ")}. ` : "";
       const underNote = settled.length ? `; tell them ${settled.join(", ")} didn't stop the play because an earlier ruling of theirs covers ${settled.length === 1 ? "it" : "them"} (gw show has each with that ruling), and ask whether it still holds` : "";
-      const approve = `gw approve ${ref} --gate B${acceptFlags(coverage)}${noStd ? " --ack-no-standards" : ""}${live.length ? ' --ack-live "<workflow id, only if the user keeps it live>"' : ""}`;
       return {
         action: "approve_gate",
-        command: approve,
+        command: ways.length ? null : approve,
         needsHuman: true,
-        reason: `${openingNote}${owedNote}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every assertion that isn't confirmed on real records included${underNote}${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or name it in --ack-live (never on their behalf)` : ""}`,
-        review: gateReviewFiles(f, play, "B"),
-        alternatives: [
-          ...(free.length && free.length === owed.length ? [{ action: "approve_gate" as const, command: `${approve} ${free.map((x) => `--ack-todo ${x.key}`).join(" ")}`, needsHuman: true, reason: `only if the user says to publish without ${free.map((x) => x.key).join(", ")}` }] : []),
-          reject,
-        ],
+        reason: `${openingNote}${owedNote}Gate B is the user's decision (approving publishes snapshot ${snapshotId(f, play)}): show them the engine's verdicts (gw show: verification.json, contract.json, audit.json), every assertion that isn't confirmed on real records included${underNote}${noStd ? "; no client standards apply to this workflow, so publishing requires the user's explicit --ack-no-standards acknowledgement" : ""}${live.length ? `; also tell them ${live.map((s) => `${s.id} "${s.name}"`).join(", ")} stays published next to the new workflow (Greenware can't unpublish): they unpublish in Clay first, or keep it, which --ack-live records (never on their behalf)` : ""}${ways.length ? ". There are two ways on, and which one is the user's choice: gw recommends neither" : ""}`,
+        review,
+        ...(results.length ? { results } : {}),
+        alternatives: [...ways.map((w) => ({ action: "approve_gate" as const, command: w.command, needsHuman: true, reason: w.leads })), reject],
       };
     }
     case "manual":
@@ -870,21 +870,28 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause, and mayBeMissing and paidNotHere if they are there" };
-      return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : play.liveNotes.lines.length ? "read which steps stay off" : "read what couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
+      const results = exportCommands(f, play);
+      return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : play.liveNotes.lines.length ? "read which steps stay off" : "read what couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${results.length ? `; results: ${results.join(", ")}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}`, ...(results.length ? { results } : {}) };
   }
 }
+
+/** The approval in a command, on its own or after the to-dos it records first. */
+const APPROVES = /(?:^|&& )gw approve (\S+)/;
+
+/** The ways on, when the choice between them is the person's and gw recommends none. */
+export const waysOf = (n: Next): Next[] => (n.command === null ? (n.alternatives ?? []).filter((a) => a.action === n.action && a.command) : []);
 
 /** A step printed beside what the gate shows: its approval names the hash of exactly that, so it approves nothing the reader didn't see. */
 export const boundTo = (n: Next, hash: string | null | undefined): Next => ({
   ...n,
-  command: hash && n.command?.startsWith("gw approve ") && !n.command.includes(" --expect ") ? `${n.command} --expect ${hash}` : n.command,
+  command: hash && n.command && APPROVES.test(n.command) && !n.command.includes(" --expect ") ? `${n.command} --expect ${hash}` : n.command,
   ...(n.alternatives ? { alternatives: n.alternatives.map((a) => boundTo(a, hash)) } : {}),
 });
 
 /** A step printed where the gate's review isn't: `gw show` prints that review and the approval bound to it, so nobody is handed a yes to a list they weren't shown. */
 export function showFirst(n: Next): Next {
-  const unseen = (command: string | null) => (command && !command.includes(" --expect ") ? /^gw approve (\S+)/.exec(command)?.[1] : undefined);
-  const ref = unseen(n.command);
+  const unseen = (command: string | null) => (command && !command.includes(" --expect ") ? APPROVES.exec(command)?.[1] : undefined);
+  const ref = unseen(n.command) ?? waysOf(n).map((a) => unseen(a.command)).find(Boolean);
   return {
     ...n,
     command: ref ? `gw show ${ref}` : n.command,
@@ -892,9 +899,10 @@ export function showFirst(n: Next): Next {
   };
 }
 
-/** `next: <reason> → <command> · or <command> (<reason>)`, one line. */
+/** `next: <reason> → <command> · or <command> (<reason>)`, one line. Several ways on with none recommended: `next: <reason> · either <command> (<reason>) · or …`. */
 export function renderNext(n: Next): string {
   const head = n.command ? `${n.reason} → ${n.command}` : n.reason;
-  const alts = (n.alternatives ?? []).filter((a) => a.command).map((a) => ` · or ${a.command} (${a.reason})`);
+  const either = waysOf(n).length > 1;
+  const alts = (n.alternatives ?? []).filter((a) => a.command).map((a, i) => ` · ${either && !i ? "either" : "or"} ${a.command} (${a.reason})`);
   return `next: ${head}${alts.join("")}`;
 }

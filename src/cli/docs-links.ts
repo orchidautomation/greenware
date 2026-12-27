@@ -41,7 +41,7 @@ const ENTRIES: readonly [RegExp, string][] = [
   [/^The move of \S+ to \S+ was cut short/, "the-move-of--was-cut-short"],
   [/^Nothing was approved: (an audience cut has|audience cuts have) become empty/, "nothing-was-approved-an-audience-cut-has-become-empty-since-you-were-shown-the-counts"],
   [/is a person's to decide, so nothing was changed/, "-is-a-persons-to-decide-so-nothing-was-changed"],
-  [/^Nothing was approved: --[a-z-]+ .* could mean a wait, a limit or a no/, "nothing-was-approved--could-mean-a-wait-a-limit-or-a-no"],
+  [/^Nothing was approved yet\. (?:This is your reason|These are your reasons): /, "nothing-was-approved-yet-this-is-your-reason"],
   [/^(?:A ruling needs more than an acknowledgement .*)?Gate A has decisions only you can make/, "gate-a-has-decisions-only-you-can-make"],
   [/^Nothing was approved: .* still needs? your decision, and approving/, "nothing-was-approved--still-needs-your-decision"],
   [/^Nothing was approved: .* (isn't a plain yes|asks for a wait)/, "nothing-was-approved--isnt-a-plain-yes"],
