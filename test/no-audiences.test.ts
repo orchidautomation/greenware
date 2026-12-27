@@ -520,7 +520,7 @@ test("gw export says where the older file is when it can't note what it wrote, a
   expect([readFileSync(kept, "utf8"), readFileSync(path, "utf8")]).toEqual(["mine", '"domain"\r\n"acme.com"\r\n']);
   rmSync(path);
   mkdirSync(path);
-  expect(() => exportResults(t.f, ref)).toThrow(`${path} is a folder, and the results go into a file with that name. No CSV was written: move the folder away or rename it, then export again.`);
+  expect(() => exportResults(t.f, ref)).toThrow(`${path} is a folder, and the results go into a file with that name. No CSV was written. Export again once no folder has that name.`);
 });
 
 test("with a signed snapshot from before it listed steps, Clay says which step holds the results", () => {

@@ -170,7 +170,7 @@ export function exportResults(f: Factory, ref: PlayRef, opts: ExportOptions = {}
   const folder = join(playDir(f, ref), "deliverables");
   if (lstatSync(folder, { throwIfNoEntry: false })?.isSymbolicLink()) throw new FactoryError(`${folder} is a link, so the results would land wherever it points. No CSV was written: replace it with a folder.`);
   const path = join(folder, opts.table !== undefined ? `${opts.table}.csv` : opts.testRuns ? "results-with-tests.csv" : "results.csv");
-  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new FactoryError(`${path} is a folder, and the results go into a file with that name. No CSV was written: move the folder away or rename it, then export again.`);
+  if (statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new FactoryError(`${path} is a folder, and the results go into a file with that name. No CSV was written. Export again once no folder has that name.`);
   try {
     return writeResults(f, ref, opts, path);
   } catch (e) {
