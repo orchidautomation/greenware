@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, type GateDecision, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { decideGate, type GateDecision, loadApproval, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { idleLists } from "../src/core/held-lists.ts";
 import { nextStep } from "../src/core/next.ts";
 import { forReader } from "../src/cli/next-words.ts";
@@ -394,8 +394,8 @@ test("a step the plan gives to nobody and Build makes able to send goes back by 
   expect(lines(f, "A").join("\n")).toContain(`The approved plan said that nobody gets anything from "${NAME}", and what Build made of it can reach somebody. Plan wrote it again; your earlier answers are kept.`);
 });
 
-test("a list saved while Publish is at work, after it was first read, sends the play back to Gate B with nothing published", async () => {
-  for (const name of ["partners", DNC]) {
+for (const [what, name, cut] of [["a new list", "partners"], ["the list its steps hold", DNC], ["the list its steps hold, with Clay failing right after,", DNC, true]] as const) {
+  test(`${what} saved while Publish is at work: nothing is published, and the draft gets its tested values back`, async () => {
     const f = copy(listed);
     approveShown(f, ref, waive);
     await advance(f, ref, { runner });
@@ -406,9 +406,11 @@ test("a list saved while Publish is at work, after it was first read, sends the 
     let saved = false;
     // Somebody saves it once Publish has put the go-live values in, which is after its first look at the lists.
     const spy = spyOn(ClayTwin.prototype, "exec").mockImplementation(function (this: ClayTwin, args: string[], ...rest) {
+      const edit = args[1] === "nodes" && args[2] === "update" && loadPlay(f, ref).stage === "publish";
+      if (edit && saved && cut) return { exitCode: 1, stdout: "", stderr: '{"error":{"code":"bad_request","message":"no"}}' };
       const r = real.call(this, args, ...rest);
       if (args[0] === "workflows" && args[1] === "publish") sent.push(args.join(" "));
-      if (!saved && loadPlay(f, ref).stage === "publish" && args[1] === "nodes" && args[2] === "update") {
+      if (edit && !saved) {
         saved = true;
         save(f, name, three);
       }
@@ -420,15 +422,21 @@ test("a list saved while Publish is at work, after it was first read, sends the 
     } finally {
       spy.mockRestore();
     }
-    expect([name, saved, sent]).toEqual([name, true, []]);
-    expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
+    expect([saved, sent]).toEqual([true, []]);
     expect(play.statusMessage).toContain(name === DNC ? `the saved opt-out list ${DNC} changed after Build` : "since you approved, partners is new");
+    // Its edits are still in the draft: reopening takes them out, although the approval doesn't count any more.
+    if (cut) {
+      expect([play.stage, play.status]).toEqual(["publish", "blocked"]);
+      reopenGate(f, ref, { gate: "B", comment: "put the new list in" });
+      expect(loadPlay(f, ref).stage).toBe("build");
+    } else expect([play.stage, play.status]).toEqual(["gate_b", "gate"]);
     const twin = (...args: string[]) => JSON.parse(new ClayTwin(f.root).exec(args, f.root)!.stdout);
     expect(twin("workflows", "get", wf).publishedSnapshotId ?? null).toBeNull();
     // The draft holds the tested values again.
-    expect(JSON.stringify(twin("workflows", "graph", "get", wf, "--mode", "full"))).toContain('"test"');
-  }
-});
+    const settings = twin("workflows", "graph", "get", wf, "--mode", "full").nodes.find((n: { name: string }) => n.name === "Play settings");
+    expect([JSON.stringify(settings).includes('"test"'), JSON.stringify(settings).includes('"live"')]).toEqual([true, false]);
+  });
+}
 
 test("a list no row can be looked up in is the person's question at Gate A, never a plan that can't pass", async () => {
   const rows = ["| webhook | trigger | Rep task | — |", "| Rep task | tool | — | a Clay user |"];

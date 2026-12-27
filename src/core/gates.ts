@@ -113,7 +113,7 @@ export interface GateFingerprint {
   files: Record<string, string>;
 }
 
-/** `instead`: what counts as the content of some of the play's files, for a set of them that isn't in its folder yet (approved-files.ts). */
+/** `instead`: what counts as the content of some of the play's files, for a set of them that isn't in its folder yet (approved-files.ts), and as the hash of a list the draft holds (`approvedAsBuilt`). */
 export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejecting = false, instead: Record<string, string> = {}): GateFingerprint {
   const dir = playDir(f, ref);
   const { deliverable, planAsks } = loadPlay(f, ref);
@@ -141,8 +141,9 @@ export function gateFingerprint(f: Factory, ref: PlayRef, gate: "A" | "B", rejec
     // In the form the snapshot records them, so an approval made on an older snapshot still stands. One that isn't the play's
     // own is refused by decideGate and by an approval's own check, so a review of it can still be shown.
     for (const [name, hash] of Object.entries(planSuppressionHashes(f, ref, readSnapshot(f, ref).snap?.suppressionHashes ?? {}))) {
-      files[`suppression/${name}`] = hash;
-      parts.push(`suppression/${name}\n${hash}`);
+      const held = instead[`suppression/${name}`] ?? hash;
+      files[`suppression/${name}`] = held;
+      parts.push(`suppression/${name}\n${held}`);
     }
   }
   // All the planner wrote itself is put to the person too. A play without any keeps the hash it had.
@@ -424,10 +425,10 @@ function readRecord(path: string): Record<string, unknown> | null {
   }
 }
 
-export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Approval | null {
+export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B", instead?: Record<string, string>): Approval | null {
   try {
     const a = loadApproval(f, ref, gate);
-    if (!a || a.gate !== gate || a.decision !== "approved" || a.artifactHash !== gateHash(f, ref, gate)) return null;
+    if (!a || a.gate !== gate || a.decision !== "approved" || a.artifactHash !== gateHash(f, ref, gate, false, instead)) return null;
     if (gate === "A" && loadPlay(f, ref).deliverable === "workflow") {
       // The ids in setup.json were created in one mode and workspace; an approval made under another doesn't cover them.
       const setup = loadSetup(f, ref);
@@ -440,6 +441,13 @@ export function currentApproval(f: Factory, ref: PlayRef, gate: "A" | "B"): Appr
     return null;
   }
 }
+
+/**
+ * Gate B's approval when nothing but a saved opt-out list that the draft holds changed since: it is of that draft, with
+ * the lists Build put in. Nothing may be published on it. Only the tested values may go back into the draft.
+ */
+export const approvedAsBuilt = (f: Factory, ref: PlayRef): Approval | null =>
+  currentApproval(f, ref, "B", Object.fromEntries(Object.entries(readSnapshot(f, ref).snap?.suppressionHashes ?? {}).map(([name, hash]) => [`suppression/${name}`, hash])));
 
 /**
  * Why a gate's approval doesn't count, in words that name the actual cause, for when `currentApproval` returns null:
@@ -3157,10 +3165,10 @@ function restoreTested(f: Factory, state: PlayState): void {
   const snap = snapshotOf(f, state);
   if (!snap) return;
   const stays = `${refString(state)} can't be reopened yet: golive.md's go-live values are still in the draft`;
-  const approval = currentApproval(f, state, "B");
+  const approval = approvedAsBuilt(f, state);
   const edits = goLiveEdits(f, state);
   if (approval && typeof edits !== "string" && edits.length) {
-    const why = revertGoLive(f, state, snap, approval.artifactHash, edits, true);
+    const why = revertGoLive(f, state, snap, approval.artifactHash, edits);
     if (why) throw new FactoryError(`${stays}, and putting the tested ones back failed (${why}). Nothing was changed on the play. Run this again, or first set them back in Clay yourself.`);
   }
   // Gate A approved golive.md. When it, or another file a gate covers, was changed or deleted since, it can't say what Publish edited.
