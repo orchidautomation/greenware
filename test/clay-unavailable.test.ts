@@ -5,6 +5,7 @@ import { clayx, ClayUnavailableError, definitelyNotAccepted, type ClayCallOption
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate } from "../src/core/gates.ts";
+import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -267,6 +268,8 @@ test("an unreadable cited run is a transport failure of the evidence check, not 
   expect(await verifyRunEvidence(t.f, play)).toEqual([]);
 
   t.f.config.clay = "live";
+  // The runs were on live Clay too: a test on simulated Clay is none of a live draft's.
+  writeFileSync(ledgerPath(t.f, "acme"), readFileSync(ledgerPath(t.f, "acme"), "utf8").replaceAll('"mode":"twin"', '"mode":"live"'));
   const snapshot = JSON.parse(readFileSync(join(playDir(t.f, ref), "snapshot.json"), "utf8")).snapshotId;
   const listed = JSON.stringify({ data: JSON.parse(readFileSync(join(playDir(t.f, ref), "verification.json"), "utf8")).runs.map((r: { runId: string }) => ({ runId: r.runId, workflowSnapshot: { id: snapshot } })) });
   const fake = (runs: string) => fakeClayBin(t.f.root, `

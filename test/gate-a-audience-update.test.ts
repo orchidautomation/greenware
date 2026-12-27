@@ -17,6 +17,7 @@ import { type DslAstCut, loadSetup, verifyDslAstCut } from "../src/core/setup.ts
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideShown, fakeClayBin, type TempFactory, tempFactory } from "./helpers.ts";
+import { editPublished, publishedPlay } from "./twin-post-publish.ts";
 
 setDefaultTimeout(60_000);
 
@@ -120,6 +121,30 @@ describe("Gate A --update-audience (ORCHID-420)", () => {
     expect(gateB).toThrow(/filter of Closed won .* no longer matches the cut Gate A approved.* restores it in Clay/);
     inClay("acme", ["audiences", "update", id, "--filter", JSON.stringify(REVIEWED)]);
     expect(gateB().decision).toBe("approved");
+  });
+
+  test("a live play on the audience is named before the consent", async () => {
+    t = tempFactory();
+    const id = clientAudience("acme", "Closed won");
+    const live = await publishedPlay(t.f);
+    editPublished(t.f, live.workflowId, (g) => g.triggers.push({ id: "trg_aud", nodeId: "tn_aud", triggerType: "audience_segment", status: "live", settings: { segmentId: id, entityType: "companies" } }));
+    const ref = await atGateA("acme", "live-use", [entry(id, "Closed won")]);
+    expect(() => approve(ref)).toThrow(/Live plays and workflows this audience starts or feeds.*acme\/lookalikes/);
+    expect(filterOf("acme", id)).toEqual(SAVED);
+  });
+
+  test("a play that went live on the audience after the list was shown needs a new yes", async () => {
+    t = tempFactory();
+    const id = clientAudience("acme", "Closed won");
+    const live = await publishedPlay(t.f);
+    const ref = await atGateA("acme", "live-since", [entry(id, "Closed won")]);
+    previewAudienceChanges(t.f, loadPlay(t.f, ref));
+    const seen = reviewGate(t.f, ref, "A").hash;
+    editPublished(t.f, live.workflowId, (g) => g.triggers.push({ id: "trg_aud", nodeId: "tn_aud", triggerType: "audience_segment", status: "live", settings: { segmentId: id, entityType: "companies" } }));
+    expect(() => approve(ref, [id], [], seen)).toThrow(/The live plays that the saved audience "Closed won" .* changed after you were shown them.*nothing was approved[\s\S]*starts or feeds.*acme\/lookalikes/);
+    expect([filterOf("acme", id), isGateApproved(t.f, ref, "A")]).toEqual([SAVED, false]);
+    approve(ref, [id], [], reviewGate(t.f, ref, "A").hash);
+    expect(filterOf("acme", id)).toEqual(REVIEWED);
   });
 
   test("an id the plan doesn't name is refused; one that already matches updates nothing", async () => {
