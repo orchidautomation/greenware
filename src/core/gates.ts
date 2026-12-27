@@ -24,7 +24,7 @@ import { assertionsWithoutPathNode } from "./upgrade.ts";
 import { bare, bareId, clarifyBasis, type DecisionAction, decisionsText, type DecisionOption, earlierAnswer, gateDecisions, optionNamed, optionsIn, PLANNER_FILE, quotedAside, isPlainYes, SAYS_NO, settledInClarify, yesIsPlain } from "./gate-decisions.ts";
 import { planRisks } from "./plan-risks.ts";
 import { askedIn, type Decision, followable, isNumberName, numberName, openInSpec, PLANNER_HEADING, QUESTIONS_HEADING, setsCondition, short } from "./open-decisions.ts";
-import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, reasonInDoubt, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
+import { asksToWait, changesWho, classifyReply, isBareAcknowledgement, isGateYes, isPlaceholder, isYes, linesOf, oneLine, quoteArg, rejectPlaceholder, requireSpecific, requireSubstance, rulingAnswers, isSetAside, setAside, unsettled, WHAT_IS_WRONG } from "./reasons.ts";
 export { setAside } from "./reasons.ts";
 import { gateReviewLines } from "./review.ts";
 import { addReadingQuestion, type AnswerRuling, applyRulingAnswers, changeCommand, clearRounds, loadQuestions, questionsMayChange, refuseInStage, refuseUnseenAnswers, rejectPlaceholderAnswers, withLeaseToChange } from "./questions.ts";
@@ -37,7 +37,7 @@ import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
-import { isNoReason, saysNoPastResults } from "./no-data.ts";
+import { isNoReason, reasonInDoubt, saysNoPastResults } from "./no-data.ts";
 import { askLines, consentAsks, coveredBy, coveredLines, coversNothing, filterMark, type GateAList, gateAList, type GateAsk, missingConsents, noteAudienceChanges, reachMark, rulingsFor, shownFields, withConsents } from "./gate-asks.ts";
 import { listedPlanErrors, ONE_VALUE, validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
@@ -45,7 +45,7 @@ import { writeNativeOps } from "./handoff.ts";
 import { saveSegment, segmentListErrors } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
 import { carryingReviews, kept as keepIfPossible, onceRefused } from "./printed.ts";
-import { fitsNow, isReady, listChanged, type ReadyFlag, readyFlag, readyReason } from "./ready-reason.ts";
+import { fitsNow, isAltered, isReady, listChanged, type ReadyFlag, readyFlag, readyReason } from "./ready-reason.ts";
 import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, neverOnAtPublish, offUnseen, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
@@ -1901,8 +1901,8 @@ function readyNow(f: Factory, state: PlayState, d: GateDecision, flags: Approval
 }
 
 /** A typed reason to approve past a gap that could mean "not yet", "only some of it" or "no" is refused like a comment. */
-function refuseReasonInDoubt(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags, flag: string, reason: string | undefined): void {
-  if (!reason?.trim() || !reasonInDoubt(reason) || linesOf(reason).every((line) => letStand(d.asIs, line))) return;
+function refuseReasonInDoubt(f: Factory, state: PlayState, d: GateDecision, flags: ApprovalFlags, flag: ReadyFlag, reason: string | undefined): void {
+  if (!reason?.trim() || !(reasonInDoubt(reason) || isAltered(flag, reason)) || linesOf(reason).every((line) => letStand(d.asIs, line))) return;
   refuseUnapprovable(f, state, d.gate);
   const all = withMissingConsents(f, state, d.gate, flags);
   throw new WordsRefused(
@@ -2611,6 +2611,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   tellDecision(f, ref, approval, { ledger: ledger.length ? ledger : undefined, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined });
   if (without.length) d.report?.(`Goes ahead without past results, in your words: "${oneLine(waiveGold!)}". Gate B shows this and asks you for a reason before it publishes.`);
+  if (d.gate === "B" && d.decision === "approved") for (const [flag, words] of [["--accept-unverified", approval.acceptUnverified], ["--accept-failed", approval.acceptFailed]] as const) {
+    if (words && !isReady(flag, words)) d.report?.(`Recorded as your reason (${flag}): "${oneLine(words)}". It is on record only: what the gate showed is what goes ahead.`);
+  }
   // Without a hash nobody said which review they read, so the answer does.
   if (covers && d.expectedArtifactHash === undefined) (d.covered ?? d.report)?.(coveredLine(covers));
   if (d.decision === "rejected" && d.to === "decompose") questionsMayChange(f, ref);

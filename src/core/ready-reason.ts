@@ -5,7 +5,7 @@ import { oneLine, quoteArg } from "./reasons.ts";
  * The reason gw writes itself for approving Gate B past checks nothing confirmed, or that failed (ORCHID-793): it
  * states exactly what is accepted, from the same list the screen shows, so the command a gate prints works as printed.
  * It holds no judgment of gw's: running it is the person's yes to that list, and it counts only while that list is what
- * is open. A reason in somebody's own words goes through reasonInDoubt as before.
+ * is open. A reason in somebody's own words is read by reasonInDoubt (no-data.ts).
  */
 export type ReadyFlag = "--accept-unverified" | "--accept-failed";
 
@@ -30,6 +30,9 @@ function named(flag: ReadyFlag, reason: string): string[] | null {
 
 /** Whether a typed reason is one gw writes, whatever checks it names. */
 export const isReady = (flag: ReadyFlag, reason: string | undefined): boolean => reason !== undefined && named(flag, reason) !== null;
+
+/** gw's sentence with something added or changed: it names checks nobody compared, so it is shown back like words in doubt. */
+export const isAltered = (flag: ReadyFlag, reason: string): boolean => oneLine(reason).startsWith(SAYS[flag].trim()) && !isReady(flag, reason);
 
 /** Whether the reason gw wrote names exactly the checks that need one now. */
 export function fitsNow(flag: ReadyFlag, reason: string, open: readonly string[]): boolean {

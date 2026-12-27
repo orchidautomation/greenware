@@ -1639,8 +1639,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       markShown(f, ref, q.questions);
       io.print("");
       if (open.length && soundStep(f, play).action !== "repair") {
-        io.print(dim(`  or take every default: gw answer ${r} --defaults`));
-        io.print(fittedNext({ command: `gw answer ${r} ${open[0]!.id} "<your answer>"` }, width));
+        // The command that settles the visit; one question at a time is the other way (ORCHID-793).
+        io.print(dim(`  or answer ${open.length === 1 ? "it" : "each"} in your own words: gw answer ${r} ${open.length === 1 ? open[0]!.id : "<Qn>"} "<your answer>"`));
+        io.print(fittedNext({ command: `gw answer ${r} --defaults`, hint: open.length === 1 ? "takes its default" : `takes all ${open.length} defaults` }, width));
       } else {
         const step = humanNext(play, soundStep(f, play));
         if (step) io.print(fittedNext(step, width));

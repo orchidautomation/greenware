@@ -2252,7 +2252,9 @@ Run the `gw approve` command it prints with your decision in place of `<your rul
 
 ### "Nothing was approved: --… could mean a wait, a limit or a no"
 
-The reason you gave with `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason, such as "I read every draft myself before anything goes out". The reason in the command `gw show` prints is never read this way: it names the checks you accept and nothing else, so run that command if it says what you mean. Otherwise give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+The reason you gave with `--accept-unverified` or `--accept-failed` says when, where or whether to publish ("once Sam is back", "publish to US accounts", "don't publish yet"), says only no, asks something, or is in a script `gw` can't read. Approving goes ahead at once and for everything the gate shows, so `gw` shows such words back and approves nothing. Run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+
+Any other reason is taken as you wrote it, recorded, and read back: `Recorded as your reason (--accept-unverified): "We have no labelled list". It is on record only: what the gate showed is what goes ahead.` The reason in the command `gw show` prints names the checks you accept, so it works as printed.
 
 ### "Gate B: nothing was approved, because the checks that --accept-unverified … names aren't the ones open now"
 

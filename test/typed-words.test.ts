@@ -12,7 +12,8 @@ import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
-import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
+import { reasonInDoubt } from "../src/core/no-data.ts";
+import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, rulingAnswers, unsettled } from "../src/core/reasons.ts";
 import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
@@ -519,19 +520,12 @@ test("as-is: a ruling names what it answers; the other lines are refused, or sta
 
 // Reasons: --accept-unverified, --accept-failed, --waive-gold -----------------------------------------------------
 
+/** About the publishing itself, or a no: shown back for one more yes. */
 const DOUBTFUL = [
   "legal is still reviewing it, publish on Monday", "only publish for the US accounts, the rest are unverified", "once Sam is back",
-  "wait", "not yet", "hold off until the client signs", "don't publish yet", "don’t publish", "donʼt publish", "do not publish", "not sure", "if the client agrees", "after the call", "when Sam says so", "unless legal objects", "except EMEA", "US only", "just the US", "tomorrow", "at 5pm", "next week", "in March",
-  "no", "No, thanks", "nope", "rejected", "I disagree", "the client must sign first", "needs a review", "no EU accounts please", "without the EU list", "limit it to 50 accounts", "fix the subject line first", "noch nicht", "nur USA", "pas encore", "solo US", "米国のみ", "нет", "is that ok?", "fine 🛑", "~~fine~~ stop", "w\u200bait for Sam", "ｗａｉｔ", "WAIT", "holding",
-  // Close to "the test data is missing", and not that.
-  "no approval yet", "no data until Monday", "no data yet, hold", "no data yet?", "no data yet, ask Dana", "no closed-won data yet but wait", "no deals should go out yet", "no records to EMEA", "no deals to the UK", "no examples go out", "no deal", "no customers yet", "no data-sharing agreement yet", "no records in our CRM", "no data in the CRM", "no labels in the CRM until Monday", "no test rows", "no history in the CRM, ask Dana",
-  // Could mean "leave those out": nothing says the data is lacking.
-  "no customer records", "no client data", "no client deals", "no deals", "no data", "no samples", "no domains", "no sample data", "no data for this play", "without customer data", "publish it, no customer records",
-  "publish without customer data", "send to all without existing deals", "without client labels in the workspace", "publish without existing customer records", "without closed-lost deals", "without labels in the CRM", "without data yet", "publish without past customer records", "no client data yet", "publish to all, no customer data yet", "no existing records yet",
-  // Nothing may follow the clause but the end of the sentence.
-  "no labels in the CRM - EMEA", "no labels in the CRM - german accounts", "no holdouts — german accounts", "no holdouts - EMEA", "no closed-won data – EMEA", "no labels in the CRM: EMEA",
-  // A date, a person or team who decides, somewhere else to publish, a market.
-  "go live 5 Jan", "go live Jan 5", "5th of Feb", "publish 12 Sept", "Dec 24th", "live 5-Jan", "3 Mar", "denied", "legal denied it", "Sam has to OK this", "they have to agree", "legal has it", "to staging", "publish to staging", "Publish to US accounts", "publish to German accounts", "EMEA", "no deals to test Monday", "the client has no deals to the UK",
+  "wait", "not yet", "hold off until the client signs", "don't publish yet", "don’t publish", "donʼt publish", "do not publish", "not sure", "if the client agrees", "after the call", "when Sam says so", "unless legal objects", "tomorrow", "next week",
+  "no", "No, thanks", "nope", "rejected", "denied", "I disagree", "noch nicht", "pas encore", "米国のみ", "нет", "is that ok?", "w\u200bait for Sam", "ｗａｉｔ", "WAIT", "hold",
+  "no data yet, hold", "no data yet?", "no data yet, ask Dana", "no closed-won data yet but wait", "publish to all, no customer data yet", "publish to staging", "Publish to US accounts", "only publish 3 closed-won deals", "never launch this on a Friday",
 ];
 const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No labels for this pilot", "practice run: the sample holdout is too small to score", "Client accepts the risk, 3/4 passed", "CI smoke run has no holdouts", "Pilot without a backtest", "no closed-won data yet", "We don’t have labelled data yet.", "No historical deals to test on", "new client, no data yet", "the client doesn't have past examples", "not enough closed-won deals", "I accept the risk, no backtest data yet", "No holdout in this fixture", "No holdout rows exist", "Pilot cohort, no labels in the CRM", "no holdouts in the fixture", "No holdout labels exist for this client", "Kundin hat keine Vergleichsdaten",
   // Said as lacking: in front, by the kind of data, or by how it ends.
@@ -540,16 +534,30 @@ const FINE = ["Twin demo has no holdouts", "Fixture holdout is unverified", "No 
   "No history to hold out", "Nothing to hold out", "Nothing to hold out.", "No hold-out set", "no hold out data", "No job-change history", "No past job moves recorded", "No outcomes recorded", "No events yet", "No backtest possible",
   "No answer key", "No past closed-won list to hand", "No gold history for A2", "Client has no history with this signal", "The twin holds no history", "Only 3 closed-won deals", "Only 12 closed-won deals so far", "First run for this client", "This is the first run for this client", "Not needed for a demo",
   "First run for this client, no history to hold out",
-];
-/** One word away from those, and a wait, a limit or a no. */
-const NEAR = [
-  "Hold out for legal", "Hold out until Monday", "Nothing to hold out yet, ask Dana", "Nothing goes out", "Hold this set", "No job-change emails", "No past job moves in EMEA", "No outcomes until Q2", "No events in the US", "No events, please", "No events this month",
-  "No backtest, no launch", "No answer from legal", "No closed-won list goes out", "No gold accounts for A2", "Client has no budget", "The twin holds the publish", "Only closed-won deals", "Only 3 deals", "Only 3 closed-won deals in EMEA", "Only publish 3 closed-won deals",
-  "First run it for this client", "Run it first for this client", "Not needed", "Not needed for the client", "Not for a demo", "No events yet, hold",
+  // What people gave as a reason and gw didn't take (ORCHID-793). "not", "yet", "before", "only" and "without" are ordinary words in one.
+  "We have no labelled list", "We don't have a labelled list yet, and the schedule stays off anyway", "There is no labelled list to check it against, and I'm happy with the customers it picked",
+  "I read every draft myself before anything goes out", "It only writes drafts and sends nothing, so I accept the checks that aren't confirmed", "None of this could be tested here, I'll watch the first run closely",
+  "No, we have no list", "no customer records", "The first run is small and I check it by hand", "It doesn't publish or send anything by itself", "Legal reviewed the texts on Monday", "Wir haben noch keine Liste", "Nothing goes out until I press send",
 ];
 
-test("a reason a word away from an everyday one is still in doubt (ORCHID-739)", () => {
-  expect(NEAR.filter((x) => !reasonInDoubt(x))).toEqual([]);
+test("a reason is taken as the person's words, unless it is about the publishing itself or says no (ORCHID-793)", () => {
+  expect(DOUBTFUL.filter((x) => !reasonInDoubt(x))).toEqual([]);
+  expect(FINE.filter(reasonInDoubt)).toEqual([]);
+});
+
+test("a reason in ordinary words is recorded word for word and read back, and publishes what the gate showed", async () => {
+  for (const acceptUnverified of ["We have no labelled list", "We don't have a labelled list yet, and the schedule stays off anyway", "There is no labelled list to check it against, and I'm happy with the customers it picked"]) {
+    await atGateB();
+    const said: string[] = [];
+    decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true, report: (l) => said.push(l) });
+    expect(loadApproval(t.f, REF, "B")).toMatchObject({ decision: "approved", acceptUnverified });
+    expect(said).toContain(`Recorded as your reason (--accept-unverified): "${acceptUnverified}". It is on record only: what the gate showed is what goes ahead.`);
+    t.cleanup();
+  }
+  // One with nothing in it is still no reason.
+  await atGateB();
+  for (const acceptUnverified of ["", " ", "ok", "👍", "<your reason>"]) expect([acceptUnverified, refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", acceptUnverified, ackNoStandards: true }))]).toEqual([acceptUnverified, expect.any(String)]);
+  expect(loadApproval(t.f, REF, "B")).toBeNull();
 });
 
 test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate B, where they could ask for another build", async () => {
@@ -561,11 +569,6 @@ test("\"build it\" and \"approve the plan\" are a yes at Gate A, and not at Gate
   }
   await atGateB();
   for (const words of ["build it", "approve the plan"]) expect(refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment: words, ...TWIN }))).toContain("isn't a plain yes");
-});
-
-test("as-is: a reason that could mean a wait, a limit or a no is in doubt; a plain one isn't", () => {
-  expect(DOUBTFUL.filter((x) => !reasonInDoubt(x))).toEqual([]);
-  expect(FINE.filter(reasonInDoubt)).toEqual([]);
 });
 
 test("as-is: a reason in doubt publishes nothing and starts nothing until the person adds the flag", async () => {

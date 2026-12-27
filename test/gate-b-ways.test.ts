@@ -89,6 +89,9 @@ function play(checks: Checks, todos: Todos, standards: boolean): Factory {
     // A value owed beside the to-do: written in at the gate, because the sample plan has no step to hold one.
     const p = join(playDir(f, REF), "prereqs.json");
     writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external: [ORG, CHANNEL] }));
+    const { mac: _mac, ...setup } = JSON.parse(readFileSync(join(playDir(f, REF), "setup.json"), "utf8"));
+    const like = setup.external.find((x: { key: string }) => x.key === ORG.key);
+    writeSignedRecord(f, join(playDir(f, REF), "setup.json"), "setup.json", { ...setup, external: [like, { ...like, ...CHANNEL }] });
     // Gate A covered it, as it does when the plan had it from the start.
     writeSignedRecord(f, join(playDir(f, REF), "approvals", "A.json"), "approval", { ...loadApproval(f, REF, "A")!, artifactHash: gateHash(f, REF, "A") });
   }
@@ -125,7 +128,8 @@ for (const checks of Object.keys(CHECKS) as Checks[]) {
       if (todos === "value") {
         // The one blank there is: a value only the person has. Then the draft has to be built with it.
         expect(commands[0]).toBe('gw todo done acme/p-01 slack.channel --value "<value>"');
-        expect([at, (await paste(f, commands[0]!.replace("<value>", "C0123"))).code]).toEqual([at, 0]);
+        const saved = await paste(f, commands[0]!.replace("<value>", "C0123"));
+        expect([at, saved.code, saved.err]).toEqual([at, 0, expect.not.stringContaining("gw: ")]);
         const [then] = printed((await paste(f, "gw show acme/p-01")).out);
         expect(then).toBe('gw reject acme/p-01 --gate B --to build --comment "use the values I supplied"');
         expect([at, (await paste(f, `${then} --no-run`)).code, loadPlay(f, REF).stage]).toEqual([at, 0, "build"]);
@@ -188,14 +192,14 @@ test("the reason gw writes counts only for the checks open now; once they change
   expect(refusal(() => decideShown(none, REF, { ...B, acceptUnverified: readyReason("--accept-unverified", ["A2"]) }))).toContain("Now no check needs that reason.");
 });
 
-test("somebody's own words are read as before: gw's reason with anything added is theirs", () => {
+test("gw's reason with anything added is shown back, and somebody's own words are theirs", () => {
   const f = play("unverified", "none", false);
   const ready = readyReason("--accept-unverified", ["A2", "A3"]);
-  for (const own of [`${ready} once Sam is back`, `${ready}. Not before Monday`, "I read every draft myself before anything goes out"]) {
+  for (const own of [`${ready} once Sam is back`, `${ready}. Not before Monday`, `${readyReason("--accept-unverified", ["A2"])} and the rest`, "once Sam is back"]) {
     expect([own, isReady("--accept-unverified", own)]).toEqual([own, false]);
     expect([own, refusal(() => decideShown(f, REF, { ...B, acceptUnverified: own }))]).toEqual([own, expect.stringContaining("could mean a wait, a limit or a no")]);
   }
-  decideShown(f, REF, { ...B, acceptUnverified: "I read every draft myself before anything goes out", asIs: true });
+  decideShown(f, REF, { ...B, acceptUnverified: "I read every draft myself before anything goes out" });
   expect(loadApproval(f, REF, "B")!.acceptUnverified).toBe("I read every draft myself before anything goes out");
   expect(fitsNow("--accept-unverified", readyReason("--accept-unverified", ["A3", "A2"]), ["A2", "A3"])).toBe(true);
 });

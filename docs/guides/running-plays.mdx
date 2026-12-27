@@ -117,11 +117,11 @@ Q3 [P0, answered by agent] What marks an opportunity as closed-won?
     default: Opportunity stage = Closed Won
     answer:  Opportunity stage = Closed Won (client CLAUDE.md, Systems)
 …
-  or take every default: gw answer acme/lookalikes-01 --defaults
-next: gw answer acme/lookalikes-01 Q1 "<your answer>"
+  or answer each in your own words: gw answer acme/lookalikes-01 <Qn> "<your answer>"
+next: gw answer acme/lookalikes-01 --defaults   # takes all 2 defaults
 ```
 
-Answer one at a time, take a default, or take them all:
+The `next:` command settles every open question with the default printed under it. Answer one at a time, take a default, or take them all:
 
 ```bash
 gw answer acme/lookalikes-01 Q1 'US only, 100-2000 employees'
@@ -867,7 +867,7 @@ Approved as shown. These words are on record and change nothing: "Bob in finance
   comment: Bob in finance wants a copy
 ```
 
-**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. One that could mean a wait, a limit or a no ("once Sam is back", "only the US accounts") is refused the same way. The reason in the command Gate B prints isn't read this way: it only names the checks you accept, so it works as printed. Otherwise give a plain reason ("Pilot without a backtest"), or add `--as-is` if that reason is what you mean. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
+**Reasons** (`--accept-unverified`, `--accept-failed`) are free text, so they can't be on a list of yeses. What you write there is your reason: it is recorded word for word and read back to you, and it changes nothing about what publishes. "Only the US accounts" as a reason doesn't limit anything; reject to change that. Words about the publishing itself ("once Sam is back", "don't publish yet", "publish to US accounts"), a plain "no", a question, or a script Greenware can't read are shown back first, and approve nothing until you add `--as-is`. A `--waive-gold` reason ("No past closed-won list to hand") is taken as you type it and kept word for word, unless it asks something or says no or wait: Gate A goes ahead without gold data either way, and Gate B asks again.
 
 **In the board and the gates popup** only the word `approve` approves. If you type anything else, your words stay on screen and you choose: `as is` approves what the gate shows with your words on record, `reject` sends it back with them, and `cancel` leaves the gate open. If you type `approve` instead, the record says your words were set aside. The popup asks again when you type anything else, `yes` included. Words that leave a decision open can only be sent back or cancelled.
 
