@@ -794,7 +794,7 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   await go(t.f);
   expect(stands(t.f)).toEqual(["gate_b", "gate"]);
   // The factory's own rules leave build/notes.md out, so only the reports are named.
-  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("to git"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are saved to git all the same, because this play can't go on from another computer without them`]);
+  expect(gateB(loadPlay(t.f, REF)).filter((l) => l.includes("for git to take"))).toEqual([`build.md (${EMAIL}), verification.md (${EMAIL}) and audit.md (${EMAIL}) name the client's reps and are left for git to take all the same, because this play can't go on from another computer without them`]);
   const atB = clone();
   yes(t.f);
   const approved = clone();
@@ -879,7 +879,7 @@ test("every file a play needs that names a rep is said, and whether git takes it
   mkdirSync(join(dir(), "deliverables"), { recursive: true });
   for (const x of ["contract.json", "plan.md", "golive.md", "deliverables/workflow.mmd", "deliverables/results.csv", "verification.md", "audit.md"]) appendFileSync(join(dir(), x), `\n${NAMES}\n`);
   const all = ["contract.json", "plan.md", "golive.md", "verification.md", "audit.md", "deliverables/workflow.mmd"];
-  const saved = said().split(". ").find((x) => x.includes("saved to git all the same"))!;
+  const saved = said().split(". ").find((x) => x.includes("left for git to take all the same"))!;
   for (const x of all) expect([x, saved.includes(`${x} (${EMAIL})`)]).toEqual([x, true]);
   // Rows a play found aren't among them, also where an older factory .gitignore lets them in: no play stops without those.
   expect(said()).not.toContain("results.csv");
@@ -892,7 +892,7 @@ test("every file a play needs that names a rep is said, and whether git takes it
   expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/verification.md", "plays/acme/p-01/audit.md")).toBe("");
   git("add", "-f", "plays/acme/p-01/audit.md");
   expect(said()).toContain(`Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (${EMAIL}) out of git, and this play can't go on from another computer without it.`);
-  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are saved to git all the same`);
+  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are left for git to take all the same`);
 });
 
 test("a git that hangs costs a screen one second once, not each time it is drawn", async () => {

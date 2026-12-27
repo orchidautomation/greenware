@@ -982,6 +982,8 @@ export const SetupRecord = z.object({
     /** Who recorded a person's to-do done, and when (`gw todo done`); absent on gate_a ones and older records. */
     doneBy: z.string().optional(),
     doneAt: z.string().optional(),
+    /** The person said there is no value to give, or that no step has to hold the one on record (`--no-value`). */
+    noValue: z.literal(true).optional(),
     /** What it asked when it was recorded done; absent on a record from before this was kept. */
     asks: TodoAsks.optional(),
     kept: KeptSignal.optional(),

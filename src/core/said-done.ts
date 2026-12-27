@@ -1,4 +1,4 @@
-import { answersInTheWay, type AnyCall, carryOut, changedSince, type Late, lateLine, takenFor, unconfirmed } from "../clay/answers.ts";
+import { answersInTheWay, type AnyCall, carryOut, changedSince, contradicted, type Late, lateLine, takenFor, unconfirmed } from "../clay/answers.ts";
 import { checkUse, clayReads, lookAtPending, pendingCreate, whatItCreates } from "../clay/clayx.ts";
 import { confirmable, type Found, foundLine, whyNot } from "../clay/made-by.ts";
 import { callName, isRegistered, lookFor, madeBy, recordedBy, saidCalls, type SaidCall, settledAs, type Shown, stillThere, unreadWords } from "../clay/said.ts";
@@ -267,6 +267,10 @@ const buildUses = (clientId: string, c: SaidCall, line: string): string =>
 function answeredAlready(f: Factory, clientId: string, c: SaidCall, late: Late[], use: string | undefined): Recorded | null {
   const stuck = late.find((x) => x.call.callId === c.callId);
   if (stuck) throw new FactoryError(`${lateLine(stuck)}. Nothing was recorded again.`);
+  const client = loadClient(f, clientId);
+  const found = takenFor(f, client, c.callId);
+  const against = found?.own ? contradicted(f, client, found.resource) : null;
+  if (against) throw new FactoryError(`${against}. Greenware keeps it on record for the play. Nothing was recorded again.`);
   let tells: string | undefined;
   if (c.resolution.outcome === "happened" && builds(c) && c.play && c.mode === f.config.clay) {
     const s = lookFor(f, c, readsFor(f, c));

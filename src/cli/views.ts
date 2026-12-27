@@ -141,7 +141,7 @@ function soundItem(f: Factory, state: PlayState) {
     ...(since ? { waitingSince: since } : {}),
     credits: credits(f, play),
     ...(play.status === "running" || r.state === "live" ? { run: runJson(play, r) } : {}),
-    next: nextStep(f, play, r),
+    next: showFirst(nextStep(f, play, r)), // the review isn't here, so neither is a yes to it
   };
 }
 
@@ -269,7 +269,7 @@ export function questionsJson(f: Factory, play: PlayState) {
       answer: x.answer ?? null,
       answeredBy: x.answeredBy ?? null,
     })),
-    next: soundStep(f, play),
+    next: showFirst(soundStep(f, play)),
   };
 }
 
@@ -353,14 +353,14 @@ export function statusLabel(play: PlayState): string {
  * A short, plain-words summary of why the play is where it is (about 60 characters; a stopped play's whole stop
  * reason); the full text is in `gw show`.
  */
-export function statusSummary(play: PlayState, replan?: GateReplan | null): string {
+export function statusSummary(play: PlayState, replan?: GateReplan | null, needs?: string | null): string {
   const msg = (play.statusMessage ?? "").trim();
   const failed = /^(.+?) failed validation \d+ times?:/.exec(msg);
   if (failed) return `${failed[1]} failed validation`;
   switch (play.status) {
     case "gate":
       // A gate its approval would refuse (gateReplan): it isn't ready for review, it needs a replan.
-      return replan ? replanSummary(replan) : "review and decide";
+      return replan ? replanSummary(replan) : needs ?? "review and decide";
     case "running":
       return stageDef(play.stage, play.deliverable).title;
     case "ready":
@@ -381,10 +381,10 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
 export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
 
 /** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died, or that nothing runs (unrun), says so. */
-export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   if (run?.state === "stale" && play.status === "ready") return `not started · nothing is running ${stageDef(play.stage, play.deliverable).title}`;
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
 }
 
@@ -446,9 +446,9 @@ export function waysLines(ways: readonly Next[], width = termWidth(), lead = "ne
 }
 
 /** The first line of `gw show`: where the play is and what it needs, in plain words. */
-export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+export function showHeadline(play: PlayState, width = termWidth(), replan?: GateReplan | null, run?: Pick<RunInspection, "state">, needs?: string | null): string {
   const ref = refString(play);
-  const s = statusSummary(play, replan);
+  const s = statusSummary(play, replan, needs);
   const title = stageDef(play.stage, play.deliverable).title;
   const text: Record<PlayState["status"], string> = {
     manual: `${ref} needs you: ${s || `${title} stopped`}`,

@@ -248,7 +248,7 @@ export function keptRepsLine(f: Factory, play: PlayState): string | null {
   const it = (x: readonly string[]) => (x.length === 1 ? "it" : "them");
   const goesIn = [
     ...(graph ? [graph] : []),
-    ...(saved.length ? [`${and(saved.map(meant))} ${one ? "names" : "name"} the client's reps and ${one ? "is" : "are"} ${git.known ? "saved to git" : "left for git to take"} all the same, because this play can't go on from another computer without ${it(saved)}`] : []),
+    ...(saved.length ? [`${and(saved.map(meant))} ${one ? "names" : "name"} the client's reps and ${one ? "is" : "are"} left for git to take all the same, because this play can't go on from another computer without ${it(saved)}`] : []),
     ...(out.length ? [`Your own ${own.length === 1 ? "line" : "lines"} ${and(own)} in ${ignore} ${own.length === 1 ? "keeps" : "keep"} ${and(out.map(meant))} out of git, and this play can't go on from another computer without ${it(out)}`] : []),
   ].join(". ");
   if (!files.length) return goesIn || null;
