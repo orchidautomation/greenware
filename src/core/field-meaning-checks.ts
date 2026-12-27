@@ -978,8 +978,10 @@ const ENDS = /(?<!(?:[(,]|\b(?:and|or|not|where|in))[ \t]*)\n(?!\s*(?:(?:and|or|
 /** Clay's own search language names no columns: `select id from companies` in a plan is Snowflake's or Salesforce's, where `not in` is right. */
 const A_QUERY = /\b(?:count|select)\s+from\s+(?:people|person|contacts?|compan(?:y|ies)|accounts?|opportunit(?:y|ies)|deals?)\b/i;
 const EACH_QUERY = new RegExp(A_QUERY.source, "gi");
+/** What a line of a block says about the code: `# select the companies`. In a shell line, `--query` is none. */
+const COMMENT = /\/\*[^]*?\*\/|(?<!\S)(?:#|\/\/|--(?=\s))[^\n]*/g;
 /** `SELECT id, count FROM companies`: a column called count, in a statement that already began. */
-const isColumn = (code: string, at: number): boolean => !/["']/.test(code[at - 1] ?? "") && /\bselect\b(?!\s+from\b)/i.test(code.slice(0, at).split(STATEMENT).at(-1)!);
+const isColumn = (code: string, at: number): boolean => !/["']/.test(code[at - 1] ?? "") && /\bselect\b(?!\s+from\b)/i.test(code.slice(0, at).replace(COMMENT, " ").split(STATEMENT).at(-1)!);
 /** The queries in Clay's own language that plan.md has Build run, each up to the line that is no longer part of it. */
 const queriesRun = (dir: string): string[] =>
   planSections(dir).filter((x) => RUNS.test(x)).flatMap(codeIn).flatMap((code) => queriesIn(code, EACH_QUERY, A_QUERY, isColumn)).flatMap((text) => {

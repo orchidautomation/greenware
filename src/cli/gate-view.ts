@@ -46,8 +46,8 @@ export function problemRow(block: GateBlock, width: number): string | null {
 export const gateRows = (lines: readonly GateLine[], width: number): { text: string; tone?: ReviewLine["tone"] }[] =>
   lines.flatMap((l) => rowsOf([{ ...l, style: undefined }], width).map((text) => ({ text, tone: l.tone })));
 
-/** All that stays beside a prompt that approves, a row each: what is newer than the plan and which test runs failed, then `problemRow`. */
+/** All that stays beside a prompt that approves, a row each: people who may be contacted and shouldn't be, what is newer than the plan and which test runs failed, then `problemRow`. */
 export function problemRows(block: GateBlock, width: number): string[] {
   const first = problemRow(block, width);
-  return [...(block.beside?.length ? [truncate(`! ${block.beside.join("; ")}`, width)] : []), ...(first ? [first] : [])];
+  return [...(block.notLeftOut ?? []).map((x) => truncate(`! ${x}`, width)), ...(block.beside?.length ? [truncate(`! ${block.beside.join("; ")}`, width)] : []), ...(first ? [first] : [])];
 }

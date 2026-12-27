@@ -21,6 +21,7 @@ import { lastRound } from "./questions.ts";
 import { checkContractAgainstPlan, checkContractCapabilityTags } from "./contract-plan.ts";
 import { blueprintIdsIn, resolveBlueprints } from "./blueprints.ts";
 import { validateBriefs } from "./briefs.ts";
+import { declaredOutputs, readmeColumns } from "./result-columns.ts";
 import { adviseOnCredits, costCap } from "./credits.ts";
 import type { Deliverable } from "./schemas.ts";
 import { join, resolve } from "node:path";
@@ -35,7 +36,10 @@ import { AUDIENCES_FILE, validateAudienceResolution } from "./audience-resolutio
 import { holdsMarker } from "./private-data.ts";
 import { listValueErrors } from "./filter-lists.ts";
 import { recipeCitationErrors } from "./audience-recipes.ts";
-import { Assertion, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
+import { savedIn } from "./large-filter.ts";
+import { type Applied, debtError, owedExclusions, refusedErrors } from "./audience-exclusions.ts";
+import { mapIn } from "./audience-roles.ts";
+import { Assertion, type AudienceResolution, AudienceResolutionSchema, AuditRecord, Breakdown, BuildRecord, Contract, type FactoryConfig, type PlanTrigger, Prereqs, QuestionsFile, RoutineContract, SnapshotRecord, type StageId, Verification, type WorkspaceFacts } from "./schemas.ts";
 
 /** Headings each markdown artifact must contain. Prompts tell agents these exact headings. */
 export const REQUIRED_HEADINGS: Record<string, string[]> = {
@@ -182,7 +186,7 @@ function contextWorkspace(dir: string): string {
 
 /** What Research's audience resolution is completed from and judged against: the play folder and its snapshot of the client. */
 export function audienceResolutionInputs(dir: string): Parameters<typeof validateAudienceResolution> {
-  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir)];
+  return [dir, readWorkspaceFacts(contextWorkspace(dir)), standardsIn(dir), mapIn(dir)];
 }
 
 const TABLE_DESTINATION = /\bclay tables?\b|^\s*t_[A-Za-z0-9]+\s*$|\btables? rows?\b|\b(write|append|add)s? (rows )?(to|into) (a |the )?tables?\b|\b(create|provision|build) (a |the )?(new )?tables?\b/i;
@@ -204,6 +208,23 @@ const MANUAL_TABLE_IMPORT = /^Existing Clay table (t_[A-Za-z0-9]+) \(manual impo
 export const RESULTS_EXPORT = "Run export: deliverables/results.csv";
 /** The node whose output the run export reads. */
 export const RESULT_NODE = "[GREENWARE] result";
+
+/** The README of a play that exports its results says which columns the file has: `gw export` writes one per field the result step returns. */
+function resultColumnErrors(dir: string, readme: string): string[] {
+  const build = BuildRecord.safeParse(readOptionalJson(join(dir, "build.json")));
+  const node = build.success ? build.data.nodes.find((n) => n.name === RESULT_NODE) : undefined;
+  if (!node) return [];
+  const declared = declaredOutputs(dir, node.id);
+  const named = readmeColumns(readme);
+  const quoted = (columns: string[]) => columns.map((c) => `\`${c}\``).join(", ");
+  const line = `Columns of \`deliverables/results.csv\`: ${quoted(declared.length ? declared : ["<column>", "<column>"])}`;
+  if (!named?.length) return [`deliverables/README.md: "## Runbook" must say what is in the results file, on one line of its own: ${line}. Name what the "${RESULT_NODE}" step returns, not what the plan promised`];
+  const left = declared.filter((c) => !named.includes(c));
+  // Promised to the client, and in no row of the file.
+  const extra = declared.length ? named.filter((c) => !declared.includes(c)) : [];
+  const wrong = [...(left.length ? [`leaves out ${quoted(left)}, which the "${RESULT_NODE}" step returns`] : []), ...(extra.length ? [`names ${quoted(extra)}, which the "${RESULT_NODE}" step doesn't return`] : [])];
+  return wrong.length ? [`deliverables/README.md: the line "Columns of \`deliverables/results.csv\`:" ${wrong.join(", and ")}. It should read: ${line}`] : [];
+}
 
 function checkDestinations(dir: string, destinations: string[], errors: string[]): void {
   for (const d of destinations) {
@@ -507,6 +528,27 @@ const JUSTIFY_CANDIDATE = /\bcandidate\s+`?((?:aud)?seg_[A-Za-z0-9_]+)/gi;
 const JUSTIFY_REASON = /\bno candidate fits\s*:\s*\S/i;
 export const JUSTIFICATION_FORMS = "`recipe <slug>`, `std:<key>`, `candidate <audience id>` (from audiences.json), or `no candidate fits: <reason>`";
 
+/**
+ * Who a plan leaves out, by the filters behind the suppression rows of plan.md and the lists it names (an audience that is
+ * only in prereqs.json leaves nobody out), with the reasons it and Research
+ * give for an exclusion it doesn't apply (ORCHID-746).
+ */
+export function planApplies(dir: string, facts: Pick<WorkspaceFacts, "audiences"> | null, prereqs: Prereqs | null): Applied {
+  const plan = existsSync(join(dir, "plan.md")) ? readFileSync(join(dir, "plan.md"), "utf8") : "";
+  const named = new Set(audienceTable(section(plan, "## Audiences")).rows.filter((r) => r.role.toLowerCase() === "suppression").map((r) => r.audience.replace(/^`|`$/g, "")));
+  const made = (prereqs?.audiences ?? []).filter((a) => named.has(a.name) && typeof a.filter !== "string" && !savedIn(a.filter).length).map((a) => ({ entityType: a.entityType as string, filter: a.filter as unknown }));
+  const reused = planExistingAudiences(plan).filter((a) => a.role === "suppression").flatMap((a) =>
+    Object.entries(facts?.audiences ?? {}).flatMap(([entityType, list]) => list.filter((x) => x.id === a.id).map((x) => ({ entityType, filter: x.filter, id: x.id }))),
+  );
+  let research: AudienceResolution | undefined;
+  try {
+    research = AudienceResolutionSchema.parse(JSON.parse(readFileSync(join(dir, AUDIENCES_FILE), "utf8")));
+  } catch {
+    // Research writes it only for a client with saved audiences, and its own check has judged the file.
+  }
+  return { filters: [...made, ...reused], lists: planSuppressionLists(plan), source: research?.roles.find((r) => r.role === "source")?.mapEntry, leftIn: [...(prereqs?.leftIn ?? []), ...(research?.leftIn ?? [])] };
+}
+
 /** The candidate ids Research's audiences.json lists for a role, or null when the play has no audiences.json. */
 function researchCandidates(dir: string, role: string): Set<string> | null {
   const path = join(dir, AUDIENCES_FILE);
@@ -514,8 +556,9 @@ function researchCandidates(dir: string, role: string): Set<string> | null {
   try {
     const parsed = AudienceResolutionSchema.safeParse(JSON.parse(readFileSync(path, "utf8")));
     if (!parsed.success) return new Set();
-    const block = parsed.data.roles.find((r) => r.role === role);
-    return new Set((block?.candidates ?? []).map((c) => c.id).filter((id): id is string => id !== null));
+    // Research resolves each exclusion as a suppression role of its own (suppression_never_contact).
+    const blocks = parsed.data.roles.filter((r) => r.role === role || (role === "suppression" && r.role.startsWith("suppression_")));
+    return new Set(blocks.flatMap((b) => b.candidates.map((c) => c.id)).filter((id): id is string => id !== null));
   } catch {
     return new Set();
   }
@@ -1015,6 +1058,15 @@ export function markedPlanErrors(dir: string): string[] {
     `${name} holds "[hidden-by-greenware: …]", which stands where Greenware left a value out of a file and is no value itself. Write what it stands for: who an audience leaves out is in .greenware/context/research/${AUDIENCES_FILE} or the client's workspace.json; for a key, say which setting in Clay has it`);
 }
 
+/** A new audience can't be made from the stand-in the audience map gives for a filter that is too large to copy (ORCHID-746). */
+function copiedLarge(dir: string): string[] {
+  const made = (readOptionalJson(join(dir, "prereqs.json")) as { audiences?: Array<{ name?: unknown; filter?: unknown }> } | null)?.audiences;
+  return (Array.isArray(made) ? made : []).flatMap((a) => {
+    const [large] = savedIn(a?.filter);
+    return large ? [`prereqs.json: audience ${JSON.stringify(a.name)} has the filter of ${large.audience}, which is too large to write into a new one. Use that audience as it is: name it in a row of plan.md "## Audiences" with the origin existing, and take this one out of prereqs.json`] : [];
+  });
+}
+
 /** What to say when a plan with a list is sent back: the planner reads it, with the errors. */
 export const ONE_VALUE = "write one condition per value, or use ContainAny";
 
@@ -1121,6 +1173,11 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...planQueryErrors(dir));
       const prereqs = checkJson(dir, "prereqs.json", Prereqs, errors);
       checkAudiencePlan(dir, errors, prereqs);
+      if (prereqs && existsSync(join(dir, "plan.md"))) {
+        const facts = readWorkspaceFacts(contextWorkspace(dir));
+        const [map, applied] = [mapIn(dir), planApplies(dir, facts, prereqs)];
+        errors.push(...refusedErrors(map, applied, "The plan"), ...owedExclusions(map, applied).map((d) => debtError(d, planDescribesData(dir) ? "data plan" : "plan")));
+      }
       checkInPlaceUpdates(dir, errors, prereqs);
       if (prereqs) errors.push(...sharedFilterErrors(prereqs, play), ...fieldFilterErrors(prereqs), ...checkFieldMap(dir, prereqs));
       if (prereqs?.fields.length) {
@@ -1155,6 +1212,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkDecisionConstraints(dir));
       // A count query live Clay would refuse (ORCHID-798).
       errors.push(...checkQuerySpelling(dir));
+      errors.push(...copiedLarge(dir));
       // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
       errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");
@@ -1225,6 +1283,7 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       const published = readOptionalJson(join(dir, "published.json"));
       const workflowId = typeof published?.workflowId === "string" ? published.workflowId : null;
       if (workflowId && !runbook.includes(workflowId)) errors.push(`deliverables/README.md: "## Runbook" must name this workflow's ID (${workflowId}, from published.json), not a placeholder`);
+      errors.push(...resultColumnErrors(dir, readme));
       const prereqs = readOptionalJson(join(dir, "prereqs.json"));
       for (const use of Array.isArray(prereqs?.existingTables) ? prereqs.existingTables : []) {
         const id = typeof use === "string" && use.startsWith("destination:") ? use.slice("destination:".length) : null;

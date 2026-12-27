@@ -1,5 +1,5 @@
 import { crmAccounts } from "./twin-crm.ts";
-import { RECORDS, type TwinRecord } from "./twin-records.ts";
+import { startedRecords, type TwinRecord } from "./twin-records.ts";
 import { hostOf } from "./twin-world/hosts.ts";
 
 /**
@@ -47,7 +47,7 @@ const siteOf = (v: unknown) => hostOf(String(v ?? ""))?.replace(/^www\./, "") ??
 /** Every company, once: of the records that share a domain, the first. */
 function companies(): Company[] {
   const all: Company[] = [
-    ...RECORDS.companies.map((r) => ({ clayId: 5_000_000 + r.id, name: String(r.fields.org_name), domain: text(r.fields.domain), industry: text(r.fields.industry), country: text(r.fields.country), employees: typeof r.fields.employees === "number" ? r.fields.employees : null })),
+    ...startedRecords().companies.map((r) => ({ clayId: 5_000_000 + r.id, name: String(r.fields.org_name), domain: text(r.fields.domain), industry: text(r.fields.industry), country: text(r.fields.country), employees: typeof r.fields.employees === "number" ? r.fields.employees : null })),
     ...SEARCH_RECORDS.companies.map((c) => ({ clayId: c.clay_company_id, name: c.name, domain: c.domain, industry: c.industry, country: c.country, employees: SEARCH_EMPLOYEES.get(c.clay_company_id)! })),
     // An account that is in the CRM alone.
     ...crmAccounts().flatMap((a, i) => (siteOf(a.Website) ? [{ clayId: 6_000_000 + i, name: String(a.Name), domain: siteOf(a.Website), industry: text(a.Industry), country: text(a.BillingCountry), employees: typeof a.NumberOfEmployees === "number" ? a.NumberOfEmployees : null }] : [])),
@@ -59,7 +59,7 @@ function companies(): Company[] {
 /** Who works at a company, each person once. */
 function contacts(c: Company): Contact[] {
   if (!c.domain) return [];
-  const own = RECORDS.people.filter((p: TwinRecord) => p.fields.company_domain === c.domain).map((p) => ({
+  const own = startedRecords().people.filter((p: TwinRecord) => p.fields.company_domain === c.domain).map((p) => ({
     id: 5_000_000 + p.id, first: String(p.fields.first_name ?? ""), last: String(p.fields.last_name ?? ""), title: text(p.fields.job_title), country: text(p.fields.country), email: text(p.fields.email),
   }));
   const found = SEARCH_RECORDS.people.filter((p) => p.matched_experiences[0]!.company_domain === c.domain).map((p) => ({ id: p.clay_profile_id, first: p.first_name, last: p.last_name, title: p.matched_experiences[0]!.title, country: c.country, email: null }));
@@ -102,7 +102,7 @@ const country = (v: unknown) => {
   return COUNTRY.get(it) ?? it;
 };
 /** Every country a company or a person of the workspace is in. */
-const countries = () => new Set([...companies(), ...RECORDS.people.map((p) => p.fields)].flatMap((x) => (x.country ? [country(x.country)] : [])));
+const countries = () => new Set([...companies(), ...startedRecords().people.map((p) => p.fields)].flatMap((x) => (x.country ? [country(x.country)] : [])));
 
 /** The ranges of a size filter (`51-200`, `1,001-5,000 employees`, `10,001+`); undefined when it holds anything else. */
 function bands(v: unknown): [number, number][] | undefined {

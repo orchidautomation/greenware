@@ -31,6 +31,10 @@ Every stage of every play for this client then gets the rule "This plan has no A
 
 This applies only when **every** Audiences read fails **and** every failure is `plan_upgrade_required`. Auth errors, network errors and mixed failures still fail the refresh and write nothing.
 
+## Who is a customer, without Audiences
+
+The [audience map](/guides/onboarding#agree-what-each-audience-is) works here too. `gw client audience map initech` takes "never contact" from the lists you saved with `gw client suppression`, all of them together. A plan then has to name those lists, or say why the play may reach the people on them. For the rest it asks: it offers the Clay tables with a column that could hold the answer, such as "Is Customer", and your saved lists. It reads a table's columns and row count, never its rows, so nothing from a table is used until you say what it is.
+
 ## How plays change
 
 | Part of a play | With Audiences | Without Audiences |
@@ -126,7 +130,7 @@ A to-do in `prereqs.json` `external` about saving the lists (`suppression.save`,
 gw export initech/lookalikes-csv
 ```
 
-reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`. `--status` picks which runs (default `completed`). A run an opt-out list stops ends in another node, so it has no result in the file. It's a read, so it needs no gate. Simulated Clay doesn't model run exports, so `gw export` works against a live workspace only.
+reads the play's `[GREENWARE] result` node through `clay workflows runs export` and writes `deliverables/results.csv`: a row per live run, a column per field the node returns. `--status` picks which runs (default `completed`). A run an opt-out list stops ends in another node, so it has no row in the file. Test runs are left out; `--test-runs` writes every run, tests marked, to `results-with-tests.csv`. It's a read, so it needs no gate. The command says how many live runs failed or are still going, as they have no row. Cells that a spreadsheet could read as a formula start with an apostrophe, and a file you changed yourself is kept under its own date.
 
 ## Holdouts from a CRM
 

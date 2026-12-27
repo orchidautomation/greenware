@@ -194,6 +194,12 @@ export function savedListLines(f: Factory, play: PlayState, gate: "A" | "B"): Li
   return [...damagedLines(f, play.client), ...ownLines(f, play, gate)];
 }
 
+/** The saved lists a plan passes over because it says that nothing leaves Clay. Nothing was checked then, so it is marked. */
+export function idleListLines(f: Factory, play: PlayState): ListLine[] {
+  const idle = play.deliverable === "workflow" ? planLists(f, play).idle : [];
+  return idle.length ? [{ text: `Saved opt-out lists not applied: ${names(idle)}. The plan says nothing leaves Clay`, tone: "warn" }] : [];
+}
+
 function ownLines(f: Factory, play: PlayState, gate: "A" | "B"): ListLine[] {
   const saved = suppressionLists(f, play.client);
   if (play.deliverable === "segment" || play.deliverable === "one_off_search") {
@@ -210,7 +216,6 @@ function ownLines(f: Factory, play: PlayState, gate: "A" | "B"): ListLine[] {
       ...x.loose.map(({ list, steps, why }): ListLine => ({ text: `Opt-out list ${list} is in the plan, and ${why === "without" ? `${quotes(steps)} can run without it` : `no rule acts on it before ${quotes(steps)}`}. People on it can be contacted`, tone: "warn" })),
       ...again.map((y): ListLine => ({ text: `This plan applies ${y}, and ${play.withoutLists![y]!.by} had decided on ${day(play.withoutLists![y]!.at)} that it doesn't apply. Approving takes that decision back`, tone: "warn" })),
       ...x.leftOut.map((y) => decidedLine(play, y)),
-      ...(x.idle.length ? [{ text: `Saved opt-out lists not applied: ${names(x.idle)}. The plan says nothing leaves Clay` }] : []),
     ];
   }
   const { snap } = readSnapshot(f, play);

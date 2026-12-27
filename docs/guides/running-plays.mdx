@@ -169,6 +169,66 @@ A correction runs Decompose again with your words, so the deliverable, blueprint
 
 ### Which audience the play runs on
 
+Research starts from the client's [audience map](/guides/onboarding#agree-what-each-audience-is) when it has one. Just before Research runs, Greenware reads Clay again and flags a filter that changed, a count that moved more than 20%, an audience that is gone, and a new list of people to leave out. It compares counts, not who is on a list, so an equal number of people joining and leaving isn't flagged. Research then uses the entry that fits and looks further only when none does, saying why. Its rows in `research.md` end with `- from the client's audience map: customers`, or `- not from the client's audience map: <why>`. A cut an approved play ran on is in the map too, so a repeat play uses it.
+
+**Who the play leaves out.** What looks like an opt-out on the map, even before anybody has settled it, and every other group a person confirmed there (customers, open deals, contacted recently) has to be left out by a suppression role in `audiences.json` and a suppression row in the plan. Greenware compares the filters, so calling an audience a suppression isn't enough. When the play may reach them, the agent gives the reason instead, in `audiences.json` or `prereqs.json`:
+
+```json
+"leftIn": [{ "entry": "customers", "why": "This play is an upsell to customers." }]
+```
+
+A stage that does neither is sent back once with the filter to add. A play that starts from lost deals needs customers left out even before anybody has confirmed them.
+
+Gate A shows the map's gaps and changes, and each group the plan doesn't leave out, on `Audience map:` lines. They compare the plan with the map as it is now, so a play that was already waiting hears of a list you confirmed since:
+
+```txt
+Audience map: this plan doesn't leave out never contact: 25 people. To leave them out: gw reject acme/win-back --gate A --to plan --comment "leave out never_contact"
+Audience map: this play may reach 40 companies in customers; the plan says why: This play is an upsell to customers.
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
+```
+
+Gate B says again whom the plan doesn't leave out and when Clay was read, since a list can be agreed after the play was built:
+
+```txt
+Audience map: this plan doesn't leave out never contact: 12 people. To leave them out: gw reject acme/win-back --gate B --to plan --comment "leave out never_contact"
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
+```
+
+They are warnings, so approving Gate B still publishes the play. Both gates also say when a dropdown field can be left out only by the values it has today, because somebody who gets a new value later is then contacted until the play is planned again.
+
+These lines stand under `COULD GO WRONG`. When somebody you agreed to leave out no longer is, that stands under `READ THIS FIRST` at both gates, before everything but a ledger that isn't whole, with the plays it concerns:
+
+```txt
+Audience map: 4 people you agreed to leave out no longer are: "Do not contact" (4 people) is refused by Clay now, because the field "Do Not Contact" it asks about is no longer in Clay, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". Accept the map again only if letting them go is right (gw client audience map acme). Clay refuses a filter that these plays leave people out by, so they leave nobody out by it: acme/win-back (published).
+Audience map: Clay refuses a filter this plan leaves people out by, so it leaves nobody out by it. To plan it again without: gw reject acme/lookalikes --gate B --to plan --comment "leave out never_contact"
+```
+
+Customers, open deals and people contacted recently work the same way. The line starts with the group, like `Audience map: Customers: 8 companies you agreed to leave out no longer are: …`, and the comment names it: `"leave out customers"`. A plan with the filters the map has now passes its check, and one that still uses the refused filter doesn't. So answer the map first, then plan again.
+
+If Clay can't be read, both gates say that Greenware couldn't check it, and nothing changes. Publish records in `published.json` whom the version it turned on leaves out. That file holds no values, because git takes it: they stay on this machine, so a play that is planned again is still judged by what is live.
+
+On a clone the values aren't there, so both gates say what they can't tell instead of nothing:
+
+```txt
+Audience map: Who opted out, and who else no play may contact, can't be told here: its values aren't on this machine, because git never takes them. Run gw client audience map acme --refresh, then answer it again. Until then nothing shows whom this play fails to leave out
+Audience map: Greenware can't tell whether this play leaves out everyone who opted out: acme/win-back (published). A published one goes on sending meanwhile.
+Audience map: Clay was read for it on 2026-12-20 at 14:02 UTC
+```
+
+Reading Clay again doesn't end this. Until a person has answered the map on this machine, both gates say `Opt-outs aren't settled` and keep naming those plays.
+
+Beside the prompt that takes your yes, in the popup and on the board, each of these has a row of its own at both gates, so no other warning pushes it off:
+
+```txt
+! people you agreed to leave out no longer are
+! who opted out can't be told here
+! who opted out isn't settled
+```
+
+Your yes is to what the map said in the review you read. When one of its lines about this play changes before you approve, Greenware approves nothing and shows the new line with the command that approves that. A later date for when Clay was read, and what the map says of your other plays, ask for no new yes.
+
+They don't block approval.
+
 When the client has an audience inventory (`gw client refresh` saved audiences with their filters in `workspace.json`), Research resolves each audience role the play needs before Spec designs anything. The agent writes its judgment in `audiences.json`, one block per role (`source` always, `suppression` and others when the play uses them). When it finishes, the engine ranks the client's saved audiences for each role, completes the file and writes the same rows under `## Existing data` in `research.md`, so at Gate A you see `reuse / remix / new` with counts instead of a cut designed from prose:
 
 ```txt
@@ -1872,6 +1932,14 @@ When the body of an HTTP step still says `"mode": "test"` once `golive.md`'s edi
 
 Tests never take a step off this list, with one exception: a save to Audiences that a test ran as it is now, while nothing live in the workspace starts from Audiences.
 
+A save inside a function counts only once a test ran that save. A function can take another branch and still complete, so its step stays on the list until each save in there has run in some test:
+
+```txt
+  "Update the account": calls a function that runs "Mark handled", which writes to Audiences. Tests ran it for 1 test row. It completed there, but inside the function: "Mark handled" ran in no test. Once live, it writes to real records in Audiences
+```
+
+This stops nothing. To clear it, reject to Verify and ask for a test row that takes that branch, or approve and look at the first live runs. Real Clay's runs don't show what ran inside a function, so there the line always says that Greenware can't tell. The same goes for a table function, and for an agent that may save.
+
 A function or a Claygent can change while the draft that calls it stays the same. When a step didn't send or write outside Clay in the last test and does now, Gate B says that first:
 
 ```txt
@@ -2943,7 +3011,43 @@ Plays that end in a `[GREENWARE] result` node (every play on a workspace without
 
 ```bash
 gw export acme/lookalikes-csv                       # → deliverables/results.csv
-gw export acme/lookalikes-csv --status completed    # only completed runs
+gw export acme/lookalikes-csv --test-runs           # every run, tests marked → deliverables/results-with-tests.csv
+```
+
+```txt
+✓ Results of wf_twin2 (node nd_twin18) → …/plays/acme/lookalikes-csv/deliverables/results.csv
+  10 rows: domain, status, buyers
+  3 test runs left out (--test-runs writes them too, marked, to results-with-tests.csv)
+```
+
+The file has a row per live run and a column per field the result node returned, and the play's `deliverables/README.md` names those columns. If a result has no field the README names, the command says which. Before the play is published it has no live runs, so the export stops and names the `--test-runs` form:
+
+```txt
+gw: acme/lookalikes-csv isn't published, so it has no live runs. No CSV was written. Its 3 completed test runs were left out: to see them, marked, gw export acme/lookalikes-csv --test-runs
+```
+
+Don't hand `results-with-tests.csv` to a client: `greenware_test_run` says which rows are tests.
+
+`results.csv` holds only runs Greenware knows are live. When its record of the tests has a gap, it writes no file and says what is missing, for example in a copy of the factory, which has no ledger:
+
+```txt
+gw: Greenware can't tell test runs from live ones for 10 of the 10 completed runs since acme/lookalikes-csv went live: clients/acme/ledger.jsonl here has no record of the publish, as in a copy of the factory, so it may lack its tests too. No CSV was written. To export every run all the same, each of these marked "unknown" in greenware_test_run: gw export acme/lookalikes-csv --test-runs
+```
+
+Run it in the factory that published the play, or go through the rows marked `unknown` before you use them.
+
+Cells that a spreadsheet could read as a formula, such as `=HYPERLINK(…)`, start with an apostrophe, and the command says how many. Numbers and phone numbers stay as they are.
+
+Live runs that failed or are still going have no row. The command counts them and names them, so you know the file is partial:
+
+```txt
+  ⚠ The file is partial: it has only completed runs. Not in it: 1 running live run (wfr_31), 2 failed live runs (wfr_28, wfr_30)
+```
+
+Exporting again replaces the file Greenware wrote. If you changed it in the meantime, say with notes of your own, your version is kept beside the new one under the date you last saved it:
+
+```txt
+  The older file wasn't as Greenware last wrote it, so it's kept: …/deliverables/results-2026-12-09-1015.csv
 ```
 
 For such a play Gate B prints this command, so you know how you'll get the results before you publish, and so do `gw show` and the message a finished play ends with:
