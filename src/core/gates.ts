@@ -2076,7 +2076,7 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
   if (state.deliverable === "segment") {
     // Counted by a gw that let a list through: whom the segment holds isn't known, so it isn't saved.
     const checks = segmentListErrors(playDir(f, ref));
-    return checks.length ? { message: `Cannot approve the segment: ${checks.join("; ")}. To write it again: gw reject ${refString(ref)} --gate A --comment "${ONE_VALUE}"`, checks, to: "spec" } : null;
+    return checks.length ? { message: `Cannot approve the segment: ${checks.join("; ")}. To write it again: gw reject ${refString(ref)} --gate A --comment '${ONE_VALUE}'`, checks, to: "spec" } : null;
   }
   if (!buildsFunction(state.deliverable) && state.deliverable !== "workflow") return null;
   // What the person sees at the gate can have been edited, or the client's standards changed, since the stages ran.
@@ -2111,7 +2111,7 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
   const errors = [...specErrors, ...planErrors];
   if (!errors.length) return null;
   // The checks are read by agents too; the command is a person's, so it is said here.
-  const again = workflow && listedPlanErrors(dir).length ? `. To plan it again: gw reject ${refString(ref)} --gate A --to ${specErrors.length ? "spec" : "plan"} --comment "${ONE_VALUE}"` : "";
+  const again = workflow && listedPlanErrors(dir).length ? `. To plan it again: gw reject ${refString(ref)} --gate A --to ${specErrors.length ? "spec" : "plan"} --comment '${ONE_VALUE}'` : "";
   return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; ") + again, checks: errors, to: specErrors.length ? "spec" : "plan" };
 }
 
@@ -2908,7 +2908,7 @@ export function listedAfterGateA(f: Factory, play: PlayState, own = false): { er
   if (play.deliverable !== "workflow" || !["build", "verify", "audit", "gate_b", "publish"].includes(play.stage) || publishSent(f, play)) return null;
   const errors = listedPlanErrors(playDir(f, play), own);
   if (!errors.length) return null;
-  const command = `gw ${play.stage === "gate_b" ? `reject ${refString(play)} --gate B --to plan` : `reopen ${refString(play)} --gate A`} --comment "${ONE_VALUE}"`;
+  const command = `gw ${play.stage === "gate_b" ? `reject ${refString(play)} --gate B --to plan` : `reopen ${refString(play)} --gate A`} --comment '${ONE_VALUE}'`;
   return { errors, command, message: `${errors.join("; ")}. To plan it again: ${command}` };
 }
 
