@@ -1122,7 +1122,7 @@ test("a draft an earlier gw built, with a list step nothing uses, goes back to B
 
 /** A graph around one list step, `list`: each step by its id, what it holds and what runs before it (`from`, or `from:route`). */
 const graphOf = (steps: Record<string, Record<string, unknown> & { after?: string[] }>) => ({
-  nodes: Object.entries({ list: { nodeType: "code", after: ["start"] }, ...steps }).map(([id, { after = [], ...n }]) => ({
+  nodes: Object.entries<Record<string, unknown> & { after?: string[] }>({ list: { after: ["start"] }, ...steps }).map(([id, { after = [], ...n }]) => ({
     id, name: id, nodeType: "code", ...n,
     incomingEdges: after.map((x) => { const [sourceNode, route] = x.split(":"); return { sourceNode, ...(route === "else" ? { isDefaultRoute: true } : route ? { ruleId: route } : {}) }; }),
   })),
