@@ -203,7 +203,7 @@ test("B12 says which filters live Clay refuses on a select field, and only refus
     [{ blank: 6 }, "pass", "On a select field, live Clay takes Equal, NotEqual, NotEmpty, Empty, though its reference lists Equal and NotEqual alone of these."],
     [{ blank: 6, odd: true }, "pass", "alone of these. What NotEmpty counts there doesn't fit is_null."],
     [{ blank: 6, refuses: ["NotEqual"] }, "fail", "NotEqual <value> alone: Clay refuses it (exit 2 validation_error), and #355 needs it. The rest of the dropdown: Equal null: Clay accepts it and counts only the blank ones. "],
-    [{ blank: 6, refuses: ["Equal", "Empty"], noValues: true }, "couldn't tell", "takes NotEqual, NotEmpty and refuses Equal, Empty, but it gave no value to count by, so refusing Equal or NotEqual may be about the value."],
+    [{ blank: 6, refuses: ["Equal", "Empty"], noValues: true, noRecord: true }, "couldn't tell", "takes NotEqual, NotEmpty and refuses Equal, Empty, but it gave no value to count by, so refusing Equal or NotEqual may be about the value."],
     // Only a blank counted differently is a difference.
     [{ blank: 6, skips: true }, "fail", "NotEqual <value> alone: Clay leaves out the blanks. Simulated Clay keeps them."],
   ] as const;
@@ -227,6 +227,8 @@ test("B12 fails when a dropdown doesn't take what #355 needs, and says first wha
   const ignored = "NotEqual null: Clay accepts it but ignores it: it counts everyone, so it keeps the blanks. Simulated Clay counts the filled ones";
   const says = (...x: string[]) => `${ON}${x.join(". ")}. `;
   const rest = (...x: string[]) => `The rest of the dropdown: ${x.join(". ")}. `;
+  const untested = "Not everything was compared: on a select field, the two together, as #355 asks; NotEqual <value> alone: not answered, because ";
+  const untold = "NotEqual null counts only the filled ones; Equal null counts only the blank ones; not answered: the two together, as #355 asks, NotEqual <value> alone.";
   // What B12 says first, and in a few words.
   for (const [select, verdict, first, answer] of [
     [{}, yes, `${says(D.pair, D.notNull, D.isNull, D.alone)}${PASSES}`, "the two together, as #355 asks, leave out the blanks; NotEqual null counts only the filled ones; Equal null counts only the blank ones; NotEqual <value> alone keeps the blanks."],
@@ -239,8 +241,16 @@ test("B12 fails when a dropdown doesn't take what #355 needs, and says first wha
     [{ isNull: "nobody" }, no, says("Equal null: Clay accepts it but counts nobody, filled or blank. Simulated Clay counts the blank ones") + rest(D.pair, D.notNull, D.alone), "Equal null counts nobody;"],
     // #355 has no use for Equal null, so a refusal is an answer.
     [{ isNull: "refused" }, yes, says(D.pair, D.notNull, `Equal null: ${no2}`, D.alone), "Equal null is REFUSED;"],
-    // Clay's help doesn't list dropdowns for list-values. The null forms need no value.
+    // Clay's help doesn't list dropdowns for list-values. A record holds a value too.
     [{ noValues: true }, yes, says(D.pair, D.notNull, D.isNull, D.alone), "leave out the blanks;"],
+    // Without a value that somebody has, only the null forms are tested, and only a refusal or a wrong count is an answer.
+    [{ noValues: true, noRecord: true }, open, `${untested}Equal counts nobody by a made-up value, and Clay gave no real one, so no value was really tested`, untold],
+    [{ noValues: true, noRecord: true, keepsAll: true }, open, `${untested}Equal counts nobody by a made-up value, and Clay gave no real one, so no value was really tested`, untold],
+    [{ noValues: true, noRecord: true, pair: "refused" }, no, says(`${PAIR} ${no2.slice(5)}${needs}`), "the two together, as #355 asks, are REFUSED;"],
+    [{ noValues: true, noRecord: true, notNull: "everyone" }, no, says(`${PAIR} counts those with another value and the blanks${other}`, ignored), "NotEqual null counts everyone;"],
+    [{ values: 12, deaf: 12, keepsAll: true }, open, `${untested}Equal counts nobody by the values tried, so no value was really tested`, untold],
+    [{ values: 12, deaf: 1 }, yes, says(D.pair, D.notNull, D.isNull, D.alone), "leave out the blanks;"],
+    [{ values: 12, keepsAll: true }, no, says(`${PAIR} counts something else${other}`), "the two together, as #355 asks, count something else;"],
     // Too many values to count each: the blanks and the total still settle it.
     [{ values: 9 }, yes, says(D.pair, D.notNull, D.isNull, D.alone), "leave out the blanks;"],
     [{ values: 1, blank: 7 }, open, "Not everything was compared: on a select field, the two together, as #355 asks: not answered, because every filled record has the same value (try another client). ", "not answered: the two together, as #355 asks."],
@@ -270,6 +280,12 @@ test("B12 fails when a dropdown doesn't take what #355 needs, and says first wha
 });
 
 test("B12 counts by a dropdown exactly as #355 does", async () => {
+  // The record's value is read without its field's name being kept.
+  clay({ select: { blank: 6, noValues: true } });
+  await counts();
+  expect([sent("is_not_null").length, sent("records get").length]).toEqual([1, 1]);
+  expect(saved().results.find((r) => r.id === "B12")!.ran.some((x) => x.command.includes("where <field> is_not_null"))).toBe(true);
+  expect(readFileSync(join(out, "results.json"), "utf8")).not.toMatch(/kestrel|Ptarmigan|880[34]/);
   // One count per value, and the exact form of #355: both conditions in one And.
   clay();
   const { io } = await counts();
@@ -1082,7 +1098,7 @@ test("only listed commands may be sent, and changes only to what the script made
 
 test("what is kept has every key and no value of the client's", () => {
   expect(shape({ id: "wf_a1b2c3", status: "live", name: "Ptarmigan", owner: { email: "a@b.example" }, inputs: { "Jo's note": "x" }, createdAt: "2026-01-31T23:59:59.999Z", limitations: 41, count: 3, ok: null, data: [1, 2, 3] }))
-    .toEqual({ id: "<wf id>", status: "live", name: "<text>", owner: { email: "<email>" }, inputs: { "<key 1>": "<text>" }, createdAt: "<date with milliseconds>", "<key 7>": "<number>", count: 3, ok: null, data: [1, 2, "… 1 more"] });
+    .toEqual({ id: "<wf id>", status: "live", name: "<text>", owner: { email: "<email>" }, inputs: { "<key 1>": "<text>" }, createdAt: "<date with milliseconds>", "<key 7>": "<number>", count: 3, ok: null, data: ["<number>", "<number>", "… 1 more"] });
   // A client's field can be called anything, also a word that is kept elsewhere.
   expect(shape({ filter: { type: "BinOp", key: "kestrel_tier" }, tools: [{ key: "salesforce-lookup-via-soql" }, { key: "ptarmigan-crm" }], outputSchema: { status: { type: "Ptarmigan" } }, ptarmigan: { status: "live" }, status: "Ptarmigan" }))
     .toEqual({ filter: { type: "BinOp", key: "<text>" }, tools: [{ key: "salesforce-lookup-via-soql" }, { key: "<text>" }], outputSchema: { "<key 1>": { "<key 1>": "<text>" } }, "<key 4>": { "<key 1>": "<text>" }, status: "<text>" });

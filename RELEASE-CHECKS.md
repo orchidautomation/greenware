@@ -1,6 +1,6 @@
 # The last checks before a release
 
-**Run this on the merged release commit,** the one you are about to tag, not on a pull request's branch. Results count for one commit only.
+**Run this on the merged release commit,** the one you are about to tag, not on a pull request's branch. Results count for one commit only. To try it on the branch first, see [the end of this page](#before-the-release-from-a-branch).
 
 About 40 minutes, on your Mac. You need three things: this repository, a Clay client with Salesforce connected (step 3), and a Clay client whose workspace is only for tests, where you are an admin (step 4).
 
@@ -44,7 +44,7 @@ bun scripts/release-checks.ts b --client <client>
 1. Type `yes` to see which workspace opens. Check its name, then type the client's name.
 2. Before the first Salesforce query it shows the price. **If that isn't 0, or Clay gives none,** type `no` to every Salesforce query. B10 then ends at "couldn't tell", and that is right: don't run it again for that.
 3. Type `yes` to the rest. B9 shows up to three lists and asks if each matches what you know of this client.
-4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". Its last question may stand for up to 99 reads, because it counts again when records change meanwhile. **If it says "not answered" about a select field,** it gives the reason. Most often this client has no dropdown that is blank on enough records: run `--only B12` with another client.
+4. B12 may list a few yes/no fields. Type the number of any one of them. Enter alone picks none, and B12 ends at "couldn't tell". It may read up to three records to find a dropdown value, which it never shows. Its last question may stand for up to 99 reads, because it counts again when records change meanwhile. **If it says "not answered" about a select field,** it gives the reason. Most often this client has no dropdown that is blank on enough records: run `--only B12` with another client.
 5. B10 comes last, without a question: it reads the balance again and compares it. It does that after a stop or Ctrl-C too.
 
 ## 4. Live Clay, in the test workspace (about 15 minutes)
@@ -102,6 +102,15 @@ Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, 
 - **C1, C2 or C5 says Clay didn't ask you first.** This workspace lets the Clay CLI act without your approval. Those three can't be settled there.
 
 You can run any step again. A new result replaces the old one. If you say no to a check, it keeps the result it has on this commit and for this client. `show` says when each was made. A result from another client isn't kept.
+
+## Before the release, from a branch
+
+1. Check out the branch and run `bun install`. Skip steps 1 and 2.
+2. Do steps 3, 4 and 5. **If a Salesforce query shows a price above 0, or no price,** answer `no` to each one.
+
+**On the release commit, the script accepts none of these results.** `show` lists them as from another commit and asks for those parts again, and a `no` there replaces the old result.
+
+These have to be repeated in any case, because they test the release build itself or what it relies on: all of Part A, B9, B10, B12, C1 and C2. For the rest, `results.json` still names the commit each was made on. Whether that is good enough is your decision, not the script's.
 
 ## What each check settles
 

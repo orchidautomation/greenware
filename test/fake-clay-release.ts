@@ -13,7 +13,8 @@
 //   flags: the yes/no fields of companies and how many are blank          refuses: parts of queries it doesn't take, with | between     moving: a record is added at each count
 //   select: a select field, with up to three at one value and the rest at another: { blank, refuses: operators it doesn't take, noValues, skips: NotEqual leaves blanks out, odd: NotEmpty counts all, noCount: an operator answered without one,
 //     values: how many it has (2), notNull and isNull: what NotEqual null and Equal null do, "refused", "everyone" or "nobody", pair: "refused" or "odd" when two conditions come at once }
-//     first: its first value. Without it there is one with 6 blanks; null for none
+//     first: its first value, noRecord: no record is found by it,
+//     deaf: so many of its first values that Equal counts nobody by, keepsAll: NotEqual with a value leaves nobody out. Without it there is one with 6 blanks; null for none
 //   tier: how many companies have no tier                                  listFails: list-values fails with this exit
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
@@ -267,7 +268,8 @@ if (three === "audiences records search-count") {
     const holds = (held: string | null, x: (typeof items)[number]): boolean => {
       const how = x.value === null ? { NotEqual: notNull, Equal: isNull }[x.operator] : undefined;
       if (how) return how === "everyone";
-      if (x.operator === "Equal") return held === x.value;
+      if (x.operator === "Equal") return held === x.value && !Array.from({ length: s.is.select.deaf ?? 0 }, (_, i) => selectValue(i)).includes(held!);
+      if (x.operator === "NotEqual" && x.value !== null && s.is.select.keepsAll) return true;
       if (x.operator === "NotEqual") return held !== x.value && !(skips && held === null);
       return x.operator === "Empty" ? held === null : odd || held !== null;
     };
@@ -277,7 +279,9 @@ if (three === "audiences records search-count") {
   }
   ok({ count: ({ all: 10, True: 3, False: 5, GreaterThanOrEqual: 4, LessThan: 5, Empty: 1, After: 2, Before: 7 } as Record<string, number>)[op] });
 }
-if (three === "audiences records search-ids") ok({ data: ["8801", "8802"] });
+if (three === "audiences records search-ids" && flag("--query")!.includes("kestrel_stage")) ok({ data: s.is.select.noRecord ? [] : [8803, 8804] });
+if (three === "audiences records search-ids") ok({ data: [8801, 8802] });
+if (three === "audiences records get" && flag("--entity-type") === "companies") ok({ data: [0, 1].map((i) => ({ recordId: 8803 + i, fields: { kestrel_stage: selectValue(i), org_name: "Ptarmigan Ltd" } })) });
 if (three === "audiences records get") ok({ data: [{ recordId: 8801, fields: { sfdc_owner_id: "005SIM000000001AAA", deal_name: "Ptarmigan renewal" } }, { recordId: 8802, fields: { sfdc_owner_id: "005SIM000000002AAA" } }] });
 
 if (two === "users list") ok({ data: [{ id: "7", name: "Robin Quill", email: "robin@client.example", role: "workspace-admin" }] });

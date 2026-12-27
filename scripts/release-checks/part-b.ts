@@ -63,6 +63,12 @@ const BUILD_READS = ["client reps", "client audience map", "client sheet"];
 /** Every check but B10 that this build can run. */
 export const asksB = (has: (command: string) => boolean): string[] => Object.values(CHECKS_B).filter((c: Check) => c !== CHECKS_B.credits && (c !== CHECKS_B.build || BUILD_READS.some(has))).map((c) => c.id);
 
+/** A command as it is sent, but for the client's values in its filter: those are nobody's to read over a shoulder. */
+function hidden(c: string[], values: readonly string[]): string[] | string {
+  if (c.at(-2) !== "--filter") return c;
+  return shown([...c.slice(0, -1), JSON.stringify(JSON.parse(c.at(-1)!), (k, v) => (k === "value" && values.includes(v) ? `<value ${values.indexOf(v) + 1}>` : v))]);
+}
+
 /** The rows of a Salesforce query. Null when the answer holds none in the place gw's plans read. */
 const rows = (a: Answer): Obj[] | null => {
   const records = obj(obj(a.json).result).records;
@@ -352,6 +358,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     // With only a blank or two, one record that changes looks like a blank counted the other way.
     const ENOUGH = 5;
     const REPEATS = 2;
+    const TRIES = 3;
     const entities: EntityType[] = ["people", "companies"];
     const lists = await clay.asked(ran, entities.map((e) => ["audiences", "fields", "list", "--entity-type", e, "--include-system"]), { rows: true, note: "Clay's help names no cost for these reads, and this hasn't been tried live. B10 compares the balance." });
     const fields = lists.flatMap((a, i) => data(need(a, `list the fields of ${entities[i]}`)).filter((f) => /^[A-Za-z]\w*$/.test(id(f))).map((f) => ({ entity: entities[i]!, id: id(f), name: String(f.name ?? ""), type: String(f.dataType), own: !f.isSystemField })));
@@ -391,8 +398,27 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       return { select: selects[i]!, values, held: held.slice(0, MOST), whole: obj(values.json).truncated === false && held.length === own.length && held.length > 0 && held.length <= MOST };
     });
     // One whose every value can be counted, so that they add up to its filled records.
-    const { select, values, held: [held, ...others] = [], whole = false } = listed.find((l) => l.whole && !half(l.select)) ?? listed.find((l) => l.whole) ?? listed.find((l) => l.held.length) ?? listed[0] ?? {};
+    const { select, values, held: found = [], whole = false } = listed.find((l) => l.whole && !half(l.select)) ?? listed.find((l) => l.whole) ?? listed.find((l) => l.held.length) ?? listed[0] ?? {};
     const valueless = !!values && values.exitCode !== 0 && values.exitCode !== 2;
+    if (select && !valueless) {
+      // Clay's help doesn't name dropdowns for list-values. A record that isn't blank holds a value too.
+      if (!found.length) {
+        const [ids] = await clay.asked(ran, [["audiences", "records", "search-ids", "--query", `select from ${select.entity} where ${select.id} is_not_null`, "--limit", String(TRIES)]], { note: "Clay listed no value of it. A record that has one:" });
+        const some = ids!.exitCode === 0 && Array.isArray(obj(ids!.json).data) ? (obj(ids!.json).data as unknown[]).filter((x) => typeof x === "string" || typeof x === "number") : [];
+        const [records] = some.length ? await clay.asked(ran, [["audiences", "records", "get", "--entity-type", select.entity, "--ids", some.join(",")]], { rows: true, note: "Its value isn't shown:" }) : [];
+        const held = records ? data(records).map((r) => obj(r.fields)[select.id]).filter((v): v is string => typeof v === "string" && v !== "") : [];
+        found.push(...new Set(held));
+      }
+      // Counting by a value nobody has says nothing about NotEqual.
+      const tries = found.slice(0, TRIES).map((v) => ["audiences", "records", "search-count", "--entity-type", select.entity, "--filter", JSON.stringify(all(leaf(select.id, "Equal", v, select.entity)))]);
+      if (tries.length) await clay.agree(tries.map((c) => hidden(c, found)), "A value that somebody has. It stops at the first one:");
+      for (const [i, c] of tries.entries()) {
+        if (!(counted(clay.run(ran, c, { rows: true, hide: found })) > 0)) continue;
+        found.unshift(...found.splice(i, 1));
+        break;
+      }
+    }
+    const [held, ...others] = found;
     if (valueless) open.push(`the select field, because Clay didn't list its values (${said(values)})`);
     if (!select) open.push("on a select field, NotEqual null; NotEqual <value> alone; the two together, as #355 asks: not answered, because people and companies have no select field (try another client)");
 
@@ -421,16 +447,13 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const commands = (b: Batch) => [...ends(b), ...b.tests, ...ends(b)];
     const reads = batches.flatMap(commands);
     if (reads.length) {
-      // The commands as they are sent, but for the client's values: those are nobody's to read over a shoulder.
-      const names = new Map([held, ...others].flatMap((v, i) => (v === undefined ? [] : [[v, `<value ${i + 1}>`] as const])));
-      const hidden = (c: string[]) => (c.at(-2) !== "--filter" ? c : shown([...c.slice(0, -1), JSON.stringify(JSON.parse(c.at(-1)!), (k, v) => (k === "value" ? names.get(v) ?? v : v))]));
-      await clay.agree(reads.map(hidden), `The last question. These ${reads.length} counts then run without a stop. If records change while a field is counted, that field's counts are sent again, at most twice.${select ? ` Clay may refuse some on the select field: that is an answer too.${held === undefined ? "" : " Its values are shown as <value 1> and so on."}` : ""}`, ` It may repeat: ${reads.length * (1 + REPEATS)} reads at most.`);
+      await clay.agree(reads.map((c) => hidden(c, found)), `The last question. These ${reads.length} counts then run without a stop. If records change while a field is counted, that field's counts are sent again, at most twice.${select ? ` Clay may refuse some on the select field: that is an answer too.${held === undefined ? "" : " Its values are shown as <value 1> and so on."}` : ""}`, ` It may repeat: ${reads.length * (1 + REPEATS)} reads at most.`);
     }
     for (const b of batches) {
       for (let again = 0; ; again++) {
         b.answers = [];
         for (const c of commands(b)) {
-          b.answers.push(clay.run(ran, c, { rows: true, hide: [held, ...others].filter((v) => v !== undefined) }));
+          b.answers.push(clay.run(ran, c, { rows: true, ...(b.kind === "select" ? { hide: found } : {}) }));
           if (![0, 2].includes(b.answers.at(-1)!.exitCode)) break;
         }
         const n = b.answers.map(counted);
@@ -465,6 +488,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       return n[0]! < ENOUGH ? few : null;
     };
     const ODD = "its counts don't add up";
+    const ZERO = `Equal counts nobody by ${held === undefined ? "a made-up value, and Clay gave no real one" : "the values tried"}, so no value was really tested (try another client)`;
     const EITHER = "as many records are blank as it counted, so which ones it counted is unknown (try another client)";
     const compare = (type: "boolean" | "text", live: Record<string, boolean>) => {
       const kind = type === "boolean" ? "yes/no" : "text";
@@ -542,7 +566,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
           const why = asked.exitCode !== 0 ? "Clay refused a filter and gave no value it surely takes" : refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [8]);
           const rest = every - blank - equal;
           // With one value that everybody filled has, "nobody" is also what the right answer looks like.
-          const doubt = why ?? (rest === 0 && both === 0 ? "every filled record has the same value (try another client)" : both === rest && rest === blank ? EITHER : null);
+          const doubt = why ?? (rest === 0 && both === 0 ? "every filled record has the same value (try another client)" : both === rest && equal === 0 ? ZERO : both === rest && rest === blank ? EITHER : null);
           if (doubt) leave("the two together, as #355 asks", doubt);
           else if (both === rest) {
             good.push(`${pair}: Clay counts only those with another value, so it leaves out the blanks`);
@@ -578,7 +602,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
           bad.push(`NotEqual <value> alone: Clay refuses it (${said(c[1]!)}), and #355 needs it`);
           short.push("NotEqual <value> alone is REFUSED");
         } else {
-          const why = unsure ? "Clay refused a filter and gave no value it surely takes" : refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [3]);
+          const why = unsure ? "Clay refused a filter and gave no value it surely takes" : refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [3]) ?? (equal === 0 ? ZERO : null);
           const alone = why ? null : withBlanks(not, every - blank - equal, blank);
           if (alone === null || (!alone && not === blank)) leave("NotEqual <value> alone", why ?? (alone === null ? ODD : EITHER));
           else {

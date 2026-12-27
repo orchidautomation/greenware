@@ -208,7 +208,8 @@ export function shape(v: unknown, o: Hide = {}, key = "", depth = 0): unknown {
   if (v === null || typeof v === "boolean") return v;
   if (typeof v === "number") return !o.rows && NUMBER_KEYS.has(key) ? v : "<number>";
   if (typeof v === "string") return textShape(o.rows || (o.filter && key === "key") ? "" : key, v);
-  if (Array.isArray(v)) return depth > 9 ? "<list>" : [...v.slice(0, 2).map((x) => shape(x, o, key, depth + 1)), ...(v.length > 2 ? [`… ${v.length - 2} more`] : [])];
+  // A number in a list is a record's id, whatever the list is called.
+  if (Array.isArray(v)) return depth > 9 ? "<list>" : [...v.slice(0, 2).map((x) => (typeof x === "number" ? "<number>" : shape(x, o, key, depth + 1))), ...(v.length > 2 ? [`… ${v.length - 2} more`] : [])];
   if (typeof v !== "object") return "<unknown>";
   if (depth > 9) return "<object>";
   const named = o.named || NAMED_BY_CLIENT.has(key);
@@ -228,7 +229,7 @@ export function kept(a: { json?: unknown; error?: { code: string; message: strin
     const { code, details } = a.error;
     // Of any length, unlike the known words: these are values a refusal may repeat.
     const message = [...(o.hide ?? [])].filter((v) => v.trim()).sort((x, y) => y.length - x.length).reduce((m, v) => m.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped(v.trim())}(?![\\p{L}\\p{N}])`, "giu"), "<value>"), a.error.message);
-    return cut(JSON.stringify({ error: { code, message: o.screen ? scrub(unquoted(message), known).slice(0, 400) : "<on the screen only>", ...(details === undefined ? {} : { details: shape(details, o) }) } }));
+    return cut(JSON.stringify({ error: { code, message: o.hide && !o.hide.length ? "<not shown: it may name a value>" : o.screen ? scrub(unquoted(message), known).slice(0, 400) : "<on the screen only>", ...(details === undefined ? {} : { details: shape(details, o) }) } }));
   }
   return a.json === undefined ? "(no JSON)" : cut(JSON.stringify(shape(a.json, o)));
 }
