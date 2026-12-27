@@ -423,9 +423,9 @@ test("while a play's file can't be read, the header's credits say they leave it 
   expect(await frameNow()).not.toContain("without the damaged plays");
 });
 
-// One round per time the key reads the plan, about a hundred of them, so each case has a test and a time limit of its own.
-for (const damaged of [false, true]) {
-  test(`whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen${damaged ? ", beside a damaged play" : ""}`, async () => {
+// One round per time the key reads the plan, about 150 of them, so each case has two tests, one for every other read, each with a time limit of its own.
+for (const [damaged, first] of [[false, 1], [false, 2], [true, 1], [true, 2]] as const) {
+  test(`whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen${damaged ? ", beside a damaged play" : ""} (${first === 1 ? "odd" : "even"} reads)`, async () => {
     t = await factoryAtGateA();
     createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
     const kept = `${t.f.root}-kept`;
@@ -433,8 +433,8 @@ for (const damaged of [false, true]) {
     const seen = { opened: 0, again: 0 };
     let rewritten = true;
     try {
-      // The rewrite comes just before the nth time the key reads the plan, for every n there is.
-      for (let nth = 1; rewritten; nth++) {
+      // The rewrite comes just before the nth time the key reads the plan, for every other n there is.
+      for (let nth = first; rewritten; nth += 2) {
         fs.rmSync(t.f.root, { recursive: true });
         fs.cpSync(kept, t.f.root, { recursive: true });
         const plan = file("p-01", "plan.md");
