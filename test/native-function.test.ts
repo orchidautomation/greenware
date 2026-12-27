@@ -409,13 +409,30 @@ test("a function's Verify can't pass on a member real Clay would fail, by its ro
   expect(refused.stage).toBe("verify");
   expect(refused.attempts.at(-1)!.errors.join(" ")).toMatch(/only simulated Clay completed "Normalize domain"\. REAL CLAY WOULD FAIL THIS STEP/);
 
+  // Started by hand, node tests alone count its members as tested, and the graph check itself would pass.
+  startedByHand(ref);
   const byNodeTest: Runner = { name: "node tests", async runStage(ctx) {
-    const done = await runner.runStage(ctx);
+    const done = await graphCheckVerify(ref, ["--mode", "full"]).runStage(ctx);
     const b = json(ref, "build.json");
     for (const n of b.nodes) expect(clayx(["workflows", "nodes", "test", b.workflowId, n.id, "--inputs", "{}"], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "verify", play: ref }).exitCode).toBe(0);
     return done;
   } };
   const again = await runCurrentStage(t.f, ref, { runner: byNodeTest });
   expect(again.stage).toBe("verify");
-  expect(again.attempts.at(-1)!.errors.join(" ")).toContain("REAL CLAY WOULD FAIL THIS STEP");
+  expect(again.attempts.at(-1)!.errors.join(" ")).toMatch(/^Verify can't count a function group member as tested: .*REAL CLAY WOULD FAIL THIS STEP/);
+}, 60_000);
+
+test("a function can't leave Build with a record's link on Salesforce's sign-in address (ORCHID-782)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  const links: Runner = { name: "sign-in links", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const code = 'def handler(context):\n    return {"domain": (context.get_input("crm") or "https://login.salesforce.com") + "/" + context.get_input("domain")}';
+    for (const args of [["update", b.workflowId, b.nodes[0].id, "--input", JSON.stringify({ code })], ["get", b.workflowId, b.nodes[0].id]]) expect(clayx(["workflows", "nodes", ...args], { factory: t.f, client: loadClient(t.f, "acme"), mode: "twin", stage: "build", play: ref }).exitCode).toBe(0);
+    return built;
+  } };
+  const p = await runCurrentStage(t.f, ref, { runner: links });
+  expect(p.stage).toBe("build");
+  expect(p.attempts.at(-1)!.errors).toEqual([expect.stringMatching(/^"Normalize domain" makes a record's link on Salesforce's sign-in address/)]);
 }, 60_000);

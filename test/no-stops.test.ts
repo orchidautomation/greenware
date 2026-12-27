@@ -212,6 +212,22 @@ describe("a Build that needs a connection", () => {
     expect(seen).toHaveLength(4);
   });
 
+  test("Build can't leave a step that falls back to Salesforce's sign-in address for a record's link (ORCHID-782)", async () => {
+    t = tempFactory();
+    const ref = await atGateA(planWith(owed));
+    approveA(ref);
+    const build: Stage = async (ctx) => {
+      const r = await buildWithSettings()(ctx);
+      const b = json(ctx.dir, "build.json");
+      const id = b.nodes.find((n: { name: string }) => n.name === "Pick channel").id as string;
+      const code = 'def handler(context):\n    why = context.get_input("why")\n    base = context.get_input("crm") or "https://login.salesforce.com"\n    return {"outcome": why or base + "/" + context.get_input("id")}';
+      for (const args of [["update", b.workflowId, id, "--input", JSON.stringify({ code })], ["get", b.workflowId, id]]) expect(clayx(["workflows", "nodes", ...args], { factory: t.f, client: loadClient(t.f, "acme"), stage: "build", play: ctx.play, mode: "twin" }).exitCode).toBe(0);
+      return r;
+    };
+    expect((await advance(t.f, ref, { runner: runner({ build }), maxSteps: 1 })).stage).toBe("build");
+    expect(loadPlay(t.f, ref).attempts.at(-1)!.errors.filter((e) => e.includes("sign-in"))).toEqual([expect.stringMatching(/^"Pick channel" makes a record's link on Salesforce's sign-in address/)]);
+  });
+
   test("a stop on a value they owe is refused by either report, whatever kind it claims", async () => {
     t = tempFactory();
     const ref = await atGateA(planWith(owed));
