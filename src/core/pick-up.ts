@@ -22,6 +22,7 @@ import { loadQuestions, openQuestions, syncQuestionsMd } from "./questions.ts";
 import { quoteArg } from "./reasons.ts";
 import { Approval, type PlayState } from "./schemas.ts";
 import { shownBack } from "./secrets.ts";
+import { hiddenIn } from "./kept-addresses.ts";
 import { pendingBuildTodos } from "./setup.ts";
 import { MAX_DEAD_MS } from "./wait-out.ts";
 
@@ -219,7 +220,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
     needsHuman: true,
     reason: `Greenware was stopped before it finished ${command === "reject" ? "rejecting" : "reopening"} Gate ${gate}: this is the same decision again, in the words on record`,
   });
-  const words = (a: Approval) => quoteArg((a.comment ?? "").trim());
+  const words = (a: Approval) => quoteArg(hiddenIn(f, play, (a.comment ?? "").trim()));
   const here = decidedHere(f, play);
   if (here?.decision === "rejected" && !here.voided && here.by !== GW && !REOPENED.test(here.comment ?? "") && run().state !== "live") {
     const { to, rows, approve, asIs } = here.sentBack ?? {};
@@ -232,7 +233,7 @@ export function pickUpStep(f: Factory, play: PlayState, inspected?: RunInspectio
     for (const s of order.slice(0, Math.max(at, 0)).reverse()) {
       const a = s.gate ? loadApproval(f, play, s.gate) : null;
       const said = a && a.decision === "rejected" && !a.voided && a.by !== GW ? REOPENED.exec(a.comment ?? "")?.[1] : undefined;
-      if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(said)}${a!.sentBack?.approve ? " --approve" : ""}${a!.sentBack?.asIs ? " --as-is" : ""}`);
+      if (said) return again("reopen", s.gate!, ` --comment ${quoteArg(hiddenIn(f, play, said, true))}${a!.sentBack?.approve ? " --approve" : ""}${a!.sentBack?.asIs ? " --as-is" : ""}`);
     }
   }
   return null;

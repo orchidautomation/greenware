@@ -127,7 +127,7 @@ test("the person's words never reach the approval, the event log, the feedback o
   expect(JSON.stringify(readEvents(t.f, REF))).not.toContain("Riley");
 });
 
-test("an approval refused for a consent it lacks prints a command that keeps what was said about the rep", () => {
+test("an approval refused for a consent it lacks prints a command with the rep in it, and a blank for the address", () => {
   edit("prereqs.json", (s) => JSON.stringify({ ...JSON.parse(s), external: [{ key: "crm.attio", what: "Connect Attio in Clay", neededBy: "build", reason: "connection_missing", connection: "Attio" }] }));
   let said = "";
   try {
@@ -136,7 +136,8 @@ test("an approval refused for a consent it lacks prints a command that keeps wha
     said = (e as Error).message;
   }
   // Nothing was saved, so "use-the-list" alone would approve a list without them.
-  expect(said).toContain(`--comment "1: Riley Novak, ${EMAIL}, active" --ack-todo crm.attio`);
+  expect(said).toContain(`--comment "1: Riley Novak, <the same address>, active" --ack-todo crm.attio`);
+  expect(said).not.toContain(EMAIL);
   expect(said).not.toContain("use-the-list");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect(loadApproval(t.f, REF, "A")).toBeNull();
@@ -145,8 +146,8 @@ test("an approval refused for a consent it lacks prints a command that keeps wha
 test("an answer that can't be used approves nothing and saves nothing", () => {
   for (const [comment, why] of [
     ["1: Riley Novak", "the work email is missing"], ["1: left, Pat Osei takes over", "isn't on the rep list"], [`1: Riley Novak, ${EMAIL} | Pat Osei, pat@acme.example`, "names 2 people"],
-    [`1: Riley Novak, ${EMAIL}; ask riley@home.example too`, "nowhere else in an approval"], [`1: Riley Novak, ${EMAIL}; Riley Novak is great`, "nowhere else in an approval"],
   ] as const) expect(() => approve(comment)).toThrow(why);
+  expect(() => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: `1: Riley Novak, ${EMAIL}, active; ask riley@home.example too` })).toThrow("have an email address");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect(loadPlay(t.f, REF).stage).toBe("gate_a");
   expect(loadApproval(t.f, REF, "A")).toBeNull();
@@ -200,7 +201,7 @@ test("what a rep's words are read as is shown before anything is saved, on every
   const plain = () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: typed });
   expect(plain).toThrow(reads);
   // The printed command says all of it, so --as-is can't confirm what was never shown.
-  expect(plain).toThrow(`--comment "1: Sam Idris moved on, ${EMAIL}, active"`);
+  expect(plain).toThrow(`--comment "1: Sam Idris moved on, <the same address>, active"`);
   expect(() => approve(typed)).toThrow(`${reads}. Nothing was approved yet. If that is right, answer with it in full: "1: Sam Idris moved on, ${EMAIL}, active"`);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   // The popup and the board show the same, and "as is" there is a yes to what was shown.
@@ -230,7 +231,7 @@ test("an answer about an owner the question doesn't name is refused, not saved",
 });
 
 test("picking an option keeps names and addresses out of the approval too, and so does an answer that was set aside", () => {
-  for (const rest of [`ask ${EMAIL} first`, "write to someone@home.example"]) expect(() => approve(`1: hold-their-accounts; ${rest}`)).toThrow("nowhere else in an approval");
+  for (const rest of [`ask ${EMAIL} first`, "write to someone@home.example"]) expect(() => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment: `1: hold-their-accounts; ${rest}` })).toThrow("has an email address");
   expect(loadApproval(t.f, REF, "A")).toBeNull();
   // Typed in the popup, then replaced by an option before approving.
   const first = holdWords(shown(`1: Riley Novak, ${EMAIL}`));

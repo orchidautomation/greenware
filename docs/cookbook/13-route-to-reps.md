@@ -125,7 +125,15 @@ To have those accounts split like the ones nobody owns, change the list or the p
 
 The names and emails go to the client's list and nowhere else. The approval on record says only `1: use-the-list`.
 
-A rejection saves nobody on the list, and its comment is kept in the play, which is committed. So `gw reject` leaves out a line that only says who a rep is, shows you that line, and keeps every other one. When one line says who a rep is and something else, nothing is rejected: you get a command that keeps the reason alone. A name in a sentence of yours stays in it. The `gw reject` command a refusal prints never has the names in it.
+A rejection saves nobody on the list, and its comment is kept in the play, which is committed. While Gate A's question about the reps is open, `gw` doesn't save a comment with an email address on its own judgment. It shows you the line and asks once whether the address belongs there:
+
+```text
+Nothing was rejected, and nothing was saved: "Send alerts to ops@acme.example" has an email address, and the question about who acme's reps are (2) is open. A rep's details belong on the client's own rep list, not in the play's history, which goes to git.
+Does the address belong there, and in git with the play? [y/N] › y
+✓ Rejected Gate A for acme/lookalikes-01: back to Plan with your comment
+```
+
+Without a terminal, `--as-is` is that yes. For a rep, answer no and put them on the list with `gw client reps`. A comment without an address is kept as you typed it. [All of the rule](/reference/cli#an-email-address-in-your-words).
 
 ### When the list changes later
 

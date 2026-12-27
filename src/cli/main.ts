@@ -123,6 +123,7 @@ Run and watch
   gw inbox --hook
       internal: the Claude Code plugin's line at session start
   gw inbox ack|snooze <key> --reason '<why>' [--for 3d] [--not-a-secret]
+        [--as-is]
       hide an item until its facts change
       (a new failure, another snapshot, more spend); snooze also ends after
       --for (h, d or w; default 1d). Keys: gw inbox --json
@@ -167,7 +168,8 @@ Run and watch
 
 Decide
   gw answer <client>/<play> <Qn> '<answer>' [--standing] | --defaults
-        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
+        [--expect <print>] [--not-a-secret] [--as-is] [--no-run | --detach]
+        [--json]
       answer a play's questions
       "-", "default", "skip" or "you decide" take the question's default;
       "idk" or "ask the client" leave it open and print a line to forward;
@@ -175,14 +177,17 @@ Decide
       be changed while Clarify waits (the old one stays in questions.json);
       --standing: holds for every later play of the client. --not-a-secret (here
       and on every command that keeps your words): you read what gw took for a
-      password, and it isn't one; a known key is always refused. An answer to a
+      password, and it isn't one; a known key is always refused. --as-is (here
+      and on approve, reject, reopen, stop and inbox): an email address gw asked
+      about belongs in your words, and in git with them. An answer to a
       question that changed since gw last showed it is refused, with the new
       question and the --expect that answers it. Once the play's idea was read
       again, every answer needs --expect: gw questions prints it. A
       dash-leading answer goes after --:
       gw answer <ref> Q2 -- '-5 only'
   gw answer <client>/<play> reading '<what it should be>'
-        [--expect <print>] [--not-a-secret] [--no-run | --detach] [--json]
+        [--expect <print>] [--not-a-secret] [--as-is] [--no-run | --detach]
+        [--json]
       correct how the agent read your idea
       (while Clarify waits on you, or at Gate A): Decompose runs again, in the
       background, so the deliverable, blueprint and destinations are recomputed.
@@ -220,7 +225,7 @@ Decide
       Without it, B counts the last review somebody opened, and refuses once,
       showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment 'what to change'
-        [--approve [--as-is] | --to <stage>] [--rows <ids>] [--expect <print>]
+        [--approve | --to <stage>] [--as-is] [--rows <ids>] [--expect <print>]
         [--not-a-secret] [--no-run | --detach] [--json]
       send a gate back with what to change
       To Plan (workflow A), Spec (segment/function A) or Build (B). --to picks
@@ -251,7 +256,7 @@ Decide
       shows which were accepted, which were sent to Build, and which a later
       passing run confirmed fixed
   gw reopen <client>/<play> --gate A|B --comment '...'
-        [--approve [--as-is]] [--expect <print>] [--looked <code>]
+        [--approve] [--as-is] [--expect <print>] [--looked <code>]
         [--not-a-secret] [--no-run | --detach] [--json]
       void a passed gate from a blocked, manual or stopped play
       Back to the revision stage with your rulings as feedback. --approve
@@ -291,7 +296,8 @@ Decide
       shows what changed in Clay since, then asks. Refused while a play that
       would start holds an old opt-out list. --yes answers the prompt, at a
       terminal only
-  gw stop <client>/<play> --comment 'why' [--force] [--not-a-secret] [--json]
+  gw stop <client>/<play> --comment 'why' [--force] [--not-a-secret] [--as-is]
+        [--json]
       take a play off the active board
       (gw retry resumes it); --force stops a live run
 
@@ -1346,7 +1352,9 @@ async function main(argv: string[], io: Io): Promise<number> {
         if (item.damaged) throw new FactoryError(`${item.play} can't be hidden while it is damaged: nobody can see what it needs. ${item.title}. Run gw doctor for the file and how to put it back.`);
         const untilMs = action === "snooze" ? parseDuration(p.str("for") ?? "1d") : undefined;
         if (action === "ack" && p.str("for") !== undefined) throw new UsageError("--for goes with snooze: gw inbox snooze <key> --for 3d --reason \"…\"");
-        const ack = acknowledge(f, item, reason, { untilMs, vouched: vouchedWords(p, rest, { subject: action, others: [key, item.client, p.str("for") ?? ""] }) });
+        const { askingOfAddresses } = await import("./person.ts");
+        const ack = await askingOfAddresses((address) => acknowledge(f, item, reason, { untilMs, vouched: { ...vouchedWords(p, rest, { subject: action, others: [key, item.client, p.str("for") ?? ""] }), address: p.bool("as-is") || address } }));
+        if (!ack) return 1;
         if (io.json) {
           io.emit({ command: `inbox ${action}`, key, ack });
           return 0;
@@ -1716,8 +1724,11 @@ async function main(argv: string[], io: Io): Promise<number> {
       let then: string | null = null;
       /** What was saved, read back whole: a shell changes some characters before gw runs ("$50M" in double quotes). */
       let kept: Words = {};
+      const { askingOfAddresses } = await import("./person.ts");
+      const asIs = p.bool("as-is");
       try {
         if (p.bool("defaults")) {
+          if (asIs) throw new UsageError("--as-is keeps an email address in an answer you typed; it doesn't go with --defaults.");
           if (p.bool("standing")) throw new UsageError("--standing marks one typed answer; it doesn't go with --defaults.");
           if (p.positional.length > 1) {
             throw new UsageError(`--defaults takes every open question's default, so it takes no question or answer (got ${hideSecrets(p.positional).slice(1).map((x) => JSON.stringify(x === null ? "…" : shownBack(x))).join(" ")}). One question: gw answer ${refString(ref)} ${questionIds(f, ref).find((q) => q === p.positional[1]!.toUpperCase()) ?? "<Qn>"} -`);
@@ -1728,7 +1739,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         } else if (p.positional[1]?.toLowerCase() === "reading") {
           const { correctReading, ReadingConfirmed } = await import("../core/gates.ts");
           try {
-            correctReading(f, ref, need(p.text() || undefined, "the correction"), vouched(ref), expect === undefined ? undefined : { print: expect, named: true });
+            if (!(await askingOfAddresses((address) => (correctReading(f, ref, need(p.text() || undefined, "the correction"), { ...vouched(ref), address: asIs || address }, expect === undefined ? undefined : { print: expect, named: true }), true)))) return 1;
             said = done(`Recorded your correction of how the agent read ${name}`);
             kept = { correction: p.text().trim() };
             then = "Decompose reads the idea again with it, in the background. Clarify may then ask other questions: read them before you answer any.";
@@ -1743,7 +1754,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           const text = p.text();
           const byDefault = takesDefault(text);
           if (p.bool("standing") && byDefault) throw new UsageError("--standing marks the person's own words as holding for every later play; the default can't be standing.");
-          answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: vouched(ref), expect });
+          if (!(await askingOfAddresses((address) => answerQuestion(f, ref, id, byDefault ? null : need(text || undefined, "answer text (or - for the default)"), { standing: p.bool("standing"), vouched: { ...vouched(ref), address: asIs || address }, expect })))) return 1;
           recorded = [id];
           const stored = loadQuestions(f, ref)?.questions.find((q) => q.id === id);
           if (stored?.answeredBy === "human" && stored.answer) kept = { answer: stored.answer };
@@ -1811,13 +1822,13 @@ async function main(argv: string[], io: Io): Promise<number> {
       let covered: string | undefined;
       let ledger: string[] | undefined;
       try {
-        const { asPerson } = await import("./person.ts");
-        const decided = await asPerson((agreed) => decideGate(f, ref, {
+        const { askingOfAddresses, asPerson } = await import("./person.ts");
+        const decided = await askingOfAddresses((address) => asPerson((agreed) => decideGate(f, ref, {
           agreed,
           gate,
           decision: cmd === "approve" ? "approved" : "rejected",
           comment: p.str("comment"),
-          vouched: vouched(ref),
+          vouched: { ...vouched(ref), address },
           waiveFieldBudget: cmd === "approve" ? p.str("waive-field-budget") : undefined,
           waiveFieldMap: cmd === "approve" ? p.str("waive-field-map") : undefined,
           approveReplan: cmd === "reject" && p.bool("approve"),
@@ -1842,7 +1853,7 @@ async function main(argv: string[], io: Io): Promise<number> {
           maxFanout: cmd === "approve" ? p.int("max-fanout") : undefined,
           expectedArtifactHash: cmd === "approve" ? p.str("expect") : undefined,
           readFrom: cmd === "reject" ? readFrom(p.str("expect"), gate) : undefined,
-        }));
+        })));
         if (!decided) return 1;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
@@ -1889,7 +1900,9 @@ async function main(argv: string[], io: Io): Promise<number> {
       const comment = need(p.str("comment"), '--comment "<rulings>"');
       let answers: AnswerRuling[] | undefined;
       try {
-        reopenGate(f, ref, { gate, comment, vouched: vouched(ref), readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), looked: p.str("looked"), answered: (a) => void (answers = a) });
+        const { askingOfAddresses } = await import("./person.ts");
+        const reopened = await askingOfAddresses((address) => (reopenGate(f, ref, { gate, comment, vouched: { ...vouched(ref), address }, readFrom: readFrom(p.str("expect"), gate), approve: p.bool("approve"), asIs: p.bool("as-is"), looked: p.str("looked"), answered: (a) => void (answers = a) }), true));
+        if (!reopened) return 1;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }
@@ -1927,7 +1940,10 @@ async function main(argv: string[], io: Io): Promise<number> {
       let left = ""; // what a forced stop could not end
       let copy: PlayRef | undefined; // a play its unfinished move had made for another client
       try {
-        play = stopPlay(f, ref, { comment, force: p.bool("force"), vouched: vouched(ref), alsoStopped: (x) => void (copy = x), unsignalled: (why) => void (left = why) });
+        const { askingOfAddresses } = await import("./person.ts");
+        const stopped = await askingOfAddresses((address) => stopPlay(f, ref, { comment, force: p.bool("force"), vouched: { ...vouched(ref), address: p.bool("as-is") || address }, alsoStopped: (x) => void (copy = x), unsignalled: (why) => void (left = why) }));
+        if (!stopped) return 1;
+        play = stopped;
       } catch (e) {
         return refused(f, io, ref, e, p.typed);
       }

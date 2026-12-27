@@ -18,6 +18,7 @@ import { ledgerNotes } from "../core/ledger-notes.ts";
 import { PersonNeeded } from "../core/live-lists.ts";
 import { isHeld } from "../core/hold.ts";
 import { buildsFunction, stageDef } from "../core/pipeline.ts";
+import { AddressError, KEEP_ADDRESS } from "../core/kept-addresses.ts";
 import { findSecrets, holdsSecret, refuseSecrets, SecretError, type Vouched, whatAndWhere } from "../core/secrets.ts";
 import { askLines, withConsents } from "../core/gate-asks.ts";
 import { type ApprovalStep, StepNeeded } from "../core/setup.ts";
@@ -119,7 +120,8 @@ async function askAtGate(r: Asker, prompt: string, about: Drawn, again: boolean,
 
 /**
  * Has `take` read words a person typed. Words gw refuses come back on the line to be edited, so they are never lost; Esc
- * or an empty line gives them up. What only looks like a password goes on when the person says so, as with `gw idea`.
+ * or an empty line gives them up. What only looks like a password goes on when the person says so, as with `gw idea`, and
+ * so does an address that may be a rep's.
  */
 async function wordsTaken<T>(r: Asker, prompt: string, typed: string, take: (words: string, vouched: Vouched) => T): Promise<{ words: string; vouched: Vouched; taken: T } | null> {
   let [words, vouched]: [string, Vouched] = [typed, {}];
@@ -127,21 +129,34 @@ async function wordsTaken<T>(r: Asker, prompt: string, typed: string, take: (wor
     try {
       return { words, vouched, taken: take(words, vouched) };
     } catch (e) {
-      if (!(e instanceof SecretError || e instanceof WordsError)) throw e;
+      if (e instanceof AddressError) {
+        if (await addressBelongs(r, e)) {
+          vouched = { ...vouched, address: [...(Array.isArray(vouched.address) ? vouched.address : []), ...e.lines] };
+          continue;
+        }
+      } else if (!(e instanceof SecretError || e instanceof WordsError)) throw e;
       const secrets = e instanceof SecretError ? findSecrets(words) : [];
       if (secrets.length && !vouched.notASecret && !secrets.some((x) => x.certain)) {
         say(`That looks like it holds ${whatAndWhere(secrets)}, so nothing was saved yet. Everything typed here reaches the agents, and git if you commit the play.`, red);
         if (isYes(await r.question("Is it safe to save as it is? [y/N] › "))) {
-          vouched = { notASecret: true };
+          vouched = { ...vouched, notASecret: true };
           continue;
         }
-      } else say(`Not saved: ${e.message.split("\nnext:")[0]}`, red);
+      } else if (!(e instanceof AddressError)) say(`Not saved: ${e.message.split("\nnext:")[0]}`, red);
       say("Your words are on the line again, to change; Esc gives them up.", dim);
       const next = ((await r.question(prompt, { text: words })) ?? "").trim();
       if (!next) return null;
       [words, vouched] = [next, {}];
     }
   }
+}
+
+/** One question about an address gw doesn't save on its own judgment: only y keeps it. */
+async function addressBelongs(r: Asker, e: AddressError): Promise<boolean> {
+  say(e.why, red);
+  if (isYes(await r.question(KEEP_ADDRESS))) return true;
+  say(e.onList, dim);
+  return false;
 }
 
 /** Once they are saved: that a person said words hold no secret, and which they were. Never the words. */
@@ -550,10 +565,20 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
       };
       /** Words of this play that a person said hold no secret: they go into the decision that way. */
       let vouched: Vouched = {};
+      const addressed = (): readonly string[] => (Array.isArray(vouched.address) ? vouched.address : []);
       const taken = async (prompt: string, words: string, rejecting = false): Promise<string | undefined> => {
         const read = words ? await wordsTaken(r, prompt, words, readWords(rejecting)) : null;
-        if (read?.vouched.notASecret) vouched = read.vouched;
+        if (read?.vouched.notASecret) vouched = { ...vouched, ...read.vouched };
         return read?.words;
+      };
+      /** What was typed after approve, once an address in it is one the person says belongs there. */
+      const readAtGate = async (typed: string, held?: HeldWords) => {
+        for (;;) {
+          const words = approvalWords(f, play, gate, typed, held, addressed());
+          if (!words || !("address" in words)) return words;
+          if (!(await addressBelongs(r, words.address))) return "left" as const;
+          vouched = { ...vouched, address: [...addressed(), ...words.address.lines] };
+        }
       };
       const reason = async (prompt: string) => taken(prompt, ((await r.question(prompt)) ?? "").trim());
       // A refused decision (a bare acknowledgement as a reason, say) is shown and the play stays at its gate.
@@ -589,7 +614,8 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           if (choice === "set-aside") return go("approve", held);
           if (typeof choice === "object") {
             // Read with the answers before it, as on the board: it replaces an earlier one to the same decision. What still doesn't hold is refused again.
-            const now = approvalWords(f, play, gate, choice.more, held);
+            const now = await readAtGate(choice.more, held);
+            if (now === "left") return leave();
             if (now && "refused" in now) return onWords(now.refused, now.before);
             if (now && "refusal" in now) {
               refused = true;
@@ -608,6 +634,14 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         } catch (e) {
           if (!(e instanceof FactoryError)) throw e;
           if (e instanceof WordsRefused) return onWords(e, before);
+          if (e instanceof AddressError) {
+            if (!(await addressBelongs(r, e))) {
+              say(`Your words: "${oneLine([d.comment, d.waiveGold, d.acceptFailed, d.acceptUnverified].filter((x) => x).join("; "))}"`, dim);
+              return leave();
+            }
+            vouched = { ...vouched, address: [...addressed(), ...e.lines] };
+            return decide(d, before);
+          }
           if (e instanceof StepNeeded && e.step) {
             const given = await askStep(e.step);
             return given ? decide({ ...d, ...given }, before) : undefined;
@@ -787,7 +821,12 @@ export async function gatesPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           reply = { ...reply, d: "approve" };
           break;
         }
-        const words = approvalWords(f, play, gate, reply.raw, held);
+        const words = await readAtGate(reply.raw, held);
+        if (words === "left") {
+          leave();
+          decided = true;
+          break;
+        }
         if (words && "refused" in words) {
           const e = words.refused;
           held = holdWords(e, words.before);

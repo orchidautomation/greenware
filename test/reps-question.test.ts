@@ -1,22 +1,27 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { testRender } from "@opentui/solid";
 import { createComponent } from "solid-js";
+import { askingOfAddresses } from "../src/cli/person.ts";
 import { renderReps } from "../src/cli/client-reps.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { BUILT_GRAPH, writeBuiltGraph } from "../src/core/built-graph.ts";
-import { advance } from "../src/core/engine.ts";
+import { advance, stopPlay } from "../src/core/engine.ts";
 import { clientDir, type Factory, loadFactory, PACKAGE_ROOT } from "../src/core/factory.ts";
 import { gateAList, noteAudienceChanges } from "../src/core/gate-asks.ts";
 import { decisionErrors, gateDecisions } from "../src/core/gate-decisions.ts";
-import { decideGate, GATE_ARTIFACTS, type GateDecision, gateHash, loadApproval, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
+import { correctReading, decideGate, GATE_ARTIFACTS, type GateDecision, gateHash, loadApproval, reopenGate, reviewGate, ruledAtGateA } from "../src/core/gates.ts";
+import { acknowledge } from "../src/core/inbox-acks.ts";
+import { listInbox } from "../src/core/inbox.ts";
+import { AddressError } from "../src/core/kept-addresses.ts";
 import { leasePath } from "../src/core/lease.ts";
 import { appendEvent, createPlay, loadPlay, playDir, readEvents, savePlay } from "../src/core/play.ts";
 import { repsBasis, repsGateLines, repsGraphErrors } from "../src/core/play-reps.ts";
-import { acceptAllDefaults } from "../src/core/questions.ts";
+import { acceptAllDefaults, answerQuestion, loadQuestions, questionPrint } from "../src/core/questions.ts";
+import { linesOf } from "../src/core/reasons.ts";
 import { followReps } from "../src/core/reps-question.ts";
 import { FIND_NODE, type FoundOwner, loadReps, namelessLine, readRep, type RepsRecord, saveReps, WHO_NODE, whoCode } from "../src/core/reps.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
@@ -257,7 +262,7 @@ const committed = () => {
 };
 
 /** The board, with these words typed into its box for a rejection. */
-async function boardRejects(gate: "A" | "B", words: string): Promise<string> {
+async function boardRejects(gate: "A" | "B", words: string, reply?: string): Promise<string> {
   const s = await testRender(() => createComponent(App, { factory: t.f, refreshMs: 60_000, links: false, actions: { kick: () => {}, retry: () => {}, quit: () => {} } } as never), { width: 230, height: 90 });
   const draw = async () => { for (let i = 0; i < 3; i++) await s.renderOnce(); return s.captureCharFrame(); };
   try {
@@ -266,6 +271,11 @@ async function boardRejects(gate: "A" | "B", words: string): Promise<string> {
     expect(await draw()).toContain(`Gate ${gate}`);
     await s.mockInput.typeText(words);
     s.mockInput.pressEnter();
+    if (reply !== undefined) {
+      expect(await draw()).toContain("Keep the address?");
+      await s.mockInput.typeText(reply);
+      s.mockInput.pressEnter();
+    }
     return (await draw()).replace(/[│┃]/g, " ").replace(/\s+/g, " ");
   } finally {
     s.renderer.destroy();
@@ -279,7 +289,7 @@ const REJECTS: Record<string, (gate: "A" | "B", words: string) => Promise<string
 };
 const RILEY = `${OWNERS[0]} = Riley Novak, riley@acme.example, active`;
 const LONG = "The wait between the steps is too long, cut it to 3 days";
-/** Answers about a rep in ways gw can't read whole, each with an address. */
+/** Answers about a rep in ways a person types them, each with an address. */
 const UNREAD = [
   "2: Riley Novak riley@acme.example active", "2: Riley Novak (riley@acme.example)", `2: ${OWNERS[0]} is Riley Novak, riley@acme.example, active`, "2: Riley Novak - riley@acme.example - active",
   "2: Riley Novak, email riley@acme.example, active", `${OWNERS[0]} = Riley Novak riley@acme.example active`, "2. Riley Novak <riley@acme.example> active", "client-reps: riley@acme.example is Riley Novak",
@@ -291,92 +301,246 @@ const CUT = "Cut the wait to 3 days";
 /** Everything the play keeps, its scratch included. */
 const kept = () => spawnSync("grep", ["-rl", "Riley Novak", dir()], { encoding: "utf8" }).stdout;
 
-for (const [surface, reject] of Object.entries(REJECTS)) {
-  test(`${surface}: a rejection keeps every reason, whoever it is about, and never drops a word unsaid`, async () => {
-    const fresh = readFileSync(join(dir(), "state.json"), "utf8");
-    // Each is the person's reason, though it starts like an answer about a rep.
-    for (const [gate, words] of [
-      ["A", `${OWNERS[0]}: leave this owner out, it is a house account; Make the message shorter`],
-      ["A", `${OWNERS[0]}: leave this owner out, it is a house account`],
-      ["A", "2: Use Account Owner, not deal owner"],
-      ["B", `${OWNERS[0]}: these rows were held, though this owner is on the list; Test more rows`],
-    ] as const) {
-      writeFileSync(join(dir(), "state.json"), fresh);
-      if (gate === "B") {
-        // A rejection reads none of them: they only have to be there.
-        for (const x of GATE_ARTIFACTS.B) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
-        savePlay(t.f, { ...play(), stage: "gate_b" });
-      }
-      const said = await reject(gate, words);
-      expect([words, said.includes("Left out"), loadApproval(t.f, REF, gate)?.comment?.split(/\n|; /)]).toEqual([words, false, words.split("; ")]);
-      for (const w of words.split("; ")) expect(committed()).toContain(w);
+/** A play at the gate with nothing decided, again. */
+function again(): void {
+  cpSync(join(playDir(atGate, REF)), dir(), { recursive: true, force: true });
+  for (const x of ["approvals", "feedback"]) rmSync(join(dir(), x), { recursive: true, force: true });
+  rmSync(join(clientDir(t.f, "acme"), "reps"), { recursive: true, force: true });
+  cpSync(join(clientDir(atGate, "acme"), "reps"), join(clientDir(t.f, "acme"), "reps"), { recursive: true });
+}
+const reject = (comment: string, more: Partial<GateDecision> = {}) => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment, ...more });
+/** Every address in what the play or git keeps, whatever its case or its sign. */
+const ADDRESSED = /(?:riley|zoe|ops)\s*[@＠]/i;
+const commands = (said: string) => [...said.matchAll(/\bgw (?:approve|reject|reopen|stop|answer|idea) [^\n]*/g)].map((m) => m[0]).join("\n");
+const NOTHING = [null, "gate_a", false] as const;
+const state = () => [loadApproval(t.f, REF, "A"), play().stage, ADDRESSED.test(committed())];
+
+for (const [surface, rejects] of Object.entries(REJECTS)) {
+  test(`${surface}: words without an address are kept as typed, and one with an address asks the person once`, async () => {
+    // Each is the person's reason, though it starts like an answer about a rep, or names one.
+    for (const words of [`${OWNERS[0]}: leave this owner out, it is a house account; Make the message shorter`, "2: Zoe Quist, left. Ask for fewer owners", `Riley Novak said the wait is too long`]) {
+      again();
+      const said = await rejects("A", words);
+      expect([words, said.includes("email address"), loadApproval(t.f, REF, "A")?.comment?.split(/\n|; /)]).toEqual([words, false, words.split("; ")]);
     }
 
-    // An answer and a reason in one line: nothing is recorded, the line is shown, and the command it prints keeps the reason alone.
-    writeFileSync(join(dir(), "state.json"), fresh);
-    rmSync(join(dir(), "approvals"), { recursive: true, force: true });
-    const said = await reject("A", `2: ${RILEY}. ${LONG}`);
-    for (const x of ["Nothing was rejected, and nothing was saved", `"2: ${RILEY}. ${LONG}" says who a rep is and something else, as far as Greenware can tell`, "Give the reason on a line of its own"]) expect(said).toContain(x);
-    expect([loadApproval(t.f, REF, "A"), play().stage, kept()]).toEqual([null, "gate_a", ""]);
-    // The board breaks its lines inside a word at a hyphen, so spaces don't count.
-    const command = `gw reject acme/p-01 --gate A${surface === "gw reject" ? " --no-run" : ""} --comment "${LONG}"`;
-    expect(said.replace(/\s/g, "")).toContain(command.replace(/\s/g, ""));
-    // Without --no-run it would go on to Plan, which writes another plan.
-    type(surface === "gw reject" ? command : `${command} --no-run`);
-    expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: LONG });
-
-    // An answer gw can't read whole is shown the same way, beside a reason or alone. An address in a reason of its own is the person's.
-    rmSync(join(dir(), "approvals"), { recursive: true, force: true });
-    writeFileSync(join(dir(), "state.json"), fresh);
-    for (const line of UNREAD) {
-      const said = (await reject("A", `${line}; ${CUT}`)).replace(/\s/g, "");
-      for (const x of ["Nothing was rejected, and nothing was saved", `"${line}" says who a rep is`, `--comment "${CUT}"`, "If it names no rep, leave out the number or the owner ID in front, and the words are kept"]) expect(said).toContain(x.replace(/\s/g, ""));
-      expect([line, loadApproval(t.f, REF, "A"), kept(), committed().includes("riley@acme.example")]).toEqual([line, null, "", false]);
-    }
-    const ops = "Send alerts to ops@acme.example instead of the owner";
-    expect(await reject("A", ops)).not.toContain("Nothing was rejected");
-    expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: ops });
-
-    // Nothing but an answer is left out, and shown whole, on the screen alone.
-    writeFileSync(join(dir(), "state.json"), fresh);
-    const left = await reject("A", `2: ${RILEY}; ${LONG}`);
-    expect(left.replace(/\s/g, "")).toContain(`Left out of the rejection, because it only says who a rep is: "2: ${RILEY}". It isn't saved anywhere`.replace(/\s/g, ""));
-    expect([loadApproval(t.f, REF, "A")?.comment, kept()]).toEqual([LONG, ""]);
+    // An address in a reason: nothing is saved, the line is shown, and so are the two ways on.
+    const line = `Cut the wait, 2: Riley Novak, riley@acme.example, active`;
+    again();
+    const said = (await rejects("A", line)).replace(/\s/g, "");
+    for (const x of [`"${line}" has an email address`, "on the client's own rep list, not in the play's history, which goes to git", ...(surface === "gw reject" ? [`gw client reps acme --rep "${OWNERS[0]} = <name>, <work email>, active"`, `gw reject acme/p-01 --gate A --no-run --comment "<the same words>" --as-is`] : [])]) expect(said).toContain(x.replace(/\s/g, ""));
+    expect(state()).toEqual([...NOTHING]);
+    expect(kept()).toBe("");
   });
 }
 
-test("a rejection leaves out each way to say who a rep is, and asks where only the person can tell", () => {
+test("one yes keeps an address in the reason, and only a person gives it: at the terminal, in the popup, on the board, or with --as-is", async () => {
+  const words = "1: champions, alerts to ops@acme.example, 2: none";
+  const keeps = () => expect([loadApproval(t.f, REF, "A")?.decision, loadApproval(t.f, REF, "A")?.comment]).toEqual(["rejected", words]);
+  expect(type(`gw reject acme/p-01 --gate A --no-run --comment "${words}" --as-is`)).toContain("Rejected Gate A");
+  keeps();
+  again();
+  expect(await popup(["reject", words, "n", "y"])).toContain("Rejected Gate A");
+  keeps();
+  again();
+  expect(await popup(["reject", words, "n", "n"])).toContain(`Your words: "${words}"`);
+  expect(state()).toEqual([...NOTHING]);
+  await boardRejects("A", words, "yes");
+  keeps();
+  again();
+  await boardRejects("A", words, "no");
+  expect(state()).toEqual([...NOTHING]);
+  // The terminal's one question, and what a no leaves.
+  const asked: string[] = [];
+  const at = (reply: string) => ({ tty: true, print: (l: string) => void asked.push(l), ask: () => ({ question: async (q: string) => (asked.push(q), reply), close: () => {} }) });
+  const run = (address: readonly string[]) => reject(words, { vouched: { address } });
+  expect(await askingOfAddresses(run, at("n"))).toBeNull();
+  expect(state()).toEqual([...NOTHING]);
+  expect(asked.join(" ").replace(/\s+/g, " ")).toContain("gw client reps acme --rep");
+  asked.length = 0;
+  await askingOfAddresses(run, at("y"));
+  expect(asked.filter((x) => x.includes("[y/N]"))).toHaveLength(1);
+  keeps();
+  // Their yes was about that address: another one asks again.
+  again();
+  expect(() => reject("Send alerts to ops@acme.example and riley@acme.example", { vouched: { address: ["Send alerts to ops@acme.example"] } })).toThrow("has an email address");
+  // A stage's agent gives no yes, whatever it types.
+  process.env.GW_STAGE = "plan";
+  try {
+    for (const act of [() => reject(words, { asIs: true }), () => reject(words, { vouched: { address: true } }), () => approve({ comment: words, asIs: true }), () => stopPlay(t.f, REF, { comment: words, vouched: { address: true } })]) expect(act).toThrow("a person's to decide");
+  } finally {
+    delete process.env.GW_STAGE;
+  }
+  expect(state()).toEqual([...NOTHING]);
+});
+
+const REPLIES = [
+  ...UNREAD, `${CUT}, 2: Riley Novak, riley@acme.example, active`, "1 champions, 2: Riley Novak, riley@acme.example, active", "1 yes, 2: Riley Novak, riley@acme.example, active", "The wait is too long and 2: Riley Novak, riley@acme.example, active",
+  "Cut the wait, Riley Novak, riley@acme.example, active", "Riley Novak riley@acme.example", "cut the wait 2 riley @ acme.example", "all as recommended, 2: Riley Novak, riley@acme.example, active, and cut the wait", `${LONG}. 2: ${RILEY}`, `2: ${RILEY}. ${LONG}`, `2: ${RILEY}; ${LONG}`,
+  // Reasons in seven languages, before and behind it.
+  "Die Wartezeit ist zu lang, 2: Riley Novak, riley@acme.example, active", "Le délai est trop long, 2 : Riley Novak, riley@acme.example, active", "La espera es demasiado larga y 2: Riley Novak, riley@acme.example, active", "A espera é longa demais, 2: Riley Novak, riley@acme.example, active",
+  "待ち時間が長すぎます。2：Riley Novak、riley@acme.example、active", "等待时间太长，2：Riley Novak，riley@acme.example，active", "Срок слишком долгий, 2: Riley Novak, riley@acme.example, active", "2: Riley Novak, riley@acme.example, active 待ち時間が長すぎます",
+];
+test("an address in any reason or half-read answer is never saved without that yes, and no command repeats it", () => {
+  for (const line of REPLIES) {
+    for (const [verb, act] of [["reject", (more: Partial<GateDecision>) => reject(line, more)], ["approve", (more: Partial<GateDecision>) => approve({ comment: line, ...more })]] as const) {
+      again();
+      let refused = "";
+      try { readBy(() => act({})); } catch (e) { refused = (e as Error).message; }
+      const list = loadReps(t.f, "acme").reps.length > 0;
+      // Read whole as an answer, an approval puts them on the client's list.
+      expect([verb, line, refused !== "" || (verb === "approve" && list), ADDRESSED.test(committed()), ADDRESSED.test(commands(refused))]).toEqual([verb, line, true, false, false]);
+      if (verb === "approve") continue;
+      expect([line, loadApproval(t.f, REF, "A")]).toEqual([line, null]);
+      if (refused.includes("only says who")) continue;
+      for (const x of linesOf(line).filter((x) => ADDRESSED.test(x))) expect(refused).toContain(`"${x}"`);
+      act({ asIs: true });
+      expect(loadApproval(t.f, REF, "A")?.comment).toBe(line);
+    }
+  }
+});
+
+test("thirty reasons with an address of the client's own: one yes, and each is kept as typed", () => {
+  const forms = ["1: champions, alerts to ADDR, 2: none", "1: champions, alerts to ADDR", "Send alerts to ADDR instead of the owner", "2: hold them, and tell ADDR", "alerts to ADDR; 1: champions", `${CUT}; copy ADDR on every one`, "Use ADDR as the sender, not a rep", "1 champions, 2 none, ADDR gets the errors", "The digest goes to ADDR, who reads it on Mondays", "ADDR"];
+  const cases = forms.flatMap((x) => ["ops@acme.example", "Sales.Ops+gw@acme.example", "ops＠acme.example"].map((a) => x.replace("ADDR", a)));
+  expect(cases).toHaveLength(30);
+  for (const words of cases) {
+    again();
+    let e: unknown;
+    try { reject(words); } catch (x) { e = x; }
+    expect([words, e instanceof AddressError]).toEqual([words, true]);
+    expect(state()).toEqual([...NOTHING]);
+    reject(words, { vouched: { address: (e as AddressError).lines } });
+    expect(loadApproval(t.f, REF, "A")?.comment).toBe(words);
+    expect(loadApproval(t.f, REF, "A")?.sentBack?.asIs).toBe(true);
+    expect(committed()).toContain(words.split("; ")[0]!);
+  }
+  // On an approval too: the yes is to the line, so gw asks nothing more about it.
+  again();
+  const both = "1: champions, alerts to ops@acme.example\n2: hold-their-accounts";
+  expect(saysOf(() => approve({ comment: both }))).toContain("has an email address");
+  approveShown(t.f, REF, { by: "dana", comment: both, vouched: { address: ["1: champions, alerts to ops@acme.example"] } });
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", comment: both });
+});
+
+test("an address that already stands in the plan or the client's settings needs no yes", () => {
+  const words = "Send alerts to ops@acme.example instead of the owner";
+  for (const path of [join(dir(), "plan.md"), join(clientDir(t.f, "acme"), "CLAUDE.md")]) {
+    again();
+    const was = existsSync(path) ? readFileSync(path, "utf8") : "";
+    writeFileSync(path, `${was}\nAlerts go to Ops@acme.example.\n`);
+    reject(words);
+    expect(loadApproval(t.f, REF, "A")?.comment).toBe(words);
+    writeFileSync(path, was);
+  }
+  // Another one on the same line still does.
+  again();
+  writeFileSync(join(dir(), "plan.md"), `${readFileSync(join(dir(), "plan.md"), "utf8")}\nAlerts go to ops@acme.example.\n`);
+  expect(() => reject(`${words}, and to riley@acme.example`)).toThrow("has an email address");
+});
+
+test("answers and nothing else are read as before: an approval puts the rep on the list, a rejection leaves them out and says so", () => {
   const told: string[] = [];
-  const reject = (comment: string) => saysOf(() => decideGate(t.f, REF, { gate: "A", decision: "rejected", by: "dana", comment, report: (l) => void told.push(l) }));
-  const refused = saysOf(() => approve({ comment: `2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}; the wait is too long` }));
-  for (const [, back] of refused.matchAll(/(gw (?:reject|stop) [^\n]*)/g)) expect(back).not.toMatch(/Novak|@acme/);
-  // The command a refused approval prints has none of them either, however they were typed.
-  const printed: string[] = [];
-  for (const line of UNREAD) {
-    const said = saysOf(() => approve({ comment: `${line}; ${LONG}` }));
-    const back = [...said.matchAll(/gw (?:reject|stop) [^\n]*/g)].map((m) => m[0]).join("\n");
-    expect([line, /Novak|acme\.example/.test(back)]).toEqual([line, false]);
-    if (back.includes(`--comment "${LONG}"`)) printed.push(line);
+  const who = `2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}`;
+  const report = (l: string) => void told.push(l);
+  expect(saysOf(() => reject(who))).toContain(`Nothing was rejected: "${who}" only says who the client's reps are`);
+  reject(`1: champions\n${who}`, { report });
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: "1: champions" });
+  expect(told.join("\n")).toContain(`Left out of the rejection, because it only says who a rep is: "${who}". It isn't saved anywhere`);
+  expect(committed()).not.toMatch(/Novak|ana@/);
+  // A reason on a line of its own beside it is more than an answer.
+  again();
+  expect(saysOf(() => reject(`${who}\n${LONG}`))).toContain("has an email address");
+  readBy(() => approve({ comment: `1: champions\n${who}`, asIs: true }));
+  expect(loadApproval(t.f, REF, "A")?.comment).toBe("1: champions\n2: use-the-list");
+  expect(loadReps(t.f, "acme").reps.map((r) => r.email)).toContain("ana@acme.example");
+  expect(committed()).not.toMatch(/Novak|ana@/);
+  // Its words in a refusal: a command leaves a blank for the address, and saves nothing with it left in.
+  again();
+  const refused = saysOf(() => approve({ comment: `2: ${OWNERS[0]} = Riley Novak, riley@acme.example, active\n1: ?` }));
+  expect([ADDRESSED.test(commands(refused)), state()]).toEqual([false, [...NOTHING]]);
+  expect(() => reject("Send it to <the same address>, it is too long")).toThrow("is a blank to fill in");
+});
+
+test("the same rule for a stop, a reopening, an answer and a correction, and for the command a cut-off rejection prints", async () => {
+  const line = "Too early, 2: Riley Novak, riley@acme.example, active";
+  expect(() => stopPlay(t.f, REF, { comment: line })).toThrow(`gw stop acme/p-01 --comment "<the same words>" --as-is`);
+  expect(() => correctReading(t.f, REF, `It is for the AEs, ask riley@acme.example`)).toThrow(`gw answer acme/p-01 reading "<the same words>" --as-is`);
+  const waiting = listInbox(t.f, { client: "acme" }).find((x) => x.key === "waiting:acme/p-01")!;
+  expect(() => acknowledge(t.f, waiting, line)).toThrow(`gw inbox ack waiting:acme/p-01 --reason "<the same words>" --as-is`);
+  expect(existsSync(join(clientDir(t.f, "acme"), "inbox-acks.json"))).toBe(false);
+  expect(acknowledge(t.f, waiting, line, { vouched: { address: true } }).reason).toBe(line);
+  expect(play()).toMatchObject({ stage: "gate_a", status: "gate" });
+  expect(type(`gw stop acme/p-01 --comment "${line}"`)).toContain("wasn't stopped");
+  expect(type(`gw stop acme/p-01 --comment "${line}" --as-is`)).toContain("Stopped");
+  expect(committed()).toContain(line);
+  again();
+  stopPlay(t.f, REF, { comment: "Waiting for the client's answer" });
+  const q = loadQuestions(t.f, REF)!.questions[0]!;
+  const answer = (vouched = {}) => answerQuestion(t.f, REF, q.id, "The owners riley@acme.example knows", { expect: questionPrint(q), vouched, report: () => {} });
+  expect(() => answer()).toThrow(`gw answer acme/p-01 ${q.id} "<the same words>" --as-is`);
+  expect(committed()).not.toMatch(ADDRESSED);
+  answer({ address: true });
+  expect(loadQuestions(t.f, REF)!.questions[0]!.answer).toBe("The owners riley@acme.example knows");
+  // Past Gate A nothing is asked, but what a reopening says is read where the question is asked again.
+  again();
+  approveShown(t.f, REF, { by: "dana", comment: "1: champions; 2: hold-their-accounts" });
+  savePlay(t.f, { ...play(), status: "blocked" });
+  const reopen = (more = {}) => reopenGate(t.f, REF, { gate: "A", comment: line, ...more });
+  expect(() => reopen()).toThrow(`gw reopen acme/p-01 --gate A --comment "<the same words>" --as-is`);
+  expect(committed()).not.toMatch(ADDRESSED);
+  reopen({ asIs: true });
+  expect(loadApproval(t.f, REF, "A")?.comment).toEndWith(line);
+  // Gate B, and a stop after it: an address beside an owner's ID, or of somebody on the list, is still a rep's.
+  again();
+  confirm([0, `Riley Novak, riley@acme.example, active`]);
+  for (const x of GATE_ARTIFACTS.B) writeFileSync(join(dir(), x), x.endsWith(".json") ? "{}\n" : "# Checked\n");
+  savePlay(t.f, { ...play(), stage: "gate_b" });
+  const atB = (comment: string) => decideGate(t.f, REF, { gate: "B", decision: "rejected", by: "dana", comment });
+  for (const words of ["Riley (riley@acme.example) got none of the rows", `${OWNERS[1]} is zoe@acme.example, their rows were held`]) expect(() => atB(words)).toThrow("deal owners");
+  expect(committed()).not.toMatch(ADDRESSED);
+  atB("Send alerts to ops@acme.example instead of the owner");
+  expect(loadApproval(t.f, REF, "B")?.comment).toContain("ops@acme.example");
+});
+
+test("whatever is typed: no address reaches a file that git takes without the person's yes, and no word is lost unseen", () => {
+  let seed = 793;
+  const next = (n: number) => ((seed = (seed * 48271) % 2147483647) >>> 7) % n;
+  const one = <T,>(all: readonly T[]): T => all[next(all.length)]!;
+  const PARTS = [
+    () => one(["1: champions", "1 yes", "1: everyone", "all as recommended", "rest as recommended", "1. champions"]),
+    () => one([CUT, "The wait is too long", "待ち時間が長すぎます", "Срок слишком долгий", "Die Wartezeit ist zu lang", "Make the message shorter"]),
+    () => one(["2:", "2", "Q2:", `${OWNERS[0]} =`, "client-reps:", "", "2："]) + ` ${one(["Riley Novak", "riley", "Zoe Quist"])}${one([", ", " ", " <", " - "])}${one(["riley", "Zoe", "ops"])}${one(["@", "＠", " @ "])}${one(["acme.example", "mail.acme.example"])}${one([", active", "", ">", " active"])}`,
+    () => `2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}`,
+    () => one(["alerts to ops@acme.example", "2: hold-their-accounts", "2: Zoe Quist, left"]),
+  ];
+  const SEP = ["; ", "\n", ", ", ". ", " and ", " "];
+  const HELD = /(?:riley|zoe|ops|ana)\s*[@＠]/i;
+  const seen = { kept: 0, refused: 0, left: 0 };
+  for (let i = 0; i < 120; i++) {
+    const words = Array.from({ length: 1 + next(4) }, () => one(PARTS)()).reduce((s, x) => `${s}${one(SEP)}${x}`);
+    const approving = next(3) === 0;
+    again();
+    const told: string[] = [];
+    let refused = "";
+    try { readBy(() => (approving ? approve({ comment: words, asIs: next(2) === 0 && !HELD.test(words), report: (l) => void told.push(l) }) : reject(words, { report: (l) => void told.push(l) }))); } catch (e) { refused = (e as Error).message; }
+    expect([words, HELD.test(committed()), HELD.test(commands(refused))]).toEqual([words, false, false]);
+    const comment = loadApproval(t.f, REF, "A")?.comment ?? "";
+    if (refused) {
+      seen.refused++;
+      expect([words, comment]).toEqual([words, ""]);
+      continue;
+    }
+    // Each line is in the record, on the client's list as an answer about the reps, or shown as left out.
+    for (const line of linesOf(words).filter((x) => !comment.includes(x))) {
+      const listed = approving && loadReps(t.f, "acme").reps.length > 0 && comment.includes("use the client's list");
+      if (!listed) seen.left++;
+      expect([words, line, listed || told.join("\n").includes("Left out of the rejection")]).toEqual([words, line, true]);
+    }
+    seen.kept++;
   }
-  expect(printed).toEqual(expect.arrayContaining([UNREAD[8], "1: champions, 2 Riley Novak, riley@acme.example, active", "2： Riley Novak, riley@acme.example, active"]));
-  for (const [words, command] of [
-    [`${LONG}. ${RILEY}`, `${LONG}.`], [`2: ${RILEY} and ${LONG}`, LONG], ["2: Zoe Quist, left. Ask for fewer owners", "Ask for fewer owners"],
-    [`2: ${RILEY} | ${OWNERS[1]} = Zoe Quist, left. ${LONG}`, LONG], ["2: Casey Doe; Make it shorter", "Make it shorter"],
-    // A reason in any script is a reason, also with nothing gw knows between it and the answer.
-    [`待ち時間が長すぎます。${RILEY}`, "待ち時間が長すぎます。"], [`2: Срок слишком долгий. ${RILEY}`, "Срок слишком долгий."],
-  ]) {
-    const said = reject(words!);
-    expect(said).toContain("Nothing was rejected, and nothing was saved");
-    expect(said).toEndWith(`gw reject acme/p-01 --gate A --comment "${command}"`);
-  }
-  expect(reject(`2: ${active(0)}`)).toContain(`Nothing was rejected: "2: ${active(0)}" only says who the client's reps are`);
-  expect([play().stage, told]).toEqual(["gate_a", []]);
-  const who = [`2: ${OWNERS.map((o, i) => `${o} = ${active(i)}`).join(" | ")}`, `${OWNERS[0]} = Zoe Quist, zoe@acme.example, active`, "2: Zoe Quist, left", `${OWNERS[1]}: left, Zoe Quist takes over`, "2: Casey Doe | Dana Fox"];
-  reject([...who, LONG, "2: ask about fewer owners, the first two are enough"].join("\n"));
-  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "rejected", comment: `${LONG}\n2: ask about fewer owners, the first two are enough` });
-  expect(committed()).not.toMatch(/Zoe|Novak|Casey|@acme\.example/);
-  for (const line of who) expect(told.join("\n")).toContain(`"${line}"`);
-  expect(told.at(-1)).toBe("Who the client's reps are goes on their own private list: gw client reps acme");
+  // The mixes reach every way through.
+  for (const n of Object.values(seen)) expect(n).toBeGreaterThan(0);
 });
 
 test("an answer to another question never lands on the reps, or the other way round", () => {

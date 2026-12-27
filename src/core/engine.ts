@@ -77,6 +77,7 @@ import { SHARED_ARTIFACTS, type SharedArtifact, sharedArtifactStamps, stageArtif
 import { rawIdErrors, sentBackForIds } from "./raw-ids.ts";
 import { requireSubstance } from "./reasons.ts";
 import { refuseSecrets, shownBack, type Vouched } from "./secrets.ts";
+import { addressRule, againAsIs, refuseAddresses } from "./kept-addresses.ts";
 import { hasFactorySecret, secretHelp, signRecord, verifyRecord } from "./integrity.ts";
 import { checkOwedTodos, owedSummary, owedTodos, refreshOwedDocs } from "./owed.ts";
 import { goLiveProblem, loadPrereqs, pendingBuildTodos, personTodos, playSettings } from "./setup.ts";
@@ -2109,6 +2110,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
   if (before.status === "done" || (before.status === "stopped" && !unfinishedMove(f, before))) throw new FactoryError(`${refString(before)} is already ${before.status}.`);
   if (!d.comment.trim()) throw new FactoryError("Stopping a play needs a comment: why.");
   requireSubstance(d.comment, "A stop comment");
+  refuseAddresses(f, before, addressRule(f, before), [d.comment], { nothing: `${refString(ref)} wasn't stopped`, again: againAsIs("stop", ref, d.force ? " --force" : ""), vouched: d.vouched });
   const by = d.by ?? process.env.USER ?? "human";
   const inspected = inspectRun(f, before);
   let reason: string | undefined;

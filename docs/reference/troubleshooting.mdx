@@ -2494,11 +2494,26 @@ Left out of the rejection, because it only says who a rep is: "2: Riley Novak, r
 Who the client's reps are goes on their own private list: gw client reps acme
 ```
 
-The comment of `gw reject` is kept in the play's files, which are committed, so names and emails of the client's reps don't belong there. A line is left out only when all of it is such an answer: an owner ID or the question's number, then a name, a work email, `active` or `left`, and who takes over. Every other line is kept as you typed it, and the play goes back with it. Put the reps on [the client's list](/cookbook/route-to-reps#the-clients-rep-list).
+The comment of `gw reject` is kept in the play's files, which are committed, so a rep's name and email don't belong there. The comment held only answers to what the gate asks, and this one says who a rep is. The others are kept, and the play goes back with them. Put the reps on [the client's list](/cookbook/route-to-reps#the-clients-rep-list).
 
 `Nothing was rejected: "2: Riley Novak, …" only says who the client's reps are …` means the comment held nothing else: say what is wrong with the plan.
 
-`Nothing was rejected, and nothing was saved: "2: Riley Novak, riley@acme.example, active. The wait is too long" says who a rep is and something else …` means one line held both, or a name with nothing to show that it is a rep's. A line that answers the question about the reps, or starts with an owner ID, also stops here when it has an email address written another way (`2: Riley Novak riley@acme.example active`), and so does one behind another answer (`1: champions, 2: Riley Novak, riley@acme.example, active`). If it names no rep, leave out the number or the owner ID in front, and the words are kept. An address in a reason of its own is kept as you typed it (`Send alerts to ops@acme.example instead of the owner`). Nothing is dropped from it without your say. The message ends with the command that sends the play back with your reason alone. Run that, or write the reason on a line of its own.
+### "Nothing was rejected, and nothing was saved: … has an email address"
+
+```txt
+gw: Nothing was rejected, and nothing was saved: "Cut the wait, 2: Riley Novak, riley@acme.example, active" has an email address, and the question about who acme's reps are (2) is open. A rep's details belong on the client's own rep list, not in the play's history, which goes to git. If it says who a rep is, put that on the list by itself: gw client reps acme --rep "005SIM000000101AAA = <name>, <work email>, active". Then send the rest again without it. If the address belongs in what you wrote, say so: gw reject acme/lookalikes-01 --gate A --comment "<the same words>" --as-is
+```
+
+`gw` doesn't guess whose address it is. Take one of the two ways:
+
+- **It is a rep's.** Run the `gw client reps` command with their details filled in, then send your reason again without them.
+- **It belongs in the reason**, such as `Send alerts to ops@acme.example instead of the owner`. At a terminal, in the popup and on the board you are asked once: answer yes, and your words are kept as typed. Without a terminal, add `--as-is`. Only a person says this: a stage's agent can't.
+
+`gw approve`, `gw reopen`, `gw stop`, `gw answer` and `gw inbox ack` do the same. An address that already stands in the plan or the client's settings needs no yes. After Gate A the message says `it names one of acme's deal owners`: the address is on the client's rep list, or on the same line as an owner ID.
+
+### "`<the same address>` is a blank to fill in"
+
+A command that `gw` prints never repeats an email address it asked you about. Type the address where `<the same address>` stands, or leave it out, and run the command again.
 
 A name inside a sentence of yours ("Casey Doe shouldn't get these") is part of your reason, so it is kept, and committed with the play.
 

@@ -393,37 +393,6 @@ export function readRep(ownerId: string, text: string): RepSaid {
   return { ownerId, name, email, status: "left", next: next && NOBODY.test(next) ? null : next };
 }
 
-const NAMED = /^[\p{Lu}\p{Lo}]\S*(?:(?: \S+){0,3} [\p{Lu}\p{Lo}]\S*)?$/u;
-/** Whether these words are a name as it is written: at most five of them, the first and the last with a capital. */
-const asName = (s: string): boolean => NAME.test(s) && NAMED.test(s);
-const nextOne = (s: string): boolean => { const who = TAKES_OVER.exec(s)?.[1] ?? ""; return NOBODY.test(s) || NOBODY.test(who) || asName(who) || /^\S+@\S+$/.test(who) || /^(?:005[A-Za-z0-9]{12,15}|\d+)$/.test(who); };
-
-/**
- * What a text says of one rep, when it says nothing else: a name, a work email, active or left, and who takes over, in
- * that form. Null for any other word in it. `unsure`: the name isn't written as one.
- */
-export function repAnswer(text: string): { name: string | null; email: boolean; status: "active" | "left" | null; unsure: boolean } | null {
-  const out = { name: null as string | null, email: false, status: null as "active" | "left" | null, unsure: false };
-  let over = false;
-  const parts = text.replace(/<([^<>\s]+@[^<>\s]+)>/g, ", $1").split(",").map(clean).filter(Boolean);
-  for (const p of parts) {
-    if (out.status === "active" || over) return null;
-    if (out.status === "left") {
-      if (!nextOne(p)) return null;
-      over = true;
-    } else if (/^active$/i.test(p)) out.status = "active";
-    else if (LEFT.test(p)) out.status = "left";
-    else if (/^\S+@\S+$/.test(p) && readValue("email", p)) {
-      if (out.email) return null;
-      out.email = true;
-    } else if (!out.name && !out.email && NAME.test(p) && p.split(" ").length <= 5) {
-      out.name = p;
-      out.unsure = !asName(p);
-    } else return null;
-  }
-  return parts.length ? out : null;
-}
-
 /** What every surface shows before it saves words that don't say it in full. */
 export const readsAs = (said: readonly RepSaid[]): string => said.map(repReading).join("; ").replace(/^owner/, "Owner");
 
