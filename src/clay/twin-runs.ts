@@ -584,7 +584,8 @@ function tool(world: World, n: Node, c: Call): Outcome {
   if (/^(?:upsert|update)-audiences-record$/.test(action.actionKey)) return audienceWrite(c.inputs, done);
   if (action.actionKey === "lookup-audiences-record") {
     const entity: EntityType = /contact|people|person/i.test(String(c.inputs.entity_type ?? "")) ? "people" : "companies";
-    const [domain, email] = [c.inputs.domain, c.inputs.email].map((x) => (x === undefined ? undefined : String(x ?? "").trim().toLowerCase()));
+    // An input that is set up but came out blank finds nobody. Only one that isn't set up is left out of the lookup.
+    const [domain, email] = ["domain", "email"].map((x) => (Object.hasOwn(c.inputs, x) ? String(c.inputs[x] ?? "").trim().toLowerCase() : undefined));
     if (domain === undefined && email === undefined) return { error: "lookup-audiences-record needs a domain or an email to look records up by" };
     if (email !== undefined && entity !== "people") return { error: "lookup-audiences-record takes an email only for people: a company has none" };
     const is = (held: unknown, wanted: string | undefined) => wanted === undefined || (wanted !== "" && String(held ?? "").trim().toLowerCase() === wanted);

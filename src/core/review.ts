@@ -516,7 +516,6 @@ export function gateInShort(f: Factory, play: PlayState, gate: "A" | "B", steps?
     if (listed?.steps.length) warnings.push(`${listed.steps.length} step${s(listed.steps.length)} not proven by a test${listed.steps.some((x) => x.began || x.moved || x.changed) ? ", CHANGED since tested" : ""}`);
     if (listed?.missing?.length) warnings.push(`Clay gave no answer about ${listed.missing.join(", ")}`);
     if (play.deliverable === "workflow" && nothingReachedARep(f, play)) warnings.push("nothing was handed off in testing");
-    if (recordsLine(f, play, "B")?.warn) warnings.push("opt-outs on a person's other records not checked");
     if (r.sentToBuild.length) warnings.push(`${r.sentToBuild.length} fix${r.sentToBuild.length === 1 ? "" : "es"} not confirmed`);
     if (wrong) warnings.push(`${wrong} problem${s(wrong)} in the records`);
   }
