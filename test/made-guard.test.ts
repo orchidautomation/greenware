@@ -12,10 +12,10 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { loadClient } from "../src/core/factory.ts";
 import { decideGate, reviewGate } from "../src/core/gates.ts";
 import { type GoLiveEdit, parseGoLive } from "../src/core/golive.ts";
-import { type DraftSteps, draftStepLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
+import { type DraftSteps, draftStepLines, staysOffLines, type GateStep, NO_STEPS } from "../src/core/gate-steps.ts";
 import { addMadeEvents, testableCommand } from "../src/core/made-events.ts";
 import { type DraftFacts, draftWrites } from "../src/core/draft-reach.ts";
-import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, newPlanCommand, staysOff, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
+import { eventRule, liveSteps, loadMadeEvents, madeEventRefusal, neverLiveErrors, newPlanCommand, stricter, ungatedWrites, withGoLive } from "../src/core/made-guard.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, refString } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
@@ -408,43 +408,91 @@ describe("what Build must hold off", () => {
       expect(neverLiveErrors(behindGate(TASK), factsOf(), elsewhere)).toEqual([expect.stringContaining("have golive.md set run_mode to live")]);
     });
 
-    test("a switch a person turns later isn't one: Gate B says what stays off", () => {
-      const killed = behindGate(TASK, "kill_switch", "on");
-      expect(neverLiveErrors(killed, factsOf(), RUN_MODE)).toEqual([]);
-      expect(staysOff(killed, factsOf(), RUN_MODE)).toEqual([{ id: "Step", name: "Step", why: 'kill_switch is "off" and "Gate" asks for "on"' }]);
-      expect(staysOff(behindGate(TASK), factsOf(), RUN_MODE)).toEqual([]);
+    const stepIn = (g: unknown, edits: GoLiveEdit[] = RUN_MODE, facts = factsOf()) => liveSteps(g, facts, edits)!.find((x) => x.name === "Step");
+    /** `Play settings` holds `held`, and "Gate" lets the step run on what `rules` says. */
+    const heldAt = (key: string, held: unknown, rules: object = rulesOn(key, "on"), byDefault = false) => draft({
+      "Play settings": { nodeType: "merge", mergeInputMappingConfig: { [key]: { type: "coalesce", candidates: [lit(held as string)] } } },
+      Gate: { from: "Play settings", nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned(key, "Play settings"), rulesConditionalConfig: rules },
+      Step: { from: { sourceNode: "Gate", ...(byDefault ? { isDefaultRoute: true } : { ruleId: "go" }) }, ...TASK },
+    });
+    const rule1 = (item: object) => ({ rules: [{ id: "go", condition: { type: "BinOp", ...item } }] });
+
+    test.each([["live_sends", "off", "on"], ["go_live", "off", "on"], ["send_mode", "draft", "send"], ["outreach_enabled", "off", "on"], ["pilot_mode", "on", "off"], ["phase_2_enabled", "off", "on"], ["segment", "smb", "enterprise"]])("a switch called %s is never refused: it says why the step stays off and how to turn it on", (key, held, wanted) => {
+      const g = heldAt(key, held, rulesOn(key, wanted));
+      expect(neverLiveErrors(g, factsOf(), RUN_MODE)).toEqual([]);
+      expect(stepIn(g)).toMatchObject({ live: false, off: { why: `\`${key}\` is "${held}" and the step needs "${wanted}"`, how: `To turn it on later, in Clay set \`${key}\` to "${wanted}" in "Play settings", then publish there` } });
+      expect(stepIn(g)?.never).toBeUndefined();
     });
 
-    test("only a switch the plan names is meant to hold a step off for good", () => {
-      const stays = (g: unknown, edits: GoLiveEdit[], plan: string) => liveSteps(g, factsOf(), edits, plan)!.find((x) => x.name === "Step")?.stays;
-      const why = 'kill_switch is "off" and "Gate" asks for "on"';
-      // However the plan writes its name.
-      for (const plan of ["inputs: `$.kill_switch`", "A Kill switch holds the handoff", "killSwitch: off"]) expect(stays(behindGate(TASK, "kill_switch", "on"), RUN_MODE, plan)).toBeUndefined();
-      for (const plan of ["", "The skill switches owners", "`kill_switch_2`"]) expect(stays(behindGate(TASK, "kill_switch", "on"), RUN_MODE, plan)).toEqual({ why });
-      // A run mode is never one, whatever the plan says of it and whatever its gate asks for.
-      for (const value of ["live", "production", "go"]) expect(stays(behindGate(TASK, "run_mode", value), [], "`$.run_mode`")).toEqual({ why: `run_mode is "test" and "Gate" asks for "${value}"`, runMode: true });
-      expect(stays(behindGate(TASK), RUN_MODE, "")).toBeUndefined();
-      // Behind the kill switch and behind a run mode nobody sets: turning the switch on wouldn't start it.
+    test("what a step needs is said for every kind of check, and every switch it waits for is named", () => {
+      const off = (g: unknown, edits?: GoLiveEdit[], facts = factsOf()) => stepIn(g, edits, facts)?.off?.why;
+      expect(off(heldAt("paused", true, rule1({ dataPath: ["paused"], operator: "False" })))).toBe("`paused` is true and the step needs false");
+      expect(off(heldAt("tier", "hold", rule1({ dataPath: ["tier"], operator: "NotEqual", value: "hold" })))).toBe('`tier` is "hold" and the step needs anything but "hold"');
+      expect(off(heldAt("tier", "hold", rule1({ dataPath: ["tier"], operator: "Equal", value: "hold" }), true))).toBe('`tier` is "hold" and the step needs anything but "hold"');
+      // golive.md sets it to a word the gate doesn't ask for.
+      expect(off(behindGate(TASK, "kill_switch", "on"), golive('"Play settings" mergeInputMappingConfig.kill_switch.candidates.0.value: "off" → "enabled"'))).toBe('`kill_switch` is "enabled" and the step needs "on"');
+      const settings = { nodeType: "merge", mergeInputMappingConfig: { a: { type: "coalesce", candidates: [lit("off")] }, b: { type: "coalesce", candidates: [lit("off")] } } };
+      const by = (key: string, from: string | object) => ({ from, nodeType: "conditional", conditionalMode: "rules", inputSchema: pinned(key, "Set"), rulesConditionalConfig: rulesOn(key, "on") });
+      // One after the other: both have to turn.
+      expect(off(draft({ Set: settings, A: by("a", "Set"), B: by("b", { sourceNode: "A", ruleId: "go" }), Step: { from: { sourceNode: "B", ruleId: "go" }, ...TASK } }))).toBe('`a` is "off" and the step needs "on", and `b` is "off" and the step needs "on"');
+      // Side by side: one of them is enough, so one is named.
+      const either = draft({ Set: settings, A: by("a", "Set"), B: by("b", "Set"), Step: TASK });
+      either.nodes.at(-1)!.incomingEdges = [{ sourceNode: "A", ruleId: "go" }, { sourceNode: "B", ruleId: "go" }];
+      expect(off(either)).toBe('`a` is "off" and the step needs "on"');
+      // A declared write switch, and a check in the function that the step calls.
+      const call = draft({ Step: action("crm", { Production: lit(false) }) });
+      const fn = { ...call.nodes[0], tools: [{ toolType: "clay_function", functionId: "t_crm", tableId: "t_crm", inputMappingConfig: { Production: lit(false) } }] };
+      const switched = stepIn({ ...call, nodes: [fn] }, [], factsOf([{ function: "t_crm", writesWhen: { Production: true }, label: "x" }]));
+      expect(switched).toMatchObject({ live: false, off: { why: "`Production` is false and the step needs true" } });
+      const inside = draft({ Gate: { ...gate("outreach", "on"), from: "ft", inputSchema: pinned("outreach", "ft") }, Post: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK } }, "wf_fn", [{ id: "ftrg", nodeId: "ft" }]);
+      const caller = draft({ Step: { nodeType: "subworkflow_call", subworkflowId: "wf_fn", inputMappingConfig: { outreach: lit("off") } } });
+      expect(stepIn(caller, [], factsOf([], functions({ wf_fn: { graph: inside } })))).toMatchObject({ live: false, off: { why: '`outreach` is "off" and the step needs "on"', how: 'To turn it on later, in Clay set `outreach` to "on" where "Step" calls its function, then publish there' } });
+    });
+
+    test("only a run mode or a live-run gate that nothing opens is never meant", () => {
+      const never = (g: unknown, edits: GoLiveEdit[] = []) => stepIn(g, edits)?.never;
+      for (const value of ["live", "production", "go"]) {
+        expect(never(behindGate(TASK, "run_mode", value))).toBe(`run_mode is "test" and "Gate" asks for "${value}"`);
+        // Build finds it first, so nobody pays for Verify and Audit.
+        expect(neverLiveErrors(behindGate(TASK, "run_mode", value), factsOf(), [])).toEqual([expect.stringContaining(`"Step" would never run live: run_mode is "test" and "Gate" asks for "${value}"`)]);
+      }
+      expect(never(heldAt("release", "test", rulesOn("release", "live")))).toBe('release is "test" and "Gate" asks for "live"');
+      expect(never(behindGate(TASK), RUN_MODE)).toBeUndefined();
+      // Behind a kill switch and behind a run mode nobody sets: turning the switch on wouldn't start it.
       const both = draft({ "Play settings": SETTINGS, Mode: gate("run_mode", "live"), Kill: { ...gate("kill_switch", "on"), from: { sourceNode: "Mode", ruleId: "go" } }, Step: { from: { sourceNode: "Kill", ruleId: "go" }, ...TASK } });
-      expect(stays(both, [], "`$.kill_switch`")).toEqual({ why: 'run_mode is "test" and "Mode" asks for "live"', runMode: true });
-      expect(stays(both, RUN_MODE, "`$.kill_switch`")).toBeUndefined();
-      // A step only a test runs is closed by golive.md, not left shut.
-      expect(stays(behindGate(TASK, "run_mode", "test"), RUN_MODE, "")).toBeUndefined();
-      // Also when a Publish that stopped halfway already put golive.md's value in the draft.
+      expect(never(both)).toBe('run_mode is "test" and "Mode" asks for "live"');
+      expect(never(both, RUN_MODE)).toBeUndefined();
+      expect(stepIn(both)?.off?.why).toBe('`kill_switch` is "off" and the step needs "on"');
+      // A step only a test runs is closed by golive.md, not left shut, also when a Publish that stopped halfway already put golive.md's value in the draft.
+      expect(never(behindGate(TASK, "run_mode", "test"), RUN_MODE)).toBeUndefined();
       const live = { ...SETTINGS, mergeInputMappingConfig: { ...SETTINGS.mergeInputMappingConfig, run_mode: { type: "coalesce", candidates: [lit("live")] } } };
       const halfway = (value: string) => draft({ "Play settings": live, Gate: gate("run_mode", value), Step: { from: { sourceNode: "Gate", ruleId: "go" }, ...TASK } });
-      expect(stays(halfway("test"), RUN_MODE, "")).toBeUndefined();
-      expect(stays(halfway("production"), RUN_MODE, "")).toMatchObject({ runMode: true });
+      expect(never(halfway("test"), RUN_MODE)).toBeUndefined();
+      expect(never(halfway("production"), RUN_MODE)).toBe('run_mode is "live" and "Gate" asks for "production"');
+    });
+
+    test("Gate B's lines on what stays off: one for each step, all of them warnings, and first that nothing is sent when nothing is", () => {
+      const off = (...names: string[]) => names.map((name, i) => ({ id: `n${i}`, name, why: '`live_sends` is "off" and the step needs "on"', how: 'To turn it on later, in Clay set `live_sends` to "on" in "Settings", then publish there' }));
+      const tell = '"Tell the account owner" stays off after publishing: `live_sends` is "off" and the step needs "on". To turn it on later, in Clay set `live_sends` to "on" in "Settings", then publish there.';
+      expect(staysOffLines({})).toEqual([]);
+      expect(staysOffLines({ off: [] })).toEqual([]);
+      expect(staysOffLines({ off: off("Tell the account owner") })).toEqual([{ text: tell, tone: "warn" }]);
+      expect(staysOffLines({ off: off("Tell the account owner"), idle: [] }).map((l) => l.text)).toEqual(["Nothing will be sent or written after publishing.", tell]);
+      // Never said of a step nobody can judge.
+      expect(staysOffLines({ off: off("Tell the account owner"), idle: ["Look up"] })[0]!.text).toBe('Nothing known to send or write runs after publishing. Greenware can\'t tell what "Look up" does, and that step runs.');
+      expect(staysOffLines({ off: off("Tell the account owner"), idle: [] }, true).map((l) => l.text)).toEqual(["This workflow is live, and it sends and writes nothing now.", tell.replace(" after publishing", "")]);
+      // Two steps with one name are told apart.
+      expect(staysOffLines({ off: off("Post", "Post") }).map((l) => l.text.slice(0, 12))).toEqual(['"Post" (n0) ', '"Post" (n1) ']);
     });
 
     test("a step Greenware can't judge behind the live-run gate goes live untested, and Gate B says so", () => {
       const ask = action("use-ai", { useCase: lit("decision"), mcpServers: lit(["slack-mcp"]) });
-      const now = (body: object, key?: string, value?: string, edits: GoLiveEdit[] | null = RUN_MODE) => liveSteps(behindGate(body, key, value), factsOf(), edits)!.map(({ name, writes, audiences, live, off }) => ({ name, writes, audiences, live, off }));
+      const now = (body: object, key?: string, value?: string, edits: GoLiveEdit[] | null = RUN_MODE) => liveSteps(behindGate(body, key, value), factsOf(), edits)!.map(({ name, writes, audiences, live, off }) => ({ name, writes, audiences, live, off: off?.why }));
       const step = { name: "Step", writes: undefined, audiences: undefined, live: true, off: undefined };
       expect(now(ask)).toEqual([step]);
       // Nothing turns it on, so it isn't going live.
-      expect(now(ask, "kill_switch", "on")).toEqual([{ ...step, live: false }]);
-      expect(now(TASK, "kill_switch", "on")).toEqual([{ ...step, writes: true, live: false, off: 'kill_switch is "off" and "Gate" asks for "on"' }]);
+      expect(now(ask, "kill_switch", "on")).toEqual([{ ...step, live: false, off: '`kill_switch` is "off" and the step needs "on"' }]);
+      expect(now(TASK, "kill_switch", "on")).toEqual([{ ...step, writes: true, live: false, off: '`kill_switch` is "off" and the step needs "on"' }]);
       // A known write behind the gate is held in every test, so it is listed too: one that sends, and one that saves to Audiences.
       expect(now(TASK)).toEqual([{ ...step, writes: true }]);
       expect(now(UPSERT)).toEqual([{ ...step, writes: true, audiences: true }]);
@@ -458,15 +506,15 @@ describe("what Build must hold off", () => {
       const step = (name: string, why: string, more: Partial<GateStep> = {}): GateStep => ({ id: name, name, why, live: true, ...more });
       expect(shown({ steps: [
         step("Create task", "creates a rep task", { writes: true }),
-        step("Post", "posts to Slack", { writes: true, live: false, off: 'kill_switch is "off"' }),
+        step("Post", "posts to Slack", { writes: true, live: false, off: true }),
         step("Old path", "enrolls a contact", { writes: true, live: false }),
         step("Look up", "may write or send"),
         step("Hidden", "may write or send", { live: null }),
       ] })).toEqual([
         "Not proven by a test: 5 steps that send or write, or that Greenware can't judge. Check each before you approve; after publishing, ops.md says how to try them on a few records first:",
         '  "Create task": creates a rep task. Once live, it acts on real people',
-        '  "Post": posts to Slack. Stays off after go-live: kill_switch is "off", and golive.md doesn\'t change that',
-        '  "Old path": enrolls a contact. Nothing turns it on at go-live, so it won\'t act on real people',
+        '  "Post": posts to Slack. Stays off after publishing',
+        '  "Old path": enrolls a contact. Stays off after publishing',
         '  "Look up": may write or send. Once live, it runs for real people, whatever it does',
         '  "Hidden": may write or send. Greenware couldn\'t read whether it runs once live, so count on it acting on real people',
       ]);

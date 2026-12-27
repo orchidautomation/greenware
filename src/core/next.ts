@@ -198,7 +198,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     };
   }
 
-  // Publish refused a draft whose writes would stay off for good: a retry would only be refused again.
+  // Publish refused a draft whose writes the run mode keeps off for good: a retry would only be refused again.
   const planAgain = play.status === "blocked" && play.stage === "publish" ? neverOnCommand(play) : null;
   if (planAgain) {
     return { action: "reopen", command: planAgain, needsHuman: true, reason: "a step that writes or sends would stay off after go-live, so gw didn't publish it: the user reopens Gate A so Plan fixes golive.md, then approves again", review: existing(f, play, ["golive.md", "plan.md"]) };
@@ -719,7 +719,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (play.deliverable === "function") return { action: "none", command: null, needsHuman: false, reason: "published reusable function; read published.json for the function ID" };
       if (play.deliverable === "routine") return { action: "none", command: null, needsHuman: false, reason: "published function registered as a routine; read published.json for the routine and function IDs" };
       if (play.deliverable === "one_off_search") return { action: "none", command: null, needsHuman: false, reason: "search finished; read deliverables/results.json (or results.csv) and its stoppedBecause" };
-      return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : "read what may stay off"} (gw show ${ref})` : ""}; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
+      return { action: "none", command: null, needsHuman: false, reason: `done${play.liveNotes ? `; ${play.liveNotes.wrong ? "it is live, but a step that writes or sends stays off" : "read which steps stay off, or couldn't be checked"} (gw show ${ref})` : ""}; read deliverables/README.md${exportsResults(f, play) ? `; results: gw export ${ref}` : ""}${owedSummary(f, play) ? `; ${owedSummary(f, play)} (gw show ${ref})` : ""}` };
   }
 }
 

@@ -922,6 +922,15 @@ function afterAuditPassed(f: Factory, play: PlayState): PlayState {
   return moveOn(f, play);
 }
 
+/** Publish found another step off than the person was shown: they are asked again, on the same draft and with nothing published. */
+function backToGateB(f: Factory, play: PlayState, why: string): PlayState {
+  appendEvent(f, play, "note", { askedAgain: why }, "publish");
+  // The state moves first, as in draftRefused: at Gate B the old approval counts for nothing.
+  const asked = afterAuditPassed(f, { ...play, stage: "audit" });
+  voidGateB(f, asked, `Publish found another step off than Gate B showed: ${why}`);
+  return asked.stage === "gate_b" && asked.status === "gate" ? setStatus(f, asked, "gate", `Publish came back and published nothing, because your approval doesn't cover this: ${why} · ${asked.statusMessage ?? ""}`) : asked;
+}
+
 /** What one `gw accept` recorded: finding ids by what happened to them. */
 export interface RulingOutcome {
   play: PlayState;
@@ -1094,6 +1103,7 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
     if (owed) return setStatus(f, play, "blocked", `Publish: ${owed}. gw published nothing now`);
     play = setStatus(f, play, "running", play.deliverable === "one_off_search" ? "Running the approved search" : "Publishing the approved snapshot");
     const r = runPublish(f, play);
+    if (!r.ok && r.askAgain) return backToGateB(f, { ...loadPlay(f, ref), ...settled }, r.askAgain);
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
     if (!r.ok && !r.draft && !r.unclear) {
       play = { ...loadPlay(f, ref), ...(r.waits ? { refusalWaits: r.waits } : {}) };

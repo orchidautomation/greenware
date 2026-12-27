@@ -40,7 +40,7 @@ import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
 import { checkSearchSize } from "./searches.ts";
-import { type DraftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, openSteps, neverTurnsOn } from "./gate-steps.ts";
+import { type DraftSteps, draftSteps, draftStepLines, type Covered as CoveredReview, comparedSteps, lastReviewHash, openSteps, neverTurnsOn, staysOffLines } from "./gate-steps.ts";
 import { draftDrift, onlyCutDrift } from "./freeze.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
 import { goLiveEdits } from "./golive.ts";
@@ -2207,7 +2207,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
           refused.first ? `${UNSEEN}${refused.changed.length ? " Since the play reached Gate B:" : ""}` : `Gate B: nothing was approved, because Clay shows something other than the review ${d.expectedArtifactHash ? "you read" : "last shown"}:`,
           ...refused.changed.map((x) => `- ${x}`),
           "The review now:",
-          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : draftStepLines(refused.list)).map((l) => l.text),
+          ...(refused.first ? gateReviewLines(f, state, "B", { steps: refused.list }) : [...staysOffLines(refused.list), ...draftStepLines(refused.list)]).map((l) => l.text),
           `If that is what you want live: ${approveCommand(state, "B", { ...d, expectedArtifactHash: refused.hash }, d.comment, !!d.asIs)}`,
         ].join("\n"),
       );
@@ -2251,6 +2251,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     acknowledgedNoStandards: d.ackNoStandards ? true : undefined,
     tableConsent,
     review: covers?.at || covers?.hash ? covers : undefined,
+    staysOff: d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? (draftSteps(f, state).off ?? []).map(({ id, name, why }) => ({ id, name, why })) : undefined,
     acknowledgedTodos: acknowledgedTodos?.length ? acknowledgedTodos : undefined,
   });
   let approval: Approval;
@@ -2528,7 +2529,7 @@ function restoreTested(f: Factory, state: PlayState): void {
 /** Who a voided approval names when no person took it back. */
 export const ENGINE = "greenware";
 
-/** Gate B's approval ends with the draft it was for: Clay refused to publish that draft, and Build makes another. */
+/** Ends Gate B's approval without a person: Clay refused the draft it was for, or it stays off where the person wasn't shown. */
 export function voidGateB(f: Factory, play: PlayState, why: string): void {
   const voided = Approval.parse({ gate: "B", decision: "rejected", by: ENGINE, at: nowIso(), comment: why, artifactHash: gateHash(f, play, "B", true) });
   writeSignedRecord(f, approvalPath(f, play, "B"), "approval", voided as unknown as Record<string, unknown>);
