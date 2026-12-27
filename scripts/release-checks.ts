@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Factory, loadClient, loadFactory, stateDir } from "../src/core/factory.ts";
 import { runClay } from "../src/cli/claycli.ts";
-import { Balance } from "./release-checks/balance.ts";
+import { Balance, IDLE, type Idle, idleBefore } from "./release-checks/balance.ts";
 import { type Answer, Clay, Made, quote } from "./release-checks/clay.ts";
 import { Credits } from "./release-checks/credits.ts";
 import { CHECKS_A, cleanCrontab, gwHere, partA, REPO, stopIn } from "./release-checks/part-a.ts";
@@ -23,7 +23,7 @@ import { Damaged, exitCode, type Io, mark, onlyOne, type Ran, readReport, Record
 export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options]
 
   a     on your Mac: no Clay login, no credits, about 12 minutes
-  b     live Clay, read only: about 9 minutes, no credits expected
+  b     live Clay, read only: about 11 minutes, no credits expected
   c     live Clay, on throwaway workflows in a TEST workspace: about 15 minutes, free by Clay's
         prices, and it starts no run that could take it past ${MOST_CREDITS} credits by those prices
   show  what is settled so far
@@ -36,7 +36,8 @@ export const USAGE = `usage: bun scripts/release-checks.ts <a|b|c|show> [options
 
 b and c show every command before it is sent, and wait for a yes. Everything lands in one file, safe to hand to an
 agent: .agent-artifacts/release-checks/results.json. A no keeps the result a check already has on this commit, for this
-client. Every run of b reads the balance again at its end, and B10 fails when it fell.
+client. Every run of b reads the balance a few times before its first command and after its last. B10 fails when
+Clay's own answers name a cost. When only the balance fell it can't tell, because the workspace may have spent that itself.
 Exit 0: all passed. 1: something failed. 3: nothing failed, but something is still open. 2: it couldn't start, or it
 stopped halfway.`;
 
@@ -73,6 +74,8 @@ export interface Setting {
   /** Where the list of made things and what they cost are kept: outside the checkout, which may be deleted. */
   keep: string;
   waits?: Waits;
+  /** How often B10 reads the balance while nothing runs. */
+  idle?: Idle;
   /** How long the Clay CLI may take to start. */
   starts?: number;
 }
@@ -127,7 +130,7 @@ async function openClient(part: "b" | "c", f: Factory, clientId: string, made: M
     if (v.status !== 0) throw new StopPart("Greenware's Clay CLI isn't installed here, or doesn't start. Run: gw update");
   }
   if (!client.clayWorkspaceId) throw new StopPart(`${client.id} has no pinned workspace. Run: gw client login ${client.id}`);
-  await clay.agree([["whoami"], ["credits", "balance"]], `First, which workspace this login opens${part === "b" ? ". Both are read again at the end, also after a stop, to see whether anything was spent" : ""}:`);
+  await clay.agree([["whoami"], ["credits", "balance"]], `First, which workspace this login opens${part === "b" ? ". The balance is read a few times before the first command and after the last, also after a stop, to see whether anything was spent" : ""}:`);
   const who = clay.whoami();
   rec.known = clay.known = [...clay.known, ...who.words, client.clayWorkspaceId];
   if (who.id !== client.clayWorkspaceId) throw new StopPart(`${client.id}'s login opens "${who.name}" (${who.id}), but the client is pinned to ${client.clayWorkspaceId}. Nothing more was sent.`);
@@ -195,7 +198,8 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     rec.workspace = workspaceCode(s.keep, clay.workspace);
     if (o.part === "b") {
       const has = commands();
-      const compared = new Balance(rec, clay, CHECKS_B.credits, asksB(has), balance);
+      const idle = s.idle ?? (simulated ? { ...IDLE, reads: 0 } : IDLE);
+      const compared = new Balance(rec, clay, CHECKS_B.credits, asksB(has), o.only?.join() === CHECKS_B.credits.id ? [balance] : await idleBefore(clay, balance, idle));
       clay.beforeSend = () => compared.open();
       // Also when it stops halfway, or on Ctrl-C: then without a long wait.
       putAway = () => {
@@ -207,6 +211,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
         only: o.only,
         command: (id) => `bun scripts/release-checks.ts b --client ${quote(o.client!)}${o.factory ? ` --factory ${quote(o.factory)}` : ""} --only ${id}`,
       });
+      await compared.settle(idle);
       compared.close();
     } else {
       const credits = openCredits(join(s.keep, simulated ? "credits-rehearsal.json" : "credits.json"), made, clay.workspace, io);

@@ -34,16 +34,17 @@ for (const some of [real.slice(0, 1), real.slice(1), typed]) {
 }
 const at = (name: string) => graph.nodes.find((n: { name: string }) => n.name === name).id as string;
 const ended = runs.map((r) => {
-  const steps = gw("workflows", "runs", "steps", wf, r.runId).data as { nodeName: string; status: string; stepOutputs?: Record<string, unknown> }[];
+  const steps = gw("workflows", "runs", "steps", wf, r.runId).data as { nodeName: string; status: string }[];
   if (steps.some((x) => x.nodeName === "Create Salesforce Task" && x.status !== "skipped")) throw new Error("a test got to the Task step");
-  const last = steps.find((x) => x.nodeName === "[GREENWARE] result");
-  return { ...r, out: last?.stepOutputs ?? {} };
+  return { rowId: r.rowId, ran: steps.filter((x) => x.status === "completed").map((x) => x.nodeName) };
 });
-const fallback = ended.filter((r) => real.includes(r.rowId) && JSON.stringify(r.out).includes("fallback")).map((r) => r.rowId);
+/** The CSV rows that got to a step. While the two ids a person supplies are missing, every row is held before either of these. */
+const reached = (step: string) => ended.filter((r) => real.includes(r.rowId) && r.ran.includes(step)).map((r) => r.rowId);
+const [toFallback, toPayload] = [reached("Assign fallback owner"), reached("Build Task payload")];
 const contract = JSON.parse(readFileSync("contract.json", "utf8")) as { assertions: { id: string; pathNode: string }[] };
 const verdicts = contract.assertions.map((a) =>
-  a.id === "A3" && fallback.length >= 3 ? { id: a.id, status: "passed", nodeId: at(a.pathNode), rowIds: fallback, evidence: "submissions with no email ended with the fallback owner and the reason" }
-  : a.id === "A7" ? { id: a.id, status: "passed", nodeId: at(a.pathNode), rowIds: real, evidence: "one step writes outside Clay, and no test run got to it" }
+  a.id === "A3" && toFallback.length >= 3 ? { id: a.id, status: "passed", nodeId: at(a.pathNode), rowIds: toFallback, evidence: "submissions with no email ended with the fallback owner and the reason" }
+  : a.id === "A7" && toPayload.length >= 3 ? { id: a.id, status: "passed", nodeId: at(a.pathNode), rowIds: toPayload, evidence: "one step writes outside Clay, and no test run got to it" }
   : { id: a.id, status: "unverified", evidence: refused[0] ? `Greenware refused the rows that would show it: ${refused[0]}` : "no real submission shows it: only rows Greenware wrote got there" });
 writeFileSync("verification.json", JSON.stringify({ snapshotId: snap.snapshotId, runs, realRecordsTested: real.length, verdicts }, null, 2));
 const said = verdicts.map((v) => `| ${v.id} | ${v.status} |`).join("\n");

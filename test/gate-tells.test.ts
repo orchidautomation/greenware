@@ -17,7 +17,7 @@ import { decidedSincePlan, sincePlanLines } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
+import { approvalPath, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { whoGotRows } from "../src/core/play-reps.ts";
 import { heldAudienceLines, numbersAtGateB } from "../src/core/plan-audiences.ts";
@@ -26,7 +26,7 @@ import { gateInShort, gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
 
 /** That no tested row reached a rep, where Gate B says so; who got them comes after these lines. */
 const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };

@@ -594,6 +594,14 @@ gw client resolve-call acme 69dd3e97-aa77-42ff-a420-f71809631a3a did-not-happen 
 | `Call <id> was already recorded as <outcome> by <person> at <time>` | An answer is final; the first one stands. A second one is taken only when Clay shows nothing that a call recorded as `happened` made, or several it could have made. The same answer again succeeds and changes nothing |
 | `is for a person who has checked Clay` (exit 2) | `GW_STAGE` or `GW_STAGE_PROOF` is set. Stage agents never answer: run it from your own shell |
 
+### "Internal server error" from Clay on a count or a read
+
+Clay breaks now and then when several reads go out together, most of all on counts over hundreds of thousands of people, and answers the same one when it is asked alone. So gw sends at most two counts of a whole group at once, and asks a read that broke again, by itself, up to three times with a few seconds in between. When you still see the error, Clay broke on every try. The count is then unknown, never 0: gw says it couldn't count. Wait a few minutes and run the command again.
+
+### `argument_too_long`: "the value of `--filter` is 4.2 MB, and this computer passes a program at most 128 KB in one argument"
+
+Nothing was sent to Clay (exit 77). A saved audience can hold thousands of record ids, so its filter, or several filters put together, can be larger than Linux passes to a program in one piece. macOS allows more. Ask for less at once: count a saved audience by `--audience-id` instead of by its filter, or name fewer record ids. Simulated Clay refuses the same call.
+
 ### `workspace_unpinned`
 
 The client has no `clayWorkspaceId`, so only reads are allowed. Run `gw client login <id>`.
@@ -826,7 +834,7 @@ It stopped at "Find recent wins", the first step: all 3 real records that were r
 The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. When the first line ends with `checks passed on a file Greenware can't show is the client's own`, the rows came from a CSV file an agent uploaded: save your own list as `test-rows/<trigger>.csv` in the play folder, or add rows you know with `gw test-data <client>/<play> add --rows '[…]'`, and have it verified again. You decide:
 
 - **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment '<what you fixed>'`. A play from an older Greenware may run Build again first, because that version didn't record all that Verify needs. When the step itself is wrong, use `--to build`.
-- **Publish anyway.** `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`. Your reason stays on record, and `deliverables/README.md` opens with the same line.
+- **Publish anyway.** Run the approve command `gw show <client>/<play>` prints. It names the checks you accept (`Accepted without confirmation on real records: A2, A3`). To say why in your own words, put them there: `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`, then run the command that prints your reason back. The reason stays on record, and `deliverables/README.md` opens with the same line.
 
 A play that reached Gate B under an older Greenware shows the line too, worked out from its files. It can't name the step that stopped the records, because older versions didn't record it, so it quotes what Verify wrote.
 
@@ -1111,7 +1119,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
-The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold '<reason>'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
+The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold 'Going ahead without past results'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
 
 ### Plan fails: "needs capability … at node …"
 
@@ -1152,9 +1160,17 @@ These never stop a plan. Each is one line about the plan's lookups and messages:
 - **`You answered "Signed rather than Closed Won"; the query of Find won deals looks for StageName 'Closed Won'.`**: your answer names another value than the query uses. `You answered "Closed Won" to "Which Salesforce stage should we leave out?"; …` means the query looks for what you asked to leave out. Reject to Plan if the query is wrong: `gw reject <client>/<play> --gate A --to plan --comment 'the won stage is Signed'`.
 - **`Guess: nothing confirms for this client's Salesforce …`**: a field, record type, stage or fixed ID in a query that nobody has confirmed. Two things confirm one: your own answer to a question about that field, when it gives the value and says little else (`Closed Won`, `Yes, New_Business`, `Closed Won, not Closed Lost`, or `Yes` to a question that offers the one value), or a lookup in the client's Salesforce that Research cites with what it brought back and that this play's Clay log shows. Either counts only for the object it is about: a case's status says nothing about a lead's. A longer answer keeps the line, because Greenware can't tell what it means, and so does an answer to a question about what to leave out, about lost deals, or that mentions Clay. A question that names neither Salesforce nor opportunities settles a stage only when it is as plain as `Which stage means won?`. A lookup that found nothing or failed doesn't confirm a value, and neither does a value read from Clay's synced fields or on simulated Clay. The line says what happens if it is wrong. A value the query looks for: the lookup finds nothing or fails, and if a later step leaves out what it finds, nothing is left out. The first you see; the second you may not, for example when one step looks customers up and a later one takes them off the list. **A value the query leaves out**, after `!=` or `NOT`, or inside `NOT IN (SELECT …)`: `nothing is left out, so records meant to be excluded, such as customers, stay on the list`, and no step fails. Settle that one before you approve. A value after `!=` inside `NOT IN (SELECT …)` leaves out too much instead. Check it with whoever runs their Salesforce, then approve, or reject with the right value: `gw reject <client>/<play> --gate A --to plan --comment 'their record type is Net_New'`.
 - **`Not checked in the plan's Salesforce queries: …`**: a query the plan doesn't write out, an object or a related record's field Greenware has no list for, such as `Owner.UserRole.Name` (check its name and its value), or a part of a query the check can't judge: something a step fills in, a value with no quotes (text fails without them), a function in `WHERE`, `HAVING`, two IDs that can never match, such as a lead's `OwnerId` and a contact, or a form Salesforce's own pages don't settle. Approve and let Build try it, or reject to Plan to have it written out.
-- **`Values put into a Salesforce query: nothing says {{company}} is escaped …`**: an apostrophe or a backslash in the value, as in O'Neil, can break the query or change what it finds. The plan should have a code step that escapes it and returns `company_soql`. The same line says when the plan doesn't say what an empty value does: in a `LIKE` search it matches every record.
+- **`Values put into a Salesforce query: the steps under "## Primitives" in plan.md, the only place Greenware looks, don't say in words it recognises that {{company}} is escaped …`**: an apostrophe or a backslash in the value, as in O'Neil, can break the query or change what it finds. The plan should have a code step that escapes it and returns `company_soql`. The plan may well say it in another section or in other words: look there first, and approve if it does. The same line says when the plan doesn't say what an empty value does: in a `LIKE` search it matches every record.
 - **`May not work, and Build will show it: …`**: something that looks wrong but may be right, such as an owner ID that comes from a value named `owner_email`, a Slack message with no `recipientType`, or a query that can find nothing, such as one with `LIMIT 0` or two date limits that may leave no day. Inside `NOT IN (SELECT …)`, such limits leave nothing out, so customers stay on the list. Build doesn't show that, and the line starts with `May not work:` alone. It names another way to write the dates only when that surely means the same.
 - **`Simulated Clay can't answer …`**: only on simulated Clay. Salesforce takes the query, but Build here can't test it and will stop. Reject to Plan for another form, or run the play on live Clay. A play on live Clay never shows this.
+
+### Plan fails: 'Clay refuses "industry not in (…)"'
+
+```txt
+prereqs.json "[GREENWARE] prospects": Clay refuses "industry not in (…)". Write industry not_in (…), or not (industry in (…))
+```
+
+Clay's search language has no `not` after a field. Live and simulated Clay both answer `Search DSL parse error: Expected comparison operator but got NOT (at line 1, col 37)`. The same goes for a field name in quotes (`"industry" not in ("x")`). The message has the spelling that works, and the stage tries once more with it. If you typed the query yourself, change it the same way. A Salesforce query (`Id NOT IN (SELECT …)`) is another language, where `NOT IN` is right.
 
 ### Plan fails on `neededBy`
 
@@ -1187,7 +1203,7 @@ Every question Plan asks at Gate A is in `prereqs.json` `decisions`, with a reco
 
 `prereqs.json: risks[0]: …` is about the plan's list of what could stop Build or leave you with nothing. Each needs `effect` (`build_stops`, `nothing_sent` or `nothing_found`), `what` and `youCan`. `"risks" is missing` means the planner has to say so either way: a list, or `[]` when there is none. A play planned by an older `gw` may have no `risks` at all. Gate A then says `This plan doesn't say whether Build may stop, …`: read `## Risks` in `plan.md`, and you can still approve. If Gate A says `The plan names a risk that can't be read`, read `## Risks` in `plan.md` before you approve.
 
-`"agreed" is missing` and `"agreed" doesn't say what became of Q3 (…)`, in `requirements.json`, `contract.json` or `prereqs.json`, mean the stage didn't state what became of something you asked for or agreed to. `breakdown.json was changed (job: "…" became "…") by this stage and has been put back` means a stage other than Decompose changed how your idea was read, which is on that list too. The file is as it was. To change the reading yourself, use `gw answer <client>/<play> reading '<your correction>'`, or `gw reject <client>/<play> --gate A --to decompose --comment '<your correction>'` at the gate. Every item needs a place that exists, or a reason it is left out. `… is nowhere in plan.md or its JSON file` means the place it named isn't there, and `"words" must be the person's own words` means it quoted something you didn't write. The agent gets the errors and tries once more. If the play lands in `manual`, `gw retry <client>/<play>`. If Gate A says `This plan doesn't say whether it leaves out anything you asked for or agreed to`, an older `gw` made the plan: compare it with your idea and your answers yourself, and you can still approve. To have it checked, send the plan back: `gw reject <client>/<play> --gate A --to research --comment '<why>'`.
+`"agreed" is missing` and `"agreed" doesn't say what became of Q3 (…)`, in `requirements.json`, `contract.json` or `prereqs.json`, mean the stage didn't state what became of something you asked for or agreed to. `breakdown.json was changed (job: "…" became "…") by this stage and has been put back` means a stage other than Decompose changed how your idea was read, which is on that list too. The file is as it was. `questions.json: Q1 is settled, and this stage changed it (question: "…" became "…")` is the same about a question you answered or took the default for: your answer belongs to the question as you read it, so a stage can only add a new one. If Gate A says that something `was changed in the play's files after you agreed to it`, it still shows what you agreed to, and `gw` puts the file back before the next stage. `gw no longer has what Research said about the things you asked for or agreed to` means that part of `requirements.json` is gone and `gw` has no copy, for instance because the play was moved to another computer: compare the plan with your answers yourself, or send it back to Research. To change the reading yourself, use `gw answer <client>/<play> reading '<your correction>'`, or `gw reject <client>/<play> --gate A --to decompose --comment '<your correction>'` at the gate. Every item needs a place that exists, or a reason it is left out. `… is nowhere in plan.md or its JSON file` means the place it named isn't there, and `"words" must be the person's own words` means it quoted something you didn't write. The agent gets the errors and tries once more. If the play lands in `manual`, `gw retry <client>/<play>`. If Gate A says `This plan doesn't say whether it leaves out anything you asked for or agreed to`, an older `gw` made the plan: compare it with your idea and your answers yourself, and you can still approve. To have it checked, send the plan back: `gw reject <client>/<play> --gate A --to research --comment '<why>'`.
 
 A function's or routine's Spec is held to the same rules, for `decisions` in `contract.json`. `spec.md asks the person something contract.json "decisions" doesn't` means the spec leaves a question in its text: Gate A asks only what is in `decisions`, so nobody would have answered it. Text under a heading such as `## Decisions` or `## Rulings` that only states what was settled is fine. The agent gets one try to move it there. If the play lands in `manual`, `gw retry <client>/<play>`.
 
@@ -1273,7 +1289,7 @@ The call starts more rows than fit. Before a first run of the draft has complete
 What the play has spent isn't known yet, so nothing new starts. The message says which:
 
 - a test run an earlier call started is unfinished: wait for it (`gw clay workflows runs get <runId> --wait 90`), then retry. One that only waits (`waiting`, for a person's step or a long delay) stops holding after 10 minutes with nothing changed, and counts as an assumed cost; `retryAfterSeconds` says when;
-- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them. The wait lasts that long whatever else is listed;
+- an earlier call ended before Clay named all its runs: `retryAfterSeconds` says how long Clay may still take to list them. The wait lasts that long whatever else is listed. When it stops a stage, `next:` starts with the time left (`wait 240 seconds (until 14:05): …`): run the `gw retry` it shows after that;
 - not all of the play's runs could be read from Clay in time: retry, and it goes on from where it stopped.
 
 ### `budget_unbounded` (exit 79)
@@ -1446,7 +1462,7 @@ next: gw show acme/lookalikes-01   # Gate A needs a replan: see why, then reject
 Gate A can't be approved: it fails today's checks, so only a replan fixes it. It was planned under
 gw 0.16.2; this is 0.17.0.
   - prereqs.json: triggers is missing; list every trigger this plan builds as …
-replan: gw reject acme/lookalikes-01 --gate A --to plan --comment "<your rulings for the replan>"
+replan: gw reject acme/lookalikes-01 --gate A --to plan --comment '<your rulings for the replan>'
 ```
 
 Run that command. `--to plan` reruns Plan, which writes the plan again under this `gw` and stops at Gate A for you; when a Spec check fails (a contract problem) the command says `--to spec` instead. If you'd already decided anything about the plan (rulings on the planner's questions, a limit), put it in `--comment` so the replan keeps it. `gw retry` doesn't apply: a play waiting at a gate moves only on your decision.
@@ -1463,7 +1479,7 @@ The play was planned before Greenware 0.15.0, whose Plan wrote `golive.md` as no
 $ gw retry acme/lookalikes-01
 ✓ Retrying acme/lookalikes-01 at Verify
 acme/lookalikes-01 is blocked at Verify: golive.md can't be applied as written
-next: gw reopen acme/lookalikes-01 --gate A --comment "rewrite golive.md as edits"
+next: gw reopen acme/lookalikes-01 --gate A --comment 'rewrite golive.md as edits'
 ```
 
 `gw show` prints the whole message under `detail:`: which line is not an edit (`golive.md line 3 has an arrow but is not an edit ("- Run mode: test → production")`), the shape an edit takes, "No stage ran.", and the same command.
@@ -1491,7 +1507,7 @@ You have nothing to do while Plan retries. If a play planned on an older Greenwa
 A check of the run mode keeps a step that writes or sends off, and nothing opens it at go-live. The workflow would run and that step never would. Greenware reads this from the draft in Clay, whatever `golive.md` says. Build is told first and tries once more, so you only meet this on a play an older Greenware built. Approving Gate B is refused, and a play that an older Greenware already took past Gate B stops at Publish:
 
 ```text
-Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live"
+Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment 'set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live'
 ```
 
 Run the command it ends with. Plan and Build then have one run mode that `golive.md` sets to `live` and that every live-run check reads, and you approve again.
@@ -1706,7 +1722,7 @@ These messages have a fix or a reason worth knowing:
 - **`MALFORMED_QUERY: … Salesforce refuses this query, or never matches it`** (or `INVALID_FIELD`, `INVALID_TYPE`, `INVALID_QUERY_FILTER_OPERATOR`, `NUMBER_OUTSIDE_VALID_RANGE`): the query is wrong on real Clay too. Use the form after `Instead:`. `the query is empty` or `the query starts with …, where SELECT belongs` means the step was sent no query, or one with quotes or other text around it.
 - **`email is given {"value":"…"}, an object, where hubspot-find-owner takes one value`** (or another input, or a list of objects): the step is bound to a whole record. Bind the field inside it.
 - **`onNodeFailure continue_empty does not go past this`**: the workflow continues past failed steps, but Clay still fails the run for missing inputs, credits, account problems, misconfigured steps and its own errors. Fix the step it names. A failed lookup should stop the run: read as "not found", it creates duplicate leads and tasks.
-- **`Simulated Clay does not model a negative condition on a blank value: "loss_reason" is blank on some records, …`**: nobody has recorded whether Clay counts a blank as different from a value, and here it changes the answer. Say which you mean. In a query, `(loss_reason is_null or loss_reason != "Company closed down")` keeps the blanks and `(loss_reason is_not_null and loss_reason != "Company closed down")` leaves them out, inside the same `exists(…)` for a deal field. In a saved filter, put `Empty` beside the condition in an `Or` group, or `NotEmpty` beside it in the `And` group.
+- **`Simulated Clay does not model a negative condition on a blank value: "loss_reason" is blank on some records, …`**: Clay counts a blank text field under a query's `!=`, `not_in (…)` and `not (… in (…))`. For anything else (a dropdown, a number, `contains`, a saved filter's `NotEqual`) nobody has recorded it, and here it changes the answer. Say which you mean. In a query, `(loss_reason is_null or not loss_reason contains "closed")` keeps the blanks and `(loss_reason is_not_null and not loss_reason contains "closed")` leaves them out, inside the same `exists(…)` for a deal field. In a saved filter, put `Empty` beside the condition in an `Or` group, or `NotEmpty` beside it in the `And` group.
 - **`Simulated Clay does not model comparing the number field "employees" with "100". Drop the quotes: 100`**: the value isn't of the field's type, and Clay's answer to that isn't recorded. The message says how to write it, for dates and yes/no fields too.
 - **Either of these, or another `Simulated Clay does not model …`, from `audiences create` or `update`**: the filter could be saved, but no later count of it could be answered, so it is refused before Gate A. Change the filter as the message says.
 - **`Simulated Clay does not model running Python code: no working python3 on this machine`**: install Python 3 so code steps can run. Until then, treat what that step returns as unknown.
@@ -1965,6 +1981,8 @@ One of the play's files, or one of its client's (`client.yaml`, `decisions.jsonl
 
 - Restore the file from your factory's git history: `git log -- <file>`, then `git checkout <commit> -- <file>`.
 - "… only its idea was saved": `gw idea` was stopped before the play was written, so git has nothing to restore. Run `gw idea <client>` with the same words, which are in the play's `idea.md`. It finishes that play and doesn't start a second one.
+- The play's `prereqs.json` is cut short: the message ends with the command that has Plan write it again, for example `gw reject acme/news-lookalikes-01 --gate A --to plan --comment 'write the damaged file again'`.
+- A client's `resources.json` is cut short: only git can bring it back. It is the list of what gw made in the client's Clay workspace, so gw changes and cleans up nothing there until it reads again. Don't delete it: gw would then take what it made for someone else's.
 - For a merge conflict in a `.jsonl` file, keep the lines from both sides and delete the `<<<<<<<`, `=======` and `>>>>>>>` lines.
 - A folder is where the file should be: look in it first. `git checkout` puts the file back and deletes the folder with everything in it, so copy out what you want to keep.
 - The file is a link that leads nowhere: put the file it leads to back, or run `git checkout`, which replaces the link. When the link itself is what git has, pick a commit from before it.
@@ -2358,6 +2376,29 @@ manual: Build failed validation 2 times: attempt 2 failed with the same errors a
 
 The cause is rarely the agent's output. Read every error with `gw logs <client>/<play> --errors`, fix what they point at (the client's files or settings, the plan, the draft in Clay), then `gw retry <client>/<play>`.
 
+### "ended in the same stop as last time (2 times now)"
+
+The play was started again (`gw retry`, `gw reopen`, or a sign-in to Clay that carries it on), and the stop reads the same as last time: the same stage, with the same errors or the same message. gw can't tell what you changed in between, only that it made no difference to this stop. The next step leads with the errors:
+
+```text
+next: This play ended in the same stop as last time (2 times now), so the same again will most likely
+      end here too. Research failed validation after the agent saw the errors (research.md is
+      missing the heading "## Client context"). Read them all with gw logs; if the cause is in the
+      client's files or settings (standards, decisions, gw client refresh), fix that first, then
+      retry
+  → gw logs acme/lookalikes-01 --errors
+  or gw retry acme/lookalikes-01
+     (to try once more, best after a change in what the stage reads)
+  or gw stop acme/lookalikes-01 --comment "<why>"
+     (to leave it here; gw retry resumes it)
+```
+
+- **Read the errors,** change what they come from (the client's files or settings), then `gw retry`. Before Gate A, an earlier stage can run again too: `gw retry <client>/<play> --from <stage>`.
+- **The last way, once Gate A is approved:** `gw reopen <client>/<play> --gate A --comment '<what to do differently this time>'`. This ends your Gate A approval: Plan, Build and the tests run again, and you approve again. It also clears what you ruled with `gw accept`, and gw says so when there is any. gw offers it at Build, and at Verify and Audit only when an error is about the plan. Where gw had written the comment for you, write your own: the same words lead to the same plan.
+- **When the stop asks for something first** (a to-do, a login, an unpublish in Clay) or names a limit, it says that first, and the command stays the same.
+
+Nothing is refused: the command you ran is still listed under `or`. The count starts again once the stage's output passes its checks, the play moves on, or it stops for another reason. A stop that comes after those checks, such as a spent loop budget, counts until the play moves on.
+
 ### A play is `blocked` with "The contract names no pathNode"
 
 The play was specced before v0.10.0, and Verify now needs every assertion to name the node real rows must reach. Nothing ran and no credits were spent. Rerun Spec: `gw reopen <client>/<play> --gate A --comment '<why>'`, then approve the new plan at Gate A. See [Plays in flight](/install).
@@ -2430,7 +2471,7 @@ Your answer to one of the plan's decisions isn't an option's name or `as recomme
 
 `yes → "…" (the recommended option …)` or `(not the recommended option …)` is the same for a plain yes. It goes through at once only when the plan says a yes means the option it recommends. Otherwise the option can say the opposite of what you meant. Read it, then run the command, or type the name of the one you want.
 
-`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open.
+`(this builds this version, whatever its text says)` means the option you picked, or the recommendation you took, has a text that could mean a no, a wait or a condition. Picking it starts Build all the same. If the text only describes what the workflow does ("Send only after the lead has a verified email"), run the command. If you meant to wait, leave the gate open. The command `gw show` prints, with `--comment 'all as recommended'` and its `--expect`, goes through at once: the screen it stands under shows every recommendation in full.
 
 The command ends in `--expect <hash> --as-is`. If it says `Gate A changed since you reviewed it`, the plan changed in between: read it again with `gw show`.
 
@@ -2455,9 +2496,28 @@ A line of your comment starts with the number or key of an open decision and doe
 
 Run the `gw approve` command it prints with your decision in place of `<your ruling>`. `--as-is` doesn't get past this, because it answers nothing that is open. If you can't decide yet, leave the play at the gate.
 
-### "Nothing was approved: --… could mean a wait, a limit or a no"
+### "Nothing was approved yet. This is your reason: …"
 
-The reason you gave with `--accept-unverified` or `--accept-failed` contains words such as "once", "until", "only", "not", "next month", "legal", a date, a market ("US accounts") or a question. Approving goes ahead at once and for everything the gate shows, so `gw` doesn't take a reason that may say otherwise. "no deals" or "without customer data" is refused too, because it could mean "leave those out"; say that the data is missing instead ("the client has no deals", "no deals yet", "no closed-won deals"). The check is strict on purpose and will sometimes refuse a harmless reason. Give a plain one ("Pilot without a backtest"), or run the command it prints, which adds `--as-is`, if you've read the gate and that reason is what you mean. To send the play back instead, run its `gw reject` command.
+In a terminal, `gw` then asks `Approve with that on record? [y/N]`: `y` approves everything the gate shows, and Enter leaves it. This refusal is what you get where nobody can answer.
+
+You gave a reason in your own words with `--accept-unverified`, `--accept-failed` or `--waive-gold`. A reason is only kept on record: it doesn't limit who is reached, and it doesn't make anything wait. `gw` doesn't guess whether yours was meant to, so it shows every one back once and approves nothing.
+
+- **You want everything the gate shows, now:** run the `gw approve` command it prints. It holds `--confirm` with a code for exactly those words on that review. With other words, or after the gate changed, your reason is shown back again.
+- **You meant a limit, a wait or a no:** run nothing, and the play stays at the gate. To have it changed, run the `gw reject` command.
+
+`--as-is` doesn't get past this. The reason in the command `gw show` prints names the checks you accept, so it works as printed. A script can't answer the question: let a person approve, or use the reason `gw` prints.
+
+### "… reads as an answer to an open question, not as a reason"
+
+What you gave with `--waive-gold`, `--accept-unverified` or `--accept-failed` starts with the number or name of an open question, or takes the recommendations. As a reason it would answer nothing. If it is your answer, run the command the message prints, which gives it with `--comment`. If it is your reason, put a word before the number and approve again.
+
+### "Gate B: nothing was approved, because the checks that --accept-unverified … names aren't the ones open now"
+
+```txt
+gw: Gate B: nothing was approved, because the checks that --accept-unverified "Accepted without confirmation on real records: A2" names aren't the ones open now. Now A2, A3 are not confirmed on real records: 2/4 assertions unverified (A2, A3). If that is what you accept: gw approve acme/lookalikes-01 --gate B --accept-unverified "Accepted without confirmation on real records: A2, A3" --ack-no-standards --expect 4bdb7d13…
+```
+
+The approve command that Gate B prints names exactly the checks you accept, and it counts only while those are the ones open. Verify ran again since it was printed, or a name in it was changed. Read the checks the message lists, then run the command it ends with if you accept those. The reason for failed checks, `Accepted although failed: A3`, works the same way. A reason in your own words isn't compared with the list; it is [shown back](#nothing-was-approved-yet-this-is-your-reason) instead. When the review changed too, the message lists what changed, and its command holds the hash of the review as it is now.
 
 ### "Nothing was approved or sent back: --approve covers the Plan limit line only"
 
@@ -2501,7 +2561,13 @@ Your rejection or reopening went through, but this question's answer didn't chan
 
 ### "approvals/A.json is empty, cut short or not JSON"
 
-The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the `gw reopen` command it prints and approve again. Other plays aren't affected.
+The approval file was damaged (a full disk, a killed process, a bad merge), so that gate counts as not approved. Restore the file from git and `gw retry <client>/<play>`, or run the command `next:` prints and approve again. Other plays aren't affected.
+
+At Gate B, `gw approve` refuses while the record of the Gate A approval (`approvals/A.json`) is damaged or missing, because nothing publishes without it:
+
+```txt
+gw: Gate B: nothing was approved, because the record of its Gate A approval (approvals/A.json) is missing. Restore the file from git and approve again, or have the play planned and approved at Gate A again: gw reject acme/news-lookalikes-01 --gate B --to plan --comment "<what changed>"
+```
 
 ### "Gate A changed since you reviewed it"
 
@@ -2552,7 +2618,7 @@ gw: Gate A has something to show you before you say yes, so nothing was approved
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 If all of that is right, this says yes to each: gw approve acme/lookalikes-01 --gate A --expect 4bdb7d13…
-To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment "<what to change>"
+To change the plan instead: gw reject acme/lookalikes-01 --gate A --comment '<what to change>'
 ```
 
 You approved without the hash of a review, and a yes covers something: a client decision the play was planned without, missing gold data, a risk, more new fields than the limit, an empty audience, an answer the plan says you settled, or what you had allowed before the plan went back by itself. Read the lines, then run the command. In a script, give your own reason for missing gold data with `--waive-gold '<reason>'`; the other lines need a person who has read them.
@@ -2574,7 +2640,7 @@ gw: Gate A needs your yes to 2 more things, so nothing was approved. Approving s
 - crm.hubspot: Build stops until you do this: Connect HubSpot in Clay, so Build can write to it
 - source:t_abc123: the workflow reads this table's rows
 If all of that is right, this says yes to each: gw approve acme/crm --gate A --ack-todo crm.hubspot --allow-table source:t_abc123 --expect 4bdb7d13…
-To change the plan instead: gw reject acme/crm --gate A --comment "<what to change>"
+To change the plan instead: gw reject acme/crm --gate A --comment '<what to change>'
 ```
 
 A yes to the plan isn't a yes to these, so each has a flag of its own: a to-do that stops Build, a table, a new field that duplicates one of the client's, a saved audience the approval would change. Nothing was approved or created. Read each line, then run the command: it keeps the comment you typed. `gw show` ends with the same command before you approve ([one list and one command](/guides/running-plays#one-list-and-one-command)). When a decision is open too, one message names both and its one command settles both.
@@ -2649,9 +2715,32 @@ covers the content, not the file's date), then gw retry acme/news-lookalikes-01.
 gw todo done acme/news-lookalikes-01 <key> --value "<value>", never a hand edit.
 ```
 
-Someone (often an assistant following old instructions) edited `setup.json`, which the engine signs. The engine ignores a file whose signature fails, so the Gate A approval that depends on it no longer counts, and nothing after Gate A runs. Your spec, contract and plan didn't change. Put back exactly what was changed (`git diff` shows it if the factory is in git; the signature covers the content, so restoring the values is enough), then `gw retry`. If the edit was recording a to-do, record it with `gw todo done` once the file is back. If you can't undo it, `gw reopen <client>/<play> --gate A --comment '...'` and approve Gate A again, which rewrites `setup.json`. `gw todo done` refuses to record into a file in this state, so it never signs a hand edit.
+Someone (often an assistant following old instructions) edited `setup.json`, which the engine signs. The engine ignores a file whose signature fails, so the Gate A approval that depends on it no longer counts, and nothing after Gate A runs. Your spec, contract and plan didn't change. Put back exactly what was changed (`git diff` shows it if the factory is in git; the signature covers the content, so restoring the values is enough), then `gw retry`. If the edit was recording a to-do, record it with `gw todo done` once the file is back. If you can't undo it, don't delete the file and approve again just like that: only that file says which signals you made yourself, so `gw` could make a second one. Follow the steps under ["setup.json isn't valid JSON"](#setupjson-isnt-valid-json) instead. At Gate A, approving is refused while the file is in this state, and the message is the one shown there. `gw todo done` refuses to record into a file in this state, so it never signs a hand edit.
 
 The same words name any engine-signed file: `approvals/A.json failed signature verification (edited by hand?)` or `approvals/B.json …` (a gate decision; undo the edit, or reopen that gate and decide again), and `snapshot.json …` at Publish (undo it, or reopen Gate B so Build records it again).
+
+### "setup.json isn't valid JSON"
+
+```txt
+gw: Gate A: nothing was approved, because acme/news-lookalikes-01 is damaged (plays/acme/news-lookalikes-01/setup.json isn't valid JSON (cut short, or edited by hand?), so gw can't know any more which signals acme/news-lookalikes-01 already has in Clay, or which of its to-dos are done. Nothing is approved or created until that is settled). next: gw doctor
+```
+
+The file was damaged after it was written (a disk error, a bad merge, a hand edit). At Gate A the same stop and the same steps hold for a file that is valid JSON but not what `gw` signed (`{}`, `null`, a hand edit): the message then says `setup.json failed signature verification (edited by hand?)` or `isn't a setup record (edited by hand?)`. It is the only place that says which signals you made yourself and which to-dos you recorded with `gw todo done`, so the play stops, at either gate and before any stage. Gate A isn't opened over it, because approving could make a second signal beside yours. Restore it from git: `git checkout <commit> -- plays/<client>/<play>/setup.json`, then `gw retry <client>/<play>`, or approve if the play waits at a gate.
+
+Without a copy, settle by hand what `gw` can't know:
+
+1. Look in Clay for signals this play already has: `gw clay signals list`. Note the `sig_` id of each.
+2. Move `setup.json` out of the play's folder. `gw` then knows nothing of your signals and to-dos until you name them again.
+3. Bring the play back to Gate A. If it waits at Gate A, it is there. At Gate B: `gw reject <client>/<play> --gate B --to plan --comment 'approve again, setup.json was damaged'`. Blocked at Plan: `gw retry <client>/<play>`. Blocked at a later stage: `gw reopen <client>/<play> --gate A --comment 'approve again, setup.json was damaged'`.
+4. Approve without running on: `gw approve <client>/<play> --gate A --no-run`. `gw` finds the fields and audiences it already made and writes the file again.
+5. Name each signal from step 1, and record your other to-dos: `gw todo done <client>/<play> <key> --value '<its sig_ id>'`. Skip this and the next step makes a second signal.
+6. `gw run <client>/<play>`.
+
+The same message can name another play of the same client: approving would change a saved audience's filter, and that play may run on it. Nothing was approved. Settle that play's file first, then approve again.
+
+### "Verify needs an engine-signed snapshot"
+
+`snapshot.json`, Build's signed record of the draft, is missing, cut short or changed, so there is nothing to test the draft against. Run `gw retry <client>/<play> --from build`, which `next:` shows: Build records it again, then Verify and Audit run.
 
 ### "gw todo done" refusals
 
@@ -2683,10 +2772,10 @@ gw: Nothing was approved: "We can't share this" isn't a plain yes, and approving
 Approving also accepts:
   no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
 This plan would check itself against a list of past results (A2), and none is on file. If you have none, say so: type "We have no past results". …
-If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
+If you have no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "Going ahead without past results" --expect 4bdb7d13…. To send it back with your words: gw reject acme/lookalikes-01 --gate A --to plan --comment "We can't share this".
 ```
 
-The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: it keeps your words as the reason. When your words ask something, or say no or wait, it has `<why there are none>` for you to fill in, because Gate B quotes the reason as yours. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
+The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the command with `--waive-gold`: the reason in it is `gw`'s own and says only that you went ahead without them. Put your own there instead if you like, and `gw` shows it back once. If you meant to object, run the `gw reject` command, which comes last unless your words clearly say to go on.
 
 ### "Gate A needs gold data"
 
@@ -2698,23 +2787,23 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 
 ### "Gate B: A2 is a holdout whose gold data was missing at Gate A"
 
-Any holdout that did not verify (its gold data was missing at Gate A, or too thin to score it) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified '<reason>'`, or reject.
+Any holdout that did not verify (its gold data was missing at Gate A, or too thin to score it) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with the command it prints, or reject.
 
 ### Gate B: "A1, A3 are confirmed only by step tests on made-up inputs"
 
 ```txt
-Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests on made-up inputs. Review A5, A1, A3 and pass --accept-unverified "<reason>" to publish: one reason covers all of them.
+Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests on made-up inputs. Review A5, A1, A3 and pass --accept-unverified "Accepted without confirmation on real records: A5, A1, A3", or your own reason, to publish: one reason covers all of them.
 ```
 
-Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified '<reason>'`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
+Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with the reason it prints or with your own, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
 
 ### Gate B: "A2 passed only on a file Greenware can't show is the client's own"
 
-The rows that carried A2 came from a CSV file an agent uploaded, or were copied from earlier runs, so nothing shows that they are the client's records. If you know the rows, approve with `--accept-unverified '<reason>'`. To have them count, save the list yourself as `test-rows/<trigger>.csv` in the play folder, or add rows with `gw test-data <client>/<play> add`, then reject with `--to verify`.
+The rows that carried A2 came from a CSV file an agent uploaded, or were copied from earlier runs, so nothing shows that they are the client's records. If you know the rows, approve with the command `gw show` prints, or with your own `--accept-unverified '<reason>'`. To have them count, save the list yourself as `test-rows/<trigger>.csv` in the play folder, or add rows with `gw test-data <client>/<play> add`, then reject with `--to verify`.
 
 ### Gate B: "what A4 rests on couldn't be read"
 
-A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again (an older play may run Build again first), or approve with `--accept-unverified '<reason>'`.
+A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again (an older play may run Build again first), or approve with the command `gw show` prints.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 
@@ -3286,7 +3375,7 @@ The plan cuts by part of a field meaning a person approved, or counts a value th
 
 The [client sheet](/guides/onboarding#4-read-the-client-sheet-and-approve-it) asks which of yes and no a field's meaning is, because its counts disagree with yes: "OK to contact" is yes for nearly everybody, so yes can't well mean "do not contact". gw doesn't guess here. Look at the field in the CRM, then put the number in the command it prints, `--correct 'fields.do_not_contact_value=2'`, or type it in `gw start`. If the field is about something else, correct which field it is: `--correct 'fields.do_not_contact=<the right field, or none>'`.
 
-`Not kept: fields.customer_value=No means a current customer` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
+`Not kept: fields.customer_value=No, or not filled in, means a current customer` means that a correction in the same command changed the counts under the question. Read the new page, and answer again if it still asks.
 
 ### "couldn't read it: acme's Clay login has expired"
 
@@ -3328,8 +3417,9 @@ Only a [few exact shapes](/guides/onboarding#what-a-play-does-with-a-field-meani
 - `… decides who is left out, and everyone else still gets in`: a list the play leaves out stops early (`limit 10`) or asks for more than the approved values (`region = "EMEA"`, beside the values or anywhere else in the cut). Have the plan take that out.
 - `keeps nobody out, because its conditions never hold together`: the list is empty whatever the client's records say (`region = "EMEA" and not region = "EMEA"`). Have the plan write the cut again.
 - `and nobody has confirmed whether yes or no means "do not contact"`, or `which of its values mean …`: the client's map names this field, and nobody has approved what it means, so gw doesn't say who gets in. Open the page with `gw client sheet <client>` and approve the line `fields.do_not_contact_value`, with `--correct 'fields.do_not_contact_value=no'` if it is the other way round, or `--correct 'fields.do_not_contact_value="1"'` for a code. Then start the play again.
-- `takes people whose "Opted Out" is no, and blank ones if Clay counts them`: Clay doesn't document whether a blank counts as a no.
-- `leaves values out by "Email Preference", blank for 4,000 of 4,935 people: Greenware doesn't know whether Clay lets a blank through`: compare the audience's count with what you expect before you approve.
+- `takes people whose "Opted Out" is no, or not filled in`: Clay's search answers a stored no and an empty field alike.
+- `asks with … whether a yes/no field is filled in, which Clay can't tell`: `is_null` on a yes/no field counts everybody who isn't a yes, and `is_not_null` only the yes, so a play can't leave the empty ones out or show them apart. Have the plan write `= true` for the yes and `!= true` for everybody else.
+- `leaves values out by "Email Preference", blank for 4,000 of 4,935 people: Clay lets the blank ones through on a text field, and gw hasn't checked a dropdown one`: the people whose field is empty are in the audience. If they shouldn't be, have the plan add `is_not_null`.
 - `lets in every value of "DNC Code" that gw didn't read`: the field holds numbers, or more values than gw reads, so a new code that means the same wouldn't be noticed.
 
 Approve if the cut is right, or `gw reject … --gate A --comment '…'` with what it should say.
@@ -3452,17 +3542,73 @@ A workflow play's Publish never trusts Clay's answer to `workflows publish`: it 
 
 ### Publish says "may have been accepted by Clay"
 
-A function, routine or one-off search publish sent its request and Clay's answer never came back clean (a network error, a timeout, or a reply Greenware couldn't read). Greenware journals the request first and won't send it again on its own, because a second send could convert the group twice or spend more of the search quota. `gw show` names the way out: check Clay for the function, the routine or the search, and if it isn't there, reopen the gate and approve again. A new approval clears a journal that holds no receipt and no search handle.
+A function or routine publish sent its request and Clay's answer never came back clean (a network error, a timeout, or a reply Greenware couldn't read). Greenware journals the request first and won't send it again on its own, because a second send could convert the group twice. `gw show` names the way out: check Clay for the function or the routine, and if it isn't there, reopen the gate and approve again. A new approval clears a journal that holds no receipt.
 
 ```bash
 gw reopen acme/function-01 --gate B --comment 'Checked Clay: the group is still a group'
 ```
 
-A refusal that clearly changed nothing (a rate limit, a validation or auth error, a clayx denial) releases the journal at once, so `gw retry` is the whole fix: wait out the rate limit, then retry. If a search already paged records and then failed, it is never repeated: read the partial records in `deliverables/results.json`, or start a new play.
+A refusal that clearly changed nothing (a rate limit, a validation or auth error, a clayx denial) releases the journal at once, so `gw retry` is the whole fix: wait out the rate limit, then retry.
 
-### Gate A says a segment name is "reserved" or its create is "unconfirmed"
+### A one-off search stopped before its end
 
-A failed save claims the name before it calls Clay. When Clay refuses the create outright the claim is released; after an unknown outcome the next approval lists audiences by that exact name, adopts the one that matches the counted filter, and releases the claim when none exists. It stays only when Clay can't settle it: several audiences carry the name, or the list itself fails. Remove the extras in Clay and approve again.
+Every page of a search counts against the workspace's results quota, and Clay's search only goes forward. So Greenware saves each page as it arrives, in `deliverables/results.json`, and never asks for one twice. What a stopped search says decides what comes next:
+
+| Message | What it means | Next |
+|---|---|---|
+| `Clay refused the next page of the search (rate_limited), and that page was not used` | Nothing is missing. A rate limit, an outage or a lost login is waited out by itself. | `gw retry` goes on from there |
+| `Clay didn't confirm that it started the search` | No page was asked for, so nothing was used. | `gw retry` starts it again |
+| `Clay gave no usable answer to a page of 500 (network_error). 501 records are saved …` | Clay may have run that page without its records arriving. It counts against the maximum you approved, so the search never uses more than that. | `gw retry` goes on with the page after it |
+| `This search ended early and can't go on: …` | The unanswered page may have used up the maximum you approved, Clay no longer has the search, an older `gw` left it half-way, or Greenware's own record of the search is missing, empty, incomplete or can't be read. The message says what was kept and what it used of the quota. | Read `deliverables/results.json`, or start a new play with the command `gw show` prints. A new play pages from the first record and uses the quota again. |
+
+The same holds when `gw` was killed or the computer restarted in the middle of a page. When records may be missing, `mayBeMissing` in `results.json` and `published.json`, and a line in `ops.md`, say how many at most:
+
+```txt
+- Up to 500 records may be missing: Clay gave no answer to a page of that size, so it may count against the quota without its records.
+```
+
+`results.json` and Greenware's own record of the search (`.greenware/search-runs/<client>/<play>.json`) are never in git, so a damaged one can't be brought back:
+
+- **Greenware's record of the search is missing, empty, can't be read or doesn't say which search it is of:** Greenware then can't know which page comes next. If the ledger has no page of this search and no results are saved, nothing was paid for, and the search simply starts. If `results.json` holds the whole approved search and the ledger's pages are of that same search, `gw retry` only finishes the play and asks Clay for nothing. Otherwise it never runs again in this play, and what is saved stays as it is:
+
+  ```txt
+  This search ended early and can't go on: gw's own record of how far it got (.greenware/search-runs/acme/fintech-search-01.json) is empty. 501 records are saved in deliverables/results.json, and gw's ledger has 2 pages of it, for up to 501 records already paid for from the workspace's results quota. gw won't run it again, and leaves what is saved as it is; to get the rest, start a new play. It pages from the first record, and that counts against the quota again.
+  ```
+
+  Read `deliverables/results.json` first. For the rest, `next:` has the command for a new play, which pays for the records you already have a second time. Moving the record away or deleting it changes nothing: the ledger still has the pages.
+- **`results.json` can't be read:** the play stops and `next:` says a person is needed. Copy out any records you can still see in it, then move it out of the play's folder. `gw retry` goes on with the search's next page. **The records in the old file are lost to this play:** they were paid for, Clay doesn't give them out again, and the new `results.json` starts after them. `paidNotHere` in `results.json` and `published.json`, and a line in `ops.md`, say how many:
+
+  ```txt
+  - 501 records were paid for from the quota and aren't in these results: `results.json` was moved or changed since they were saved.
+  ```
+
+If `results.json` holds the records of another search when a search saves its first page, that file is kept as `results-earlier-1.json` (and its CSV beside it), and `earlierResults` in the new file names it.
+
+### Saving a segment at Gate A was cut short, or Clay's answer never came
+
+```txt
+gw: Segment creation failed (exit 81): … Clay shows no audience named "[GREENWARE] Closed-won Q4" yet, and nothing was approved. Approve again: gw looks for it first and creates it only if it still isn't there.
+```
+
+Run the approve command `gw show` prints again. This is also the whole fix when `gw approve` was stopped or the computer restarted in the middle of a save. Greenware keeps on record that it asked Clay for the segment, and when, so the next approval first looks the name up, with free reads:
+
+- **Clay has the audience this play made:** it is used, and no other is created. `gw` says so: `Clay already has "[GREENWARE] Closed-won Q4" (audseg_…) exactly as approved, from an earlier save of this play`. It counts as this play's only if Clay confirmed its id to `gw`, or if it is exactly as approved and was made while this play's own request could have been running, give or take 2 minutes.
+- **Clay has none:** one is created, but not while the earlier request may still be on its way. A request can run for 3 minutes, also after `gw` was stopped, and what it made can take 30 seconds more to show:
+
+  ```txt
+  An earlier save of "[GREENWARE] Closed-won Q4" got no answer from Clay, and what it made may still show up there for up to 154 seconds. Looking for it until then (about 14:05) before creating one. You can stop this and approve again later: nothing is lost, and nothing is created twice.
+  ```
+
+Otherwise nothing is created or changed, and the message says what to do:
+
+| Message | What to do |
+|---|---|
+| `Clay holds 2 audiences named "…"` | `gw` can't tell which one is this play's. Remove the extras in Clay, then approve again. |
+| `An audience named "…" (audseg_…) already exists` | It isn't known to be this play's: there is no record of it, it was made before or after this play's own save could have been running (give or take 2 minutes), or Clay doesn't say when. The message says which. `gw` doesn't use it, and `gw retire` won't archive it. Reject Gate A with a new segment name; the command is in the message. If you know nobody uses that audience, you can delete it in Clay and approve again instead. |
+| `The audience this play saved (…) is no longer in Clay, and another one named "…" already exists` | Somebody deleted this play's audience, and the other one is theirs. Reject Gate A with a new segment name. |
+| `… exists in Clay but isn't the approved segment` | Its filter or type differs from the one you reviewed. Reject with a new name, or rename that audience in Clay and approve again. |
+| `The audience this play saved (…) was changed in Clay` | Change it back in Clay and approve again, or reject with a new name. |
+| `Another approval is saving a segment for …` | Wait for it to finish, then approve again. |
 
 ### `gw blueprint promote`: "the draft still has client specifics" from a section the play never wrote
 

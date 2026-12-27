@@ -344,9 +344,33 @@ test("gw idea stopped after its first write: the same words finish that play, an
     expect(createPlay(t.f, "acme", words).id).not.toBe(cut.id);
     expect(damagedPlays(t.f)).toEqual([]);
   }
+  // Stopped while it wrote state.json: gw's own temp files don't count as part of the play. Any other name does.
+  const mid = createPlay(t.f, "acme", "find new logos", { id: "mid" });
+  for (const file of ["state.json", "events.jsonl"]) rmSync(join(playDir(t.f, mid), file));
+  const notes = join(playDir(t.f, mid), "notes.4242.1766851200000.tmp");
+  for (const name of ["state.json.4242.1766851200000.tmp", "idea.md.4242.1766851200000.tmp"]) writeFileSync(join(playDir(t.f, mid), name), "{");
+  for (const name of [notes, join(playDir(t.f, mid), "state.json.tmp"), join(playDir(t.f, mid), "state.json.mine.tmp")]) {
+    writeFileSync(name, "mine");
+    expect(said(() => createPlay(t.f, "acme", "find new logos", { id: "mid" }))).toContain("already holds a play");
+    rmSync(name);
+  }
+  expect(said(() => loadPlay(t.f, mid))).toContain("only its idea was saved");
+  expect(createPlay(t.f, "acme", "find new logos").id).toBe("mid");
+  expect(loadPlay(t.f, mid)).toMatchObject({ idea: "find new logos", status: "ready" });
+  expect(damagedPlays(t.f)).toEqual([]);
   // Anything besides the idea in the folder may be somebody's work: it is left as it is.
   const kept = createPlay(t.f, "acme", "a play with a history", { id: "kept" });
   rmSync(state(kept));
   expect(createPlay(t.f, "acme", "a play with a history").id).not.toBe("kept");
   expect(damagedPlays(t.f)).toMatchObject([{ ref: "acme/kept" }]);
+});
+
+test("a setup.json that isn't JSON: gw doctor says how to put it back, and that a person looks in Clay first when there is no copy", async () => {
+  const ref = await twoClients();
+  writeFileSync(join(playDir(t.f, ref), "setup.json"), "{ not json");
+  const found = doctor().filter((c) => c.detail.includes("setup.json"));
+  expect(found).toHaveLength(1);
+  expect(found[0]).toMatchObject({ name: "play acme/gated", ok: false });
+  expect(found[0]!.detail).toContain("gw can't know any more which signals acme/gated already has in Clay");
+  expect(found[0]!.fix).toMatch(/^restore plays\/acme\/gated\/setup\.json from git, then run gw doctor again\. Without a copy, a person first looks in Clay/);
 });
