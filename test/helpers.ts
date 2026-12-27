@@ -154,3 +154,6 @@ export async function factoryAt(stage: "audit" | "gate_b"): Promise<TempFactory>
   cpSync((await pastGateA.get(stage)!).f.root, root, { recursive: true });
   return { f: loadFactory(root), cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
+
+/** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
+export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };

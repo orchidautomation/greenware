@@ -123,7 +123,7 @@ Approve:
 gw approve acme/lookalikes-01 --gate A
 ```
 
-With no `closed_won` holdout on file, Gate A lists it: `no gold data: A2: provide gold/closed_won.csv …`. Import it (above), or approve without it, with the command `gw show` ends with: Verify then can't prove A2, and Gate B asks you why.
+With no `closed_won` holdout on file, Gate A lists it: `no gold data: A2: provide gold/closed_won.csv …`. Import it (above), or accept it, with the command `gw show` ends with: Verify then can't prove A2, and Gate B asks you why.
 
 ## What Verify proves
 

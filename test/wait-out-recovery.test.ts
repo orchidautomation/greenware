@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { waitFor } from "../src/cli/drive.ts";
 import { advance, recoverInterrupted, resetForRetry } from "../src/core/engine.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
+import { markLedger } from "../src/core/ledger-mark.ts";
 import { hostName, inspectRun, leasePath } from "../src/core/lease.ts";
 import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
@@ -13,7 +14,7 @@ import type { PlayWait } from "../src/core/schemas.ts";
 import { goesOnByItself, stillGoesOn } from "../src/core/wait-out.ts";
 import { runWatch } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideShown, LEDGER_START, type TempFactory, tempFactory } from "./helpers.ts";
 import { until } from "./run-helpers.ts";
 
 // ORCHID-761: a play whose process died, or whose wait or login is over, goes on by itself, once.
@@ -62,7 +63,7 @@ await advance(loadFactory(root), { client: "acme", id }, { runner });
 /** A play left `running` by a process that is gone. */
 function dead(ref: PlayRef, over: Parameters<typeof savePlay>[1] | object = {}): void {
   const gone = Bun.spawnSync(["true"]).pid;
-  savePlay(t.f, { ...loadPlay(t.f, ref), status: "running", attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date(Date.now() - 1000).toISOString(), errors: [], runner: "scripted", runId: "r-old", owner: { pid: gone, host: hostName() } }], attemptSeq: 1, ...over });
+  savePlay(t.f, { ...loadPlay(t.f, ref), status: "running", attempts: [{ stage: "decompose", attempt: 1, startedAt: new Date(Date.now() - 1000).toISOString(), ledger: LEDGER_START, errors: [], runner: "scripted", runId: "r-old", owner: { pid: gone, host: hostName() } }], attemptSeq: 1, ...over });
 }
 
 test("killed in every stage: the next driver carries the play on by itself, and it still stops at both gates", async () => {
@@ -79,7 +80,7 @@ test("killed in every stage: the next driver carries the play on by itself, and 
   expect(await advance(t.f, ref, { runner: scripted() })).toMatchObject({ stage: "gate_b", status: "gate" });
   decideShown(t.f, ref, { gate: "B", decision: "approved", ackNoStandards: true });
   // Publish has no agent to hang: the state is what a kill during it leaves.
-  savePlay(t.f, { ...loadPlay(t.f, ref), status: "running" });
+  savePlay(t.f, { ...loadPlay(t.f, ref), status: "running", began: { stage: "publish", ledger: markLedger(t.f, "acme") } });
   await killedIn(ref, "document");
   const play = await advance(t.f, ref, { runner: scripted() });
   expect(play.status).toBe("done");

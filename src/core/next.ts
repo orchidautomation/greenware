@@ -29,7 +29,7 @@ import { loadPrereqs, loadSetup, pendingBuildTodos, personTodos } from "./setup.
 import { recreateCommand, settleSignal, SIGNAL_STOP, signalNow } from "./engine-signals.ts";
 import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
-import { ALREADY_DECIDED, GO_LIVE_REFUSED, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
+import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
 import { BUILD_BLOCKED, settledIds } from "./blocked-build.ts";
 
 /**
@@ -162,6 +162,17 @@ export function nextStep(f: Factory, play: PlayState, run?: RunInspection): Next
 function waitStep(f: Factory, play: PlayState): Next | null {
   const w = pendingWait(play);
   const ref = refString(play);
+  // gw was killed while it asked Clay to publish: a retry alone stops here again until a person has said what Clay shows.
+  if (play.status === "blocked" && play.stage === "publish" && play.statusMessage?.includes(CUT_OFF)) {
+    const call = /gw client resolve-call \S+ \S+/.exec(play.statusMessage)?.[0];
+    return {
+      action: "resolve_call",
+      command: call ? `${call} did-not-happen` : null,
+      needsHuman: true,
+      reason: `${cut(play.statusMessage.replace(/^Publish: /, "").split(". Look for it in Clay")[0]!, 400)}. The user looks in Clay and declines the request if it waits there; only they record that nothing went live, and then gw retry publishes`,
+      alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when they approved it in Clay and a version is live, or once it is recorded: it reads Clay first" }],
+    };
+  }
   if (gaveUp(play)) return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: cut(play.statusMessage ?? "", 400), alternatives: [{ action: "logs", command: `gw logs ${ref}`, needsHuman: false, reason: "what it was doing" }] };
   if (!w) return null;
   const reason = play.statusMessage ?? "";
