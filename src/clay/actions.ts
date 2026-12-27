@@ -5,6 +5,7 @@ import { isSharedLedgerField } from "../core/field-budget.ts";
 import { playDir, playDirs, type PlayRef, refString } from "../core/play.ts";
 import { loadSetup } from "../core/setup.ts";
 import { recipeAudienceKeep } from "../core/audience-recipes.ts";
+import { resourcesNow } from "./answers.ts";
 import { type FactoryResource, loadResources, workflowScope } from "./resources.ts";
 
 type TargetKind = "audience" | "field" | "signal" | "schedule" | "workflow";
@@ -45,7 +46,8 @@ export function workflowOwner(f: Factory, clientId: string, id: string): string 
   return null;
 }
 
-export function ownedResources(f: Factory, ref: PlayRef) {
+/** `also`: what the play would take besides, once a person confirms it. */
+export function ownedResources(f: Factory, ref: PlayRef, also: FactoryResource[] = []) {
   const client = loadClient(f, ref.client);
   const reused = new Map<string, string>();
   for (const other of playDirs(f, ref.client)) {
@@ -55,7 +57,7 @@ export function ownedResources(f: Factory, ref: PlayRef) {
     for (const id of Object.values(setup.fields)) reused.set(`field:${id}`, refString(other));
     for (const id of [...Object.values(setup.audiences), ...setup.existingAudiences]) reused.set(`audience:${id}`, refString(other));
   }
-  return loadResources(f, client).filter((r) => r.play === refString(ref)).map((r) => {
+  return [...resourcesNow(f, client), ...also].filter((r) => r.play === refString(ref)).map((r) => {
     if ((r.workspaceId && r.workspaceId !== client.clayWorkspaceId) || (r.mode && r.mode !== f.config.clay)) {
       throw new FactoryError(`${r.kind} ${r.id} was created in a different workspace or Clay mode; check the client's pin and mode.`);
     }
@@ -74,7 +76,7 @@ function ownership(f: Factory, ref: PlayRef, kind: TargetKind, id: string): { st
     const owner = workflowOwner(f, ref.client, id);
     return owner === me ? { state: "mine" } : owner ? { state: "other", play: owner } : { state: "unowned" };
   }
-  const entry: FactoryResource | undefined = loadResources(f, loadClient(f, ref.client)).find((r) => r.kind === kind && r.id === id);
+  const entry: FactoryResource | undefined = resourcesNow(f, loadClient(f, ref.client)).find((r) => r.kind === kind && r.id === id);
   if (entry?.play === me) return { state: "mine" };
   return entry?.play ? { state: "other", play: entry.play } : { state: "unowned" };
 }
@@ -116,7 +118,7 @@ export function personActionDenial(f: Factory, ref: PlayRef, path: string[], arg
     const mine = new Set<string>();
     const setup = loadSetup(f, ref);
     for (const id of [...Object.values(setup?.audiences ?? {}), ...(setup?.existingAudiences ?? [])]) mine.add(id);
-    const registry = loadResources(f, loadClient(f, ref.client)).filter((r) => r.kind === "audience" && !r.pending);
+    const registry = resourcesNow(f, loadClient(f, ref.client)).filter((r) => r.kind === "audience" && !r.pending);
     for (const r of registry) if (r.play === refString(ref)) mine.add(r.id);
     for (const id of ids) {
       if (mine.has(id)) continue;
