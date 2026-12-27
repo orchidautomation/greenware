@@ -583,8 +583,9 @@ export function linesOf(known: readonly Known[]): SendLine[] {
   return [
     ...known.filter((x) => !silent.includes(x)).map(lineOf),
     // At Gate B only the steps Greenware can't see into are left here, and only the plan says that they send nothing.
+    // Short, because on the board each wrapped row pushes Verify's verdict further down the panel.
     ...(silent.length ? [silent.some((x) => x.built)
-      ? { text: `NOT CHECKED: ${silent.map((x) => x.step).join(", ")} → nobody, says the plan. Greenware can't see whether ${these === "this" ? "it sends" : "they send"} anything. Look in Clay before you approve.`, tone: "warn" as const }
+      ? { text: `NOT CHECKED: ${silent.map((x) => x.step).join(", ")} → nobody, says the plan. Look in Clay before you approve.`, tone: "warn" as const }
       : { text: `${silent.map((x) => x.step).join(", ")} → nobody: the plan says ${these} only ${only} in Clay; Build refuses any it can see sending.` }] : []),
   ];
 }

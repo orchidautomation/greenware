@@ -567,6 +567,11 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       if (lock) {
         return { action: "retry", command: `gw retry ${ref}`, needsHuman: true, reason: `another machine was publishing for ${play.client} and stopped answering: once the user knows it no longer runs, they delete ${lock}, then retry publishes`, alternatives: [{ action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "the stage's events" }] };
       }
+      // The stop says the command that reopens it, with why (driftError): that one, whole. A retry repeats the same stop.
+      const says = play.status === "blocked" && play.stage === "publish" ? /^Publish: the reviewed draft can't go live as it is\..*?(gw reopen \S+ --gate B --comment "[^"]*")/.exec(msg)?.[1] : null;
+      if (says) {
+        return { action: "reopen", command: says, needsHuman: true, reason: msg.replace(/^Publish: /, "").replace(`: ${says}`, ""), review: existing(f, play, GATE_B_FILES) };
+      }
       const unconfirmed = play.status === "blocked" && play.stage === "publish" ? unconfirmedGate(msg) : null;
       if (unconfirmed) {
         return {

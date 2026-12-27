@@ -8,7 +8,7 @@ import { nowIso, readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { noteApprovedList, repsReadBack, repsRuling } from "./play-reps.ts";
+import { noteApprovedList, repsReadBack, repsRuling, takeOffNeeded } from "./play-reps.ts";
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
 import { refusedDraft } from "./publish-refusal.ts";
@@ -254,6 +254,7 @@ export function reviewGate(f: Factory, ref: PlayRef, gate: "A" | "B"): GateRevie
   const play = loadPlay(f, ref);
   const waits = gate === "B" && play.stage === "gate_b" && play.status === "gate";
   if (waits && (process.env.GW_STAGE || process.env.GW_PLAY)) throw new FactoryError("A stage can't open a gate's review: nobody reads what it prints.");
+  takeOffNeeded(f, play);
   keepSpent(f, ref); // what this review counts is on record from here on
   const files = readGate(f, ref, gate);
   const opened = waits ? openSteps(f, play, files.hash) : null;
