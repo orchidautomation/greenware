@@ -238,7 +238,7 @@ describe("a list under an operator Clay's help doesn't give one", () => {
     expect(plan.join()).toContain('"value":"<value 1>"');
     for (const who of OUT) expect(plan.join()).not.toContain(who);
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(`"value":"${OUT[0]}"`);
-    const again = 'gw reject acme/p-01 --gate A --to plan --comment "write one condition per value, or use ContainAny"';
+    const again = "gw reject acme/p-01 --gate A --to plan --comment 'write one condition per value, or use ContainAny'";
     expect(() => decideGate(t.f, ref, { gate: "A", decision: "approved" })).toThrow(again);
     expect(isGateApproved(t.f, ref, "A")).toBe(false);
     decideGate(t.f, ref, { gate: "A", decision: "rejected", to: "plan", comment: "write one condition per value, or use ContainAny" });
@@ -252,7 +252,7 @@ describe("a list under an operator Clay's help doesn't give one", () => {
     const approval = JSON.parse(read("approvals/A.json")) as Record<string, unknown>;
     writeFileSync(path("approvals/A.json"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
     expect(isGateApproved(t.f, ref, "A")).toBe(true);
-    const again = 'gw reopen acme/p-01 --gate A --comment "write one condition per value, or use ContainAny"';
+    const again = "gw reopen acme/p-01 --gate A --comment 'write one condition per value, or use ContainAny'";
     let ran = false;
     for (const stage of ["publish", "verify", "build"] as const) {
       savePlay(t.f, { ...loadPlay(t.f, ref), stage, status: "ready" });
@@ -281,7 +281,7 @@ test("Gate B refuses a plan that Publish would stop on, before it asks for anyth
   withAudiences(audience("fit", "source", group(leaf("email", "NotEqual", OUT.join(", ")))));
   const approval = JSON.parse(read("approvals/A.json")) as Record<string, unknown>;
   writeFileSync(path("approvals/A.json"), JSON.stringify(signRecord(t.f.root, { ...approval, artifactHash: gateHash(t.f, ref, "A") })));
-  const again = 'gw reject acme/p-01 --gate B --to plan --comment "write one condition per value, or use ContainAny"';
+  const again = "gw reject acme/p-01 --gate B --to plan --comment 'write one condition per value, or use ContainAny'";
   for (const comment of [undefined, "looks fine but wait until Monday"]) expect(() => decideGate(t.f, ref, { gate: "B", decision: "approved", comment })).toThrow(again);
   expect(isGateApproved(t.f, ref, "B")).toBe(false);
   const play = loadPlay(t.f, ref);
