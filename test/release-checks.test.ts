@@ -306,7 +306,7 @@ test("the one-page checklist lists every check there is, by id and title", () =>
 test("in a real terminal, Ctrl-D is a no", async () => {
   let screen = "";
   const script = join(import.meta.dir, "..", "scripts", "release-checks.ts");
-  const p = Bun.spawn([process.execPath, "-e", `const { terminalIo, yes } = await import(${JSON.stringify(script.replace(".ts", "/record.ts"))}); const io = terminalIo(); console.log("ANSWERS", await yes(io, "A?"), await yes(io, "B?")); io.close(); process.exit(0);`], {
+  const p = Bun.spawn([process.execPath, "-e", `const { terminalIo, yes } = await import(${JSON.stringify(script.replace(".ts", "/record.ts"))}); const io = terminalIo(); const said = [await yes(io, "A?"), await yes(io, "B?")]; process.stdout.write("ANSWERS " + said.join(" ") + "\\n"); io.close(); process.exit(0);`], {
     terminal: { cols: 100, rows: 20, data(t, d) {
       screen += Buffer.from(d).toString();
       if (/A\? Type yes or no: $/.test(screen)) t.write("yes\n");
