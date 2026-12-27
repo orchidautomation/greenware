@@ -807,8 +807,8 @@ ${steps.map((s) => `- ${nameIn(steps, s)}: ${saidOf(s, list.function, true)}`).j
 A person starts the first real run, on two or three records they choose by name:
 
 1. Pick records where a wrong message or record does no harm, such as your own company or a colleague.
-2. If the trigger is live, records can arrive on their own at any time. Pause it in Clay first when you want this check to come before them.
+2. If the trigger is live, records can arrive on their own at any time. To have this check come before them, stop it first: \`gw pause ${refString(ref)}\`.
 3. Open ${where} and run it on those records only.
-4. Look at what arrived, in Clay and outside it, then at the runs: \`${runs}\`. Resume the trigger when both are right.
+4. Look at what arrived, in Clay and outside it, then at the runs: \`${runs}\`. When both are right, and you paused it: \`gw resume ${refString(ref)}\`.
 `;
 }

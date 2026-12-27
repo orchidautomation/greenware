@@ -234,7 +234,7 @@ test("a rep task goes to a Clay user: one the plan names, or one nobody checked"
   const to = (assignee: object, gets: string) => sent([...base(), good(), { ...step({}, { repTask: { taskType: "call", assignee } }), id: "x", name: "x" }], { x: gets });
   const line = (assignee: object, gets: string) => { const { sends, errors } = to(assignee, gets); expect(errors).toEqual([]); const built = sends.find((x) => x.step === "x")!; return linesOf([{ ...built, built }])[0]!.text; };
   const one = { type: "user", userId: "42" };
-  expect(line(one, "a Clay user")).toBe("x → a Clay user, not checked against your rep list, the Clay user 42.");
+  expect(line(one, "a Clay user")).toBe("x → a Clay user, not checked against your rep list, the Clay user 42. Check in Clay who that is: the confirmed list holds CRM owners.");
   expect(line(one, "fixed: 42")).toBe("x → fixed: 42, the Clay user 42.");
   expect(line(one, "fixed: Dana Lee")).toBe("x → fixed: Dana Lee, the Clay user 42. Greenware can't tell whether that is the person the plan names.");
   expect(to({ type: "input" }, "fixed: Dana Lee").errors.join()).toContain("gives its rep task to a Clay user who changes from row to row, and the plan says fixed: Dana Lee");

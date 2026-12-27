@@ -12,7 +12,7 @@ import { newPlanCommand, switchesOf } from "./made-guard.ts";
 import { approvalGone, nextStep, publishWaits } from "./next.ts";
 import { gateBNeeds, notLiveYet, owedTodos } from "./owed.ts";
 import { stageDef } from "./pipeline.ts";
-import { loadSetup, requireSetupAtGateA } from "./setup.ts";
+import { loadSetup, requireSetup } from "./setup.ts";
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { type PlayRef, playDir, readEvents, refString } from "./play.ts";
 import type { PlayState, StageId } from "./schemas.ts";
@@ -155,8 +155,8 @@ export function requireFiles(f: Factory, play: PlayState): void {
   const file = join(clientDir(f, play.client), "client.yaml");
   if (!existsSync(file)) throw new FactoryError(`${file} is missing: the client's folder was renamed, moved or can't be opened`);
   loadClient(f, play.client);
-  loadSetup(f, play); // what this play has in Clay already: no gate opens and nothing is made without it
-  if (play.stage === "gate_a" && hadGateA(f, play)) requireSetupAtGateA(f, play);
+  // What this play has in Clay already: no gate opens and nothing is made without it.
+  if (!loadSetup(f, play) && existsSync(join(playDir(f, play), "setup.json")) && hadGateA(f, play)) requireSetup(f, play);
 }
 
 /** A play in flight this gw can't take forward as it stands, and the one command that fixes it (`gw recheck`). */

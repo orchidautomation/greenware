@@ -5,6 +5,7 @@ import { join } from "node:path";
 import known from "../src/clay/commands.json" with { type: "json" };
 import { advance } from "../src/core/engine.ts";
 import { addClient, type Factory, initFactory, loadFactory } from "../src/core/factory.ts";
+import { gateReviewLines } from "../src/core/gate-block.ts";
 import { decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { buildTestSpend, costOf, creditsSpent, readMeter, SETTLED_RUN } from "../src/core/meter.ts";
 import { auditedHashes } from "../src/core/audited.ts";
@@ -236,3 +237,6 @@ export function auditedPlay(f: Factory, play: PlayState): PlayState {
   builtPlay(f, play);
   return { ...play, auditedHashes: auditedHashes(f, play) };
 }
+
+/** A gate's lines as every screen draws them, each without the spaces that show where it stands. */
+export const gateText: typeof gateReviewLines = (...given) => gateReviewLines(...given).map((l) => ({ ...l, text: l.text.trim() }));

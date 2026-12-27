@@ -1061,7 +1061,7 @@ test("a play whose idea names a published one says at both gates that the first 
   expect(await advance(t.f, REF, { runner: runner() })).toMatchObject({ stage: "document", status: "done" });
   const old = JSON.parse(readFileSync(join(dir(), "published.json"), "utf8")).workflowId as string;
   // Another name and trigger settings of its own: nothing but the idea ties the two together.
-  const other = handoffPlay({ swaps: [["build/script.ts", "Closed-won lookalikes", "Lookalikes with the current reps"]] });
+  const other = handoffPlay({ swaps: [["build/script.ts", '"--name", "Closed-won lookalikes"', '"--name", "Lookalikes with the current reps"']] });
   roots.push(other);
   const second = createPlay(t.f, "acme", "Add Slack to acme/p-01", { id: "p-02" });
   const go = () => advance(t.f, second, { runner: new ScriptedRunner("lookalikes", { overlay: other }) });

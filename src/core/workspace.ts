@@ -1,16 +1,17 @@
 import { readingPart } from "./reading-progress.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { allPages, clayx, clayxReads } from "../clay/clayx.ts";
+import { allPages, type ClayCallResult, notFound } from "../clay/clayx.ts";
 import { readHere } from "./client-facts.ts";
+import { Reads } from "./client-reads.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
-import { filtersMissing, keepFacts, rawFacts } from "./kept-filter.ts";
+import { filtersMissing, hiddenSays, keepFacts, rawFacts } from "./kept-filter.ts";
 import { hideClayText } from "./private-data.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { loadPlay, playDir, playDirs, refString } from "./play.ts";
-import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
+import { SAVED_AUDIENCE_ID, SIGNAL_AUDIENCE_REF, type ClientConfig, type WorkspaceAudience, type WorkspaceFacts, WorkspaceFactsSchema } from "./schemas.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
 import { reconcileRecipes } from "./audience-recipes.ts";
 
@@ -50,7 +51,8 @@ export function normalizeFilterForComparison(filter: unknown): unknown {
   if (Array.isArray(filter)) return filter.map(normalizeFilterForComparison);
   if (!isRecord(filter)) return filter;
   if (filter.type === "GroupOp" && Array.isArray(filter.items)) {
-    const items = filter.items.map(normalizeFilterForComparison).sort((a, b) => canonical(a).localeCompare(canonical(b)));
+    // Each is written out once: a list of thousands of conditions would be written out for every comparison.
+    const items = filter.items.map(normalizeFilterForComparison).map((x) => ({ x, key: canonical(x) })).sort((a, b) => a.key.localeCompare(b.key)).map(({ x }) => x);
     const mode = typeof filter.combinationMode === "string" ? filter.combinationMode.toLowerCase() : filter.combinationMode;
     return { ...filter, combinationMode: mode, items };
   }
@@ -84,6 +86,8 @@ export function summarizeAudienceFilter(filter: unknown): string {
     (typeof filter.type === "string" && filter.type) ||
     null;
   if (field && op) {
+    const hidden = hiddenSays(op, filter.values ?? filter.value);
+    if (hidden) return `${field} ${hidden}`;
     if ("values" in filter && Array.isArray(filter.values)) {
       return `${field} ${op} [${filter.values.map((v) => JSON.stringify(v)).join(", ")}]`;
     }
@@ -239,22 +243,25 @@ interface ListedAudience {
   updatedAt?: string | null;
 }
 
+/** For a person who waits for them. */
+export const audiencesSaid = (k: number) => `${k.toLocaleString("en-US")} saved audience${k === 1 ? "" : "s"}`;
+
 function canReuseCached(prev: WorkspaceAudience | undefined, listedUpdatedAt: string | null): prev is WorkspaceAudience {
   if (!prev) return false;
   if (!listedUpdatedAt || prev.updatedAt !== listedUpdatedAt) return false;
   return prev.filter !== undefined && prev.count !== undefined && prev.countedAt !== undefined && !prev.countError;
 }
 
-export async function refreshWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
+export async function refreshWorkspace(f: Factory, clientId: string, clay: Reads = new Reads()): Promise<WorkspaceFacts> {
   const done = readingPart("its fields and saved audiences");
   try {
-    return await readWorkspace(f, clientId);
+    return await readWorkspace(f, clientId, clay);
   } finally {
     done();
   }
 }
 
-async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFacts> {
+async function readWorkspace(f: Factory, clientId: string, clay: Reads): Promise<WorkspaceFacts> {
   const client = loadClient(f, clientId);
   const o = { factory: f, client, stage: "human" as const, mode: f.config.clay };
   const counts = ["companies", "people", "deals"];
@@ -271,7 +278,7 @@ async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFac
     }
   }
 
-  const reads = await clayxReads(
+  const reads = await clay.all(
     [
       ...counts.map((t) => ["audiences", "records", "search-count", "--entity-type", t]),
       ...lists.map((t) => ["audiences", "list", "--entity-type", t]),
@@ -326,7 +333,7 @@ async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFac
   lists.forEach((t, i) => {
     // Clay pages audiences 50 at a time. A walk that can't finish leaves this type unknown, never cut short.
     const data = allPages<ListedAudience>((cursor) => {
-      const r = cursor.length ? clayx(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
+      const r = cursor.length ? clay.one(["audiences", "list", "--entity-type", t, ...cursor], o) : reads[counts.length + i]!;
       return r.exitCode === 0 ? r.json : undefined;
     });
     if (!data) return;
@@ -365,12 +372,9 @@ async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFac
     entriesByEntity.set(t, list);
   });
 
-  // Fetch audience details (for changed/new entries) and live signals in one read batch.
-  const detailReads = await clayxReads(
-    [...toFetch.map((x) => ["audiences", "get", x.id]), ["signals", "list"]],
-    o,
-  );
-  const signalsRead = detailReads[toFetch.length];
+  // Its filter is only in the audience itself, so each is opened once, and again when it was edited.
+  const detailReads = await clay.all(toFetch.map((x) => ["audiences", "get", x.id]), o);
+  const [signalsRead] = await clay.all([["signals", "list"]], o);
 
   const toCount: Array<{ entityType: string; index: number; id: string }> = [];
   toFetch.forEach((item, i) => {
@@ -401,7 +405,7 @@ async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFac
   });
 
   if (toCount.length > 0) {
-    const countReads = await clayxReads(
+    const countReads = await clay.all(
       toCount.map((x) => ["audiences", "records", "search-count", "--entity-type", x.entityType, "--audience-id", x.id]),
       o,
     );
@@ -457,11 +461,84 @@ async function readWorkspace(f: Factory, clientId: string): Promise<WorkspaceFac
   warnings.push(...duplicatePredicateWarnings(facts.audiences));
   if (warnings.length > 0) facts.warnings = warnings;
 
-  // Filters with opt-outs in them are counted in the committed file; everything below works on Clay's own.
-  writeJson(path, keepFacts(f.root, path, facts));
+  // The committed file holds no value of a filter; everything below works on Clay's own.
+  writeJson(path, keepFacts(path, facts));
   // A recipe whose saved audience changed or is gone is superseded now, before any play reuses it (ORCHID-421).
   reconcileRecipes(f, clientId, facts);
   return facts;
+}
+
+/**
+ * The client's saved audiences as Clay has them now, from facts already collected: every name, and the filter and count of
+ * each audience in `ids`, of a new one and of an edited one, and the fields. Nothing is written, and one read that fails fails it all: a yes
+ * rests on this. One after another, because what calls it can't wait on a promise.
+ */
+export function rereadAudiences(f: Factory, client: ClientConfig, facts: WorkspaceFacts, ids: ReadonlySet<string>, unread: ReadonlySet<string> = new Set(), clay: Reads = new Reads()): { facts: WorkspaceFacts } | { unread: string } {
+  if (!facts.audiencesAvailable) return { facts };
+  const read = (args: string[]) => clay.one(args, { factory: f, client, stage: "human", mode: f.config.clay });
+  const why = (r: ClayCallResult) => errorMessage(r.stderr, r.exitCode);
+  const numberIn = (r: ClayCallResult) => {
+    const n = (r.json as { count?: unknown } | undefined)?.count;
+    return r.exitCode === 0 && typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
+  };
+  const next: WorkspaceFacts = { ...facts, recordCounts: { ...facts.recordCounts }, audiences: { ...facts.audiences } };
+  for (const t of ["companies", "people"]) {
+    const total = numberIn(read(["audiences", "records", "search-count", "--entity-type", t]));
+    if (total !== null) next.recordCounts[t] = total;
+    let failed = "the list was cut short";
+    const listed = allPages<ListedAudience>((cursor) => {
+      const r = read(["audiences", "list", "--entity-type", t, ...cursor]);
+      if (r.exitCode !== 0) failed = why(r);
+      return r.exitCode === 0 ? r.json : undefined;
+    });
+    if (!listed) {
+      // Unknown when the facts were collected too: nothing new.
+      if (!facts.audiences[t]) continue;
+      return { unread: `the saved ${t === "companies" ? "company" : "people"} audiences: ${failed}` };
+    }
+    const list: WorkspaceAudience[] = [];
+    for (const a of listed) {
+      const had = facts.audiences[t]?.find((x) => x.id === a.id);
+      const named: WorkspaceAudience = { ...(had ?? { id: a.id, description: a.description ?? null }), name: a.name };
+      const mismatched = typeof a.entityType === "string" && a.entityType !== t;
+      if (had && (mismatched || (!ids.has(a.id) && canReuseCached(had, a.updatedAt || null)))) {
+        list.push(named);
+        continue;
+      }
+      if (mismatched) continue;
+      const got = read(["audiences", "get", a.id]);
+      const filter = (got.json as { filter?: unknown } | undefined)?.filter;
+      const count = got.exitCode === 0 ? read(["audiences", "records", "search-count", "--entity-type", t, "--audience-id", a.id]) : got;
+      const size = numberIn(count);
+      if (got.exitCode === 0 && filter && size !== null) {
+        const { countError: _was, ...rest } = named;
+        list.push({ ...rest, filter, count: size, countedAt: nowIso(), updatedAt: a.updatedAt || null });
+        // Deleted while this read. A workspace Clay can't find says the same of every audience, and then it counts nothing either.
+      } else if (notFound(got) && total !== null) continue;
+      // It couldn't be read when the facts were collected either.
+      else if (had && (!had.filter || typeof had.count !== "number")) list.push(named);
+      // The caller knows it can't be read. A filter Clay did give is the one it has now.
+      else if (had && unread.has(a.id)) list.push({ ...named, ...(got.exitCode === 0 && filter ? { filter } : {}) });
+      else return { unread: `the saved audience "${a.name}" (${a.id}): ${count.exitCode === 0 ? "Clay gave no filter or count for it" : why(count)}` };
+    }
+    next.audiences[t] = list;
+  }
+  // A field somebody added since may be where people opt out.
+  next.fields = { ...facts.fields };
+  for (const t of ["companies", "people", "deals"]) {
+    const r = read(["audiences", "fields", "list", "--entity-type", t, "--include-system"]);
+    const data = r.exitCode === 0 ? (r.json as { data?: Array<{ id: string; name: string; dataType?: string }> } | undefined)?.data : undefined;
+    if (Array.isArray(data)) next.fields[t] = data.map((x) => ({ id: x.id, name: x.name, dataType: x.dataType ?? "unknown" }));
+    else if (facts.fields[t]) return { unread: `the ${t} fields: ${why(r)}` };
+  }
+  return { facts: next };
+}
+
+/** Keep what `rereadAudiences` found, so a stage reads the filters the map was agreed on. */
+export function saveReread(f: Factory, clientId: string, facts: WorkspaceFacts): void {
+  const path = join(clientDir(f, clientId), "workspace.json");
+  writeJson(path, keepFacts(path, facts));
+  reconcileRecipes(f, clientId, facts);
 }
 
 /** The one-line note when a refresh found Audiences unavailable on the client's plan, else null. */
@@ -491,7 +568,7 @@ export function readWorkspaceFacts(path: string): WorkspaceFacts | null {
 }
 
 /** Why a valid workspace.json isn't this client's any more: it is of another workspace than the client is pinned to now, or doesn't say of which. */
-function readElsewhere(f: Factory, clientId: string, path: string): string | null {
+export function readElsewhere(f: Factory, clientId: string, path: string): string | null {
   const facts = readWorkspaceFacts(path);
   if (!facts || readHere(loadClient(f, clientId), facts.workspaceId ?? undefined)) return null;
   return facts.workspaceId ? "it was read from another Clay workspace than the client is pinned to now" : "it doesn't say which Clay workspace it was read from";

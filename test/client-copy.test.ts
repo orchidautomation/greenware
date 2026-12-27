@@ -96,7 +96,7 @@ describe("in setup, a correction gw can't show the result of yet", () => {
   test("a line that is wrong is refused, not kept, and so is a password before anything repeats it", async () => {
     loose();
     const { said } = await review(["nonsense", `persona.default=Use the password: Hunter2-goodbye`, "n"]);
-    expect(said).toContain("a correction names a line of the sheet");
+    expect(said).toContain("Not taken: Owner 005SIM000000001AAA: the work email is");
     expect(said).not.toContain("Kept, but");
     expect(said.slice(said.lastIndexOf("Not taken"))).not.toContain("Hunter2");
   });
