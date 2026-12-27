@@ -12,12 +12,14 @@ import { showJson } from "../src/cli/views.ts";
 import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { RECORDS } from "../src/clay/twin-records.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { confirmedLines } from "../src/core/confirmed.ts";
 import { decidedSincePlan, sincePlanLines } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { nothingReachedARep } from "../src/core/play-reps.ts";
 import { heldAudienceLines, numbersAtGateB } from "../src/core/plan-audiences.ts";
 import { countAtGateB } from "../src/core/pick-up.ts";
 import { gateInShort, gateReviewLines } from "../src/core/review.ts";
@@ -263,7 +265,11 @@ test("Gate B shows an audience that grew since Gate A with both numbers, and an 
     decide(f, "acme", LEGAL);
     // What another screen prints, whole: the decision, how to get it in, then the audience.
     expect(sincePlanLines(f, waiting, "B").map((l) => [l.tone, l.text.slice(0, 16)])).toEqual([["bad", "NOT IN THIS PLAY"], ["warn", "  Approving goes"], ["warn", "Counted again: s"]]);
-    expect(gateReviewLines(f, waiting, "B").slice(0, 3)).toEqual(sincePlanLines(f, waiting, "B"));
+    // Gate B says first what was confirmed on real records (ORCHID-782), then that nobody was handed anything, then all of this.
+    const before = [...confirmedLines(f, waiting), nothingReachedARep(f, waiting)].filter((l) => l !== null);
+    const lines = gateReviewLines(f, waiting, "B");
+    expect([before.length > 0, lines.slice(0, before.length).map((l) => l.text)]).toEqual([true, before]);
+    expect(lines.slice(before.length, before.length + 3)).toEqual(sincePlanLines(f, waiting, "B"));
     expect(showJson(f, waiting).gate!.audiences).toEqual([{ role: "source", name: "audseg_closedwon45d", expected: "~40 seeds", now: "5,003 records", countedAt: expect.any(String), atGateA: "3 records", approvedAt: loadApproval(f, ref, "A")!.at, counted: true, moved: true, listed: true }]);
     reviewGate(f, ref, "B");
     // Uninterrupted, and killed before it was applied.
