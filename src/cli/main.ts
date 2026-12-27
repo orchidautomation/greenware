@@ -2111,7 +2111,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { ttyAsker } = await import("./tty.ts");
     const asker = process.stdin.isTTY ? ttyAsker() : undefined;
     try {
-      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker?.question });
+      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker && ((q) => asker.question(q)) });
     } finally {
       asker?.close();
     }

@@ -70,7 +70,10 @@ async function chooseWorkspace(f: Factory, c: ClientConfig, opts: LoginOptions, 
     if (!opts.ask) throw new FactoryError(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}\nChoose one: gw client login ${c.id} --workspace <id>`);
     log(`${c.id}'s Clay login is signed in to ${all.length} workspaces:\n${list}`);
     const n = all.findIndex((w) => w.active) + 1;
-    const answer = ((await opts.ask(`Which one is ${c.name}'s? [${n}] › `)) ?? "").trim();
+    const typed = await opts.ask(`Which one is ${c.name}'s? [${n}] › `);
+    // Enter takes the active one; Ctrl-D, Esc or a closed window takes none.
+    if (typed === null) throw new FactoryError(`No workspace was chosen. Nothing was pinned. Choose one: gw client login ${c.id}`);
+    const answer = typed.trim();
     target = answer ? (all[Number(answer) - 1] ?? all.find((w) => w.id === answer)) : active;
     if (!target) throw new FactoryError(`"${answer}" isn't one of the listed workspaces. Nothing was pinned.`);
   }

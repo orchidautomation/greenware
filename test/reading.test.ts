@@ -72,8 +72,8 @@ test("round two opens with what the answers settled, never with an open item tha
   const view = renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 100, height: 80 }).replace(/\s+/g, " ");
   for (const shown of [popup, view]) {
     expect(shown).toContain("A Slack direct message to me");
-    expect(shown).not.toMatch(/to be confirmed|to confirm|unknown|\bU\d/);
-    expect(shown).toContain("webhook assumed");
+    expect(shown).not.toMatch(/to be confirmed|to confirm|\bU\d/);
+    expect(shown).toContain("(webhook assumed; form tool unknown). Event-driven; volume unknown."); // no number: as written
     expect(shown).toContain("Rep task for the old AE");
   }
   // The file is Decompose's own, and stays as it wrote it.
@@ -81,19 +81,28 @@ test("round two opens with what the answers settled, never with an open item tha
 }, 30_000);
 
 test("what the idea says is never cut from the reading, and an answered part gives way to its answer", async () => {
-  const keeps = ["Accounts with an unknown owner go to the ops queue", "Audiences: status and the held list, in [GREENWARE] fields", "Leads to be confirmed by the AE each week", "CRM (Salesforce, sandbox); e.g. a task"];
+  const keeps = [
+    "Ops queue for accounts whose owner is unknown",
+    "Alert in Slack (channel to be confirmed)",
+    "Report on deals whose stage is unclear; the rest to be decided",
+    "Accounts with an unknown owner go to the ops queue",
+    "Alert to the owner (system to confirm, U2)",
+    "Audiences: status and the held list, in [GREENWARE] fields", "Leads to be confirmed by the AE each week", "CRM (Salesforce, sandbox); e.g. a task",
+  ];
   const ref = await start(
     new Changed("lookalikes", "decompose", "breakdown.json", (b) => {
+      b.job = "Ops queue for accounts whose owner is unknown (U1), and leads the AE has to confirm, U1";
       b.trigger = "To be confirmed, U1";
-      b.destinations = [...keeps, "A new deal in Salesforce, U1", "Slack or email (to be decided, U1, U2)"];
+      b.destinations = [...keeps, "A new deal in Salesforce, U1", "Slack channel to be confirmed, U1", "Queue (accounts whose owner is unknown, U1)", "CRM (which CRM is unknown, U1; sandbox first)", "Slack or email (to be decided, U1, U2)"];
     }),
   );
   const q = loadQuestions(t.f, ref)!.questions.find((x) => x.unknowns?.includes("U1"))!;
   const answer = `${q.id}: ${q.answer}`;
   const now = currentReading(t.f, ref)!;
+  expect(now.job).toBe(`Ops queue for accounts whose owner is unknown, and leads the AE has to confirm (${answer})`);
   expect(now.trigger).toBe(answer);
   // U2 is still open, so the words stay, with only its number.
-  expect(now.destinations).toEqual([...keeps, `A new deal in Salesforce (${answer})`, `Slack or email (to be decided, U2) (${answer})`]);
+  expect(now.destinations).toEqual([...keeps, `A new deal in Salesforce (${answer})`, `Slack channel (${answer})`, `Queue (accounts whose owner is unknown) (${answer})`, `CRM (sandbox first) (${answer})`, `Slack or email (to be decided, U2) (${answer})`]);
 }, 30_000);
 
 const ASKS_ID = "Which Salesforce opportunity record type ID means new business?";
