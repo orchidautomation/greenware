@@ -8,6 +8,9 @@ import { nextStep } from "../src/core/next.ts";
 import { type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
 import { earlierPublishes } from "../src/core/publish-refusal.ts";
 import type { PlayState } from "../src/core/schemas.ts";
+import { loadResources } from "../src/clay/resources.ts";
+import { loadClient } from "../src/core/factory.ts";
+import { recordAnswer } from "../src/core/said-done.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
 import { approved, eventAtEveryCall, killedCopy, LOST, World } from "./publish-world.ts";
 import { decideShown } from "./helpers.ts";
@@ -185,6 +188,25 @@ test("a function made long after the conversion had ended is asked about, and re
   resolveInterruptedCall(w.f, "acme", command.split(" ")[4]!, "happened", { by: "dana" });
   await retry(w);
   expect({ status: w.play.status, functions: w.functions().length }).toEqual({ status: "done", functions: 1 });
+}, 60_000);
+
+test("gw client resolve-call takes the other answer about a conversion once, and none once gw saw the function itself", async () => {
+  const w = new World(await approved("function"), "function");
+  await publishWith(w, CONVERT, false);
+  const id = conversions(w)[0]!.callId!;
+  const say = (outcome: "happened" | "did-not-happen") => recordAnswer(w.f, "acme", id, outcome, { by: "dana" }).call.resolution.outcome;
+  expect(say("did-not-happen")).toBe("did-not-happen");
+  expect(say("happened")).toBe("happened");
+  expect(() => say("did-not-happen")).toThrow("An answer is final");
+
+  const seen = new World(await approved("function"), "function");
+  await publishWith(seen, CONVERT, true);
+  await retry(seen);
+  expect(seen.play.status).toBe("done");
+  const registered = () => loadResources(seen.f, loadClient(seen.f, "acme")).filter((r) => r.kind === "function").map((r) => r.id);
+  expect(registered()).toEqual(seen.functions());
+  expect(() => recordAnswer(seen.f, "acme", conversions(seen)[0]!.callId!, "did-not-happen", { by: "dana" })).toThrow("An answer is final");
+  expect(registered()).toEqual(seen.functions());
 }, 60_000);
 
 test("gw was killed before it noted the request Clay holds the conversion on: the reopening names it and says to deny it", async () => {

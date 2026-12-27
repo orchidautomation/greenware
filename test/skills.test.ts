@@ -12,6 +12,29 @@ function allowedTools(skill: string): string[] {
   return line ? line.slice("allowed-tools:".length).split(/,\s*(?=\w+(?:\(|,|$))/).map((s) => s.trim()) : [];
 }
 
+// The page a person reads before they trust a skill: each row's list, up to its first full stop, is that skill's allowed-tools.
+test("the docs' table of what each skill runs without asking is each skill's own allowed-tools", () => {
+  const page = readFileSync(join(SKILLS, "..", "..", "docs", "cookbook", "11-claude-code-skills.md"), "utf8");
+  const rows = page.split("\n").flatMap((line) => {
+    const cells = /^\| `(greenware[\w-]*)` \| .* \| ([^|]*) \|$/.exec(line);
+    return cells ? [[cells[1]!, cells[2]!.split(/\. /)[0]!] as const] : [];
+  });
+  expect(rows.map(([skill]) => skill).sort()).toEqual(readdirSync(SKILLS).sort());
+  /** The command without its flags and what may follow it: `Bash(gw inbox --client *)` is `gw inbox`. */
+  const command = (x: string) => x.replace(/ (?:\*|--\w).*$/, "");
+  for (const [skill, listed] of rows) {
+    const named = [...listed.matchAll(/`([^`]+)`|\b(Read|Edit|Write)\b/g)].map((m) => command(m[1] ?? m[2]!));
+    const allowed = allowedTools(skill).map((x) => command(/^Bash\((.*)\)$/.exec(x)?.[1] ?? x.replace(/\(.*$/, "")));
+    expect([skill, [...new Set(named)].sort()]).toEqual([skill, [...new Set(allowed)].sort()]);
+  }
+});
+
+test("the two skills that work on a client's CLAUDE.md say the same about editing it", () => {
+  const rule = (skill: string) => /Edit `clients\/<id>\/CLAUDE\.md` only for .*? never an edit to this file\./.exec(readFileSync(join(SKILLS, skill, "SKILL.md"), "utf8"))?.[0];
+  expect(rule("greenware-client")).toBeString();
+  expect(rule("greenware-guide")).toBe(rule("greenware-client")!);
+});
+
 test("no skill pre-approves a person-only confirmation: gw client login, suppression or any gw client wildcard", () => {
   for (const skill of readdirSync(SKILLS)) {
     for (const pattern of allowedTools(skill)) {

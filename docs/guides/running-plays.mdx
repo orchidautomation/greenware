@@ -11,12 +11,12 @@ For a workflow play, you start it, answer what only you can answer, approve the 
 This page assumes an onboarded client. To try every command here without a Clay account, make a twin factory first, exactly as in [Install](/install#step-by-step-in-twin-mode):
 
 ```bash
-export GW_TWIN_WORKSPACE=seeded     # without it the twin starts empty and Gate A refuses the sample plan
+export GW_TWIN_WORKSPACE=seeded     # without it the twin starts empty and the sample play stops at Plan
 gw init ~/twin-factory --runner scripted --clay twin
 gw client add acme --domain acme.com --workspace-id ws_demo
 ```
 
-The scripted runner replays fixed files instead of running agents, so its spec ignores what you type in answers (`gw show` flags that), Clarify never asks a follow-up round, and once you set a client standard its Plan can't map it and stops `manual`. Use `runner: headless` to see real agents.
+The scripted runner replays fixed files instead of running agents, so its spec ignores what you type in answers (`gw show` flags that), Clarify never asks a follow-up round, and its Plan is always the same. It maps the client standards that sample covers and writes `n/a` for the others. It stops `manual` when a standard has golden records, or a constraint the sample plan doesn't meet. Use `runner: headless` to see real agents.
 :::
 
 ## Where is my play, and what does it need?
@@ -1961,10 +1961,18 @@ gw board --client acme             # one client's board
 `gw logs` prints the last events from `events.jsonl`:
 
 ```txt
-2026-12-01 00:39:49 audit     agent.tool      Write audit.md
-2026-12-01 00:39:49 audit     stage.ended     {"outcome":"success","errors":[]}
-2026-12-01 00:39:49           clay.call       {"args":["workflows","list"],"class":"read","exitCode":0}
-2026-12-01 00:39:49 gate_b    status.changed  {"from":"running","to":"gate","message":"Gate B: approve publishing wf_twin1 at snapshot snap_twin27 · …"}
+2026-12-01 00:39:49 audit     agent.tool     Write audit.md
+2026-12-01 00:39:49 audit     stage.ended    success
+2026-12-01 00:39:49           clay.call      clay workflows list
+2026-12-01 00:39:49 gate_b    status.changed ready → gate: Gate B: Nothing was confirmed on real re…
+```
+
+Each event is one line, cut to the width of your terminal; `--json` has all of it. Under an event that failed, the whole error follows, which is all `--errors` prints:
+
+```txt
+2026-12-01 00:12:07 plan      stage.ended    flawed: plan.md "## Audiences" names audseg_closedwon4…
+    plan.md "## Audiences" names audseg_closedwon45d, which isn't in the workspace (workspace.json)
+    or the factory's resources
 ```
 
 Headless stages stream every tool call into `events.jsonl`. A Herdr stage's calls are read from its pane's recent output while it runs, so a call the pane never showed (or had already scrolled past) can be missing; every Clay call is in the client ledger either way. The log leaves out file text, Clay inputs, contact details and keys, so you can commit it ([what it leaves out](/guides/factory-in-git#what-the-committed-records-leave-out)).
@@ -2133,17 +2141,18 @@ The Log tab of a play that waited on questions on Sunday evening and was stopped
 ```txt
 Sun Nov 29 · EST
 17:07:15           play.created   {"idea":"lookalikes off last 45 days of closed-won"}
-17:07:15 decompose status.changed ready → running  Decompose (attempt 1)
-17:07:15 decompose stage.started  {"attempt":1,"runner":"scripted"}
+17:07:15 decompose status.changed ready → running  Decompose (attempt 1 of this visit, 1 total)
+17:07:15 decompose stage.started  {"attempt":1,"totalAttempt":1,"runner":"scripted","engine":"0.21.0"}
 …
 17:07:15 clarify   stage.ended    {"outcome":"needs_clarification","errors":[]}
-17:07:16 clarify   status.changed running → waiting_human  2 questions waiting for you (Clarify
+17:07:15 clarify   status.changed running → waiting_human  2 questions waiting for you (Clarify round 1 of 2)
+…
 
 Tue Dec 1 · EST
-14:38:18 clarify   status.changed waiting_human → stopped  Client paused the project
+14:38:18 clarify   status.changed waiting_human → stopped  Stopped by sam: Client paused the project
 ```
 
-In `events.jsonl` those two status changes are `2026-11-29T22:07:16Z` and `2026-12-01T19:38:18Z`. With `TZ=UTC` the same log reads `22:07:16` and `19:38:18` under `Sun Nov 29 · UTC` and `Tue Dec 1 · UTC`. A day from another year carries it: `Mon Dec 1 2025 · EST`.
+In `events.jsonl` those two status changes are `2026-11-29T22:07:15Z` and `2026-12-01T19:38:18Z`. With `TZ=UTC` the same log reads `22:07:15` and `19:38:18` under `Sun Nov 29 · UTC` and `Tue Dec 1 · UTC`. A day from another year carries it: `Mon Dec 1 2025 · EST`.
 
 One color means one thing everywhere: **amber** needs you, **red** stopped, **green** done, **blue** working, **cyan** ids and commands, dim for the rest. The words carry the meaning on their own. The board takes these colors from your terminal's own palette and paints no background, so it looks at home in any theme. The selected play or question is marked `▸` and drawn bold in the accent color. Play refs on the board and in `gw status --watch` are links (`gw://play/<client>/<play>`) while color is on: in Herdr, Ctrl-click focuses the play's tab.
 

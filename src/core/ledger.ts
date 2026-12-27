@@ -57,7 +57,7 @@ export interface SentCall {
   call: string;
   /** What it leaves in Clay: a step's name, each test row. */
   left?: string[];
-  /** Each workflow and audience the call names anywhere. An older gw's line has none. */
+  /** Each workflow, audience and thing of the client's registry that the call names anywhere. An older gw's line has none. */
   ids?: string[];
 }
 
@@ -156,6 +156,8 @@ export interface LedgerResolution {
   use?: string;
   /** The one gw said it will use when the answer was given. It uses no other without asking. */
   showed?: string;
+  /** Things of Clay's that this answer said the create didn't make: never taken for what another create of the play made. Absent when Greenware didn't know what Clay showed. */
+  not?: string[];
   /** When the call was first answered, on an answer that took the place of that one. Read from the earlier line, never written here. */
   firstAt?: string;
 }
@@ -171,7 +173,7 @@ export const isPublishCall = (c: { stage: string; args: string[] }): boolean => 
 export const isConversion = (c: { stage: string; args: string[] }): boolean => c.stage === "publish" && c.args.slice(0, 3).join(" ") === "workflows groups publish-as-function";
 
 /** The calls that put a play's work live. One Clay accepted is settled only by what Clay shows. */
-const putsLive = (c: { stage: string; args: string[] }): boolean => isPublishCall(c) || isConversion(c);
+export const putsLive = (c: { stage: string; args: string[] }): boolean => isPublishCall(c) || isConversion(c);
 
 /** The approval request Clay held this publish on: nothing ran, and approving it publishes. */
 export const heldPublish = (c: LedgerCall): string | undefined => (isPublishCall(c) && c.args[0] === "workflows" ? c.heldRequest : undefined);
@@ -200,6 +202,7 @@ const resolutionSchema = z.object({
   clayShows: z.array(z.string()).optional(),
   use: z.string().optional(),
   showed: z.string().optional(),
+  not: z.array(z.string()).optional(),
 });
 
 export interface Ledger {
@@ -315,7 +318,7 @@ export function resolveInterruptedCall(
   clientId: string,
   callId: string,
   outcome: ResolutionOutcome,
-  o: { by: string; note?: string; now?: number; seenLive?: true; vouched?: Vouched; clayShows?: string[]; use?: string; showed?: string },
+  o: { by: string; note?: string; now?: number; seenLive?: true; vouched?: Vouched; clayShows?: string[]; use?: string; showed?: string; not?: string[] },
 ): (LedgerStart | LedgerCall) & { resolution: LedgerResolution } {
   // Only a person's words are checked: gw's own note names the snapshot it read.
   if (!o.seenLive) refuseSecrets(o.note, "--note", o.vouched);
@@ -335,7 +338,7 @@ export function resolveInterruptedCall(
   const seen = outcome === "did-not-happen" && ref && existsSync(playDir(f, ref)) ? [...readMeter(f, ref, call.mode).runs.values()].filter((r) => r.found === callId).map((r) => r.runId) : [];
   if (seen.length) throw new FactoryError(`Clay lists ${seen.length} run${seen.length === 1 ? "" : "s"} that call ${callId} may have started (${seen.slice(0, 5).join(", ")}${seen.length > 5 ? ", …" : ""}), so it can't be recorded as did-not-happen. If they are someone else's, raise maxCreditsPerPlay by what they cost; then record the call as happened.`);
   const note = o.note?.trim();
-  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}), ...(o.seenLive ? { seenLive: true } : {}), ...(o.use ? { use: o.use } : {}), ...(o.showed ? { showed: o.showed } : {}), ...(r && o.clayShows ? { clayShows: o.clayShows } : {}) };
+  const resolution: LedgerResolution = { phase: "resolved", callId, ts: new Date(now).toISOString(), outcome, by: o.by, ...(note ? { note } : {}), ...(o.seenLive ? { seenLive: true } : {}), ...(o.use ? { use: o.use } : {}), ...(o.showed ? { showed: o.showed } : {}), ...(o.not ? { not: o.not } : {}), ...(r && o.clayShows ? { clayShows: o.clayShows } : {}) };
   appendJsonl(ledgerPath(f, clientId), resolution);
   if (ref && existsSync(playDir(f, ref))) keepSpent(f, ref);
   return { ...call, resolution };
