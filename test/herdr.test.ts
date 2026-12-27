@@ -596,7 +596,9 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
   const play = createPlay(t.f, "acme", "lookalikes off closed-won");
   process.env.FAKE_HERDR_CWD = playDir(t.f, play);
   const release = join(t.f.root, "release-start");
-  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startUntilFile: release });
+  // The line Herdr typed to start the agent has run and its Claude is gone, so nobody can have typed to it.
+  const shell = Bun.spawn(["sleep", "60"]);
+  const { herdr, calls } = fake({ agents: { [maestroName(play)]: "w1:pM" }, startUntilFile: release, foreground: { "*": [["bash"]] }, shellPids: { "*": shell.pid }, paneText: "$ claude --model sonnet --settings s.json\n$ " });
   const ctl = new AbortController();
   const run = advance(t.f, play, { runner: new HerdrRunner(herdr), signal: ctl.signal });
   await until(() => !!loadPlay(t.f, play).herdr.stagePaneId);
@@ -614,6 +616,7 @@ test("aborting a Herdr stage closes its pane and records the attempt as interrup
     expect(stageSettingsFiles(t.f.root)).toEqual([]);
   } finally {
     writeFileSync(release, "");
+    shell.kill(9);
   }
 });
 

@@ -10,7 +10,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, type PlayRef, playDir, readEvents, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
 import { type Herdr, HerdrError } from "./cli.ts";
-import { PLAY_LAYOUT } from "./layout.ts";
+import { closeShell, PLAY_LAYOUT } from "./layout.ts";
 import { maestroDir, maestroName, readMaestroRecord, writeMaestroRecord } from "./maestro-settings.ts";
 import { settledUse } from "./pane-use.ts";
 
@@ -195,11 +195,30 @@ async function clearOldMaestro(f: Factory, h: Herdr, play: PlayState, tab: strin
   const ours = readMaestroRecord(f, play)?.pane;
   const left: string[] = [];
   for (const { pane_id: pane } of titled) {
-    const use = pane === ours ? await settledUse(h, pane, { command: shimExportCommand(f), waitMs }) : "in_use";
-    if (use === "unused") h.paneClose(pane);
-    else if (use === "in_use") left.push(pane);
+    const command = shimExportCommand(f);
+    let use = pane === ours ? await settledUse(h, pane, { command, waitMs }) : "in_use";
+    if (use === "unused") use = closeShell(h, pane, { command });
+    if (use === "in_use") left.push(pane);
   }
   if (left.length) appendEvent(f, play, "note", { maestro: "left an old pane", panes: left });
+}
+
+/**
+ * The play got a new tab: its maestro comes along, with its conversation and what the person was typing to it. Not while
+ * they are in its pane: a move would hand their keys to another one. Then, and when Herdr won't move it, it stays in the
+ * play's old tab, and the play's activity says so.
+ */
+function bringMaestro(f: Factory, h: Herdr, play: PlayState, pane: string, viewerPaneId: string): void {
+  const tab = h.paneTab(viewerPaneId);
+  if (!tab || h.paneTab(pane) === tab) return;
+  let moved = false;
+  try {
+    moved = h.paneIntoTab(pane, viewerPaneId, tab, PLAY_LAYOUT.maestro.ratio);
+    if (moved) h.paneToRightOf(viewerPaneId, pane, tab, PLAY_LAYOUT.maestro.ratio);
+  } catch (e) {
+    if (!(e instanceof HerdrError)) throw e;
+  }
+  if (!moved) appendEvent(f, play, "note", { maestro: "stays in the old tab", pane });
 }
 
 /**
@@ -209,7 +228,10 @@ async function clearOldMaestro(f: Factory, h: Herdr, play: PlayState, tab: strin
 export async function ensureMaestro(f: Factory, h: Herdr, play: PlayState, viewerPaneId: string, o: { oldPaneWaitMs?: number } = {}): Promise<MaestroHandle> {
   const name = maestroName(play);
   const live = maestroPane(h, play);
-  if (live) return { name, paneId: live, started: false };
+  if (live) {
+    bringMaestro(f, h, play, live, viewerPaneId);
+    return { name, paneId: live, started: false };
+  }
   // Managed settings load regardless of the settings-source control, and a managed allow rule auto-approves even in
   // default mode: the maestro reads files stage agents wrote, so it never starts while one would widen it (ORCHID-234).
   // The driver runs the play without a maestro and notes why.

@@ -246,15 +246,6 @@ export class Herdr {
     }
   }
 
-  /** Close a tab and every pane in it (a tab already gone is fine). */
-  tabClose(id: string): void {
-    try {
-      this.call(["tab", "close", id]);
-    } catch (e) {
-      if (!(e instanceof HerdrError)) throw e;
-    }
-  }
-
   paneExists(id: string): boolean {
     try {
       this.call(["pane", "get", id]);
@@ -329,8 +320,17 @@ export class Herdr {
 
   /** Move a pane to a new tab named `label`, unless the person is in it. False when it stayed where it is. */
   paneToOwnTab(id: string, label: string): boolean {
+    return this.moveUnlessFocused(id, ["--new-tab", "--label", label]);
+  }
+
+  /** Move a pane from another tab into `tabId`, beside `target`, which keeps `ratio` of the width; unless the person is in it. False when it stayed where it is. */
+  paneIntoTab(id: string, target: string, tabId: string, ratio: number): boolean {
+    return this.moveUnlessFocused(id, ["--tab", tabId, "--split", "right", "--target-pane", target, "--ratio", String(ratio)]);
+  }
+
+  private moveUnlessFocused(id: string, to: string[]): boolean {
     if ((this.call(["pane", "get", id]) as { pane?: PaneInfo }).pane?.focused !== false) return false;
-    const r = this.call(["pane", "move", id, "--new-tab", "--label", label, "--no-focus"]) as { move_result?: { changed?: boolean } };
+    const r = this.call(["pane", "move", id, ...to, "--no-focus"]) as { move_result?: { changed?: boolean } };
     return r.move_result?.changed === true;
   }
 

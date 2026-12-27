@@ -10,6 +10,7 @@
 //   "minPluginVersion": "<x.y.z>" (with "version": `plugin link` refuses like real Herdr when version is older),
 //   "screens": {"<agent name, or *>": "ready" | "working" | "draft" | "suggested" | "shell" | "dashes" | "unstyled" | "unstyledDraft" | "pasted" | "stashed" | "tall" | "asking" | "trust" | "setup" | "other"} (what the agent's Claude shows: `agent explain`,
 //     its pane's text, and `agent prompt`'s refusal at a prompt; without it, ready),
+//   "statuses": {"<agent name>": "<status>"} (what `agent get` says; without it, idle), "zoomed": ["<tab id>"] (tabs Herdr moves no pane out of),
 //   "restored": {"<pane id>": {"tab": "<tab id>", "label": "<title>"}} (panes a restarted Herdr brought back as plain shells),
 //   "shellPids": {"<pane id>": <pid>} (the shell `pane process-info` names), "paneTexts": {"<pane id>": "<its text>"}, "focus": "<pane id>" (where the person is),
 //     (in these four a pane "*" stands for every other; a text may be [while its agent is there, once it ended]),
@@ -85,10 +86,18 @@ const place = (id: string, tab: string | undefined) => {
   row(tab).push(id);
 };
 const gone = (id: string) => script.gonePanes?.includes(id) || state.gone?.includes(id);
+/** A tab goes with its last pane, closed or moved out. */
+const emptied = (tab: string) => {
+  const there = Object.keys({ ...(script.restored ?? {}), ...(state.paneTab ?? {}) }).some((p) => !gone(p) && tabOf(p) === tab);
+  if (!there) delete state.tabs?.[tab];
+  return !there;
+};
 const closePane = (id: string) => {
+  const tab = tabOf(id);
   state.gone = [...(state.gone ?? []), id];
   for (const r of Object.values(state.rows ?? {}) as string[][]) if (r.includes(id)) r.splice(r.indexOf(id), 1);
   for (const [name, p] of Object.entries(state.agents)) if (p === id) delete state.agents[name];
+  emptied(tab);
 };
 const [a, b] = args;
 
@@ -135,10 +144,6 @@ else if (a === "tab" && b === "create") {
 else if (a === "tab" && b === "rename") {
   state.tabs = { ...(state.tabs ?? {}), [args[2]!]: args[3] };
   console.log("");
-} else if (a === "tab" && b === "close") {
-  for (const [p, t] of Object.entries(state.paneTab ?? {})) if (t === args[2]) closePane(p);
-  delete state.tabs?.[args[2]!];
-  console.log("");
 } else if (a === "pane" && b === "close") {
   closePane(args[2]!);
   console.log("");
@@ -157,11 +162,13 @@ else if (a === "pane" && b === "list") {
   const to = args.includes("--new-tab") ? `${tabOf(id).split(":")[0]}:t${next()}` : args[args.indexOf("--tab") + 1]!;
   if (gone(id)) err("pane_not_found");
   else if (tabOf(id) === to) out({ move_result: { changed: false, reason: "same_tab" } });
+  else if (script.zoomed?.includes(tabOf(id))) out({ move_result: { changed: false, reason: "zoomed" } });
   else {
+    const from = tabOf(id);
     state.paneTab = { ...(state.paneTab ?? {}), [id]: to };
     putAfter(id, args.includes("--target-pane") ? args[args.indexOf("--target-pane") + 1] : undefined, to);
     if (!args.includes("--no-focus")) state.focus = id;
-    out({ move_result: { changed: true, pane: pane(id) } });
+    out({ move_result: { changed: true, pane: pane(id), ...(emptied(from) ? { closed_tab_id: from } : {}) } });
   }
 } else if (a === "pane" && b === "process-info") {
   // "foreground": {"<pane id>": [[argv...], ...]} answers like Herdr 0.9.5; without it, like an older Herdr that lacks the command.
@@ -199,7 +206,7 @@ else if (a === "agent" && b === "explain") {
 }
 else if (a === "agent" && b === "get") {
   const p = state.agents[args[2] ?? ""];
-  if (p) out({ agent: { name: args[2], agent_status: "idle", pane_id: p } });
+  if (p) out({ agent: { name: args[2], agent_status: script.statuses?.[args[2]!] ?? "idle", pane_id: p } });
   else err("agent_not_found");
 } else if (a === "agent" && b === "start" && script.failStartPrefix && args[2]?.startsWith(script.failStartPrefix)) err("agent_start_failed");
 else if (a === "agent" && b === "prompt" && !args.includes("--wait") && (screen(args[2]) === "asking" || screen(args[2]) === "trust")) err("agent_blocked");

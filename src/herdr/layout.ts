@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { ensureShim, type Factory, FactoryError } from "../core/factory.ts";
 import { readJson, writeJson } from "../core/fsutil.ts";
-import { acquireLease, driverOf, newRunId } from "../core/lease.ts";
+import { acquireLease, driverOf, driverPaused, newRunId } from "../core/lease.ts";
 import { saveUnsent } from "../core/pane-text.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, listPlays, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay } from "../core/play.ts";
@@ -226,6 +226,19 @@ export function stagePaneTitle(state: "working" | "stopped", stage: StageId, att
   return `${state} · ${stageDef(stage).title} (attempt ${attempt})`;
 }
 
+/** Close a pane only when it holds a shell nobody uses. This and letGoOfStagePane, for a Claude, are all in gw that closes a pane. */
+export function closeShell(h: Herdr, pane: string, o: Parameters<typeof paneUse>[2] = {}): PaneUse {
+  const use = paneUse(h, pane, o);
+  if (use === "unused") h.paneClose(pane);
+  return use;
+}
+
+/** The pane an agent of gw's runs in, or undefined. Herdr may still name one whose process has ended. */
+function agentPane(h: Herdr, agent: string | undefined): string | undefined {
+  const pane = agent && h.agentGet(agent)?.pane_id;
+  return pane && !onlyShell(h.paneProcesses(pane)) ? pane : undefined;
+}
+
 /** Looks at a finished stage's Claude for the words in its box. */
 const BOX_LOOKS = 4;
 /** Why gw leaves a stage's pane open, as its title says it. All but the last: closing it could lose words of the person's that gw can't read. */
@@ -250,8 +263,7 @@ const LEFT_TITLE = /^yours(, [a-z ]+)? · .+ \(attempt \d+\)$/;
  */
 export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane: string, agent: string | undefined, waitMs?: number): Promise<PaneUse> {
   if (h.paneTab(pane) === null) return "gone";
-  // Herdr may still name an agent whose process has ended.
-  const live = agent !== undefined && h.agentGet(agent)?.pane_id === pane && !onlyShell(h.paneProcesses(pane));
+  const live = agent !== undefined && agentPane(h, agent) === pane;
   const title = h.paneList(pane.split(":")[0]!).find((p) => p.pane_id === pane)?.label ?? "";
   // Herdr can give a closed pane's id to a new one, so gw's agent or gw's title has to be there. Any other pane isn't touched.
   if (!live && !STAGE_TITLE.test(title)) return "in_use";
@@ -268,7 +280,10 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
       look = await claudeLook(h, agent, pane, { stash: true });
     }
     const why = hiddenDraft(look);
-    if (why) return leaveOpen(why);
+    if (why) {
+      stopWorking(h, agent, pane);
+      return leaveOpen(why);
+    }
     if (look.screen === "draft") {
       saveUnsent(f, ref, agent, look.box!.words);
       appendEvent(f, ref, "note", { stagePane: "closed with unsent words" });
@@ -279,9 +294,21 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
       return "unused";
     }
   }
-  const use = await settledUse(h, pane, { waitMs });
-  if (use === "unused") h.paneClose(pane);
+  let use = await settledUse(h, pane, { waitMs });
+  if (use === "unused") use = closeShell(h, pane);
+  // An agent that was still starting is one now.
+  if (use === "in_use" && !live && agent !== undefined && agentPane(h, agent) === pane) return letGoOfStagePane(f, h, ref, pane, agent, waitMs);
   return use === "in_use" ? leaveOpen("shell in use") : use;
+}
+
+/** A Claude left open because of a draft works on nothing any more: its stage is over. Esc stops it and leaves its box alone. */
+function stopWorking(h: Herdr, agent: string, pane: string): void {
+  if (h.agentGet(agent)?.agent_status !== "working") return;
+  try {
+    h.call(["pane", "send-keys", pane, "esc"]);
+  } catch (e) {
+    if (!(e instanceof HerdrError)) throw e;
+  }
 }
 
 /**
@@ -366,33 +393,38 @@ export function viewerState(h: Herdr, play: PlayState): "live" | "dead" | "busy"
 }
 
 /**
- * Close a play's old tab when its viewer is gone. Only gw's own panes go with it: the maestro, a stage's, and the viewer's
- * when its shell is unused. With any other pane in the tab (the person split it, or works in the shell the maestro left), the
- * tab stays with that pane, named the play's old window.
+ * Leave a play's old tab for a new one. Only shells nobody uses are closed: the viewer's, and those the maestro or a stage
+ * left. A Claude that is there keeps its pane, with its conversation and what stands in its box: the play's new window
+ * takes the maestro over (ensureMaestro) and lets go of the stage's once it's over (letGoOfStagePane). With any pane left,
+ * the tab stays, named the play's old window.
  */
-function closeOldTab(f: Factory, h: Herdr, play: PlayState): void {
+function leaveOldTab(f: Factory, h: Herdr, play: PlayState): void {
   const tab = play.herdr.tabId!;
-  const agents = [maestroName(play), play.herdr.stageAgent].map((name) => name && h.agentGet(name)?.pane_id);
+  // Without a maestro in this factory's settings, nothing takes a live one over: it's the person's.
+  const maestro = f.config.herdr.maestro ? agentPane(h, maestroName(play)) : undefined;
+  const stage = agentPane(h, play.herdr.stageAgent);
   // A pane whose agent ended is a shell now, which the person may be using. Herdr can give a closed pane's id to a new one
   // after a restart, so gw's title has to be on it too.
   const left = [readMaestroRecord(f, play)?.pane, play.herdr.stagePaneId];
   const titled = /^(?:maestro|working ·|stopped ·)/;
   const panes = h.paneList(play.herdr.workspaceId!).filter((p) => p.tab_id === tab);
-  const mine = (p: (typeof panes)[number]) =>
-    p.pane_id === play.herdr.viewerPaneId
-      ? paneUse(h, p.pane_id, { command: viewerCommand(f, play) }) === "unused"
-      : agents.includes(p.pane_id) || (left.includes(p.pane_id) && titled.test(p.label ?? "") && paneUse(h, p.pane_id) === "unused");
-  const others = panes.filter((p) => !mine(p));
-  if (panes.length && !others.length) return h.tabClose(tab);
-  for (const p of panes.filter((x) => !others.includes(x))) h.paneClose(p.pane_id);
+  const stays = ({ pane_id: pane, label }: (typeof panes)[number]) => {
+    if (pane === maestro || pane === stage) return true;
+    if (pane === play.herdr.viewerPaneId) return closeShell(h, pane, { command: viewerCommand(f, play) }) === "in_use";
+    return !(left.includes(pane) && titled.test(label ?? "")) || closeShell(h, pane) === "in_use";
+  };
+  const open = panes.filter(stays).map((p) => p.pane_id);
+  if (panes.length && !open.length) return; // the tab went with its last pane
   // The play's name and state are the new tab's now.
-  if (others.some((p) => p.pane_id === play.herdr.viewerPaneId)) titlePane(h, play.herdr.viewerPaneId!, `yours · ${oldWindow(play.id)}`);
+  if (open.includes(play.herdr.viewerPaneId!)) titlePane(h, play.herdr.viewerPaneId!, `yours · ${oldWindow(play.id)}`);
   try {
     h.tabRename(tab, oldWindow(play.id));
   } catch (e) {
     if (!(e instanceof HerdrError)) throw e; // cosmetic: the play opens all the same
   }
-  appendEvent(f, play, "note", { herdr: "left a tab open", tab, panes: others.map((p) => p.pane_id) });
+  const others = open.filter((pane) => pane !== maestro && pane !== stage);
+  if (others.length || !panes.length) appendEvent(f, play, "note", { herdr: "left a tab open", tab, panes: others });
+  if (stage && open.includes(stage)) appendEvent(f, play, "note", { herdr: "left a stage's Claude", tab, pane: stage });
 }
 
 /** A shell this far into its start-up files still gets to gw's command by itself. */
@@ -424,8 +456,8 @@ export function superseded(h: Herdr, play: PlayState, pane: string): boolean {
 /**
  * Play = Herdr tab, built to PLAY_LAYOUT. Its root pane is the board (viewer/driver); the maestro joins on the
  * left once the driver starts, and stage agents open in the working slot. Reopening a play whose board is
- * gone closes its old tab (the maestro and any stage pane in it; see closeOldTab) and builds the layout again from
- * scratch, so a reopened play looks like a new one, never like two half tabs.
+ * gone builds the layout again in a new tab, and takes a live maestro along (see leaveOldTab), so a reopened play looks like
+ * a new one, never like two half tabs.
  *
  * A viewer that died and left a shell (ORCHID-564) is started again in place, so the tab keeps its layout, but only while
  * nobody uses that shell: gw's command would run whatever stands half typed there. Otherwise, and when a program holds that
@@ -435,7 +467,7 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
   const workspaceId = ensureClientWorkspace(f, h, loadPlay(f, ref).client);
   const state = (play: PlayState) => (play.herdr.tabId && play.herdr.workspaceId === workspaceId ? viewerState(h, play) : "gone");
   /** Its window is up, or gets there by itself. */
-  const up = (play: PlayState, viewer: ReturnType<typeof viewerState>) => viewer === "live" || (viewer !== "gone" && driverOf(f, ref) !== null) || viewerStarting(h, play, viewer);
+  const up = (play: PlayState, viewer: ReturnType<typeof viewerState>) => !driverPaused(f, ref) && (viewer === "live" || (viewer !== "gone" && driverOf(f, ref) !== null) || viewerStarting(h, play, viewer));
   const unused = (play: PlayState) =>
     h.paneTab(play.herdr.viewerPaneId!) === play.herdr.tabId && h.tabLabel(play.herdr.tabId!) === play.id && paneUse(h, play.herdr.viewerPaneId!, { command: viewerCommand(f, ref), toType: true }) === "unused";
   // Asking Herdr takes a while, and the person may stop or decide the play meanwhile: only its Herdr part is written, on the
@@ -467,9 +499,16 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
         return play;
       }
       // Tab ids are per session, like workspace ids: close the recorded one only while it is still this play's.
-      if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) closeOldTab(f, h, play);
+      if (play.herdr.tabId && play.herdr.workspaceId === workspaceId && h.tabLabel(play.herdr.tabId) === play.id) leaveOldTab(f, h, play);
       const tab = h.tabCreate({ workspaceId, label: play.id, cwd: playDir(f, play) });
-      play = record(() => ({ workspaceId, tabId: tab.tabId, viewerPaneId: tab.rootPaneId, viewerTypedAt: Date.now() }));
+      play = record(({ stagePaneId, stageAgent }) => ({
+        workspaceId,
+        tabId: tab.tabId,
+        viewerPaneId: tab.rootPaneId,
+        viewerTypedAt: Date.now(),
+        // A stage's Claude that is still there is the new window's to let go of. Its name is its own in every session.
+        ...(stagePaneId && agentPane(h, stageAgent) === stagePaneId ? { stagePaneId, stageAgent } : {}),
+      }));
       h.paneRun(tab.rootPaneId, viewerCommand(f, ref));
       return play;
     },
@@ -482,6 +521,11 @@ export function ensurePlayTab(f: Factory, h: Herdr, ref: PlayRef, waitMs = LOOK_
 /** What gw calls a play's window that a newer one took over from, because a pane in it may be the person's. */
 const OLD_WINDOW = /^(.+)'s old window$/;
 const oldWindow = (id: string) => `${id}'s old window`;
+/** The window in `pane` stopped because its play runs in another tab. It may have titled itself as the play's again until then. */
+export function titleOldWindow(h: Herdr, ref: PlayRef, pane: string): void {
+  const tab = h.paneTab(pane);
+  if (tab && h.tabLabel(tab) === oldWindow(ref.id)) titlePane(h, pane, `yours · ${oldWindow(ref.id)}`);
+}
 const tidyLock = (client: string): PlayRef => ({ client: "", id: `tidy.${client}` });
 /** A title only gw gives a pane beside a play's viewer. */
 const isLeft = (title: string) => /^maestro( ·|$)/.test(title) || STAGE_TITLE.test(title) || LEFT_TITLE.test(title) || OLD_WINDOW.test(title.replace(/^yours · /, ""));
@@ -508,13 +552,14 @@ export function tidyLeftWindows(f: Factory, h: Herdr, client: string, restored: 
       const id = OLD_WINDOW.exec(t.label ?? "")?.[1];
       const inIt = panes.filter((p) => p.tab_id === t.tab_id);
       const idle = (p: (typeof panes)[number]) => isLeft(p.label ?? "") && paneUse(h, p.pane_id, { command: viewerCommand(f, { client, id: id! }) }) === "unused";
-      if (id && inIt.length && inIt.every(idle)) h.tabClose(t.tab_id);
+      // All of them or none: the tab goes with its last pane.
+      if (id && inIt.length && inIt.every(idle)) for (const p of inIt) closeShell(h, p.pane_id, { command: viewerCommand(f, { client, id }) });
     }
     if (restored.length) {
       for (const play of listPlays(f, client)) {
         const now = readMaestroRecord(f, play)?.pane;
         for (const p of panes.filter((x) => x.tab_id === play.herdr.tabId && x.pane_id !== now && restored.includes(x.pane_id) && /^maestro( ·|$)/.test(x.label ?? ""))) {
-          if (paneUse(h, p.pane_id) === "unused") h.paneClose(p.pane_id);
+          closeShell(h, p.pane_id);
         }
       }
     }

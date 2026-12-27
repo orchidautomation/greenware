@@ -121,11 +121,20 @@ const PROMPT_END = /[$%#>❯➜»λ›]$/;
 
 const written = (text: string) => text.split("\n").map((l) => l.trimEnd()).filter(Boolean);
 
-/** Whether a new shell's screen shows its first prompt and nothing typed after it. */
+/** A prompt's sign and something behind it: `$ echo half $`. */
+const TYPED_BEHIND = /[$%#>❯➜»λ›]\s+\S/;
+
+/**
+ * Whether a new shell's screen shows its first prompt and nothing typed after it. What somebody types while the start-up
+ * files still run stands on the screen by itself first, and then again behind the prompt, or in front of the `>` that asks
+ * for the rest of it; and it may end in a prompt's sign.
+ */
 export function onlyPrompt(text: string): boolean {
   const lines = written(text);
   const prompt = lines.pop();
-  return prompt !== undefined && PROMPT_END.test(prompt) && !lines.some((l) => l.startsWith(prompt));
+  if (prompt === undefined || !PROMPT_END.test(prompt) || TYPED_BEHIND.test(prompt)) return false;
+  if (CONTINUED.test(prompt) && lines.some((l) => TYPED_BEHIND.test(l) || l.endsWith("\\"))) return false;
+  return !lines.some((l) => l.startsWith(prompt) || prompt.endsWith(l));
 }
 
 /** The line Herdr types to start an agent for gw: `claude --model … --settings …`. */

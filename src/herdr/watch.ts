@@ -26,8 +26,9 @@ import { buildFixableFindings, noBuildLoopLeft, stoppedOn } from "../core/checks
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
 import { claimDriver, driverOf, type Lease } from "../core/lease.ts";
-import { superseded, tidyLeftWindows, tidyStagePane } from "./layout.ts";
+import { superseded, tidyLeftWindows, tidyStagePane, titleOldWindow } from "./layout.ts";
 import { ensureMaestro, maestroMessage } from "./maestro.ts";
+import { noSuspend } from "./no-suspend.ts";
 import { MaestroMail } from "./maestro-mail.ts";
 import { codeStamp, type CodeStamp, LOADED_CODE, sameStamp, stampLabel, updateInProgress } from "../core/engine-version.ts";
 import { hostName } from "../core/lease.ts";
@@ -131,6 +132,8 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
       if (d.stagePane === "moved") return "Moved a pane that's yours to its own tab, to make room for the next stage. Close it when you're done with it";
       if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder";
       if (d.stagePane === "closed, box unclear") return "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion. What the pane showed last is in .greenware/panes in the factory's folder";
+      if (d.maestro === "stays in the old tab") return "The maestro is still in this play's old tab, with your conversation: Greenware moves no pane you're in";
+      if (d.herdr === "left a stage's Claude") return "Left a stage's Claude open in this play's old tab. It closes when the play goes on, and words you haven't sent there are kept";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";
       if (d.reload === "waiting") return reloadWaitsFor(String(d.file ?? "the file it names"));
       return typeof d.reload === "string" && d.reload !== "failed" ? `Picked up the updated Greenware (${d.reload})` : null;
@@ -412,6 +415,7 @@ function execSelf(): void {
 export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promise<void> {
   const driving = o.drive;
   let driver: Lease | null = null;
+  let canSuspend = driving ? noSuspend() : null;
   const began = Date.now();
   let tidied = false;
   let last = "";
@@ -515,10 +519,12 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     // The new copy is this same process, and reports in itself.
     driver?.release();
     driver = null;
+    canSuspend?.();
     try {
       (o.reload ?? execSelf)();
       return true;
     } catch (e) {
+      canSuspend = driving ? noSuspend() : null;
       // Stop starting stages: the engine's version check catches a changed version, but not a pull that keeps it,
       // so this driver keeps watching on the old code and the person restarts the pane (the note says why).
       reloadFailed = true;
@@ -528,14 +534,22 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
   };
   const wantMaestro = Boolean(driving && o.herdr && o.paneId && f.config.herdr.maestro);
   let maestroTried = false;
-  const replaced = () => Boolean(driving && o.herdr && o.paneId && !advancing && !tidying && superseded(o.herdr, loadPlay(f, ref), o.paneId));
+  let lost = false; // another window took the play over: this one drives it no more, whatever becomes of that one
+  const replaced = () => driving && !advancing && !tidying && (lost || Boolean(o.herdr && o.paneId && superseded(o.herdr, loadPlay(f, ref), o.paneId)));
   try {
     for (let n = 0; o.maxTicks === undefined || n < o.maxTicks; n++) {
       const moved = changes.due();
+      // Paused all the same (kill -STOP), and another window took the play over meanwhile.
+      if (driver && !driver.held()) {
+        driver = null;
+        lost = driverOf(f, ref) !== null;
+        again = true;
+      }
       // Now and then the claim itself is tried: only that sees a reused pid everywhere, and it may start a `ps`.
       const free = driving && !driver && (n % 30 === 0 || !driverOf(f, ref, { ps: false }));
       if ((moved || again || free) && replaced()) {
         console.log(`${refString(ref)} runs in its other tab now, so this window stopped. You can close it.`);
+        if (o.herdr && o.paneId) titleOldWindow(o.herdr, ref, o.paneId);
         return;
       }
       if (free && (driver = claimDriver(f, ref))) {
@@ -588,6 +602,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       throw new FactoryError(`The driver for ${name} stopped: ${line}. gw logs ${name} has the details; gw herdr open ${name} starts it again.`);
     }
   } finally {
+    canSuspend?.();
     driver?.release();
   }
 }

@@ -317,6 +317,8 @@ export interface AcquireOptions {
   heartbeatMs?: number;
   /** Another file than the play's run lease. */
   path?: string;
+  /** What else frees the lease of a live process. */
+  dead?: (holder: LeaseInfo) => boolean;
 }
 
 /**
@@ -332,7 +334,8 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   const body = `${JSON.stringify(info)}\n`;
   if (createExclusive(path, body)) return makeLease(ref, path, info, opts);
   const cur = readLeaseFile(path);
-  if (cur && !leaseExpiry(cur)) return { busy: cur };
+  const holds = (x: LeaseInfo) => !leaseExpiry(x) && !opts.dead?.(x);
+  if (cur && holds(cur)) return { busy: cur };
 
   // Reclaim a dead lease under a short mutex, so two reclaimers can't both win.
   const mutex = `${path}.reclaim`;
@@ -349,7 +352,7 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
   }
   try {
     const again = readLeaseFile(path);
-    if (again && !leaseExpiry(again)) return { busy: again };
+    if (again && holds(again)) return { busy: again };
     rmSync(path, { force: true });
     if (!createExclusive(path, body)) return { busy: readLeaseFile(path) ?? info };
     return makeLease(ref, path, info, opts);
@@ -365,15 +368,33 @@ export function acquireLease(f: Factory, ref: PlayRef, runId: string, opts: Acqu
  */
 const driverPath = (f: Pick<Factory, "root">, ref: PlayRef): string => join(f.root, ".greenware", "drivers", `${ref.client}--${ref.id}.json`);
 
-/** The live process that drives a play, or null. `ps: false`, as in inspectRun, is for a look every second. */
-export function driverOf(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): LeaseInfo | null {
-  const d = readLeaseFile(driverPath(f, ref));
-  return d && !leaseExpiry(d, Date.now(), ps) ? d : null;
+/** Whether a process of this host is paused (Ctrl-Z in a window of another kind, `kill -STOP`): alive, and doing nothing until somebody lets it go on. */
+function paused({ pid, host }: LeaseInfo, ps: boolean): boolean {
+  if (host !== hostName()) return false;
+  const state = procState(pid) ?? (ps && !existsSync("/proc/self/stat") ? spawnSync("ps", ["-p", String(pid), "-o", "stat="], { encoding: "utf8", timeout: 5_000 }).stdout?.trim()[0] : null);
+  return state === "T";
 }
 
-/** Report in as the play's driver, or null while another process is. */
+const liveDriver = (f: Pick<Factory, "root">, ref: PlayRef, ps: boolean): LeaseInfo | null => {
+  const d = readLeaseFile(driverPath(f, ref));
+  return d && !leaseExpiry(d, Date.now(), ps) ? d : null;
+};
+
+/** The live process that drives a play, or null; a paused one drives nothing. `ps: false`, as in inspectRun, is for a look every second. */
+export function driverOf(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): LeaseInfo | null {
+  const d = liveDriver(f, ref, ps);
+  return d && !paused(d, ps) ? d : null;
+}
+
+/** Whether the process that drives a play is there and paused. */
+export function driverPaused(f: Pick<Factory, "root">, ref: PlayRef, { ps = true }: { ps?: boolean } = {}): boolean {
+  const d = liveDriver(f, ref, ps);
+  return d !== null && paused(d, ps);
+}
+
+/** Report in as the play's driver, or null while another process is. A paused one loses the play: once it goes on, it sees that its claim is gone (Lease.held). */
 export function claimDriver(f: Factory, ref: PlayRef): Lease | null {
-  const lease = acquireLease(f, ref, newRunId(), { path: driverPath(f, ref) });
+  const lease = acquireLease(f, ref, newRunId(), { path: driverPath(f, ref), dead: (cur) => paused(cur, true) });
   return "busy" in lease ? null : lease;
 }
 

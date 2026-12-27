@@ -1204,6 +1204,18 @@ Claude started, but its prompt never came up, so Greenware sent it nothing. The 
 
 Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, its window was resized after a restart (which looks the same on Linux), somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. An old tab is named `<play>'s old window`, and Greenware closes it by itself once it holds only idle shells with nothing typed in them. A stage's pane left this way is titled `yours, shell in use · …`.
 
+### "The maestro is still in this play's old tab, with your conversation"
+
+The play was opened in a new tab while you were in the maestro's pane (or its tab was zoomed), so the maestro stayed in the tab named `<play>'s old window`. It works as before there and still gets the play's news. To bring it over, click into another pane, close the play's viewer pane, and run `gw herdr open <client>/<play>`.
+
+### "Left a stage's Claude open in this play's old tab"
+
+The play was opened in a new tab, and the Claude of a stage that had stopped is still in the old one. Nothing in it is lost. When the play goes on, that Claude closes. Words you typed there and didn't send are kept in a file the play's window names, and the pane stays open when Greenware can't read all of them.
+
+### "its window in Herdr is paused, so nothing runs it"
+
+The process that runs the play is there but paused, by `kill -STOP` for example, so no stage starts. Ctrl+Z doesn't do this in a play's window. Type `fg` in that window to go on, or run `gw herdr open <client>/<play>`: the play goes on in a new tab, and the paused window stops by itself once it wakes up. A window paused in the middle of a stage still holds that stage: use `fg`, or `gw stop <client>/<play> --force --comment "<why>"` and then `gw retry <client>/<play>`.
+
 ### "Closed a finished stage's pane. You had typed something there and not sent it"
 
 The stage finished while your words were still in its Claude's box. The agent ended with the stage, and your words were kept for two weeks: the play's viewer shows them for a day and names the file they're in. Words that look like a password or key, and a single word that mixes letters with digits or symbols, are only in the file. The stage never saw them. To change its result, say so when you reject the next gate.

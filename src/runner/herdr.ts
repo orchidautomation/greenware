@@ -393,18 +393,18 @@ export class HerdrRunner implements Runner {
       const promptFile = join(ctx.dir, ".greenware", "prompts", `${ctx.stage}-${ctx.attempt}.md`);
       writeAtomic(promptFile, ctx.prompt);
 
-      // Stopped mid-stage (a signal to gw, gw stop --force): close the stage pane, which ends its agent.
-      const interrupted = (): StageRunResult => {
+      // Stopped mid-stage (another process took the run over, say): its agent ends with it, but not words the person hadn't sent.
+      const interrupted = async (): Promise<StageRunResult> => {
         try {
           save();
-          h.paneClose(pane);
-        } catch {
-          /* already closed */
+          await letGo();
+        } catch (e) {
+          if (!(e instanceof HerdrError)) throw e;
+          ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
         }
-        ctx.updateHerdr?.({ stagePaneId: undefined, stageAgent: undefined });
         return { ok: false, interrupted: true, error: `interrupted: ${abortReason(ctx.signal)}` };
       };
-      if (ctx.signal?.aborted) return interrupted();
+      if (ctx.signal?.aborted) return await interrupted();
 
       const closing = watchPaneClosed(h, pane, this.closedPollMs);
       stopWatchingPane = closing.stop;
@@ -434,7 +434,7 @@ export class HerdrRunner implements Runner {
       const start = watchStart(h, pane, ctx, args, this.trustPollMs, this.closedPollMs, this.slowStartMs);
       const startSignal = AbortSignal.any([signal, start.ended]);
       try {
-        if ((await untilAbort(h.agentStart(name, "claude", pane, args, undefined, startSignal), startSignal)) === ABORTED) return signal.aborted ? cut() : await ended();
+        if ((await untilAbort(h.agentStart(name, "claude", pane, args, undefined, startSignal), startSignal)) === ABORTED) return signal.aborted ? await cut() : await ended();
       } catch (e) {
         if (e instanceof HerdrError && (e.code === "agent_start_input_failed" || e.code === "agent_pane_busy")) {
           return (await h.paneGone(pane)) ? closed() : failed(`The terminal in ${title}'s pane is still starting, so Claude Code couldn't be started there: the start-up files of its shell are still running, or one of them started a program that stays. Look at the pane and wait until it shows a prompt. ${again}`);
@@ -446,7 +446,7 @@ export class HerdrRunner implements Runner {
         start.stop();
       }
       const ready = await untilAbort(this.untilReady(h, name, pane, ctx, signal, timeout), signal);
-      if (ready === ABORTED) return cut();
+      if (ready === ABORTED) return await cut();
       if (ready === "gone") return (await closedPane(null)) ?? ended();
       if (ready === "timeout") return failed(`Claude Code never became ready in ${title}'s pane, so nothing was sent to it. Look at the pane first. ${again}`);
       ctx.onEvent?.("agent.tool", { name: "herdr.agent.start", input: { agent: name, pane } });
@@ -465,7 +465,7 @@ export class HerdrRunner implements Runner {
       } finally {
         await stopWatchingTools();
       }
-      if (status === ABORTED) return cut();
+      if (status === ABORTED) return await cut();
       stopWatchingPane();
       // Herdr calls an agent that ended while it worked done, and a pane closed at the last moment reads so too.
       if (await h.paneGone(pane)) return closed();

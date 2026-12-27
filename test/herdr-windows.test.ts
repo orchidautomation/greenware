@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSy
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { listInbox } from "../src/core/inbox.ts";
-import { acquireLease, claimDriver, driverOf, liveRuns } from "../src/core/lease.ts";
+import { acquireLease, claimDriver, driverOf, driverPaused, liveRuns } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { paneTextDir, saveUnsent } from "../src/core/pane-text.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, readEvents, savePlay } from "../src/core/play.ts";
@@ -284,6 +284,8 @@ describe("a shell gw made, and whether anybody uses it", () => {
   test("the prompt it started at, and the prompt it is back at", () => {
     expect(["$ \n\n", "Last login: today\nme@box ~ %\n", "~/x\n❯ \n"].map(onlyPrompt)).toEqual([true, true, true]);
     expect(["", "$ ls", "$ ls\na b\n$ \n", "Password:"].map(onlyPrompt)).toEqual([false, false, false, false]);
+    // Typed while the start-up files ran: a line that ends as a prompt does, also at a prompt whose sign gw doesn't know, and one that goes on.
+    expect(["$ echo half $\n", "me@box ~ % echo half %\n", "echo half #\n~ :: echo half #\n", "echo half \\\n$ echo half \\\n>\n", "$ echo 'half\nquote>\n", "echo half \\\n>\n"].map(onlyPrompt)).toEqual([false, false, false, false, false, false]);
     const c = "'/f/gw' board --client 'acme'";
     expect(backAtPrompt(`$ ${c}\nbye\n$ \n`, c)).toBe(true);
     // For closing, gw knows its prompt again also with another time or count in it, and Claude's own ❯ isn't the shell's.
@@ -736,6 +738,78 @@ await Bun.sleep(120_000);`;
     expect(opened(Date.now())).toContain("hasn't started yet");
   });
 
+  test("a paused window runs nothing, and gw says so; another takes the play over, and the first drives no more once it goes on", async () => {
+    set({ stage: "research", status: "ready" });
+    const first = ensurePlayTab(t.f, herdr(), ref).herdr;
+    const driver = drivesFrom(0);
+    await until(() => driverOf(t.f, ref) !== null);
+    // Its viewer's name in the pane's foreground doesn't make it run.
+    script({ foreground: { [first.viewerPaneId!]: [["bun", "watch", "acme/p-01", "--drive"]] } });
+    expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId).toBe(first.viewerPaneId!);
+    process.kill(driver.pid, "SIGSTOP");
+    await until(() => driverOf(t.f, ref) === null);
+    expect(driverPaused(t.f, ref)).toBe(true);
+    t.f.config.runner = "herdr";
+    expect(nextStep(t.f, loadPlay(t.f, ref))).toMatchObject({ command: "gw herdr open acme/p-01", reason: expect.stringContaining("its window in Herdr is paused, so nothing runs it: fg in that window goes on") });
+    t.f.config.runner = "headless";
+    expect(ensurePlayTab(t.f, herdr(), ref, 1).herdr.viewerPaneId).not.toBe(first.viewerPaneId!);
+    const mine = claimDriver(t.f, ref)!;
+    expect(mine.held()).toBe(true);
+    process.kill(driver.pid, "SIGCONT");
+    await Bun.sleep(100);
+    expect([driverOf(t.f, ref)?.pid, driverPaused(t.f, ref), claimDriver(t.f, ref)]).toEqual([process.pid, false, null]);
+    mine.release();
+  });
+
+  test("a window whose play another one took over while it was paused starts no stage", async () => {
+    set({ stage: "gate_a", status: "gate" });
+    const h = herdr();
+    const pane = ensurePlayTab(t.f, h, ref).herdr.viewerPaneId!;
+    t.f.config.herdr.maestro = false;
+    let started = 0;
+    const file = join(t.f.root, ".greenware", "drivers", "acme--p-01.json");
+    const w = runWatch(t.f, ref, { drive: true, herdr: h, paneId: pane, intervalMs: 20, maxTicks: 60, render: () => {}, advance: (async () => (started++, loadPlay(t.f, ref))) as never });
+    await until(() => driverOf(t.f, ref)?.pid === process.pid);
+    const other = Bun.spawn(["sleep", "60"]);
+    shells.push({ kill: () => other.kill(9) });
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), runId: "another", pid: other.pid, pidStart: undefined }));
+    set({ stage: "research", status: "ready" });
+    await w;
+    expect(started).toBe(0);
+    expect(driverOf(t.f, ref)?.pid).toBe(other.pid);
+  });
+
+  // In a real shell: the window alone, and while a herdr it asked something hasn't answered yet, waited for or not.
+  test.if(linux).each(["idle", "waits", "asks"] as const)("Ctrl-Z doesn't pause a play's window, nor what it started (%s)", async (how) => {
+    set({ stage: "gate_a", status: "gate" });
+    const code = join(t.f.root, "window.ts");
+    const src = (x: string) => JSON.stringify(join(import.meta.dir, "../src", x));
+    writeFileSync(code, `import { loadFactory } from ${src("core/factory.ts")};
+import { runWatch } from ${src("herdr/watch.ts")};
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+const asks = () => { writeFileSync("asking", ""); spawnSync("sleep", ["1"]); };
+const waits = () => { writeFileSync("asking", ""); return Bun.spawn(["sleep", "1"]).exited; };
+await runWatch(loadFactory(${JSON.stringify(t.f.root)}), { client: "acme", id: "p-01" }, { drive: true, herdr: null, intervalMs: 50, render: () => {}, advance: async () => { await ${how === "idle" ? "0" : `${how}()`}; writeFileSync("ran", ""); await Bun.sleep(60_000); } });`);
+    let seen = "";
+    const p = Bun.spawn(["bash", "--norc", "--noprofile", "-i"], { cwd: t.f.root, env: { ...process.env, PS1: "$ " }, terminal: { cols: 200, rows: 24, data: (_, d) => void (seen += new TextDecoder().decode(d)) } });
+    shells.push({ kill: () => p.kill(9) });
+    await until(() => seen.includes("$ "));
+    p.terminal!.write(`${process.execPath} window.ts\r`);
+    await until(() => driverOf(t.f, ref) !== null);
+    const { pid } = driverOf(t.f, ref)!;
+    shells.push({ kill: () => process.kill(pid, 9) });
+    if (how === "idle") p.terminal!.write("\x1a");
+    set({ stage: "research", status: "ready" });
+    if (how !== "idle") {
+      await until(() => existsSync(join(t.f.root, "asking")));
+      p.terminal!.write("\x1a");
+    }
+    await until(() => existsSync(join(t.f.root, "ran")), 15_000);
+    expect(driverOf(t.f, ref)?.pid).toBe(pid);
+    expect(seen).not.toContain("Stopped");
+  });
+
   test("a ready play nobody has started is started by a second gw retry or gw run, and every command says that nothing runs it", async () => {
     set({ stage: "research", status: "ready", statusMessage: "Retrying Research" });
     const gw = async (...args: string[]) => {
@@ -889,11 +963,13 @@ await Bun.sleep(120_000);`);
       const a = window(old.viewerPaneId!);
       await until(() => by.length === 1);
       set({ herdr: { ...old, tabId: tab.tabId, viewerPaneId: tab.rootPaneId } });
+      h.tabRename(old.tabId!, "p-01's old window");
       const b = window(tab.rootPaneId);
       await Bun.sleep(300);
       expect(by).toEqual([old.viewerPaneId!]);
       go = true;
       await a; // it finishes what it was running, and stops
+      expect(h.paneList(old.workspaceId!).find((p) => p.pane_id === old.viewerPaneId)?.label).toBe("yours · p-01's old window");
       await until(() => by.length === 2);
       expect(said).toEqual(["acme/p-01 runs in its other tab now, so this window stopped. You can close it."]);
       // One that comes up only now never drives at all.
@@ -985,6 +1061,36 @@ await Bun.sleep(120_000);`);
     expect(tidy(["claude"], later.pid)).toBe("yours · Plan (attempt 1)");
   });
 
+  test("a maestro the person is in, or that Herdr won't move, stays in the play's old tab, and the play says so", async () => {
+    for (const why of ["focus", "zoomed"] as const) {
+      const h = herdr();
+      set({ stage: "gate_a", status: "gate" });
+      const was = ensurePlayTab(t.f, h, ref).herdr;
+      const maestro = h.paneSplit(was.viewerPaneId!, { direction: "right", cwd: t.f.root });
+      const state = () => JSON.parse(readFileSync(`${log}.state.json`, "utf8"));
+      writeFileSync(`${log}.state.json`, JSON.stringify({ ...state(), agents: { [maestroName(ref)]: maestro } }));
+      h.paneClose(was.viewerPaneId!);
+      script(why === "focus" ? { focus: maestro } : { zoomed: [was.tabId] });
+      const now = ensurePlayTab(t.f, h, ref, 1).herdr;
+      await drive(h, now.viewerPaneId!, 4);
+      expect([why, h.paneTab(maestro), h.tabLabel(was.tabId!)]).toEqual([why, was.tabId!, "p-01's old window"]);
+      expect(state().focus).toBeUndefined();
+      expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 200 })).toContain("The maestro is still in this play's old tab, with your conversation");
+      script({});
+      h.paneClose(now.viewerPaneId!);
+      h.paneClose(maestro);
+    }
+  });
+
+  test("only closeShell and letGoOfStagePane close a pane, so nothing else can lose what stands in one", () => {
+    const src = join(import.meta.dir, "../src");
+    const closing = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((n) => /\.tsx?$/.test(n)).flatMap((n) => {
+      const text = readFileSync(join(src, n), "utf8");
+      return [...text.matchAll(/\.paneClose\(|"(?:pane|tab|workspace)", "close"/g)].map((m) => `${n}: ${/(?:function |^  )(\w+)\([^\n]*\{$(?![\s\S]*(?:^(?:export )?(?:async )?function |^  \w+\([^\n]*\{$))/m.exec(text.slice(0, m.index))?.[1]}`);
+    });
+    expect(closing.sort()).toEqual(["herdr/cli.ts: paneClose", "herdr/layout.ts: closeShell", "herdr/layout.ts: letGoOfStagePane"]);
+  });
+
   test("a tab the person added a pane to stays, with that pane, when its play is opened again", () => {
     const h = herdr();
     const play = ensurePlayTab(t.f, h, ref);
@@ -992,7 +1098,6 @@ await Bun.sleep(120_000);`);
     h.paneClose(play.herdr.viewerPaneId!);
     const next = ensurePlayTab(t.f, h, ref);
     expect(next.herdr.tabId).not.toBe(play.herdr.tabId);
-    expect(of("tab", "close")).toEqual([]);
     expect(h.paneExists(own)).toBe(true);
     expect(notes().find((n) => n.herdr === "left a tab open")!.panes).toEqual([own]);
   });
@@ -1066,7 +1171,7 @@ describe("a stage's pane", () => {
   /** A stage's agent that works until the test says it has finished. */
   const worksUntil = () => {
     const done = join(t.f.root, `done-${++runs}`);
-    return { onPrompt: `until [ -e '${done}' ]; do sleep 0.05; done`, finish: () => writeFileSync(done, "") };
+    return { onPrompt: `until [ -e '${done}' ] || ! [ -d '${t.f.root}' ]; do sleep 0.05; done`, finish: () => writeFileSync(done, "") };
   };
   const closePane = () => herdr().paneClose(loadPlay(t.f, ref).herdr.stagePaneId!);
 
@@ -1132,6 +1237,27 @@ describe("a stage's pane", () => {
     script({ foreground: { [loadPlay(t.f, ref).herdr.stagePaneId!]: [] } });
     finish();
     expect((await r).ok).toBe(true);
+  });
+
+  test("a stage that is interrupted keeps what the person was typing to its agent, or leaves its pane open", async () => {
+    for (const [shows, open] of [["draft", false], ["tall", true]] as const) {
+      const { onPrompt, finish } = worksUntil();
+      script({ onPrompt, screens: { "*": "ready" } });
+      const sent = told().length;
+      const ctl = new AbortController();
+      const r = run({ signal: ctl.signal });
+      await until(() => told().length > sent);
+      const { stagePaneId: pane, stageAgent: agent } = loadPlay(t.f, ref).herdr;
+      script({ screens: { "*": shows }, statuses: { [agent!]: "working" } });
+      ctl.abort(new Error("another process took over"));
+      expect(await r).toMatchObject({ ok: false, interrupted: true });
+      finish();
+      expect([shows, closed(pane!)]).toEqual([shows, !open]);
+      // The stage is over for the Claude that stays: Esc stops its work and leaves its box as it is.
+      expect(of("pane", "send-keys")).toEqual(open ? [["pane", "send-keys", pane!, "esc"]] : []);
+      if (!open) expect(readFileSync(join(paneTextDir(t.f, ref), `${agent}.unsent.txt`), "utf8")).toBe("hold on, first\n");
+      expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
+    }
   });
 
   test("a finished stage's agent ends though somebody was typing to it: their words are kept, for them alone, and shown", async () => {

@@ -11,7 +11,7 @@ import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
 import { unconfirmedGate } from "./journal.ts";
-import { driverOf, inspectRun, openAttempt, type RunInspection } from "./lease.ts";
+import { driverOf, driverPaused, inspectRun, openAttempt, type RunInspection } from "./lease.ts";
 import { buildsFunction, stageDef } from "./pipeline.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { playDir, refString } from "./play.ts";
@@ -170,6 +170,7 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
     case "ready": {
       const r = run ?? inspectRun(f, play);
       if (r.state === "live") return { action: "wait", command: `gw wait ${ref}`, needsHuman: false, reason: `pid ${r.lease!.pid} on ${r.lease!.host} is advancing it` };
+      if (herdr && driverPaused(f, play, { ps: false })) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its window in Herdr is paused, so nothing runs it: fg in that window goes on, or this does in a new tab" };
       if (herdr && !driverOf(f, play, { ps: false })) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "it hasn't started yet: nothing is running it; this starts it" };
       if (herdr) return { action: "open_tab", command: `gw herdr open ${ref}`, needsHuman: false, reason: "its Herdr tab runs it; reopen the tab if it's closed" };
       const interrupted = /^Interrupted:/.test(msg) ? "its last run was interrupted; " : "";
