@@ -110,7 +110,7 @@ test("a function that posts to Slack from right after Verify: Gate B and ops.md 
   const step = `${SLACK}. ${BEGAN}. Tests ran it for ${tested(ref)} test rows, but the function behind it (t_suppress) has changed since`;
   expect(stepLines(ref)).toEqual([CHANGED, heading(3), `  "Suppression check": ${step}. Once live, it acts on real people`, ...SAVES]);
   // Nobody has opened the review, and it holds news: approving stops once to show it.
-  expect(() => approve(ref)).toThrow("nobody has been shown these steps yet");
+  expect(() => approve(ref)).toThrow("because you haven't been shown these steps yet.");
   approve(ref);
   const ops = await documented(ref);
   expect(ops).toContain('## First live check\n\n**Changed since it was tested:** "Suppression check" now sends or writes outside Clay. Look at it in Clay before anything else.\n\nGreenware\'s tests don\'t prove these 3 steps');
