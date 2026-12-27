@@ -25,7 +25,7 @@ import { ClayUnavailableError, definitelyNotAccepted } from "../clay/clayx.ts";
 import { readLedger } from "./ledger.ts";
 import { withPlayLease } from "./lease.ts";
 import { readyToCommit } from "../cli/private-files.ts";
-import { madeBefore, madeNow, missingFiles, writerOf } from "./missing-files.ts";
+import { madeBefore, madeNow, maybeMissing, missingFiles, writerOf } from "./missing-files.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -360,6 +360,9 @@ export function gateApprovalProblem(f: Factory, ref: PlayRef, gate: "A" | "B"): 
         return `Suppression list${changedLists.length === 1 ? "" : "s"} changed after Build (${changedLists.join(", ")}), so Gate B's approval no longer counts. Reject to Build to rebuild with the updated list: gw reject ${where} --gate B --to build --comment "rebuild with updated suppression list"`;
       }
     }
+    // Nobody changed anything when all that differs is that golive.md isn't here.
+    const maybe = gate === "A" ? maybeMissing(f, loadPlay(f, ref)) : null;
+    if (maybe) return `Gate A's approval doesn't cover the plan as it is here. ${maybe}. Once it is here: gw retry ${where}. If the play never had one, approve the plan again: gw reopen ${where} --gate A --comment "approve again, golive.md isn't here"`;
     return gate === "A"
       ? "Gate A approval is missing or the approved spec, contract or plan changed since; review and approve again"
       : "Gate B is not approved for the current artifacts (the verified artifacts changed after approval); review and approve again";
@@ -1657,7 +1660,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
 
   // Said once the approval is recorded, never before: a failure above leaves nothing approved.
   const said = d.byRuling ? null : approvalComment(state, d.gate, d.comment, rulings, read?.rest ?? [], decided);
+  const maybe = d.gate === "A" ? maybeMissing(f, state) : null;
   const answered = (): Approval => {
+    if (maybe) d.report?.(`Approved as it is here: ${maybe}`);
     // The status line is gone as soon as the next stage starts, so it is said here too.
     if (notRecorded) d.report?.(`Gate B is approved, but not every audience of this play is kept as a recipe for ${state.client}'s later plays: ${notRecorded}`);
     if (said) {
@@ -1673,7 +1678,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     return answered();
   }
   // One write, as for a rejection: an approved play is never left at the next stage with the gate's status.
-  const moved: PlayState = { ...state, stage: next, ...(state.made ? { made: madeNow(f, state) } : {}), autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
+  const moved: PlayState = { ...state, stage: next, made: madeNow(f, state), autoApprove: undefined, gateFeedback: hasPendingRulings(pending) ? feedbackCheckpoint(state, approval) : state.gateFeedback };
   if (!stageDef(next, state.deliverable).implemented) {
     setStatus(f, moved, "blocked", `Gate ${d.gate} approved. The ${stageDef(next, state.deliverable).title} stage is not implemented yet.`);
   } else {

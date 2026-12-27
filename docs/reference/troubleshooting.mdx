@@ -1823,6 +1823,8 @@ The play made this file, a gate or a later stage needs it, and it isn't in the f
 
 When it is `published.json`, only the file itself will do: it is the record of what went live. When it is `build.json`, it also says which workflow Build made: without the file, Build makes a second one, and the first is yours to delete in Clay.
 
+`golive.md … isn't in plays/…`, at Gate A, is said of a play that an older `gw` planned: no list of its files was kept, so `gw` can't tell whether it had one. If the play ran on another computer, look there and copy the file here before you approve. If it never had one, approve: what was tested goes live as it is. `Gate A's approval doesn't cover the plan as it is here` is the same after the approval: copy the file and run the `gw retry` it prints, or approve the plan again with its `gw reopen`.
+
 `<stage> runs without …` in `gw logs` is only a note: that stage would have read the file, and can do without it.
 
 ### "The briefs repeat what … says"
@@ -1865,7 +1867,7 @@ The play goes on. `gw` tries again at its next milestone, and `gw save <client>/
 
 `GitHub has this play as it was at an earlier save: don't carry on with it on another computer …` comes with a save that didn't get through. The copy there may not know what Build made since, and Build would make a second workflow in Clay. Fix what the message names, save, then go on there.
 
-`Still on GitHub: …. .gitignore keeps it out of saves, and gw takes nothing away`: an earlier save sent that file, and a line in a `.gitignore` names it now. It stays on GitHub as it was. To take it out, copy it to another folder first, then delete it on GitHub: the next `git pull` deletes the copy in this folder too ([a file you keep out of git](/guides/factory-in-git#a-file-you-keep-out-of-git)).
+`Still on GitHub: …. .gitignore keeps it out of saves, and gw takes nothing away`: an earlier save sent that file, and a line in a `.gitignore` names it now. `gw` says it once per file. It stays on GitHub as it was. To take it out, copy it to another folder first, then delete it on GitHub: the next `git pull` deletes the copy in this folder too ([a file you keep out of git](/guides/factory-in-git#a-file-you-keep-out-of-git)).
 
 `An audience this play recorded later took the place of another play's in …` is for you to know: both plays recorded the same audience, and the later one counts from now on. The older one stays in GitHub's history.
 

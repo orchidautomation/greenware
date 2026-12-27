@@ -338,9 +338,11 @@ test("a .gitignore in a play's own folder keeps its files out of every save, and
   expect(hub.files(BRANCH)).not.toContain(`${dir}/ops.md`);
   expect(hub.file(BRANCH, `${dir}/research.md`)).toBe(before);
   expect(r.stillThere).toEqual([`${dir}/research.md`]);
-  expect(saveLine(r)).toContain(`Still on GitHub: ${dir}/research.md. .gitignore keeps it out of saves, and gw takes nothing away, so it stays there as it was when last saved.`);
-  expect(saveLine(r)).toContain("the next git pull deletes the copy in this folder too");
-  expect(newlyStillThere(f).join()).toContain("research.md");
+  // Named once, by the first command that says anything of it.
+  expect(saveLine(r)).not.toContain("research.md");
+  const named = newlyStillThere(f).join();
+  expect(named).toContain(`Still on GitHub: ${dir}/research.md. .gitignore keeps it out of saves, and gw takes nothing away, so it stays there as it was when last saved.`);
+  expect(named).toContain("the next git pull deletes the copy in this folder too");
   expect(newlyStillThere(f)).toEqual([]);
   // Even with every file named.
   const all = hub.files(BRANCH);

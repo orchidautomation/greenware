@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { adviseOnCredits, creditEstimate, creditLines, creditsShort } from "./credits.ts";
 import { clientDir, type Factory, loadClient } from "./factory.ts";
+import { maybeMissing } from "./missing-files.ts";
 import { gateArtifacts, gateBCoverage, gateBStandards, holdoutsCoveredByDecision, listedAfterGateA, loadApproval, openDecisions, ownNumbers } from "./gates.ts";
 import { holdoutsDecisionLine } from "./decisions.ts";
 import { buildsFunction } from "./pipeline.ts";
@@ -345,7 +346,8 @@ export function gateReviewLines(f: Factory, play: PlayState, gate: "A" | "B"): R
   if (gate === "A") {
     const notOnboarded = readinessWarning(f, play.client);
     const noHoldouts = holdoutsCoveredByDecision(f, play);
-    return plainLines([target, ...cost, ...questionLines(f, play), ...lessonsUsed(f, play).map((x) => ({ text: `Builds on lesson ${x.id}: ${x.text}` })), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
+    const maybe = maybeMissing(f, play);
+    return plainLines([...(maybe ? [{ text: maybe, tone: "warn" as const }] : []), target, ...cost, ...questionLines(f, play), ...lessonsUsed(f, play).map((x) => ({ text: `Builds on lesson ${x.id}: ${x.text}` })), ...(noHoldouts ? [{ text: holdoutsDecisionLine(noHoldouts), tone: "warn" as const }] : []), ...answerLines(f, play), ...gateACreates(f, play), ...unusedSuppressionLines(f, play), ...signalEventLines(f, play), ...(notOnboarded ? [{ text: notOnboarded, tone: "warn" as const }] : [])]);
   }
   const report = gateBReport(f, play);
   const next = nextTimeLines(f, play, { a: loadApproval(f, play, "A"), b: null }).map((text): ReviewLine => ({ text }));

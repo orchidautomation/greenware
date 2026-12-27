@@ -198,9 +198,24 @@ Until a save gets through, GitHub holds the play as it was at an earlier one, an
 
 ### A file you keep out of git
 
-A line in a `.gitignore`, for example `/verification.json` in `plays/acme/lookalikes-01/.gitignore`, keeps that file on this computer:
+A line in a `.gitignore`, for example `/audit.md` and `/audit.json` in `plays/acme/lookalikes-01/.gitignore`, keeps those files on this computer:
 
-- **What `gw` writes doesn't repeat it.** The play's page in `index/`, its pull request, the commit messages, the lessons, the client's `answers.*` and audience recipes, `ops.md` and the briefs say "kept out of git" where they would quote it. `questions.md` and `requirements.mmd` are made from their `.json`, so they stay here with it. When a later line names a file that the lessons, answers or recipes quote already, those stay here too.
+- **The files you name stay out.** Name both when a file comes as a pair: `verification.md` and `verification.json`, `audit.md` and `audit.json`, `breakdown.md` and `breakdown.json`. The two are written side by side, and `gw` can only keep out what a line names. `questions.md` and `requirements.mmd` are made from their `.json` and stay here with it.
+- **The copies `gw` makes from them stay out too.** `gw` puts parts of a play's files in its own records: a finding you accept, the reason a stage stopped, a to-do. In git those say where to look, and the full text stays in the files on this computer:
+
+  ```text
+  problem: F1: see audit.md on the computer this play ran on → accepted as it is: "The cap is agreed with the client"
+  ```
+
+  | Where `gw` repeats a file | What git gets when that file is kept out |
+  |---|---|
+  | `state.json`, `events.jsonl`, `contract.json`, `approvals/` | A copy without the repeated text. It keeps the stages, times, ids and verdicts, so the play goes on from it on another computer |
+  | the lessons, the play's page in `index/`, the pull request, commit messages, `ops.md`, the client's `answers.*` and audience recipes | "kept out of git", or a finding's id and the file it is in |
+  | fix lists in `feedback/`, `setup.json`, `questions-round-1.json` | Nothing: the file stays here with the one it was made from |
+
+  When you add the line only after the lessons, answers or recipes were written, those files stay here too.
+- **What people type is saved as typed.** The idea, answers to questions, and comments at gates, rulings and stops are part of the play's record, whatever `.gitignore` says. Ignoring `idea.md` or `questions.json` doesn't keep those words out of git, so don't type there what git mustn't have.
+- **What an agent writes is saved unless you name its file.** A stage's agent reads the whole play folder. `plan.md` can say what an ignored `research.md` says, and `deliverables/README.md` can say what an ignored `audit.md` says. Name those files too if they must stay here.
 - **A file GitHub already has stays there, as it was.** `gw` never takes a file off GitHub because of `.gitignore`. It names it once:
 
   ```text
@@ -216,7 +231,11 @@ A line in a `.gitignore`, for example `/verification.json` in `plays/acme/lookal
 
   So don't ignore the files a play runs on. `gw` never suggests it for one: when it can't save such a file, it says which stage can write it again without what was refused. Without `build.json`, Build can't know the workflow it made and makes a second one, and the message says so.
 
-Two things `.gitignore` can't do. The idea, the comments at gates and the play's log are in `state.json` and `events.jsonl`, which a play can't do without, so ignoring `idea.md` doesn't keep the idea out of git. And a stage's agent reads the whole play folder, so a file it writes later (`deliverables/README.md`) can say what an ignored one says.
+A play made by an older `gw` has no list of its files, so `gw` goes by the stages it finished. The one file it can't know about is `golive.md`, which many plays don't have. When that isn't there, Gate A says so before you approve:
+
+```text
+golive.md (the changes Publish makes just before going live) isn't in plays/acme/lookalikes-01/. An earlier gw planned this play and kept no list of its files, so gw can't tell whether it had one. If another computer has it, copy it here first
+```
 
 ## Put your factory in a private repo yourself
 

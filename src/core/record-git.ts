@@ -277,7 +277,7 @@ export const onlyThereLine = (clients: readonly string[]): string => `Still on G
  * A save takes no file away because .gitignore names it: it would leave the branch, and the next `git pull` after the
  * merge would delete the person's own copy. So that is theirs to do, knowing it.
  */
-export const stillThereLine = (r: Pick<SaveRecord, "to" | "branch" | "stillThere">): string => {
+const stillThereLine = (r: Pick<SaveRecord, "to" | "branch" | "stillThere">): string => {
   const [it, was] = r.stillThere!.length === 1 ? ["it", "it was"] : ["them", "they were"];
   const where = r.to === "github" ? "on GitHub" : "in git on this computer";
   return `Still ${where}: ${named(r.stillThere!, 20)}. .gitignore keeps ${it} out of saves, and gw takes nothing away, so ${it === "it" ? "it stays" : "they stay"} there as ${was} when last saved. To take ${it} out, copy ${it} to another folder first, then delete ${it} ${r.to === "github" ? `on GitHub, on branch ${r.branch} and on the main branch if ${it === "it" ? "it is" : "they are"} there` : `from branch ${r.branch}, and from yours if you merged it`}: ${r.to === "github" ? "the next git pull" : "the next merge or checkout of that branch"} deletes the copy in this folder too`;
@@ -301,7 +301,7 @@ export function saveLine(r: SaveRecord): string {
   if (r.waiting) return r.commit ? `Saved on this computer, and on its way to GitHub: ${pr ?? `${r.repository}, branch ${r.branch}`}` : "Being saved now";
   const where = pr ?? (r.onMain ? "in the main branch" : r.to === "github" ? `branch ${r.branch} in ${r.repository}` : `git branch ${r.branch} on this computer`);
   const took = r.replaced ? `. An audience this play recorded later took the place of another play's in ${named(r.replaced)}` : "";
-  const more = `${r.recipesOut ? `. But ${recipesOutLine(r)}` : ""}${r.unsure ? `. ${unsureLine(r.unsure)}` : ""}${r.stillThere ? `. ${stillThereLine(r)}` : ""}`;
+  const more = `${r.recipesOut ? `. But ${recipesOutLine(r)}` : ""}${r.unsure ? `. ${unsureLine(r.unsure)}` : ""}`;
   return `Saved: ${where}${took}${more}${r.left ? `. But ${leftLine(r.left)}. To compare them and use this computer's: ${useMine(r.play)}` : ""}`;
 }
 
@@ -349,16 +349,22 @@ export function newlyStaying(f: Factory): string[] {
   });
 }
 
-/** Files .gitignore names that git has from before. Each is named once. */
+/** What a person reads of files .gitignore names that git has from before. Each is named once per `of`; null when all of them were. */
+export function stillThereOnce(f: Factory, r: Pick<SaveRecord, "to" | "branch" | "stillThere">, of: string): string | null {
+  const key = (x: string) => `still there ${r.to} ${of} ${x}`;
+  const all = r.stillThere ?? [];
+  const news = new Set(untold(f, Object.fromEntries(all.map((x) => [key(x), "named"]))) ?? []);
+  const files = all.filter((x) => news.has(key(x)));
+  return files.length ? stillThereLine({ ...r, stillThere: files }) : null;
+}
+
+/** The same for every play's last save. */
 export function newlyStillThere(f: Factory): string[] {
   if (!f.config.saves) return [];
   return playDirs(f).flatMap((ref) => {
     const r = readSave(f, ref);
-    if (!r?.stillThere) return [];
-    const key = (x: string) => `still there ${r.to} ${refString(ref)} ${x}`;
-    const news = new Set(untold(f, Object.fromEntries(r.stillThere.map((x) => [key(x), "named"]))) ?? []);
-    const files = r.stillThere.filter((x) => news.has(key(x)));
-    return files.length ? [`${r.play}  ${stillThereLine({ ...r, stillThere: files })}`] : [];
+    const line = r && stillThereOnce(f, r, refString(ref));
+    return line ? [`${refString(ref)}  ${line}`] : [];
   });
 }
 

@@ -29,16 +29,24 @@ export function writerOf(kind: Deliverable, file: string): StageId | null {
   return pipelineFor(kind).find((s) => s.outputs.includes(file))?.id ?? null;
 }
 
+/** The one file no stage has to write: a play from before `made` that hasn't got it may never have had it. */
+const MAYBE = "golive.md";
+
+/** What the play has made. For a play from before `made`: what its finished stages always write. */
+const madeSoFar = (play: PlayState): string[] =>
+  play.made ?? tracked(play.deliverable).filter((x) => x !== MAYBE && play.attempts.some((a) => a.stage === writerOf(play.deliverable, x) && a.outcome === "success"));
+
 /** `made`, once the stage the play is at has finished. A file an earlier stage made stays in it, also when it is gone. */
 export function madeNow(f: Factory, play: PlayState): string[] {
   const here = (x: string) => existsSync(join(playDir(f, play), x));
-  return tracked(play.deliverable).filter((x) => here(x) || (play.made?.includes(x) && writerOf(play.deliverable, x) !== play.stage));
+  const had = madeSoFar(play);
+  return tracked(play.deliverable).filter((x) => here(x) || (had.includes(x) && writerOf(play.deliverable, x) !== play.stage));
 }
 
 /** `made` for a play that goes back to a stage: what is gone and gets written again from there isn't missing any more. */
-export function madeBefore(f: Factory, play: PlayState, back: StageId): string[] | undefined {
+export function madeBefore(f: Factory, play: PlayState, back: StageId): string[] {
   const order = orderOf(play.deliverable);
-  return play.made?.filter((x) => existsSync(join(playDir(f, play), x)) || order.indexOf(writerOf(play.deliverable, x) ?? back) < order.indexOf(back));
+  return madeSoFar(play).filter((x) => existsSync(join(playDir(f, play), x)) || order.indexOf(writerOf(play.deliverable, x) ?? back) < order.indexOf(back));
 }
 
 export interface Missing {
@@ -65,13 +73,9 @@ export function missingFiles(f: Factory, play: PlayState): Missing | null {
     // What only the stages before Gate A read stops the play there; past it, the approved files say all of it.
     return order.indexOf(writerOf(kind, x)!) < at && (stops.has(x) || at < order.indexOf("gate_a"));
   };
-  // A play from before `made`: what its finished stages always write.
-  const finished = (x: string) => play.attempts.some((a) => a.stage === writerOf(kind, x) && a.outcome === "success");
-  const optional = new Set([...gateArtifacts(kind, "A"), ...gateArtifacts(kind, "B")].flatMap((x) => (x.endsWith("?") ? [x.slice(0, -1)] : [])));
-  const made = play.made ?? tracked(kind).filter((x) => !optional.has(x) && finished(x));
   // A play that waits for answers has asked: Clarify counts as finished only once they are in.
   const asked = play.stage === "clarify" && play.status === "waiting_human" && play.attempts.some((a) => a.stage === "clarify" && a.outcome === "needs_clarification") ? ["questions.json"] : [];
-  const files = [...new Set([...made, ...asked])].filter((x) => writerOf(kind, x) && due(x) && !existsSync(join(playDir(f, play), x)));
+  const files = [...new Set([...madeSoFar(play), ...asked])].filter((x) => writerOf(kind, x) && due(x) && !existsSync(join(playDir(f, play), x)));
   if (!files.length) return null;
   const to = order[Math.min(...files.map((x) => order.indexOf(writerOf(kind, x)!)))]!;
   const command = to === "publish" ? null : againCommand(play, to, `write ${files.join(" and ")} again, because this computer doesn't have ${files.length === 1 ? "it" : "them"}`);
@@ -84,13 +88,23 @@ export function missingFiles(f: Factory, play: PlayState): Missing | null {
   };
 }
 
+/**
+ * What a gate says of a file that gw can't know about: the play is from before `made`, and golive.md isn't there. Null
+ * when there is nothing to say. Not a refusal: most plays have none, because what was tested goes live as it is.
+ */
+export function maybeMissing(f: Factory, play: PlayState): string | null {
+  const planned = play.attempts.some((a) => a.stage === "plan" && a.outcome === "success");
+  if (play.deliverable !== "workflow" || play.made || !planned || existsSync(join(playDir(f, play), MAYBE))) return null;
+  return `${MAYBE} (the changes Publish makes just before going live) isn't in plays/${refString(play)}/. An earlier gw planned this play and kept no list of its files, so gw can't tell whether it had one. If another computer has it, copy it here first`;
+}
+
 /** Files the stage about to run is told to read, that an earlier one made and that aren't here, though the play goes on without them. */
 export function readWithout(f: Factory, play: PlayState): string[] {
   const def = stageDef(play.stage, play.deliverable);
   if (!def.prompt || missingFiles(f, play)) return [];
   const prompt = readFileSync(join(PACKAGE_ROOT, "prompts", "stages", def.prompt), "utf8");
   const order = orderOf(play.deliverable);
-  return (play.made ?? []).filter((x) => prompt.includes(`\`${x}\``) && order.indexOf(writerOf(play.deliverable, x) ?? play.stage) < order.indexOf(play.stage) && !existsSync(join(playDir(f, play), x)));
+  return madeSoFar(play).filter((x) => prompt.includes(`\`${x}\``) && order.indexOf(writerOf(play.deliverable, x) ?? play.stage) < order.indexOf(play.stage) && !existsSync(join(playDir(f, play), x)));
 }
 
 /**
