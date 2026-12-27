@@ -1148,6 +1148,14 @@ It stopped at "Rank": 1 of the 3 real records that were run failed there (no own
 test runs on this draft, so it can't say how they ended.
 ```
 
+A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. The declaration holds only when the step stopped with the error Verify named, and the approved plan or contract asks for it in the words Verify quotes. Gate B then says so:
+
+```txt
+"Find account" was meant to stop in 1 test on made-up inputs, and did, as the approved plan asks: "A failed lookup stops the run here".
+```
+
+Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
+
 When you fix what stopped the records and have them tested again, the failures stay counted, and the line says which records passed since:
 
 ```txt

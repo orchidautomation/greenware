@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { withoutCostCaps } from "./credits.ts";
 import type { Factory } from "./factory.ts";
+import { expectedStopLines } from "./expected-stops.ts";
 import { readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { goLiveView } from "./golive.ts";
 import { madeEventRows } from "./made-events.ts";
@@ -242,17 +243,25 @@ function turnsOn(f: Factory, play: PlayState): string | null {
   return `${starts}${edits.length ? `${triggers.length ? " and" : ""} changes ${edits.join("; ")}${v.edits.length > 3 ? `, and ${v.edits.length - 3} more` : ""}` : ""}.`;
 }
 
+/** The tests a step was meant to stop in, and did. */
+function meantToStop(f: Factory, play: PlayState): string[] {
+  const report = readJson(join(playDir(f, play), "verification.json"), Verification);
+  if (!report.expectedStops?.length) return [];
+  return expectedStopLines(report, new Map(Object.entries(snapshotOf(f, play)?.draftNodes ?? {}).map(([id, n]) => [id, n.name])));
+}
+
 /** Gate B's opening in full: `confirmedOpening`, then, when nothing was confirmed on real records, what else was, why nothing was, and what publishing turns on. */
 export function confirmedLines(f: Factory, play: PlayState, opts: { published?: boolean } = {}): string[] {
   const c = confirmedChecks(f, play);
   if (!c) return [];
   const opening = confirmedOpening(f, play);
-  if (c.by.records.length) return opening;
+  const stops = meantToStop(f, play);
+  if (c.by.records.length) return [...opening, ...stops];
   const others = otherCounts(c, false);
   // "0 of 10" already says that every check is unconfirmed.
   const rest = !others.length || c.by.unverified.length === c.total ? null : `Of the ${c.total === 1 ? "1 check" : `${c.total} checks`}: ${others.join(", ")}.`;
   const why = (!c.stopped || allPassedLater(c.stopped)) && c.why ? `Verify says of ${c.why.id}: ${cut(c.why.evidence, 200)}.` : null;
-  return [...opening, rest, why, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
+  return [...opening, rest, why, ...stops, opts.published ? null : turnsOn(f, play)].filter((x): x is string => x !== null);
 }
 
 /**

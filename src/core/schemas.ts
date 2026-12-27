@@ -907,6 +907,13 @@ export const Verification = z.object({
       }),
     )
     .min(1),
+  /** Tests Verify meant to stop, each tied to the line of the approved plan or contract that asks for the stop (expected-stops.ts checks them). */
+  expectedStops: z.array(z.object({
+    nodeId: z.string().min(1), runId: z.string().min(1),
+    /** Words of the error the step had to stop with. */
+    says: z.string().trim().min(8),
+    line: z.string().trim().min(12),
+  })).optional(),
   creditsUsed: z.number().nonnegative().default(0),
   /** The engine counts these itself and writes its number here when Verify passes, so nothing Verify writes can be wrong. */
   realRecordsTested: z.preprocess(asNumber, z.number().int().nonnegative()).catch(0),

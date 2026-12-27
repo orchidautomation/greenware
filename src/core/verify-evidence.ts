@@ -19,6 +19,7 @@ import { type RowSource, rowSources, uploadedFiles } from "./row-source.ts";
 import { snapshotOf } from "./snapshot.ts";
 import { oneLine } from "./reasons.ts";
 import { errorShown } from "./secrets.ts";
+import { checkExpectedStops } from "./expected-stops.ts";
 import { lacksTestDataset, NODE_TEST_TOOL, type RowlessCheck, rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
 
 /** The trigger types on the tested draft, from the engine-signed snapshot. */
@@ -113,16 +114,19 @@ export function unprovenRowErrors(id: string, rowIds: readonly string[], nodeIds
 /**
  * Why a node's latest test on this draft proves nothing: it failed, or real Clay would fail it. `runIds` are newest
  * first, finished or failed, and `read` gives a run's nodes. Only simulated Clay completes a step real Clay would fail,
- * so on live Clay nothing is read.
+ * so on live Clay nothing is read, unless Verify declared a stop: then a test in which the step works must be there too.
+ * `meant`: the runs in which this step stopped as declared (expected-stops.ts), which say nothing against it.
  */
-export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<string>, read: (runId: string) => readonly RunNode[]): string | undefined {
-  if (f.config.clay !== "twin") return undefined;
+export function unprovenNodeTest(f: Factory, nodeId: string, runIds: Iterable<string>, read: (runId: string) => readonly RunNode[], meant: ReadonlySet<string> = new Set()): string | undefined {
+  if (f.config.clay !== "twin" && !meant.size) return undefined;
   for (const runId of runIds) {
+    if (meant.has(runId)) continue;
     const n = read(runId).find((x) => x.nodeId === nodeId && ["completed", "failed"].includes(x.status ?? ""));
     // Its error can hold a row's own values, so it is named by its run and never repeated.
     if (n?.status === "failed") return `its latest node test on this draft failed (gw clay workflows runs get ${runId} --nodes says why), so an earlier one that passed no longer counts`;
     if (n) return n.clayWouldFail === undefined ? undefined : `only simulated Clay completed its node test. ${n.clayWouldFail}`;
   }
+  if (meant.size) return "the only tests of it on this draft are ones it was meant to stop in, and no test shows it working";
   return undefined;
 }
 export const nodeTestError = (id: string, why: string) => `verification.json: ${id} can't pass: ${why}. ${FIX_STEP}`;
@@ -553,6 +557,8 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
   const prereqs = loadPrereqs(playDir(f, play));
   const rowless = !!prereqs && rowlessPlay(draftTriggerTypes(snap), prereqs.triggers);
   const calls = verifyCalls(f, play, latest);
+  const stops = checkExpectedStops(f, play, v.expectedStops, { contract, names: nodeNames, onDraft: onTested, rowRuns: new Set(started.runs.map((r) => r.runId)), read: (runId) => runNodes(f, play, runId) });
+  errors.push(...stops.errors);
   const minRows = f.config.minRealRowsPerAssertion;
   const scope = {
     // A run's steps include its trigger, under whatever name the canvas gives it: that is the trigger, not another node.
@@ -609,7 +615,7 @@ export async function verifyRunEvidence(f: Factory, play: PlayState): Promise<st
     }
     const tested = rowless ? [verdict.nodeId ?? ""] : pathIds.map((ids) => ids.find((id) => !rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls).length) ?? ids[0] ?? "");
     // Only simulated Clay completes a step real Clay would fail, so such a test proves nothing.
-    const badTests = check === "node-test" ? new Set(tested.flatMap((id) => { const why = unprovenNodeTest(f, id, onTested, (runId) => runNodes(f, play, runId)); return why ? [nodeTestError(assertion.id, why)] : []; })) : [];
+    const badTests = check === "node-test" ? new Set(tested.flatMap((id) => { const why = unprovenNodeTest(f, id, onTested, (runId) => runNodes(f, play, runId), stops.byStep.get(id)); return why ? [nodeTestError(assertion.id, why)] : []; })) : [];
     const testErrors = [...badTests, ...offPath, ...new Set(tested.flatMap((id) => rowlessPassErrors(assertion.id, check, id, snap.workflowId, calls)))];
     if (testErrors.length) errors.push(...testErrors, ...(rowless ? [] : rowErrors ?? []));
     else earned.set(assertion.id, { status: "step_tested" });

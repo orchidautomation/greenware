@@ -870,9 +870,27 @@ verification.json: A1 can't pass on row tdr_4: only simulated Clay completed "En
 
 The assertion passed on a run that only simulated Clay finishes. On real Clay the run stops at that step, so the step proves nothing, and neither does any step after it in that run ("an earlier step" in the message). The step can sit inside a function the play calls: the message then says `inside the function: <step>`.
 
-A pass that rests on `nodes test` is refused the same way ("only simulated Clay completed its node test"), also when the test starts from a run real Clay would not have finished (`--source-run`). The latest test of that step on the draft counts, so a new test with every input typed in (`--inputs`) settles it. Testing again from a refused test's own run doesn't. If the latest one failed, the message is "its latest node test on this draft failed", and an earlier pass no longer counts. For a function play the message is "Verify can't count a function group member as tested: …".
+A pass that rests on `nodes test` is refused the same way ("only simulated Clay completed its node test"), also when the test starts from a run real Clay would not have finished (`--source-run`). The latest test of that step on the draft counts, so a new test with every input typed in (`--inputs`) settles it. Testing again from a refused test's own run doesn't. If the latest one failed, the message is "its latest node test on this draft failed", and an earlier pass no longer counts, unless Verify declared that the step was [meant to stop](#verify-fails-expectedstops-for-run--doesnt-hold) there. For a function play the message is "Verify can't count a function group member as tested: …".
 
 Fix what the text after `REAL CLAY WOULD FAIL THIS STEP` names, usually an input the step reads but never declares, or a trigger field the test record doesn't hold.
+
+### Verify fails: "expectedStops for run … doesn't hold"
+
+```txt
+verification.json: expectedStops for run wfr_12 doesn't hold: "Find account" stopped with another error than "says" gives (gw clay workflows runs get wfr_12 --nodes has it), so it counts against the step. Correct it or leave it out
+```
+
+Verify declared a test in which a step was [meant to stop](/guides/running-plays#what-each-check-was-confirmed-by), and what it declared isn't so. The message says which part:
+
+| What it says | What it means |
+|---|---|
+| `stopped with another error` | The step failed, but not in the way declared. That is a failure of the step |
+| `didn't stop in that run` | The step finished, so what the plan asks for didn't happen |
+| `"line" must quote, word for word, …` | The plan's text about that step, or the contract's check of it, has no such words, or they don't ask for a stop |
+| `that run took a test row through the draft` | Only a test of the step alone can be declared. A record that stops is always reported |
+| `that run isn't one of this draft's` | The run tested an earlier draft, or doesn't exist |
+
+Verify retries with the message, so there is usually nothing to do. "The only tests of it on this draft are ones it was meant to stop in" is the other side of the same rule: a check of that step also needs a test in which it works.
 
 ### Verify skips a trigger that has no test dataset
 

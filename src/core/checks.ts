@@ -48,6 +48,7 @@ import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from 
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
+import { checkExpectedStops } from "./expected-stops.ts";
 import { stepFieldErrors } from "./step-fields.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -188,8 +189,6 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const issues = ((v.json as { errors?: Array<{ message: string }> } | undefined)?.errors ?? []).map((e) => e.message);
     errors.push(...(issues.length ? issues.map((m) => `graph validate: ${m}`) : [`graph validate failed: ${errorMessage(v.stderr)}`]));
   }
-  // First, because it names the field: Clay may keep a wrongly named one without a word (ORCHID-796).
-  errors.unshift(...stepFieldErrors(checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]).json));
 
   // Read-back discipline: `nodes update` replaces incomingEdges wholesale, so every update must be followed
   // by a read of that node (or the graph) before the stage ends. Read from the client's ledger, which clayx
@@ -210,6 +209,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
       if (!readBack) errors.push(`node ${node} was updated but never read back (nodes update replaces incomingEdges wholesale)`);
     }
   });
+  // After the ledger is read, so this read is never taken for Build's own. Its errors come first, because they name the
+  // field: Clay may keep a wrongly named one without a word (ORCHID-796).
+  const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
+  errors.unshift(...stepFieldErrors(graphRead.json));
   if (errors.length) return errors;
   const fieldErrors = fieldMapErrors(f, play, "build", wf);
   if (fieldErrors.length) return fieldErrors;
@@ -224,7 +227,6 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
   if (play.deliverable === "workflow") {
     const plan = planGraph(dir);
     if (!plan) return ["plan.md's ## Graph has no node table (| Node | Type | Goes to |), so Build cannot show the draft is the graph Gate A approved; replan so the approved graph is machine-readable"];
-    const graphRead = checkRead(f, play, "build", ["workflows", "graph", "get", wf, "--mode", "full"]);
     const built = graphRead.exitCode === 0 ? builtGraph(graphRead.json) : null;
     if (!built) return [`could not read the built graph to compare it with the plan: ${errorMessage(graphRead.stderr)}`];
     const differences = graphDifferences(plan.graph, built);
@@ -429,11 +431,16 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   // A node test that failed counts too, against its member. Only the simulator's tests are read back (unprovenNodeTest).
   /** The members whose latest node test proves nothing, and why. */
   const badTests = new Map<string, string>();
-  if (nodeTests.length && f.config.clay === "twin") {
+  if (report.expectedStops?.length || (nodeTests.length && f.config.clay === "twin")) {
     try {
       const ended = [...runsOnSnapshot(f, play, wf, snap.snapshotId)];
+      const stops = checkExpectedStops(f, play, report.expectedStops, {
+        contract: readJson(join(dir, "contract.json"), Contract), names: new Map(Object.entries(snap.draftNodes ?? {}).map(([id, n]) => [id, n.name])), onDraft: new Set(ended),
+        rowRuns: new Set([...testRunsOf(f, play, Date.parse(snap.takenAt)).runs, ...receipts].map((r) => r.runId)), read: (runId) => runNodes(f, play, runId),
+      });
+      if (stops.errors.length) return stops.errors;
       for (const id of target.nodeIds.filter((x) => nodeTests.some((e) => e.args.includes(x)))) {
-        const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId));
+        const why = unprovenNodeTest(f, id, ended, (runId) => runNodes(f, play, runId), stops.byStep.get(id));
         if (why !== undefined) badTests.set(id, why);
       }
     } catch (e) {
