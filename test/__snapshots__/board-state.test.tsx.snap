@@ -63,7 +63,8 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││WHO                                                     │
 │                                        ││  Once live, this acts outside Clay:                    │
 │                                        ││    ! Rep task: seed AE → a Clay user, not checked      │
-│                                        ││    against your rep list                               │
+│                                        ││    against your rep list. Check in Clay who that is:   │
+│                                        ││    the confirmed list holds CRM owners.                │
 │                                        ││    Find similar companies, Suppression check, Find     │
 │                                        ││    buyers by persona (max 3), Audiences:               │
 │                                        ││    pending_ae_review, Audiences: rejected → nobody: the│
@@ -120,7 +121,6 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  your idea, before the plan; the goal, as spec.md      │
 │                                        ││  writes it; the planner's notes on cost (plan.md). To  │
 │                                        ││  read them: gw show acme/la-01 --details               │
-│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

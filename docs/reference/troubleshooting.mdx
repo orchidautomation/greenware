@@ -3185,7 +3185,7 @@ Once live, this acts outside Clay:
   Notify by table → a system: the notify table, `domain` = `$.domain` of "the trigger". Greenware can't see who it writes to.
   Email the prospect → the prospect, `to` = `$.email` of "Find buyers", `subject` = a fixed value, not shown. Greenware can't tell which field says who gets it.
   Email the rep → rep, `to` = `send_to_email`. It also holds `cc` = ops@acme.example: check whether they get it too.
-  Call them → a Clay user, not checked against your rep list, `assigneeId` = `$.user` of "Pick a caller".
+  Call them → a Clay user, not checked against your rep list, `assigneeId` = `$.user` of "Pick a caller". Check in Clay who that is: the confirmed list holds CRM owners.
   Create the task → `OwnerId` = the record's owner (`$.owner_id` of "Account owner"). The plan doesn't say who gets it, and Greenware didn't check it.
 ```
 
@@ -3646,6 +3646,13 @@ A correction to the [client sheet](/guides/onboarding#4-read-the-client-sheet-an
 - `Research's proposal looks like it holds a password, so it isn't shown, and approving doesn't save it` (on the page): take it out of `clients/<client>/standards.proposed.json`, or correct that line in your own words. If you have read it there and it is no secret, `gw client standards <client> --accept --not-a-secret` adopts it with the other proposals.
 - `"Email Status" is a field of companies and people; say which`: use the correction it prints, such as `--correct 'fields.do_not_contact=people: Email Status'`.
 - `"(email left out)" stands for an address this page doesn't show`: leave that line as it is, or write the rule without the address. `gw client standard <client> <key> --rule '…'` changes one that has to name it.
+- `"300-900" says only a size, and this rule says who the client sells to`: the question names two texts. Answer with the number of one, or write the whole rule, such as `HVAC companies with 300-900 employees`.
+- `"help" doesn't answer this. Which company size is right?`: the answer becomes the rule every play targets by, so gw takes only `1` or `2`, `Clay` or `research`, one of the two sizes, or a whole rule that gives a company size.
+- `"ask Dana, 200-2000 employees" reads as a question or a doubt`: the same question, answered with a sentence that has a size but isn't settled: a question mark, or words such as `not sure`, `maybe`, `ask` or `neither`. Answer the question, or put the words in double quotes to save exactly those: `rules.icp.company.default="companies that ask for quotes, 200-2000 employees"`. In a command, gw prints the whole line to send.
+- `Not taken: gw can't tell which line that is for` (in `gw start` and the Herdr popup): more than one question is open. Type one of the lines gw prints under it: each is your words with the name of a line that takes them. It prints three and names the others: `2 more lines take it too: reps.005…, reps.006…`. Start with the name of the one you mean. While one question is open, the answer alone is enough.
+- `Not taken: that answers no open question` and `Not taken: no question is open` (the same places): no open line takes your words as they are, so gw suggests none. Answer one of the questions it repeats, or start with the name of the line you want to fix.
+- `"…" is an email address, and a client's rules never hold one`: leave it out of the rule. A rep goes on the client's rep list (`gw client reps <client>`), and people to leave out go on a `gw client suppression` list. When it says `Nothing was accepted`, the address is in the rule it names in `clients/<client>/standards.proposed.json`: take it out there and accept again.
+- `Research's proposal holds an email address, so approving doesn't save it` (on the page): correct that line to the rule without the address, or take it out of that same file.
 - `… is somebody's contact detail`: the sheet's files go into git when you commit the factory. Put people to leave out on a list with `gw client suppression`.
 
 ### A plan fails with "leaves out …, but the client's closed-won is …"
