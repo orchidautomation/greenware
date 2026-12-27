@@ -630,7 +630,6 @@ test("a play whose reports name a rep goes on to done from a clone made at eithe
   const yes = (f: Factory) => decideShown(f, REF, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true });
   const go = (f: Factory, maxSteps?: number) => advance(f, REF, { runner: naming(), ...(maxSteps ? { maxSteps } : {}) });
   const stands = (f: Factory) => { const p = loadPlay(f, REF); return [p.stage, p.status]; };
-  olderIgnores();
   git("init", "-q", ".");
   confirm([RILEY, `Riley Novak, ${EMAIL}`]);
   const atA = clone();
