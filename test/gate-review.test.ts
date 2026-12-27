@@ -8,8 +8,10 @@ import { decideGate, gateHash } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { ledgerPath } from "../src/core/ledger.ts";
 import { nextStep } from "../src/core/next.ts";
+import { gateWarnings } from "../src/core/gate-block.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults, answerQuestion } from "../src/core/questions.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { showJson } from "../src/cli/views.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { maestroMessage } from "../src/herdr/maestro.ts";
@@ -237,3 +239,45 @@ test("Gate A sets each answer the person typed beside the spec line that cites i
   // Every view renders the same lines.
   expect(flat(gw("show", "acme/answers").out)).toContain("doesn't repeat your answer: check it applies it");
 }, 30_000);
+
+/** Every line the terminal marks is in gate.warnings, word for word. */
+function missingWarnings(ref: { client: string; id: string }, gate: "A" | "B"): string[] {
+  const { warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  const shown = gateReviewLines(t.f, loadPlay(t.f, ref), gate).filter((l) => l.tone === "warn" || l.tone === "bad");
+  expect(shown.length).toBeGreaterThan(0);
+  return shown.map((l) => l.text.trim()).filter((text) => !warnings.some((w) => w.endsWith(text)));
+}
+
+test("gate.warnings has every line Gate A marks, whole, with the line it hangs under", async () => {
+  t = tempFactory({ gold: true });
+  const ref = createPlay(t.f, "acme", "Find lookalikes of recent wins", { id: "gates" });
+  await advance(t.f, ref, { runner: scripted });
+  answerQuestion(t.f, ref, "Q1", `Only Canada, ${"and only firms with a sales team, ".repeat(8)}please`);
+  acceptAllDefaults(t.f, ref);
+  await advance(t.f, ref, { runner: scripted });
+  const dir = playDir(t.f, ref);
+  const file = join(dir, "prereqs.json");
+  writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), fieldBudgetRequest: `${"many reasons ".repeat(20)}and the last word` }));
+  t.f.config.maxNewFieldsPerPlay = 0;
+  expect(missingWarnings(ref, "A")).toEqual([]);
+  const { summary, warnings } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  expect(warnings.find((w) => w.includes("over this factory's limit of 0"))).toEndWith("and the last word");
+  expect(warnings.filter((w) => w.startsWith("Check what became of your answer to Q1: Only Canada")).length).toBeGreaterThan(0);
+  expect(summary.join("\n")).toContain("and the last word");
+
+  writeFileSync(join(dir, "requirements.json"), "{");
+  expect(showJson(t.f, loadPlay(t.f, ref)).gate!.warnings[0]).toStartWith("requirements.json can't be read");
+}, 60_000);
+
+test("gate.warnings has every line Gate B marks, and each planned step the draft left out by name", async () => {
+  const ref = await gateB();
+  expect(missingWarnings(ref, "B")).toEqual([]);
+  const { block, summary, warnings, report } = showJson(t.f, loadPlay(t.f, ref)).gate!;
+  const differences = report!.planGraph!.differences;
+  const dropped = differences.flatMap((d) => /has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
+  expect(dropped.length).toBeGreaterThan(0);
+  for (const name of dropped) expect(warnings.filter((w) => w.includes(`"${name}": `)), name).toHaveLength(1);
+  // The other differences stand in the details, all of them and whole.
+  for (const d of differences.filter((x) => !x.includes("does not build"))) expect(summary.map((l) => l.trim())).toContain(`Δ ${d}`);
+  expect(warnings).toEqual(gateWarnings(block));
+}, 60_000);

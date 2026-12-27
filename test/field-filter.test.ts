@@ -14,7 +14,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;
@@ -107,7 +107,7 @@ test("a list an older gw saved with text for a yes/no field needs no replan: the
 
   expect(() => approve(ref)).toThrow(new RegExp(`older Greenware saved with its value as text[\\s\\S]*--update-audience ${id}`));
   const lines: string[] = [];
-  approve(ref, [id], lines);
+  approveShown(t.f, ref, { updateAudiences: [id], report: (l) => lines.push(l) });
   expect(lines.join("\n")).toContain("saved (can't be counted) → reviewed 0 records");
   expect(inClay("audiences", "get", id).filter.items).toEqual([leaf(field, { operator: "True" })]);
 });

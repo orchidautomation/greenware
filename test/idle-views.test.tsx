@@ -321,6 +321,9 @@ test("nor does it block approving this play after its record was saved again", a
   const frame = await pressA(() => (unreadable(file("p-02", "plan.md")), void savePlay(t.f, { ...loadPlay(t.f, P), statusMessage: "Saved again" })), undefined, 80);
   expect(frame).toContain("1 damaged play, not listed: acme/p-02. next: gw doctor"); // whole, at 80 columns
   expect(frame).toContain("Type approve to confirm");
+  // The review is longer than this screen: its end comes first.
+  setup!.mockInput.pressKey("\u001b[6~");
+  await frameNow();
   await setup!.mockInput.typeText("approve");
   setup!.mockInput.pressEnter();
   await frameNow();
@@ -396,8 +399,9 @@ test("while a play's file can't be read, the header's credits say they leave it 
   expect(await frameNow()).not.toContain("without the damaged plays");
 });
 
-test("whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen", async () => {
-  for (const damaged of [false, true]) {
+// One round per time the key reads the plan, about a hundred of them, so each case has a test and a time limit of its own.
+for (const damaged of [false, true]) {
+  test(`whenever the plan is rewritten while a opens the prompt, nobody approves a plan that isn't the one on screen${damaged ? ", beside a damaged play" : ""}`, async () => {
     t = await factoryAtGateA();
     createPlay(t.f, "acme", "lookalikes off closed-won", { id: "p-02" });
     const kept = `${t.f.root}-kept`;
@@ -450,8 +454,8 @@ test("whenever the plan is rewritten while a opens the prompt, nobody approves a
     }
     expect(seen.opened).toBeGreaterThan(1);
     expect(seen.again).toBeGreaterThan(0);
-  }
-});
+  });
+}
 
 test("a file of this play that can't be read never leads to an approval; once it reads again, a shows it as it is now", async () => {
   const frame = await pressA(() => unreadable(file("p-01", "plan.md")));

@@ -67,6 +67,17 @@ function popup(name: string, cols = 200, rows = 50, command = [MAIN, "herdr", na
   };
 }
 
+const SKIP = "[s]kip › ";
+/** Reads the review to its end, a screenful at a time: only then does the popup take an approval. */
+async function toApprove(p: ReturnType<typeof popup>): Promise<void> {
+  for (let pages = 0; pages < 200; pages++) {
+    await p.says(SKIP);
+    if (!p.shown().trimEnd().endsWith(SKIP.trimEnd()) || !/enter for more[^\n]*$/.test(p.shown().replace(/\s+/g, " ").trimEnd().slice(-70))) return;
+    p.type("\r");
+  }
+  throw new Error("the end of the review is never reached");
+}
+
 /** A paste as a terminal that marks it sends it, and as one that doesn't. */
 const PASTES = [["marked", (s: string) => `\u001b[200~${s.replaceAll("\n", "\r")}\u001b[201~`], ["unmarked", (s: string) => s.replaceAll("\n", "\r")]] as const;
 
@@ -169,16 +180,6 @@ for (const [name, paste] of PASTES) {
   });
 }
 
-/** Reads the review on to its end, where it takes an approval. */
-async function readOn(p: ReturnType<typeof popup>): Promise<void> {
-  await p.says("[s]kip › ");
-  for (let i = 0; p.shown().replace(/\s/g, "").endsWith("enterformore·[r]eject·[s]kip›"); i++) {
-    if (i > 60) throw new Error("the end is never reached");
-    p.type("\r");
-    await p.says("[s]kip › ");
-  }
-}
-
 // Herdr gives the popup 85% by 80% of the window: 120x35 and 80x24 windows, and a bare 80x24.
 for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
   test(`gates at ${cols}x${rows}: what is approved stays beside the prompt, and the rest is a key away`, async () => {
@@ -191,7 +192,7 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
       for (const text of ["Gate A · acme/p-01 · Acme", "Weekly net-new lookalike accounts", "About 40 credits a run", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
       return now;
     };
-    await readOn(p);
+    await toApprove(p);
     expect(stays()).toMatch(/↑ \d+ more lines? above: u, then Enter/);
     let pages = 0;
     while (p.shown().includes("above: u")) {
@@ -231,7 +232,7 @@ test("gates: Gate B on a small screen keeps the cost and what gets published bes
   decideGate(t.f, ref, { gate: "A", decision: "approved" });
   expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   const p = popup("gates", 68, 19);
-  await readOn(p);
+  await toApprove(p);
   for (const text of ["Gate B · acme/p-01 · Acme", "All 4 checks passed", "A run costs ", "Switches the workflow from test to live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
@@ -364,7 +365,7 @@ const CHOICES = ["as is", "[r]eject", "[c]ancel › "];
 test("gates at 40x12: the cost cap, the checks that didn't pass and the cost are beside the prompt, also at the as-is prompt", async () => {
   await warnedAtGateB();
   const p = popup("gates", 40, 12);
-  await readOn(p);
+  await toApprove(p);
   inSight(p, ["above: u, then Enter", "type approve"]);
   p.type("yes but only US\r");
   await p.says("[c]ancel › ");

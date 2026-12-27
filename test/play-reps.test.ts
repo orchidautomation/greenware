@@ -21,7 +21,7 @@ import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repO
 import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, tempFactory, type TempFactory } from "./helpers.ts";
+import { approveShown, decideShown, tempFactory, type TempFactory } from "./helpers.ts";
 
 setDefaultTimeout(110_000);
 const REF = { client: "acme", id: "p-01" };
@@ -96,6 +96,8 @@ const dir = () => playDir(t.f, REF);
 const prereqs = () => JSON.parse(readFileSync(join(dir(), "prereqs.json"), "utf8"));
 const edit = (file: string, fn: (text: string) => string) => writeFileSync(join(dir(), file), fn(readFileSync(join(dir(), file), "utf8")));
 const approve = (comment: string, report?: (l: string) => void) => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", comment, asIs: true, report });
+/** As someone who read the gate's list, that nobody has a rep included. */
+const approveRead = (comment: string) => approveShown(t.f, REF, { by: "dana", comment, asIs: true });
 /** Gate A's lines, from the first a person reads: under the play, the workspace and "read this first". */
 const lines = () => {
   const [, , top, ...rest] = gateReviewLines(t.f, loadPlay(t.f, REF), "A").map((l) => l.text.trim());
@@ -115,6 +117,14 @@ test("Gate A leads with it, and asks once about the owner nobody has identified"
   expect(prereqs().decisions[0].question).toBe(`Who is this deal owner? Write a name, a work email and "active", or "left" and who takes over. ${RILEY} (2 won)`);
   expect(decisionErrors(dir(), "workflow")).toEqual([]);
   expect(() => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana" })).toThrow("Who is this deal owner?");
+});
+
+test("the approval that names the reps isn't told first that nobody has one; one that leaves them as they are is shown it once", () => {
+  const lead = "nothing will be handed off: no deal owner of acme has a confirmed rep";
+  expect(() => approve("1: as recommended")).toThrow(lead);
+  expect(loadApproval(t.f, REF, "A")).toBeNull();
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved" });
 });
 
 test("answering there is enough: saved to the client, and the next play doesn't ask", async () => {
@@ -166,7 +176,7 @@ test("an answer that can't be used approves nothing and saves nothing", () => {
 });
 
 test("as recommended holds what the owner has, and asks again next time", async () => {
-  approve("1: as recommended");
+  approveRead("1: as recommended");
   expect(loadReps(t.f, "acme").reps).toEqual([]);
   expect((JSON.parse(readFileSync(join(playDir(t.f, await toGateA(t.f, "p-02")), "prereqs.json"), "utf8")).decisions as unknown[]).length).toBe(1);
 });
@@ -247,7 +257,7 @@ test("picking an option keeps names and addresses out of the approval too, and s
   if (!second || !("comment" in second)) throw new Error(JSON.stringify(second));
   const go = approveWith(holdRulings(second, second.before), "approve");
   expect(go.comment).toContain(EMAIL);
-  decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", ...go });
+  approveShown(t.f, REF, { by: "dana", ...go });
   expect(loadApproval(t.f, REF, "A")!.comment).toBe("1: use-the-list\nTyped at the gate and set aside before approving: an answer about the client's reps, left out here");
   expect(everything()).not.toContain(EMAIL);
   expect(everything()).not.toContain("Riley Novak");
@@ -493,7 +503,7 @@ test("someone the CRM says has left gets nothing, even when a person confirmed t
   // Simulated Salesforce has this owner as inactive. The list is told otherwise.
   process.env.TEST_OWNER = SAM;
   confirm([SAM, "Sam Idris, sam@acme.example"]);
-  approve("1: as recommended");
+  approveRead("1: as recommended");
   const built = await advance(t.f, REF, { runner: runner() });
   expect(built.stage).toBe("gate_b");
   expect(nothingReachedARep(t.f, REF)).toContain("none of the 3 real rows reached a step that hands a rep something");

@@ -97,8 +97,8 @@ test("Gate A's review reads a gate_a prerequisite as due before go-live, and say
   const texts = gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim());
   expect(texts.join("\n")).not.toContain("Do these before you approve");
   expect(texts).toContain("This plan put 1 to-do before Gate A or Build. Greenware reads it as due before go-live: Build goes on without it, and Gate B waits for it.");
-  expect(texts).toContain("later, for a person (needed by launch): clay.find-leads: Enable Find leads");
-  expect(texts).toContain("later, for a person (needed by launch): table.accounts: Create the accounts table");
+  expect(texts).toContain("Before go-live, you: clay.find-leads: Enable Find leads. Until then: the plan doesn't say what depends on it");
+  expect(texts).toContain("Before go-live, you: table.accounts: Create the accounts table. Until then: the plan doesn't say what depends on it");
 });
 
 test("results asked into Clay tables that don't exist yet route to the run export plus a person's to-do, never a dead end", () => {

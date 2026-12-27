@@ -1232,9 +1232,9 @@ Each `-` line is one difference. Somebody changed that step, function or agent i
 - **`the function behind it (…) has changed since then`** alone: what the step does reads the same, but the function isn't. The address of an HTTP column may be another one, for example. Look at the function in Clay.
 - **`what is live and starts from Audiences isn't the same as before, though it has the same names`**: a workflow trigger, signal, sequence, ad sync or table was replaced by another one with the same name. Look at both in Clay.
 
-### Gate B: nothing was approved, because you haven't been shown these steps yet
+### Gate B: nothing was approved, because you haven't been shown this review yet
 
-Nobody has opened this review: an older `gw` brought the play to Gate B, the record of the reviews is gone, or a function or agent changed after it was tested. Nothing need be wrong. Read the list under "The review now" and approve with the command it prints.
+Nobody has opened the review since the play reached Gate B, and publishing is never approved unseen. Nothing need be wrong. The refusal prints the whole review: read it, and approve with the command under it, which names that review with `--expect`. In a script, run `gw show <client>/<play>` before `gw approve`. When something changed in Clay since the play got there, the message lists it first, under "Since the play reached Gate B".
 
 ### "Greenware got no answer from Clay about …, also when it asked again"
 
@@ -2026,7 +2026,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank. Behind a question's or decision's id a merge tag alone is taken for a blank as well: for an email schedule with a line such as `D1: <First name>`, add words after the tag (`D1: <First name>, then the offer`).
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -2500,6 +2500,14 @@ itself.
 ### "That row is gone" or "was answered meanwhile" (the board)
 
 Another terminal, popup or agent answered that question or decided that play while your cursor was on it. Your key did nothing. Press `j` or `k` to pick another row.
+
+### "Q1 was answered meanwhile" or "Q1's default changed while this popup was open" (the inbox popup)
+
+Somebody else, or an agent, answered or changed that question while the popup waited for you. Nothing you typed was recorded, and the popup shows your words so you can use them again. Open the inbox again to see the question as it is now, or run `gw questions <client>/<play>`.
+
+### "signed in to another Clay workspace while this question was open"
+
+`gw client login` asked which workspace is the client's, or whether to pin one, and the client's Clay login moved to another workspace before you answered. Nothing was pinned. Run `gw client login <client>` again and choose from the list it shows now. "No workspace was chosen" is the same after Ctrl-D, Esc or a closed window at the list: nothing was pinned.
 
 ### "--from … would undo an approved gate"
 

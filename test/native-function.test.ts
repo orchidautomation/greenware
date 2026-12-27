@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { clayx } from "../src/clay/clayx.ts";
 import { ClayTwin } from "../src/clay/twin.ts";
 import { advance, resetForRetry, runCurrentStage } from "../src/core/engine.ts";
@@ -138,21 +139,38 @@ test("a held conversion is read on retries; only the human decides it and the pa
   expect(ledger().some((e) => e.args[0] === "approvals" && e.args[1] === "approve")).toBe(false);
 });
 
-function fakeClay() {
-  const executable = join(t.f.root, "fake-clay");
-  const override = join(t.f.root, "responses.json");
-  writeFileSync(executable, `#!${process.execPath}
-import { ClayTwin } from ${JSON.stringify(join(import.meta.dir, "../src/clay/twin.ts"))};
+/**
+ * A `clay` that answers from the simulated workspace, or from responses.json beside it. gw starts it anew for every call
+ * (about 100 in the longest test), so it is one file built once: reading the twin's 180 source files took most of each start.
+ */
+let built: string | undefined;
+async function clayProgram(): Promise<string> {
+  if (built) return built;
+  const src = join(import.meta.dir, "..", "src");
+  const entry = join(t.f.root, "fake-clay.ts");
+  writeFileSync(entry, `import { ClayTwin } from ${JSON.stringify(join(src, "clay", "twin.ts"))};
+import { dirname, join } from "node:path";
+const root = dirname(process.argv[1]);
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log(${JSON.stringify(known.version)}); process.exit(0); }
-const responses = await Bun.file(${JSON.stringify(override)}).json();
+const responses = await Bun.file(join(root, "responses.json")).json();
 const key = Object.keys(responses).find((k) => args.join(" ").startsWith(k));
 if (key) { const r = responses[key]; console.log(JSON.stringify(r.out)); console.error(JSON.stringify(r.err)); process.exit(r.code || 0); }
 if (args[0] === "whoami") { console.log('{"workspace":{"id":"ws_demo"}}'); process.exit(0); }
-const r = new ClayTwin(${JSON.stringify(t.f.root)}).exec(args, process.cwd());
+const r = new ClayTwin(root).exec(args, process.cwd());
 if (!r) process.exit(80);
 process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.exitCode);
 `);
+  // The package's own files are found from where factory.ts is, which the one file no longer says.
+  const out = await Bun.build({ entrypoints: [entry], target: "bun", define: { "import.meta.url": JSON.stringify(pathToFileURL(join(src, "core", "factory.ts")).href) } });
+  rmSync(entry);
+  return (built = await out.outputs[0]!.text());
+}
+
+async function fakeClay() {
+  const executable = join(t.f.root, "fake-clay");
+  const override = join(t.f.root, "responses.json");
+  writeFileSync(executable, `#!${process.execPath}\n${await clayProgram()}`);
   chmodSync(executable, 0o700);
   process.env.GW_CLAY_BIN = executable;
   process.env.GW_CLAY = "live";
@@ -162,7 +180,7 @@ process.stdout.write(r.stdout); process.stderr.write(r.stderr); process.exit(r.e
 
 test("malformed success never creates a receipt or triggers a second conversion", async () => {
   t = tempFactory({ gold: true });
-  const respond = fakeClay();
+  const respond = await fakeClay();
   respond({ "workflows groups publish-as-function": { out: { ok: true } } });
   const ref = await atBuild();
   expect((await advance(t.f, ref, { runner })).stage).toBe("gate_b");
@@ -176,7 +194,7 @@ test("malformed success never creates a receipt or triggers a second conversion"
 
 test("held bounded tests require the exact approved rows, completed member steps, and original snapshot; held publish rejects unrelated or ambiguous approvals", async () => {
   t = tempFactory({ gold: true });
-  const respond = fakeClay();
+  const respond = await fakeClay();
   respond({});
   const ref = await atBuild();
   expect((await runCurrentStage(t.f, ref, { runner })).stage).toBe("verify");

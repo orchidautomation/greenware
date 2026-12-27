@@ -235,6 +235,8 @@ export function repsReadBack(f: Factory, ref: PlayRef, read: { answers: Readonly
 export interface RepsRuling {
   /** The approval's words with the person's details taken out: what goes on record. */
   comment: string;
+  /** Whether it names who the owners are, instead of leaving them as they are. */
+  named: boolean;
   /** Saves them on the client's list. Call it once nothing else can refuse the approval. */
   save: () => string[];
 }
@@ -268,7 +270,7 @@ export function repsRuling(f: Factory, ref: PlayState, read: { answers: Readonly
   }
   const keep = (said: RepSaid[]): RepsRuling => {
     if (said.length) checkReps(f, ref.client, said);
-    return { comment: words.join("\n"), save: () => (said.length ? told(ref.client, saveReps(f, ref.client, said, by), said) : []) };
+    return { comment: words.join("\n"), named: said.length > 0, save: () => (said.length ? told(ref.client, saveReps(f, ref.client, said, by), said) : []) };
   };
   if (pick?.id === MATCHES) {
     const r = loadReps(f, ref.client);
@@ -302,19 +304,22 @@ const readable = (f: Factory, clientId: string): RepsRecord | string => {
   }
 };
 
+/** The key of the line that says no rep is confirmed: an approval that names them answers it. */
+export const NO_REPS = "client reps";
+
 /** What leaves every row with nobody, first the client's reps, then each open to-do the plan says holds or drops every row. */
 export function nothingHandedOff(f: Factory, play: PlayState): { key: string; text: string }[] {
   if (play.deliverable !== "workflow") return [];
   const dir = playDir(f, play);
   const out: { key: string; text: string }[] = [];
   const r = routesToReps(dir) ? readable(f, play.client) : null;
-  if (typeof r === "string") out.push({ key: "client reps", text: `${NOTHING_HANDED_OFF}: ${r}` });
+  if (typeof r === "string") out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: ${r}` });
   else if (r) {
     const gets = (id: string) => { const rep = repOf(r.reps, id); return !!rep && "to" in handsTo(r.reps, rep); };
     const owners = r.found?.owners.length ? r.found.owners.map((o) => o.ownerId) : r.reps.map((x) => x.ownerId);
     if (!owners.some(gets)) {
       const asked = askedAbout(dir);
-      out.push({ key: "client reps", text: `${NOTHING_HANDED_OFF}: no deal owner of ${play.client} has a confirmed rep. ${asked ? `Answer question ${asked.name}, or fill` : "Fill"} in the list: gw client reps ${play.client}` });
+      out.push({ key: NO_REPS, text: `${NOTHING_HANDED_OFF}: no deal owner of ${play.client} has a confirmed rep. ${asked ? `Answer question ${asked.name}, or fill` : "Fill"} in the list: gw client reps ${play.client}` });
     }
   }
   const open = new Set(personTodos(f, play).filter((x) => !x.done && !x.engine).map((x) => x.key));

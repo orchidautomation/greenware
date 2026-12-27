@@ -59,7 +59,7 @@ function gw(...args: string[]) {
   return { code: r.exitCode, out: r.stdout.toString(), err: flat(r.stderr.toString()) };
 }
 /** The approval a refusal or a view ends with. */
-const commandIn = (text: string) => /gw approve acme\/p-01 --gate A(?: --[a-z-]+ (?:"[^"]*"|\S+))*/.exec(flat(text))![0];
+const commandIn = (text: string) => /gw approve acme\/p-01 --gate A(?: --no-run| --[a-z-]+ (?:"[^"]*"|\S+))*/.exec(flat(text))![0];
 const GOLD = "no gold data: A2";
 const goldFile = () => join(t.f.root, "clients", "acme", "gold", "closed_won.csv");
 
@@ -82,7 +82,9 @@ test("show, a change, the old approval refused with the new list, and the comman
   expect(late.err).toContain(GOLD);
   expect(loadApproval(t.f, REF, "A")).toBeNull();
 
-  const pasted = gw(...argv(commandIn(late.err)).slice(1), "--no-run");
+  // It holds back the run as the refused one did.
+  expect(commandIn(late.err)).toContain(" --no-run");
+  const pasted = gw(...argv(commandIn(late.err)).slice(1));
   expect([pasted.code, pasted.err]).toEqual([0, ""]);
   expect(loadApproval(t.f, REF, "A")).toMatchObject({ decision: "approved", acceptedByYes: [{ kind: "gold" }] });
 });
@@ -324,7 +326,7 @@ test("the to-dos Gate B records as seen are all on screen before the popup asks 
   approveShown(t.f, REF);
   await advance(t.f, REF, { runner: new ScriptedRunner("lookalikes") });
   expect(now()).toMatchObject({ stage: "gate_b", status: "gate" });
-  const { screens, asked } = await popup(24, (q) => (q.includes("enter for more") ? "" : q.startsWith("type approve") ? "approve" : q.startsWith("Publish without") ? "without" : q.startsWith("Reason") ? "The client will check these rows by hand" : "y"));
+  const { screens, asked } = await popup(24, (q) => (q.includes("enter for more") ? "" : q.startsWith("type approve") ? "approve" : q.startsWith("Publish without") || q.includes("Type without") ? "without" : q.includes("no standards") ? "no standards" : q.startsWith("Reason") ? "The client will check these rows by hand" : "y"));
   for (const s of screens) expect(s.length).toBeLessThan(24);
   const first = asked.findIndex((q) => q.startsWith("type approve"));
   expect(asked.slice(first).filter((q) => q.includes("enter for more")).length).toBeGreaterThan(0);
@@ -370,10 +372,11 @@ describe("a saved audience someone else changes", () => {
   const saved = () => (clay("audiences", "get", id).filter as Raw).items[0].value;
   const colleague = (value: number) => clay("audiences", "update", id, "--filter", JSON.stringify(employees(value)));
   /** The plan changes "Big accounts" from over 200 employees to over 100. */
+  const NAME = "Big \u202eaccounts\u001b[2J";
   async function changes() {
     t = await factoryAtGateA();
-    id = clay("audiences", "create", "--entity-type", "companies", "--name", "Big accounts", "--description", "the client's own", "--filter", JSON.stringify(employees(200))).id;
-    edit("prereqs.json", (p) => ({ ...p, audiences: [...p.audiences, { id, entityType: "companies", name: "Big accounts", description: "the client's own", query: "count from companies where employees > 100", filter: employees(100) }] }));
+    id = clay("audiences", "create", "--entity-type", "companies", "--name", NAME, "--description", "the client's own", "--filter", JSON.stringify(employees(200))).id;
+    edit("prereqs.json", (p) => ({ ...p, audiences: [...p.audiences, { id, entityType: "companies", name: NAME, description: "the client's own", query: "count from companies where employees > 100", filter: employees(100) }] }));
     previewAudienceChanges(t.f, now());
     const ask = list().asks.find((a) => a.kind === "audience")!;
     expect(ask.text).toContain("GreaterThan 200");
@@ -387,6 +390,8 @@ describe("a saved audience someone else changes", () => {
     expect(said).toContain("Someone changed the saved audience");
     expect(said).toContain("GreaterThan 5000");
     expect([saved(), loadApproval(t.f, REF, "A")]).toEqual([5000, null]);
+    // A name is Clay's text: nothing in it acts on the terminal.
+    expect(said).not.toMatch(/[\u001b\u202e\u200b]/);
     const pasted = gw(...argv(commandIn(said)).slice(1), "--no-run");
     expect([pasted.code, pasted.err]).toEqual([0, ""]);
     expect(saved()).toBe(100);

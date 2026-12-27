@@ -23,7 +23,8 @@ import { onboardClient, pinWorkspace } from "../core/onboard.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { notLiveYet, owedLines, owedTodos } from "../core/owed.ts";
 import { BUILT_GRAPH } from "../core/built-graph.ts";
-import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, loadReading, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { appendEvent, assertNotRetired, listPlays, listPlaysWithProblems, loadPlay, parseRef, type PlayRef, playDir, readEvents, readingLines, refString, resolveRef } from "../core/play.ts";
+import { currentReading } from "../core/reading.ts";
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, assumedAnswers, assumedLine, changeAssumed, loadQuestions, openQuestions, takesDefault } from "../core/questions.ts";
 import type { FactoryConfig, PlayState, StageId } from "../core/schemas.ts";
 import { AGENT_STAGES } from "../core/schemas.ts";
@@ -206,7 +207,8 @@ Decide
       Test runs are sized from what earlier ones cost
       --expect <hash>: approve only the review gw show printed; refuses, naming
       what changed, if the files moved since or (B) Clay shows other steps.
-      Without it, B counts the last review somebody opened
+      Without it, B counts the last review somebody opened, and refuses once,
+      showing it, if nobody did
   gw reject <client>/<play> --gate A|B --comment "what to change"
         [--approve [--as-is] | --to <stage>] [--rows <ids>]
         [--not-a-secret] [--no-run | --detach] [--json]
@@ -633,7 +635,7 @@ function stageArg(v: string | undefined): StageId | undefined {
  */
 const cleanFields = (pairs: Array<[string, string | null | undefined]>, width: number) => fields(pairs.map(([k, v]) => [oneLine(k), v && oneLine(v)]), width);
 /** "does: finds lookalikes" as a label and its value. */
-const readingPairs = (r: NonNullable<ReturnType<typeof loadReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
+const readingPairs = (r: NonNullable<ReturnType<typeof currentReading>>) => readingLines(r).map((l): [string, string] => [l.slice(0, l.indexOf(":")), l.slice(l.indexOf(":") + 1)]);
 
 function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   const play = loadPlay(f, ref);
@@ -657,14 +659,11 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   const full = !gate || details;
   // Read once: what is printed below, its hash and the command that approves it all come from this.
   const opened = gate ? gateReview(f, ref, gate) : null;
-  const found = boundTo(forReader(nextStep(f, play, run)), gate === "A" ? opened?.hash : null);
+  const found = boundTo(forReader(nextStep(f, play, run)), opened?.hash);
   const next = !replan && opened?.list && (found.action === "approve_gate" || found.action === "rule") ? { ...found, command: gateACommand(play, opened.list.asks, opened.hash) } : found;
   say(bold(oneLine(showHeadline(play, width, replan, run))));
   say("");
   // The next step's own approval, with every flag this gate asks for: a bare one would be refused as pasted.
-  let reviewed: string | undefined;
-  /** An approval of Gate B names the review printed here: without its hash it is about whichever was opened last. */
-  const withHash = (command: string) => (reviewed && command.startsWith("gw approve ") ? `${command} --expect ${reviewed}` : command);
   const approval = [next, ...(next.alternatives ?? [])].find((n) => n.command?.startsWith("gw approve "))?.command;
   const priced = creditEstimate(f, play);
   const estimate = priced?.source === "draft" ? `${creditsShort(priced)} estimated` : creditsShort(priced);
@@ -705,7 +704,7 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     for (const c of replan.checks) say(red(block(`- ${c}`, "  ")));
     say(dim(block(`replan: ${forPerson(replan.command)}  (back to ${stageDef(replan.to).title}; put any rulings you've already made in --comment)`, "")));
   }
-  const reading = loadReading(f, ref);
+  const reading = currentReading(f, ref);
   if (full && reading) {
     say(`\n${bold("reading:")}\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
   }
@@ -728,13 +727,12 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
   for (const x of stopped) say(block(`needs a human: ${x.id}: ${x.text}${x.earlier ? " (raised on an earlier draft and still unruled)" : ""}`, ""));
   if (gate) {
     const hash = opened?.hash;
-    if (gate === "B") reviewed = hash;
     if (full || interrupted || replan || open.length || stopped.length) say("");
     for (const row of rowsOf(gateLines(gateBlock(f, play, gate, opened), details ? "all" : "decide").map(painted), width)) say(row);
     say("");
     if (isGateApproved(f, ref, gate)) say(`gate ${gate} approved: true`);
     if (hash) say(dim(`gate ${gate} hash ${hash}`));
-    if (gate === "B" && hash && !replan && approval && approval !== next.command) say(dim(`approve with: ${forPerson(approval)} --expect ${hash}`));
+    if (gate === "B" && hash && !replan && approval && approval !== next.command) say(dim(`approve with: ${forPerson(approval)}`));
   } else if (existsSync(join(playDir(f, ref), "published.json"))) {
     const owed = [...owedLines(f, play), ...laterLines(f, play)];
     if (owed.length) say("");
@@ -752,14 +750,14 @@ function cmdShow(f: Factory, io: Io, ref: PlayRef, details = false): number {
     for (const e of last.errors) detail.push(...wrap(oneLine(`error: ${e}`), width, "    "));
   }
   if (next.reason) detail.push(...wrap(oneLine(`why this next step: ${next.reason}`), width, "  "));
-  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${withHash(forPerson(a.command))}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
+  for (const a of next.alternatives ?? []) if (a.command) detail.push(...wrap(oneLine(`or: ${forPerson(a.command)}`), width, "  "), ...(a.reason ? wrap(oneLine(`(${a.reason})`), width, "      ") : []));
   if (!full) {
-    for (const a of next.alternatives ?? []) if (a.command) say(dim(block(`or: ${withHash(forPerson(a.command))}`, "")));
+    for (const a of next.alternatives ?? []) if (a.command) say(dim(block(`or: ${forPerson(a.command)}`, "")));
     say(dim(block(`every check, setting and id: gw show ${refString(ref)} --details · the files: ${playDir(f, play)}`, "")));
   } else if (detail.length) say(`\n${dim("detail:")}\n${detail.map((l) => dim(l)).join("\n")}`);
   if (full && next.review?.length) say(`\nreview in ${playDir(f, play)}: ${next.review.join(", ")}`);
-  const step = humanNext(play, next, "show");
-  if (step) say(`${!full || detail.length || next.review?.length ? "" : "\n"}${fittedNext({ ...step, command: withHash(step.command) }, width)}`);
+  const step = humanNext(play, next, "review");
+  if (step) say(`${!full || detail.length || next.review?.length ? "" : "\n"}${fittedNext(step, width)}`);
   return 0;
 }
 
@@ -1548,7 +1546,7 @@ async function main(argv: string[], io: Io): Promise<number> {
       }
       const open = openQuestions(q);
       io.print(bold(open.length ? `${r}: ${open.length} question${open.length === 1 ? "" : "s"} waiting on you${q.round ? ` (Clarify round ${q.round})` : ""}` : `${r}: every question is answered`));
-      const reading = loadReading(f, ref);
+      const reading = currentReading(f, ref);
       if (reading) {
         io.print(`\nHow the agent read your idea:\n${cleanFields(readingPairs(reading), width - 2).replace(/^/gm, "  ")}`);
         io.print(dim(`  wrong? gw answer ${r} reading "what it should be"`));
@@ -2104,7 +2102,7 @@ async function clientCommand(f: Factory, p: Parsed, need: ReturnType<typeof need
     const { ttyAsker } = await import("./tty.ts");
     const asker = process.stdin.isTTY ? ttyAsker() : undefined;
     try {
-      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker?.question });
+      await clientLogin(f, cid, { workspace: p.str("workspace"), yes: p.bool("yes"), ask: asker && ((q) => asker.question(q)) });
     } finally {
       asker?.close();
     }

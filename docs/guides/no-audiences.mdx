@@ -153,6 +153,7 @@ gw answer initech/lookalikes-csv --defaults       # waits at Plan for the "custo
 printf 'domain\nacme.com\nnorthbeam.io\n' > customers.csv
 gw client suppression initech customers --csv customers.csv --yes    # → Gate A
 gw approve initech/lookalikes-csv --gate A --waive-gold "practice run"
+gw show initech/lookalikes-csv                    # the Gate B review
 gw approve initech/lookalikes-csv --gate B --accept-unverified "practice run" --ack-no-standards
 ```
 

@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
-import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
+import { type ApprovalComment, applyAutoApprove, approvalPath, approvalWords, correctReading, currentApproval, decideGate, gateApprovalProblem, gateReview, loadApproval, pendingRulings, ReadingConfirmed, reopenGate, WordsRefused, setAside } from "../src/core/gates.ts";
 import { acquireLease } from "../src/core/lease.ts";
 import { listInbox } from "../src/core/inbox.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } from "../src/core/play.ts";
@@ -160,9 +160,10 @@ test("as-is: several exact yeses on one line are a yes; one part that isn't on t
 
 test("as-is: at Gate B every other comment publishes nothing, writes nothing, and prints both commands", async () => {
   await atGateB();
+  gateReview(t.f, REF, "B"); // they were shown it, which reads Clay; refusing their words doesn't
   const calls = clayCalls();
   for (const comment of NOT_YES) {
-    const said = refusal(() => decideShown(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
+    const said = refusal(() => decideGate(t.f, REF, { gate: "B", decision: "approved", comment, ...TWIN }));
     expect([comment, said]).toEqual([comment, expect.stringMatching(/^Nothing was approved: ".*" isn't a plain yes, and approving publishes the draft right away\./)]);
     expect([comment, said]).toEqual([comment, expect.stringMatching(/ --as-is\. To send it back with your words: .*gw reject acme\/p-01 --gate B /)]);
     // A rejection has to say something: words that don't aren't printed as a command that would be refused.

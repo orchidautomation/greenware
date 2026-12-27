@@ -18,10 +18,11 @@ import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { NAMES_NO_RISK, planRisks } from "./plan-risks.ts";
 import { recordedLiveSiblings } from "./live-workflows.ts";
 import { planSends, type PlanSends, type PlanStep } from "./plan-sends.ts";
-import { loadReading, playDir, refString, type Reading } from "./play.ts";
+import { playDir, refString, type Reading } from "./play.ts";
 import { nothingHandedOff, nothingReachedARep, repsGateLines, someHeld, trustsListLine } from "./play-reps.ts";
 import { assumedAnswers, changeAssumed, loadQuestions } from "./questions.ts";
 import { readinessWarning } from "./readiness.ts";
+import { currentReading } from "./reading.ts";
 import { oneLine } from "./reasons.ts";
 import { loadRequirements, type RequirementsFile } from "./requirements.ts";
 import {
@@ -280,14 +281,14 @@ function answersAtA(x: GateAFacts): BlockLine[] {
   const says: BlockLine[] = [
     ...(settled ? [line("Not asked, because the plan keeps your answer from Clarify:"), ...settled.lines.map((l) => line(l, "info", 1)), line(settled.change, "dim", 1)] : []),
     ...(kept.length ? [line(`Kept from your earlier approval: ${kept.map((k) => k.text).join("; ")}`)] : []),
-    ...(accepts.length ? [line("Approving also accepts:"), ...accepts.map((a) => line(a.what, "info", 1))] : []),
+    ...(accepts.length ? [line("Approving also accepts:"), ...accepts.map((a) => line(a.what, a.kind === "field_budget" ? "warn" : "info", 1))] : []),
     ...(x.guesses.length ? [line(`Approving accepts ${x.guesses.length === 1 ? "this guess, which" : `these ${x.guesses.length} guesses, which`} nobody confirmed:`), ...[...x.guesses].sort((a, b) => weight(a) - weight(b)).map((y) => line(`${stop(y.need)}: ${stop(y.taken)}${y.decides.length ? ` (decides: ${y.decides.map(stop).join("; ")})` : ""}`, weight(y) === 0 ? "warn" : "info", 1))] : []),
     ...(x.assumed.length ? [line(`Approving keeps ${x.assumed.length === 1 ? "this answer" : `these ${x.assumed.length} answers`}, which you didn't type:`), ...x.assumed.map((y) => line(`${y.id} ${/[?.!:]$/.test(y.question) ? y.question : `${y.question}:`} ${y.answer} (${y.by})`, "info", 1)), ...(x.changeAssumed ? [line(`To change one: ${x.changeAssumed}`, "dim", 1)] : [])] : []),
     ...taken(g.creates.signals.filter((l) => l.tone !== "dim")),
   ];
   const made = g.creates.creates.length && x.workflow ? /^\s*(\d+) field/.exec(g.creates.creates[1]?.text ?? "") : null;
   const saved = made ? /^\s*(\d+) saved audience/.exec(g.creates.creates[2]?.text ?? "") : null;
-  if (made && saved) says.push(line(`Approving creates ${plural(Number(made[1]), "field")} and ${plural(Number(saved[1]), "saved audience")} in the client's Clay workspace`));
+  if (made && saved && Number(made[1]) + Number(saved[1])) says.push(line(`Approving creates ${plural(Number(made[1]), "field")} and ${plural(Number(saved[1]), "saved audience")} in the client's Clay workspace`));
   if (!asks.length) lines.push(line(says.length || (x.sends && !x.sends.nothing) ? "No question to answer. Approving says yes to all of the above and to what stands here." : "Gate A needs nothing from you but your approval."));
   return [...lines, ...says];
 }
@@ -653,7 +654,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     const plan = readPlanSends(f, play);
     const estimated = creditEstimate(f, play);
     return {
-      gate, ref, where: whereOf(f, play), job: loadReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
+      gate, ref, where: whereOf(f, play), job: currentReading(f, play)?.job ?? null, isFunction: buildsFunction(play.deliverable), report: gateBReport(f, play, opened?.steps), goLive: goLiveOf(dir), measured: measuredCredits(f, play), planned: plan?.outside ?? [],
       cost: { measured: measuredLine(f, play), spent: spentLine(f, play), others: othersLine(f, play), signals: signalPrices(f, play, "B"), estimate: estimated && estimated.source === "draft" ? creditsShort(estimated) : null },
       siblings: play.deliverable === "workflow" ? recordedLiveSiblings(f, play) : [],
       overCap: costCapWarnings(f, play),
@@ -687,7 +688,7 @@ export function gateFacts(f: Factory, play: PlayState, gate: "A" | "B", opened?:
     // gateACreates says that prereqs.json can't be read
   }
   return {
-    gate, ref, where: whereOf(f, play), idea: play.idea, reading: loadReading(f, play), workflow: play.deliverable === "workflow", runs: runsOf(play),
+    gate, ref, where: whereOf(f, play), idea: play.idea, reading: currentReading(f, play), workflow: play.deliverable === "workflow", runs: runsOf(play),
     sends: readPlanSends(f, play), counts: play.deliverable === "workflow" ? loadCutCounts(dir) : [],
     cost: estimate ? { ...estimate, ...base } : { perRun: null, ...base },
     goLive: goLiveOf(dir), words: [...partOf(dir, "spec.md", "Goal", "The goal, as spec.md writes it"), ...partOf(dir, "plan.md", "Cost estimate", "The planner's notes on cost (plan.md)")],
@@ -721,6 +722,18 @@ export function blockLines(b: GateBlock, part: "decide" | "details" | "all" = "a
     ...(part === "details" ? [] : [{ text: b.title, tone: "heading" as const }, ...(b.where.text ? [{ text: b.where.text, tone: TONES[b.where.severity] }] : []), ...b.sections.flatMap(sectionLines)]),
     ...(part === "decide" ? [] : b.details.flatMap(sectionLines)),
   ];
+}
+
+/**
+ * What an agent has to say out loud before it asks for a yes: every marked line, and every planned step that wasn't
+ * built. The same lines as on the screen, whole; one that hangs under a plain line carries that line first.
+ */
+export function gateWarnings(b: GateBlock): string[] {
+  return [...b.sections, ...b.details].flatMap((s) => s.lines.flatMap((l, i) => {
+    if (l.severity !== "bad" && l.severity !== "warn" && !(s.id === "unbuilt" && l.indent)) return [];
+    const over = s.lines.slice(0, i).reverse().find((x) => (x.indent ?? 0) < (l.indent ?? 0));
+    return [`${over && over.severity === "info" ? `${over.text.replace(/:$/, "")}: ` : ""}${l.text}`];
+  }));
 }
 
 /** Beside a prompt, once the block has been read: what a yes does or rests on, and where its marked lines stand. */
