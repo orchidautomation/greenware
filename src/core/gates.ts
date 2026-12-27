@@ -8,7 +8,7 @@ import { nowIso, readJson, sha256, writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { clientDir, type Factory, FactoryError, loadClient } from "./factory.ts";
 import { appendEvent, assertNotRetired, loadPlay, type PlayRef, playDir, readEvents, refString, savePlay, setStatus } from "./play.ts";
-import { repsReadBack, repsRuling } from "./play-reps.ts";
+import { noteApprovedList, repsReadBack, repsRuling, takeOffNeeded } from "./play-reps.ts";
 import { clayList } from "./fix-list.ts";
 import { revertGoLive, untestedValues } from "./golive-publish.ts";
 import { refusedDraft } from "./publish-refusal.ts";
@@ -309,6 +309,7 @@ function readReview(f: Factory, ref: PlayRef, gate: "A" | "B"): { review: GateRe
   const play = loadPlay(f, ref);
   const waits = gate === "B" && play.stage === "gate_b" && play.status === "gate";
   if (waits && (process.env.GW_STAGE || process.env.GW_PLAY)) throw new FactoryError("A stage can't open a gate's review: nobody reads what it prints.");
+  takeOffNeeded(f, play);
   keepSpent(f, ref); // what this review counts is on record from here on
   const files = readGate(f, ref, gate);
   const opened = waits ? openSteps(f, play, files.hash) : null;
@@ -1681,7 +1682,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   const reps = gate === "A" ? repsReadBack(f, state, withAsIs) : null;
   const inFull = (line: string) => (reps ? line.replaceAll(reps.answer, reps.inFull) : line);
   const told = back.map((x) => {
-    if (reps && x.name === reps.name) return `${x.question} ${reps.reads}`;
+    if (reps && x.name === reps.name) return `${x.question} → the client's rep list`;
     const pick = withAsIs.picked.get(x.name);
     if (!pick) return `${x.question} → "${x.ruling}"`;
     const which = pick.recommended ? "the recommended option" : pick.action === "later" ? "for after go-live" : "not the recommended option";
@@ -1690,8 +1691,8 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
   }).join("; ");
   const own = back.some((x) => !withAsIs.picked.has(x.name) && !asRecommended(withAsIs.answers.get(x.name) ?? ""));
   const why = toConfirm
-    ? `Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
-    : `Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
+    ? `${reps ? `${reps.reads}. ` : ""}Nothing was approved yet: Build would be told exactly this${own ? ", in your words" : ""}, and ${approvingDoes(state, gate) === "starts Build right away" ? "would start right away" : `approving ${approvingDoes(state, gate)}`}: ${told}. Approve only if that says what should happen.${still}`
+    : `${reps ? `${reps.reads}. ` : ""}Nothing was approved: "${sorted.refused.join("; ")}" ${isnt}, and approving ${approvingDoes(state, gate)}.${still}`;
   const vague = classifyReply(words) === "vague" ? `${WHAT_IS_WRONG} ` : "";
   const what = canStand
     ? withAsIs.rulings.length ? "with your rulings going to Build and any other words only on record" : "with your words on record and changing nothing"
@@ -2590,6 +2591,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
     const stuck = undoAudienceUpdates?.();
     throw stuck ? new FactoryError(`${e instanceof Error ? e.message : String(e)} ${stuck}`) : e;
   }
+  if (d.gate === "A" && d.decision === "approved") noteApprovedList(f, state);
   tellDecision(f, ref, approval, { ledger: ledger.length ? ledger : undefined, asIs: (Array.isArray(d.asIs) ? d.asIs.length > 0 : d.asIs) || undefined, to: d.to, rows: rows.length ? rows : undefined });
   if (without.length) d.report?.(`Goes ahead without past results, in your words: "${oneLine(waiveGold!)}". Gate B shows this and asks you for a reason before it publishes.`);
   // Without a hash nobody said which review they read, so the answer does.

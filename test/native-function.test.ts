@@ -12,6 +12,7 @@ import { decideGate } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { gateReplan, replanLines } from "../src/core/gate-replan.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, readEvents } from "../src/core/play.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { setStandard } from "../src/core/standards.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
@@ -62,6 +63,28 @@ test("Build rejects an ordinary workflow, an absent group, or a group from anoth
   expect(p).toMatchObject({ stage: "build", status: "manual" });
   expect(p.attempts.slice(-2).every((a) => a.errors.some((e) => e.includes("created by this play")))).toBe(true);
   expect(existsSync(file(ref, "snapshot.json"))).toBe(false);
+});
+
+test("Gate B says what a function that sends uses for who gets it (ORCHID-772)", async () => {
+  t = tempFactory({ gold: true });
+  const ref = await atBuild();
+  const sends: Runner = { name: "sends", async runStage(ctx) {
+    const built = await runner.runStage(ctx);
+    const b = json(ref, "build.json");
+    const call = (...args: string[]) => clayx(args, { factory: t.f, play: ref, stage: "build", client: loadClient(t.f, "acme"), mode: "twin" }).json as { nodes: { id: string; incomingEdges: { sourceNode: string }[] }[] };
+    const graph = () => call("workflows", "graph", "get", b.workflowId, "--mode", "full");
+    const [first, second] = b.nodes as { id: string; name: string }[];
+    const trigger = graph().nodes.find((n) => n.id === first!.id)!.incomingEdges[0]!.sourceNode;
+    call("workflows", "nodes", "update", b.workflowId, second!.id, "--input", JSON.stringify({
+      nodeType: "tool", name: second!.name, inputSchema: { type: "object", properties: { to: { type: "string", sourceNodeId: trigger, sourcePath: "$.owner_email" } } }, incomingEdges: [{ sourceNode: first!.id }],
+      tools: [{ toolType: "clay_action", actionKey: "slack-send-message-to-dm", actionPackageId: "ad402586-6ea0-418c-8f42-3eae964728e9", inputMappingConfig: { recipientType: { type: "static", value: "email" }, recipient: { type: "reference", expression: "{{to}}" }, summary: { type: "static", value: "An account to review" } } }],
+    }));
+    graph();
+    return built;
+  } };
+  const p = await advance(t.f, ref, { runner: sends, maxSteps: 2 });
+  expect(p.attempts.filter((x) => x.stage === "build").map((x) => x.outcome)).toEqual(["success"]);
+  expect(gateReviewLines(t.f, p, "B")).toContainEqual(expect.objectContaining({ text: expect.stringMatching(/^ {2}.+ → `recipient` = the record's owner \(`\$\.owner_email` of "the trigger"\)\. The plan doesn't say who gets it, and Greenware didn't check it\.$/), tone: "warn" }));
 });
 
 test("Verify turns malformed build.json and agent-reported passes without a real run into flawed attempts", async () => {

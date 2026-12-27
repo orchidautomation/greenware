@@ -4,20 +4,52 @@ import { ClayUnavailableError, clayx, isClayUnavailableExit } from "../clay/clay
 import { type Factory, FactoryError, loadClient } from "./factory.ts";
 import { nowIso, writeJson } from "./fsutil.ts";
 import { besideLive } from "./overlap.ts";
-import { type PlayRef, playDir } from "./play.ts";
+import { listPlays, loadPlay, type PlayRef, playDir, refString } from "./play.ts";
 import { snapshotOf } from "./snapshot.ts";
 
 /**
- * Publishing a play never replaces anything: a "change" play builds a new workflow while the old one stays
+ * Publishing a play never replaces anything: a play that is to change another builds a new workflow while the old one stays
  * live, and Greenware cannot unpublish (the Clay CLI has no such command). Gate B therefore lists the
  * client's other published workflows that look like the same job, and a person acknowledges each one.
  */
+export type LiveReason = "name" | "trigger" | "audience" | "named" | "unreadable";
 export interface LiveSibling {
   /** The workflow, or the play (`<client>/<play>`) that built it where a damaged file hides which it is. */
   id: string;
   name: string;
-  /** Why it looks like this play's workflow: the same name, the same trigger source, or built by a play that starts from the same audience, or that can't be compared because a file is damaged. */
-  reasons: Array<"name" | "trigger" | "audience" | "unreadable">;
+  /** Why it looks like this play's workflow: the same name, the same trigger source, built by a play that starts from the same audience, this play's idea names the play that published it, or it can't be compared because a file is damaged. */
+  reasons: LiveReason[];
+}
+
+/**
+ * The published plays of the same client that this play's idea names, with the workflow each published. Whatever the
+ * idea says of one ("change acme/p-01", "add Slack to acme/p-01", "like acme/p-01, for Canada"), it stays live next to
+ * this one, and only a person knows whether it should. An id with a number in it counts without the client too.
+ */
+export function namedPlays(f: Factory, ref: PlayRef): { ref: string; workflowId: string }[] {
+  const { idea } = loadPlay(f, ref);
+  return listPlays(f, ref.client).flatMap((play) => {
+    if (play.id === ref.id) return [];
+    const whole = (name: string) => `(?<![\\w./-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w/-])`;
+    const names = [`${ref.client}/${play.id}`, ...(/\d/.test(play.id) ? [play.id] : [])];
+    if (!new RegExp(names.map(whole).join("|"), "i").test(idea)) return [];
+    try {
+      const { workflowId } = JSON.parse(readFileSync(join(playDir(f, play), "published.json"), "utf8")) as { workflowId?: unknown };
+      return typeof workflowId === "string" ? [{ ref: refString(play), workflowId }] : [];
+    } catch {
+      return []; // not published
+    }
+  });
+}
+
+/**
+ * What a gate says of a published play that this one's idea names: approving replaces nothing. Gate A goes by the
+ * play's own record. Gate B goes by what Clay said when the play got there, and says nothing of one that is unpublished.
+ */
+export function namedLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
+  const live = gate === "B" ? recordedLiveSiblings(f, ref) : null;
+  const checked = gate === "B" && siblingsChecked(f, ref);
+  return namedPlays(f, ref).filter((x) => !checked || live!.some((s) => s.id === x.workflowId)).map((x) => `${x.ref} ${checked ? "is still live" : "was published"} (workflow ${x.workflowId}), and this play doesn't change or replace it: it builds a second workflow. ${x.ref} keeps running until you unpublish it in Clay. If this one is to replace it, do that before this one goes live, or both run`);
 }
 
 interface Listed {
@@ -80,6 +112,7 @@ export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string, other
 
   const triggersOf = (id: string) => (read(["workflows", "triggers", "list", "--workflow-id", id]) as { data?: unknown[] } | undefined)?.data ?? [];
   const mine = (read(["workflows", "get", workflowId]) as { name?: string } | undefined)?.name;
+  const named = new Set(namedPlays(f, ref).map((x) => x.workflowId));
   const mySources = new Set(triggerSources(triggersOf(workflowId)));
   const beside = besideLive(f, ref, others.map((w) => w.id));
   const found = others.flatMap((w) => {
@@ -88,6 +121,7 @@ export function liveSiblings(f: Factory, ref: PlayRef, workflowId: string, other
     if (mySources.size && triggerSources(triggersOf(w.id)).some((k) => mySources.has(k))) reasons.push("trigger");
     const why = beside.get(w.id);
     if (why) reasons.push(why);
+    if (named.has(w.id)) reasons.push("named");
     return reasons.length ? [{ id: w.id, name: w.name ?? w.id, reasons }] : [];
   });
   const hidden = [...beside].filter(([id]) => !others.some((w) => w.id === id));
@@ -102,9 +136,12 @@ export function liveSiblingsAtGateB(f: Factory, ref: PlayRef): LiveSibling[] {
 }
 
 export function describeSibling(s: LiveSibling): string {
-  const same = s.reasons.filter((why) => why !== "unreadable");
-  const why = [same.length ? `same ${same.join(" and ")}` : "", same.length < s.reasons.length ? "not compared: a file of one of the two plays is damaged" : ""].filter(Boolean).join("; ");
-  return `${s.id.includes("/") ? `the workflow of ${s.id}` : `${s.id} "${s.name}"`} (${why})`;
+  return `${s.id.includes("/") ? `the workflow of ${s.id}` : `${s.id} "${s.name}"`} (${whyListed(s.reasons)})`;
+}
+/** Why a workflow is listed, in words. */
+function whyListed(reasons: readonly LiveReason[]): string {
+  const same = reasons.filter((r) => r !== "named" && r !== "unreadable");
+  return [...(same.length ? [`same ${same.join(" and ")}`] : []), ...(reasons.includes("named") ? ["this play's idea names it"] : []), ...(reasons.includes("unreadable") ? ["not compared: a file of one of the two plays is damaged"] : [])].join("; ");
 }
 
 const LIVE_FILE = "live-workflows.json";
@@ -124,6 +161,15 @@ export function gateBLiveNote(f: Factory, ref: PlayRef): string {
   } catch (e) {
     writeJson(file, { checkedAt: nowIso(), error: (e as Error).message });
     return ` · ${(e as Error).message}`;
+  }
+}
+
+/** Whether gateBLiveNote got an answer from Clay. */
+function siblingsChecked(f: Factory, ref: PlayRef): boolean {
+  try {
+    return Array.isArray((JSON.parse(readFileSync(join(playDir(f, ref), LIVE_FILE), "utf8")) as { siblings?: unknown }).siblings);
+  } catch {
+    return false;
   }
 }
 
