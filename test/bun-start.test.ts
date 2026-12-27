@@ -387,6 +387,8 @@ const STARTS_IN: Record<string, string> = {
   "src/cli/main.ts: spawnSync(argv[0]!)": "cwd",
   "src/cli/start.ts: spawnSync(argv[0]!)": "cwd",
   "src/tui/main.tsx: spawn(argv[0]!)": "cwd",
+  // sh, for stty on a play's window: a folder no stage can write to, since the window itself runs in the play's.
+  'src/herdr/no-suspend.ts: spawnSync("sh")': '"/"',
   // gw update: the install it updated.
   "src/cli/update.ts: run(cmd!)": "dir",
   "src/cli/update.ts: spawnSync(s.argv[0]!)": "s.cwd",

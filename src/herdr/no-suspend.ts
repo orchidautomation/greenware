@@ -3,7 +3,7 @@ import { isatty } from "node:tty";
 
 /** Run a stty line on this process's terminal. Not stopped itself, also where a window runs in the background of its shell. */
 function stty(line: string): string | null {
-  const r = spawnSync("sh", ["-c", `trap '' TTOU TSTP; ${line}`], { stdio: ["inherit", "pipe", "ignore"], encoding: "utf8", timeout: 5000 });
+  const r = spawnSync("sh", ["-c", `trap '' TTOU TSTP; ${line}`], { cwd: "/", stdio: ["inherit", "pipe", "ignore"], encoding: "utf8", timeout: 5000 });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
