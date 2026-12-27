@@ -6,11 +6,12 @@ import { afterAll, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { unknownCost } from "../src/core/credits.ts";
 import { advance } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { exportCommands } from "../src/core/gate-b-ways.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { decideGate, gateHash, loadApproval } from "../src/core/gates.ts";
 import { boundTo, nextStep, showFirst, waysOf } from "../src/core/next.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -88,6 +89,8 @@ function play(checks: Checks, todos: Todos, standards: boolean): Factory {
     // A value owed beside the to-do: written in at the gate, because the sample plan has no step to hold one.
     const p = join(playDir(f, REF), "prereqs.json");
     writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, "utf8")), external: [ORG, CHANNEL] }));
+    // Gate A covered it, as it does when the plan had it from the start.
+    writeSignedRecord(f, join(playDir(f, REF), "approvals", "A.json"), "approval", { ...loadApproval(f, REF, "A")!, artifactHash: gateHash(f, REF, "A") });
   }
   if (todos === "none" || todos === "one") recordPersonTodoDone(f, REF, MOVES.key, { by: "dana" });
   if (todos === "none") recordPersonTodoDone(f, REF, ORG.key, { by: "dana" });

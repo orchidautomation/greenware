@@ -2222,7 +2222,7 @@ The reason you gave with `--accept-unverified` or `--accept-failed` contains wor
 gw: Gate B: nothing was approved, because the checks that --accept-unverified "Accepted without confirmation on real records: A2" names aren't the ones open now. Now A2, A3 are not confirmed on real records: 2/4 assertions unverified (A2, A3). If that is what you accept: gw approve acme/lookalikes-01 --gate B --accept-unverified "Accepted without confirmation on real records: A2, A3" --ack-no-standards --expect 4bdb7d13…
 ```
 
-The approve command that Gate B prints names exactly the checks you accept, and it counts only while those are the ones open. Verify ran again since it was printed, or a name in it was changed. Read the checks the message lists, then run the command it ends with if you accept those. `--accept-failed "Accepted although failed: …"` works the same way. A reason in your own words isn't compared with the list.
+The approve command that Gate B prints names exactly the checks you accept, and it counts only while those are the ones open. Verify ran again since it was printed, or a name in it was changed. Read the checks the message lists, then run the command it ends with if you accept those. The reason for failed checks, `Accepted although failed: A3`, works the same way. A reason in your own words isn't compared with the list.
 
 ### "Nothing was approved or sent back: --approve covers the Plan limit line only"
 
