@@ -454,7 +454,7 @@ export interface GateBReport {
   builtSteps: string[];
   /** Rulings made about earlier drafts, no longer shown as applying. */
   otherRulings: number;
-  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
+  coverage: { requiresAcceptance: boolean; requiresFailedAcceptance: boolean; unverifiedIds: string[]; failedIds: string[]; waivedHoldoutIds: string[]; notChecked?: { ids: string[]; because: string }; unverifiedHoldouts: Array<{ id: string; evidence: string }>; total: number; excusedHoldoutIds: string[]; holdoutsDecision: string | null } | null;
   /** Where the agent's prose (verification.md, audit.md) or contract.json disagrees with the engine's records. */
   mismatches: string[];
   /** Records that are missing or unreadable. */
@@ -524,7 +524,7 @@ export function gateBReport(f: Factory, ref: PlayState | PlayRef, steps?: DraftS
   if (verification.value && play && (play.deliverable === "workflow" || buildsFunction(play.deliverable))) {
     try {
       const c = gateBCoverage(f, ref);
-      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
+      coverage = { requiresAcceptance: c.requiresAcceptance, requiresFailedAcceptance: c.requiresFailedAcceptance, unverifiedIds: c.unverifiedIds, failedIds: c.failedIds, waivedHoldoutIds: c.waivedHoldoutIds, ...(c.notChecked ? { notChecked: c.notChecked } : {}), unverifiedHoldouts: c.unverifiedHoldouts, total: c.total, excusedHoldoutIds: c.excusedHoldoutIds, holdoutsDecision: c.holdoutsDecision ? holdoutsDecisionLine(c.holdoutsDecision) : null };
     } catch {
       coverage = null;
     }

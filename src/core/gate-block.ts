@@ -9,7 +9,7 @@ import { type Factory, loadClient } from "./factory.ts";
 import { type GateAList, gateAList } from "./gate-asks.ts";
 import { optionLabel } from "./gate-decisions.ts";
 import { type DraftSteps, draftStepLines, stepLine } from "./gate-steps.ts";
-import { holdoutsCoveredByDecision, openDecisions, ownNumbers, pendingRulings, type OpenDecision, wasReviewed } from "./gates.ts";
+import { holdoutsCoveredByDecision, openDecisions, ownNumbers, pendingRulings, type OpenDecision, notCheckedLine, wasReviewed } from "./gates.ts";
 import { GOLIVE_FILE, type GoLiveView, goLiveLines, loadGoLive } from "./golive.ts";
 import { type GoLiveChange, goLiveChange } from "./golive-changes.ts";
 import { profileDeparture } from "./icp.ts";
@@ -722,6 +722,7 @@ function risksAtB(x: GateBFacts, questioned: ReadonlyMap<string, string>): Block
     ...r.assertions.filter((a) => questioned.has(a.id)).flatMap((a) => checkLines(r, a, true, questioned.get(a.id))),
     ...audit.map((f) => line(`Audit ${f.id} ${f.severity === "needs_human" ? "needs you" : f.severity} (${f.area}): ${stop(f.finding)}${f.fix ? `. Its advice: ${f.fix}` : ""}`, f.severity === "blocker" ? "bad" : f.severity === "needs_human" || LAW.test(`${f.finding} ${f.fix ?? ""}`) ? "warn" : "info")),
     ...(r.coverage?.holdoutsDecision ? [line(`${r.coverage.holdoutsDecision} (holdout ${r.coverage.excusedHoldoutIds.join(", ")} not passed)`, "warn")] : []),
+    ...(r.coverage?.notChecked ? [line(notCheckedLine(r.coverage.notChecked), "warn")] : []),
     ...r.accepted.map((a) => line(`accepted by a person: ${a.text}`, "warn")),
     ...r.underRuling.flatMap((a) => [line(`${a.finding} didn't stop the play: ${a.text}`, "warn"), line(`under your earlier ruling ${a.ruling}`, "warn", 1)]),
     ...r.sentToBuild.map((a) => line(`sent to Build on a person's ruling, not confirmed fixed by a later passing run: ${a.text}`, "warn")),

@@ -273,6 +273,9 @@ test("gates: after an Esc nothing typed before it is approved, however fast the 
     p.type(keys);
     await Bun.sleep(200);
     p.type("\r");
+    await Bun.sleep(200);
+    // What is left on the line is nothing, and a blank Enter only asks again.
+    p.type("s\r");
     expect([keys, await p.ended()]).toEqual([keys, 0]);
     undecided();
   }
@@ -287,7 +290,7 @@ test("gates: after an Esc nothing typed before it is approved, however fast the 
   await p.says("Not sent: an Esc or Alt key came before that Enter. Type it again");
   p.type("\r");
   await Bun.sleep(900);
-  p.type("\r");
+  p.type("s\r");
   expect(await p.ended()).toBe(0);
   undecided();
 });
