@@ -92,6 +92,8 @@ const go = async (part: "b" | "c", io = person(), waits: Partial<Waits> = {}, mo
 const saved = (): Report => JSON.parse(readFileSync(join(out, "results.json"), "utf8"));
 const verdicts = () => Object.fromEntries(saved().results.map((r) => [r.id, r.verdict]));
 const why = (id: string) => saved().results.find((r) => r.id === id)!.why;
+/** For a B10 that should have passed: why it didn't, and every command that failed. */
+const notPassed = () => saved().results.filter((r) => r.id === "B10" || r.ran.some((x) => x.exitCode !== 0)).map((r) => `${r.id} ${r.verdict}: ${r.why} ${r.ran.filter((x) => x.exitCode !== 0).map((x) => `[${x.command}: exit ${x.exitCode}, ${x.answer}]`).join(" ")}`).join("\n");
 const sent = (word: string) => (read().calls as string[][]).filter((c) => c.join(" ").includes(word));
 
 test("nothing is sent until a person types the client's name, and never to another workspace", async () => {
@@ -467,7 +469,7 @@ test("one check of Part B can run alone, and a no or a stop keeps what this comm
   // B10 alone has nothing to compare, and says so.
   const balance = await go("b", person(), {}, ["--only", "B10"]);
   expect(balance.io.screen).toContain("Not run: B10 compares the balance before and after the other checks, and none of them sent anything.\n  The result from ");
-  expect(verdicts().B10).toBe("pass");
+  expect(verdicts().B10, notPassed()).toBe("pass");
 
   // A result from another commit is never kept.
   writeFileSync(join(out, "results.json"), JSON.stringify({ ...saved(), results: all.map((r) => ({ ...r, commit: "0123456789ab" })) }));
@@ -503,7 +505,7 @@ test("B10 speaks for every run on this commit: a charge stays until all of Part 
   await go("b", person([[/claygents/, "no"]]));
   expect(verdicts().B10).toBe("fail");
   const whole = await go("b");
-  expect([whole.code, verdicts().B10, saved().balance!.length]).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
+  expect([whole.code, verdicts().B10, saved().balance!.length], notPassed()).toEqual([verdicts().B9 === "pass" ? 0 : 3, "pass", 1]);
 });
 
 const reads = () => sent("credits balance").length;
@@ -558,7 +560,7 @@ test("a free first run never covers a later one that spends, whatever is answere
   // Run 2 spends, and everything after its queries is a no.
   clay();
   await go("b");
-  expect(verdicts().B10).toBe("pass");
+  expect(verdicts().B10, notPassed()).toBe("pass");
   then({ queryCost: 2 });
   const second = await go("b", yesOnly(QUERIES));
   expect([second.code, verdicts().B10, why("B10")]).toEqual([1, "fail", expect.stringContaining("by its own answers to them.")]);
@@ -600,7 +602,7 @@ test("B10 reads the balance after a stop too, and an unknown one is never a pass
   ] as const) {
     clay();
     await go("b");
-    expect(verdicts().B10).toBe("pass");
+    expect(verdicts().B10, notPassed()).toBe("pass");
     writeFileSync(state, JSON.stringify({ ...read(), calls: [], is }));
     const { code } = await go("b", person(), {}, ["--only", "B1"]);
     expect([is, code !== 0, verdicts().B10, why("B10")]).toEqual([is, true, "couldn't tell", expect.stringContaining(`${says}, so whether it spent anything is unknown. Run all of Part B again`)]);

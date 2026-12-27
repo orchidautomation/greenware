@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Factory } from "./factory.ts";
 import { readJson } from "./fsutil.ts";
-import { costOf, creditsSpent, type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
+import { costOf, creditLimit, creditsSpent, type MeasuredCredits, measuredRuns, readMeter } from "./meter.ts";
 import { pipelineFor } from "./pipeline.ts";
 import { loadPlay, type PlayRef, playDir } from "./play.ts";
 import { type AuditRecord, Contract } from "./schemas.ts";
@@ -119,13 +119,25 @@ export function creditEstimate(f: Factory, ref: PlayRef): CreditEstimate | null 
 
 const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** That nobody knows what a run costs, and why: each place gw looks for a figure, and what it found there. */
+export function unknownCost(f: Factory, ref: PlayRef, e: CreditEstimate | null = creditEstimate(f, ref)): string {
+  if (e?.problem) return creditsShort(e);
+  const why = [
+    "no whole test run has finished",
+    readSnapshot(f, ref).snap ? (e?.source === "draft" ? "Clay's estimate of the draft leaves out its data credits" : "Clay gave no estimate of the draft") : "there is no draft yet for Clay to estimate",
+    planText(f, ref).trim() ? "the plan gives no figure" : "there is no plan yet",
+  ];
+  return `cost per run not known: ${why.slice(0, -1).join(", ")}, and ${why.at(-1)}`;
+}
+
 /** `18.2/run measured (7.2 data + 11 action, 5 runs)`, `~18/run (7 data + 11 action)` or `~40/run planned`; "?" for an unknown part. */
 export function creditsShort(e: CreditEstimate | null): string {
-  if (!e) return "~?/run";
-  if (e.problem) return `~?/run (${e.problem})`;
+  if (!e) return "cost per run not known";
+  if (e.problem) return `cost per run not known (${e.problem})`;
   const parts = `${e.data ?? "?"} data + ${e.action === null ? "no" : e.action} action`;
   if (e.source === "measured") return `${e.total}/run measured (${parts}, ${plural(e.runs ?? 0, "run")})`;
-  const lead = `${e.atLeast ? "at least " : ""}~${e.total ?? "?"}/run`;
+  if (e.total === null) return `cost per run not known (${parts})`;
+  const lead = `${e.atLeast ? "at least " : ""}~${e.total}/run`;
   if (e.source === "plan") return `${lead} planned`;
   return `${lead} (${parts}${e.atLeast ? "; per-item floor, the graph fans out" : ""})`;
 }
@@ -133,7 +145,8 @@ export function creditsShort(e: CreditEstimate | null): string {
 /** What the play's tests have spent against the limit, and how much of that is assumed because Clay hasn't shown it. */
 export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed: number; runs: number; others: { runs: number; credits: number }; metered: number } {
   const meter = readMeter(f, ref, f.config.clay);
-  const { spend } = loadPlay(f, ref);
+  const play = loadPlay(f, ref);
+  const { spend } = play;
   const s = creditsSpent(meter, spend, f.config.maxCreditsPerPlay);
   const metered = new Set([...spend.countedRuns, ...[...meter.runs.values()].filter((r) => r.kind && costOf(r.cost) > 0).map((r) => r.runId)]).size;
   return { metered, total: round(s.total), assumed: round(s.assumed), runs: s.runs.length + s.unnamed, others: { runs: s.others.runs, credits: round(s.others.credits) } };
@@ -142,7 +155,7 @@ export function spentCredits(f: Factory, ref: PlayRef): { total: number; assumed
 /** `8 of 500 credits`, plus `, 4 of them assumed for 1 run whose cost Clay hasn't shown` when any is. */
 export function spentLine(f: Factory, ref: PlayRef): string {
   const s = spentCredits(f, ref);
-  return `${s.total} of ${f.config.maxCreditsPerPlay} credits${s.assumed ? `, ${s.assumed} of them assumed for ${plural(s.runs, "run")} whose cost Clay hasn't shown` : ""}`;
+  return `${s.total} of ${creditLimit(f, loadPlay(f, ref))} credits${s.assumed ? `, ${s.assumed} of them assumed for ${plural(s.runs, "run")} whose cost Clay hasn't shown` : ""}`;
 }
 
 /** What runs no test call of the play started have cost, which the limit leaves out; null when there are none. */
@@ -161,7 +174,7 @@ export function measuredLine(f: Factory, ref: PlayRef): string {
 
 /** The full cost block for a gate: what is known about a run's cost, and, for a deliverable that Verify tests, the one limit on what tests may spend. */
 export function creditLines(f: Factory, ref: PlayRef, gate: "A" | "B"): string[] {
-  const cap = f.config.maxCreditsPerPlay;
+  const cap = creditLimit(f, loadPlay(f, ref));
   const signals = planSignals(planText(f, ref)).map((type) => signalLine(type, cap));
   const others = gate === "B" && othersLine(f, ref);
   if (gate === "B") return [`cost: measured credits per run: ${measuredLine(f, ref)}`, `spent in tests: ${spentLine(f, ref)}`, ...(others ? [`not counted: ${others}`] : []), ...signals];

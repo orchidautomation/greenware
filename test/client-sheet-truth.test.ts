@@ -12,14 +12,13 @@ import { approveSheet, buildSheet, clientFactsMarkdown, collectSheet, previewShe
 import { clientParts } from "../src/core/client-parts.ts";
 import { clientDir } from "../src/core/factory.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate } from "../src/core/gates.ts";
 import { nextStep } from "../src/core/next.ts";
 import { loadPlay } from "../src/core/play.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideField, loadFieldMap } from "../src/core/fields.ts";
 import { loadMeanings, meaningsSnapshot } from "../src/core/field-meanings.ts";
 import { acceptProposedStandards, loadStandards, setStandard } from "../src/core/standards.ts";
-import { factoryAtGateA, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, factoryAtGateA, fakeClayBin, type TempFactory, tempFactory, wsFacts } from "./helpers.ts";
 
 setDefaultTimeout(60_000);
 let t: TempFactory;

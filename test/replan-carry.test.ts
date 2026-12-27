@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { injectFault } from "../src/clay/twin-faults.ts";
 import { buildStopBeforeAgent, reasonHolds, settledItems } from "../src/core/blocked-build.ts";
 import { acceptFindings, advance } from "../src/core/engine.ts";
-import { decideGate, loadApproval, reopenGate } from "../src/core/gates.ts";
+import { loadApproval, reopenGate } from "../src/core/gates.ts";
 import { checkOwedTodos, owedTodos } from "../src/core/owed.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
@@ -17,7 +17,7 @@ import { loadSetup, personTodos, playSettings, recordPersonTodoDone } from "../s
 import { inventedRows, personRowUses, rememberedInvented, rememberInvented } from "../src/core/test-rows.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
 import { twinWithout } from "./twin-connections.ts";
 
 setDefaultTimeout(60_000);
