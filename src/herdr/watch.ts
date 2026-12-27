@@ -124,9 +124,10 @@ export function activitySentence(e: { type: string; stage?: string | null; data:
     case "note":
       // The driver picked up an update (ORCHID-289) or waits to, or left something open for the person; every other note is bookkeeping.
       if (d.maestro === "left an old pane") return "Left an old maestro pane open: Greenware can't tell that nobody uses it. Close it when you're done with it";
-      if (d.why === "box not read") return "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there, and it may be yours. Send it or copy it, then close the pane";
-      if (d.why === "draft stashed") return "Left a finished stage's pane open: a draft of yours is stashed there. Press Ctrl+S in it to get it back, then close the pane";
+      if (d.why === "stashed draft") return "Left a finished stage's pane open: a draft of yours is stashed there. Press Ctrl+S in it to get it back, copy it, then close the pane";
+      if (d.stagePane === "left open" && d.why !== "shell in use") return "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there, and it may be yours. Copy it, then close the pane";
       if (d.stagePane === "left open") return "Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it";
+      if (d.stagePane === "moved") return "Moved a pane that's yours to its own tab, to make room for the next stage. Close it when you're done with it";
       if (d.stagePane === "closed with unsent words") return "Closed a finished stage's pane. You had typed something there and not sent it: it's kept for two weeks in .greenware/panes in the factory's folder";
       if (d.stagePane === "closed, box unclear") return "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion. What the pane showed last is in .greenware/panes in the factory's folder";
       if (d.herdr === "left a tab open") return "Left this play's old tab open: it has a pane Greenware didn't make, or one in use";

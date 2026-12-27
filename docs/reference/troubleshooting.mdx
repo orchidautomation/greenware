@@ -1182,7 +1182,11 @@ gw retry acme/lookalikes-01
 
 ### "The stage waits for Claude Code to start in its pane"
 
-Claude Code has taken more than ten seconds to start. Look at the stage's pane: a slow machine needs only time, but it may also ask you something there. If its process ends, the play says so within a few seconds.
+Claude Code has taken more than ten seconds to start. Look at the stage's pane: a slow machine, or a shell whose start-up files take long, needs only time, but Claude may also ask you something there. If its process ends, the play says so within a few seconds. When Greenware can't tell whether it ended or hasn't started yet, it waits up to two minutes. To stop waiting, close the pane, then `gw retry <client>/<play>`.
+
+### "The stage waits to start: Greenware can't tell whether Claude Code in its pane is ready"
+
+Claude runs, but its prompt box can't be read. Look at the stage's pane and answer what it shows. If the pane has only a few rows, close the panes titled `yours` in that tab: the box needs the room, and the stage goes on by itself once it's there.
 
 ### "Claude Code ended in …'s pane before the stage finished"
 
@@ -1198,7 +1202,7 @@ Claude started, but its prompt never came up, so Greenware sent it nothing. The 
 
 ### "Left an old maestro pane open", "Left a stage's pane open" or "Left this play's old tab open"
 
-Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, its window was resized after a restart (which looks the same on Linux), somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. A stage's pane left this way is titled `yours · …`.
+Greenware closes only the panes it made and that nobody uses. This one it couldn't be sure of: something was typed or runs in it, its window was resized after a restart (which looks the same on Linux), somebody else opened it, or an older Greenware made it and kept no record. Nothing depends on it. Close it when you're done with it. A stage's pane left this way is titled `yours, shell in use · …`.
 
 ### "Closed a finished stage's pane. You had typed something there and not sent it"
 
@@ -1206,11 +1210,15 @@ The stage finished while your words were still in its Claude's box. The agent en
 
 ### "Left a finished stage's pane open: Greenware can't read all of what stands in Claude's box there"
 
-You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, titled `yours · …`, and its Claude still has the stage's rules. Copy or send your text, then close the pane.
+You had typed or pasted something for a stage and not sent it, and the stage finished. Greenware closes such a pane only when it can keep your words. It can't when you pasted (the box shows only `[Pasted text #1 +59 lines]`), when your text is taller than the pane, or when a menu or question covers the box. The stage is finished and the play goes on. The pane is yours now, and its title says what may be in it: `yours, unsent paste · …`, `yours, unsent draft · …`, `yours, maybe unsent text · …` or `yours, open question · …`. Copy your text, then close the pane. Don't send it there: that Claude could still change the play's files.
 
 ### "Left a finished stage's pane open: a draft of yours is stashed there"
 
-You had put a draft aside with Ctrl+S, so the box looks empty but your words are still in that Claude. Press Ctrl+S in the pane to get them back, then close it.
+You had put a draft aside with Ctrl+S, so the box looks empty but your words are still in that Claude. The pane is titled `yours, stashed draft · …`. Press Ctrl+S in it to get them back, copy them, then close it.
+
+### "Moved a pane that's yours to its own tab, to make room for the next stage"
+
+A pane Greenware had left open for you shared the play's tab, and the next stage needed the room. Everything in it is still there, in a tab named `yours · <play>`. Copy what you need, then close it.
 
 ### "Closed a finished stage's pane. Text stood in Claude's box there, and Greenware can't tell whether it was yours or Claude's suggestion"
 

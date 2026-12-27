@@ -34,6 +34,8 @@ interface PaneInfo {
   agent?: string | null;
   /** The title it was given (`pane rename`). */
   label?: string;
+  /** The person is in it now. */
+  focused?: boolean;
 }
 
 /** What runs in a pane: its shell and the processes in its foreground. */
@@ -323,6 +325,13 @@ export class Herdr {
       if (!(e instanceof HerdrError)) throw e;
       back(); // never leave the pane out on its own for one failed call
     }
+  }
+
+  /** Move a pane to a new tab named `label`, unless the person is in it. False when it stayed where it is. */
+  paneToOwnTab(id: string, label: string): boolean {
+    if ((this.call(["pane", "get", id]) as { pane?: PaneInfo }).pane?.focused !== false) return false;
+    const r = this.call(["pane", "move", id, "--new-tab", "--label", label, "--no-focus"]) as { move_result?: { changed?: boolean } };
+    return r.move_result?.changed === true;
   }
 
   /** The tab a pane is in, or null when Herdr doesn't know the pane. */

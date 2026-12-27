@@ -8,7 +8,7 @@ import { refString } from "../core/play.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { ensurePlayTab, herdrFor, letGoOfStagePane, openStagePane, stopStagePane } from "../herdr/layout.ts";
 import { maestroPane } from "../herdr/maestro.ts";
-import { AGENT_LINE, backAtPrompt, bareShell, LOOK_WAIT_MS, onlyShell, wasTyped } from "../herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, launchEnded, LOOK_WAIT_MS, onlyShell } from "../herdr/pane-use.ts";
 import { TRUST_PROMPT } from "./claude-trust.ts";
 import { RESTRICTED_SETTINGS, removeStageSettings, removeStageSettingsOnExit, STAGE_TOOLS, stageSettingsPath, writeStageSettings } from "./headless.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -199,15 +199,20 @@ function watchPaneTools(h: Herdr, pane: string, ctx: StageContext, everyMs: numb
 
 /** How long a stage's Claude may take to start before the play says that it waits for it. */
 const SLOW_START_MS = 10_000;
-/** Looks in a row that find only the shell in the pane before its Claude counts as ended: fewer once gw saw it run, or sees the prompt again. */
-const ENDED_LOOKS = { sure: 2, likely: 5 };
+/** Looks in a row that find a Claude ended before gw says so. */
+const ENDED_LOOKS = 2;
+
+/** Whether a process is the Claude gw starts with `args`, not one the person's start-up files run (`claude --version`). A Claude that names its process itself shows only that name. */
+const isLaunched = (argv: string[], args: string[]): boolean => argv.includes(args[args.indexOf("--settings") + 1]!) || (argv.length === 1 && /(?:^|\/)claude$/.test(argv[0]!));
 
 /**
  * While an agent starts, Herdr waits up to two minutes for it and says nothing. Meanwhile this watches its pane: Claude
  * Code's folder trust prompt, or a start that takes long, is said on the play, and `ended` aborts once the pane is back at
- * its shell, because that Claude won't come up any more. `stop` ends the watch.
+ * its shell, because that Claude won't come up any more. A shell in front proves nothing by itself: Herdr types the launch
+ * line while a slow start-up file, or a `claude` function that loads first, still runs. So gw must have seen this Claude run,
+ * or see that its line ran and ended; else it waits for Herdr's own limit. `stop` ends the watch.
  */
-function watchStart(h: Herdr, pane: string, ctx: StageContext, trustMs: number, everyMs: number, slowMs: number): { ended: AbortSignal; stop: () => void } {
+function watchStart(h: Herdr, pane: string, ctx: StageContext, args: string[], trustMs: number, everyMs: number, slowMs: number): { ended: AbortSignal; stop: () => void } {
   const ended = new AbortController();
   const from = Date.now();
   let stopped = false;
@@ -228,13 +233,12 @@ function watchStart(h: Herdr, pane: string, ctx: StageContext, trustMs: number, 
       await Bun.sleep(everyMs);
       const p = await h.paneProcessesNow(pane);
       if (stopped) return;
-      ran ||= Boolean(p?.foreground.some((x) => !bareShell(x) && x.argv.some((a) => /claude/i.test(a))));
-      // One that ended between two looks left its line, and the shell's prompt under it. A killed one leaves its screen half
-      // drawn over that; its line is there, and a shell that has it is about to run it.
-      const text = onlyShell(p) && !ran ? await h.paneTail(pane, PANE_LINES) : "";
+      ran ||= Boolean(p?.foreground.some((x) => isLaunched(x.argv, args)));
+      // One that ended between two looks left its line, what it said, and the shell's prompt.
+      const over = onlyShell(p) && (ran || launchEnded(await h.paneTail(pane, PANE_LINES)));
       if (stopped) return;
-      back = onlyShell(p) && (ran || wasTyped(text, AGENT_LINE)) ? back + 1 : 0;
-      if (back >= (ran || backAtPrompt(text, AGENT_LINE) ? ENDED_LOOKS.sure : ENDED_LOOKS.likely)) return ended.abort();
+      back = over ? back + 1 : 0;
+      if (back >= ENDED_LOOKS) return ended.abort();
       if (!slow && !trust && Date.now() - from > slowMs) {
         slow = true;
         ctx.setAttention?.("The stage waits for Claude Code to start in its pane. Look there if this takes long: it may ask you something");
@@ -250,7 +254,7 @@ const STAGE_WAITS: Record<Exclude<ClaudeScreen, "ready" | "unclear" | "gone">, s
   setup: "Claude Code needs you to sign in (or finish its setup) in the stage pane. The stage starts by itself once it's ready",
   asking: "Claude Code needs you in the stage pane",
   draft: "The stage waits to start: send or clear what you typed in its pane",
-  other: "The stage waits to start: Greenware can't tell whether Claude Code in its pane is ready. Look at the stage pane",
+  other: "The stage waits to start: Greenware can't tell whether Claude Code in its pane is ready. Look at the stage pane. If it has little room, close the panes titled `yours`",
 };
 
 /** How long a screen gw doesn't know may stay before the play says so: Claude Code takes a moment to draw. */
@@ -426,10 +430,11 @@ export class HerdrRunner implements Runner {
       };
       const signal = ctx.signal ? AbortSignal.any([ctx.signal, closing.signal]) : closing.signal;
 
-      const start = watchStart(h, pane, ctx, this.trustPollMs, this.closedPollMs, this.slowStartMs);
+      const args = interactiveClaudeArgs(ctx);
+      const start = watchStart(h, pane, ctx, args, this.trustPollMs, this.closedPollMs, this.slowStartMs);
       const startSignal = AbortSignal.any([signal, start.ended]);
       try {
-        if ((await untilAbort(h.agentStart(name, "claude", pane, interactiveClaudeArgs(ctx), undefined, startSignal), startSignal)) === ABORTED) return signal.aborted ? cut() : await ended();
+        if ((await untilAbort(h.agentStart(name, "claude", pane, args, undefined, startSignal), startSignal)) === ABORTED) return signal.aborted ? cut() : await ended();
       } catch (e) {
         if (e instanceof HerdrError && e.code === "agent_start_input_failed") {
           return (await h.paneGone(pane)) ? closed() : failed(`herdr couldn't type the stage's launch command into its pane (${e.message}); the pane's shell never reached its prompt. Check the stage pane, then gw retry.`);

@@ -8,7 +8,7 @@ import { stageDef } from "../core/pipeline.ts";
 import { appendEvent, loadPlay, type PlayRef, playDir, refString, savePlay } from "../core/play.ts";
 import type { PlayState, PlayStatus, StageId } from "../core/schemas.ts";
 import { z } from "zod";
-import { type ClaudeLook, claudeLook } from "./claude-ready.ts";
+import { type ClaudeLook, claudeLook, holdsPaste } from "./claude-ready.ts";
 import { Herdr, HerdrError } from "./cli.ts";
 import { maestroName, readMaestroRecord } from "./maestro-settings.ts";
 import { LOOK_WAIT_MS, LOOKS, onlyShell, type PaneUse, paneUse, settledUse } from "./pane-use.ts";
@@ -218,18 +218,24 @@ export const PLAY_LAYOUT = {
   workingSolo: { direction: "right", ratio: 0.62 },
 } as const;
 
-/** The working pane's title: "working · Plan (attempt 1)", "stopped · …" once its stage failed. gw writes "yours · …" on one it leaves to the person. */
+/** The working pane's title: "working · Plan (attempt 1)", "stopped · …" once its stage failed. One gw leaves to the person says why: "yours, unsent paste · Plan (attempt 1)". */
 export function stagePaneTitle(state: "working" | "stopped", stage: StageId, attempt: number): string {
   return `${state} · ${stageDef(stage).title} (attempt ${attempt})`;
 }
 
 /** Looks at a finished stage's Claude for the words in its box. */
 const BOX_LOOKS = 4;
-/** Why closing a stage's Claude could lose words of the person's that gw can't read, or null. */
-const hiddenDraft = (x: ClaudeLook): "box not read" | "draft stashed" | null =>
-  x.stashed ? "draft stashed" : x.screen === "other" || x.screen === "asking" || (x.box && !x.box.whole) ? "box not read" : null;
+/** Why gw leaves a stage's pane open, as its title says it. All but the last: closing it could lose words of the person's that gw can't read. */
+type LeftFor = "stashed draft" | "unsent paste" | "unsent draft" | "open question" | "maybe unsent text" | "shell in use";
+function hiddenDraft(x: ClaudeLook): LeftFor | null {
+  if (x.stashed) return "stashed draft";
+  if (x.box && !x.box.whole) return holdsPaste(x.box.words) ? "unsent paste" : "unsent draft";
+  return x.screen === "asking" ? "open question" : x.screen === "other" ? "maybe unsent text" : null; // a draft taller than the pane, say
+}
 /** A title gw gives a stage's pane. */
 const STAGE_TITLE = /^(?:working|stopped) · /;
+/** … and the one it gives when it leaves that pane to the person. */
+const LEFT_TITLE = /^yours, [a-z ]+ · .+ \(attempt \d+\)$/;
 
 /**
  * Close a stage's pane gw is done with (ORCHID-781), its agent with it, or leave it to the person who is using it: then it
@@ -246,9 +252,9 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   const title = h.paneList(pane.split(":")[0]!).find((p) => p.pane_id === pane)?.label ?? "";
   // Herdr can give a closed pane's id to a new one, so gw's agent or gw's title has to be there. Any other pane isn't touched.
   if (!live && !STAGE_TITLE.test(title)) return "in_use";
-  const leaveOpen = (why?: string): PaneUse => {
-    titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, "yours"));
-    appendEvent(f, ref, "note", { stagePane: "left open", pane, ...(why ? { why } : {}) });
+  const leaveOpen = (why: LeftFor): PaneUse => {
+    titlePane(h, pane, title.replace(/^(?:working|stopped)(?= ·)/, `yours, ${why}`));
+    appendEvent(f, ref, "note", { stagePane: "left open", pane, why });
     return "in_use";
   };
   if (live) {
@@ -272,7 +278,22 @@ export async function letGoOfStagePane(f: Factory, h: Herdr, ref: PlayRef, pane:
   }
   const use = await settledUse(h, pane, { waitMs });
   if (use === "unused") h.paneClose(pane);
-  return use === "in_use" ? leaveOpen() : use;
+  return use === "in_use" ? leaveOpen("shell in use") : use;
+}
+
+/**
+ * Panes gw left to the person share the play's column, and two of them leave the next stage a few rows, too few for
+ * Claude's box. So they go to a tab of their own when a stage needs the room, with all that is in them. Never the one the
+ * person is in: their keys would go on to another pane. One Herdr won't move (a zoomed tab) stays too.
+ */
+function makeRoom(f: Factory, h: Herdr, play: PlayState): void {
+  for (const { pane_id: pane } of h.paneList(play.herdr.workspaceId!).filter((p) => p.tab_id === play.herdr.tabId && LEFT_TITLE.test(p.label ?? ""))) {
+    try {
+      if (h.paneToOwnTab(pane, `yours · ${play.id}`)) appendEvent(f, play, "note", { stagePane: "moved", pane });
+    } catch (e) {
+      if (!(e instanceof HerdrError)) throw e;
+    }
+  }
 }
 
 /**
@@ -286,6 +307,7 @@ export async function openStagePane(
   o: { withMaestro: boolean; cwd: string; env?: Record<string, string>; stage: StageId; attempt: number; waitMs?: number },
 ): Promise<string> {
   if (play.herdr.stagePaneId) await letGoOfStagePane(f, h, play, play.herdr.stagePaneId, play.herdr.stageAgent, o.waitMs);
+  makeRoom(f, h, play);
   const slot = o.withMaestro ? PLAY_LAYOUT.working : PLAY_LAYOUT.workingSolo;
   const pane = h.paneSplit(play.herdr.viewerPaneId!, { ...slot, cwd: o.cwd, env: o.env });
   titlePane(h, pane, stagePaneTitle("working", o.stage, o.attempt));

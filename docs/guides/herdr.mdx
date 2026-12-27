@@ -93,7 +93,7 @@ When a stage fails and its agent is still there, its pane stays open and its tit
 
 A pane whose agent has ended is only a shell, so it closes by itself, within about a minute, and the viewer and the maestro get the room back. What the agent showed last is kept in the factory's folder, in `.greenware/panes/<client>--<play>/<stage>-<attempt>.txt`. Only you can read it: no stage agent and no maestro may, because Verify's pane can show holdout rows, and git leaves it out. A stage's next attempt replaces it, and it's deleted when the play is done or retired, or after two weeks. Words of yours that a stage's agent never got stay for the two weeks, whatever becomes of the play.
 
-Greenware closes a pane only when it can tell that nobody uses it: it made the pane, nothing runs in its shell and nothing was typed there. If you typed in its shell, or Greenware can't tell, it's yours: it stays open, its title becomes `yours · Plan (attempt 1)`, and the play's Activity says `Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it`.
+Greenware closes a pane only when it can tell that nobody uses it: it made the pane, nothing runs in its shell and nothing was typed there. If you typed in its shell, or Greenware can't tell, it's yours: it stays open, its title becomes `yours, shell in use · Plan (attempt 1)`, and the play's Activity says `Left a stage's pane open: it's in use, so it's yours now. Close it when you're done with it`.
 
 A finished stage's Claude Code always ends, even if you were typing to it: the rules that keep it inside its play end with the stage. What you had typed and not sent is kept, and the viewer shows it for a day (only the file's name when it looks like a password or key, or is a single word that mixes letters with digits or symbols):
 
@@ -102,7 +102,20 @@ You hadn't sent this to a stage's agent when its pane closed: "only count US acc
   .greenware/panes/acme--la-01/gw-la-01-pla1-x4f2.unsent.txt.
 ```
 
-When Greenware can't read all of what stands in that box, it closes nothing: something you pasted (the box shows only `[Pasted text #1 +59 lines]`), a draft taller than the pane, or one you put aside with Ctrl+S. The pane stays open, its title becomes `yours · Plan (attempt 1)`, and the play's Activity says why. The stage is finished all the same. Send or copy your text, then close the pane.
+When Greenware can't read all of what stands in that box, it closes nothing: something you pasted (the box shows only `[Pasted text #1 +59 lines]`), a draft taller than the pane, or one you put aside with Ctrl+S. The pane stays open, and the play's Activity says so. The stage is finished all the same. Copy your text, then close the pane. Don't send it there: that Claude has no stage any more, but it could still change the play's files.
+
+The title of a pane left open says why, so you know what you would lose by closing it:
+
+| Title | What is in it |
+|---|---|
+| `yours, unsent paste · Plan (attempt 1)` | Something you pasted and didn't send |
+| `yours, unsent draft · …` | Text you typed and didn't send, longer than Greenware can read |
+| `yours, stashed draft · …` | A draft you put aside. Press Ctrl+S in the pane to get it back |
+| `yours, maybe unsent text · …` | A screen Greenware can't read: a draft taller than the pane, or a menu |
+| `yours, open question · …` | Claude was asking you something |
+| `yours, shell in use · …` | No Claude any more: a shell you may have typed in |
+
+When the next stage needs the room, these panes move to tabs of their own, named `yours · <play>`, with everything in them. The one you are in stays where it is.
 
 Claude's own suggestions for an empty box (`Try "fix the plan"`) are switched off in the panes Greenware opens. Your own Claude Code settings aren't changed.
 

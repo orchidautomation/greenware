@@ -54,6 +54,7 @@ const BORDER = /^[─━]{5,}/;
 const SIGN = /^[❯!](?=\s|$)/;
 /** Claude shows these in place of what was pasted. */
 const PASTED = /\[(?:Pasted text|Image|\.{3}Truncated text) #\d+[^\]]*\]/;
+export const holdsPaste = (words: string): boolean => PASTED.test(words);
 /** Claude says so near the box, whatever the width: under it in 2.1.358. */
 const STASHED = /\bdraft stashed\b/i;
 
@@ -110,7 +111,7 @@ function textIs({ rows, color }: FoundBox): "typed" | "suggested" | "unclear" {
 /** The box's words, without its sign (`!` stays: it says what the words are) and its margin. */
 function wordsIn(rows: string[]): ClaudeBox {
   const words = rows.map((l) => l.replace(STYLES, "").replace(/^❯/, "").replaceAll("\u00a0", " ").replace(/^ {1,2}/, "").trimEnd()).join("\n").trim();
-  return { words: words === "!" ? "" : words, whole: !PASTED.test(words) };
+  return { words: words === "!" ? "" : words, whole: !holdsPaste(words) };
 }
 
 /**

@@ -4,7 +4,7 @@
  * Claude's sign-in screen reads idle, a prompt refuses a message, a swap moves the focus, a restart leaves plain shells.
  */
 import { afterEach, beforeEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { acquireLease, liveRuns } from "../src/core/lease.ts";
@@ -17,7 +17,7 @@ import { openPlay, restoreBoards } from "../src/herdr/commands.ts";
 import { clientBoardCommand, ensureClientWorkspace, ensurePlayTab, letGoOfStagePane, openClientBoard, restoreBoard, viewerCommand, viewerState } from "../src/herdr/layout.ts";
 import { ensureMaestro, maestroArgs, maestroName } from "../src/herdr/maestro.ts";
 import { readMaestroRecord, writeMaestroRecord } from "../src/herdr/maestro-settings.ts";
-import { AGENT_LINE, backAtPrompt, bareShell, onlyPrompt, onlyShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
+import { AGENT_LINE, backAtPrompt, bareShell, launchEnded, onlyPrompt, onlyShell, paneUse, typedSince, untouchedAtPrompt } from "../src/herdr/pane-use.ts";
 import { ChromeReporter } from "../src/herdr/reporter.ts";
 import { commandLines, renderPlay, runWatch } from "../src/herdr/watch.ts";
 import { HerdrRunner } from "../src/runner/herdr.ts";
@@ -54,7 +54,8 @@ const of = (a: string, b: string) => calls().filter((c) => c[0] === a && c[1] ==
 const told = () => of("agent", "prompt").map((c) => c[3]!.split("\n")[0]!);
 const set = (patch: Partial<PlayState>) => savePlay(t.f, { ...loadPlay(t.f, ref), ...patch });
 const notes = () => readEvents(t.f, ref).filter((e) => e.type === "note").map((e) => e.data as Record<string, unknown>);
-async function until(what: () => boolean, ms = 15_000) {
+/** Wait for an event, however busy the machine is: only something that never comes runs out of time. */
+async function until(what: () => boolean, ms = 50_000) {
   for (const end = Date.now() + ms; !what(); ) {
     if (Date.now() > end) throw new Error("waited too long");
     await Bun.sleep(20);
@@ -72,6 +73,26 @@ async function shell(): Promise<{ pid: number; type: (s: string) => void }> {
 /** The person typed in it, long after it started (only the terminal's read time says so). */
 const typedIn = (pid: number) => utimesSync(readlinkSync(`/proc/${pid}/fd/0`), new Date(Date.now() + 60_000), new Date());
 const linux = existsSync("/proc/self/stat");
+/** What runs in front in a real shell's terminal, as Herdr says it. */
+function inFront(shell: number) {
+  const of = (pid: number | string) => {
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+      const [, , group, , , front] = stat.slice(stat.lastIndexOf(")") + 2).split(" ").map(Number);
+      return { group, front, argv: readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").slice(0, -1) };
+    } catch {
+      return null; // it has just ended
+    }
+  };
+  const front = of(shell)?.front;
+  const foreground = readdirSync("/proc").filter((n) => /^\d+$/.test(n)).flatMap((n) => {
+    const p = of(n);
+    return p && p.group === front && p.argv.length ? [{ pid: Number(n), name: p.argv[0]!.split("/").pop()!, argv: p.argv }] : [];
+  });
+  return { shellPid: shell, foreground };
+}
+/** What a wide terminal's output leaves as text, as Herdr reads it. */
+const asRead = (raw: string) => raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[=>]/g, "").replace(/[^\n]\x08/g, "").replace(/\r+\n/g, "\n").replace(/[^\n]*\r/g, "");
 
 /** Run the play's window for `ticks` looks; `at` runs before a look. */
 const drive = (h: Herdr, paneId: string, ticks: number, at: Record<number, () => void> = {}, screens: string[] = []) => {
@@ -517,7 +538,7 @@ ensurePlayTab(f, new Herdr({ bin: ${JSON.stringify(FAKE)} }), { client: "acme", 
     let raw = "";
     const proc = Bun.spawn(argv, { env: { PATH: process.env.PATH!, HOME: t.f.root, TERM: "xterm-256color", ...env }, terminal: { cols: 400, rows: 50, data: (_, d) => void (raw += new TextDecoder().decode(d)) } });
     shells.push({ kill: () => proc.kill(9) });
-    const text = () => raw.replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-?]*[ -/]*[@-~]|\x1b[=>]/g, "").replace(/\r+\n/g, "\n").replace(/[^\n]*\r/g, "").replaceAll("true gw-stand-in", command);
+    const text = () => asRead(raw).replaceAll("true gw-stand-in", command);
     const ends = async (what: string) => until(() => text().trimEnd().endsWith(what));
     await ends(prompt.trim());
     proc.terminal!.write("true gw-stand-in\r");
@@ -830,8 +851,8 @@ describe("a stage's pane", () => {
     await run();
     const [first] = of("agent", "start").map((c) => c[c.indexOf("--pane") + 1]!);
     expect(closed(first!)).toBe(false);
-    expect(titles(first!)).toEqual([`working · ${TITLE}`, `stopped · ${TITLE}`, `yours · ${TITLE}`]);
-    expect(notes()).toEqual([{ stagePane: "left open", pane: first }]);
+    expect(titles(first!)).toEqual([`working · ${TITLE}`, `stopped · ${TITLE}`, `yours, shell in use · ${TITLE}`]);
+    expect(notes()).toEqual([{ stagePane: "left open", pane: first, why: "shell in use" }]);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
   });
 
@@ -937,17 +958,17 @@ describe("a stage's pane", () => {
     const h = herdr();
     let n = 0;
     for (const [screen, why, says] of [
-      ["tall", "box not read", "Greenware can't read all of what stands in Claude's box there, and it may be yours"],
-      ["pasted", "box not read", "Greenware can't read all of what stands in Claude's box there"],
-      ["asking", "box not read", "Greenware can't read all of what stands in Claude's box there"],
-      ["stashed", "draft stashed", "a draft of yours is stashed there. Press Ctrl+S in it to get it back"],
+      ["tall", "maybe unsent text", "Greenware can't read all of what stands in Claude's box there, and it may be yours. Copy it, then close the pane"],
+      ["pasted", "unsent paste", "Greenware can't read all of what stands in Claude's box there"],
+      ["asking", "open question", "Greenware can't read all of what stands in Claude's box there"],
+      ["stashed", "stashed draft", "a draft of yours is stashed there. Press Ctrl+S in it to get it back, copy it, then close the pane"],
     ] as const) {
       const pane = `w1:p8${++n}`;
       script({ agents: { "gw-b": pane }, screens: { "*": screen }, restored: { [pane]: { tab: "w1:t1", label: `working · ${TITLE}` } } });
       writeFileSync(`${log}.state.json`, JSON.stringify({ n: 0, starts: 0, prompts: 0, agents: { "gw-b": pane } }));
       expect([screen, await letGoOfStagePane(t.f, h, ref, pane, "gw-b", 5)]).toEqual([screen, "in_use"]);
       expect(closed(pane)).toBe(false);
-      expect(titles(pane)).toEqual([`yours · ${TITLE}`]);
+      expect(titles(pane)).toEqual([`yours, ${why} · ${TITLE}`]);
       expect(notes().at(-1)).toEqual({ stagePane: "left open", pane, why });
       expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 400 })).toContain(says);
     }
@@ -964,6 +985,27 @@ describe("a stage's pane", () => {
     expect((await r).ok).toBe(true);
     expect(closed(pane)).toBe(false);
     expect(loadPlay(t.f, ref).herdr.stagePaneId).toBeUndefined();
+  });
+
+  test("panes left to the person make room for the next stage in tabs of their own, but never the one they are in", async () => {
+    const tab = ensurePlayTab(t.f, herdr(), ref).herdr;
+    const at = (label: string, tabId = tab.tabId!) => ({ tab: tabId, label });
+    const left = {
+      [`${tab.workspaceId}:p81`]: at("yours, unsent paste · Plan (attempt 1)"),
+      [`${tab.workspaceId}:p82`]: at("yours, shell in use · Spec (attempt 2)"),
+      [`${tab.workspaceId}:p83`]: at("yours, stashed draft · Research (attempt 1)"), // they are in it
+      [`${tab.workspaceId}:p84`]: at("yours truly"), // not one of gw's titles
+      [`${tab.workspaceId}:p85`]: at("yours, unsent paste · Plan (attempt 1)", `${tab.workspaceId}:t99`), // not in the play's tab
+    };
+    script({ restored: left, focus: `${tab.workspaceId}:p83` });
+    const was = of("pane", "move").length;
+    expect((await run()).ok).toBe(true);
+    const moves = of("pane", "move").slice(was);
+    expect(moves).toEqual([81, 82].map((n) => ["pane", "move", `${tab.workspaceId}:p${n}`, "--new-tab", "--label", "yours · p-01", "--no-focus"]));
+    const order = calls().map((c) => c.slice(0, 2).join(" "));
+    expect(order.lastIndexOf("pane move")).toBeLessThan(order.lastIndexOf("pane split"));
+    expect(notes().filter((n) => n.stagePane === "moved").map((n) => n.pane)).toEqual([81, 82].map((n) => `${tab.workspaceId}:p${n}`));
+    expect(renderPlay(t.f, loadPlay(t.f, ref), { color: false, width: 400 })).toContain("Moved a pane that's yours to its own tab, to make room for the next stage");
   });
 
   test("Claude Code's own suggestions are off for the agents gw starts, and only through their own settings file", async () => {
@@ -984,38 +1026,128 @@ describe("a stage's pane", () => {
   });
 
   test("a Claude that ends while Herdr still waits for it to start: noticed within seconds, in the stage's usual way", async () => {
-    // It ran and was killed; it ended before gw's first look, leaving its line and the prompt; or a half-drawn screen.
-    const killed = `${LAUNCH}\n ▐▛███▛█   Claude Code\n────────\n❯ Killed\n$ ────────\n  ? for shortcuts`;
-    for (const [i, after] of ["half drawn", `${LAUNCH}\nerror: bad settings\n$ `, killed].entries()) {
-      const seen = i === 0;
+    // gw saw it run, and it was killed, its screen half drawn; or it ended before gw's first look, and only its line tells.
+    for (const [i, after] of ["half drawn", `${LAUNCH}\nerror: bad settings\n$ `].entries()) {
       const never = join(t.f.root, `never-${i}`);
-      const claude = { "*": [["claude", "--model", "sonnet"]] };
-      script({ startUntilFile: never, foreground: seen ? claude : { "*": [["bash"]] }, paneTexts: { "*": "$ " } });
-      const n = of("agent", "start").length;
-      let shellLooks = 0;
-      const tail = Herdr.prototype.paneTail;
-      Herdr.prototype.paneTail = function (this: Herdr, ...a: Parameters<typeof tail>) {
-        shellLooks++;
-        return tail.apply(this, a);
-      };
-      let over = false;
-      const r = run().finally(() => {
-        over = true;
-        Herdr.prototype.paneTail = tail;
-      });
-      await until(() => of("agent", "start").length > n);
-      const was = of("pane", "process-info").length;
-      // Seen running, or a shell that hasn't got its line yet: neither is a Claude that ended, and the watch goes on.
-      await until(() => over || (seen ? of("pane", "process-info").length > was + 3 : shellLooks > 6));
-      expect(over).toBe(false);
-      const from = Date.now();
+      const watch = startWatched({ startUntilFile: never, foreground: i === 0 ? { "*": [["claude"]] } : { "*": [["bash"]] }, paneTexts: { "*": "$ " } });
+      await watch.looks(4);
+      expect(watch.over()).toBe(false);
       script({ startUntilFile: never, foreground: { "*": [["bash"]] }, paneTexts: { "*": after } });
-      const got = await r;
+      const got = await watch.result;
       expect(got.ok).toBe(false);
       expect(got.error).toMatch(/^Claude Code ended in Research's pane before the stage finished\..* To run the stage again: gw retry acme\/p-01$/);
-      expect(Date.now() - from).toBeLessThan(10_000);
+      expect(existsSync(`${never}.gaveup`)).toBe(false); // not Herdr's own limit
       writeFileSync(never, "");
     }
+  });
+
+  test("a shell in front is no Claude that ended while its line may not have run: the stage waits, and goes on once it starts", async () => {
+    const line = LAUNCH.slice(2);
+    for (const [i, [front, shown]] of (
+      [
+        [["bash"], `${LAUNCH}\n`], // a start-up file, or a `claude` function that loads first
+        [["bash"], `❯ ${line}\n❯ `], // a prompt drawn before the shell has read what was typed
+        [["zsh"], `${line}\n❯ `],
+        [["bash"], `${LAUNCH}\n ▐▛███▛█   Claude Code\n────────\n❯ Killed\n$ ────────\n  ? for shortcuts`], // killed unseen, half drawn: can't tell
+      ] as [string[], string][]
+    ).entries()) {
+      const up = join(t.f.root, `up-${i}`);
+      // First what a start-up file runs itself, which isn't the Claude gw started.
+      const watch = startWatched({ startUntilFile: up, foreground: { "*": [["/usr/bin/claude", "--version"]] }, paneTexts: { "*": shown } });
+      await watch.looks(3);
+      script({ startUntilFile: up, foreground: { "*": [front] }, paneTexts: { "*": shown } });
+      await watch.looks(8);
+      expect([shown, watch.over()]).toEqual([shown, false]);
+      writeFileSync(up, "");
+      script({});
+      expect((await watch.result).ok).toBe(true);
+    }
+  });
+
+  /** A stage whose start gw watches; `looks(n)`: until it has looked n more times, or the stage is over. */
+  const startWatched = (how: Record<string, unknown>) => {
+    let seen = 0;
+    let over = false;
+    const real = Herdr.prototype.paneProcessesNow;
+    Herdr.prototype.paneProcessesNow = async function (this: Herdr, id: string) {
+      const p = await real.call(this, id);
+      seen++;
+      return p;
+    };
+    script(how);
+    const result = run().finally(() => {
+      over = true;
+      Herdr.prototype.paneProcessesNow = real;
+    });
+    const looks = (n: number) => {
+      const to = seen + n;
+      return until(() => over || seen >= to);
+    };
+    return { result, looks, over: () => over };
+  };
+
+  /**
+   * The real thing: a shell with start-up files of its own, and the launch line typed there at once, as Herdr does. `go`
+   * lets go of what the files wait for; the `claude` on its PATH draws nothing and stays, or (`ends`) says why it stops.
+   */
+  const REAL_SHELLS: [string, string, (home: string) => Record<string, string>][] = [
+    ["bash", ".bashrc", () => ({})],
+    ...(Bun.which("zsh") ? [["zsh", ".zshrc", (home: string) => ({ ZDOTDIR: home, PROMPT_SP: "" })] as [string, string, (home: string) => Record<string, string>]] : []),
+  ];
+  const LOADS: [string, string, "starts" | "ends"][] = [
+    ["a slow start-up file", "wait_for go", "starts"],
+    ["a slow start-up file with subshells", "( wait_for go )", "starts"],
+    ["a start-up file that asks claude its version, then loads on", "claude --version; wait_for go", "starts"],
+    ["a claude function that loads first", 'claude() { unset -f claude; wait_for go; claude "$@"; }', "starts"],
+    ["a prompt drawn before the start-up file is done", "printf '$ '; wait_for go", "starts"],
+    ["a prompt drawn again while it loads", "printf '$ '; wait_for typed; printf '\\n$ '; wait_for go", "starts"],
+    ["a claude that stops at once", ":", "ends"],
+    ["no claude at all", "rm $HOME/bin/claude", "ends"],
+  ];
+  for (const [name, rc, env] of REAL_SHELLS)
+    test.if(linux).each(LOADS)(`a real ${name}, %s`, async (_, lines, how) => {
+      const home = join(t.f.root, "home");
+      mkdirSync(join(home, "bin"), { recursive: true });
+      Bun.spawnSync(["mkfifo", join(home, "fifo")]);
+      writeFileSync(join(home, rc), `PS1='$ '\nexec 9<>$HOME/fifo\nwait_for() { until [ -e $HOME/$1 ]; do read -t 0.05 -u 9; done; }\n${lines}\n`);
+      writeFileSync(join(home, "bin", "claude"), `#!/bin/sh\n[ "$1" = --version ] && exec sleep 0.2\n${how === "ends" ? "echo 'error: bad settings'; exit 1" : ": > $HOME/up; exec sleep 60"}\n`);
+      chmodSync(join(home, "bin", "claude"), 0o755);
+      let raw = "";
+      const sh = Bun.spawn([Bun.which(name)!, "-i"], { cwd: home, env: { PATH: `${home}/bin:/usr/bin:/bin`, HOME: home, TERM: "xterm-256color", ...env(home) }, terminal: { cols: 900, rows: 50, data: (_t, d) => void (raw += new TextDecoder().decode(d)) } });
+      shells.push({ kill: () => sh.kill(9) });
+      const real = { start: Herdr.prototype.agentStart, processes: Herdr.prototype.paneProcessesNow, tail: Herdr.prototype.paneTail };
+      let looks = 0;
+      Herdr.prototype.agentStart = async function (this: Herdr, ...a: Parameters<typeof real.start>) {
+        sh.terminal!.write(`claude ${a[3].join(" ")}\r`);
+        await until(() => raw.includes("--settings"));
+        writeFileSync(join(home, "typed"), "");
+        await until(() => existsSync(join(home, "up")) || Boolean(a[5]?.aborted));
+        return real.start.apply(this, a);
+      };
+      Herdr.prototype.paneProcessesNow = async () => (looks++, inFront(sh.pid));
+      Herdr.prototype.paneTail = async () => asRead(raw);
+      try {
+        let over = false;
+        const r = run().finally(() => (over = true));
+        if (how === "starts") {
+          await until(() => existsSync(join(home, "typed")));
+          const was = looks;
+          await until(() => over || looks > was + 25); // some of them see that `claude --version`
+          expect(over).toBe(false);
+          writeFileSync(join(home, "go"), "");
+          expect((await r).ok).toBe(true);
+        } else expect((await r).error).toStartWith("Claude Code ended in Research's pane before the stage finished.");
+      } finally {
+        Object.assign(Herdr.prototype, { agentStart: real.start, paneProcessesNow: real.processes, paneTail: real.tail });
+      }
+    });
+
+  test("only its line, something printed and then the prompt show that a Claude gw never saw has ended", () => {
+    const line = LAUNCH.slice(2);
+    const ended = [`${LAUNCH}\nbash: claude: command not found\n$ `, `❯ ${line}\nzsh: killed     claude\n❯ `, `${LAUNCH}\nResume this session with:\nclaude --resume 1f\n$ `];
+    const maybe = [LAUNCH, `${LAUNCH}\n$ `, `❯ ${line}\n\n❯ `, `${line}\n❯ `, `$ export A=1\n${line}\nloading\n$ `, `${LAUNCH}\nloading node 45%`, `${LAUNCH}\nerror\n$ ls\nx\n$ `, ""];
+    expect(ended.map(launchEnded)).toEqual(ended.map(() => true));
+    expect(maybe.map(launchEnded)).toEqual(maybe.map(() => false));
   });
 
   test("a Claude that takes long to start: the play says what it waits for, until it has started", async () => {

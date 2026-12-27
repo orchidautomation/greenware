@@ -156,12 +156,12 @@ else if (a === "pane" && b === "list") {
   const id = args[2]!;
   const to = args.includes("--new-tab") ? `${tabOf(id).split(":")[0]}:t${next()}` : args[args.indexOf("--tab") + 1]!;
   if (gone(id)) err("pane_not_found");
-  else if (tabOf(id) === to) out({ changed: false, reason: "same_tab" });
+  else if (tabOf(id) === to) out({ move_result: { changed: false, reason: "same_tab" } });
   else {
     state.paneTab = { ...(state.paneTab ?? {}), [id]: to };
     putAfter(id, args.includes("--target-pane") ? args[args.indexOf("--target-pane") + 1] : undefined, to);
     if (!args.includes("--no-focus")) state.focus = id;
-    out({ changed: true, pane: pane(id) });
+    out({ move_result: { changed: true, pane: pane(id) } });
   }
 } else if (a === "pane" && b === "process-info") {
   // "foreground": {"<pane id>": [[argv...], ...]} answers like Herdr 0.9.5; without it, like an older Herdr that lacks the command.

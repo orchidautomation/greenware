@@ -106,9 +106,6 @@ function beforeCommand(line: string, command: string | RegExp): string | null {
   return null;
 }
 
-/** Whether `command` was typed in the shell at all, whatever the pane shows since. */
-export const wasTyped = (text: string, command: string | RegExp): boolean => written(text).some((l) => beforeCommand(l, command) !== null);
-
 /** A line with its numbers levelled: a prompt that shows the time or a count is the same prompt a minute later. */
 const still = (line: string) => line.replace(/\d+/g, "0");
 
@@ -116,21 +113,31 @@ const still = (line: string) => line.replace(/\d+/g, "0");
  * Whether the shell shows a prompt again below the line `command` was typed at. Enough to tell that what ran there has
  * ended with nothing typed since, so the pane can close; before gw types there itself, `untouchedAtPrompt` has to agree.
  */
-export function backAtPrompt(text: string, command: string | RegExp): boolean {
+export const backAtPrompt = (text: string, command: string | RegExp): boolean => printedBy(text, command) !== null;
+
+/**
+ * Whether the pane alone shows that what Herdr typed to start an agent has run and ended: something was printed under it,
+ * and then came the prompt. Shells take what is typed while they still load, and some draw a prompt before they are done
+ * (zsh's instant prompt), so a prompt right under that line may stand there before the shell has read it.
+ */
+export const launchEnded = (text: string): boolean => Boolean(printedBy(text, AGENT_LINE)?.length);
+
+/** The lines between `command` and the prompt that is back below it, or null when it isn't back or more was typed. */
+function printedBy(text: string, command: string | RegExp): string[] | null {
   const lines = written(text).map(still);
   const prompt = lines.pop();
-  if (prompt === undefined || !PROMPT_END.test(prompt)) return false;
+  if (prompt === undefined || !PROMPT_END.test(prompt)) return null;
   // What follows the prompt on a line, also where a window whose width changed has a cut-off copy of it in front.
   const typed = (l: string) => {
     const at = l.indexOf(prompt);
     return at === 0 || (at > 0 && at < prompt.length && prompt.startsWith(l.slice(0, at))) ? l.slice(at + prompt.length).trim() : null;
   };
   const at = lines.map(typed).map((x) => x !== null && (typeof command === "string" ? x === still(command) : command.test(x))).lastIndexOf(true);
-  if (at < 0) return false;
+  if (at < 0) return null;
   // What Claude Code printed until it ended may look like the prompt: its own `❯`.
   const since = lines.slice(at + 1);
   const bye = command === AGENT_LINE ? since.findIndex((l) => /^\s*claude --resume \S+$/.test(l)) : -1;
-  return !since.slice(bye + 1).some((l) => typed(l) !== null);
+  return since.slice(bye + 1).some((l) => typed(l) !== null) ? null : since;
 }
 
 /**
