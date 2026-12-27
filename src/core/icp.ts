@@ -11,10 +11,10 @@ import { collectFieldMeanings, isRecordType, meaningsRead, newBusiness, RECORD_T
 import { isMapped, loadFieldMap } from "./fields.ts";
 import { gateBStandardsProblem } from "./gates.ts";
 import { nowIso, readFile, sha256, writeJson } from "./fsutil.ts";
-import { bare, barsIn, blocksAlone, covers, denies, type Doubt, doubtfulSign, exclusionsIn, isMarket, kept, leaveOut, Masked, parseStated, rulesOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
+import { bare, barsIn, blocksAlone, covers, denies, type Doubt, doubtfulSign, exclusionsIn, isMarket, kept, leaveOut, Masked, namesSomething, parseStated, rulesOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
 import { AgentReading, linesAlone, ReadLine, readTogether } from "./icp-reading.ts";
 import {
-  andList, countryKey, countryName, GEORGIA, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey,
+  andList, countryKey, countryName, isCountry, isShared, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey, whichPlace,
 } from "./icp-rule.ts";
 import { canonical } from "./integrity.ts";
 import { listPlays, playDir, refString } from "./play.ts";
@@ -409,7 +409,7 @@ const AgentFile = AgentReading.extend({
 });
 type AgentFile = z.infer<typeof AgentFile>;
 const agentReading = (f: Factory, clientId: string): AgentFile | null => load(f, clientId, AGENT_FILE, AgentFile);
-export const ICP_HEADING = "## ICP";
+const ICP_HEADING = "## ICP";
 const icpIn = (path: string): string => (existsSync(path) ? markdownSection(readFile(path), ICP_HEADING) : "");
 const icpHash = (path: string): string => sha256([icpIn(path)]);
 export const IN_CONTEXT = "CLAUDE.md";
@@ -1190,7 +1190,7 @@ function linesOf(f: Factory, clientId: string, v: View): string[] {
   const { labels } = v.reading;
   return [
     ...(v.which ? [whyOpen(v)] : v.unknown ? [`Not known yet: ${v.options.length ? "few or none of the past wins fit what was stated" : "some of what was stated isn't settled"}.`] : v.options.length ? v.options.map((o) => `${o.recommended ? "Recommended" : "Or"}: ${ruleSentence(o.rule, labels)} ${o.cost}`) : [v.rule ? ruleSentence(v.rule, labels) : "Nothing to approve."]),
-    ...d.evidence, ...(v.how ? [`How to apply it: ${v.how}`] : []), ...d.checks,
+    ...d.evidence, ...(d.how ? [`How to apply it: ${d.how}`] : []), ...d.checks,
   ];
 }
 
@@ -1336,7 +1336,7 @@ function shownOf(f: Factory, client: ClientConfig, v: View): Omit<IcpDecision, "
     never: v.open && r.stated?.doubt.length && !v.which ? `${words.some((w) => saysNo(w, v.settled)) ? `${neverWords(words, v.how, r, v.settled)}; ` : ""}not settled for the lines below` : neverWords(words, v.how, r, v.settled, v.open),
     words,
     unchecked: uncheckedIn(words, rules, industriesOf(r), v.settled),
-    how: v.how,
+    how: howShown(v),
     checks: [...(restated ? [restated] : v.stale ? [`Which deals are new business changed since this reading. Read again before you approve: gw client icp ${client.id} --refresh.`] : []), ...(ended ? [ended] : []), ...(cant ? [cant] : []), ...(v.open ? r.notes.filter((x) => !v.which || x !== `Nothing is recommended: ${r.doubt}.`) : []), ...(v.open && !v.which ? toCheck(r) : []), ...(v.which && v.options.length > 1 ? toCheck(r).map(ifKept) : [])],
     state: !v.open || v.unknown?.saved ? "confirmed" : v.rule || v.unknown ? "proposed" : "gap",
     nameTypes: v.open && !v.restated && !v.reread && types.length ? types : null,
@@ -1481,7 +1481,13 @@ function correctedValues(reading: Reading, p: "countries" | "industries", text: 
   // "Hospital and Health Care" is one industry: the longest name Clay knows at each place is the one meant.
   const [key, pieces] = [p === "countries" ? countryKey : valueKey, text.split(/(,|\bor\b|\band\b)/i)];
   const keys: string[] = [];
-  if (p === "countries" && pieces.some(isGeorgia)) throw new FactoryError(`Not saved: "${GEORGIA}": the US state or the country? For the country, say "${countryName(GEORGIA)}". gw doesn't filter on a US state: for that, name the country plays may search, and the state stays in the client's words.`);
+  if (p === "countries") {
+    const shared = pieces.map((x) => x.trim()).find(isShared);
+    const state = pieces.map((x) => x.trim()).find((x) => !isCountry(x) && !known.has(key(x)) && new Masked(x, []).items.some((i) => i.state && i.raw === x));
+    const keeps = "for that, name the country plays may search, and the state stays in the client's words.";
+    if (shared) throw new FactoryError(`Not saved: ${whichPlace(countryKey(shared))} For the country, say "${countryName(countryKey(shared))}". gw doesn't filter on a US state: ${keeps}`);
+    if (state) throw new FactoryError(`Not saved: "${state}" is a US state, and no country. gw doesn't filter on a US state: ${keeps}`);
+  }
   for (let i = 0; i < pieces.length; i += 2) {
     let end = pieces.length;
     const name = () => pieces.slice(i, end).join("").trim();
@@ -1512,11 +1518,10 @@ function assertCurrent(f: Factory, client: ClientConfig, v: View, preview = fals
 /** What to ask about a US state in the client's words: no filter by country holds one. */
 function statesIn(lines: readonly string[]): string[] {
   const states = [...new Set(lines.flatMap((x) => new Masked(x, []).items.filter((i) => i.state).map((i) => i.raw)))];
-  const both = states.some(isGeorgia);
-  return [...(both ? [`"${GEORGIA}": the US state or the country? For the country, answer "${countryName(GEORGIA)}".`] : []),
-    ...(states.length ? [`${both ? "A US state" : orList(states.map((x) => `"${x}"`))} is no country, so gw keeps it in the client's words and doesn't filter on it: answer with the country plays may search, or "any".`] : [])];
+  const both = states.filter(isCountry);
+  return [...both.map((x) => countryKey(x)).map((x) => `${whichPlace(x)} For the country, answer "the country ${x}".`),
+    ...(states.length ? [`${both.length ? "A US state" : orList(states.map((x) => `"${x}"`))} is no country, so gw keeps it in the client's words and doesn't filter on it: answer with the country plays may search, or "any".`] : [])];
 }
-const isGeorgia = (x: string): boolean => x.trim().toLowerCase() === GEORGIA.toLowerCase();
 const short = (x: string) => (x.length > 300 ? `${x.slice(0, 300)}…` : x).replace(/\s+/g, " ");
 
 /** Lines of each side a refusal prints: enough to see what moved. */
@@ -1792,13 +1797,19 @@ function accept(f: Factory, clientId: string, corrections: Record<string, string
   });
 }
 
+/** Of words that may state a profile, only what they rule out. "Only retail" says who is wanted, so it isn't kept. */
+export const stillOut = (words: string): string[] => exclusionsIn(words.split("\n").map(bare).join("\n")).filter((w) => rulesOut(w) && namesSomething(w, []));
+/** How the profile is applied, as a yes to this page saves it: with "not known yet" the old profile's own words go too. */
+const howShown = (v: View): string => (v.unknown ? stillOut(v.how).join("; ") : v.how);
 /** What every stage reads while nobody has said who the client sells to. What the client rules out still holds. */
 function saveNotKnown(f: Factory, clientId: string, v: View, by: string): void {
   const nevers = v.unknown!.nevers.map((x) => x.replace(/\.$/, ""));
   const rule = `${NOT_KNOWN} who this client sells to. Target no company by a customer profile, whatever CLAUDE.md or Clay's business context says of one: ask a person whom this play targets.${nevers.length ? ` What the client rules out stays ruled out: ${nevers.join("; ")}.` : ""}`;
   const now = notKnown(f, clientId);
-  if (now?.rule === rule && now.implementation === v.how) return;
-  setStandard(f, clientId, { key: ICP_STANDARD, rule, implementation: v.how, by });
+  // How the old profile was applied goes with it, but for what that rules out.
+  const implementation = howShown(v);
+  if (now?.rule === rule && now.implementation === implementation) return;
+  setStandard(f, clientId, { key: ICP_STANDARD, rule, implementation, by });
 }
 /** Whether who the client sells to is a question only a person answers, so nothing may put a guess in force. A reading nobody can open counts as one. */
 export function profileIsOpen(f: Factory, clientId: string): boolean {

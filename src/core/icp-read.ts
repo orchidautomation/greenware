@@ -237,9 +237,13 @@ export const rulesOut = (words: string): boolean => NEGATION.test(words);
 
 // Blocks.
 
-export interface Line {
-  /** As the client wrote it. */
+/** What a line stands under: a heading, or the bullet it is nested in. Two that read alike are still two. */
+export interface Head {
   text: string;
+}
+export interface Line extends Head {
+  /** All it stands under, outermost first. */
+  in?: readonly Head[];
   /** The bullets it is nested under, outermost first. */
   under: string[];
   /** An empty line stands before it, so it goes on with nothing. */
@@ -290,12 +294,12 @@ function wordsIn(line: string): string | null {
 /** Each kind of market as one capital letter, so that a text is read by the words and signs around them. */
 const LETTERS: Record<Kind, string> = { size: "S", countries: "C", industries: "I", money: "M", region: "?" };
 const CALLED: ReadonlyArray<[letter: string, names: string]> = [["S", "(?:company )?sizes?|headcount|employees|staff"], ["C", "country|countries|regions?|geos?|geograph(?:y|ies)|locations?|territor(?:y|ies)"], ["I", "industry|industries|sectors?|verticals?"], ["M", "revenues?|turnover"]];
-const NOUN = "(?:compan(?:y|ies)|firms?|business(?:es)?|organi[sz]ations?)";
+export const NOUN = "(?:compan(?:y|ies)|firms?|business(?:es)?|organi[sz]ations?)";
 const isNoun = new RegExp(`^${NOUN}$`);
 export const shapeOf = (m: Masked, text = m.text): string => [...text].map((c) => (m.in(c)[0] ? LETTERS[m.in(c)[0]!.kind] : c.toLowerCase())).join("");
 /** The kinds a text names in its order, each run of one kind once. */
 const runsIn = (shape: string): string => shape.replace(/[^A-Z]/g, "").replace(/(.)\1+/g, "$1");
-export const partsNamed = (label: string): string[] => CALLED.filter(([, names]) => new RegExp(`\\b(?:${names})\\b`, "i").test(label)).map(([letter]) => letter);
+const partsNamed = (label: string): string[] => CALLED.filter(([, names]) => new RegExp(`\\b(?:${names})\\b`, "i").test(label)).map(([letter]) => letter);
 /** Whether a phrase about two kinds or more says "companies" once at most, and of the industry when it names one: "Retail companies, software in the US" is two groups. */
 function namesOnce(piece: string): boolean {
   const nouns = [...piece.matchAll(new RegExp(`\\b${NOUN}\\b`, "g"))];
@@ -306,18 +310,28 @@ function namesOnce(piece: string): boolean {
   const of = own ?? (/[A-Z]/.test(before) ? undefined : next);
   return of !== undefined && (of === "I" || !piece.includes("I")) && own !== next;
 }
+/** Something said of who is wanted: its kinds as letters among its words, and what it stands under, its own label last. */
+export interface Piece {
+  said: string;
+  in: readonly Head[];
+}
+/** Whether a heading or label says which parts it lists, and nothing of whose they are: "Target industries", and not "Core segment industry". */
+const isLabel = (h: Head | undefined): boolean => h !== undefined && partsNamed(h.text).length > 0 && tokens(bare(h.text).replace(new RegExp(`\\b(?:${CALLED.map(([, names]) => names).join("|")})\\b`, "gi"), " ")).every((w) => LISTING.has(w) || /^target/.test(w));
 /**
- * Whether pieces (lines and sentences) describe one group of companies, so that one filter can hold them. Each kind is one
- * unbroken list; and a piece that names two kinds is a group by itself, so it stands alone: "Retail" and, below it,
- * "Software in the US" are two. Only where every piece has a label ("Industry: …") can another add a kind to it.
+ * Whether what is wanted is shown to be one group of companies, so that one filter can hold it (ORCHID-745). All of it
+ * stands under one heading; or each part under a label of its own ("Industry", "Country"), and all of those under one.
+ * Each kind is one unbroken list, and a piece that names two kinds is a whole group, so it stands alone. Anything else
+ * may be two groups, and is a question.
  */
-export function isOneGroup(pieces: readonly string[]): boolean {
-  const named = pieces.filter(runsIn);
-  const runs = runsIn(named.join(""));
+export function isOneGroup(pieces: readonly Piece[]): boolean {
+  const named = pieces.filter((x) => runsIn(x.said));
+  const runs = runsIn(named.map((x) => x.said).join(""));
   if (new Set(runs).size < runs.length) return false;
-  if (!named.every((x) => runsIn(x).length < 2 || namesOnce(x))) return false;
-  if (named.length < 2 || named.every((x) => partsNamed(/^([^A-Z:]+):/.exec(x)?.[1] ?? "").length)) return named.every((x, i) => runsIn(x).length < 2 || !named.some((y, k) => k !== i && [...runsIn(y)].some((letter) => x.includes(letter))));
-  return named.every((x) => runsIn(x) === "I" || (runsIn(x).length === 1 && !new RegExp(`\\b${NOUN}\\b`).test(x)));
+  if (!named.every((x) => (runsIn(x.said).length > 1 ? named.length === 1 && namesOnce(x.said) : named.length === 1 || runs === "I" || runsIn(x.said) === "I" || !new RegExp(`\\b${NOUN}\\b`).test(x.said)))) return false;
+  if (!named.every((x) => x.in.every((h) => ((parts) => !parts.length || [...runsIn(x.said)].every((kind) => parts.includes(kind)))(partsNamed(h.text))))) return false;
+  const under = [...new Set(named.map((x) => x.in.at(-1)))];
+  if (under.length < 2) return true;
+  return under.every(isLabel) && new Set(named.map((x) => x.in.at(-2))).size === 1 && [...runs].every((kind) => new Set(named.filter((x) => x.said.includes(kind)).map((x) => x.in.at(-1))).size === 1);
 }
 const AND = String.raw`(?:\s*[,/&]\s*|(?:\s*,)?\s+(?:and/or|and|or)\s+)`;
 const listOf = (item: string): string => `${item}(?:${AND}${item})*`;
@@ -329,59 +343,65 @@ const ANY_LIST = `(?:${NAMES}|${PLACES}|${NUMBERS})`;
 const LIST = new RegExp(`^(?:${listOf(`I(?: ${NOUN})?`)}|${PLACES}|${NUMBERS})$`);
 /** A whole profile as one phrase: "Retail or software companies in the US, 50-500 employees". */
 const PHRASE = new RegExp(`^(?:(?:(?:any|all) )?${NOUN} (?=in |based |with )${ANY_LIST}|${ANY_LIST}(?: ${NOUN})?)(?:\\s*,\\s*${ANY_LIST}| (?=in |based |with )${ANY_LIST})*$`);
+/** The label words start with, before a colon. */
+export const labelOf = (text: string): string | undefined => /^([^:]{1,40}):\s*\S/.exec(text)?.[1];
+type Said = Required<Pick<Line, "text" | "in">>;
 /**
- * Whether lists, each under its heading, are one plain profile: every word and sign has a place in LIST or PHRASE, or in a
- * label before a colon, and together they are one group. A second heading has to say which part it lists. Anything else
- * is a question, also when a person would understand it: one question too many costs less than a wrong limit.
+ * What plain lines list. Every word and sign has a place in LIST or PHRASE, or in a label before a colon. Null for any
+ * other, also when a person would understand it: one question too many costs less than a wrong limit.
  */
-function isPlain(lists: ReadonlyArray<{ heading: string | null; lines: readonly string[] }>, industries: readonly string[]): boolean {
-  const pieces: string[] = [];
-  for (const [i, { heading, lines }] of lists.entries()) {
-    const over = heading === null ? [] : partsNamed(heading);
-    if (i && !over.length) return false;
-    for (const m of lines.map((x) => new Masked(x, industries))) {
-      if (signs(m.text, PLAIN_SIGNS) || denies(m.text)) return false;
-      for (const piece of shapeOf(m).split(/;|\.(?=\s|$)|,(?=[^,:()A-Z]+:)/).map(squash).filter(Boolean)) {
-        const [, label, rest] = /^(?:([^:A-Z]*):)? ?(.*)$/.exec(piece)!;
-        const words = tokens(label ?? "");
-        const named = partsNamed(label ?? "");
-        if (label !== undefined && (!words.every((w) => LISTING.has(w)) || words.every((w) => isNoun.test(w)))) return false;
-        // "Any size" is a part without a limit, so nothing else may be said of that part.
-        const said = CALLED.reduce((x, [letter, names]) => x.replace(new RegExp(`\\b(?:any|all) (?:${names})\\b`, "g"), `${letter}*`), named.length === 1 && /^(?:any|all)$/.test(rest!) ? `${named[0]}*` : rest!);
-        // A table's head: "Attribute | Value".
-        if (!runsIn(said) && said && tokens(said).every((w) => LISTING.has(w) && !isNoun.test(w) && !/^(?:any|all|and|or)$/.test(w))) continue;
-        if ([named, over].some((parts) => parts.length && [...runsIn(said)].some((x) => !parts.includes(x)))) return false;
-        pieces.push(said);
-      }
+export function plainPieces(lines: readonly Said[], industries: readonly string[]): Piece[] | null {
+  const pieces: Piece[] = [];
+  for (const line of lines) {
+    const m = new Masked(line.text, industries);
+    if (signs(m.text, PLAIN_SIGNS) || denies(m.text)) return null;
+    const sizes = m.in(m.text).filter((i) => i.kind === "size");
+    for (const piece of shapeOf(m).split(/;|\.(?=\s|$)|,(?=[^,:()A-Z]+:)/).map(squash).filter(Boolean)) {
+      const [, label, rest] = /^(?:([^:A-Z]*):)? ?(.*)$/.exec(piece)!;
+      const words = tokens(label ?? "");
+      const named = partsNamed(label ?? "");
+      if (label !== undefined && (!words.every((w) => LISTING.has(w)) || words.every((w) => isNoun.test(w)))) return null;
+      // "Any size" is a part without a limit, so nothing else may be said of that part.
+      const said = CALLED.reduce((x, [letter, names]) => x.replace(new RegExp(`\\b(?:any|all) (?:${names})\\b`, "g"), `${letter}*`), named.length === 1 && /^(?:any|all)$/.test(rest!) ? `${named[0]}*` : rest!);
+      // A table's head: "Attribute | Value".
+      if (!runsIn(said) && said && tokens(said).every((w) => LISTING.has(w) && !isNoun.test(w) && !/^(?:any|all|and|or)$/.test(w))) continue;
+      // "Size: 50-500 employees" is a size with its label in it.
+      const own = label ?? labelOf(said.includes("S") ? sizes.splice(0, said.split("S").length - 1)[0]?.raw ?? "" : "");
+      pieces.push({ said, in: own === undefined ? line.in : [...line.in, { text: own }] });
     }
   }
-  const all = pieces.join("\n");
-  if ([...all.matchAll(/([A-Z])\*/g)].some(([, letter]) => all.split(letter!).length > 2)) return false;
-  const read = pieces.map((x) => x.replaceAll("*", ""));
-  return isOneGroup(read) && read.every((x) => LIST.test(x) || (read.length === 1 && PHRASE.test(x)));
+  const all = pieces.map((x) => x.said).join("\n");
+  if ([...all.matchAll(/([A-Z])\*/g)].some(([, letter]) => all.split(letter!).length > 2)) return null;
+  const read = pieces.map((x) => ({ ...x, said: x.said.replaceAll("*", "") }));
+  return read.every((x) => LIST.test(x.said) || (read.length === 1 && PHRASE.test(x.said))) ? read : null;
 }
+const isPlain = (lines: readonly Said[], industries: readonly string[]): boolean => ((pieces) => pieces !== null && isOneGroup(pieces))(plainPieces(lines, industries));
 /** "US only", "Only US companies with 200 to 2,000 employees": what a line lists when its one "only" is all it adds. Null for any other. */
 function withoutOnly(text: string, industries: readonly string[]): Masked | null {
   const rest = text.replace(/^(?:only|exclusively|solely|strictly)\s+(?=\S)|[\s,(]+(?:only|exclusively)[).]*$/i, "");
   if (rest === text) return null;
   const m = new Masked(rest, industries);
-  return m.items.some(isMarket) && isPlain([{ heading: null, lines: [rest] }], industries) ? m : null;
+  return m.items.some(isMarket) && isPlain([{ text: rest, in: [] }], industries) ? m : null;
 }
 /** Whether a line, or the heading over one, says nothing beside its markets and sizes. */
 export const isBare = (line: string, industries: readonly string[]): boolean => {
   const words = wordsIn(line);
-  return words !== null && isPlain([{ heading: null, lines: [words] }], industries);
+  return words !== null && isPlain([{ text: words, in: [] }], industries);
 };
 export const isListHeading = (text: string, industries: readonly string[]): boolean => headingMode(text) === "wants" || (isBare(text, industries) && new Masked(text, industries).items.some(isMarket));
 
 /** Lines as they are read: a table's row as its cells, and "US only" as the "US" it lists. */
-const linesOf = (lines: readonly Line[], industries: readonly string[]): string[] => lines.map((l) => ((words) => ((m) => m?.words(m.text) ?? words)(withoutOnly(words, industries)))(wordsIn(l.text) ?? ""));
+export const linesOf = (lines: readonly Line[], industries: readonly string[]): Said[] => lines.map((l) => ({ text: ((words) => ((m) => m?.words(m.text) ?? words)(withoutOnly(words, industries)))(wordsIn(l.text) ?? ""), in: l.in ?? [] }));
 /** The blocks that say who is wanted. */
 export const wanted = (b: Block): boolean => b.is === "plain" || b.is === "doubt";
 
 /** The text cut at its headings, each piece judged as a whole. */
 export function blocksOf(text: string, industries: readonly string[]): Block[] {
   const marketIn = (x: string) => new Masked(x, industries).items.some(isMarket);
+  interface Above extends Head {
+    rank: number;
+    mode: Mode;
+  }
   interface Open {
     rank: number;
     mode: Mode;
@@ -390,12 +410,16 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
     heading: string | null;
     lines: Line[];
     /** Headings above that still hold. */
-    above: Array<{ rank: number; mode: Mode; text: string }>;
+    above: Above[];
+    /** All its lines stand under. */
+    in: readonly Head[];
     /** A bold line or a label came after a "no": does it end it? Nobody can tell. */
     loose: string | null;
   }
-  const open: Open[] = [{ rank: 0, mode: "wants", market: false, heading: null, lines: [], above: [], loose: null }];
-  let nested: Array<{ indent: number; text: string }> = [];
+  const open: Open[] = [{ rank: 0, mode: "wants", market: false, heading: null, lines: [], above: [], in: [], loose: null }];
+  let nested: Array<{ indent: number; line: Line }> = [];
+  /** The last heading with nothing of its own under it, which says no part: "Primary segment" over "Industry" at the same level. */
+  let over: Head | undefined;
   let gap = false;
   for (const line of text.replace(/\*\*\(confirm\)\*\*:?|\(confirm\):?/gi, "").split("\n")) {
     if (!line.trim()) gap = true;
@@ -403,20 +427,24 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
     const now = open.at(-1)!;
     const h = headingOf(line);
     if (h && !(now.market && h.rank > now.rank)) {
-      const chain = [...now.above, ...(now.heading === null ? [] : [{ rank: now.rank, mode: now.mode, text: now.heading }])];
+      const own = now.in.at(-1) as Above | undefined;
+      const chain = [...now.above, ...(own ? [own] : [])];
+      if (own && !now.lines.length && !partsNamed(own.text).length) over = own;
       const above = chain.filter((x) => x.rank < h.rank);
       const market = marketIn(h.text);
       // What stands under "Retail" is about retail alone.
       const mode = market ? "unknown" : headingMode(h.text);
-      open.push({ rank: h.rank, mode, market, heading: h.text, lines: market ? [{ text: line.trim(), under: [] }] : [], above, loose: h.rank > 6 ? (now.loose ?? chain.slice(above.length).find((x) => x.mode === "never" || x.mode === "unknown")?.text ?? null) : null });
+      const head: Above = { rank: h.rank, mode, text: h.text };
+      open.push({ rank: h.rank, mode, market, heading: h.text, lines: market ? [{ text: line.trim(), under: [] }] : [], above, in: [...above, ...(over ? [over] : []), head], loose: h.rank > 6 ? (now.loose ?? chain.slice(above.length).find((x) => x.mode === "never" || x.mode === "unknown")?.text ?? null) : null });
       nested = [];
       continue;
     }
     const indent = /^\s*/.exec(line)![0].replace(/\t/g, "    ").length;
     nested = nested.filter((x) => x.indent < indent);
-    now.lines.push({ text: line.trim(), under: nested.map((x) => x.text), ...(gap ? { apart: true } : {}) });
+    const l: Line = { text: line.trim(), under: nested.map((x) => x.line.text), in: [...now.in, ...nested.map((x) => x.line)], ...(gap ? { apart: true } : {}) };
+    now.lines.push(l);
     gap = false;
-    nested.push({ indent, text: line.trim() });
+    nested.push({ indent, line: l });
   }
 
   let whole = false;
@@ -444,9 +472,8 @@ export function blocksOf(text: string, industries: readonly string[]): Block[] {
       // "US only" is a limit where no other line names a country: beside "Canada", nobody can tell.
       const alone = each.map((x) => (x.words === null ? null : withoutOnly(x.words, industries)));
       const others = (i: number) => each.flatMap((x, j) => (j === i ? [] : (alone[j] ?? x.m).items.map((y) => y.kind)));
-      // What is nested under "Retail" is about retail alone, as under a heading.
-      const clear = each.every((x) => x.words !== null) && !o.lines.some((l) => l.under.some(marketIn)) && alone.every((m, i) => !m || !m.items.some((y) => others(i).includes(y.kind)));
-      return clear && isPlain([{ heading: o.heading, lines: linesOf(o.lines, industries) }], industries) && sizesOf(each.flatMap((x, i) => (alone[i] ?? x.m).items)).length < 2 ? "plain" : "doubt";
+      const clear = each.every((x) => x.words !== null) && alone.every((m, i) => !m || !m.items.some((y) => others(i).includes(y.kind)));
+      return clear && isPlain(linesOf(o.lines, industries), industries) && sizesOf(each.flatMap((x, i) => (alone[i] ?? x.m).items)).length < 2 ? "plain" : "doubt";
     };
     const block: Block = { heading, over, lines: o.lines, is: is() };
     // So is one in a block that names no market: "We no longer sell to these."
@@ -546,7 +573,7 @@ export function parsedBlocks(text: string, industries: readonly string[]): { blo
 export function blocksAlone(text: string, industries: readonly string[]): ReturnType<typeof parsedBlocks> {
   const { blocks, also } = parsedBlocks(text, industries);
   const wants = blocks.filter(wanted);
-  const whole = wants.every((b) => b.is === "plain") && (wants.length < 2 || isPlain(wants.map((b) => ({ heading: b.over.at(-1) ?? null, lines: linesOf(b.lines, industries) })), industries));
+  const whole = wants.every((b) => b.is === "plain") && (wants.length < 2 || isPlain(linesOf(wants.flatMap((b) => b.lines), industries), industries));
   return { blocks: whole ? blocks : blocks.map((b) => (wanted(b) ? { ...b, is: "doubt" } : b)), also };
 }
 

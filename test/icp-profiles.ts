@@ -164,8 +164,10 @@ export const TEN: Profile[] = [
   {
     text: "Medical practices and multi-site clinics, 100-1,000 employees, United States. We don't sell to hospitals.",
     clay: ["Medical Practice", "Hospital & Health Care"],
-    clauses: [target("Medical practices", { industries: ["Medical Practice"] }), target("multi-site clinics", { industries: ["Medical Practice"] }), target("100-1,000 employees", { size: "100-1,000" }), target("United States", { countries: ["United States"] }), never("We don't sell to hospitals.", { industries: ["Hospital & Health Care"] })],
+    clauses: [target("Medical practices and multi-site clinics", { industries: ["Medical Practice"] }), target("100-1,000 employees", { size: "100-1,000" }), target("United States", { countries: ["United States"] }), never("We don't sell to hospitals.", { industries: ["Hospital & Health Care"] })],
     limits: "100-1000 | United States | medical practice", never: ["hospital & health care"],
+    // Clay names the first of the two, and only the agent says what the second is.
+    asks: "Medical practices and multi-site clinics, 100-1,000 employees, United States.",
   },
   {
     text: "Staffing and recruiting firms, 11-200 employees, US, UK and Australia. Hiring at least 5 recruiters right now is a strong signal.",
@@ -197,14 +199,14 @@ export const TEN: Profile[] = [
 /** One of the ten, with a market given up in words no list of gw's holds. */
 export const RESELLER = `${TEN[8]!.text} Canada was a push for us through 2024 and we have since handed it to a reseller.`;
 /** What a real model wrote for four of them from the stage's own prompt, on 2026-12-27. The last read RESELLER. */
-export const BY_A_MODEL: Array<{ of: number; clauses: Entry[] }> = [
+export const BY_A_MODEL: Array<{ of: number; clauses: Entry[]; /** It quoted one list in two pieces, as the prompt then asked: gw can't tell that from two groups. */ pieces?: true }> = [
   { of: 1, clauses: [
     { quote: "Commercial HVAC and construction contractors", means: "target", industries: ["Construction"] },
     { quote: "in the US", means: "target", countries: ["United States"] },
     { quote: "20-200 employees", means: "target", size: "20-200" },
     { quote: "No residential-only shops", means: "never", about: ["industries"] },
   ] },
-  { of: 2, clauses: [
+  { of: 2, pieces: true, clauses: [
     { quote: "Mid-market manufacturers", means: "target", industries: ["Industrial Manufacturing"] },
     { quote: "200-2,000 employees", means: "target", size: "200-2,000" },
     { quote: "in the US", means: "target", countries: ["United States"] },
@@ -212,7 +214,7 @@ export const BY_A_MODEL: Array<{ of: number; clauses: Entry[] }> = [
     { quote: "Exclude government", means: "never", industries: ["Government Administration"] },
     { quote: "non-profits", means: "never", industries: ["Nonprofit Organization Management"] },
   ] },
-  { of: 7, clauses: [
+  { of: 7, pieces: true, clauses: [
     { quote: "Logistics", means: "target", industries: ["Logistics and Supply Chain"] },
     { quote: "Transportation", means: "target", industries: ["Transportation"] },
     { quote: "50-1,000 employees", means: "target", size: "50-1,000" },

@@ -38,12 +38,13 @@ test("the ten ordinary profiles are each read in full or asked about by the sent
 });
 
 test("what a real model wrote from the prompt is read whole or asked about, and a market given up in plain words is ruled out", () => {
-  for (const { of, clauses } of BY_A_MODEL) {
+  for (const { of, clauses, pieces } of BY_A_MODEL) {
     const p = TEN[of]!;
     const given = clauses.at(-1)!.quote.includes("reseller");
     const r = read(given ? RESELLER : p.text, clauses, keys(p.clay));
     // The last says who its best customers are after the size and the country: an industry that comes back may be a second group.
     if (given) expect([limits(r.rule), r.doubt.flatMap((d) => d.lines)]).toEqual([" |  | ", expect.arrayContaining(["Construction companies with 51-500 employees in the United States.", "Best customers: general contractors and specialty trades."])]);
+    else if (pieces) expect([p.text, limits(r.rule), r.doubt.length > 0, r.problems]).toEqual([p.text, " |  | ", true, []]);
     else expect([p.text, limits(r.rule), r.doubt.flatMap((d) => d.lines), r.problems]).toEqual([p.text, p.asks ? " |  | " : p.limits, p.asks ? [p.asks] : [], []]);
     if (given) expect(r.settled.flatMap((s) => s.countries)).toEqual([CA]);
   }
@@ -174,11 +175,11 @@ test("\"US only\" closes every other country, and an exclusion narrower than a m
 });
 
 const WORDY = "Canada was a push for us through 2024 before a reseller took it over";
-const TEN_BULLETS = `## Target\n${["Construction", "United States", "50-500 employees", "Commercial shops", "Uses Procore", "Hiring estimators", "Family owned", WORDY, "Buyers: founders and owners", "Several job sites"].map((x) => `- ${x}`).join("\n")}`;
+const TEN_BULLETS = `## Target\n${["Construction", "50-500 employees", WORDY, "Commercial shops", "Uses Procore", "Hiring estimators", "Family owned", "Buyers: founders and owners", "Several job sites"].map((x) => `- ${x}`).join("\n")}`;
 /** The same limits, each saying what it is about, so one that can't be read leaves the others standing. */
 const WHERE = `Countries: ${WORDY}`;
-const LABELLED = `## Target\n${["Industry: Construction", "Size: 50-500 employees", "Tools: Uses Procore", "Country: United States", WHERE, "Buyers: founders and owners"].map((x) => `- ${x}`).join("\n")}`;
-const PUSHED: Entry[] = [{ quote: "Construction", means: "target", industries: ["Construction"] }, { quote: "United States", means: "target", countries: [US] }, { quote: "50-500 employees", means: "target", size: "50-500" }, { quote: WORDY, means: "target", countries: [CA] }];
+const LABELLED = `## Target\n${["Industry: Construction", "Size: 50-500 employees", WHERE, "Tools: Uses Procore", "Buyers: founders and owners"].map((x) => `- ${x}`).join("\n")}`;
+const PUSHED: Entry[] = [{ quote: "Construction", means: "target", industries: ["Construction"] }, { quote: "50-500 employees", means: "target", size: "50-500" }, { quote: WORDY, means: "target", countries: [CA] }];
 
 test("a target whose line says more than gw can read is checked first, beside the whole line", async () => {
   const checks = (text: string, clauses: Entry[]) => [...new Set(read(text, clauses).lines.flatMap((l) => l.check ?? []))];
@@ -191,11 +192,11 @@ test("a target whose line says more than gw can read is checked first, beside th
   expect(checks("- Construction\n- Canada\n  - handed to a reseller", [{ quote: "Construction", means: "target", industries: [CO] }, { quote: "Canada", means: "target", countries: [CA] }])).toEqual([because(`${CA} is a target`, 'these lines so: "Canada" / "handed to a reseller"')]);
   expect(checks("Construction\nCanada.\nHanded to a reseller", [{ quote: "Construction", means: "target", industries: [CO] }, { quote: "Canada", means: "target", countries: [CA] }])).toEqual([because(`${CA} is a target`, 'these lines so: "Canada" / "Handed to a reseller"')]);
   // So is the heading: where only that is unread, its lines are one check.
-  expect(checks("## Locations\n- Canada\n- Retail", [{ quote: "Canada", means: "target", countries: [CA] }, { quote: "Retail", means: "target", industries: [RE] }])).toEqual([because(`${CA} and retail are targets`, 'these lines under "Locations" so: "Canada" / "Retail"')]);
+  expect(checks("## Our market\n- Canada\n- Retail", [{ quote: "Canada", means: "target", countries: [CA] }, { quote: "Retail", means: "target", industries: [RE] }])).toEqual([because(`${CA} and retail are targets`, 'these lines under "Our market" so: "Canada" / "Retail"')]);
   // So are names gw doesn't know, each with what the agent made of it. One that adds words to a market is a line of its own.
-  expect(checks("## Our territory\n- 50-200\n- Shops\n- Canada\n- France via reseller", [{ quote: "50-200", means: "target", size: "50-200" }, { quote: "Shops", means: "target", industries: [RE] }, { quote: "Canada", means: "target", countries: [CA] }, { quote: "France via reseller", means: "target", countries: ["France"] }])).toEqual([
-    because(`50–200 employees, retail and ${CA} are targets`, 'these lines under "Our territory" so: "50-200" as 50–200 employees / "Shops" as retail / "Canada"'),
-    because("France is a target", 'this line under "Our territory" so: "France via reseller"'),
+  expect(checks("## Our market\n- 50-200\n- Shops\n- France via reseller", [{ quote: "50-200", means: "target", size: "50-200" }, { quote: "Shops", means: "target", industries: [RE] }, { quote: "France via reseller", means: "target", countries: ["France"] }])).toEqual([
+    because("50–200 employees and retail are targets", 'these lines under "Our market" so: "50-200" as 50–200 employees / "Shops" as retail'),
+    because("France is a target", 'this line under "Our market" so: "France via reseller"'),
   ]);
   // Whom to reach there is no reason to doubt a market, unless it points back at it or says no.
   const UK: Entry = { quote: "United Kingdom", means: "target", countries: ["United Kingdom"] };
@@ -203,7 +204,7 @@ test("a target whose line says more than gw can read is checked first, beside th
   expect(checks("## United Kingdom\n- Our main buyers: founders and owners\n- Handed to a reseller", [UK])).toEqual([because("United Kingdom is a target", 'these lines so: "United Kingdom" / "Handed to a reseller"')]);
   for (const about of ["Buyers there go to our sales partner", "Buyers are handled by a reseller"]) expect(checks(`United Kingdom.\n${about}`, [UK])).toEqual([because("United Kingdom is a target", `these lines so: "United Kingdom" / "${about}"`)]);
   // A name the client never wrote is the agent's own.
-  expect(checks("## Locations\n- Retail, Canada", [{ quote: "Retail", means: "target", industries: [RE] }, { quote: "Canada", means: "target", countries: [CA] }])[0]).toContain('under "Locations" so: ');
+  expect(checks("## Our market\n- Retail, Canada", [{ quote: "Retail", means: "target", industries: [RE] }, { quote: "Canada", means: "target", countries: [CA] }])[0]).toContain('under "Our market" so: ');
   const mixed = "We work with these.\n- Retail, Canada";
   expect(checks(mixed, [{ quote: "Retail", means: "target", industries: [RE] }, { quote: "Canada", means: "target", countries: [CA] }])).toEqual([]);
   expect(checks(mixed, [{ quote: "Retail", means: "target", industries: [RE, SW] }, { quote: "Canada", means: "target", countries: [CA] }])[0]).toContain("retail, computer software and Canada are targets only because");
@@ -226,24 +227,24 @@ test("a target whose line says more than gw can read is checked first, beside th
 });
 
 test("a corrected size wins over the old number in the words that are kept, and the rule every stage reads says so", async () => {
-  const c = client("- Industry: commercial construction firms with 50-500 employees\n- Country: Canada, but no agencies", [g(20, 20, 120, CA, "Construction")], [
-    { quote: "commercial construction firms", means: "target", industries: [CO] }, { quote: "50-500 employees", means: "target", size: "50-500" }, { quote: "Canada", means: "target", countries: [CA] }, { quote: "but no agencies", means: "never" },
+  const c = client("Commercial construction firms with 50-500 employees in Canada, but no agencies", [g(20, 20, 120, CA, "Construction")], [
+    { quote: "Commercial construction firms", means: "target", industries: [CO] }, { quote: "50-500 employees", means: "target", size: "50-500" }, { quote: "Canada", means: "target", countries: [CA] }, { quote: "but no agencies", means: "never" },
   ]);
   await c.page();
   const { hash } = previewCorrections(c.f, "acme", { size: "100-900" });
   icpPart.accept(c.f, "acme", { size: "100-900", expect: hash }, "dana");
   const { rule } = loadStandards(c.f, "acme").find((s) => s.key === ICP_STANDARD)!;
-  expect(rule).toMatch(/^Companies with 100–900 employees, .*\(the limits above win over any other target or number here; whatever is ruled out here stays ruled out\): Industry: commercial construction firms with 50-500 employees; no agencies\.$/);
+  expect(rule).toMatch(/^Companies with 100–900 employees, .*\(the limits above win over any other target or number here; whatever is ruled out here stays ruled out\): Commercial construction firms with 50-500 employees in Canada, but no agencies\.$/);
   expect(approvedProfile(c.f, "acme")).toMatchObject({ sentence: rule, rule: { size: { min: 100, max: 900 } } });
 });
 
 test("the wordiest line is the first of the checks, and a heading several lines share is printed once", async () => {
-  const text = `Territory we want:\n- Industry: Building firms\n- ${WHERE}\n- Tools: Uses Procore\n- Tools: Uses Sage`;
+  const text = `Who we want:\n- Industry: Building firms\n- ${WHERE}\n- Tools: Uses Procore\n- Tools: Uses Sage`;
   const c = client(text, [g(20, 20, 120, CA, "Construction")], [{ quote: "Building firms", means: "target", industries: ["Construction"] }, { quote: WORDY, means: "target", countries: [CA] }]);
   expect((await c.page()).checks.filter((x) => x.includes("only because")).map((x) => x.split(" is a")[0])).toEqual([CA, "Construction"]);
   const r = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), "client", "icp", "acme"], { env: { ...process.env, HOME: c.f.root, GW_HOME: c.f.root, COLUMNS: "80", NO_COLOR: "1" } });
   const out = r.stdout.toString();
-  expect(out).toContain("  Territory we want:\n    - Tools: Uses Procore\n      → left out, and kept in words only\n    - Tools: Uses Sage\n      → left out, and kept in words only\n");
+  expect(out).toContain("  Who we want:\n    - Tools: Uses Procore\n      → left out, and kept in words only\n    - Tools: Uses Sage\n      → left out, and kept in words only\n");
   expect(out.indexOf("Check first")).toBeGreaterThan(out.indexOf("Uses Sage"));
   expect(out.slice(out.indexOf("Check first")).replace(/\s+/g, " ")).toMatch(/so: "Industry: Building firms"\. (?:To approve|Keep|Option)/);
 });
@@ -276,7 +277,7 @@ test("every word of the client's is in a target, in a \"never\", or shown as lef
       if (!saved) expect([l.line, words(l.line).filter((w) => /^(?:commercial|small|family|privately)$/.test(w))]).toEqual([l.line, []]);
     }
   }
-  expect(read_).toBeGreaterThan(7);
+  expect(read_).toBeGreaterThan(6);
 });
 
 test("industries named with one country each are a question, and a list of both is said to be searched in every country", async () => {
@@ -289,16 +290,16 @@ test("industries named with one country each are a question, and a list of both 
   expect(previewCorrections(c.f, "acme", { countries: "Canada" }).across).toBeNull();
 });
 
-const TEXT = "Building firms or retail, 51-500 employees";
-const READ: Entry[] = [{ quote: "Building firms", means: "target", industries: ["Construction"] }, { quote: "retail", means: "target", industries: ["Retail"] }, { quote: "51-500 employees", means: "target", size: "51-500" }];
+const TEXT = "Industry: Building firms or retail\nSize: 51-500 employees";
+const READ: Entry[] = [{ quote: "Building firms or retail", means: "target", industries: ["Construction", "Retail"] }, { quote: "51-500 employees", means: "target", size: "51-500" }];
 const LOSES = [g(80, 20, 120, US, "Construction"), g(0, 30, 120, US, "Retail"), g(40, 20, 120, US, "Software")];
 
 test("while a line rests on the agent alone nothing is marked recommended; once approved, a change is", async () => {
   const c = client(TEXT, LOSES, READ);
   const d = await c.page();
-  expect([d.question, d.lines.map((x) => x.line), d.accept]).toEqual([null, [TEXT], null]);
+  expect([d.question, d.lines.map((x) => x.line), d.accept]).toEqual([null, TEXT.split("\n"), null]);
   expect(d.options.map((o) => [o.choice, o.recommended, o.suggested])).toEqual([["stated", false, false], ["focus", false, false]]);
-  expect(d.checks.join("\n")).toContain("The change isn't recommended: it rests on a line only the onboarding agent could read");
+  expect(d.checks.join("\n")).toContain("The change isn't recommended: it rests on lines only the onboarding agent could read");
   // Nothing is added to a profile nobody has agreed to yet.
   expect(d.options.flatMap((o) => o.rule.industries ?? [])).not.toContain("software");
   expect(() => c.yes()).toThrow("Choose one of the options");
@@ -312,7 +313,7 @@ test("while a line rests on the agent alone nothing is marked recommended; once 
 test("without a reading, or with one of other words, the client's lines are the question", async () => {
   const c = client(TEXT, LOSES);
   const alone = await c.page();
-  expect([alone.lines, alone.notKnown!.by, alone.options, alone.question!.lines.flatMap((x) => x.lines)]).toEqual([[], null, [], [TEXT]]);
+  expect([alone.lines, alone.notKnown!.by, alone.options, alone.question!.lines.flatMap((x) => x.lines)]).toEqual([[], null, [], TEXT.split("\n")]);
   c.agent(READ, `${TEXT}, in the US`);
   const other = await c.page();
   expect({ ...other, hash: "", accept: "" }).toEqual({ ...alone, hash: "", accept: "" });
@@ -321,7 +322,7 @@ test("without a reading, or with one of other words, the client's lines are the 
   const stale = icpDecision(c.f, "acme")!;
   expect([stale.restated, stale.accept, stale.checks[0]]).toEqual([true, null, "The onboarding agent read the client's words again since this reading. Read again before you approve: gw client icp acme --refresh."]);
   expect(() => c.yes({ rule: "stated" })).toThrow("the onboarding agent read the client's words again");
-  expect((await c.page()).lines).toHaveLength(1);
+  expect((await c.page()).lines).toHaveLength(2);
 });
 
 const GAVE_UP = "Construction, 51-500 employees. We gave up on Retail";

@@ -42,7 +42,7 @@ const LISTS: Array<[text: string, limits: string]> = [
   ["Industries: construction, retail\nGeography: US, Canada\nEmployees: 50-500", `50-500 | ${US},${CA} | ${CO},${RE}`],
   ["**Industry:** Construction\n**Country:** United States\n**Company size:** 50-500 employees", `50-500 | ${US} | ${CO}`],
   ["## Target\n- Construction\n- United States\n- 50-500 employees", `50-500 | ${US} | ${CO}`],
-  ["**Ideal customers**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
+  ["**Industries**\n- Construction\n- Retail\n\n**Countries**\n- Canada", ` | ${CA} | ${CO},${RE}`],
   ["| Attribute | Value |\n|---|---|\n| Industry | Construction |\n| Employees | 50-500 |\n| Country | US |", `50-500 | ${US} | ${CO}`],
   ["no more than 500 employees, construction", `null-500 | | ${CO}`],
   ["Less than 500 employees, no fewer than 50 employees", "50-499 | | "],

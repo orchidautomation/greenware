@@ -36,6 +36,13 @@ function eager(text: string): Entry[] {
   ];
   return names.flatMap(([re, make]) => [...text.matchAll(re)].map((m) => ({ at: m.index, e: { quote: m[0], means: "target" as const, ...make(m[0]) } }))).sort((a, b) => a.at - b.at).map((x) => x.e);
 }
+/** An agent that quotes a list of one kind as one, as its prompt says. */
+const inLists = (text: string): Entry[] => eager(text).reduce<Entry[]>((all, e) => {
+  const last = all.at(-1);
+  const list = last && [",", " and", " or"].map((by) => `${last.quote}${by} ${e.quote}`).find((x) => text.includes(x));
+  if (!list || last.size || e.size || Boolean(last.countries) !== Boolean(e.countries)) return [...all, e];
+  return [...all.slice(0, -1), { ...last, quote: list, ...(e.countries ? { countries: [...last.countries!, ...e.countries] } : { industries: [...last.industries!, ...e.industries!] }) }];
+}, []);
 /** An agent that quotes every sentence whole for the markets named in it. */
 const wholesale = (text: string): Entry[] => text.split("\n").flatMap((line) => sentencesIn(line).flatMap(([from, to]) => {
   const quote = line.slice(from, to).trim();
@@ -96,7 +103,7 @@ test("prose that names a market gives no limit, whoever reads it, and a real lim
     expect([quote, limits(r.rule), r.doubt.length > 0]).toEqual([quote, NONE, true]);
   }
   for (const [text, want, agent] of LIMITS) {
-    const r = agent ? withAgent(text, eager(text).map((e) => (/only/.test(text) && e.countries?.length ? { ...e, quote: "US companies only" } : e))) : parseStated(text, KEYS);
+    const r = agent ? withAgent(text, inLists(text).map((e) => (/only/.test(text) && e.countries?.length ? { ...e, quote: "US companies only" } : e))) : parseStated(text, KEYS);
     expect([text, limits(r.rule), r.doubt]).toEqual([text, want, []]);
   }
 });
@@ -188,13 +195,85 @@ test("one group is still read: each kind once, with a comma, a line, a label, \"
   for (const [text, want] of [
     ["Retail, Software in the US, 50-500 employees", "50-500 | United States | retail,software"], ["Industries: Retail, Software\nCountries: US, Canada\nSize: 50-500 employees", "50-500 | United States,Canada | retail,software"],
     ["Industry: Retail, Country: US", " | United States | retail"], ["Retail companies based in the US with 50-500 employees", "50-500 | United States | retail"], ["- Retail\n- Software\n- US\n- 50-500 employees", "50-500 | United States | retail,software"],
-    ["## Ideal customers\n- Retail\n- Software\n\n## Countries\n- US", " | United States | retail,software"], ["Retail; Software; US", " | United States | retail,software"], ["- Firmographics (industry, headcount, geography, revenue): Retail, US, 50-500 employees", "50-500 | United States | retail"],
+    ["## Industries\n- Retail\n- Software\n\n## Countries\n- US", " | United States | retail,software"], ["Retail; Software; US", " | United States | retail,software"], ["- Firmographics (industry, headcount, geography, revenue): Retail, US, 50-500 employees", "50-500 | United States | retail"],
   ] as const) for (const r of [parseStated(text, KEYS), withAgent(text, eager(text))]) expect([text, limits(r.rule), r.doubt]).toEqual([text, want, []]);
+});
+
+/** Names Clay doesn't hold, which only an agent can place. */
+const PLACED: Array<[string, string]> = [["DTC brands", "Retail"], ["SaaS startups", "Software"], ["dental clinics", "Hospital and Health Care"]];
+const PARTS_OF: Record<string, Array<{ says: string; label: string; e: Partial<Entry> }>> = {
+  I: [...PLACED.map(([says, x]) => ({ says, label: "Industry", e: { industries: [x] } })), { says: "Retail", label: "Industry", e: { industries: ["Retail"] } }],
+  C: [{ says: "Canada", label: "Country", e: { countries: ["Canada"] } }], S: [{ says: "50-500 employees", label: "Size", e: { size: "50-500" } }],
+};
+const say = (quote: string, ...es: Array<Partial<Entry>>): Entry => ({ quote, means: "target", ...Object.assign({}, ...es) });
+
+test("groups an agent quotes piece by piece are never one filter: a kind quoted twice, or two kinds beside another quote", () => {
+  const wrong: string[] = [];
+  let tried = 0;
+  const check = (text: string, clauses: Entry[]) => {
+    tried++;
+    const r = readTogether(text, entries(clauses), KEYS)!;
+    if (limits(r.rule) !== NONE || !r.doubt.length) wrong.push(`${JSON.stringify(text)} quoted ${JSON.stringify(clauses.map((c) => c.quote))} as ${limits(r.rule)}`);
+  };
+  const JOINS = [", ", "; ", " and ", ", and ", " or ", " / ", ". ", "\n", "\n\n", " (", " - ", " as well as ", ", plus ", ". Our core segment is "];
+  for (const [a, x] of PLACED) for (const [b, y] of PLACED) if (a !== b) for (const by of JOINS) {
+    const [I, J] = [{ industries: [x] }, { industries: [y] }];
+    const places: Array<[string, Partial<Entry>, string]> = [["in Canada", { countries: ["Canada"] }, "Canada"], ["with 50-500 employees", { size: "50-500" }, "50-500 employees"]];
+    for (const [place, e, inIt] of places) {
+      // "DTC brands in Canada, SaaS startups", and the other way round: each group whole, each part by itself, or all as one.
+      for (const [text, whole] of [[`${a} ${place}${by}${b}`, [say(`${a} ${place}`, I, e), say(b, J)]], [`${b}${by}${a} ${place}`, [say(b, J), say(`${a} ${place}`, I, e)]]] as const) {
+        check(text, [...whole]);
+        check(text, whole.flatMap((c) => (c.quote === b ? [c] : [say(a, I), say(inIt, e)])));
+        if (!/\n|\. /.test(by)) check(text, [say(text, { industries: [x, y] }, e)]);
+        // Both names as one list, and the place that may be about the last alone.
+        if (!/\n|\. /.test(by) && text.startsWith(b)) check(text, [say(`${b}${by}${a}`, { industries: [x, y] }), say(inIt, e)]);
+      }
+    }
+    check(`${a} in Canada${by}companies with 50-500 employees`, [say(`${a} in Canada`, I, { countries: ["Canada"] }), say("companies with 50-500 employees", { size: "50-500" })]);
+    check(`${a}${by}companies in Canada`, [say(a, I), say("companies in Canada", { countries: ["Canada"] })]);
+  }
+  expect(tried).toBeGreaterThan(900);
+  expect(wrong).toEqual([]);
+});
+
+/** Two groups, each under a heading of its own, with a part under each. */
+const UNDER_TWO: Array<(a: string, b: string, x: { label: string; says: string }, y: { label: string; says: string }) => string> = [
+  (a, b, x, y) => `# ${a}\n## ${x.label}\n${x.says}\n\n# ${b}\n## ${y.label}\n${y.says}`, (a, b, x, y) => `## ICP\n### ${a}\n#### ${x.label}\n- ${x.says}\n### ${b}\n#### ${y.label}\n- ${y.says}`,
+  (a, b, x, y) => `# ${a}\n**${x.label}**\n${x.says}\n\n# ${b}\n**${y.label}**\n${y.says}`, (a, b, x, y) => `**${a}**\n${x.label}:\n- ${x.says}\n\n**${b}**\n${y.label}:\n- ${y.says}`,
+  // At one level, so the first is over nothing by its rank.
+  (a, b, x, y) => `## ${a}\n## ${x.label}\n${x.says}\n## ${b}\n## ${y.label}\n${y.says}`, (a, b, x, y) => `${a}:\n${x.label}: ${x.says}\n${b}:\n${y.label}: ${y.says}`, (a, b, x, y) => `${a}\n${x.label}: ${x.says}\n\n${b}\n${y.label}: ${y.says}`,
+  (a, b, x, y) => `- ${a}\n  - ${x.label}: ${x.says}\n- ${b}\n  - ${y.label}: ${y.says}`, (a, b, x, y) => `- ${a}\n  - ${x.says}\n- ${b}\n  - ${y.says}`, (a, b, x, y) => `## ${a} ${x.label.toLowerCase()}\n${x.says}\n\n## ${b} ${y.label.toLowerCase()}\n${y.says}`,
+  (a, b, x, y) => `# ${a}\n${x.says}\n\n# ${b}\n${y.says}`, (a, b, x, y) => `# ${a}\n${x.says}\n## ${b}\n### ${y.label}\n${y.says}`, (a, b, x, y) => `${a}: ${x.says}\n${b}: ${y.says}`, (a, b, x, y) => `Our ${a.toLowerCase()} is ${x.says}. Our ${b.toLowerCase()} is ${y.says}.`,
+];
+const TWO_NAMES = [["Primary segment", "Core segment"], ["Inbound", "Outbound"], ["Segment 1", "Segment 2"], ["Target", "Target"], ["Ideal customers", "Target market"], ["Enterprise", "SMB"], ["Core profile", "Other profile"]] as const;
+
+test("parts under headings of their own are one group only when every one of them stands under one and the same", () => {
+  const wrong: string[] = [];
+  let tried = 0;
+  for (const [a, b] of TWO_NAMES) for (const put of UNDER_TWO) for (const [k, l] of ["IC", "CI", "IS", "SI", "CS"]) for (const x of PARTS_OF[k!]!) for (const y of PARTS_OF[l!]!) {
+    const text = put(a, b, x, y);
+    // "Target industry" and "Target country" are two parts of one.
+    if (/## Target (?:industry|country|size)\n/.test(text)) continue;
+    tried++;
+    for (const [who, r] of [["gw", parseStated(text, KEYS)], ["agent", withAgent(text, [say(x.says, x.e), say(y.says, y.e)])]] as const) if (limits(r.rule) !== NONE || !r.doubt.length) wrong.push(`${who}: ${JSON.stringify(text)} as ${limits(r.rule)}`);
+  }
+  expect(tried).toBeGreaterThan(1_000);
+  expect(wrong).toEqual([]);
+  // Under one heading, or none, the same parts are read.
+  for (const [who, says] of [["gw", "Retail"], ["agent", "DTC brands"]] as const) for (const text of [
+    `# Primary segment\n## Industry\n${says}\n## Country\nCanada`, `## Industry\n${says}\n\n## Country\nCanada`, `**Industry**\n- ${says}\n\n**Country**\n- Canada`, `- Industry\n  - ${says}\n- Country\n  - Canada`,
+    `Industry: ${says}\nCountry: Canada`, `## Target industry\n${says}\n\n## Target country\nCanada`, `## Ideal customers\n- ${says}\n- Canada`, `${says} in Canada`, `${says}, Canada`,
+  ]) {
+    const r = who === "gw" ? parseStated(text, KEYS) : withAgent(text, [say(says, { industries: ["Retail"] }), say("Canada", { countries: ["Canada"] })]);
+    expect([who, text, limits(r.rule), r.doubt]).toEqual([who, text, " | Canada | retail", []]);
+  }
 });
 
 test("the review's own examples are questions, whoever reads them", () => {
   for (const text of [
     "Retail companies and companies in the US", "Both Retail companies and companies in the US", "- Retail (US)\n- Software", "Retail 50-500 employees, US software", "### Retail\n50-500 employees\n\n### Software\nUS",
+    // One kind under two labels may be two groups that each have one.
+    "Industry: Retail\nIndustry: Software\nCountry: US", "## Industries\n- Retail\n\n## Verticals\n- Software",
     "Country: any, US", "Retail, any country, US", "Retail, Software and.",
     // A heading or a bullet over others, and two names with nothing between them, which are one market and neither of the two.
     "## Target\n- Retail\n\n## Ideal customers\n- US", "### Retail\n- 50-500 employees\n\n### Countries\n- US", "- Retail\n  - US\n- 50-500 employees", "Retail software companies in the US", "Retail (Software and)", "Industries (Retail, Software and): US",
@@ -206,11 +285,14 @@ test("the review's own examples are questions, whoever reads them", () => {
 
 test("a US state is no country: \"Georgia\" is asked about, and a filter for the US isn't what a state means", () => {
   const georgia: Entry[] = [{ quote: "Georgia", means: "target", countries: ["Georgia"] }];
-  for (const text of ["Georgia", "Retail in Georgia, US", "Retail\nGeorgia", "Countries: US, Georgia", "Retail in Texas, US", "Retail in New Jersey", "New Mexico"]) {
+  for (const text of ["Georgia", "Retail in Georgia, US", "Retail\nGeorgia", "Countries: US, Georgia", "Retail in Texas, US", "Retail in New Jersey", "New Mexico", "Retail in Lebanon, US", "Retail in Lebanon", "Jersey", "Retail\nJersey", "Retail in Peru, US", "Turkey, United States"]) {
     for (const r of [parseStated(text, KEYS), withAgent(text, eager(text)), ...(text.includes("Georgia") ? [withAgent(text, georgia)] : []), withAgent(text, [{ quote: text.split("\n").at(-1)!, means: "target", countries: ["United States"] }])]) expect([text, limits(r.rule), r.doubt.flatMap((d) => d.lines)]).toEqual([text, NONE, text.split("\n")]);
   }
   // Said to be the country, it is one, and gw's own sentence reads back.
-  for (const text of ["Retail in the country Georgia", "Retail, Georgia (the country)", ruleSentence({ size: null, countries: ["Georgia"], industries: ["retail"], also: [] })]) expect([text, limits(parseStated(text, KEYS).rule)]).toEqual([text, " | Georgia | retail"]);
+  for (const text of ["Retail in the country Georgia", "Retail, Georgia (the country)", "Industry: Retail\nCountry: the country Georgia", ruleSentence({ size: null, countries: ["Georgia"], industries: ["retail"], also: [] })]) expect([text, limits(parseStated(text, KEYS).rule)]).toEqual([text, " | Georgia | retail"]);
+  for (const x of ["Jersey", "Lebanon"]) expect([x, limits(parseStated(ruleSentence({ size: null, countries: [x], industries: ["retail"], also: [] }), KEYS).rule)]).toEqual([x, ` | ${x} | retail`]);
+  // With nothing of the US beside it, the name of any other is the country.
+  expect(limits(parseStated("Retail in Peru or Canada", KEYS).rule)).toBe(" | Peru,Canada | retail");
 });
 
 /** One thing gw can read, with what an agent would say of it. */
@@ -417,7 +499,7 @@ const strayed = async (clauses?: Entry[]) => {
 };
 const READS: Entry[] = [{ quote: "Music or Entertainment", means: "target", industries: ["Music", "Entertainment"] }];
 
-test("a client none of whose wins fit its rule gets one question, in about 15 lines, and a yes without an answer targets nothing", async () => {
+test("a client none of whose wins fit its rule gets one question, in about 20 lines, and a yes without an answer targets nothing", async () => {
   const c = await strayed(READS);
   const icp = page(c.f).sections.find((x) => x.id === "icp")!;
   expect(icp.facts[0]!.says).toBe("None of its 260 past wins fits what was stated (Music or Entertainment), so no play targets by it until a person says who the client sells to.");
@@ -429,7 +511,8 @@ test("a client none of whose wins fit its rule gets one question, in about 15 li
   expect(icp.facts.filter((x) => `${x.says} ${x.evidence}`.includes("global programs") && !x.detail).map((x) => x.key)).toEqual(["background"]);
   const shown = printedAt(c.f, "100", "sheet", "acme").split("\n");
   const from = shown.indexOf("Ideal customer profile");
-  expect(shown.indexOf("", from) - from).toBeLessThanOrEqual(16);
+  // Each guess is on the page, because a yes covers it (ORCHID-798): the size, the country and the deal types take six of these.
+  expect(shown.indexOf("", from) - from).toBeLessThanOrEqual(21);
   approve(c.f);
   expect([c.rule()!.startsWith("Not known yet:"), approvedProfile(c.f, "acme")]).toEqual([true, null]);
 });

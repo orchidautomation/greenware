@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  bare, barsIn, blocksAlone, type Block, covers, denies, doubtfulSign, type Got, isAboutBuyers, isBare, isFiller, isListHeading, isMarket, type Item, kept, leaveOut, type Line, Masked, namesSomething, NEGATION, ONLY, ONLY_EXAMPLES, type Part, PARTS, parsedBlocks, readBlock, sentencesIn, type Settled, sizesOf, type Stated, isOneGroup, partsNamed, shapeOf, together, tokens, wanted, wordsOf as keptWords,
+  bare, barsIn, blocksAlone, type Block, covers, denies, doubtfulSign, type Got, isAboutBuyers, isBare, isFiller, isListHeading, isMarket, type Item, kept, leaveOut, type Line, Masked, namesSomething, NEGATION, ONLY, ONLY_EXAMPLES, type Part, PARTS, parsedBlocks, readBlock, sentencesIn, type Settled, sizesOf, type Stated, isOneGroup, labelOf, linesOf, NOUN, type Piece, plainPieces, shapeOf, together, tokens, wanted, wordsOf as keptWords,
 } from "./icp-read.ts";
 import { andList, countryKey, crmLabel, isCountry, type Labels, orList, parseSize, type SizeRange, sizeWords, valueKey } from "./icp-rule.ts";
 
@@ -68,6 +68,7 @@ interface Placed {
   industries: string[];
 }
 
+const squash = (x: string) => x.replace(/\s+/g, " ").trim();
 const short = (x: string) => (x.length > 120 ? `${x.slice(0, 120)}…` : x).replace(/\s+/g, " ");
 /** Finds each quote in one line, after the one before it when it can. */
 function place(blocks: readonly Block[], entries: readonly Entry[]): { placed: Placed[]; problems: string[] } {
@@ -224,57 +225,89 @@ function halfRead(p: Placed, industries: readonly string[]): boolean {
   const own = [...p.countries, ...p.industries].some((v) => !read.includes(v));
   return !own && pieces.some((x) => m.in(x).some(isMarket)) && pieces.some((x) => !m.in(x).length && saysMore(x, industries));
 }
-/** Words that start another group, or may: none of them stands between two kinds. */
-const JOINS_GROUPS = /\b(?:and|or|both|plus|also|too|then|either|each|any|all|those|others?|across)\b/;
-/** Whether what stands between two kinds leaves them one group: a comma, and words like "in the" or "with". One word may say what the first is: "retail brands". */
-const joinsKinds = (x: string): boolean => /^[\s\w,.:;'’-]*$/.test(x) && !/(?:^|\s)-|-(?:\s|$)/.test(x) && !JOINS_GROUPS.test(x) && tokens(x.replace(ONLY, " ").replace(/^ [\w-]+/, "")).every(isFiller);
-/** Two of one kind have a sign or a joining word between them. */
-const joinsList = (x: string): boolean => /[,;.&/|\n]|\b(?:and|or)\b/.test(x);
-const ONLY_JOINS = /^[\s,;.&/+]*(?:(?:and|or|both|plus|also)\b[\s,;.&/+]*)+$/i;
-/** A list that breaks off: "Retail, software and." Or one that is open beside a name: "any, US". */
-const BREAKS_OFF = /\b(?:and|or)\s*(?:[.)]|$)|\b(?:any|all)\s*[,;]/;
+/** The kinds a quote is about: what it names itself, and what the agent worked out. */
+const kindsIn = (p: Placed, m: Masked): string => [p.size || m.items.some((i) => i.kind === "size") ? "S" : "", p.countries.length || m.items.some((i) => i.kind === "countries" || i.kind === "region") ? "C" : "", p.industries.length || m.items.some((i) => i.kind === "industries") ? "I" : ""].join("");
+const JOINS = "(?:and|or|both|either|plus|also|too|well|then)";
+/** Any sign or word that may stand between two things: all but those inside a name. */
+const SEVERAL = new RegExp(`[^\\s\\w.:'’-]|\\s-|-\\s|\\b${JOINS}\\b`);
 /**
- * Whether all that the client is taken to want is one group of companies, the same rule as for the blocks gw reads by
- * itself (icp-read.ts). The agent vouches for the words of a sentence, not for two lists being one filter. A US state in
- * them is a question too: a filter for its country is wider than what was said.
+ * A quote as its kinds and its "companies", or null when it may be about two groups by itself: "DTC brands in Canada" is one
+ * phrase, and "DTC brands in Canada, SaaS startups" names two things. One that starts or ends with "and" is half of something.
+ */
+function phraseOf(p: Placed, m: Masked, industries: readonly string[]): string | null {
+  const kinds = kindsIn(p, m);
+  const shape = shapeOf(m).replace(/([A-Z])(?:(?:\s*[,/&]\s*|,?\s+(?:and|or)\s+)\1)+/g, "$1");
+  if (new RegExp(`^\\W*${JOINS}\\b|\\b${JOINS}\\W*$`).test(shape)) return null;
+  const own = squash(shape.replace(ONLY, " ").replace(/^\((.*)\)$/, "$1"));
+  // "DTC brands and SaaS startups", "law firms or accounting firms": what stands beside it in a sentence may be about the last alone.
+  const several = SEVERAL.test(own) || [...own.matchAll(new RegExp(`\\b${NOUN}\\b`, "g"))].length > 1;
+  if (kinds.length < 2) return `${several || new RegExp(`^${NOUN}\\b`).test(own) ? "companies " : ""}${kinds}${several || new RegExp(`.\\b${NOUN}$`).test(own) ? " companies" : ""}`;
+  const letters = shape.replace(/[^A-Z]/g, "");
+  const named = shape.split(/[,()]/).filter((x) => x.includes("I") || saysMore(x.replace(/[A-Z]/g, " "), industries));
+  if (new Set(letters).size < letters.length || named.length > 1 || SEVERAL.test(shape.replace(/[,()]/g, " ")) || /\.\s/.test(shape)) return null;
+  const left = [...shape.matchAll(new RegExp(`[A-Z]|\\b${NOUN}\\b`, "g"))].map((x) => (x[0].length > 1 ? "companies" : x[0]));
+  return [...[...kinds].filter((k) => !letters.includes(k)), ...left].join(" ");
+}
+const PART = "(?:companies )?[A-Z](?: companies)?(?: [A-Z](?: companies)?)*";
+const IN = "(?:(?:based|located|headquartered) )?(?:(?:in|with|of|from|across|between) )?(?:the )?";
+/** Quotes that one sentence joins to one group: "I companies in the C, with S". */
+const ONE_SENTENCE = new RegExp(`^${PART}(?: ${NOUN})?(?:(?: ?, ?| |,? ?\\( ?)(?:(?:that|which|who) (?:are|have) )?${IN}${PART}\\)?)*(?: ${NOUN})?[ .,;]*$`);
+/**
+ * Whether all that the client is taken to want is shown to be one group, by the same rule as for what gw reads by itself
+ * (`isOneGroup`). The agent vouches for what a quote names, and for no more: no two quotes share a kind, one sentence joins
+ * them in a way gw knows, or they stand next to each other with nothing else said between them. A US state in it is a
+ * question too: a filter for its country is wider than what was said.
  */
 function isOneProfile(text: string, blocks: readonly Block[], placed: readonly Placed[], industries: readonly string[]): boolean {
-  const pieces: string[] = [];
   const wants = blocks.filter(wanted);
   if (wants.every((b) => b.is === "plain")) return blocksAlone(text, industries).blocks.every((b) => b.is !== "doubt");
-  // A second heading over a target says which part it lists, or it starts another group; so does one that names a market.
-  const heads = wants.filter((b) => b.is === "plain" || placed.some((p) => p.block === b && p.e.means === "target")).map((b) => b.over.at(-1) ?? "");
-  if (heads.length > 1 && heads.some((h, i) => (i && !partsNamed(h).length) || new Masked(h, industries).items.some(isMarket))) return false;
   const targets = placed.filter((p) => p.e.means === "target");
-  if (targets.some((p) => targets.some((x) => x.block === p.block && x.line !== p.line && p.line.under.includes(x.line.text)))) return false;
-  for (const b of wants) for (const line of b.lines) for (const [from, to] of sentencesIn(line.text)) {
-    const own = placed.filter((p) => p.line === line && p.from < to && p.to > from).sort((x, y) => y.from - x.from);
-    // Each target as the kinds it names, and then what the agent worked out: "DTC brands" is Retail.
-    const shape = (p: Placed) => {
-      if (p.e.means === "never") return " ";
-      const named = new Masked(p.quote, industries);
-      const has = (v: string) => named.items.some((i) => i.values.includes(v));
-      return [...(named.items.length ? [shapeOf(named)] : []), ...(p.industries.every(has) ? [] : ["I"]), ...(p.countries.every(has) ? [] : ["C"]), ...(p.size && !named.items.some((i) => i.size) ? ["S"] : [])].join(", ");
-    };
-    // Marked first, so that no letter of a target is read as a word.
-    let left = line.text.slice(from, to);
-    for (const [k, p] of own.entries()) left = `${left.slice(0, Math.max(0, p.from - from))}\u0001${k}\u0001${left.slice(Math.max(0, p.to - from))}`;
-    const m = new Masked(bare(left), industries);
-    if ([m, ...own.filter((p) => p.e.means === "target").map((p) => new Masked(p.quote, industries))].some((x) => x.items.some((i) => i.state))) return false;
-    const read = b.is === "plain" ? shapeOf(m) : m.text.split("\u0001").map((x, k) => (k % 2 ? shape(own[Number(x)]!) : x.toLowerCase())).join("");
-    // "Manufacturers (200-2,000 employees)": in brackets after one market, and not after one of several, it is about all of them.
-    const one = read.replace(/([A-Z])([^A-Z(]*)\(([^A-Z()]*[A-Z][^A-Z()]*)\)/g, (all, letter: string, words: string, inside: string) => (read.split(letter).length === 2 && !/\bcompan|\bfirm|\bbusiness|\borgani/.test(inside) ? `${letter}${words}, ${inside}` : all));
-    if (/[A-Z]/.test(read) || (!own.length && ONLY_JOINS.test(read))) pieces.push(...one.split(";"));
+  const heads = new Set(targets.flatMap((p) => p.line.in ?? []));
+  const pieces: Piece[] = [];
+  /** What stands before the first quote of each sentence. */
+  const leads: string[] = [];
+  let [quotedKinds, plainKinds] = ["", ""];
+  /** Something else was said since the last target. */
+  let between = false;
+  for (const b of wants) for (const line of b.lines) {
+    if (b.is === "plain") {
+      const own = plainPieces(linesOf([line], industries), industries) ?? [];
+      if (own.length && between && pieces.length) return false;
+      plainKinds += own.map((x) => x.said.replace(/[^A-Z]/g, "")).join("");
+      pieces.push(...own);
+      continue;
+    }
+    for (const [from, to] of sentencesIn(line.text)) {
+      const own = placed.filter((p) => p.line === line && p.from < to && p.to > from).sort((x, y) => x.from - y.from);
+      let left = line.text.slice(from, to);
+      for (const [k, p] of [...own.entries()].reverse()) left = `${left.slice(0, Math.max(0, p.from - from))}${p.e.means === "never" ? " " : `\u0001${k}\u0001`}${left.slice(Math.max(0, p.to - from))}`;
+      left = bare(left).replace(/^\s*\|\s*|\s*\|\s*$/g, "").replace(/^([^|\u0001]*)\|/, "$1:").replaceAll("|", ",");
+      const wantedHere = own.filter((p) => p.e.means === "target");
+      const quotes = wantedHere.map((p) => new Masked(p.quote, industries));
+      if ([new Masked(left, industries), ...quotes].some((m) => m.items.some((i) => i.state))) return false;
+      if (!wantedHere.length) {
+        between ||= /[\p{L}\p{N}]/u.test(left) && !heads.has(line);
+        continue;
+      }
+      if (between && pieces.length) return false;
+      between = false;
+      const phrases = wantedHere.map((p, i) => phraseOf(p, quotes[i]!, industries));
+      if (phrases.includes(null)) return false;
+      quotedKinds += wantedHere.map((p, i) => kindsIn(p, quotes[i]!)).join("");
+      // In brackets after a list of several, a size or a place may be about the last alone.
+      if ([...left.matchAll(/\u0001(\d+)\u0001\s*\([^)]*\u0001/g)].some(([, k]) => own[Number(k)]!.countries.length > 1 || own[Number(k)]!.industries.length > 1)) return false;
+      const [, label, lead, rest] = /^(?:([^\u0001]*):)?([^\u0001]*)([\s\S]*)$/.exec(left.toLowerCase())!;
+      const said = squash(`${new RegExp(`\\b${NOUN}\\b`).test(lead!) ? "companies " : ""}${rest!}`.replace(/\u0001(\d+)\u0001/g, (_, k: string) => phrases[wantedHere.indexOf(own[Number(k)]!)]!));
+      // "Industry: Logistics", quoted whole.
+      const over = label ?? (lead ? undefined : labelOf(wantedHere[0]!.quote));
+      if (!ONE_SENTENCE.test(said) || /[^\s\w.'’-]|\b(?:both|either)\b/.test(lead!)) return false;
+      pieces.push({ said, in: [...(line.in ?? []), ...(over === undefined ? [] : [{ text: over }])] });
+      leads.push(squash(lead!));
+    }
   }
-  const all = pieces.join("\n");
-  if (!isOneGroup(pieces) || BREAKS_OFF.test(all)) return false;
-  const [first, ...rest] = all.split(/([A-Z])/);
-  if (/^\s*(?:both|either)\b/.test(first!)) return false;
-  let before = rest[0];
-  return rest.every((x, k) => {
-    if (k % 2 === 0) return (before = x), true;
-    return rest[k + 1] === undefined || (rest[k + 1] === before ? joinsList(x) : joinsKinds(x));
-  });
+  if ([...quotedKinds].some((k, i) => quotedKinds.indexOf(k) < i || plainKinds.includes(k))) return false;
+  // Two sentences may be about two groups: "Our primary segment is …", "Our core segment is …".
+  return isOneGroup(pieces) && (pieces.length < 2 || leads.every((x) => new RegExp(`^${IN}$`).test(x && `${x} `)));
 }
 interface Sentence {
   line: Line;

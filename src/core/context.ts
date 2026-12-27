@@ -5,10 +5,11 @@ import { KNOWLEDGE_DIR } from "../runner/prompt.ts";
 import { snapshotBlueprints } from "./blueprints.ts";
 import { CLIENT_FACTS_FILE, clientFactsMarkdown } from "./client-sheet.ts";
 import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.ts";
-import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
+import { dropRecipesFor, RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
-import { APPROVED_FILE, ICP_HEADING, ICP_STANDARD, notKnown } from "./icp.ts";
+import { APPROVED_FILE, ICP_STANDARD, notKnown, stillOut } from "./icp.ts";
+import { rulesOut } from "./icp-read.ts";
 import { answersMarkdown, readAnswers } from "./requirements.ts";
 import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
@@ -70,26 +71,44 @@ function writeClientFacts(f: Factory, play: PlayState, client: string): void {
   writeFileSync(context, note + (existsSync(context) ? readFileSync(context, "utf8") : ""));
 }
 
+/** A heading over the client's profile: "ICP", "ICP (confirm)", "Ideal customer profile". Not one over what is out: "ICP exclusions". */
+const PROFILE_HEADING = /^(?:(?:the|our|stated|current|working)\s+)?(?:icps?|ideal customers?(?: profiles?)?)\b/i;
+/** Sections of the research brief written from the profile: a critique of it, and plays that target by it. */
+const FROM_PROFILE = /^(?:icp critique|recommended plays)\b/i;
+/** A text without the sections under such headings. What they rule out is still said. */
+function withoutSections(text: string, gone: (heading: string) => boolean): string {
+  const out: string[] = [];
+  let [over, cut] = [0, [] as string[]];
+  const end = () => {
+    if (over) out.push("", `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`, ...stillOut(cut.join("\n")).map((x) => `- Still ruled out: ${x}`), "");
+    [over, cut] = [0, []];
+  };
+  for (const line of text.split("\n")) {
+    const [, marks, title] = /^\s{0,3}(#{1,6})\s+(.*?)\s*$/.exec(line) ?? [];
+    if (marks && (!over || marks.length <= over)) {
+      end();
+      if (gone(title!.replace(/[*_`]/g, ""))) over = marks.length;
+      out.push(line);
+    } else (over ? cut : out).push(line);
+  }
+  end();
+  return out.join("\n");
+}
+
 /**
  * While a person's "not known yet" is the customer profile, a play's copy holds no other one (ORCHID-745): not the one
- * approved before, not what an earlier play answered, not the standard it was, and not the section it was stated in.
- * What is ruled out all the same is in the standard. The client's own files are left alone.
+ * approved before, not what an earlier play answered or saved an audience by, not the standard it was, and not the
+ * sections it was stated or judged in. What is ruled out all the same stays. The client's own files are left alone.
  */
 function withoutOldProfile(f: Factory, clientId: string, client: string): void {
   if (!notKnown(f, clientId)) return;
-  const others = (file: string) => readFileSync(join(client, file), "utf8").split("\n").filter((l) => !l.includes(`"${ICP_STANDARD}"`)).join("\n");
+  const rewrite = (file: string, to: (text: string) => string) => existsSync(join(client, file)) && writeFileSync(join(client, file), to(readFileSync(join(client, file), "utf8")));
   rmSync(join(client, APPROVED_FILE), { force: true });
-  for (const file of ["answers.jsonl", "standards-history.jsonl"]) if (existsSync(join(client, file))) writeFileSync(join(client, file), others(file));
-  if (existsSync(join(client, "answers.md"))) {
-    const { answers, skipped } = readAnswers(f, clientId);
-    writeFileSync(join(client, "answers.md"), answersMarkdown(answers.filter((a) => a.key !== ICP_STANDARD), skipped));
-  }
-  const context = join(client, "CLAUDE.md");
-  if (!existsSync(context)) return;
-  const lines = readFileSync(context, "utf8").split("\n");
-  const at = lines.findIndex((l) => l.trim() === ICP_HEADING);
-  const next = lines.findIndex((l, i) => i > at && /^## /.test(l));
-  if (at >= 0) writeFileSync(context, [...lines.slice(0, at + 1), "", `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`, "", ...(next < 0 ? [] : lines.slice(next))].join("\n"));
+  dropRecipesFor(f, clientId, client, ICP_STANDARD);
+  for (const file of ["answers.jsonl", "standards-history.jsonl"]) rewrite(file, (text) => text.split("\n").filter((l) => !l.includes(`"${ICP_STANDARD}"`)).join("\n"));
+  rewrite("answers.md", () => (({ answers, skipped }) => answersMarkdown(answers.filter((a) => a.key !== ICP_STANDARD), skipped))(readAnswers(f, clientId)));
+  rewrite("CLAUDE.md", (text) => withoutSections(text, (h) => PROFILE_HEADING.test(h) && !rulesOut(h)));
+  rewrite(join("research", "brief.md"), (text) => withoutSections(text, (h) => FROM_PROFILE.test(h) || (PROFILE_HEADING.test(h) && !rulesOut(h))));
 }
 
 /**

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { clayx } from "../clay/clayx.ts";
 import { sameFilter } from "./audience-filter.ts";
@@ -178,9 +178,25 @@ export function saveRecipes(f: Factory, clientId: string, recipes: AudienceRecip
   renderAudiencesMd(f, clientId);
 }
 
+/** Whether a recipe is a cut made for the standard `key`. What keeps companies out holds whatever the standard says now. */
+const madeFor = (r: AudienceRecipe, key: string): boolean => r.role === "source" && (r.standards.includes(key) || [...r.why.matchAll(CITE_STD)].some((m) => m[1] === key));
+
+/** Takes the source recipes made for a standard out of a stage's copy of the client folder, both files. One gw can't read goes whole. */
+export function dropRecipesFor(f: Factory, clientId: string, dir: string, key: string): void {
+  const path = join(dir, RECIPES_FILE);
+  const read = readRecipesFile(path);
+  if (!read.exists) return rmSync(join(dir, AUDIENCES_MD), { force: true });
+  if (read.problem) return [path, join(dir, AUDIENCES_MD)].forEach((p) => rmSync(p, { force: true }));
+  writeJson(path, { recipes: read.recipes.filter((r) => !madeFor(r, key)) });
+  writeAtomic(join(dir, AUDIENCES_MD), audiencesMarkdown(f, clientId, (r) => !madeFor(r, key)));
+}
+
 /** Rewrite clients/<id>/audiences.md from the recipes and the latest workspace inventory. */
-export function renderAudiencesMd(f: Factory, clientId: string): void {
-  const { recipes: raw, problem } = loadRecipes(f, clientId);
+export const renderAudiencesMd = (f: Factory, clientId: string): void => writeAtomic(join(clientDir(f, clientId), AUDIENCES_MD), audiencesMarkdown(f, clientId));
+
+function audiencesMarkdown(f: Factory, clientId: string, wanted: (r: AudienceRecipe) => boolean = () => true): string {
+  const { recipes: all, problem } = loadRecipes(f, clientId);
+  const raw = all.filter(wanted);
   const recipes = raw.map((r) => ({ ...r, ...shownCut(f.root, r) }));
   const recorded = new Map(raw.map((r) => [r.key, r]));
   const facts = readWorkspaceFacts(join(clientDir(f, clientId), "workspace.json"));
@@ -209,10 +225,7 @@ export function renderAudiencesMd(f: Factory, clientId: string): void {
     active.length ? active.map(line).join("\n") : "- none yet",
     ...(superseded.length ? ["", "## Superseded (don't reuse)", "", superseded.map(line).join("\n")] : []),
   ].join("\n");
-  writeAtomic(
-    join(clientDir(f, clientId), AUDIENCES_MD),
-    `# Audience recipes\n\nThe source and suppression cuts earlier plays of this client ran on, recorded when a person approved their Gate B. To reuse one, name its saved audience as an existing row and cite it in the row's Justification (\`recipe <slug>\`), with the recipe's key as the row's Key: Gate A reviews the saved audience against the recipe's filter and DSL, so don't re-type them in prereqs.json. Generated from ${RECIPES_FILE}; don't edit.\n\n${body}\n${problem ? `\n> ${problem}: Gate A won't reuse these recipes until Gate B records them again.\n` : ""}`,
-  );
+  return `# Audience recipes\n\nThe source and suppression cuts earlier plays of this client ran on, recorded when a person approved their Gate B. To reuse one, name its saved audience as an existing row and cite it in the row's Justification (\`recipe <slug>\`), with the recipe's key as the row's Key: Gate A reviews the saved audience against the recipe's filter and DSL, so don't re-type them in prereqs.json. Generated from ${RECIPES_FILE}; don't edit.\n\n${body}\n${problem ? `\n> ${problem}: Gate A won't reuse these recipes until Gate B records them again.\n` : ""}`;
 }
 
 /**

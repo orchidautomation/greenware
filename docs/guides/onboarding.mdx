@@ -596,14 +596,14 @@ Code can't read free text safely: a "no" can stand anywhere near the market it m
 
 "US only" and "Only US companies with 200 to 2,000 employees" are read too, as long as no other line names the same thing.
 
-The whole profile has to be one group of companies, because plays get one filter. Keep the industries together, the countries together and one size: `Retail, Software in the US, 50-500 employees` is read, and so are the same limits under labels. When a kind comes back later, or "and", "or" or "both" stands between two kinds, gw asks about the whole profile:
+The whole profile has to be one group of companies, because plays get one filter. Keep the industries together, the countries together and one size: `Retail, Software in the US, 50-500 employees` is read, and so are the same limits under labels (`Industry:`, `Country:`, `Size:`) that stand under one heading. When parts stand under headings of different segments, a kind comes back later, or "and", "or" or "both" stands between two kinds, gw asks about the whole profile:
 
 ```txt
 Which of these are targets, and which never?
   Retail companies and companies in the US
 ```
 
-Plays that searched for retail companies in the US would miss most of that client's customers. A profile that names a US state is a question too, because gw filters by country: it asks whether "Georgia" is the state or the country.
+Plays that searched for retail companies in the US would miss most of that client's customers. A profile that names a US state is a question too, because gw filters by country: it asks whether "Georgia" is the state or the country. "Jersey" and "Lebanon" are asked about in the same way.
 
 An example is not a limit. "Strong fits include music companies, revenue teams and firms that run events" says who some of the customers are, and nothing about who is out. A list with one item gw can't read says nothing either: with "retail, software and field teams", nobody can tell whom plays should skip. So a limit is taken only from a sentence that is understood whole, and gw asks about the others in full, one question for all of them.
 

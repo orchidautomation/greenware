@@ -41,8 +41,12 @@ export function crmLabel(value: string): string | null {
 const NOT_COUNTRIES = new Set(["EU", "EZ", "UN", "QO", "XA", "XB", "ZZ"]);
 const COUNTRY_ALIASES: Record<string, string> = {
   usa: "US", "u.s.": "US", "u.s.a.": "US", "united states of america": "US", "great britain": "GB", england: "GB", "u.k.": "GB", gbr: "GB", can: "CA", uae: "AE",
-  holland: "NL", "the netherlands": "NL", "czech republic": "CZ", "republic of korea": "KR", "korea, republic of": "KR", turkey: "TR", "viet nam": "VN", "the country georgia": "GE", "georgia (the country)": "GE", "georgia (country)": "GE", "hong kong": "HK", "russian federation": "RU",
+  holland: "NL", "the netherlands": "NL", "czech republic": "CZ", "republic of korea": "KR", "korea, republic of": "KR", turkey: "TR", "viet nam": "VN", "hong kong": "HK", "russian federation": "RU",
 };
+/** Countries that share their name with a place in the US, so the name alone may be either. */
+const SHARED = ["Georgia", "Jersey", "Lebanon"];
+/** And those where the name alone is the country, and "Peru, US" may be the place. */
+const SHARED_IN_US = ["Angola", "Brazil", "Chile", "China", "Cuba", "Denmark", "Holland", "Jordan", "Malta", "Norway", "Panama", "Peru", "Poland", "Turkey"];
 const COUNTRIES: ReadonlyMap<string, string> = (() => {
   const names = new Intl.DisplayNames(["en"], { type: "region" });
   const letters = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
@@ -54,6 +58,7 @@ const COUNTRIES: ReadonlyMap<string, string> = (() => {
     out.set(name.toLowerCase(), name);
   }
   for (const [alias, code] of Object.entries(COUNTRY_ALIASES)) out.set(alias, names.of(code)!);
+  for (const name of [...SHARED, ...SHARED_IN_US].map((x) => x.toLowerCase())) for (const said of [`the country ${name}`, `${name} (the country)`, `${name} (country)`]) out.set(said, out.get(name)!);
   return out;
 })();
 
@@ -78,11 +83,14 @@ const SHORT_COUNTRIES: ReadonlyArray<[RegExp, string]> = [
   [/(?<![\w.])(?:UK|U\.K\.?)(?!\w)/g, COUNTRIES.get("gb")!],
   [/(?<![\w.])UAE(?!\w)/g, COUNTRIES.get("ae")!],
 ];
-/** A US state is no country, so no filter here holds one. "Georgia" is both, until somebody says which. */
-export const US_STATE = /(?<![\w-])(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|(?<!\bthe country )Georgia(?! \((?:the )?country\))|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|(?:West )?Virginia|Washington|Wisconsin|Wyoming)(?!\w)/gi;
-export const GEORGIA = "Georgia";
+/** A US state is no country, so no filter here holds one. A name that is a country's too is a question, until somebody says which. */
+export const US_STATE = new RegExp(String.raw`(?<![\w-])(?:(?<!\bthe country )(?:${SHARED.join("|")}|(?:${SHARED_IN_US.join("|")})(?=,?\s+(?:the )?(?:USA?|U\.S\.|United States)(?!\w)))(?! \((?:the )?country\))|Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New (?:Hampshire|Jersey|Mexico|York)|(?:North|South) (?:Carolina|Dakota)|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|Tennessee|Texas|Utah|Vermont|(?:West )?Virginia|Washington|Wisconsin|Wyoming)(?!\w)`, "gi");
+/** Whether a name alone may be a country or a place in the US. */
+export const isShared = (name: string): boolean => SHARED.some((x) => x.toLowerCase() === squash(name).toLowerCase());
 /** How a country is written where a person or gw reads it back: "Georgia" alone would be asked about again. */
-export const countryName = (key: string): string => (key.toLowerCase() === GEORGIA.toLowerCase() ? `the country ${GEORGIA}` : key);
+export const countryName = (key: string): string => (isShared(key) ? `the country ${key}` : key);
+/** Which of the two a name is, as a question. */
+export const whichPlace = (name: string): string => `"${name}": the ${name === "Georgia" ? "US state or the country" : "country, or the place in the US"}?`;
 /** Every way to write a country. `list`: a region that stands for several. The names are one pattern, longest first. */
 export const COUNTRY_FORMS: ReadonlyArray<{ re: RegExp; countries: (said: string) => string[]; list?: true }> = [
   ...REGIONS.map(([re, countries]) => ({ re, countries: () => countries, list: true as const })),
