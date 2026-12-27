@@ -59,7 +59,7 @@ export interface ClientSheet {
 
 // ------------------------------------------------------------------ this machine's notes (gitignored)
 
-const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string(), words: z.string().optional() }).optional() });
+const Fact = z.object({ key: z.string(), says: z.string(), evidence: z.string().default(""), rest: z.string().optional(), words: z.string().optional(), state: z.enum(["confirmed", "proposed", "gap"]), ask: z.object({ question: z.string(), options: z.array(z.string()), recommended: z.string().optional(), words: z.string().optional() }).optional() });
 const Shown = z.object({ hash: z.string(), at: z.string(), sections: z.array(z.object({ id: z.string(), title: z.string(), hash: z.string(), facts: z.array(Fact) })) });
 const Notes = z.object({
   /** When each part was last read, and what couldn't be. */

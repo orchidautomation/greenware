@@ -19,7 +19,7 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import { nothingReachedARep } from "../src/core/play-reps.ts";
+import { whoGotRows } from "../src/core/play-reps.ts";
 import { heldAudienceLines, numbersAtGateB } from "../src/core/plan-audiences.ts";
 import { countAtGateB } from "../src/core/pick-up.ts";
 import { gateInShort, gateReviewLines } from "../src/core/review.ts";
@@ -29,6 +29,7 @@ import { detailLines } from "../src/tui/model.ts";
 import { factoryAtGateA, fakeClayBin, readBy, tempFactory } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
+const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };
 const ref: PlayRef = { client: "acme", id: "p-01" };
 const A: GateDecision = { gate: "A", decision: "approved" };
 const B: GateDecision = { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true };
@@ -266,7 +267,7 @@ test("Gate B shows an audience that grew since Gate A with both numbers, and an 
     // What another screen prints, whole: the decision, how to get it in, then the audience.
     expect(sincePlanLines(f, waiting, "B").map((l) => [l.tone, l.text.slice(0, 16)])).toEqual([["bad", "NOT IN THIS PLAY"], ["warn", "  Approving goes"], ["warn", "Counted again: s"]]);
     // Gate B says first what was confirmed on real records (ORCHID-782), then that nobody was handed anything, then all of this.
-    const before = [...confirmedLines(f, waiting), nothingReachedARep(f, waiting)].filter((l) => l !== null);
+    const before = [...confirmedLines(f, waiting), nobodyGotRows(f, waiting)].filter((l) => l !== null);
     const lines = gateReviewLines(f, waiting, "B");
     expect([before.length > 0, lines.slice(0, before.length).map((l) => l.text)]).toEqual([true, before]);
     expect(lines.slice(before.length, before.length + 3)).toEqual(sincePlanLines(f, waiting, "B"));

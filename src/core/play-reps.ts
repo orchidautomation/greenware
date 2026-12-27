@@ -287,7 +287,9 @@ export function withRepsDecision(decisions: unknown, decision: Record<string, un
   const ours = (d: unknown) => (d as { id?: unknown } | null)?.id === REPS_DECISION;
   const at = all.findIndex(ours);
   const others = all.filter((d) => !ours(d));
-  return decision ? others.toSpliced(at < 0 ? others.length : all.slice(0, at).filter((d) => !ours(d)).length, 0, decision) : others;
+  if (!decision) return others;
+  const to = at < 0 ? others.length : all.slice(0, at).filter((d) => !ours(d)).length;
+  return [...others.slice(0, to), decision, ...others.slice(to)];
 }
 
 /** The question as it stands in the play, and as the client's list has it now; `now` is undefined when the list can't be read. */

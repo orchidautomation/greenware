@@ -15,7 +15,7 @@ import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { decideGate, type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
-import { nothingReachedARep } from "../src/core/play-reps.ts";
+import { whoGotRows } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -23,6 +23,7 @@ import type { Runner } from "../src/runner/types.ts";
 import { readBy, tempFactory, wsFacts } from "./helpers.ts";
 
 const ref: PlayRef = { client: "acme", id: "p-01" };
+const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };
 const YES = { A: { gate: "A", decision: "approved" }, B: { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true } } as const satisfies Record<string, GateDecision>;
 const scripted = new ScriptedRunner("lookalikes");
 const made: string[] = [];
@@ -125,7 +126,7 @@ for (const gate of ["A", "B"] as const) {
     const f = copy((await points)[gate]);
     // Gate B says first what was confirmed on real records (ORCHID-782), then that nobody was handed anything, then this.
     const now = loadPlay(f, ref);
-    const before = gate === "A" ? [] : [...confirmedLines(f, now), nothingReachedARep(f, now)].filter((l) => l !== null);
+    const before = gate === "A" ? [] : [...confirmedLines(f, now), nobodyGotRows(f, now)].filter((l) => l !== null);
     expect(before.length > 0).toBe(gate === "B");
     const lines = gateReviewLines(f, now, gate);
     expect(lines.slice(0, before.length).map((l) => l.text)).toEqual(before);
