@@ -11,9 +11,6 @@ const NAMED = /`([\w.-]+(?:\/[\w.-]+)*\.[a-z]+)`/g;
 /** A stage and those after it; none in a play that hasn't got it. */
 const madeFrom = (kind: Deliverable, stage: StageId) => { const route = pipelineFor(kind); const at = route.findIndex((s) => s.id === stage); return at < 0 ? [] : route.slice(at); };
 
-/** What Build and the stages after it hand on: what they must write, and what Gate B is bound to. */
-export const handedOn = (kind: Deliverable): string[] => [...new Set([...madeFrom(kind, "build").flatMap((s) => s.outputs), ...gateArtifacts(kind, "B")])];
-
 /**
  * The files a play can't go on without, on this computer or on another one that has it through git (ORCHID-772): what a
  * gate is bound to, what a stage must write, and what a stage after Build is told to read. Taken from where each of
@@ -21,5 +18,5 @@ export const handedOn = (kind: Deliverable): string[] => [...new Set([...madeFro
  */
 export function neededFiles(kind: Deliverable): Set<string> {
   const told = madeFrom(kind, "verify").flatMap((s) => (s.prompt ? [...readFileSync(join(PACKAGE_ROOT, "prompts", "stages", s.prompt), "utf8").matchAll(NAMED)].map((m) => m[1]!) : []));
-  return new Set([...gateArtifacts(kind, "A").map((x) => x.replace(/\?$/, "")), ...pipelineFor(kind).flatMap((s) => s.outputs), ...handedOn(kind), ...told]);
+  return new Set([...gateArtifacts(kind, "A").map((x) => x.replace(/\?$/, "")), ...pipelineFor(kind).flatMap((s) => s.outputs), ...gateArtifacts(kind, "B"), ...told]);
 }

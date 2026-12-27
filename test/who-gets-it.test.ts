@@ -10,6 +10,7 @@ import { acceptAllDefaults } from "../src/core/questions.ts";
 import { readRep, saveReps } from "../src/core/reps.ts";
 import { gateReviewLines, gateSummary, type ReviewLine } from "../src/core/review.ts";
 import { planSendErrors } from "../src/core/send-to.ts";
+import { renderPlay } from "../src/herdr/watch.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { type Extra, handoffPlay } from "./handoff-play.ts";
 import { type TempFactory, tempFactory } from "./helpers.ts";
@@ -22,7 +23,7 @@ const RILEY = "005SIM000000001AAA";
 const SEED = { text: "Rep task: seed AE → a Clay user, not checked against your rep list", tone: "warn" as const };
 /** The steps of the sample play that the plan says send nothing, which share one line. */
 const NOBODY = "the plan says these only read or save in Clay; Build refuses any it can see sending.";
-const LOOK = { text: "NOT CHECKED: Suppression check → nobody, says the plan. Look in Clay before you approve.", tone: "warn" as const };
+const LOOK = { text: "NOT CHECKED, look in Clay before you approve: Suppression check → nobody, says the plan", tone: "warn" as const };
 const quiet = (...more: string[]) => ({ text: `${["Find similar companies", "Suppression check", "Find buyers by persona (max 3)", ...more, "Audiences: pending_ae_review", "Audiences: rejected"].join(", ")} → nobody: ${NOBODY}` });
 const LOOKS = quiet("Look them up");
 const WHICH = "Greenware can't tell which field says who gets it.";
@@ -77,13 +78,15 @@ async function toGateB(shape: Parameters<typeof handoffPlay>[0]) {
 }
 
 test("the Slack play: both gates say who gets each message, and Build passes the first time", async () => {
-  const { atA, atB, lines } = await toGateB({});
+  const { atA, atB, lines, built } = await toGateB({});
   expect(atA).toEqual([{ text: "Handoff → rep, as the client's rep list says, or nobody" }, { text: "Tell the team → fixed: C0SALES" }, SEED, LOOKS]);
   expect(atB).toEqual([
     { text: "Handoff → rep, `recipient` = `send_to_email`." }, { text: "Tell the team → fixed: C0SALES, `targetSlackChannel` = C0SALES." },
     LOOK,
   ]);
   expect(lines).toContain(`Who gets the 3 real rows tested: 3 to Riley Novak (owner ${RILEY})`);
+  // The watch pane cuts a line at its edge, so what to do about it comes first.
+  expect(renderPlay(t.f, built, { color: false, width: 50, height: 300 })).toContain("  NOT CHECKED, look in Clay before you approve:");
 });
 
 test("the Salesforce play: the task goes to the rep's own CRM user, and Build passes the first time", async () => {

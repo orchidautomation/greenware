@@ -651,6 +651,12 @@ test("a list from an earlier gw gives up the files a play needs, and loses no li
   expect(keptOutOfGit(dir()).sort()).toEqual(["build/find.json", "build/who.json"]);
   expect(agent("build/x.json", `${EMAIL} again`)).toEndWith("/build/late.json\n!/build/x.json\n");
   expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/build/x.json", "plays/acme/p-01/build/who.json")).toBe("?? plays/acme/p-01/build/x.json\n");
+  // A merge can put the person's lines between gw's marks: those stay, and only gw's own are gw's. A space they end in stays too.
+  edit(".gitignore", (x) => x.replace(end, `/build/merged.json\n/build/ends in a space\\ \n${end}`));
+  expect(agent("build/merged.json", "nobody")).toContain("/build/merged.json\n");
+  expect(agent("build/x, y.json", EMAIL)).toBe(`/scratch/\n${head}\n/build/find.json\n/build/who.json\n/build/x,\\ y.json\n/build/x.json\n${end}\n/build/merged.json\n/build/ends in a space\\ \n/build/private.json\n/build/other.json\n/build/late.json\n!/build/x.json\n`);
+  edit(".gitignore", (x) => x.replace(/(\/build\/ends in a space\\ \n)([\s\S]*)/, "$2$1"));
+  expect(agent("build/x, y.json", "nobody")).toEndWith("!/build/x.json\n/build/ends in a space\\ \n");
   // A play that was approved already goes on from Publish, and one that is published has only `gw show` left to put it right.
   const old = `${head}\n/build/who.json\n/verification.md\n`;
   atGateB();
@@ -664,6 +670,59 @@ test("a list from an earlier gw gives up the files a play needs, and loses no li
   rmSync(join(dir(), ".gitignore"));
   takeOffNeeded(t.f, loadPlay(t.f, REF));
   expect(existsSync(join(dir(), ".gitignore"))).toBe(false);
+});
+
+test("every file a play needs that names a rep is said, and whether git takes it or the person's own line keeps it out", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  await toGateB();
+  git("init", "-q", ".");
+  const said = () => { const text = keptRepsLine(t.f, loadPlay(t.f, REF))!; expect(text).not.toContain("\n"); return text; };
+  mkdirSync(join(dir(), "deliverables"), { recursive: true });
+  for (const x of ["contract.json", "plan.md", "golive.md", "deliverables/workflow.mmd", "deliverables/results.csv", "verification.md", "audit.md"]) appendFileSync(join(dir(), x), `\n${NAMES}\n`);
+  const all = ["contract.json", "plan.md", "golive.md", "verification.md", "audit.md", "deliverables/workflow.mmd"];
+  const saved = said().split(". ").find((x) => x.includes("saved to git all the same"))!;
+  for (const x of all) expect([x, saved.includes(`${x} (${EMAIL})`)]).toEqual([x, true]);
+  // Rows a play found aren't among them, also where an older factory .gitignore lets them in: no play stops without those.
+  expect(said()).not.toContain("results.csv");
+  writeFileSync(join(t.f.root, ".gitignore"), "plays/*/*/.greenware/\n");
+  expect(said()).not.toContain("results.csv");
+  // The person's own lines count, and the message goes by them. One git has already is still saved.
+  appendFileSync(join(dir(), ".gitignore"), "/verification.md\naudit.*\n");
+  const own = `Your own lines /verification.md and audit.* in plays/acme/p-01/.gitignore keep verification.md (${EMAIL}) and audit.md (${EMAIL}) out of git, and this play can't go on from another computer without them. Nothing else changes.`;
+  expect(said()).toContain(own);
+  expect(git("status", "--porcelain", "-uall", "--", "plays/acme/p-01/verification.md", "plays/acme/p-01/audit.md")).toBe("");
+  git("add", "-f", "plays/acme/p-01/audit.md");
+  expect(said()).toContain(`Your own line /verification.md in plays/acme/p-01/.gitignore keeps verification.md (${EMAIL}) out of git, and this play can't go on from another computer without it.`);
+  expect(said()).toContain(`audit.md (${EMAIL}) and deliverables/workflow.mmd (${EMAIL}) name the client's reps and are saved to git all the same`);
+});
+
+test("a git that hangs costs a screen one second once, not each time it is drawn", async () => {
+  process.env.TEST_OWNER = RILEY;
+  approve(`1: Riley Novak, ${EMAIL}, active`);
+  await toGateB();
+  appendFileSync(join(dir(), "audit.md"), NAMES);
+  // One that holds on to the pipe through a child, as a hook would.
+  const bin = join(t.f.root, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "git"), "#!/bin/sh\n/bin/sleep 8\n", { mode: 0o755 });
+  // In a process of its own: that git didn't answer is remembered.
+  const script = `
+    const { loadFactory } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/factory.ts"))});
+    const { loadPlay } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/play.ts"))});
+    const { keptRepsLine } = await import(${JSON.stringify(join(PACKAGE_ROOT, "src/core/play-reps.ts"))});
+    const f = loadFactory(${JSON.stringify(t.f.root)});
+    const play = loadPlay(f, ${JSON.stringify(REF)});
+    const took = [], said = [];
+    for (let i = 0; i < 4; i++) { const at = performance.now(); said.push(keptRepsLine(f, play)); took.push(performance.now() - at); }
+    console.log(JSON.stringify({ took, said }));`;
+  const r = spawnSync(process.execPath, ["-e", script], { env: { ...process.env, PATH: bin }, encoding: "utf8" });
+  const { took, said } = JSON.parse(r.stdout) as { took: number[]; said: string[] };
+  expect(took[0]!).toBeLessThan(4_000);
+  for (const x of took.slice(1)) expect(x).toBeLessThan(900);
+  // What it can't know, it doesn't claim.
+  expect(new Set(said).size).toBe(1);
+  expect(said[0]).toContain(`audit.md (${EMAIL}) names the client's reps and is left for git to take all the same`);
 });
 
 test("the files a play needs come from its gates, its stages and what the later ones are told to read", () => {
