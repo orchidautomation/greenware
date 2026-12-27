@@ -251,6 +251,7 @@ test("live without a value: gw show and gw recheck say so until it is there, or 
   expect(shown()).toContain("the live workflow doesn't have the value: it was recorded on ");
   expect(shown()).toContain(NEW);
   expect(inFlightReplans(t.f, [now()])).toMatchObject([{ where: "published", summary: "live without a value you gave", command: NEW, todo: true }]);
+  expect(cli("recheck").stdout.toString()).toStartWith("1 published play doesn't show a value you gave:\n");
   // As a gw that didn't ask left it: recorded between the build and the publish, by the dates.
   const { takenAt } = json(dir(), "snapshot.json");
   resign("setup.json", (x) => x.external.forEach((e: { doneAt: string }) => (e.doneAt = takenAt)));
