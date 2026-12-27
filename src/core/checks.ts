@@ -19,7 +19,7 @@ import { clientDir } from "./factory.ts";
 import { planDescribesData, planSuppressionLists } from "./validate.ts";
 import { repsGraphErrors } from "./play-reps.ts";
 import { planSuppressionHashes } from "./suppression.ts";
-import { type LedgerCall, readLedger, resolveCallCommand } from "./ledger.ts";
+import { type LedgerCall, personRowIds, readLedger, resolveCallCommand } from "./ledger.ts";
 import { lostLines } from "./spent-record.ts";
 import { canonical } from "./integrity.ts";
 import { sameApproval, unconfirmedMessage } from "./journal.ts";
@@ -30,8 +30,9 @@ import { builtGraph, deltaExample, deltaReasons, describeDifference, differenceL
 import { type Approval, AuditRecord, BuildRecord, Contract, type PlayState, RoutineContract, SnapshotRecord, type StageId, Verification } from "./schemas.ts";
 import { buildsFunction, pipelineFor } from "./pipeline.ts";
 import { holdoutGoldGaps, isRealOrigin, passingRowErrors, rowlessPlay } from "./coverage.ts";
-import { rowlessCheck } from "./trigger-plan.ts";
-import { draftTriggerTypes, isCommand, nodeTestError, provenNodes, recordRealRows, rowlessPassErrors, runNodes, runsOnSnapshot, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls } from "./verify-evidence.ts";
+import { rowlessCheck, stepTestRefusal } from "./trigger-plan.ts";
+import { SETTINGS_NODE } from "./open-settings.ts";
+import { assumptionReader, draftTriggerTypes, type Earned, isCommand, nodeTestError, provenNodes, recordRealRows, restsOn, rowlessPassErrors, runNodes, type RunRead, runsOnSnapshot, stopOf, type Supply, testRunsOf, toldRows, unprovenNodeTest, unprovenRowErrors, verifyCalls, whereStopped } from "./verify-evidence.ts";
 import { type RowSource, rowSources } from "./row-source.ts";
 import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
@@ -45,7 +46,7 @@ import { describeSibling } from "./live-workflows.ts";
 import { liveBesides } from "./overlap.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
-import { firstLiveCheck, runModeAtPublish, runModeReopen } from "./gate-steps.ts";
+import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
@@ -300,8 +301,10 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     const changed = buildCalls.some((e) => e.ts >= feedback.at && e.exitCode === 0 && !e.args.some((arg) => /^--dry-run(?:=|$)/.test(arg)) &&
       (e.class === "segment" || ((e.class === "build" || e.class === "testdata") && e.args.includes(wf) && (changedDraft || e.changedRows))));
     // A Gate B rejection that only asks for new test runs needs no draft edit: Build says so in build.json and the play goes on to Verify.
-    if (!changed && !(feedback.gate === "B" && build.retestOnly)) {
-      return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.gate === "B" ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
+    // So does a first step that failed on every real record: Build may find that the step is right (ORCHID-782).
+    const mayRetest = feedback.gate === "B" || feedback.firstStep === true;
+    if (!changed && !(mayRetest && build.retestOnly)) {
+      return [`No Clay changes since the last rejection or Gate A ruling. Apply the feedback to the draft and read it back${feedback.firstStep ? '; if the step is right as it is, set "retestOnly" in build.json to why and make no edit, and the play goes on to Verify' : mayRetest ? '; if it only calls for new test runs, set "retestOnly" in build.json to the reason and make no edit, and the play goes on to Verify' : ""}.`];
     }
   }
   const unrecorded = recordMissingAudienceFilters(f, play);
@@ -441,6 +444,9 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const unproven = new Map<string, Map<string, string>>();
   const runIds = new Set<string>();
   const realRows = new Set<string>();
+  /** Who supplied each row listed, for a pass that rests on it and for the runs that failed. */
+  const supplies = new Map<string, Supply>();
+  const theirs = personRowIds(f, play.client, refString(play), f.config.clay);
   const sourceOf = rowSources(f, play, wf);
   /** Of each real row that ran: its trigger, and who supplied it. */
   const counted = new Map<string, { source: RowSource; trigger: string }>();
@@ -449,6 +455,7 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
     const dataset = z.object({ data: z.array(z.looseObject({ id: z.string(), origin: z.string() })) }).safeParse(rows.json);
     if (rows.exitCode || !dataset.success) return ["Could not read the test rows' origins from Clay"];
     const sourceRows = new Map(dataset.data.data.flatMap((row) => (isRealOrigin(row.origin) && sourceOf(row) !== "typed" ? [[row.id, sourceOf(row)] as const] : [])));
+    for (const [id, source] of sourceRows) supplies.set(id, theirs.has(id) ? "real" : source === "csv" ? "file" : source === "run" ? "copied" : "real");
     for (const { rowId, runId, triggerId } of receipts) {
       const real = sourceRows.has(rowId);
       if (triggerId !== trigger || !validRuns.has(runId) || (!real && !rowless) || runIds.has(runId)) continue;
@@ -462,8 +469,8 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
         if (real) byNode.set(n.nodeId, (byNode.get(n.nodeId) ?? new Set<string>()).add(rowId));
       }
       runIds.add(runId);
-      if (real) realRows.add(rowId);
-      if (real) counted.set(rowId, { source: sourceRows.get(rowId)!, trigger });
+      if (supplies.get(rowId) === "real") realRows.add(rowId);
+      if (real && !theirs.has(rowId)) counted.set(rowId, { source: sourceRows.get(rowId)!, trigger });
     }
   }
   // A node test's run has no ledger receipt, so a routine tested only node by node is bound to the snapshot's completed runs.
@@ -477,19 +484,25 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   }
   // The same evidence a workflow's pass needs: enough distinct real rows through the node, and a holdout's gold data on file.
   const contract = readJson(join(dir, "contract.json"), Contract);
-  const passed = contract.assertions.filter((a) => report.verdicts.find((v) => v.id === a.id)?.status === "passed");
+  const passed = contract.assertions.filter((a) => ["passed", "step_tested"].includes(report.verdicts.find((v) => v.id === a.id)?.status ?? ""));
   const withoutRows = new Set<string>();
+  const earned = new Map<string, Earned>();
   const rowlessErrors = passed.flatMap((a) => {
     const check = rowlessCheck(a);
-    // The graph alone proves a deterministic graph check, whatever rows the function has (ORCHID-733).
-    if (!check || (!rowless && check !== "graph")) return [];
     const verdict = report.verdicts.find((v) => v.id === a.id)!;
     const nodeId = verdict.nodeId ?? "";
+    const claimsRows = verdict.status === "passed";
+    // Rows prove any check they reached; the graph alone proves a deterministic graph check, whatever rows the function has
+    // (ORCHID-733); a test of a code or conditional step alone is its own result (ORCHID-782), as in a workflow's Verify.
+    const refusal = check === "graph" || (check && rowless) ? null : stepTestRefusal(a, [snap.draftNodes?.[nodeId]?.nodeType]);
+    if (claimsRows && check !== "graph" && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (!check || refusal) return claimsRows ? [] : [`verification.json: ${a.id} can't rest on a step test: ${refusal}. Pass it on real rows, or mark it unverified`];
     const problems = target.nodeIds.includes(nodeId)
       ? [...(check === "node-test" && badTests.has(nodeId) ? [nodeTestError(a.id, badTests.get(nodeId)!)] : []), ...rowlessPassErrors(a.id, check, nodeId, wf, checked)]
       : [`verification.json: ${a.id} passes without rows, so its nodeId must name the function group member it checked`];
     // With a dataset, the rows it cites still prove it when the graph read is missing.
-    if (problems.length && !rowless && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (problems.length && !rowless && claimsRows && !passingRowErrors([verdict], byNode, f.config.minRealRowsPerAssertion).length) return [];
+    if (!problems.length) earned.set(a.id, check === "graph" ? { status: "passed", confirmedBy: "graph" } : { status: "step_tested" });
     if (!problems.length || rowless) withoutRows.add(a.id); // otherwise the row rule below says what the rows lack too
     return problems;
   });
@@ -499,7 +512,25 @@ export function postFunctionVerifyChecks(f: Factory, play: PlayState, attemptSta
   const latest = clay(f, play, "verify", ["workflows", "snapshots", "list", wf]);
   if (latest.exitCode || (latest.json as { data?: { id: string }[] } | undefined)?.data?.[0]?.id !== snap.snapshotId) return ["The function draft changed during verification; rebuild before publishing"];
   // Before the evidence is hashed: the count a person sees is the engine's own.
-  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]));
+  const assumed = assumptionReader(f, play, wf, snap.draftNodes ?? {});
+  for (const a of passed.filter((x) => !earned.has(x.id))) {
+    const verdict = report.verdicts.find((v) => v.id === a.id)!;
+    const rested = verdict.rowIds.filter((id) => byNode.get(verdict.nodeId ?? "")?.has(id)).map((id) => supplies.get(id) ?? "other");
+    earned.set(a.id, { status: "passed", confirmedBy: restsOn(rested, f.config.minRealRowsPerAssertion), ...assumed(receipts.filter((r) => runIds.has(r.runId) && verdict.rowIds.includes(r.rowId)).map((r) => r.runId), verdict.nodeId ? [verdict.nodeId] : []) });
+  }
+  // Every test run on this draft that Greenware has a receipt for, the failed ones the report leaves out included.
+  const onDraft = runsOnSnapshot(f, play, wf, snap.snapshotId);
+  const { runs, unnamed } = testRunsOf(f, play, Date.parse(snap.takenAt));
+  const startedRuns = new Map([...runs.filter((x) => onDraft.has(x.runId) || x.at >= Date.parse(snap.takenAt)), ...receipts].map((x) => [x.runId, x.rowId]));
+  const ends: Parameters<typeof whereStopped>[0][number][] = [];
+  const setup = new Set(Object.entries(snap.draftNodes ?? {}).filter(([, n]) => n.nodeType === "merge" || n.name === SETTINGS_NODE).map(([id]) => id));
+  for (const [runId, rowId] of startedRuns) {
+    const read = clay(f, play, "verify", ["workflows", "runs", "get", runId, "--nodes"]);
+    throwIfClayUnavailable(read);
+    const run = read.exitCode === 0 ? (read.json as RunRead | undefined) : undefined;
+    if (run?.runId === runId && ["completed", "failed"].includes(run.status ?? "")) ends.push({ rowId, supply: supplies.get(rowId) ?? "other", stop: stopOf(run, setup) });
+  }
+  recordRealRows(dir, realRows.size, toldRows(f, play, [...counted.values()]), { earned, stopped: whereStopped(ends, byNode.size), runsUnread: unnamed + startedRuns.size - ends.length });
   const artifactsHash = functionEvidenceHash(dir);
   if (!artifactsHash) return ["The function build or verification evidence disappeared during Verify"];
   writeSignedRecord(f, join(dir, "snapshot.json"), "snapshot.json", snapshotRecord({ ...snap, functionTarget: { ...target, tested: { runIds: tested, artifactsHash } } }));
@@ -634,9 +665,10 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
  * retry. `unclear`: Clay's reasons, when they don't show whether the draft is at fault; a person decides. `waits`: the
  * refusal, while an earlier publish may still put the draft live; the next Publish goes on from it. `final`: running
  * Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). `passing`:
- * what the publish itself failed on, when that passes with time, whatever Clay answered since.
+ * what the publish itself failed on, when that passes with time, whatever Clay answered since. `backToGateB`: Gate
+ * B's approval doesn't cover what would go live now, so the person is asked again, and `error` is what they are told.
  */
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
+type PublishResult = { ok: true; versionNumber: number | null; notes?: PlayState["liveNotes"] } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -865,6 +897,8 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   };
   const dir = playDir(f, play);
   const approval = loadApproval(f, play, "B");
+  /** What the draft said before this run changed or sent anything; a publish that is only recorded now is read when it is. */
+  let found: AtPublish | undefined;
   const record = (confirmed: { publishedSnapshotId: string | null; url: string | null }, version: { id: string; number: number | null } | null, recovered: boolean, applied: AppliedEdit[] = []) => {
     writeJson(join(dir, "published.json"), {
       workflowId: snap.workflowId,
@@ -877,6 +911,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       ...(applied.length ? { goLive: { testedSnapshotId: snap.snapshotId, edits: applied } } : {}),
       ...(recovered ? { recoveredAfterInterruption: true } : {}),
     });
+    const notes = liveNotes(play, found ?? neverOnAtPublish(f, play));
     const publishedLine = recovered
       ? `Published from snapshot ${confirmed.publishedSnapshotId}. Clay already showed it live when Greenware recorded it (an earlier run published it and stopped before saving this record), so the version number is unknown`
       : `Published version: ${version?.number ?? "?"} from snapshot ${confirmed.publishedSnapshotId}`;
@@ -885,7 +920,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       : "";
     writeAtomic(
       join(dir, "ops.md"),
-      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
+      `# Operations\n\n- Workflow: ${snap.workflowId}${confirmed.url ? ` (${confirmed.url})` : ""}\n- ${publishedLine}\n- Approved at Gate B by: ${approval?.by ?? "?"} at ${approval?.at ?? "?"}\n- Draft sequences were **not** launched (\`--no-launch-sequences\`). Launch them deliberately in Clay.\n${keptSignals(f, play).map((x) => `- Signal it listens to, kept by a person in place of the plan's own: ${x}\n`).join("")}- Measured credits per run: ${measuredLine(f, play)}\n\n## Watch it\n\n- \`gw clay --client ${play.client} workflows runs list ${snap.workflowId}\`\n- \`gw clay --client ${play.client} workflows analysis runs ${snap.workflowId}\`\n- Roll back: \`gw clay --client ${play.client} workflows snapshots list ${snap.workflowId}\` then restore in Clay\n${wentLive}${notes?.lines.length ? `\n## Not all of it runs\n\n${notes.lines.map((l) => `- ${l}`).join("\n")}\n` : ""}${notes?.unsure ? `\n## What Greenware couldn't check\n\n${notes.unsure.map((l) => `- ${l}`).join("\n")}\n` : ""}${firstLiveCheck(f, play, confirmed.url ?? `workflow ${snap.workflowId} in Clay`, `gw clay --client ${play.client} workflows runs list ${snap.workflowId}`)}${stillLive(approval)}`,
     );
     settleSeenLive(f, play, confirmed.publishedSnapshotId ?? "?");
     // The functions this workflow calls, as Gate B approved them: gw check warns when one changes (ORCHID-294).
@@ -894,7 +929,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
       if (r.exitCode !== 0) throw new Error(`\`clay ${args.slice(0, 3).join(" ")}\` failed (exit ${r.exitCode})`);
       return r.json;
     });
-    return { ok: true, versionNumber: version?.number ?? null } as const;
+    return { ok: true, versionNumber: version?.number ?? null, ...(notes ? { notes } : {}) } as const;
   };
   /** The version is live as sent, but doesn't hold what Gate B approved: not recorded, and a person acts in Clay. */
   const liveButWrong = (snapshotId: string, back: Parameters<typeof wentLiveWrong>[2]): PublishResult => {
@@ -902,7 +937,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     return { ok: false, error: wentLiveWrong(snap.workflowId, snapshotId, back) };
   };
   const edits = goLiveEdits(f, play);
-  if (typeof edits === "string") return { ok: false, error: `${edits}; nothing was changed or published. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
+  if (typeof edits === "string") return { ok: false, error: `${edits}; gw changed and published nothing now. gw reopen ${refString(play)} --gate B --comment "rewrite golive.md as edits", then replan` };
   // The go-live edits are applied to the draft just before publishing, so what goes live is a later snapshot than the one tested.
   const journal = edits.length && approval ? goLiveJournal(f, play, approval.artifactHash) : null;
   const goesLive = edits.length ? journal?.goLiveSnapshotId : snap.snapshotId;
@@ -916,7 +951,7 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     return record(before, null, true, back.applied);
   }
   // Clay refused a draft of this play before: what is live now is a publish that landed late, and a second would hide it.
-  if (play.publishRefused && before.publishedSnapshotId) return { ok: false, error: `${WENT_LIVE}: ${snap.workflowId} at snapshot ${before.publishedSnapshotId}. An earlier publish may have landed late, or somebody published it in Clay. Nothing more was published. ${liveWaysOn(play, `gw retry ${refString(play)}`)}` };
+  if (play.publishRefused && before.publishedSnapshotId) return { ok: false, error: `${WENT_LIVE}: ${snap.workflowId} at snapshot ${before.publishedSnapshotId}. An earlier publish may have landed late, or somebody published it in Clay. gw published nothing now. ${liveWaysOn(play, `gw retry ${refString(play)}`)}` };
   let publishing = goesLive ?? snap.snapshotId;
   /** golive.md's edits as read back from the draft `publishing` is a snapshot of. */
   let goingLive: AppliedEdit[] = [];
@@ -973,15 +1008,29 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   // again would only be held or refused again, unless an account or the plan was in the way and is fixed by now.
   const waits = play.refusalWaits;
   if (waits && waits.about !== "access" && waits.snapshotId === snap.snapshotId && waits.approvedAt === approval?.at) return notPublished(waits.failure, waits);
+  /** What Clay may have live although gw published nothing: a version nobody recorded, or an earlier publish with no answer. */
+  const elsewhere = (): string | null => {
+    if (before.publishedSnapshotId) return `Clay shows ${snap.workflowId} live at snapshot ${before.publishedSnapshotId}${before.publishedSnapshotId === snap.snapshotId ? ", the draft as it was tested" : ""}, and this play has no record of that: somebody published it in Clay, or an earlier publish landed. Unpublish it there if it shouldn't run`;
+    const out = stillOut(f, play, "publish");
+    return out && `${out.what}${/ still (?:go live|publish)/.test(out.what) ? "" : ", so a version may still go live"}. ${out.todo}`;
+  };
+  const known = () => elsewhere() ?? "Clay shows no version live";
   // It isn't live. A publish gw was killed in may still wait in Clay for approval, and no Clay command lists those.
   const { interrupted, inFlight } = readLedger(f, play.client, undefined, lostLines(f, play));
   const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
-  const runMode = runModeAtPublish(f, play);
-  if (runMode) {
-    if ("shut" in runMode) return { ok: false, final: true, error: `nothing was published. ${runMode.shut}. ${runModeReopen(play)}` };
-    return { ok: false, error: `nothing was published. ${runMode.unread}. Clay didn't show the draft, so gw can't tell which steps those are. gw retry ${refString(play)} reads it again. If that keeps failing: ${runModeReopen(play).replace(/^H/, "h")}` };
+  found = neverOnAtPublish(f, play);
+  if ("shut" in found) return { ok: false, final: true, error: `${found.shut.why}. gw published nothing now. ${known()}. ${neverOnReopen(play)}` };
+  if ("unread" in found) return { ok: false, passing: found.passing, error: `${found.unread}. gw published nothing now. ${known()}. gw retry ${refString(play)} reads it again${found.wrong ? `. If that keeps failing: ${neverOnReopen(play).replace(/^H/, "h")}` : ""}` };
+  // What stays off is the person's to decide, and they decided on what Gate B showed them.
+  const unseen = offUnseen(found, approval?.staysOff);
+  if (unseen) {
+    const live = elsewhere();
+    if (live) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. ${live}. Then gw retry ${refString(play)} takes the play back to Gate B` };
+    const why = edits.length ? revertGoLive(f, play, snap, approval!.artifactHash, edits) : null;
+    if (why) return { ok: false, error: `Gate B's approval doesn't cover this: ${unseen} gw published nothing now. golive.md's edits are still in the draft, and putting the tested values back failed: ${why}. gw retry ${refString(play)} tries again, and then takes the play back to Gate B` };
+    return { ok: false, backToGateB: true, error: `Publish came back and published nothing, because your approval doesn't cover this: ${unseen}` };
   }
   // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
   const beside = liveBesides(f, play, snap.workflowId, approval);
@@ -999,7 +1048,10 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
     if (why) return { ok: false, error: why };
   } else {
     const prepared = applyGoLive(f, play, snap, approval!.artifactHash, edits, tested);
-    if (typeof prepared === "string") return { ok: false, error: prepared };
+    if (typeof prepared === "string") {
+      const live = elsewhere();
+      return { ok: false, error: live ? `${prepared}. ${live}` : prepared };
+    }
     publishing = prepared.goLiveSnapshotId;
     goingLive = prepared.applied;
   }

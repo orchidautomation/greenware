@@ -195,7 +195,12 @@ export const PlayState = z.object({
   clarifyRounds: z.number().int().nonnegative().default(0),
   buildLoops: z.number().int().nonnegative().default(0),
   /** The latest gate ruling Build and Verify must act on: `rowIds` are the test rows a person named with `--rows`; `gate` is the gate whose decision it came from. */
-  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional() }).optional(),
+  gateFeedback: z.object({ at: z.string(), rowIds: z.array(z.string()), buildPending: z.boolean(), gate: z.enum(["A", "B"]).optional(), /** Set by a Verify or Audit loop back to Build: that Build must change the draft, but a retest isn't what it waits for. */ loop: z.boolean().optional(), /** That loop is the one for a first step no real row got past (`firstStepSent`): Build may answer that the step is right. */ firstStep: z.boolean().optional() }).optional(),
+  /**
+   * The first step that failed on every real row and went back to Build for it, once for each plan (a hash of plan.md): the
+   * step, its error, and Build's answer when it changed nothing. Gate B says so while plan, step and error are the same (ORCHID-782).
+   */
+  firstStepSent: z.object({ plan: z.string(), step: z.string(), error: z.string().optional(), answer: z.string().optional() }).optional().catch(undefined),
   /** Keys of requirements.json that were blocked when Research finished: leaving blocked takes a person's ruling that names the key. */
   blockedAtResearch: z.array(z.string()).optional(),
   /**
@@ -270,6 +275,10 @@ export const PlayState = z.object({
     about: z.enum(["draft", "unnamed", "argument", "access"]),
     reasons: z.array(z.string()),
   }).optional(),
+  /** What Publish found of steps that stay off in the version that is live. `wrong`: the run mode keeps one off, which nobody can mean. `unsure`: what it couldn't tell, because Clay gave no answer. */
+  liveNotes: z.object({ wrong: z.literal(true).optional(), lines: z.array(z.string()), unsure: z.array(z.string()).optional() }).optional(),
+  /** Publish came back to Gate B with this reason: said when the gate asks again, so a gw killed on the way there says it too. */
+  askAgain: z.string().optional(),
   /** Set after a failure that passes with time, until the stage ends another way. */
   wait: PlayWait.optional(),
   /** When Publish, which has no attempts, last began: where the ledger ended then. */
@@ -375,7 +384,7 @@ export const Assertion = z.object({
   evidence: z.string().trim().min(1),
   tool: z.string().trim().min(1),
   threshold: z.string().optional(),
-  status: z.enum(["pending", "claimed", "passed", "failed", "unverified"]).default("pending"),
+  status: z.enum(["pending", "claimed", "passed", "step_tested", "failed", "unverified"]).default("pending"),
   /** Set only by the engine from the Verify stage's verdicts. */
   verdictEvidence: z.string().optional(),
   /**
@@ -874,10 +883,20 @@ export const Verification = z.object({
     .array(
       z.object({
         id: z.string().regex(/^A\d+$/),
-        status: z.enum(["passed", "failed", "unverified"]),
+        /**
+         * step_tested (ORCHID-782): a test of that code or conditional step alone, on made-up inputs, showed its logic. It
+         * is its own result, never a pass on real records. The engine decides which of the two a verdict earned.
+         */
+        status: z.enum(["passed", "step_tested", "failed", "unverified"]),
         evidence: z.string().min(1),
         nodeId: z.string().min(1).optional(),
         rowIds: z.array(z.string().min(1)).default([]),
+        /** Written by the engine: what a pass rests on; `file` and `copied` are rows nobody can show are the client's own (row-source.ts). A report from before this was kept has none (confirmed.ts works it out). */
+        confirmedBy: z.enum(["records", "made_events", "graph", "file", "copied"]).optional().catch(undefined),
+        /** Written by the engine: what simulated Clay assumed in the steps this verdict's rows went through (`simulatorAssumption`). */
+        assumptions: z.array(z.string()).optional().catch(undefined),
+        /** Written by the engine: why it couldn't tell what the runs behind this verdict rest on, so it isn't counted as confirmed. */
+        unread: z.string().optional().catch(undefined),
         fix: z.string().optional(),
         /** A failed check only a person can resolve (access, an action, a decision): stop instead of looping. */
         needsHuman: z.boolean().optional(),
@@ -892,6 +911,17 @@ export const Verification = z.object({
   /** Written by the engine: the ones of a person's own test-rows file, and the ones copied from an earlier run. */
   ownRows: z.number().int().positive().optional().catch(undefined),
   runRows: z.number().int().positive().optional().catch(undefined),
+  /**
+   * Written by the engine from every test run it has a receipt for on this draft, cited by Verify or not: the step where the
+   * most rows failed (empty when Clay named none), and `failed` when more failed elsewhere. `kind: other`: not real records.
+   * `others`: the other test rows, when real records failed. `first`: no row got past the first step, so none was tested.
+   */
+  stopped: z.object({
+    step: z.string(), rows: z.number().int().positive(), of: z.number().int().positive(), first: z.boolean(), error: z.string().optional(),
+    failed: z.number().int().positive().optional(), kind: z.literal("other").optional(), others: z.object({ rows: z.number().int().positive(), of: z.number().int().positive() }).optional(),
+  }).optional().catch(undefined),
+  /** Written by the engine: how many of those runs it couldn't read, or hadn't finished. */
+  runsUnread: z.number().int().positive().optional().catch(undefined),
   /** Written by the engine: it read who supplied each row it counted. Missing when an older gw counted them by Clay's label alone. */
   suppliersRead: z.literal(true).optional().catch(undefined),
 });
@@ -957,6 +987,8 @@ export const Approval = z.object({
   artifactHash: z.string(),
   /** Gate B: the review of the draft's steps this approval covers, and when it was shown. Without a hash it is what the play reached the gate with. */
   review: z.object({ hash: z.string().optional(), at: z.string().optional() }).optional(),
+  /** Gate B: the steps shown as staying off after publishing, [] when there were none. Missing in an approval made before Gate B showed them. */
+  staysOff: z.array(z.object({ id: z.string(), name: z.string(), why: z.string() })).optional(),
   /** Gate A: the hash the person approved with (--expect), which also holds what the gate's list said a yes covers. Finishing this approval again takes this one. */
   reviewHash: z.string().optional(),
   /** Gate A: the saved audiences whose filter the person let this approval change (--update-audience). */
@@ -1324,7 +1356,7 @@ export type BenchRecording = z.infer<typeof BenchRecording>;
 
 const benchCount = z.number().int().nonnegative();
 const benchMean = z.number().nonnegative().nullable();
-const benchVerdicts = z.object({ passed: benchCount, failed: benchCount, unverified: benchCount });
+const benchVerdicts = z.object({ passed: benchCount, stepTested: benchCount.default(0), failed: benchCount, unverified: benchCount });
 const benchCredits = z.object({ meanPerRun: benchMean, meanPerMonth: benchMean });
 
 /** One measured stage of one configuration, summed over all of its trials. */

@@ -33,7 +33,7 @@ Search this page for a few words of the message, or start from the exit code or 
 | Build | [nothing holds a step off in a test](#build-fails-nothing-holds-it-off-in-a-test), [a step would never run live](#build-fails-would-never-run-live), [the draft differs from the plan](#build-fails-the-draft-differs-from-the-plans-graph), [stopped on your to-do](#a-play-is-blocked-at-build-build-stopped-on-your-to-do) |
 | Verify and Audit | [too many build loops](#a-play-stopped-with-n-build-loops-without-passing-verify), [couldn't add test events](#verify-stops-verify-couldnt-add-its-test-events), [old test rows](#verify-says-rows-were-left-by-an-older-greenware), [the same errors twice](#attempt-2-failed-with-the-same-errors-as-attempt-1) |
 | Gate B | [Clay shows something other than the review](#gate-b-nothing-was-approved-because-clay-shows-something-other-than-the-review), [a holdout without gold data](#gate-b-a2-is-a-holdout-whose-gold-data-was-missing-at-gate-a), [no client standards](#gate-b-no-client-standards-apply--approve-with---ack-no-standards), [a value only you can supply](#gate-b--only-you-can-supply-is-still-missing), [over a cost cap](#gate-b-warns-over-a-cost-cap) |
-| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
+| Publish | [Clay refused the draft](#clay-refused-to-publish-the-draft), [a step would stay off after go-live](#would-stay-off-after-go-live-at-gate-b-or-publish), [gw couldn't read the draft](#publish-clay-didnt-show-the-draft-so-gw-cant-tell-which-steps-would-stay-off), [it is live but not all of it runs](#gw-show-this-workflow-is-live-but-not-all-of-it-runs), [the draft changed after Gate B](#publish-failed-the-draft-changed-after-gate-b), [unclear whether it went live](#publish-says-may-have-been-accepted-by-clay), [a go-live edit](#publish-is-blocked-on-a-go-live-edit) |
 | Waiting or cut off | [waiting until a time](#a-play-says-waiting-until-and-a-time), [stopped waiting](#stopped-waiting), [cut off twice](#was-cut-off-2-times-without-finishing), [cut off more than 24 hours ago](#is-more-than-24-hours-ago-so-it-isnt-started-again-by-itself), [a Clay call without an answer](#may-or-may-not-have-reached-clay) |
 | Herdr | ["Is this a project you trust?"](#the-stage-pane-shows-is-this-a-project-you-trust), [couldn't link the plugin](#couldnt-link-the-herdr-plugin-or-herdr-couldnt-link-the-greenware-plugin), [a play doesn't open](#a-play-doesnt-open-in-herdr), [the driver stopped](#a-plays-board-pane-shows-a-shell-prompt-or-the-driver-for--stopped) |
 | Files and notices | [damaged](#a-play-or-a-client-is-damaged), [the signing secret is missing](#the-factorys-signing-secret-greenwaresecret-is-missing), [git would commit client data](#gw-doctor-says-git-would-commit-files-that-hold-client-data-or-logins), [a notice didn't arrive](#the-notice-about--did-not-reach-slack-or-the-desktop) |
@@ -755,10 +755,53 @@ verification.json: A1 passes without rows, but Verify ran no successful `workflo
 On a play whose triggers cannot supply real rows on their own (dataset-less triggers or manual routines), Verify may pass an assertion without test rows only when the assertion's contract `tool` is a node test, a code test, or (for `deterministic` assertions) a graph check, **and** the Clay ledger records a successful matching call on this draft after the latest snapshot or gate feedback:
 
 - Graph check (`deterministic` only): `gw clay workflows graph get <wf> --mode full` or `gw clay workflows nodes get <wf> <nodeId>`.
-- Node test: `gw clay workflows nodes test <wf> <nodeId> …`.
-- Code test: `gw clay workflows code test …`.
+- Node test: `gw clay workflows nodes test <wf> <nodeId> …`. It is recorded as `step_tested`, never as a pass on real records.
+- Code test: `gw clay workflows code test …`. Recorded as `step_tested` too.
+
+In every other play, a graph check still passes on the graph alone, and a node test can confirm a `deterministic` assertion about how a code or conditional step decides ([step tests](/guides/running-plays#what-each-check-was-confirmed-by)).
 
 Verify retries once with the error and runs the missing check (or marks the assertion `unverified`). If it lands in `manual`, run `gw retry <client>/<play>`. The verdict must still set `nodeId` to the contract's `pathNode` (`<id>: the verdict's nodeId must be the contract's pathNode (…)` otherwise). When the contract names the plan's trigger, leave `nodeId` out: rows count when they came in through that trigger.
+
+### Verify fails: "can't rest on a step test"
+
+```txt
+verification.json: A3 can't rest on a step test: its pathNode isn't a code or conditional step. Pass it on 3 real rows, or mark it unverified
+```
+
+A step test runs one step alone, on made-up inputs. It counts only for a `deterministic` assertion whose contract `tool` is `gw clay workflows nodes test` and whose `pathNode` is a code or conditional step. Verify retries once with this error. You have nothing to do unless it lands in `manual`: then run `gw retry <client>/<play>`. To have such a check confirmed, Verify needs real records that get through that step.
+
+### Gate B: "Nothing was confirmed on real records"
+
+```txt
+Nothing was confirmed on real records: 0 of 10 checks, and no real record was tested.
+It stopped at "Find recent wins", the first step: all 3 real records that were run failed there (SOQL query can't be read near ":45 LIMIT 200"). Build was sent this error once and changed nothing: the query is right for Salesforce; simulated Clay can't read it.
+```
+
+The play is finished as far as the agents could take it, but no check passed on a real record of the client's. The lines after the first say what else was confirmed, which step stopped the records and what publishing turns on. When the first line ends with `checks passed on a file Greenware can't show is the client's own`, the rows came from a CSV file an agent uploaded: save your own list as `test-rows/<trigger>.csv` in the play folder, or add rows you know with `gw test-data <client>/<play> add --rows '[…]'`, and have it verified again. You decide:
+
+- **Have it tested first.** Fix what stopped it (a field, a connection, a list, records to test on), then `gw reject <client>/<play> --gate B --to verify --comment '<what you fixed>'`. A play from an older Greenware may run Build again first, because that version didn't record all that Verify needs. When the step itself is wrong, use `--to build`.
+- **Publish anyway.** `gw approve <client>/<play> --gate B --accept-unverified '<your reason>'`. Your reason stays on record, and `deliverables/README.md` opens with the same line.
+
+A play that reached Gate B under an older Greenware shows the line too, worked out from its files. It can't name the step that stopped the records, because older versions didn't record it, so it quotes what Verify wrote.
+
+### Gate B: "It stopped at …", or "Greenware couldn't read 2 test runs"
+
+```txt
+3 of 3 checks were confirmed on real records.
+It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2 test runs on this draft, so it can't say how they ended.
+```
+
+Enough records passed for every check, and at least one test run on the same draft failed. Greenware reads every test run its own ledger names, not only the ones Verify's report cites, and a record that failed once is counted even if a later run of it passed. It doesn't stop you from publishing. Find out whether live records can fail the same way: `gw clay --client <client> workflows runs list <workflowId> --status failed` lists the runs. Then approve, or send it back with `gw reject <client>/<play> --gate B --comment '<what to fix>'`.
+
+A run Greenware couldn't read was deleted in Clay, hadn't finished, or was started by a call whose answer never named it.
+
+### "Back to Build": the first step failed on every real record
+
+```txt
+"Find recent wins", the first step, failed on every one of the 3 real records Verify ran: SOQL query can't be read near ":45 LIMIT 200". Nothing after it was tested
+```
+
+A record whose run stops at the first step wasn't tested, so Greenware doesn't count it. It sends Build this error once for each plan. Build fixes the step, or, when the step is right and only the test can't run it, says why in `build.json` `retestOnly`. If the step still fails, the play goes on, and Gate B says so with Build's reason. The step doesn't have to be the first box in the graph: steps that only hand on fixed values (a merge step, the play's settings) don't count.
 
 ### Plan fails on golden records: "can't hold record test samples"
 
@@ -776,7 +819,7 @@ If it still fails, the play stops in `manual`: reject the plan with one of those
 ### A stage fails: "written by this stage: fix it, every reader parses it with this schema"
 
 ```txt
-contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified". An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending. Gate A asks the person for its records or a waiver itself (written by this stage: fix it, every reader parses it with this schema)
+contract.json: assertions.1.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified". An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A2 pending. Gate A asks the person for its records or a waiver itself (written by this stage: fix it, every reader parses it with this schema)
 ```
 
 At the end of every stage, Greenware parses each shared artifact the stage created or changed (`breakdown.json`, `questions.json`, `requirements.json`, `contract.json`, `prereqs.json`, `build.json`, `verification.json`, `audit.json`) with the schema its readers use, whichever stage owns the file. A file that doesn't parse makes the attempt `flawed`: the stage retries once with this error, and the retry is judged on that file even if it leaves it untouched. If the retry fails too, the play stops in `manual`. The message names the file, the field and, where one is known, the fix. The `waived` status above is the common one: a waiver is a Gate A decision (`gw approve <play> --gate A --waive-gold '<reason>'`), never a value in `contract.json`.
@@ -1019,7 +1062,7 @@ A contract assertion's statement starts with `cap:<id>` when it needs something 
 ### Plan fails: "contract.json: assertions.N.status: Invalid option"
 
 ```txt
-contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
+contract.json: assertions.9.status: Invalid option: expected one of "pending"|"claimed"|"passed"|"step_tested"|"failed"|"unverified" (A10). An assertion's status is pending, claimed, passed, step_tested, failed or unverified, and only Verify changes it. A waiver is the person's call at Gate A (gw approve <play> --gate A --waive-gold "<reason>"), not a contract status: leave A10 pending. Gate A asks the person for its records or a waiver itself
 ```
 
 The planner changed `contract.json` (usually on a replan after a Gate A ruling like "A10 will be waived") into something Gate A can't read. Plan retries once with this error. Waivers are given at the gate: `gw approve <client>/<play> --gate A --waive-gold '<reason>'`. Any other `contract.json: …` line names the field that no longer matches the contract's schema.
@@ -1391,7 +1434,61 @@ A workflow is tested with its run mode at `"test"`, and `golive.md` changes it a
 - node "Play settings" mergeInputMappingConfig.run_mode.candidates.0.value: "test" → "live"
 ```
 
-You have nothing to do while Plan retries. If a play planned on an older Greenware is waiting at Gate A with such a line, approving is refused and `gw recheck` lists the play as `replan needed`: run the `gw reject <client>/<play> --gate A` command it prints, and approve the new plan. Past Gate A, the end of Build finds it and [the play goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on). At Gate B, approving is refused and names the steps that would never run: `gw reject <client>/<play> --gate B --to plan --comment 'set the run mode to live at go-live'`. A play that an older Greenware already took past Gate B stops at Publish with nothing published: `gw reopen <client>/<play> --gate A --comment 'set the run mode to live at go-live'`. A workflow that was already published this way keeps those steps off, and `gw recheck` doesn't list it. If one of yours never writes or sends, look at its run mode in Clay.
+When the plan says `"production"` in both places, no step would stay off, and it is refused all the same: Greenware uses `"live"` as the one name for it, so `golive.md` and the check both say `"live"`.
+
+You have nothing to do while Plan retries. If a play planned on an older Greenware is waiting at Gate A with such a line, approving is refused and `gw recheck` lists the play as `replan needed`: run the `gw reject <client>/<play> --gate A` command it prints, and approve the new plan. Past Gate A, the end of Build finds it and [the play goes back to Plan by itself](#build-goes-back-to-plan-the-plan-didnt-say-how-the-workflow-is-switched-on). At Gate B, approving is refused and names the steps that would never run: `gw reject <client>/<play> --gate B --to plan --comment 'set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live'`. A play that an older Greenware already took past Gate B [stops at Publish](#would-stay-off-after-go-live-at-gate-b-or-publish). A workflow that was already published this way keeps those steps off, and `gw recheck` doesn't list it. If one of yours never writes or sends, look at its run mode in Clay.
+
+### "would stay off after go-live" at Gate B or Publish
+
+A check of the run mode keeps a step that writes or sends off, and nothing opens it at go-live. The workflow would run and that step never would. Greenware reads this from the draft in Clay, whatever `golive.md` says. Build is told first and tries once more, so you only meet this on a play an older Greenware built. Approving Gate B is refused, and a play that an older Greenware already took past Gate B stops at Publish:
+
+```text
+Publish: "Create AE task" writes or sends, and would stay off after go-live: run_mode is "test" and "Mode gate" asks for "live", and golive.md doesn't change that. gw published nothing now. Clay shows no version live. Have it planned again: gw reopen acme/lookalikes-01 --gate A --comment "set the run mode to live at go-live in the step the live-run checks read it from, and have each of them ask for live"
+```
+
+Run the command it ends with. Plan and Build then have one run mode that `golive.md` sets to `live` and that every live-run check reads, and you approve again.
+
+- **The check may have its own name for the run mode.** `mode (run_mode in "Play settings") is "test"` means that the check calls it `mode` and reads the setting `run_mode` in the step "Play settings".
+- **Any other switch may stay off.** A kill switch, a pilot, a second phase, a true/false `go_live` or an `outreach` that waits for `live` is never refused, whatever it's called or asks for. Gate B [says first which steps it keeps off](/guides/running-plays#steps-that-stay-off-after-publishing) and how to turn them on later.
+- **A step Greenware can't judge is never refused either.** Gate B names it in the same way, and `gw show` keeps saying it after publishing.
+- **"gw published nothing now" speaks only of this run.** The sentence after it says what else is known. "Clay shows … live at snapshot …": somebody published the draft in Clay, or an earlier publish landed. Look at it in Clay first, and unpublish it if it shouldn't run. "may still go live": an earlier publish never got an answer or waits for approval. Do what the message says about that first, because `gw reopen` is refused until it is settled.
+
+### "Publish came back and published nothing"
+
+```text
+Publish came back and published nothing, because your approval doesn't cover this: "Tell the account owner" stays off after publishing: `live_sends` is "off" and the step needs "on". To turn it on later, in Clay set `live_sends` to "on" in "Play settings", then publish there.
+```
+
+Your Gate B approval records the steps you were shown as staying off. Publish found another one off, or one of those would run after all, so the play is back at Gate B with the same draft. Nothing was built or tested again. An approval made before Greenware showed these steps comes back once for the same reason.
+
+The message quotes what you typed with that approval (`what you said with it: "…"`), because the approval has ended and you type it again. When a decision of the client was added, changed or taken back since you approved, the message names it too (`Changed since you approved: the client decision …`).
+
+Read the line and decide again: `gw show <client>/<play>`, then approve. If the step should run from the start, reject to Plan and say so.
+
+When the message starts with `Publish: Gate B's approval doesn't cover this`, something has to be settled first: a version is live or may still go live, or `golive.md`'s edits couldn't be taken out of the draft. Do what it says, then `gw retry <client>/<play>` takes the play back to Gate B.
+
+### Publish: "Clay didn't show the draft, so gw can't tell which steps would stay off"
+
+Greenware reads the draft before it publishes, and Clay gave no answer. During an outage, a rate limit or an expired login the play waits and tries again by itself, like [any other wait](/guides/running-plays#when-a-play-waits-by-itself). It is `blocked` only when waiting wouldn't help or has gone on too long: `gw retry <client>/<play>` reads the draft again.
+
+When Clay shows the draft and only gives no answer about a function or an agent one of its steps calls, nothing waits. The workflow is published, and `gw show` says `Clay gave no answer about …`, as `ops.md` does under "What Greenware couldn't check": Greenware couldn't tell what that step does. Open the function in Clay if you want to be sure.
+
+### `gw show`: "stays off" on a published play
+
+```text
+"Tell the account owner" stays off: `live_sends` is "off" and the step needs "on". To turn it on later, in Clay set `live_sends` to "on" in "Play settings", then publish there.
+```
+
+Nothing is wrong: this is the switch Gate B showed when the play was approved. From the moment you turn it on, the step acts on real people, so try it on two or three records first, as `ops.md` describes. The line stays as it was when the play was published; Greenware doesn't see a change you make in Clay later.
+
+### `gw show`: "This workflow is live, but not all of it runs"
+
+A publish from before this check had already gone live when Greenware recorded it, and the run mode keeps a step that writes or sends off in it. The line names the step and what holds it. The workflow runs, but nobody gets anything from that step. You can:
+
+- turn it on in Clay: set what holds it off to its live value (for a run mode, `"live"`) and publish there. From then on the step acts on real people, so try it on two or three records first, as `ops.md` describes;
+- or start a new play with the `gw idea` command at the end of the line, and unpublish the old workflow once the new one is live.
+
+"This workflow is live, and gw couldn't check that every step that writes or sends runs" means that Clay didn't show the draft when the publish was recorded. Look in Clay at the checks in front of those steps.
 
 ### Build fails: "already holds the go-live value"
 
@@ -1475,10 +1572,10 @@ Clay didn't publish, for a reason other than the draft, or gw couldn't tell. The
 
 Publish applies `golive.md` after Gate B and stops on any difference, naming the value:
 
-- "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. Nothing was published: `gw reopen <client>/<play> --gate B --comment '<what changed>'`, then re-verify and re-approve.
-- "go-live changed more than golive.md names": something besides the edited values changed (another node, an edge, a trigger setting, the workflow's settings). The message lists each change it found, for example `node nd_7 (Suppression check) changed after Gate B, and golive.md doesn't name it: description (unset) → "edited after Gate B"` or `edge Find buyers by persona (max 3) → Suppression check was added after Gate B`. Nothing was published; restore it in Clay and `gw retry`, or reopen Gate B. Nodes are compared on their configuration and edges by the nodes they connect (with their route), so what Clay changes on its own is never listed: an edge it re-created with a new id when a node was updated, a node's recent output paths after test runs, or timestamps. A go-live started before Greenware kept the tested draft's content can name a changed node but not show its values; compare that node in Clay with the snapshot the message names.
-- "Clay refused …": Clay rejected an edit (a network error, a bad path). Nothing was published; `gw retry` resumes, skipping edits already applied.
-- "go-live read-back failed": Clay answered an edit but the value read back differs. Nothing was published; inspect the draft in Clay, then reopen Gate B.
+- "is …, neither the tested value … nor the go-live value …" or "the draft changed after Gate B": the draft was edited after approval. gw published nothing: `gw reopen <client>/<play> --gate B --comment '<what changed>'`, then re-verify and re-approve.
+- "go-live changed more than golive.md names": something besides the edited values changed (another node, an edge, a trigger setting, the workflow's settings). The message lists each change it found, for example `node nd_7 (Suppression check) changed after Gate B, and golive.md doesn't name it: description (unset) → "edited after Gate B"` or `edge Find buyers by persona (max 3) → Suppression check was added after Gate B`. gw published nothing; restore it in Clay and `gw retry`, or reopen Gate B. Nodes are compared on their configuration and edges by the nodes they connect (with their route), so what Clay changes on its own is never listed: an edge it re-created with a new id when a node was updated, a node's recent output paths after test runs, or timestamps. A go-live started before Greenware kept the tested draft's content can name a changed node but not show its values; compare that node in Clay with the snapshot the message names.
+- "Clay refused …": Clay rejected an edit (a network error, a bad path). gw published nothing; `gw retry` resumes, skipping edits already applied.
+- "go-live read-back failed": Clay answered an edit but the value read back differs. gw published nothing; inspect the draft in Clay, then reopen Gate B.
 - "is published at snapshot …, but the go-live read-back differs": the publish happened and the live workflow doesn't hold a go-live value. It is live as it stands: fix it or unpublish it in Clay, then `gw retry` reads it back again.
 
 ### `stage_permission_denied` (exit 77)
@@ -2066,7 +2163,7 @@ A play planned by an older gw can be stopped by this at Gate A or later, because
 
 ### Build stops with "No Clay changes since the last rejection"
 
-After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
+After a Gate B rejection Build must change the draft, or say there is nothing to change. A change means the draft's content: its nodes' configuration and wiring, its trigger settings and the workflow's settings. A write that changes nothing (Clay still takes a snapshot, and re-creates the node's edges with new ids) doesn't count. The same holds when Greenware itself sent Build [a first step that failed on every real record](#back-to-build-the-first-step-failed-on-every-real-record): Build changes the step, or says why it is right in `build.json` `retestOnly`. When the feedback only asks for new test runs, reject with `--to verify` next time. A play already stopped here retries from Verify: `gw retry <client>/<play> --from verify`.
 
 ### Verify fails with "Gate feedback requires a fresh test run on row …"
 
@@ -2354,6 +2451,22 @@ The contract has a holdout assertion and the client has no holdout to score it. 
 ### "Gate B: A2 is a holdout whose gold data was missing at Gate A"
 
 Any holdout that did not verify (its gold data was missing at Gate A, or too thin to score it) blocks a bare Gate B approval. Read the assertion in `gw show`, then approve with `--accept-unverified '<reason>'`, or reject.
+
+### Gate B: "A1, A3 are confirmed only by step tests on made-up inputs"
+
+```txt
+Gate B: 1/6 assertions unverified (A5); A1, A3 are confirmed only by step tests on made-up inputs. Review A5, A1, A3 and pass --accept-unverified "<reason>" to publish: one reason covers all of them.
+```
+
+Nothing confirmed A5, and A1 and A3 were confirmed by testing one step alone. That shows how the step decides, never that a record gets there. Approve with `--accept-unverified '<reason>'`, or reject with `--to verify` once there are real records to test on. A play started by a webhook or by hand, which has no real records of its own, stops here as well. Older versions showed its step tests as passes, and asked for no reason while few checks were unverified.
+
+### Gate B: "A2 passed only on a file Greenware can't show is the client's own"
+
+The rows that carried A2 came from a CSV file an agent uploaded, or were copied from earlier runs, so nothing shows that they are the client's records. If you know the rows, approve with `--accept-unverified '<reason>'`. To have them count, save the list yourself as `test-rows/<trigger>.csv` in the play folder, or add rows with `gw test-data <client>/<play> add`, then reject with `--to verify`.
+
+### Gate B: "what A4 rests on couldn't be read"
+
+A4 passed, but its report doesn't say on what: an older Greenware verified the play before that was kept, or simulated Clay couldn't show the steps of one of its runs. The line under the check says which. Reject with `--to verify` to have it checked again (an older play may run Build again first), or approve with `--accept-unverified '<reason>'`.
 
 ### `Gate B: no client standards apply — approve with --ack-no-standards`
 

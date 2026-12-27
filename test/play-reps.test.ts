@@ -17,6 +17,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repOf, saveReps } from "../src/core/reps.ts";
+import { confirmedLines, confirmedOpening } from "../src/core/confirmed.ts";
 import { gateReviewLines, gateSummary } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
@@ -414,10 +415,10 @@ test("Build puts the list in, Verify runs on it, and a play built on an earlier 
   approve(`1: Riley Novak, ${EMAIL}, active`);
   const built = await advance(t.f, REF, { runner: runner() });
   expect([built.stage, built.status, built.statusMessage ?? ""]).toEqual(["gate_b", "gate", expect.any(String)]);
-  // The sample's rows carry no owner, so all three were held while every assertion passed. Gate B leads with that.
+  // The sample's rows carry no owner, so all three were held while every assertion passed. Gate B says that right after what was confirmed.
   expect(JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).verdicts.map((v: { status: string }) => v.status)).toEqual(Array(4).fill("passed"));
-  expect(gateReviewLines(t.f, built, "B")[0]!.text).toStartWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something");
-  expect(gateSummary(t.f, built, "B")).toStartWith("nothing was handed off in testing");
+  expect(gateReviewLines(t.f, built, "B")[confirmedLines(t.f, built).length]!.text).toStartWith("Nothing was handed off in testing: none of the 3 real rows reached a step that hands a rep something");
+  expect(gateSummary(t.f, built, "B")).toStartWith(`${confirmedOpening(t.f, built).join(" ").replace(/\.$/, "")} · nothing was handed off in testing`);
   const hash = snapshotOf(t.f, REF)!.repsHash;
   expect(hash).toBe(loadReps(t.f, "acme").versions.at(-1)!.hash);
   expect(repsChangedLine(t.f, built)).toBeNull();

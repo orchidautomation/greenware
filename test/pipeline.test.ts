@@ -48,7 +48,7 @@ describe("the full factory on the Clay twin", () => {
     let play = await advance(t.f, ref, { runner: scripted });
     expect(play.stage).toBe("gate_b");
     expect(play.status).toBe("gate");
-    expect(play.statusMessage).toContain("1 assertion unverified"); // no gold data, so the backtest is unverified, shown at Gate B
+    expect(play.statusMessage).toContain("1 not confirmed"); // no gold data, so the backtest is unverified, shown at Gate B
     const dir = playDir(t.f, ref);
     const snap = JSON.parse(readFileSync(join(dir, "snapshot.json"), "utf8"));
     expect(snap.workflowId).toStartWith("wf_");

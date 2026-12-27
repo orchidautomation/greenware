@@ -4,10 +4,10 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { SIGNAL_EVENT_TRIGGER } from "../clay/triggers.ts";
 import { writeSignedRecord } from "./artifacts.ts";
-import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, NO_ANSWER, type ReadJson, settingsStep, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
+import { allOf, type Check, checksBefore, type DraftFacts, draftFacts, draftTriggers, type DraftTrigger, draftWrites, inATest, isKnown, leavesClay, neverLive, type NeverLive, NO_ANSWER, type ReadJson, settingsStep, type Shut, shutSteps, type StepNow, stepsNow, stepWrites, UNREAD, type WriteKind, type WriteStep } from "./draft-reach.ts";
 import type { Factory } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
-import { type GoLiveEdit, inputKey, isRunMode, LIVE_RUN, runModeSetBy, withValueAt } from "./golive.ts";
+import { type GoLiveEdit, holds, inputKey, isRunMode, LIVE_RUN, runModeSetBy, withValueAt } from "./golive.ts";
 import { canonical, verifyRecord } from "./integrity.ts";
 import { type LeavingStep, personRowIds, readLedger, signalEventRowIds } from "./ledger.ts";
 import { loadPlay, playDir, type PlayRef, refString } from "./play.ts";
@@ -69,11 +69,33 @@ export const isLiveRun = (c: Check): boolean =>
     ? says(TEST, c.wanted) || (c.operator === "NotEqual" && says(LIVE, c.wanted)) || (c.operator === "False" && LIVE_KEY.test(c.input))
     : says(LIVE, c.wanted) || (c.operator === "True" && LIVE_KEY.test(c.input)) || (says(OFF, c.wanted) && says(LIVE, c.held));
 
-/** The draft with golive.md's edits of its steps, as Publish leaves it. An edit that doesn't fit is left out: Build's own check names it. */
-export function withGoLive(graph: unknown, edits: readonly GoLiveEdit[]): unknown {
+/** A check of the run mode, by the name it goes by in the check or where the check reads it: a gate's `mode` may read `$.run_mode`. */
+const ofRunMode = (c: Check): boolean => isRunMode(c.input) || (!!c.setting && isRunMode(c.setting.key));
+
+/**
+ * A check of the run mode for a mode of its own, such as "backfill". Another word for live is no such mode: one draft
+ * has one word for it, and golive.md sets "live" (runModeErrors).
+ */
+const otherMode = (c: Check): boolean => ofRunMode(c) && !c.onDefault && c.operator === "Equal" && typeof c.wanted === "string" && !says(LIVE, c.wanted);
+
+/**
+ * What nobody can mean to leave off once live: steps that a check of the run mode shuts in the tested draft and still
+ * with golive.md's edits in. Any other switch may be a person's to turn later, whatever it's called or asks for. Steps
+ * that wait for a run mode of their own only count when nothing else in the draft sends or writes.
+ */
+function neverOpened(tested: unknown, live: unknown, facts: DraftFacts): NeverLive[] {
+  const shut = (is: (c: Check) => boolean) => neverLive(tested, live, facts, is).filter((x) => !x.own);
+  const all = shut(ofRunMode);
+  if (!all.some((x) => x.checks.some(otherMode))) return all;
+  const ids = new Set(all.flatMap((x) => (x.caller ? [x.caller] : x.steps.map((s) => s.id))));
+  return stepsNow(live, facts).some((s) => !ids.has(s.id) && s.writes.some(isKnown)) ? shut((c) => ofRunMode(c) && !otherMode(c)) : all;
+}
+
+/** The draft with golive.md's edits of its steps, as Publish leaves it. An edit that doesn't fit is left out: Build's own check names it. `onlyWhereFrom`: so is one whose old value isn't there. */
+export function withGoLive(graph: unknown, edits: readonly GoLiveEdit[], onlyWhereFrom = false): unknown {
   if (!isRecord(graph)) return graph;
   return { ...graph, nodes: list(graph.nodes).map((n) => edits.reduce<unknown>((body, e) => {
-    if (e.target.kind !== "node" || e.target.name !== n.name) return body;
+    if (e.target.kind !== "node" || e.target.name !== n.name || (onlyWhereFrom && !holds(body, e.path, e.from))) return body;
     try {
       return withValueAt(body, e.path, e.to);
     } catch {
@@ -147,44 +169,85 @@ export function ungatedWrites(graph: unknown, facts: DraftFacts, signal: boolean
     `The draft's step ${nameOf(w)} ${w.why}, and nothing holds it off in a test. ${/isn't fixed at GET/.test(w.why) ? "If it only looks something up, fix its method at GET and it needs no gate. Otherwise: " : ""}${howToHold(graph, w, edits, `${facts.client}/${facts.play}`)}`);
 }
 
-/** A step of the finished draft, with what Gate B has to say of it. */
-export interface ToldStep {
-  /** None when the draft itself is what can't be read. */
-  id?: string;
-  name: string;
-  why: string;
-}
-const heldBy = (c: Check) => `${c.input} is ${JSON.stringify(c.held)} and ${quote(c.gate)} ${c.onDefault ? `sends ${c.operator === "Equal" ? JSON.stringify(c.wanted) : "that"} another way` : c.operator === "Equal" ? `asks for ${JSON.stringify(c.wanted)}` : "asks for something else"}`;
+/** An input of a gate, with the setting it reads when that has another name. */
+const inputOf = (c: Check) => (c.setting && c.setting.key !== c.input ? `${c.input} (${c.setting.key}${c.setting.step ? ` in ${quote(c.setting.step)}` : ""})` : c.input);
+const heldBy = (c: Check) => `${inputOf(c)} is ${JSON.stringify(c.held)} and ${quote(c.gate)} ${c.onDefault ? `sends ${c.operator === "Equal" ? JSON.stringify(c.wanted) : "that"} another way` : c.operator === "Equal" ? `asks for ${JSON.stringify(c.wanted)}` : "asks for something else"}`;
 
-/** Why a step behind the live-run gate would never run: golive.md changes nothing that opens it, so nobody would ever see it work. */
+/** Why a step behind a check of the run mode would never run: golive.md changes nothing that opens it, so nobody would ever see it work. */
 export function neverLiveErrors(graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): string[] {
   const switches = switchesOf(edits);
-  return neverLive(graph, withGoLive(graph, edits), facts, isLiveRun).map((x) => {
+  /** The steps golive.md sets a run mode in, and what to. */
+  const modes = switches.flatMap((s) => (s.input ? runModeSetBy(s.edit).map((value) => ({ ...s, input: s.input!, value })) : []));
+  const sets = modes.find((m) => m.value === LIVE_RUN);
+  return neverOpened(graph, withGoLive(graph, edits), facts).map((x) => {
     const c = x.checks[0]!;
+    const all = names(x.steps.map((s) => quote(s.name)));
+    const never = `${all}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: `;
     const writes = x.steps.filter((s) => s.write);
-    const runMode = isRunMode(c.input);
-    // What golive.md sets the value this gate reads to; for a run mode in another step, only when no edit says "live".
-    const own = switches.filter((s) => s.input && inputKey(s.input) === inputKey(c.input) && s.step === c.from?.name);
-    const modes = (runMode ? (own.length ? own : switches) : []).flatMap((s) => runModeSetBy(s.edit).map((value) => ({ input: s.input ?? c.input, value })));
-    const live = modes.some((m) => m.value === LIVE_RUN);
+    // Build can't change a function: all it has is what the call passes, for whatever the check holds off in there.
+    const acts = x.inside ? x.steps : writes;
+    const writing = names(acts.map((s) => quote(s.name)));
+    const key = c.setting?.key ?? c.input;
+    // What golive.md sets the run mode this gate reads to; one in another step counts only when no edit says "live".
+    const own = modes.filter((m) => m.step === c.from?.name);
     // golive.md itself is at fault, so nothing Build does opens the gate. When it says "live", the gate is, and Build has it.
-    const wrong = runMode ? (own.length || !live ? modes.find((m) => m.value !== LIVE_RUN) : undefined) : own.length && c.held !== LIVE_RUN ? { input: own[0]!.input!, value: c.held } : undefined;
-    if (writes.length && wrong) {
-      return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: golive.md sets ${wrong.input} to ${JSON.stringify(wrong.value)}, and ${quote(c.gate)} asks for ${c.onDefault ? "something else" : JSON.stringify(c.wanted)}. ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md set ${wrong.input} to ${runMode ? LIVE_RUN : c.onDefault ? "the value the live-run check asks for" : String(c.wanted)}`)}`;
+    const wrong = own.length || !sets ? (own.length ? own : modes).find((m) => m.value !== LIVE_RUN) : undefined;
+    if (acts.length && wrong) {
+      return `${never}golive.md sets ${wrong.input} to ${JSON.stringify(wrong.value)}, and ${quote(c.gate)} asks for ${c.onDefault ? "something else" : JSON.stringify(c.wanted)}. ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md set ${wrong.input} to ${LIVE_RUN}`)}`;
     }
-    const [sets] = switches.filter((s) => s.input);
-    const opens = own.length && live;
+    const opens = own.some((m) => m.value === LIVE_RUN);
+    const rule = switches.find((s) => !s.input);
     const fix = [
-      ...(writes.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${writes.length ? "any such step" : names(x.steps.map((s) => quote(s.name)))} off that route`] : []),
-      ...(writes.length ? [opens ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} lead there when ${c.input} is Equal "${LIVE_RUN}", the value golive.md sets` : sets ? `${names(writes.map((s) => quote(s.name)))}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}` : switches[0] ? `${names(writes.map((s) => quote(s.name)))}: golive.md turns ${quote(switches[0].step)} on, so reach ${writes.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s` : `${names(writes.map((s) => quote(s.name)))}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`] : []),
+      ...(acts.length < x.steps.length ? [`A step that isn't known to send or write needs no gate: take ${acts.length ? "any such step" : all} off that route`] : []),
+      ...(!acts.length ? [] : [x.inside && c.held === LIVE_RUN ? `${writing}: the call already passes "${LIVE_RUN}", and ${reopenWith(`${facts.client}/${facts.play}`, `have golive.md give ${quote(x.inside).replaceAll('"', "'")} the ${key} that the check in its function asks for`)}`
+        : x.inside && sets ? `${writing}: have ${quote(x.inside)} pass ${sets.input} from ${quote(sets.step)}${key === sets.input ? "" : ` as its ${key}`}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}`
+        : opens ? `${writing}: have ${quote(c.gate)} lead there when ${c.input} is Equal "${LIVE_RUN}", the value golive.md sets`
+        : sets ? `${writing}: have ${quote(c.gate)} read ${sets.input} from ${quote(sets.step)}, which golive.md changes from ${JSON.stringify(sets.edit.from)} to ${JSON.stringify(sets.edit.to)}`
+        : rule && !x.inside ? `${writing}: golive.md turns ${quote(rule.step)} on, so reach ${acts.length === 1 ? "it" : "them"} through that rule's route instead of ${quote(c.gate)}'s`
+        : `${writing}: ${reopenWith(`${facts.client}/${facts.play}`, `add the go-live edit that opens ${quote(c.gate).replaceAll('"', "'")}`)}`]),
     ];
-    return `${names(x.steps.map((s) => quote(s.name)))}${x.inside ? `, in the function ${quote(x.inside)} calls,` : ""} would never run live: ${heldBy(c)}${opens ? "" : ", and golive.md doesn't change that"}. ${fix.join(". ")}`;
+    return `${never}${heldBy(c)}${opens ? "" : ", and golive.md doesn't change that"}. ${fix.join(". ")}`;
   });
 }
 
-/** The steps a switch other than the live-run gate keeps off after go-live too, for Gate B: that may be meant. */
-export const staysOff = (graph: unknown, facts: DraftFacts, edits: readonly GoLiveEdit[]): ToldStep[] =>
-  neverLive(graph, withGoLive(graph, edits), facts, (c) => !isLiveRun(c)).flatMap((x) => x.steps.filter((s) => s.write).map((s) => ({ id: s.id, name: s.name, why: heldBy(x.checks[0]!) })));
+/** What keeps a step off once the play is live, as a clause, and how a person turns it on then, when they can. */
+export interface Off { why: string; how?: string }
+const said = (v: unknown) => (v === null || v === undefined || v === "" ? "empty" : (JSON.stringify(v) ?? "set").replace(/\s+/g, " ").slice(0, 80));
+/** The value a check has to find for the step behind it to run, or null when it is any other than `wanted`. */
+const opensWith = (c: Check): string | null => {
+  if (c.operator === "True" || c.operator === "False") return String((c.operator === "True") !== c.onDefault);
+  return (c.operator === "Equal") !== c.onDefault ? said(c.wanted) : null;
+};
+function offOf(shut: Shut | undefined): Off {
+  const checks = shut?.checks ?? [];
+  if (!checks.length) return { why: "the values in the draft hold it off", how: "To turn it on later, change in Clay what holds it off, then publish there" };
+  const input = (c: Check) => `\`${(c.setting?.key ?? c.input).replace(/\s+/g, " ").replaceAll("`", "'").slice(0, 80)}\``;
+  const needs = (c: Check) => opensWith(c) ?? `anything but ${said(c.wanted)}`;
+  const inIt = (step: string, c: Check) => `${quote(step)}${c.in ? ` of the function ${quote(c.in)} calls` : ""}`;
+  const at = (c: Check) => (c.setting?.step ? `in ${inIt(c.setting.step, c)}` : `where ${quote(c.setting?.call ?? c.gate)} calls its function${c.in ? `, in the function ${quote(c.in)} calls` : ""}`);
+  // The name a check has for a value may be its own, so only a setting that is there is named. Without one, the check itself says where to look.
+  const set = checks.flatMap((c) => (c.setting ? [`${input(c)} to ${needs(c)} ${at(c)}`] : []));
+  const look = checks.filter((c) => !c.setting).map((c) => `look at where ${inIt(c.gate, c)} gets ${input(c)} from, and make it ${needs(c)} there`);
+  const turn = [...(set.length ? [`set ${[...new Set(set)].join(" and ")}`] : []), ...new Set(look)].join(" and ");
+  // A run has one mode: turning this one on would turn off what needs "live".
+  const mode = checks.find(otherMode);
+  return {
+    why: [...new Set(checks.map((c) => `${input(c)} is ${said(c.held)} and the step needs ${needs(c)}`))].join(", and "),
+    how: mode ? `It runs only while ${input(mode)} is ${needs(mode)}, and then the steps that need "live" don't` : `To turn it on later, in Clay ${turn}, then publish there`,
+  };
+}
+
+/** The same steps by id, with how the draft holds each: Build, Gate B and Publish refuse them. Any other switch may be one a person turns on later, so Gate B shows what it keeps off. */
+function neverById(tested: unknown, live: unknown, facts: DraftFacts): Map<string, string> {
+  const out = new Map<string, string>();
+  // A switch on a called function decides whether that call writes, not whether the step is reached.
+  for (const x of neverOpened(tested, live, { ...facts, switches: [] })) {
+    const why = heldBy(x.checks[0]!);
+    if (!x.inside) for (const s of x.steps) out.set(s.id, why);
+    else if (x.steps.some((s) => s.write) && !out.has(x.caller!)) out.set(x.caller!, `in the function it calls, ${why}`);
+  }
+  return out;
+}
 
 /** A step that may write or send, as it is now, and what becomes of it when the play goes live. */
 export interface LiveStep extends Omit<StepNow, "writes"> {
@@ -193,10 +256,18 @@ export interface LiveStep extends Omit<StepNow, "writes"> {
   writes?: true;
   /** All it does is write to Clay's own Audiences. */
   audiences?: true;
+  /** What the body of its call says of the mode once golive.md's edits are in, when that is "test". */
+  testBody?: string;
   /** Whether a run gets to it once golive.md's edits are in; null when that can't be read. */
   live: boolean | null;
-  /** The switch that keeps it off after go-live too: that may be meant. */
-  off?: string;
+  /** Why it stays off when the play is live. */
+  off?: Off;
+  /** It stays off because of the run mode, which nobody can mean: how the draft holds it. */
+  never?: string;
+  /** Steps held off in the functions it calls, while it runs itself. */
+  within?: { id: string; name: string; why: string; writes?: true; off: Off }[];
+  /** It does nothing now: all it could do is `within`. */
+  quiet?: true;
 }
 /**
  * Every step of the finished draft that may write or send, for Gate B and ops.md, judged with golive.md's edits in and
@@ -207,17 +278,26 @@ export function liveSteps(graph: unknown, facts: DraftFacts, edits: readonly GoL
   const live = edits?.length ? withGoLive(graph, edits) : graph;
   const reached = edits && draftWrites(live, null, facts);
   const runs = reached && !reached.some((w) => !w.id) ? new Set(reached.map((w) => w.id)) : null;
-  const off = new Map(staysOff(graph, facts, edits ?? []).map((x) => [x.id, x.why]));
+  const shut = runs ? shutSteps(live, facts) : new Map<string, Shut>();
+  // A Publish that stopped halfway left golive.md's values in the draft. What only a test runs was open before them.
+  const tested = edits?.length ? withGoLive(graph, edits.map((e) => ({ ...e, from: e.to, to: e.from })), true) : graph;
+  const never = runs ? neverById(tested, live, facts) : new Map<string, string>();
+  const inTests = runs && tested !== live ? new Set(draftWrites(tested, null, facts).map((w) => w.id)) : new Set<string>();
   // The same steps in the same order: an edit changes a step's settings, never which steps there are.
   const then = live === graph ? null : stepsNow(live, facts);
   return stepsNow(graph, facts).flatMap(({ writes: own, ...now }, i): LiveStep[] => {
     const writes = then?.[i]?.writes ?? own;
     const outside = writes.filter(leavesClay);
     const worst = heaviest(outside.filter(isKnown)) ?? heaviest(outside) ?? heaviest(writes);
-    if (!worst) return [];
+    const runsNow = !!runs?.has(now.id);
+    // A step that is off with all it calls is one line; one that runs, or does nothing itself, names what is off in there.
+    const within = runsNow || !worst ? (shut.get(now.id)?.within ?? []).map((w) => ({ id: w.id, name: w.name, why: allOf(w.writes), ...(w.writes.some(isKnown) ? { writes: true as const } : {}), off: offOf({ checks: w.checks, inside: now.name }) })) : [];
+    if (!worst) return within.length ? [{ ...now, why: within[0]!.why, live: false, within, quiet: true as const }] : [];
     return [{
       ...now, why: allOf(writes), live: runs && runs.has(now.id),
-      ...(isKnown(worst) ? { writes: true as const } : {}), ...(outside.length ? {} : { audiences: true as const }), ...(off.has(now.id) ? { off: off.get(now.id)! } : {}),
+      ...(isKnown(worst) ? { writes: true as const } : {}), ...(outside.length ? {} : { audiences: true as const }), ...(worst.testBody ? { testBody: worst.testBody } : {}),
+      ...(runs && !runsNow ? { off: inTests.has(now.id) ? { why: "it runs only in tests" } : offOf(shut.get(now.id)), ...(never.has(now.id) ? { never: never.get(now.id)! } : {}) } : {}),
+      ...(within.length ? { within } : {}),
     }];
   });
 }
