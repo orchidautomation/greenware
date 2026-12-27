@@ -175,6 +175,28 @@ test("B12 says whether live Clay counts blanks as simulated Clay does, and names
   expect([verdicts().B12, why("B12")]).toEqual(["fail", expect.stringContaining("differ on != true on a yes/no field: live Clay refuses it (exit 2 validation_error), simulated Clay takes it.")]);
 });
 
+test("B12 says which filters live Clay refuses on a select field, and a refusal fails nothing", async () => {
+  const cases = [
+    [{ blank: 3, refuses: ["NotEmpty", "Empty"] }, "pass", "On a select field, live Clay takes Equal, NotEqual and refuses NotEmpty, Empty, as its reference says. Blank counted by NotEqual: yes."],
+    [{ blank: 3 }, "pass", "On a select field, live Clay takes Equal, NotEqual, NotEmpty, Empty, though its reference lists Equal and NotEqual alone of these. Blank counted by NotEqual: yes."],
+    [{ blank: 3, odd: true }, "pass", "alone of these. What NotEmpty counts there doesn't fit is_null. Blank counted by NotEqual: yes."],
+    [{ blank: 0, refuses: ["NotEqual"] }, "pass", "On a select field, live Clay takes Equal, NotEmpty, Empty and refuses NotEqual, though its reference lists Equal and NotEqual alone of these."],
+    [{ blank: 3, refuses: ["Equal", "Empty"], noValues: true }, "pass", "takes NotEqual, NotEmpty and refuses Equal, Empty, but it gave no value to count by, so refusing Equal or NotEqual may be about the value."],
+    // Only a blank counted differently is a difference.
+    [{ blank: 3, skips: true }, "fail", "Blank counted by NotEqual: no."],
+  ] as const;
+  for (const [select, verdict, says] of cases) {
+    clay({ select });
+    const { io } = await counts();
+    expect([select, verdicts().B12, why("B12")]).toEqual([select, verdict, expect.stringContaining(says)]);
+    expect(io.screen).toContain("  Select field: 10 companies, Equal ");
+    const file = readFileSync(join(out, "results.json"), "utf8");
+    for (const secret of ["kestrel", "Ptarmigan"]) expect([secret, file.includes(secret)]).toEqual([secret, false]);
+  }
+  expect(why("B12")).toStartWith("Live and simulated Clay differ on NotEqual on a select field: live Clay leaves out the blank records, simulated Clay counts them. ");
+  expect(sent("--filter").every((c) => c.includes("search-count") || c.includes("list"))).toBe(true);
+});
+
 test("B12 settles nothing without a field that is blank on some records, or when the counts move", async () => {
   for (const flags of [{}, { audf_a: 0 }, { audf_a: 10 }]) {
     clay({ flags });
