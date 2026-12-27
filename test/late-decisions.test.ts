@@ -13,14 +13,14 @@ import { decidedSincePlan } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
 import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { decideGate, type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
+import { type GateDecision, isGateApproved, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import { whoGotRows } from "../src/core/play-reps.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { readBy, tempFactory, wsFacts } from "./helpers.ts";
+import { decideConfirmed as decideGate, readBy, tempFactory, wsFacts } from "./helpers.ts";
 
 /** That no tested row reached a rep, where Gate B says so; who got them comes after these lines. */
 const nobodyGotRows = (...at: Parameters<typeof whoGotRows>): string | null => { const got = whoGotRows(...at); return got?.tone === "bad" ? got.text : null; };

@@ -43,6 +43,7 @@ const denyFor = (stage: string) => [
   "Bash(gw retire *)",
   "Bash(gw todo *)",
   "Bash(gw accept *)",
+  "Bash(gw test-more *)",
   "Bash(gw pause *)",
   "Bash(gw resume *)",
   "WebFetch",
@@ -108,7 +109,7 @@ for (const stage of STAGES)
     const settings = `${JSON.stringify(
       {
         apiKeyHelper: "/opt/key-helper",
-        env: { HTTPS_PROXY: "http://proxy.example", GW_SLACK_WEBHOOK_URL: "" },
+        env: { HTTPS_PROXY: "http://proxy.example", GW_SLACK_WEBHOOK_URL: "", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" },
         disableAllHooks: true,
         permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true, additionalDirectories: [], allow: ALLOW, deny },
       },

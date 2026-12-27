@@ -34,11 +34,12 @@ const REASONS: readonly [RegExp, string][] = [
   [/^if they have one: /, "if you have one: "],
   [/: show the user both \(gw show\), and run this only if they keep the old one for this plan\. To have the new one created instead, they delete the old one \(/, ": look at both (gw show), and run this only to keep the old one for this plan. To have the new one created instead, delete the old one ("],
   [/^tell the user what still needs them, because /, "what still needs you, because "],
+  [/, and which one is the user's choice: gw recommends neither$/, ", and which one is your choice: gw recommends neither"],
+  [/: the user gives the value of each, and then Build/, ": give the value of each, and then Build"],
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
   [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
-  [/^only if the user says to publish without /, "only to publish without "],
   [/publishing requires the user's explicit --ack-no-standards/, "publishing requires your explicit --ack-no-standards"],
-  [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or name it in --ack-live \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or name it in --ack-live to keep it"],
+  [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or keep it, which --ack-live records \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or keep it, which --ack-live records"],
   [/^revise the contract with their ruling/, "revise the contract with your ruling"],
   [/\. The user decides whether to give Build/, ". You decide whether to give Build"],
   [/^the user rules that every needs-a-human finding must be fixed/, "rule that every needs-a-human finding must be fixed"],
@@ -67,6 +68,9 @@ const REASONS: readonly [RegExp, string][] = [
   [/; starting a fresh loop budget is the user's call/, "; starting a fresh loop budget is your call"],
   [/: ask which client it is for before running it$/, ": settle which client it is for"],
   [/^a person stopped it /, "it was stopped "],
+  [/ first: only the user says what they found, and gw retry goes on once it is recorded\. If they can't tell, /, " first: record what you found, and gw retry goes on. If you can't tell, "],
+  [/\. Only the user says that they looked\. If they can't tell, /, ". The code says that you looked. If you can't tell, "],
+  [/\. The user looks in Clay and answers again, with --use and the id when Clay shows what it made; then gw retry goes on/, ". Look in Clay and answer again, with --use and the id when Clay shows what it made; then gw retry goes on"],
   [/; resume only with their OK$/, "; resume it when you're ready"],
   [/\. A person signs in once with `(gw client login \S+)` in their own terminal; /, ". Sign in once with `$1`; "],
 ];
@@ -77,7 +81,6 @@ const COMMANDS: readonly [RegExp, string][] = [
   [/, only if the user approved it>/g, ", only if you approve it>"],
   [/, only if the user says that it doesn't apply>/g, ", only if it doesn't apply>"],
   [/, once the user has seen it>/g, ", once you have read it>"],
-  [/, only if the user keeps it live>/g, ", only if you keep it live>"],
 ];
 
 const reword = (text: string, rules: readonly [RegExp, string][]) => rules.reduce((t, [from, to]) => t.replace(from, to), text);

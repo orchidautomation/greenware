@@ -1,3 +1,4 @@
+import { readBack, readsAsked } from "../core/reading-progress.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { userInfo } from "node:os";
@@ -7,12 +8,12 @@ import { clayConfigHome, clientDir, type Factory, FactoryError, PACKAGE_ROOT, PL
 import { appendJsonl, nowIso, sha256 } from "../core/fsutil.ts";
 import { canonical, keyedHash } from "../core/integrity.ts";
 import { buildsFunction, type ClayClass, PIPELINE, pipelineFor, stageDef } from "../core/pipeline.ts";
-import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, readLedger } from "../core/ledger.ts";
+import { type HeldData, type JudgedStep, type LeavingStep, ledgerPath, type LedgerResolution, type LedgerStart, readLedger, resolveCallCommand, unanswered as unansweredCall } from "../core/ledger.ts";
 import { GENERATED_VALUE, hiddenArgs, hiddenInWrite, hideArgs, hidePrivate } from "../core/private-data.ts";
 import { keepSpent, requireSpentFolder } from "../core/spent-record.ts";
 import { holdsTestDataset } from "../core/trigger-plan.ts";
-import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
-import { otherClientsPinning, sharedWorkspaceMessage } from "../core/workspace-owner.ts";
+import { BUILD_TEST_ALLOWANCE, buildTestSpend, costOf, costShape, CREATED_SLACK_MS, creditLimit, creditsSpent, GONE, holdsNext, type MeteredRun, type PlaySpend, readMeter, recordRuns, RELIST_MS, runCost, type RunReading, type RunsListed, nextRunCost, runsThatFit, RUNS_PER_FINISHED, SETTLE_MS, SETTLED_RUN, settlesIn, since, type SpendStart, STOPPED_RUN, unfinished, UNLISTED_RUN_MS, WAITING_HOLD_MS } from "../core/meter.ts";
+import { otherClientsPinning, sharedWorkspaceMessage, withoutOtherClients } from "../core/workspace-owner.ts";
 import { appendEvent, loadPlay, parseRef, type PlayRef, playDir, refString } from "../core/play.ts";
 import type { ClientConfig, StageId } from "../core/schemas.ts";
 import { currentApproval, isGateApproved } from "../core/gates.ts";
@@ -22,13 +23,17 @@ import { draftFacts, type ReadJson } from "../core/draft-reach.ts";
 import { type HeldCall as HeldReceipt, heldCall, isHeldTest, typedInputNames } from "./held.ts";
 import { madeEventRefusal, stepsThatLeave, type TestCall as MadeTestCall } from "../core/made-guard.ts";
 import { answered } from "../core/read-only-functions.ts";
-import { agentTestRows, typedByAgent } from "../core/row-source.ts";
+import { agentTestRows, rowSources, typedByAgent } from "../core/row-source.ts";
+import { roundOf, rowsNamed, sampleOf } from "../core/test-sample.ts";
 import { clayPassing, errorOf, type Passing } from "../core/passing.ts";
 import known from "./commands.json" with { type: "json" };
 import { readClayVersion } from "./catalog.ts";
 import { clayBin } from "./bin.ts";
 import { type Classified, classify, isKnownCommand, subcommandsOf, suggestCommands } from "./classes.ts";
 import { addPendingResource, addResource, dropPendingResource, type FactoryResource, loadResources, markResourceRetired, pendingResource, type ResourceKind, workflowScope } from "./resources.ts";
+import { answerShape, type CallPart, callName, callTarget, type ClayReads, isRegistered, lookFor, madeBy, recordedBefore, recordedBy, sentCall, settledAs, stillThere, unreadWords } from "./said.ts";
+import { carryOut, type Late, lateLine, notOurs } from "./answers.ts";
+import { canBeMadeBy, CLOCKS_APART_MS, confirmable, type Found, foundLine, likeliest, whyNot } from "./made-by.ts";
 import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGNAL_EVENT_TRIGGER, signalEventCommand } from "./triggers.ts";
 import { cachedSnapshots, type HeldTest, RUNS, testRefusal } from "../core/test-guard.ts";
 import { type DraftHold, holdDrafts, SETTLE_S } from "../core/draft-lock.ts";
@@ -487,8 +492,55 @@ function startRefusal(o: ClayCallOptions): { exitCode: number; stdout: string; s
   return file ? { exitCode: EXIT_DENIED, stdout: "", stderr: errorEnvelope(PLAY_CONFIG_CODE, playConfigMessage(file), { retryable: false, hint: PLAY_CONFIG_HINT }) } : null;
 }
 
-function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): { exitCode: number; stdout: string; stderr: string } {
-  refreshHeld();
+type Raw = { exitCode: number; stdout: string; stderr: string };
+
+/**
+ * Searches of a whole group of companies or people. Five counts at once over some 700,000 people all came back as "Internal server
+ * error"; one at a time each took a few seconds and worked (seen in live Clay, ORCHID-798). So at most two go out at once.
+ */
+const SEARCHES = /^audiences records search-(?:count|ids)$/;
+const AT_ONCE = 2;
+const isSearch = (args: readonly string[]) => SEARCHES.test(args.slice(0, 3).join(" "));
+/** A client has far fewer deals than companies or people, and none of the small counts read that day broke. */
+const OF_DEALS = /^\s*(?:select|count)\s+from\s+(?:opportunities|deals)\b/i;
+const isLarge = (args: readonly string[]) => isSearch(args) && !args.some((a, i) => (args[i - 1] === "--query" && OF_DEALS.test(a)) || (args[i - 1] === "--entity-type" && a === "deals"));
+/** All other reads, whoever asked for them: parts of a client's page are read side by side, and Clay breaks more often the more go out. */
+const SMALL_AT_ONCE = 6;
+/**
+ * Clay breaks now and then on any read when several go out together (5 of 550, four at a time), and answers the same one
+ * when it is asked alone. It is asked again after each of these waits before the failure is reported.
+ */
+export const readRetry = { waitsMs: [1000, 3000, 6000] };
+const brokeInClay = (r: Raw) => r.exitCode !== 0 && /\binternal[ _]server[ _]error\b/i.test(r.stderr);
+
+/** The longest single argument Linux passes to a program, its end mark included. macOS counts them all together. */
+const LONGEST_ARG = process.platform === "linux" ? 128 * 1024 : 900 * 1024;
+/** A saved audience can hold thousands of record ids, so a filter can be megabytes. Refused here, live and simulated, with the reason: the system's own refusal reads as if Clay had failed. */
+function tooLong(args: readonly string[]): Raw | null {
+  const at = args.findIndex((a) => Buffer.byteLength(a) >= LONGEST_ARG);
+  if (at < 0) return null;
+  const what = args[at - 1]?.startsWith("--") ? `the value of ${args[at - 1]}` : /^--[\w-]+(?==)/.exec(args[at]!)?.[0] ?? "one argument";
+  const size = Buffer.byteLength(args[at]!);
+  return {
+    exitCode: EXIT_DENIED, stdout: "",
+    stderr: errorEnvelope("argument_too_long", `${what} is ${size >= 1024 * 1024 ? `${(size / 1024 / 1024).toFixed(1)} MB` : `${Math.ceil(size / 1024)} KB`}, and this computer passes a program at most ${LONGEST_ARG / 1024} KB in one argument, so Clay was not asked`, { retryable: false, hint: "ask for less at once (one audience by --audience-id, or fewer record ids)" }),
+  };
+}
+
+function exec(args: string[], o: ClayCallOptions, timeoutMs = o.timeoutMs ?? commandTimeoutMs(args), stdin?: string): Raw {
+  let raw = execOnce(args, o, timeoutMs, stdin);
+  if (isSearch(args)) for (const ms of readRetry.waitsMs) {
+    if (!brokeInClay(raw)) break;
+    sleepSync(ms);
+    raw = execOnce(args, o, timeoutMs, stdin);
+  }
+  return raw;
+}
+
+function execOnce(args: string[], o: ClayCallOptions, timeoutMs: number, stdin?: string): Raw {
+  const refusal = tooLong(args);
+  if (refusal) return refusal;
+  refreshHeld(timeoutMs);
   if (o.mode === "twin") {
     const scenario = o.scenario ?? process.env.GW_SCENARIO ?? "lookalikes";
     const simulated = new ClayTwin(o.factory.root, {
@@ -657,6 +709,71 @@ function inputMacs(o: ClayCallOptions, args: string[], classified: Classified): 
   return macs.length ? { inputMacs: Object.fromEntries(macs) } : {};
 }
 
+/** The stages whose agent changes Clay, and may send the same change again when it starts over. */
+const AGENT_WRITES = new Set<string>(["build", "verify"]);
+/** A call as it goes to Clay, its files read, for comparing it with an earlier one (said.ts). */
+const sending = (args: string[], stdin: string | undefined, { path }: Classified) =>
+  ({ path, parts: splitArgs(args, path.length) as CallPart[], stdin, isFile: (flag: string) => fileFlag(path.join(" "), flag) === "path" });
+
+/** Reads of Clay outside the ledger, for what a recorded call left there. Another client's workspace is never read. */
+export function clayReads(o: ClayCallOptions): ClayReads {
+  let refused: string | undefined;
+  const json = (args: string[]) => {
+    refused = workspaceSharedDenial(o, classify(args))?.denied;
+    if (refused) return undefined;
+    const r = exec(args, o);
+    const body = r.exitCode === 0 ? parseJson(r.stdout) : undefined;
+    const from = workspaceIdOf(body);
+    if (!from || !o.client.clayWorkspaceId || from === o.client.clayWorkspaceId) return body;
+    refused = `Clay answered for workspace ${from}, and ${o.client.id}'s is ${o.client.clayWorkspaceId}. Sign ${o.client.id} in to its own: gw client login ${o.client.id}.`;
+    return undefined;
+  };
+  return { json, rows: (args) => allPages<Record<string, unknown>>((cursor) => json([...args, ...cursor])), owned: loadResources(o.factory, o.client), refused: () => refused };
+}
+
+/**
+ * The answer to a call a person recorded as already done: Clay isn't asked again (ORCHID-761). A create gives back what the
+ * first one made. Null when nothing of the kind is on record, so the call goes out.
+ */
+function saidDone(o: ClayCallOptions, p: { runArgs: string[]; stdin?: string; classified: Classified }): { result: ClayCallResult; ids: string[] } | null {
+  if (!o.play || !AGENT_WRITES.has(o.stage) || inert(p.classified) || p.classified.cls === "sizing" || (p.classified.cls === "spend" && p.classified.path[0] !== "approvals")) return null;
+  const play = loadPlay(o.factory, o.play);
+  const before = recordedBefore(o.factory, play, sending(p.runArgs, p.stdin, p.classified), (args, n) => splitArgs(args, n) as CallPart[]);
+  if (!before) return null;
+  const { call } = before;
+  // A signal, a schedule or the like that Clay answered unclearly is found again, and asked about, by its pending entry.
+  if (!isRegistered(call) && pendingCreate(o, call.callId)) return null;
+  const name = callName(call);
+  const refuse = (why: string) => ({
+    result: denial(o, p.classified, EXIT_DENIED, "recorded_call_unsettled", `${recordedBy(call)} (\`${name}\`), and ${withoutOtherClients(why)}; nothing was sent`, {
+      retryable: false, hint: "do not send it another way. Stop and record it as a blocker: a person looks in Clay, and gw retry then settles it before the stage starts",
+    }), ids: [],
+  });
+  if (before.state === "unsure") return refuse("Greenware can't tell this call from that one");
+  let ids = settledAs(play, call)?.ids ?? [];
+  let gone = false;
+  if (!isRegistered(call)) {
+    // What was found when the stage started may have been removed since.
+    const s = ids.length ? stillThere(o.factory, call, ids, clayReads(o)) : lookFor(o.factory, call, clayReads(o));
+    if (s.state === "unread") return refuse(unreadWords(s));
+    if (ids.length && s.state === "none") return refuse(`what it made (${ids.join(", ")}) is no longer in Clay. If this play still needs it, a person records that: gw client resolve-call ${o.client.id} ${call.callId} did-not-happen`);
+    gone = s.state === "no-trace" && s.gone === true;
+  } else if (ids.length) {
+    const s = stillThere(o.factory, call, ids, clayReads(o));
+    if (s.state === "unread") return refuse(unreadWords(s));
+    if (s.state !== "seen") return refuse(`what it made (${ids.join(", ")}) is no longer in Clay. If this play still needs it, a person records that: gw client resolve-call ${o.client.id} ${call.callId} did-not-happen`);
+  } else {
+    const s = lookFor(o.factory, call, clayReads(o));
+    if (s.state !== "seen") return refuse(s.state === "unread" ? unreadWords(s) : "Clay doesn't show one result that is certainly its own");
+    if (!s.own && call.resolution.showed !== s.ids[0]) return refuse(`Clay shows ${s.found ? foundLine(s.found) : s.ids[0]}, which nobody has confirmed`);
+    ids = s.ids;
+    addResource(o.factory, o.client, madeBy(call, ids[0]!, loadResources(o.factory, o.client)));
+  }
+  const message = `Already done: ${recordedBy(call)}. Nothing was sent. ${gone ? `Workflow ${callTarget(call)} is no longer in Clay, so nothing of it is left: work on the workflow you have now.` : before.changed ? "This call asks for other settings than that one: read what is there and update it." : ids.length ? "Use what is there." : "Read the draft for what it made or changed."}`;
+  const json = { ...answerShape(call, ids, () => clayReads(o)), alreadyDone: true, message, ...(call.resolution.note ? { note: call.resolution.note } : {}) };
+  return { result: { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified: p.classified }, ids };
+}
+
 /** Help and reads change nothing in Clay and spend nothing, so they need no write-ahead line. */
 function inert(classified: Classified): boolean {
   return classified.help || classified.cls === "read";
@@ -664,13 +781,15 @@ function inert(classified: Classified): boolean {
 
 /** Margin past clayx's own time limit after which a started call can no longer be running. */
 const START_GRACE_MS = 60_000;
+/** The longest a call with no limit of its own can run, which is also its `deadline` in the ledger. */
+export const CALL_RUNS_MS = DEFAULT_CALL_TIMEOUT_MS + START_GRACE_MS;
 
 /**
  * Write-ahead (ORCHID-239): before a call that can change Clay or spend credits reaches the CLI, the ledger gets a
  * `started` line, so a `gw` killed, crashed or timed out mid-call still leaves a record. The call's own line
  * carries the same callId; readers (src/core/ledger.ts) report a started line without one as interrupted.
  */
-function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false, recordIds?: number[]): string {
+function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, human?: HumanTestData, starts?: SpendStart, buildTest = false, recordIds?: number[], sent?: { runArgs: string[]; stdin?: string }): string {
   const callId = randomUUID();
   const ts = Date.now();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
@@ -689,6 +808,7 @@ function writeAhead(o: ClayCallOptions, args: string[], classified: Classified, 
     ...(starts ? { starts } : {}),
     ...(buildTest ? { buildTest } : {}),
     ...(recordIds ? { rowsChecked: true } : {}),
+    ...(sent && o.play ? sentCall(o.factory.root, callId, sending(sent.runArgs, sent.stdin, classified), loadResources(o.factory, o.client).flatMap((r) => (r.pending ? [] : [r.id]))) : {}),
     pid: process.pid,
     host: hostName(),
     ...identityFields(),
@@ -765,7 +885,7 @@ function record(o: ClayCallOptions, args: string[], r: ClayCallResult, human?: H
   appendJsonl(ledgerPath(o.factory, o.client.id), entry);
   if (o.play) {
     if (callId) keepSpent(o.factory, o.play);
-    appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied }, o.stage === "human" ? undefined : o.stage);
+    appendEvent(o.factory, o.play, "clay.call", { args: auditArgs, ...actor, ...confirmation, ...(human ? { stage: "human" } : {}), class: r.classified.cls, exitCode: r.exitCode, denied: r.denied && withoutOtherClients(r.denied) }, o.stage === "human" ? undefined : o.stage);
   }
 }
 
@@ -1098,9 +1218,10 @@ function meterRun(o: ClayCallOptions, json: unknown, owned: ReadonlySet<string>,
  */
 function pauseOverLimit(o: ClayCallOptions, human?: HumanTestData): string[] {
   if (!o.play || !(human || o.stage === "build" || o.stage === "verify")) return [];
-  const cap = o.factory.config.maxCreditsPerPlay;
+  const play = loadPlay(o.factory, o.play);
+  const cap = creditLimit(o.factory, play);
   const meter = readMeter(o.factory, o.play, o.mode);
-  const { total, assumed } = creditsSpent(meter, loadPlay(o.factory, o.play).spend, cap);
+  const { total, assumed } = creditsSpent(meter, play.spend, o.factory.config.maxCreditsPerPlay);
   const spent = total - assumed;
   const owned = workflowScope(o.factory, o.client, o.play).ids;
   const going = [...meter.runs.values()].filter((r) => r.kind && !r.found && unfinished(r) && !r.pauseRefused && owned.has(r.workflowId));
@@ -1371,8 +1492,11 @@ function isUnpublished(o: ClayCallOptions, workflowId: string): boolean {
   return response.exitCode === 0 && (!ws || ws === o.client.clayWorkspaceId) && wf?.id === workflowId && wf.publishedSnapshotId === null;
 }
 
-/** `part`: not whole runs of the draft. `seed`: it starts none, and may charge credits. */
-interface SpendPlan { runs: number; part?: true; seed?: true }
+/**
+ * `part`: not whole runs of the draft. `onward`: one that runs every step after its own too, so it may cost what a whole
+ * run costs and is held to the same limits. `seed`: it starts none, and may charge credits.
+ */
+interface SpendPlan { runs: number; part?: true; onward?: true; seed?: true }
 
 type DraftTrigger = { id: string; triggerType: string };
 
@@ -1390,7 +1514,7 @@ function unnamedRuns(command: string, wf: string, trigger: DraftTrigger | null |
 }
 
 /** What a spend call will start; a string says why the call can't be bounded. */
-function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, held: { runs?: number; part: boolean } | undefined, wf: string, datasetTrigger: () => DraftTrigger | null | undefined): SpendPlan | string {
+function spendPlan(command: string, args: string[], pathLen: number, nodeId: string | undefined, held: { runs?: number; part: boolean; onward: boolean } | undefined, wf: string, datasetTrigger: () => DraftTrigger | null | undefined): SpendPlan | string {
   const { flags } = argParts(args, pathLen);
   // Clay takes the word after a flag such as --intent as its text, `--dry-run` and `--limit` included. So a flag that
   // makes a call cheaper counts only where Clay reads it as a flag, and one that makes it bigger counts anywhere.
@@ -1399,7 +1523,7 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
   const unbounded = (what: string) => `\`clay ${command}\` ${what}, so the credits it spends can't be bounded; refused`;
   if (command === "approvals approve") {
     if (nodeId) return { runs: 1, part: true };
-    if (held?.runs !== undefined) return { runs: held.runs, ...(held.part ? { part: true } : {}) };
+    if (held?.runs !== undefined) return { runs: held.runs, ...(held.part ? { part: true } : {}), ...(held.onward ? { onward: true } : {}) };
     return unbounded("holds a request that doesn't say how many runs it starts");
   }
   // Clay reads everything after `--` as plain words, so a `--limit` or `--dry-run` there bounds nothing.
@@ -1433,7 +1557,7 @@ function spendPlan(command: string, args: string[], pathLen: number, nodeId: str
       // Clay CLI 1.32: --from-here runs the node and its downstream path from a source run's saved upstream results.
       if (mentions("--from-here")) {
         if (!has("--source-run") || mentions("--inputs")) return unbounded("uses --from-here, which needs --source-run <run> and no --inputs");
-        return nodeId ? { runs: 1, part: true } : unbounded("names no node");
+        return nodeId ? { runs: 1, part: true, onward: true } : unbounded("names no node");
       }
       return nodeId ? { runs: 1, part: true } : unbounded("names no node");
     case "workflows test-data seed":
@@ -1523,9 +1647,18 @@ function foundPart(s: PlaySpend): string {
   return `; ${round(credits)} of them from ${runs.length} run${one ? "" : "s"} that appeared after a test call whose answer didn't name its runs, so ${one ? "it counts" : "they count"} even if a person started ${one ? "it" : "some of them"} (${someOf(runs)})`;
 }
 
-/** Seconds until Clay's figure for a run that just finished at 0 credits stands; 0 when none is waiting for that. */
-function settlesIn(runs: PlaySpend["runs"]): number {
-  return Math.max(0, ...runs.map((r) => (r.cost && r.settledAt !== undefined && SETTLED_RUN.includes(r.status) ? Math.ceil((SETTLE_MS - since(r.settledAt)) / 1000) : 0)));
+/** The test rows of a draft that are the source's own: not typed by an agent, and not a person's. Null when Clay didn't show them. */
+function sourceRowsOf(o: ClayCallOptions, wf: string, triggers: readonly ({ id?: string; triggerType?: string } | null | undefined)[], deadline: number): Set<string> | null {
+  const sourceOf = rowSources(o.factory, o.play!, wf);
+  const own = new Set<string>();
+  for (const t of triggers) {
+    if (!t?.id) return null;
+    if (t.triggerType && !holdsTestDataset(t.triggerType)) continue;
+    const list = meterRead(["workflows", "test-data", "list", wf, "--trigger", t.id], o, deadline) as { data?: { id: string }[] } | null | undefined;
+    if (!Array.isArray(list?.data)) return null;
+    for (const row of list.data) if (!["typed", "person"].includes(sourceOf(row))) own.add(row.id);
+  }
+  return own;
 }
 
 /**
@@ -1537,9 +1670,9 @@ function settlesIn(runs: PlaySpend["runs"]): number {
  * - Whole runs of the draft: one until a run of it has completed, then as many as fit at the costliest measured cost.
  */
 function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<string>, call: {
-  plan: SpendPlan; buildTest: boolean; workflowId?: string;
+  plan: SpendPlan; buildTest: boolean; workflowId?: string; rows: string[];
 }): SpendStart | undefined | ((deny: Deny) => Prepared) {
-  const { plan, buildTest, workflowId } = call;
+  const { plan, buildTest, workflowId, rows } = call;
   const refuse = (exitCode: number, code: string, msg: string, d: DenialDetails) => (deny: Deny) => deny(exitCode, code, msg, d);
   const deadline = Date.now() + METER_DEADLINE_MS;
   const spare: MeteredRun[] = [];
@@ -1555,8 +1688,8 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
   for (const run of spare) if (!meterRunById(o, run, confirmBy)) break;
   const play = loadPlay(o.factory, ref);
   const meter = readMeter(o.factory, ref, o.mode);
-  const cap = o.factory.config.maxCreditsPerPlay;
-  const spend = creditsSpent(meter, play.spend, cap);
+  const cap = creditLimit(o.factory, play);
+  const spend = creditsSpent(meter, play.spend, o.factory.config.maxCreditsPerPlay);
   const settles = settlesIn(spend.runs);
   if (spend.total >= cap) {
     const soon = settles > 0 && spend.total - spend.assumed < cap;
@@ -1605,13 +1738,52 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
     });
   }
   const starts = { workflowId, runs: plan.runs };
-  if (plan.part && plan.runs === 1) return { ...starts, kind: "part", shape: null };
+  if (plan.part && !plan.onward && plan.runs === 1) return { ...starts, kind: "part", shape: null };
   // A draft that can't be read has no measurement, so the call is held to one run. It never stops one.
-  const shape = readDraft(o, workflowId, deadline)?.shape ?? null;
-  const room = cap - spend.total;
-  const { fit, highest, completed } = runsThatFit(meter, shape, room);
+  const draft = readDraft(o, workflowId, deadline);
+  const shape = draft?.shape ?? null;
+  const sample = o.stage === "verify" ? sampleOf(o.factory, play) : null;
+  const testRound = sample && roundOf(o.factory, play, sample.snap);
+  if (sample && testRound && rows.length) {
+    const required = new Set(play.gateFeedback?.rowIds ?? []);
+    const tested = [...testRound.rows].filter((id) => !required.has(id));
+    const added = rows.filter((id) => !required.has(id) && !testRound.rows.has(id));
+    // Whose rows they are is read only when they could be too many: invented and golden rows aren't the source's.
+    if (added.length && new Set([...tested, ...added]).size > sample.most) {
+      const own = draft ? sourceRowsOf(o, workflowId, draft.triggers, deadline) : null;
+      const count = (ids: string[]) => new Set(own ? ids.filter((id) => own.has(id)) : ids).size;
+      const left = Math.max(0, sample.most - count(tested));
+      if (count(added) > left) {
+        return refuse(EXIT_BUDGET, "sample_full", `Verify tests a sample of the source, never all of it: this round may test ${sample.most} different real rows, it has tested ${count(tested)}, and this call adds ${count(added)}`, {
+          retryable: left > 0,
+          runsThatFit: left,
+          hint: `${left > 0 ? `add at most ${left}, and pick the ones that reach a check, a way through or a rule's edge no row has shown yet` : "test no more rows"}. Mark what stays unproven unverified, saying which records would show it, and finish: a person can go on from Gate B`,
+        });
+      }
+    }
+  }
+  const ofRound = testRound ? testRound.share - testRound.spent : Infinity;
+  const inRound = ofRound < cap - spend.total;
+  const room = Math.max(0, Math.min(cap - spend.total, ofRound));
+  const { fit: sized, highest, completed } = runsThatFit(meter, shape, room);
+  // With no known cost, one more run may start only while the round still has the credits it will count as.
+  const next = nextRunCost(meter, shape, o.factory.config.maxCreditsPerPlay);
+  const spentUp = highest === null && !!testRound && testRound.spent > 0 && ofRound < next;
+  const fit = spentUp ? 0 : sized;
+  if (spentUp) {
+    return refuse(EXIT_BUDGET, "budget_would_exceed", `Clay hasn't shown what a run of this draft costs, so each counts as ${round(next)} credits, but only ${round(room)} of the ${round(testRound!.share)} credits this round of tests may use are left: 0 fit`, {
+      retryable: settles > 0,
+      runsThatFit: 0,
+      ...(settles ? { retryAfterSeconds: settles } : {}),
+      hint: settles
+        ? `retry in ${settles} seconds: Clay's figure for the run that just finished then replaces what is assumed`
+        : "stop and record what is untested in your artifact; a person can go on from Gate B, and nothing proven is lost",
+    });
+  }
   if (plan.runs > fit) {
-    const left = `${round(room)} of the play's ${cap} credits are left`;
+    const left = inRound
+      ? `${round(room)} of the ${round(testRound!.share)} credits this round of tests may use are left${testRound!.share < testRound!.left ? " (as many again are kept for one more round after a repair)" : ""}`
+      : `${round(room)} of the play's ${cap} credits are left`;
     return refuse(EXIT_BUDGET, "budget_would_exceed", highest === null
       ? `this call starts ${plan.runs} runs, but ${settles ? "Clay may still correct the 0 credits of the run that just finished" : "no run of this draft has completed at a known cost yet"}, so what one costs isn't known: start exactly 1`
       : fit === completed * RUNS_PER_FINISHED
@@ -1624,7 +1796,7 @@ function spendRefusal(o: ClayCallOptions, ref: PlayRef, owned: ReadonlySet<strin
         ? `retry in ${settles} seconds, or run 1 row now`
         : fit > 0
         ? `run ${fit} row${fit === 1 ? "" : "s"}${highest === null || fit === completed * RUNS_PER_FINISHED ? ", wait for it to finish, then run the rest: they are sized from what it cost" : ""}`
-        : "stop and record what is untested in your artifact; a person may raise maxCreditsPerPlay in the factory config",
+        : `stop and record what is untested in your artifact; ${o.stage === "verify" ? "a person can go on from Gate B, and nothing proven is lost" : "a person may raise maxCreditsPerPlay in the factory config"}`,
     });
   }
   return plan.part ? { ...starts, kind: "part", shape: null } : { ...starts, kind: "full", shape };
@@ -1974,6 +2146,19 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
   // not a draft edit: reclassify so no stage, and no terminal `gw clay`, can pause or resume automation.
   const triggerStatus = !classified.help && command === "workflows triggers update" && triggerUpdateChangesStatus(args, callDir(o));
   if (triggerStatus) classified = { ...classified, cls: "gated", reason: "changes a trigger's status: a person decides when a client's automation pauses or resumes" };
+
+  // What a person recorded about an earlier create says whose a thing is, so it is carried out before anything is changed.
+  if (!classified.help && classified.cls !== "read" && classified.cls !== "sizing") {
+    let late: Late[];
+    try {
+      late = carryOut(o.factory, o.client);
+    } catch (e) {
+      if (!(e instanceof FactoryError)) throw e;
+      return deny(EXIT_DENIED, "answer_not_carried_out", e.message, { retryable: true, hint: "nothing was sent; run the same command again in a moment. If it keeps failing, record it as a blocker" });
+    }
+    const theirs = o.livePause || !o.play ? undefined : late.find(({ resource: r }) => r.play === refString(o.play!) && r.kind !== "workflow" && args.some((a) => a.includes(r.id)) && !o.acknowledgedUnowned?.includes(r.id));
+    if (theirs) return deny(EXIT_DENIED, "not_this_plays", lateLine(theirs), { retryable: false, hint: "don't use it. Stop and record this message as a blocker" });
+  }
 
   if (o.consentedAudienceUpdate) {
     const why = audienceUpdateDenial(o, args, classified.help === true);
@@ -2344,7 +2529,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
       }
     }
     if (buildTest && workflowId && (!nodeId || !/^[A-Za-z0-9_:-]+$/.test(nodeId))) return scopeDenied("put the node id immediately after the workflow id");
-    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart } : undefined, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
+    const plan = engineSearch ? { runs: 0 } : spendPlan(command, args, classified.path.length, nodeId, human ? { runs: heldRuns, part: heldPart, onward: heldPart && heldFromSource } : undefined, workflowId ?? "<workflowId>", () => (workflowId ? datasetTrigger(o, workflowId) : undefined));
     if (typeof plan === "string") {
       return deny(EXIT_BUDGET, "budget_unbounded", plan, {
         retryable: true,
@@ -2355,7 +2540,7 @@ function prepareCall(args: string[], o: ClayCallOptions, human: HumanTestData | 
     }
     // Stopping runs is never refused for money.
     if (!STOPS_RUNS.has(command)) {
-      const refusal = spendRefusal(o, o.play, scope?.ids ?? new Set(), { plan, buildTest, workflowId });
+      const refusal = spendRefusal(o, o.play, scope?.ids ?? new Set(), { plan, buildTest, workflowId, rows: rowsNamed(args) });
       if (typeof refusal === "function") return refusal(deny);
       starts = refusal;
     }
@@ -2446,8 +2631,15 @@ function requestedName(kind: ResourceKind, args: string[], pathLen: number): str
   }
 }
 
+/** What a call creates, and the name it asks for: empty when the ledger leaves that out. */
+export function whatItCreates(args: string[]): { kind: ResourceKind; name: string } | null {
+  const { path, help } = classify(args);
+  const kind = help ? null : createdKind(path);
+  return kind && { kind, name: requestedName(kind, args, path.length) };
+}
+
 /** Record what Clay just created in the client's resource registry; an unreadable answer leaves a pending entry. */
-function recordResource(o: ClayCallOptions, args: string[], classified: Classified, json: unknown): void {
+function recordResource(o: ClayCallOptions, args: string[], classified: Classified, json: unknown, sent: { call?: string; since: string }): void {
   if (classified.path.join(" ") === "workflows groups create") {
     const group = z.object({ operation: z.literal("created"), nodeGroup: z.object({ id: z.string().min(1), name: z.string() }) }).safeParse(json);
     if (group.success) addResource(o.factory, o.client, {
@@ -2472,11 +2664,11 @@ function recordResource(o: ClayCallOptions, args: string[], classified: Classifi
     mode: o.mode,
   };
   if (receipt) addResource(o.factory, o.client, { ...base, id: receipt.id });
-  else if (kind !== "function") addPendingResource(o.factory, o.client, base);
+  else if (kind !== "function") addPendingResource(o.factory, o.client, { ...base, ...sent });
 }
 
 /** A create that failed ambiguously (exit 1, 5 or 81) may still have finished in Clay: leave a pending entry to read back later. */
-function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: Classified): void {
+function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: Classified, sent: { call?: string; since: string }): void {
   const kind = createdKind(classified.path);
   if (!kind || kind === "function") return;
   const flags = argParts(args, classified.path.length).flags;
@@ -2491,6 +2683,7 @@ function recordAmbiguousCreate(o: ClayCallOptions, args: string[], classified: C
     play: o.play ? refString(o.play) : null,
     workspaceId: o.client.clayWorkspaceId ?? undefined,
     mode: o.mode,
+    ...sent,
   });
 }
 
@@ -2504,11 +2697,13 @@ function markRetiredByCommand(o: ClayCallOptions, args: string[], classified: Cl
   if (kind && target) markResourceRetired(o.factory, o.client, kind, target);
 }
 
-type Readback =
-  | { state: "adopted"; resource: FactoryResource }
-  | { state: "gone" }
-  | { state: "ambiguous"; ids: string[] }
-  | { state: "unreadable"; reason: string }
+export type Readback =
+  | { state: "adopted"; resource: FactoryResource; found: Found }
+  /** `older`: those of its name that were there before the create was sent. `theirs`: those a person said aren't this play's. `said`: a person recorded that the create made nothing. */
+  | { state: "gone"; older?: Found[]; theirs?: string[]; said?: true }
+  | { state: "ambiguous"; found: Found[]; ask: string }
+  /** `ask`: what a person records or does to settle it. `found`: Clay was read, and this is what it holds of that name. */
+  | { state: "unreadable"; reason: string; ask?: string; found?: Found[] }
   | { state: "refused"; result: ClayCallResult };
 
 function readbackArgs(r: FactoryResource): string[] | null {
@@ -2550,17 +2745,102 @@ export function allPages<T>(read: (cursor: string[]) => unknown): T[] | null {
   return null;
 }
 
+interface CreateOf { call?: string; since?: string; until?: string; outcome?: "happened" | "did-not-happen"; use?: string; stage?: string; answerable?: boolean }
+/** The create a pending entry stands for: its id in the ledger, when it was sent and when it ended, and what a person recorded of it. An older gw's entry has neither, so the ledger is asked by name. */
+function createOf(o: ClayCallOptions, pending: FactoryResource): CreateOf {
+  const ledger = readLedger(o.factory, o.client.id);
+  // One that was cut off has only its started line, and a person's answer to it counts as much.
+  const cut = pending.call ? [...ledger.resolved, ...ledger.interrupted].find((c) => c.callId === pending.call) as (LedgerStart & { resolution?: LedgerResolution }) | undefined : undefined;
+  if (cut) return { call: cut.callId, since: cut.ts, until: cut.deadline, outcome: cut.resolution?.outcome, use: cut.resolution?.use, stage: cut.stage, answerable: true };
+  const calls = ledger.calls.filter((c) => c.callId && c.play === pending.play && c.mode === (pending.mode ?? o.mode) && (pending.call ? c.callId === pending.call : unansweredCall(c)));
+  const c = calls.filter((x) => {
+    const path = classify(x.args).path;
+    return pending.call !== undefined || (createdKind(path) === pending.kind && requestedName(pending.kind, x.args, path.length) === pending.name);
+  }).at(-1);
+  return { call: pending.call ?? c?.callId, since: pending.since ?? c?.began, until: c?.ts ?? pending.createdAt, outcome: c?.resolution?.outcome, use: c?.resolution?.use, stage: c?.stage, answerable: !!c && unansweredCall(c) };
+}
+/** The entry of a create that Clay answered unclearly and nobody has settled yet, by its call. */
+export const pendingCreate = (o: ClayCallOptions, callId: string): FactoryResource | undefined =>
+  loadResources(o.factory, o.client).find((r) => r.pending && (r.call ? r.call === callId : createOf(o, r).call === callId));
+
+/** How a person settles what a create made. Build's own workflows and audiences are shown to them as they answer (said-done.ts). `renamed`: nothing has the name now, so it may have another. */
+function askAbout(o: ClayCallOptions, pending: FactoryResource, c: CreateOf, found: Found[] = [], renamed = false): string {
+  const again = "Then run this again";
+  const back = renamed ? `If somebody renamed what the create made, give it the name ${JSON.stringify(pending.name)} again in Clay, then run this again. ` : "";
+  if (!c.call || !c.answerable) return `${back}${found.length > 1 ? "Give those that aren't this play's" : "If it isn't this play's, give it"} another name in Clay, then run this again`;
+  if ((pending.kind === "workflow" || pending.kind === "audience") && AGENT_WRITES.has(c.stage ?? "")) return `${back}Look in Clay and record what became of the create: ${resolveCallCommand(o.client.id, c.call)}. ${again}`;
+  const record = `gw client resolve-call ${o.client.id} ${c.call}`;
+  const usable = found.filter((x) => (!x.why || confirmable(x.why)) && /^[\w:-]+$/.test(x.id)).slice(0, 5);
+  const uses = usable.map((x) => `If ${found.length > 1 ? x.id : "that"} is what the create made: ${record} happened --use ${x.id}. `).join("");
+  const none = found.length > 1 ? "If none of them is" : uses ? "If it isn't" : found.length ? "It isn't used, so record that the create made nothing" : "If the create made nothing";
+  return `${back}${uses}${none}: ${record} did-not-happen. ${again}`;
+}
+
 /**
- * Settle a pending create by reading Clay back for the exact name: exactly one match that the registry
- * doesn't already own is adopted (the pending entry becomes a real one), none means Clay never made it
- * (the pending entry is dropped), several or an unreadable list leave it for a person.
+ * What a person named with `--use`, read in Clay before their answer is recorded. Refused unless it is of the kind and the
+ * name the create asked for, belongs to nothing else, and can be what it made but for what only the person can tell.
+ * `not`: Clay was read, so it is the answer that doesn't fit.
  */
-export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): Readback {
+export function checkUse(o: ClayCallOptions, pending: FactoryResource, use: string): { found: Found } | { refused: string; not?: true } {
+  const list = readbackArgs(pending);
+  const id = JSON.stringify(use.slice(0, 80));
+  if (!list || !pending.name) return { refused: `The create gave no ${pending.name ? "place to look in" : "name"}, so Greenware can't check that ${id} is what it made, and doesn't use it.`, not: true };
+  const clay = clayReads(o);
+  const unread = (why: string) => ({ refused: `Greenware couldn't look ${id} up in Clay. ${clay.refused?.() ?? `${why}. Try again when Clay answers.`}` });
+  const rows = clay.rows(list);
+  if (!rows) return unread(`\`clay ${classify(list).path.join(" ")}\` didn't answer with a complete list`);
+  const row = rows.find((r) => r?.id === use);
+  if (!row) return { refused: `Clay lists no ${pending.kind} with the id ${id}, and the create was for a ${pending.kind} named ${JSON.stringify(pending.name)}.`, not: true };
+  const { call, since, until } = createOf(o, pending);
+  const j = canBeMadeBy({ kind: pending.kind, row, since, until, read: clay.json });
+  if ("unread" in j) return unread(j.unread);
+  const refused = (why: string, more = "") => ({ refused: `Clay shows the ${pending.kind} ${foundLine(j.found)}, and ${why}. Greenware doesn't use it.${more}`, not: true as const });
+  if (row.name !== pending.name) {
+    const name = JSON.stringify(pending.name);
+    return refused(`the create asked for one named ${name}`, !j.found.why || confirmable(j.found.why) ? ` If it is what the create made, give it the name ${name} again in Clay, then run this again.` : "");
+  }
+  // Its own only as what this very call was taken to have made: two entries that name no call aren't of the same one.
+  const holds = clay.owned.filter((r) => !r.pending && r.kind === pending.kind && r.id === use);
+  if (holds.some((r) => r.play !== pending.play || !(r.id === pending.id || (call !== undefined && r.fromCall === call)))) return refused(whyNot({ ...j.found, why: "another play's" })!);
+  if (notOurs(o.factory, o.client.id, { kind: pending.kind, name: pending.name, play: pending.play, call }).ids.has(use)) return refused(whyNot({ ...j.found, why: "said not ours" })!);
+  return j.found.why && !confirmable(j.found.why) ? refused(whyNot(j.found)!) : { found: j.found };
+}
+
+/**
+ * What Clay calls something of the registry now, for a person who is about to change it. `gone`: Clay no longer lists it.
+ * `unread`: it can't be read, with the reason. Lists are read once each (`lists`).
+ */
+export function nameNow(clay: ClayReads, r: FactoryResource, lists: Map<string, Record<string, unknown>[] | null>): { name: string } | { gone: true } | { unread: string } {
+  // Clay lists neither of these two by itself: a function is a workflow, and a group is in its workflow's draft.
+  const alone = r.kind === "function" ? clay.json(["workflows", "get", r.id]) : r.kind === "node-group" && r.workflowId
+    ? (clay.json(["workflows", "graph", "get", r.workflowId]) as { summary?: { nodeGroups?: { id?: string }[] } } | undefined)?.summary?.nodeGroups?.find((x) => x?.id === r.id) : undefined;
+  if (alone && typeof (alone as { name?: unknown }).name === "string") return { name: (alone as { name: string }).name };
+  const list = readbackArgs(r);
+  if (!list) return { unread: "Clay didn't show it" };
+  const key = JSON.stringify(list);
+  if (!lists.has(key)) lists.set(key, clay.rows(list));
+  const rows = lists.get(key);
+  if (!rows) return { unread: clay.refused?.() ?? `\`clay ${classify(list).path.join(" ")}\` didn't answer with a complete list` };
+  const row = rows.find((x) => x?.id === r.id);
+  return !row ? { gone: true } : typeof row.name === "string" ? { name: row.name } : { name: "without a name" };
+}
+
+/**
+ * What a pending create made, by reading Clay back for the exact name: exactly one match that the registry
+ * doesn't already own can be adopted, none means that nothing of that name is there, several or an unreadable list leave it for a person. One that was there before the
+ * create was sent isn't what it made, a published workflow is never adopted, and one Clay doesn't date is a person's to confirm
+ * (made-by.ts). It records nothing: looking never settles whose something is.
+ */
+export function lookAtPending(o: ClayCallOptions, pending: FactoryResource): Readback {
   const list = readbackArgs(pending);
   // Before any Clay read: another client's workspace is not ours to read, adopt from or drop entries against.
   // A refusal changes nothing, so the pending entry waits for a person to fix the pin.
   const shared = workspaceSharedDenial(o, classify(list ?? []));
   if (shared) return { state: "refused", result: shared };
+  const create = createOf(o, pending);
+  const { call, since, until, outcome } = create;
+  const use = outcome === "happened" ? create.use : undefined;
+  if (outcome === "did-not-happen") return { state: "gone", said: true };
   if (!pending.name || !list) return { state: "unreadable", reason: `${pending.kind} "${pending.name}" can't be looked up by name` };
   const owned = new Set(loadResources(o.factory, o.client).filter((r) => !r.pending).map((r) => `${r.kind}:${r.id}`));
   let exitCode = 0;
@@ -2570,18 +2850,62 @@ export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): 
     return r.exitCode === 0 ? parseJson(r.stdout) : undefined;
   });
   if (!rows) return { state: "unreadable", reason: `\`clay ${list.slice(0, 2).join(" ")}\` didn't answer with a complete list (exit ${exitCode})` };
-  const found = rows.filter((row) => row?.name === pending.name && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
-  if (found.length > 1) return { state: "ambiguous", ids: found.map((x) => x.id) };
-  if (!found.length) {
-    dropPendingResource(o.factory, o.client, pending);
-    return { state: "gone" };
+  // Both: a wrong id must never hand over something of the person's own.
+  const named = rows.filter((row) => row?.name === pending.name && (!use || row.id === use) && typeof row.id === "string" && !owned.has(`${pending.kind}:${row.id}`));
+  const refused = notOurs(o.factory, o.client.id, { kind: pending.kind, name: pending.name, play: pending.play, call });
+  const found = named.filter((row) => !refused.ids.has(row.id));
+  const theirs = named.filter((row) => refused.ids.has(row.id)).map((row) => row.id);
+  const read = (args: string[]) => {
+    const r = exec(args, o, 30_000);
+    return r.exitCode === 0 ? parseJson(r.stdout) : undefined;
+  };
+  const could: Found[] = [];
+  const older: Found[] = [];
+  for (const row of found) {
+    const j = canBeMadeBy({ kind: pending.kind, row, since, until, read });
+    if ("unread" in j) return { state: "unreadable", reason: j.unread };
+    if (!j.found.why && Date.parse(j.found.createdAt!) <= refused.until + CLOCKS_APART_MS) j.found.why = "may be said not ours";
+    (j.found.why === "older" ? older : could).push(j.found);
   }
-  const hit = found[0]!;
-  const { pending: _pending, ...rest } = pending;
-  const resource: FactoryResource = { ...rest, id: hit.id, name: pending.name, entityType: hit.entityType ?? pending.entityType, dataType: hit.dataType ?? pending.dataType };
-  addResource(o.factory, o.client, resource);
-  if (o.play) appendEvent(o.factory, o.play, "note", { adopted: { kind: resource.kind, id: resource.id, name: resource.name } }, o.stage === "human" ? undefined : o.stage);
-  return { state: "adopted", resource };
+  const [first, ...more] = likeliest(could);
+  if (more.length) return { state: "ambiguous", found: could, ask: askAbout(o, pending, create, could) };
+  if (!first && outcome === "happened") {
+    // A person said that Clay made it, so it isn't made a second time because it can't be found.
+    const other = use ? rows.find((row) => row?.id === use && row.name !== pending.name) : undefined;
+    const shown = other ? `${use} is called ${JSON.stringify(String(other.name ?? "").slice(0, 80))} there, not ${JSON.stringify(pending.name)}` : older.length ? `it holds ${older.map(foundLine).join("; ")}, which was there before the create` : use ? `it holds no ${use} that is free` : "it holds none of that name";
+    return { state: "unreadable", reason: shown, ask: askAbout(o, pending, create, [], !older.length) };
+  }
+  if (!first) return { state: "gone", ...(older.length ? { older } : {}), ...(theirs.length ? { theirs } : {}) };
+  const only = first;
+  // The person confirmed this very one, so only what they alone can tell stops counting.
+  if (only.why && !(use && confirmable(only.why))) return { state: "unreadable", reason: `it holds ${foundLine(only)}, and ${whyNot(only)}`, ask: askAbout(o, pending, create, [only]), found: [only] };
+  const hit = found.find((x) => x.id === only.id)!;
+  const { pending: _pending, call: _call, ...rest } = pending;
+  const resource: FactoryResource = { ...rest, ...(since ? { since } : {}), ...(call ? { fromCall: call } : {}), id: hit.id, name: pending.name, entityType: hit.entityType ?? pending.entityType, dataType: hit.dataType ?? pending.dataType };
+  return { state: "adopted", resource, found: only };
+}
+
+/**
+ * Records what a look showed: the one found becomes the play's, or the entry goes when there is nothing to take. What the
+ * create made may still be there under another name, so a note of it stays with the play for `gw retire`.
+ */
+export function settlePending(o: ClayCallOptions, pending: FactoryResource, seen: Readback): void {
+  if (seen.state === "gone" && !seen.said && o.play) {
+    const { call, since } = createOf(o, pending);
+    appendEvent(o.factory, o.play, "note", { dropped: { kind: pending.kind, name: pending.name, ...(call ? { call } : {}), sent: since ?? pending.createdAt } }, o.stage === "human" ? undefined : o.stage);
+  }
+  if (seen.state === "gone") dropPendingResource(o.factory, o.client, pending);
+  if (seen.state !== "adopted") return;
+  const { resource, found } = seen;
+  addResource(o.factory, o.client, { ...resource, takenAt: nowIso() });
+  if (o.play) appendEvent(o.factory, o.play, "note", { adopted: { kind: resource.kind, id: resource.id, name: resource.name, createdAt: found.createdAt, ...(found.published === undefined ? {} : { published: found.published }) } }, o.stage === "human" ? undefined : o.stage);
+}
+
+/** Looks and records, for a play that goes on with it. */
+export function reconcilePending(o: ClayCallOptions, pending: FactoryResource): Readback {
+  const seen = lookAtPending(o, pending);
+  settlePending(o, pending, seen);
+  return seen;
 }
 
 /** Spend calls whose runs src/core/meter.ts lists before the play may start another. */
@@ -2613,10 +2937,11 @@ function adoptPendingCreate(o: ClayCallOptions, args: string[], classified: Clas
     const json = { id: read.resource.id, name: read.resource.name, ...(read.resource.entityType ? { entityType: read.resource.entityType } : {}), adopted: true };
     return { exitCode: 0, stdout: `${JSON.stringify(json)}\n`, stderr: "", json, classified };
   }
-  const why = read.state === "ambiguous" ? `Clay holds several ${kind} resources named ${JSON.stringify(name)} (${read.ids.join(", ")})` : read.reason;
-  return denial(o, classified, EXIT_DENIED, "pending_create_unresolved", `An earlier create of ${kind} ${JSON.stringify(name)} timed out or answered unreadably, and Clay can't settle it: ${why}`, {
+  const why = read.state === "ambiguous" ? `Clay holds several ${kind} resources named ${JSON.stringify(name)} (${read.found.map(foundLine).join("; ")})` : read.reason;
+  const ask = read.ask;
+  return denial(o, classified, EXIT_DENIED, "pending_create_unresolved", `An earlier create of ${kind} ${JSON.stringify(name)} timed out or answered unreadably, and Clay can't settle it: ${why}${ask ? `. ${ask}` : ""}`, {
     retryable: false,
-    hint: "do not create it again; a person finds it in Clay and removes the duplicate, or runs gw retire to clean up",
+    hint: `do not create it again${ask ? ", and don't use what Clay shows. Stop and record this message as a blocker: only a person settles it" : "; a person looks in Clay, or runs gw retire to clean up"}`,
   });
 }
 
@@ -2715,10 +3040,11 @@ function complete(args: string[], o: ClayCallOptions, classified: Classified, ex
   }
   // Help is inert in every mode: it never meters a run or records a resource, whatever came back.
   if (!classified.help) {
+    const sent = { ...(callId ? { call: callId } : {}), since: new Date(asked).toISOString() };
     if (result.exitCode === 0) {
       if (o.play && classified.path.join(" ") === "workflows runs get") meterRun(o, json, workflowScope(o.factory, o.client, o.play).ids, asked);
-      recordResource(o, args, classified, json);
-    } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, classified);
+      recordResource(o, args, classified, json, sent);
+    } else if (!definitelyNotAccepted(result)) recordAmbiguousCreate(o, args, classified, sent);
   }
   const fake = raw.exitCode === 0 && !classified.help ? falseSuccess(classified.path, json) : null;
   if (fake) result = { ...result, exitCode: 2, stderr: errorEnvelope("validation_error", fake) };
@@ -2916,12 +3242,19 @@ function dispatch(args: string[], o: ClayCallOptions, human?: HumanTestData): Cl
 
 /** Sends a call that passed every guard, and records what came of it. */
 function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefined, p: Exclude<Prepared, { denied: unknown }>): ClayCallResult {
+  const done = human ? null : saidDone(o, p);
+  if (done) {
+    // Rows an agent typed stay an agent's, however gw came to know their ids.
+    const rows = p.classified.path.join(" ") === "workflows test-data add" && done.result.exitCode === 0 ? { rowsChecked: true as const, agentRows: done.ids } : undefined;
+    record(o, args, done.result, human, undefined, undefined, rows);
+    return done.result;
+  }
   const adopted = adoptPendingCreate(o, args, p.classified);
   if (adopted) {
     record(o, args, adopted, human);
     return adopted;
   }
-  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest, p.recordIds);
+  const callId = inert(p.classified) ? undefined : writeAhead(o, args, p.classified, human, p.starts, p.buildTest, p.recordIds, p);
   const command = p.classified.path.join(" ");
   const watched = !!o.play && !p.classified.help && command === "workflows runs get";
   const asked = Date.now();
@@ -2960,8 +3293,32 @@ function send(args: string[], o: ClayCallOptions, human: HumanTestData | undefin
   return result;
 }
 
-function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  if (o.mode === "twin") return Promise.resolve(exec(args, o));
+/** Runs what it is given once fewer than `most` others are out, whoever asked for them. */
+function atMost(most: number) {
+  let out = 0;
+  const waiting: Array<() => void> = [];
+  return async <T>(run: () => Promise<T>): Promise<T> => {
+    if (out >= most) await new Promise<void>((go) => waiting.push(go));
+    else out++;
+    try {
+      return await run();
+    } finally {
+      // The place goes straight to the next in line, so nobody else can take it in between.
+      const next = waiting.shift();
+      if (next) next();
+      else out--;
+    }
+  };
+}
+const largeInTurn = atMost(AT_ONCE);
+const smallInTurn = atMost(SMALL_AT_ONCE);
+
+const execAsync = (args: string[], o: ClayCallOptions): Promise<Raw> => (isLarge(args) ? largeInTurn : smallInTurn)(() => execAsyncOnce(args, o));
+
+function execAsyncOnce(args: string[], o: ClayCallOptions): Promise<Raw> {
+  const refusal = tooLong(args);
+  if (refusal) return Promise.resolve(refusal);
+  if (o.mode === "twin") return Promise.resolve(execOnce(args, o, o.timeoutMs ?? commandTimeoutMs(args)));
   const refused = startRefusal(o);
   if (refused) return Promise.resolve(refused);
   const bin = clayBin();
@@ -2993,14 +3350,16 @@ function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: numb
 
 /**
  * Many read-only calls at once (bulk reads such as `functions get` for every function). Each call passes
- * the same guards as clayx; anything that isn't a read is refused. Results come back in input order.
+ * the same guards as clayx; anything that isn't a read is refused. Results come back in input order. Searches of companies
+ * and people go out two at a time (`isLarge`), beside the small reads and not in their way. One that Clay breaks on is asked again once
+ * the others are back, alone. When `GIVE_UP` of them stay broken after every wait, Clay is down and the rest aren't asked again.
  */
+const GIVE_UP = 3;
 export async function clayxReads(argsList: string[][], o: ClayCallOptions, concurrency = 4): Promise<ClayCallResult[]> {
   const results: ClayCallResult[] = new Array(argsList.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < argsList.length) {
-      const i = next++;
+  const broken: Array<{ i: number; raw: Raw; again: () => Promise<Raw>; settle: (raw: Raw) => void }> = [];
+  const worker = (queue: number[]) => async () => {
+    for (let i = queue.shift(); i !== undefined; i = queue.shift()) {
       const args = argsList[i]!;
       const p = prepare(args, o);
       if ("denied" in p) {
@@ -3014,10 +3373,31 @@ export async function clayxReads(argsList: string[][], o: ClayCallOptions, concu
       } else {
         const asked = Date.now();
         const raw = o.mode === "twin" && p.classified.help ? twinHelp(o, p.classified) : await execAsync(p.runArgs, o);
-        results[i] = complete(args, o, p.classified, p.expected, raw, asked);
+        const settle = (raw: Raw) => void (results[i] = complete(args, o, p.classified, p.expected, raw, asked));
+        if (brokeInClay(raw)) {
+          broken.push({ i, raw, again: () => execAsync(p.runArgs, o), settle });
+          continue;
+        }
+        settle(raw);
       }
+      readBack();
     }
   };
-  await Promise.all(Array.from({ length: Math.max(1, Math.min(concurrency, argsList.length)) }, worker));
+  readsAsked(argsList.length);
+  const all = argsList.map((_, i) => i);
+  const [large, small] = [all.filter((i) => isLarge(argsList[i]!)), all.filter((i) => !isLarge(argsList[i]!))];
+  await Promise.all([...Array.from({ length: Math.min(concurrency, small.length) }, worker(small)), ...Array.from({ length: Math.min(concurrency, AT_ONCE, large.length) }, worker(large))]);
+  let gone = 0;
+  for (const { raw: first, again, settle } of broken.sort((a, b) => a.i - b.i)) {
+    let raw = first;
+    for (const ms of gone < GIVE_UP ? readRetry.waitsMs : []) {
+      await Bun.sleep(ms);
+      raw = await again();
+      if (!brokeInClay(raw)) break;
+    }
+    if (brokeInClay(raw)) gone++;
+    settle(raw);
+    readBack();
+  }
   return results;
 }

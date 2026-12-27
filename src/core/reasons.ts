@@ -257,7 +257,7 @@ export function requireSpecific(text: string, retry: string): void {
   if (classifyReply(text) === "vague") throw new FactoryError(`"${oneLine(text)}" doesn't say what to change, so nothing was recorded. ${WHAT_IS_WRONG} Say it in the same command: ${retry}`);
 }
 
-const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)|\x1b[ -/]*[0-~]/g;
+export const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|(?:\x1b[\]PX^_]|[\x90\x98\x9d-\x9f])[^\x07\x1b\x9c\r\n]*(?:\x07|\x1b\\|\x9c)|\x1b[ -/]*[0-~]/g;
 /** Characters that move the cursor, reorder the line or can't be seen. The joiners emoji and some scripts need (U+200C, U+200D) stay. */
 const UNSEEN = /[\p{Cc}\u00ad\u061c\u115f\u1160\u180e\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff9-\ufffb\u{e0000}-\u{e007f}]/gu;
 
@@ -279,87 +279,14 @@ export function quoteArg(text: string): string {
   return /["$`\\!]/.test(text) ? `'${text.replaceAll("'", "'\\''")}'` : `"${text}"`;
 }
 
-// ---------------------------------------------------------------------------------------------------------
-// A reason given to approve past a gap (--accept-unverified, --waive-gold): free text, so it can't be on a closed list
-
 /** Letters outside the Latin script: gw's word lists can't read them. */
 const OTHER_SCRIPT = /(?!\p{Script=Latin})\p{L}/u;
 
 /** Asks for a wait. Also looked for in a ruling, which may set a limit but can't hold the approval it comes with. */
 const HOLDS =
   /\b(wait(s|ing)?|hold(s|ing)?|stop(s|ped|ping)?|paus(e|ed|ing)|halt|delay(ed)?|postponed?|until|untill|till?|once|pending|yet)\b|\b(do not|never|don\W?t) (\w+ )?(build|start|run|go|publish|ship|launch|approve|proceed)\b/;
-/** Short month names count only beside a day: "may" and "mar" are words too. */
-const MONTH = "(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)";
-/** Sets a time, a condition or a limit, says who decides or where else to publish, or says no. */
-const LIMITS = new RegExp(
-  `\\b(if|unless|when|whenever|while|after|before|first|assuming|provid(ed|ing)|depend(s|ing)|subject to|condition(al|ally|s)?|only|just|except|exclud(e|es|ing)|limit|limited to|minus|skip|drop|remove|add|change|fix|but|instead|rather|rest|no|without|not|cannot|never|nobody|nothing (?:goes|gets|is|should|may|must|can)|nope|nah|reject(ed)?|unapproved|disapproved?|disagree|decline[ds]?|cancel(led)?|abort|refused?|wrong|maybe|might|may|should|must|needs?|still|next|later|soon|den(y|ied|ies)|ha(s|ve|d) (to|it)|legal|staging|ask|check(ing)?|review(ing)?|sign(s|ed|off)?|today|tonight|tomorrow|(mon|tues|wednes|thurs|fri|satur|sun)day|weeks?|weekend|months?|quarter|eod|eow|\\d+ ?[ap]m|(publish|send|ship|launch|release|deploy|go live)( (it|this|that))? (to|for|in|on|with)|\\d+(st|nd|rd|th)?( of)?[ .-]*(${MONTH})|(${MONTH})[ .-]*\\d+(st|nd|rd|th)?|january|february|march|april|june|july|august|september|october|november|december|nicht|noch|nein|nur|aber|erst|wenn|pas|seulement|sauf|mais|quand|solo|sólo|pero|todavía|aún|hasta|cuando)\\b|n\\Wt\\b|\\b(ca|wo|do|is|are|does|did|was|has|have|should|could|would)nt\\b`,
-);
-/** Says something is lacking, which a bare "no" doesn't: "no deals" could mean "leave the deals out". */
-const LACKS = String.raw`do not have|don\W?t have|does not have|doesn\W?t have|have no|has no|there (?:is|are) no|there\W?s no|not enough`;
-const AMOUNT = "any|a|enough|real|usable|clean|good";
-const ABOUT = `${AMOUNT}|existing|client|customer|crm|deal|sample`;
-/** Marks data as test data. */
-const MARKS = "past|previous|historical|known|closed[- ]won|closed[- ]lost|won|labell?ed|test|gold|golden|holdout|backtest|outcome";
-const FOR_THIS = "(?: for this (?:play|pilot|client|demo))?";
-const LABELS = "(?:holdouts?|labels?|examples?|backtests?|gold|ground truth|history)";
-const GENERAL = "(?:data|samples?|records?|deals|domains)(?: set)?";
-const TAIL = `(?: exists?| available)?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`;
-/**
- * Which test data is missing ("no closed-won data yet", "we don't have labelled examples"): what these flags are for, so
- * it isn't a wait or a no. A word for test labels is enough. A general one ("deals", "records") also needs to be said as
- * lacking: by LACKS in front, by one of MARKS, or by "yet", "to test on", "exist" or "available" after it. "without" never
- * does that ("publish without customer data"), so it goes only with test labels, and not with whose they are. Every word in
- * between is on a list, and the sentence or its clause must end there ("no records to EMEA", "no labels in the CRM - EMEA"
- * are limits); the rest of the reason is still read.
- */
-const NO_TEST_DATA = new RegExp(
-  `\\b(?:${[
-    `without(?: (?:${AMOUNT}|${MARKS}))* ${LABELS}(?: (?:rows?|labels?|data|set))?${FOR_THIS}`,
-    `(?:${LACKS}|no)(?: (?:${ABOUT}|${MARKS}))* ${LABELS}(?: (?:rows?|labels?|data|set))?(?: exists?| available)?(?: in (?:the|this|our|your|their) (?:crm|fixture|export|sample|workspace))?(?: to test (?:on|with|against))?${FOR_THIS}(?: yet)?`,
-    `(?:${LACKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
-    `no(?: (?:${ABOUT}))* (?:${MARKS})(?: (?:${ABOUT}|${MARKS}))* ${GENERAL}${TAIL}`,
-    `no(?: (?:${ABOUT}))* ${GENERAL} (?:exists?|available)${FOR_THIS}(?: yet)?`,
-    `no(?: (?:${AMOUNT}))* ${GENERAL}(?= to test (?:on|with|against)\\b|${FOR_THIS} yet\\b)${TAIL}`,
-  ].join("|")})(?= *(?:$|[.,;)]))`,
-  "gm",
-);
-const DEALS = "(?:deals|accounts|customers|records|wins)";
-/**
- * The other everyday ways to say there is nothing to test on, or that this run doesn't need it. Each counts only as a
- * whole sentence or clause: "no events yet" says what is missing, and "no events in EMEA" or "hold out for legal" says
- * something else.
- */
-const NOTHING_TO_TEST = new RegExp(
-  `^(?:${[
-    `(?:(?:there is|there\\Ws) )?(?:no history|nothing|no data|no past ${DEALS}) to hold[ -]?out`,
-    "no hold[ -]out(?: (?:set|data|rows|file))?",
-    "no (?:job[ -](?:change|move) |event |signal |deal )?history(?: with this signal)?",
-    "no (?:past |previous )?(?:job[ -](?:moves|changes)|outcomes|events) (?:(?:recorded|on record)(?: yet)?|yet)",
-    "no backtest(?: is)? possible", "no answer key",
-    "no (?:past )?(?:closed[- ]won|closed[- ]lost|labell?ed|gold|holdout) (?:list|file|export|deals|data) (?:to|on|at) hand",
-    "no gold (?:history|data|records) for a\\d+",
-    "(?:the )?(?:client|twin) (?:has|holds) no (?:history|outcomes|past deals)(?: with this signal)?",
-    `only \\d+ (?:closed[- ]won|closed[- ]lost|past|labell?ed) ${DEALS}(?: so far)?`,
-    "(?:this is )?(?:the )?first (?:run|play) for this client",
-    "not needed (?:for|in) (?:a|this) (?:demo|pilot|practice run)",
-  ].join("|")})$`,
-);
-const withoutKnown = (t: string): string => t.split(/([.,;\n]+)/).map((x) => (NOTHING_TO_TEST.test(x.trim()) ? " data" : x)).join("");
-
-/** The characters a reason may use. Anything else (a question, an emoji, another script, strikethrough, a hidden character) is one gw can't vouch for. */
-const PLAIN_REASON = /^[A-Za-z\u00c0-\u024f0-9\s.,;:!'"’‘“”()&%+/#@_$€£·–—-]*$/;
-
 /** Whether a ruling's words ask to hold the approval off. */
 export const asksToWait = (text: string): boolean => HOLDS.test(text.normalize("NFKC").toLowerCase());
-
-/**
- * Whether a reason to approve could mean anything but "go ahead". It leans towards yes: a false alarm costs one
- * `--as-is`, and a miss would publish on "once Sam is back".
- */
-export function reasonInDoubt(text: string): boolean {
-  const t = withoutKnown(text.normalize("NFKC").toLowerCase()).replace(NO_TEST_DATA, "data");
-  return !PLAIN_REASON.test(t) || MARKET.test(text) || HOLDS.test(t) || LIMITS.test(t) || ["open", "vague"].includes(classifyReply(t));
-}
 
 /** Region codes, matched as typed: "US" is a market, "tell us" isn't. */
 const MARKET = /\b(US|USA|UK|EU|EEA|EMEA|APAC|LATAM|DACH|ANZ|NAMER|AMER|MEA|GCC)\b/;
@@ -406,6 +333,8 @@ const ASIDE_BETWEEN = " / ";
 /** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
 export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(ASIDE_BETWEEN)}`;
 export const isSetAside = (line: string): boolean => line.startsWith(SET_ASIDE);
+/** The words such a line keeps; null for any other line. */
+export const wordsSetAside = (line: string): string | null => (isSetAside(line) ? line.slice(SET_ASIDE.length) : null);
 /**
  * That line with some of its words left out, and `instead` in their place. A slash in the words themselves looks like the
  * end of them, so what follows goes too, up to the next words that `starts` says begin on their own.

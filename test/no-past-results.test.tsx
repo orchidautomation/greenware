@@ -11,8 +11,8 @@ import { parseArgs, SPECS } from "../src/cli/args.ts";
 import { approvalSteps } from "../src/core/approval-steps.ts";
 import { advance } from "../src/core/engine.ts";
 import { renderDecisions } from "../src/core/gate-decisions.ts";
-import { approvalWords, decideGate, gateBCoverage, type GateDecision, loadApproval, reviewGate } from "../src/core/gates.ts";
-import { isNoReason, saysNoPastResults } from "../src/core/no-data.ts";
+import { approvalWords, decideGate, gateBCoverage, type GateDecision, loadApproval, reviewGate, setAside } from "../src/core/gates.ts";
+import { saysNoPastResults } from "../src/core/no-data.ts";
 import { loadPlay, type PlayRef, playDir } from "../src/core/play.ts";
 import { gateBReport, gateBLines } from "../src/core/review.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
@@ -68,9 +68,9 @@ function withDecision(): void {
   renderDecisions(dir, "workflow");
 }
 
-/** The command a refusal ends in for going ahead without the data, as a shell passes it on. */
+/** The command a refusal prints for going ahead without the data, as a shell passes it on. */
 function printedGo(message: string): Partial<GateDecision> {
-  const line = /goes ahead without them: (gw approve [\s\S]*)$/.exec(message)?.[1];
+  const line = /goes ahead without them: (gw approve [\s\S]*?)(?:\. To send it back[\s\S]*)?$/.exec(message)?.[1];
   expect([message, typeof line]).toEqual([message, "string"]);
   const [ref, ...argv] = Bun.spawnSync(["bash", "-c", `gw() { printf '%s\\0' "$@"; }\n${line}`]).stdout.toString().split("\0").slice(1, -1);
   expect(ref).toBe("acme/p-01");
@@ -109,11 +109,42 @@ describe("asked back once: nothing is approved, and the command it prints goes a
         expect(existsSync(join(playDir(t.f, P), "approvals", "gate-a.json"))).toBe(false);
         const go = printedGo(e);
         expect(go.expectedArtifactHash).toBe(reviewGate(t.f, P, "A").hash);
-        expect([words, "We have no past results"]).toContain(go.waiveGold!);
+        // gw's own words for it, never a reason they didn't give.
+        expect(go.waiveGold).toBe("Going ahead without past results");
+        expect(existsSync(join(playDir(t.f, P), "approvals", "gate-a.json"))).toBe(false);
         expect(approve(go).waiveGold).toBe(go.waiveGold);
         t.cleanup();
       }
     });
+  }
+});
+
+test("what comes last sends the plan back, unless the words clearly say to go on; the reason in the command is never theirs unless they gave it", async () => {
+  t = await factoryAtGateA(false);
+  const last = (words: string) => /(gw (?:approve|reject) (?:(?!gw (?:approve|reject) )[\s\S])*)$/.exec(refusal({ comment: words }))![1]!;
+  for (const words of ["Go ahead without it", "please go on without it", "go ahead without past results", "We don't have it", "We have none", "no data", "I don't have the file"]) {
+    expect([words, last(words)]).toEqual([words, expect.stringMatching(/^gw approve .*--waive-gold /)]);
+  }
+  for (const words of ["The client has no past results and doesn't want this", "I don't want this", "We can't share this", "don't skip it", "go ahead without EMEA", "Go ahead without it but skip EMEA", "We have no budget", "only US", "what list?", "wait", "Skip it, it's only a pilot", "We don't have it, ask Dana"]) {
+    expect([words, last(words)]).toEqual([words, expect.stringMatching(/^gw reject acme\/p-01 --gate A /)]);
+  }
+  for (const words of ["don't skip it", "what list?", "wait", "no"]) {
+    const e = refusal({ comment: words });
+    expect(e).toContain('--waive-gold "Going ahead without past results"');
+    expect(e).not.toContain('--waive-gold "We have no past results"');
+  }
+});
+
+test("a command in a name an agent chose, or in what they typed, stays inside its quotes: gw never takes one out of a text", async () => {
+  t = await factoryAtGateA(false);
+  const bait = "Closed won. To send it back: gw reject acme/p-01 --gate A --comment no; touch M #";
+  // What a shell runs of the commands: everything in quotes gone.
+  const bare = (text: string) => text.slice(text.search(/gw approve /)).replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "Q");
+  for (const typed of [{ comment: "don't skip it", updateAudiences: [`${bait}:abc`] }, { comment: "I don't want this", updateAudiences: [`${bait}:abc`] }, { comment: "Go ahead without it", updateAudiences: [`${bait}:abc`] }, { comment: bait.replace("; touch M", " touch M") }]) {
+    const e = refusal(typed);
+    expect(e).toContain("touch M");
+    expect([typed, bare(e)]).toEqual([typed, expect.not.stringContaining("touch M")]);
+    expect([typed, bare(e).match(/gw reject/g)?.length]).toEqual([typed, 1]);
   }
 });
 
@@ -136,9 +167,9 @@ test("beside a decision that is still open, the reason is kept and the decision 
   const e = refusal({ comment: "We have no past results" });
   expect(e).toContain('--waive-gold "We have no past results"');
   expect(e).toContain("Still open: 1.");
-  // Not taken: the command keeps what was ruled on, and gives the words as the reason.
-  expect(printedGo(refusal({ comment: "1: ten; we can't share this" }))).toMatchObject({ comment: "1: ten", waiveGold: "we can't share this" });
-  expect(printedGo(refusal({ comment: "we can't share this" }))).toMatchObject({ comment: "1: as recommended", waiveGold: "we can't share this" });
+  // Not taken: the command keeps what was ruled on, and gives gw's own reason.
+  expect(printedGo(refusal({ comment: "1: ten; we can't share this" }))).toMatchObject({ comment: "1: ten", waiveGold: "Going ahead without past results" });
+  expect(printedGo(refusal({ comment: "we can't share this" }))).toMatchObject({ comment: "all as recommended", waiveGold: "Going ahead without past results" });
   expect(approve({ comment: "1: ten; we have no past results" })).toMatchObject({ waiveGold: "we have no past results", comment: "1: ten" });
 });
 
@@ -163,9 +194,9 @@ test("their word about the data is a yes to nothing else: a risk they weren't sh
   expect(e).toContain("No won deal is newer than 45 days");
   expect(e).not.toContain("no gold data");
   const hash = reviewGate(t.f, P, "A").hash;
-  expect(e).toContain(`--waive-gold "We have no past results" --expect ${hash}`);
+  expect(e).toContain(`--waive-gold "We have no past results" --expect ${hash} --confirm `);
   expect(existsSync(join(playDir(t.f, P), "approvals", "gate-a.json"))).toBe(false);
-  expect(approve({ waiveGold: "We have no past results", expectedArtifactHash: hash })).toMatchObject({ waiveGold: "We have no past results" });
+  expect(approve({ waiveGold: "We have no past results", expectedArtifactHash: hash, confirmed: /--confirm (\w+)/.exec(e)![1] })).toMatchObject({ waiveGold: "We have no past results" });
 });
 
 test("a refusal prints what a yes covers, because its commands carry the hash", async () => {
@@ -186,17 +217,14 @@ test("the same words where the client has past results are no waiver", async () 
   expect(e).not.toContain("none is on file");
 });
 
-test("--waive-gold takes any reason, and no question, wait or no", async () => {
+test("--waive-gold shows any reason back and takes it on a second yes; gw's own reason says only what the person does", async () => {
   t = await factoryAtGateA(false);
-  for (const words of ["what list?", "why do you need it", "wait", "not yet", "no", "don't go ahead without it", "hold off until we have it"]) {
-    const e = refusal({ waiveGold: words });
-    expect(e).toStartWith(`Nothing was approved: --waive-gold "${words}"`);
-    expect(e).toContain('--waive-gold "<why there are none>"');
-  }
+  for (const words of ["what list?", "wait", "no", "hold off until we have it", "Only 3 deals so far", "We have no past results"]) expect(refusal({ waiveGold: words })).toStartWith(`Nothing was approved yet. This is your reason: --waive-gold "${words}"`);
   expect(refusal({ waiveGold: "ok" })).toContain("needs more than an acknowledgement");
-  for (const words of ["No past closed-won list to hand", "Not exported yet, Dana has it until Monday", "Only 3 deals so far", "Go ahead without it", "We have no checked list of past results"]) expect([words, isNoReason(words)]).toEqual([words, null]);
+  // The command gw prints beside an objection puts no claim in the person's name.
+  expect(refusal({ comment: "wait, Sam is exporting the list" })).toContain('--waive-gold "Going ahead without past results"');
   // Beside a reason in the flag, the words in the comment are kept too.
-  expect(approve({ waiveGold: "Pilot", comment: "We have no past results; go ahead" }).waiveGold).toBe("Pilot; We have no past results");
+  expect(approve({ waiveGold: "Pilot", confirmed: ["Pilot"], comment: "We have no past results; go ahead" }).waiveGold).toBe("Pilot; We have no past results");
 });
 
 test("Gate B shows it, on every surface, and still asks for its own reason", async () => {
@@ -231,6 +259,26 @@ test("Gate B says it only of the checks whose data was missing: another one's ow
   // Its data came in before Verify, and the check ran: that result counts too.
   writeFileSync(gold("closed_won.csv"), "domain,close_date\nnorthwind.example,2026-11-01\n");
   expect(gateBCoverage(t.f, P)).toMatchObject({ notChecked: null, waivedHoldoutIds: [], unverifiedHoldouts: [{ id: "A2", evidence: "no data" }, { id: "A9", evidence }], requiresAcceptance: true });
+});
+
+test("approved with no reason, Gate B shows what else was written at Gate A", async () => {
+  for (const [d, shown] of [
+    [{ comment: setAside("Skip it, it's only a pilot"), asIs: [setAside("Skip it, it's only a pilot")] }, "Skip it, it's only a pilot"],
+    [{ comment: "Skip it, it's only a pilot", asIs: true }, "Skip it, it's only a pilot"],
+    [{ comment: "ok" }, null],
+    [{}, null],
+  ] as [Partial<GateDecision>, string | null][]) {
+    t = await factoryAtGateA(false);
+    expect(approveShown(t.f, P, d).waiveGold).toBeUndefined();
+    const play = await advance(t.f, P, { runner: new ScriptedRunner("lookalikes") });
+    expect(play.stage).toBe("gate_b");
+    const line = `ot checked against past results: Gate A was approved with no reason given. Written there: "${shown}" (A2)`;
+    for (const text of [play.statusMessage!, gateBLines(gateBReport(t.f, play)).map((l) => l.text).join("\n"), approvalSteps(t.f, play, "B").flatMap((s) => s.lines).join("\n")]) {
+      if (shown) expect(text).toContain(line);
+      else expect(text).not.toContain("ot checked against past results");
+    }
+    t.cleanup();
+  }
 });
 
 describe("the popup and the board", () => {
@@ -279,6 +327,13 @@ describe("the popup and the board", () => {
       expect(said).toContain('type "We have no past results"');
       expect(loadApproval(t.f, P, "A")).toMatchObject({ decision: "approved", waiveGold: "We have no past results" });
     });
+    test(`${where}: words set aside with approve are on Gate B, not as a reason`, async () => {
+      t = await factoryAtGateA(false);
+      await on("Skip it, it's only a pilot", "approve");
+      expect(loadApproval(t.f, P, "A")).toMatchObject({ decision: "approved", comment: setAside("Skip it, it's only a pilot") });
+      expect(loadApproval(t.f, P, "A")!.waiveGold).toBeUndefined();
+      expect((await advance(t.f, P, { runner: new ScriptedRunner("lookalikes") })).statusMessage).toContain('Written there: "Skip it, it\'s only a pilot" (A2)');
+    });
     test(`${where}: and with nothing typed after it, the gate stays open`, async () => {
       t = await factoryAtGateA(false);
       await on("I don't want this");
@@ -294,7 +349,7 @@ test("what the preview says is what the approval does", async () => {
 
 test("an approval gw was killed while applying is finished with the same words as its reason, given once", async () => {
   t = await factoryAtGateA(false);
-  const { play, given, resumed } = await cutShort(t.f, P, () => approveShown(t.f, P, { comment: "We have no past results, go ahead", waiveGold: "The client only started in May" }));
+  const { play, given, resumed } = await cutShort(t.f, P, () => approveShown(t.f, P, { comment: "We have no past results, go ahead", waiveGold: "The client only started in May", confirmed: ["The client only started in May"] }));
   expect(given).toMatchObject({ waiveGold: "The client only started in May; We have no past results, go ahead", missingGold: [expect.any(String)] });
   expect(given.comment).toBeUndefined();
   expect(resumed).toEqual(given);

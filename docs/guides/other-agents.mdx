@@ -76,7 +76,7 @@ next: gw skills link
 | `other-install` | A Greenware link to another copy of Greenware, such as a checkout |
 | `conflict` | Something `gw` didn't create has the skill's name |
 
-`gw skills link` fixes `missing`, `broken` and `other-install`. When Claude Code has the `greenware` plugin, `gw skills status` compares its version with `gw`'s too. `gw doctor` reports the same things. If you never linked the skills, both say so as an optional note, not a problem.
+`gw skills link` fixes `missing`, `broken` and `other-install`. A `conflict` is yours to settle: move or rename what is there, then run it again. Until then `gw skills status` lists it as a problem and exits 1. When Claude Code has the `greenware` plugin, `gw skills status` compares its version with `gw`'s too. `gw doctor` reports the same things, but shows a `conflict` as a note with the way to fix it: that alone doesn't make it exit 1, so you can keep your own skill under that name. A link to a folder that no longer exists is nobody's skill, so it is a problem in both. When another link is missing or broken too, `gw skills link` repairs that one right away; to use Greenware's version of the conflicting one too, move yours first. If you never linked the skills, both say so as an optional note, not a problem.
 
 For scripts, `gw skills status --json` prints the same facts, and exits 1 when something doesn't match ([reference](/reference/cli#gw-skills-link-gw-skills-unlink-gw-skills-status)).
 

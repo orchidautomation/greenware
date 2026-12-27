@@ -86,7 +86,10 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
     expect(back).toEqual(expect.arrayContaining(shared));
     expect(back).not.toContain("expect");
   };
-  check("A", `--no-run --not-a-secret --max-fanout 5 --expect ${asItIs(ref)[1]} --waive-gold 'It costs $5 & "more"' --waive-field-budget tok-1 --waive-field-map tok-2 --allow-table source:t_a --allow-table destination:t_b --ack-todo a --ack-todo b --update-audience audseg_1 --update-audience audseg_2`);
+  /** The code that says yes to reasons of the person's own, from the refusal that shows them back. */
+  const confirmed = (gate: "A" | "B", flags: string) => /--expect [0-9a-f]{64} --confirm \w+/.exec(refusal(`gw approve ${REF} --gate ${gate} ${flags} --no-run`))![0];
+  const cost = `--waive-gold 'It costs $5 & "more"'`;
+  check("A", `--no-run --not-a-secret --max-fanout 5 ${confirmed("A", cost)} ${cost} --waive-field-budget tok-1 --waive-field-map tok-2 --allow-table source:t_a --allow-table destination:t_b --ack-todo a --ack-todo b --update-audience audseg_1 --update-audience audseg_2`);
   check("A", "--detach");
   check("A", "--json --no-run");
 
@@ -97,10 +100,11 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
   const moved = refusal(`gw approve ${REF} --gate A --no-run --max-fanout 5 --ack-todo a --allow-table source:t_a --expect ${"0".repeat(64)}`);
   expect(flagsOf(between(moved, /this says yes to each: /, "\n"))).toEqual(sorted([["gate", "A"], ["max-fanout", "5"], ["no-run"], asItIs(ref)]));
   seen.add("as-is");
-  expect(paste(`gw approve ${REF} --gate A --waive-gold "The twin has no holdout data" --no-run`).code).toBe(0);
+  expect(paste(`gw approve ${REF} --gate A --waive-gold "Going ahead without past results" --no-run`).code).toBe(0);
   await advance(t.f, ref, { runner });
   expect(where(ref)).toBe("gate_b gate");
-  check("B", `--accept-unverified "The twin has no holdout data" --accept-failed "The twin has no holdout data" --ack-no-standards --ack-live wf_1 --ack-live wf_2 --no-run`);
+  const twice = `--accept-unverified "The twin has no holdout data" --accept-failed "The twin has no holdout data" --ack-no-standards --ack-live wf_1 --ack-live wf_2`;
+  check("B", `${twice} ${confirmed("B", twice)} --no-run`);
 
   // The reason taken again is written out.
   expect(paste(`gw stop ${REF} --comment "changing the plan"`).code).toBe(0);
@@ -108,7 +112,7 @@ test("the approval a refusal prints keeps every flag gw approve takes, one added
   await advance(t.f, ref, { runner });
   expect(where(ref)).toBe("gate_a gate");
   saveSuppressionList(t.f, "acme", { name: "dnc", kind: "domain", values: ["listed.example"], skipped: 0, source: "dnc.csv" });
-  check("A", "--reuse-waive-gold --no-run --without-list dnc", (typed) => typed.map((x): TypedFlag => (x[0] === "reuse-waive-gold" ? ["waive-gold", "The twin has no holdout data"] : x)));
+  check("A", "--reuse-waive-gold --no-run --without-list dnc", (typed) => typed.map((x): TypedFlag => (x[0] === "reuse-waive-gold" ? ["waive-gold", "Going ahead without past results"] : x)));
   expect([...seen].sort()).toEqual(flagNames(SPECS.approve!).sort());
 });
 
@@ -206,7 +210,7 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   const [cut] = Object.values(loadSetup(t.f, ref)!.audiences);
   const saved = (JSON.parse(inClay("audiences", "get", cut!)) as { filter: unknown }).filter;
   inClay("audiences", "update", cut!, "--filter", JSON.stringify(cutOver(1)));
-  const drifted = refusal(`gw approve ${REF} --gate B --accept-unverified "The twin has no holdout data" --ack-no-standards --no-run`);
+  const drifted = refusal(`gw approve ${REF} --gate B --ack-no-standards --no-run`);
   expect(flagsOf(/`(gw reopen .*?)`/.exec(drifted)![1]!)).toEqual([["gate", "A"], ["no-run"]]);
   inClay("audiences", "update", cut!, "--filter", JSON.stringify(saved));
   // So does the rejection a finding with no ruling asks for, whose reason is still to write.
@@ -233,6 +237,6 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   expect(paste(`gw stop ${REF} --comment "changing the plan"`).code).toBe(0);
   vague("reopen", "A", "--approve --as-is --no-run --not-a-secret");
   vague("reopen", "A", `--detach --expect ${print}`);
-  vague("reopen", "A", "--json");
+  vague("reopen", "A", "--looked 3f9a1c --json");
   for (const command of ["reject", "reopen"]) expect([command, [...seen[command]!].sort()]).toEqual([command, flagNames(SPECS[command]!).sort()]);
 });

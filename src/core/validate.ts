@@ -11,7 +11,7 @@ import { holdsRecordSamples, RECORD_SAMPLE_REFUSAL, RECORD_SAMPLE_TRIGGERS, SIGN
 import { realRowTriggerErrors, triggerOriginErrors } from "./coverage.ts";
 import { triggerPlanErrors } from "./trigger-plan.ts";
 import { planQueryErrors } from "./plan-queries.ts";
-import { checkFieldMeanings, checkSettledQuestions } from "./field-meaning-checks.ts";
+import { checkFieldMeanings, checkQuerySpelling, checkSettledQuestions } from "./field-meaning-checks.ts";
 import { planFieldBudget, sharedFilterErrors } from "./field-budget.ts";
 import { fieldFilterErrors } from "./field-filter.ts";
 import { checkFieldMap } from "./fields.ts";
@@ -1081,12 +1081,12 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       }
       if (buildsFunction(kind) && existsSync(join(dir, "spec.md"))) errors.push(...optOutLineErrors(readFileSync(join(dir, "spec.md"), "utf8")));
       if (kind === "segment") {
-        errors.push(...validateSegmentContract(dir), ...checkFieldMeanings(dir));
+        errors.push(...validateSegmentContract(dir), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
       if (kind === "one_off_search") {
-        errors.push(...validateSearchContract(dir, config), ...checkFieldMeanings(dir));
+        errors.push(...validateSearchContract(dir, config), ...checkQuerySpelling(dir), ...checkFieldMeanings(dir));
         checkUnknownAssumptions(dir, errors);
         break;
       }
@@ -1153,6 +1153,8 @@ export function validateStage(stage: StageId, dir: string, config: FactoryConfig
       errors.push(...checkStandardConstraints(dir));
       // Client decisions with the same machine-checked shapes (ORCHID-430).
       errors.push(...checkDecisionConstraints(dir));
+      // A count query live Clay would refuse (ORCHID-798).
+      errors.push(...checkQuerySpelling(dir));
       // What the client's fields mean, as a person approved it: every cut uses the same closed-won (ORCHID-763).
       errors.push(...checkFieldMeanings(dir));
       const mmd = join(dir, "workflow.mmd");

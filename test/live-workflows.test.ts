@@ -3,15 +3,15 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ClayUnavailableError } from "../src/clay/clayx.ts";
 import { advance } from "../src/core/engine.ts";
-import { decideGate, loadApproval } from "../src/core/gates.ts";
+import { loadApproval } from "../src/core/gates.ts";
 import { liveSiblings } from "../src/core/live-workflows.ts";
-import { nextStep, renderNext } from "../src/core/next.ts";
+import { nextStep, renderNext, waysOf } from "../src/core/next.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
-import { decideShown, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
+import { decideConfirmed as decideGate, decideShown, fakeClayBin, tempFactory, type TempFactory } from "./helpers.ts";
 
 let t: TempFactory;
 const original = process.env.GW_CLAY_BIN;
@@ -49,8 +49,13 @@ test("a change play does not leave v1 live unnoticed: Gate B lists it and refuse
   expect(gate.statusMessage).toContain(`--ack-live ${v1Workflow}`);
 
   const next = nextStep(t.f, gate);
-  expect(next.command).toContain('--ack-live "<workflow id, only if the user keeps it live>"');
-  expect(next.command).not.toContain(v1Workflow);
+  // Keeping it live is the person's choice: never the one command, and named in the way that does it.
+  expect(next.command).toBeNull();
+  const [alone, beside] = waysOf(next);
+  expect(alone!.command).not.toContain("--ack-live");
+  expect(alone!.reason).toStartWith(`unpublish ${v1Workflow} "Closed-won lookalikes" in Clay first`);
+  expect(beside!.command).toEndWith(`--ack-live ${v1Workflow}`);
+  expect(beside!.reason).toContain("still published next to the new workflow");
   expect(renderNext(next)).toContain(v1Workflow);
 
   expect(() => decideShown(t.f, v2, { gate: "B", decision: "approved", acceptUnverified: "Twin demo has no holdouts", ackNoStandards: true })).toThrow(`--ack-live ${v1Workflow}`);
@@ -94,7 +99,7 @@ test("the Gate B popup shows v1 and approves only when the person types keep", a
   const popup = (...answers: string[]) => gatesPopup(t.f, { asker: { question: async () => answers.shift() ?? null, close() {} } });
   await popup("approve", "Twin demo has no holdouts", "");
   expect(loadApproval(t.f, v2, "B")).toBeNull();
-  await popup("approve", "Twin demo has no holdouts", "keep", "no standards");
+  await popup("approve", "Twin demo has no holdouts", "yes", "keep", "no standards");
   expect(loadApproval(t.f, v2, "B")?.acknowledgedLive?.map((x) => x.id)).toEqual(["wf_twin1"]);
 }, 90_000);
 

@@ -10,6 +10,7 @@ import { writeAtomic } from "../core/fsutil.ts";
 import { anyCase, BUN_PATH_CONFIGS, type Factory, PACKAGE_ROOT } from "../core/factory.ts";
 import { KILL_GRACE_MS, liveRuns, signalGroup } from "../core/lease.ts";
 import { SLACK_ENV } from "../core/notice-channels.ts";
+import { sweepPaneTexts } from "../core/pane-text.ts";
 import { type ModelError, modelPassing, type Passing } from "../core/passing.ts";
 import { stagePolicy } from "./stage-policy.ts";
 import type { Runner, StageContext, StageRunResult } from "./types.ts";
@@ -19,7 +20,7 @@ export { ENGINE_OWNED_PLAY_FILES } from "./stage-policy.ts";
 
 /** Tools a stage agent may use. Clay is reachable only through `gw clay`, which enforces stage permissions. */
 export const STAGE_ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Bash(gw clay *)", "Bash(gw clay:*)"];
-export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "Bash(gw pause *)", "Bash(gw resume *)", "WebFetch", "WebSearch"];
+export const STAGE_DISALLOWED_TOOLS = ["Bash(clay *)", "Bash(curl *)", "Bash(gw action *)", "Bash(gw retire *)", "Bash(gw todo *)", "Bash(gw accept *)", "Bash(gw test-more *)", "Bash(gw pause *)", "Bash(gw resume *)", "WebFetch", "WebSearch"];
 
 /**
  * One stage's deny rules in Claude Code's form: the shell and web denials every stage shares, then the stage's path
@@ -347,9 +348,16 @@ export function sweepStageSettings(f: Pick<Factory, "root">): number {
   };
   let n = 0;
   for (const path of staleStageSettings(f)) n += drop(path);
+  sweepPaneTexts(f);
   for (const path of staleMaestroSettings(f.root, () => new Set(liveRuns(f).map((r) => r.ref.replace("/", "--"))))) drop(path);
   return n;
 }
+
+/**
+ * Claude Code suggests what to type in its empty box, which in a terminal without color looks like the person's own text
+ * (ORCHID-781). Off for the agents gw starts, and only for them: settings given to one process beat what its shell exports.
+ */
+const NO_SUGGESTIONS = { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" };
 
 /**
  * Write the `--settings` file one agent loads: the user's sign-in settings, no user hooks, then `rest`. Owner-only,
@@ -358,7 +366,7 @@ export function sweepStageSettings(f: Pick<Factory, "root">): number {
  */
 export function writeAgentSettings(path: string, rest: Record<string, unknown>, env: NodeJS.ProcessEnv = process.env): string {
   const auth = userAuthSettings(env);
-  writeAtomic(path, `${JSON.stringify({ ...auth, env: { ...(auth.env as Record<string, string> | undefined), [SLACK_ENV]: "" }, ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
+  writeAtomic(path, `${JSON.stringify({ ...auth, env: { ...(auth.env as Record<string, string> | undefined), [SLACK_ENV]: "", ...NO_SUGGESTIONS }, ...NO_USER_HOOKS, ...rest }, null, 2)}\n`, 0o600);
   return path;
 }
 
