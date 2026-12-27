@@ -485,7 +485,7 @@ The wins open the decision; you make it. Copy the command under the option you w
 - **Is it new business?** When Clay's deal types don't say, the output names them. Tell it once, on the client sheet, which is where every play reads it. gw saves that line alone, counts the wins again and shows the new page:
 
 ```bash
-gw client approve acme --expect <code> --correct "fields.new_business=New Logo, Outbound"
+gw client approve acme --expect <code> --correct 'fields.new_business=New Logo, Outbound'
 ```
 
 To change a part, say which. gw shows what it would save, and saves it only with the command printed there:
@@ -778,8 +778,8 @@ Each fact about a client is written in one file. Everything else that shows it i
 | Which of the client's fields holds a concept (tier, owner, customer flag) | `fields.yaml` | `gw client approve --correct 'fields.<concept>=…'`, `gw client decide <id> fields.<concept>` |
 | Which values mean closed-won, closed-lost, new business, a customer, do not contact | `field-meanings.json` | `gw client approve --correct 'fields.closed_won=…'` |
 | What a person approved, when, and their words | `sheet-approvals.jsonl` | `gw client approve` adds a line |
-| The approved customer profile, with its filter, count and date | `icp.json` | `gw client approve --correct "icp.size=…"`, or `gw client icp <id>` and the `--accept` command it prints |
-| The client's sales reps | `reps/` | `gw client approve --correct "reps.<owner id>=…"`, `gw client reps` |
+| The approved customer profile, with its filter, count and date | `icp.json` | `gw client approve --correct 'icp.size=…'`, or `gw client icp <id>` and the `--accept` command it prints |
+| The client's sales reps | `reps/` | `gw client approve --correct 'reps.<owner id>=…'`, `gw client reps` |
 | What a person says only reads | `read-only-functions.json` | `gw client read-only` |
 | Saved audiences, record counts, field ids and types | `workspace.json` | `gw client refresh`; gw only, never by hand |
 | The audience cuts approved plays ran on | `audience-recipes.json` | Gate B; `gw client audience forget` |
