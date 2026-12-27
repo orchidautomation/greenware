@@ -233,6 +233,6 @@ test("a rejection or reopening gw prints in place of the refused one keeps its f
   expect(paste(`gw stop ${REF} --comment "changing the plan"`).code).toBe(0);
   vague("reopen", "A", "--approve --as-is --no-run --not-a-secret");
   vague("reopen", "A", `--detach --expect ${print}`);
-  vague("reopen", "A", "--json");
+  vague("reopen", "A", "--looked 3f9a1c --json");
   for (const command of ["reject", "reopen"]) expect([command, [...seen[command]!].sort()]).toEqual([command, flagNames(SPECS[command]!).sort()]);
 });

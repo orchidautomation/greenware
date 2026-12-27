@@ -333,6 +333,8 @@ const ASIDE_BETWEEN = " / ";
 /** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
 export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(ASIDE_BETWEEN)}`;
 export const isSetAside = (line: string): boolean => line.startsWith(SET_ASIDE);
+/** The words such a line keeps; null for any other line. */
+export const wordsSetAside = (line: string): string | null => (isSetAside(line) ? line.slice(SET_ASIDE.length) : null);
 /**
  * That line with some of its words left out, and `instead` in their place. A slash in the words themselves looks like the
  * end of them, so what follows goes too, up to the next words that `starts` says begin on their own.

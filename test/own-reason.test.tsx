@@ -278,7 +278,9 @@ test("popup: the prompt says what a reason doesn't do before it is typed, and on
   const f = at("B");
   for (const words of REASONS) {
     const r = await popup(f, ["approve", words, ""]);
-    expect(r.asked.find((q) => q.startsWith("To publish with A1 failed"))).toContain(BEFORE);
+    const [before, after] = r.out.split("Type accept, or your reason (blank = wait) › ");
+    expect([words, before]).toEqual([words, expect.stringContaining(`To publish with A1 failed, ${BEFORE}`)]);
+    expect([words, after]).toEqual([words, expect.stringContaining(AFTER(words))]);
     expect([words, r.out]).toEqual([words, expect.stringContaining(AFTER(words))]);
     untouched(f, "B", words);
   }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classify } from "../src/clay/classes.ts";
@@ -8,10 +8,13 @@ import { advance } from "../src/core/engine.ts";
 import { loadClient, loadFactory } from "../src/core/factory.ts";
 import { gateApprovalProblem, isGateApproved } from "../src/core/gates.ts";
 import { verifyRecord } from "../src/core/integrity.ts";
-import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay, setStatus } from "../src/core/play.ts";
+import { paneTextDir, savePaneText, saveUnsent, unsentWords } from "../src/core/pane-text.ts";
+import { STAGES } from "../src/core/schemas.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { setupProblem } from "../src/core/setup.ts";
-import { stageDisallowedTools } from "../src/runner/headless.ts";
+import { claudeArgs, stageDisallowedTools, sweepStageSettings } from "../src/runner/headless.ts";
+import { maestroArgs } from "../src/herdr/maestro.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner, StageContext } from "../src/runner/types.ts";
 import { decideConfirmed as decideGate, CLAY_VERSION_LINE, type TempFactory, tempFactory, metered } from "./helpers.ts";
@@ -324,4 +327,106 @@ describe("ORCHID-426: reading a factory never mints a signing secret", () => {
     expect(out).not.toContain("play signatures");
     expect(existsSync(join(copy.root, ".greenware", "secret"))).toBe(false);
   }, 30_000);
+});
+
+// ---------------------------------------------------------------------------------------------------------
+// ORCHID-781: what a stage's Herdr pane showed is kept when it closes. Verify's can show holdout rows, which no other
+// stage may read: Build could copy the answers, and the check on them would then prove nothing.
+
+describe("what a stage's pane showed", () => {
+  const ROW = "holdout-row northwind.example closed_won";
+  const kept = (ref: PlayRef) => savePaneText(t.f, ref, "verify", 1, [ROW])!;
+
+  test("no stage and no maestro may read or write it, with a file tool or from the shell", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const dir = playDir(t.f, play);
+    const file = kept(play);
+    // Claude Code reads `//` as the file system's root and the rest as a glob.
+    const covers = (rules: string[], tool: string) => rules.some((x) => x.startsWith(`${tool}(//`) && new Bun.Glob(x.slice(tool.length + 2, -1)).match(file));
+    const flag = (args: string[], name: string) => args[args.indexOf(name) + 1]!;
+    for (const stage of STAGES) {
+      const ctx = { factory: t.f, play, stage, attempt: 1, dir, prompt: "x", previousErrors: [], model: "sonnet", env: {} } as unknown as StageContext;
+      const deny = stageDisallowedTools(ctx);
+      expect([stage, covers(deny, "Read"), covers(deny, "Edit")]).toEqual([stage, true, true]);
+      // The rules Claude Code is started with, and a shell that runs gw clay and nothing else.
+      const { permissions } = JSON.parse(readFileSync(flag(claudeArgs(ctx), "--settings"), "utf8")) as { permissions: { allow: string[]; deny: string[] } };
+      expect(covers(permissions.deny, "Read")).toBe(true);
+      expect(permissions.allow.filter((x) => x.startsWith("Bash"))).toEqual(["Bash(gw clay *)", "Bash(gw clay:*)"]);
+      for (const path of [file, "../../../.greenware/panes/acme--" + play.id + "/verify-1.txt"]) {
+        const r = clayx(["workflows", "triggers", "csv", "upload", "trg_1", "--file", path], { factory: t.f, client: loadClient(t.f, "acme"), stage, play, mode: "twin" });
+        expect([stage, r.exitCode]).toEqual([stage, EXIT_DENIED]);
+        expect(r.stdout + r.stderr).not.toContain("northwind");
+      }
+      expect(unsafePathArg(["--file", file], dir)).toBe(file);
+    }
+    const maestro = JSON.parse(readFileSync(flag(maestroArgs(t.f, play), "--settings"), "utf8")) as { permissions: { deny: string[]; allow: string[] } };
+    expect(covers(maestro.permissions.deny, "Read")).toBe(true);
+  });
+
+  test("only its owner can read it, it's outside the play's folder, and git leaves it out", () => {
+    t = tempFactory();
+    const play = createPlay(t.f, "acme", "lookalikes");
+    const file = kept(play);
+    saveUnsent(t.f, play, "gw-x", ROW);
+    expect(file).toBe(join(t.f.root, ".greenware", "panes", `acme--${play.id}`, "verify-1.txt"));
+    for (const name of readdirSync(paneTextDir(t.f, play))) expect(statSync(join(paneTextDir(t.f, play), name)).mode & 0o777).toBe(0o600);
+    const git = (...args: string[]) => Bun.spawnSync(["git", "-C", t.f.root, ...args]).stdout.toString();
+    git("init", "-q");
+    git("add", "-A");
+    expect(git("ls-files")).toContain(`plays/acme/${play.id}/state.json`);
+    expect(git("ls-files")).not.toContain("panes");
+  });
+
+  test("nothing of it reaches the next stage's folder", async () => {
+    t = tempFactory();
+    const ref = await atGateA();
+    kept(ref);
+    decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "Twin demo has no holdouts" });
+    const saw: string[] = [];
+    const runner: Runner = {
+      name: "scripted",
+      runStage: (ctx) => {
+        saw.push(ctx.stage);
+        const found = Bun.spawnSync(["grep", "-rl", "northwind.example closed_won", ctx.dir]).stdout.toString();
+        expect([ctx.stage, found, ctx.prompt.includes(ROW), ctx.prompt.includes("/panes/")]).toEqual([ctx.stage, "", false, false]);
+        return scripted.runStage(ctx);
+      },
+    };
+    await advance(t.f, ref, { runner, maxSteps: 30 });
+    expect(saw).toEqual(expect.arrayContaining(["build", "verify"]));
+  });
+
+  test("it goes when the play is done or retired, a later attempt replaces it, and a stage's start clears what is old or nobody's", () => {
+    t = tempFactory();
+    const [a, b] = [createPlay(t.f, "acme", "one"), createPlay(t.f, "acme", "two")];
+    for (const status of ["done", "retired"] as const) {
+      kept(a);
+      kept(b);
+      setStatus(t.f, loadPlay(t.f, a), status);
+      expect([existsSync(paneTextDir(t.f, a)), existsSync(paneTextDir(t.f, b))]).toEqual([false, true]);
+    }
+    // The person's own unsent words stay, as the play's window told them, until they are old.
+    kept(a);
+    saveUnsent(t.f, a, "gw-x", "only US accounts");
+    setStatus(t.f, loadPlay(t.f, a), "done");
+    expect(readdirSync(paneTextDir(t.f, a))).toEqual(["gw-x.unsent.txt"]);
+    expect(unsentWords(t.f, a)).toMatchObject([{ words: "only US accounts" }]);
+    sweepStageSettings(t.f);
+    expect(unsentWords(t.f, a)).toHaveLength(1);
+    const past = new Date(Date.now() - 15 * 24 * 3600_000);
+    utimesSync(join(paneTextDir(t.f, a), "gw-x.unsent.txt"), past, past);
+    sweepStageSettings(t.f);
+    expect(readdirSync(paneTextDir(t.f, a))).toEqual([]);
+    savePaneText(t.f, b, "build", 1, ["x"]);
+    savePaneText(t.f, b, "verify", 2, ["again"]);
+    expect(readdirSync(paneTextDir(t.f, b)).sort()).toEqual(["build-1.txt", "verify-2.txt"]);
+    const old = new Date(Date.now() - 15 * 24 * 3600_000);
+    utimesSync(join(paneTextDir(t.f, b), "build-1.txt"), old, old);
+    const goneToo = { client: "acme", id: "deleted" };
+    kept(goneToo);
+    sweepStageSettings(t.f);
+    expect(existsSync(paneTextDir(t.f, goneToo))).toBe(false);
+    expect(readdirSync(paneTextDir(t.f, b))).toEqual(["verify-2.txt"]);
+  });
 });

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { fields, headline, nextCommand, nextLine, playStatusWord, table, truncate, truncateMiddle, visibleLength, wrap, wrapCommand, wrapHanging, wrapReflow } from "../src/cli/format.ts";
+import { columns, fields, headline, nextCommand, nextLine, playStatusWord, table, truncate, truncateMiddle, visibleLength, wrap, wrapCommand, wrapHanging, wrapReflow } from "../src/cli/format.ts";
 
 // Tests run without a TTY, so no color codes appear.
 
@@ -84,4 +84,19 @@ test("wrap re-flows only what overflows, keeping each line's indent plus the han
   expect(wrapReflow("  makes:    workflow", 40)).toEqual(["  makes:    workflow"]);
   expect(wrapReflow("Q1 [P0] Which hard ICP filters must every lookalike pass?", 30, 2)).toEqual(["Q1 [P0] Which hard ICP filters", "  must every lookalike pass?"]);
   for (const l of wrapReflow(`full review, in /var/folders/${"x".repeat(80)}/plays: spec.md`, 30, 2)) expect(l.length).toBeLessThanOrEqual(30);
+});
+
+test("wrapReflow counts columns, not characters: wide text, emoji and combined characters fit, whole and unsplit (ORCHID-781)", () => {
+  const texts = ["警告：この計画は顧客の全レコードを上書きします。".repeat(6), `경고: ${"이 계획은 모든 기록을 덮어씁니다 ".repeat(8)}`, "👨‍👩‍👧‍👦👍🏽🇯🇵✈️".repeat(12), "cafe\u0301 re\u0301sume\u0301 ".repeat(20), `mixed 日本語 words ${"表".repeat(70)} end`];
+  for (const text of texts) {
+    for (const width of [80, 41, 12, 3]) {
+      const lines = wrapReflow(text, width, 2);
+      for (const l of lines) if ([...new Intl.Segmenter().segment(l.trim())].length > 1) expect(Bun.stringWidth(l)).toBeLessThanOrEqual(width);
+      expect(lines.join("").replace(/\s/g, "")).toBe(text.replace(/\s/g, "")); // nothing lost
+      const marks = (x: string) => [...new Intl.Segmenter().segment(x)].map((g) => g.segment).filter((g) => g.trim());
+      expect(lines.flatMap(marks)).toEqual(marks(text)); // nothing split
+    }
+  }
+  expect(["日本", "e\u0301", "👍", "abc"].map(columns)).toEqual([4, 1, 2, 3]);
+  for (const l of wrapReflow(`${" ".repeat(90)}deep`, 80)) expect(columns(l)).toBeLessThanOrEqual(80);
 });

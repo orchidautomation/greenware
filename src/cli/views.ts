@@ -19,7 +19,7 @@ import { gateBReport, gateReviewFiles, gateReviewLines, gateWarnings } from "../
 import { currentRulings } from "../core/rulings.ts";
 import { isHeld } from "../core/hold.ts";
 import { holderName, inspectRun, knownPid, openAttempt, type RunInspection } from "../core/lease.ts";
-import { boundTo, type Next, nextStep, showFirst } from "../core/next.ts";
+import { boundTo, type Next, nextStep, showFirst, WINDOW_PAUSED } from "../core/next.ts";
 import { playDamage } from "../core/inbox.ts";
 import { stageDef } from "../core/pipeline.ts";
 import { owedTodos } from "../core/owed.ts";
@@ -379,8 +379,9 @@ export function statusSummary(play: PlayState, replan?: GateReplan | null): stri
 /** What a view says of a play whose process is gone, instead of "is running". */
 export const cutShortLine = (play: PlayState): string => `${stageDef(play.stage, play.deliverable).title} stopped partway: nothing is running it.`;
 
-/** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died doesn't read as running. */
+/** `manual · Plan failed validation`: the board's status cell. With `run`, a play whose process died, or that nothing runs (unrun), says so. */
 export function statusCell(play: PlayState, replan?: GateReplan | null, run?: Pick<RunInspection, "state">): string {
+  if (run?.state === "stale" && play.status === "ready") return `not started · nothing is running ${stageDef(play.stage, play.deliverable).title}`;
   if (run?.state === "stale") return `interrupted · ${stageDef(play.stage, play.deliverable).title} stopped partway`;
   const s = statusSummary(play, replan);
   return s ? `${statusLabel(play)} · ${s}` : statusLabel(play);
@@ -418,7 +419,7 @@ export function humanNext(play: PlayState, step: Next, view: "board" | "show" | 
   const hint: Record<string, string> = {
     run: "starts it in the background",
     wait: "still running",
-    open_tab: "its Herdr tab runs it",
+    open_tab: n.reason.startsWith("it hasn't started") ? "starts it: nothing is running it" : n.reason.startsWith(WINDOW_PAUSED) ? "goes on in a new tab: its window is paused" : "its Herdr tab runs it",
     attend: "its agent needs you",
     answer: "answer its questions",
     supply_list: "save the suppression list it needs",

@@ -41,7 +41,7 @@ import { reportHash } from "../src/core/verify-evidence.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import type { Runner } from "../src/runner/types.ts";
-import { agreeing, approveShown, decideConfirmed as decideGate, decideShown, type TempFactory, tempFactory } from "./helpers.ts";
+import { agreeing, approveShown, decideConfirmed as decideGate, decideShown, endShell, type TempFactory, tempFactory } from "./helpers.ts";
 import { addWorkflow, clonePlay, editTwin, publishedPlay, republishWith, sendStep, signSnapshot, type TwinNode, twinState } from "./twin-post-publish.ts";
 
 // What is checked before a play goes live (ORCHID-762): the snapshot read is the play's own, a function play's opt-out
@@ -267,7 +267,7 @@ test("the gates popup asks the same question, and a yes there approves", async (
       await gatesPopup(f, { asker: { close: () => {}, question: async (q) => {
         asked.push(q);
         if (asked.length > 12) return null;
-        return q.includes("opt-out lists") ? answer : q.includes("Reason to publish") ? "The twin has no holdout data" : /type keep/i.test(q) ? "keep" : q.includes("no standards") ? "no standards" : asked.length === 1 ? "approve" : null;
+        return q.includes("opt-out lists") ? answer : q.startsWith("Type accept") ? "accept" : /type keep/i.test(q) ? "keep" : q.includes("no standards") ? "no standards" : asked.length === 1 ? "approve" : null;
       } } });
     } finally {
       console.log = log;
@@ -340,7 +340,7 @@ async function runsHidden<T>(step: Pick<ListStep, "code">, stage: string, run: (
 }
 /** No test may run a step that sends, or that may (test-guard.ts), so Verify's rows run on one in its place that does nothing. */
 async function withoutSending<T>(run: () => Promise<T>): Promise<T> {
-  const sends = (n: TwinNode) => (n.id === "nd_fit" && n.nodeType !== "code") || (n.id === "nd_odd" && JSON.stringify(n.tools ?? []).includes("add-lead-to-campaign"));
+  const sends = (n: TwinNode) => (n.id === "nd_fit" && !["code", "conditional"].includes(n.nodeType)) || (n.id === "nd_odd" && JSON.stringify(n.tools ?? []).includes("add-lead-to-campaign"));
   const was = new Map<string, TwinNode>();
   editTwin(f, (s) => {
     for (const w of Object.values(s.workflows)) w.nodes = w.nodes.map((n) => (sends(n) ? (was.set(n.id, n), { id: n.id, name: n.name, nodeType: "code", inputSchema: {}, outputSchema: {}, code: "def handler(context):\n    return {}\n", incomingEdges: n.incomingEdges }) : n));
@@ -1112,6 +1112,7 @@ test("saving a list rewrites the message of a function Clay holds for approval, 
     } },
   } as Parameters<typeof Bun.spawn>[1]);
   await child.exited;
+  endShell(child);
   expect(screen).toContain("acme/fn: Publish: Clay approval");
   for (const x of shown()) expect(x).toContain("don't approve it");
 });

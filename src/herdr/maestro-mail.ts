@@ -10,6 +10,8 @@ import { type MaestroRecord, readMaestroRecord, writeMaestroRecord } from "./mae
 const ASK_EVERY = 3;
 /** Looks at a screen gw doesn't know before it says so: Claude Code takes a moment to draw. */
 const UNKNOWN_AFTER = 4;
+/** Looks at which Herdr knows no such maestro before gw takes it for ended: Herdr may need a moment to know a new one. */
+const GONE_AFTER = 4;
 /** Sends that failed for a reason other than "it can't take a message now" before gw gives that message up. */
 const SEND_TRIES = 3;
 /** Herdr's refusals: nothing was typed, so the message is sent later. */
@@ -21,6 +23,7 @@ const HELD: Partial<Record<ClaudeScreen, string>> = {
   trust: "Claude Code asks whether you trust this play's folder, in the maestro's pane on the left. Greenware types nothing there until you answer.",
   asking: "The maestro has news waiting: answer the question in its pane on the left first.",
   draft: "The maestro has news waiting: send or clear what you typed in its pane on the left first.",
+  unclear: "The maestro has news waiting, but Greenware can't tell whether you typed what stands in its box on the left. Send the maestro any message, and the news follows.",
   other: "The maestro has news waiting, but Greenware can't tell whether its pane on the left takes a message. Look at that pane.",
 };
 
@@ -40,6 +43,7 @@ export class MaestroMail {
   private due = false;
   private asked = Number.NEGATIVE_INFINITY;
   private unknown = 0;
+  private gone = 0;
   private failed = 0;
   /** What was given up: the maestro ended, or its pane was closed. */
   private gaveUp: string | null = null;
@@ -73,12 +77,18 @@ export class MaestroMail {
     const message = this.current();
     const key = this.key(message);
     this.unknown = screen === "other" ? this.unknown + 1 : 0;
+    this.gone = screen === "gone" ? this.gone + 1 : 0;
     if (key === null) this.settle();
     else if (screen === "gone") {
+      if (this.gone < GONE_AFTER) return false;
       this.gaveUp = key;
       this.settle();
-    } else if (screen === "ready") this.send(key, message);
-    else this.hold(screen);
+    } else if (screen === "ready") {
+      // … and so may the person have started typing.
+      const now = await claudeScreen(this.h, this.maestro.name, this.maestro.paneId);
+      if (now === "ready") this.send(key, message);
+      else if (now !== "gone") this.hold(now);
+    } else this.hold(screen);
     return this.held !== before;
   }
 

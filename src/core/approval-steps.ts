@@ -5,7 +5,7 @@ import { ackableTodos } from "./owed.ts";
 import { buildsFunction } from "./pipeline.ts";
 import { changesNothing } from "./own-reason.ts";
 import { readyReason } from "./ready-reason.ts";
-import { requireSubstance } from "./reasons.ts";
+import { requireSubstance, visible } from "./reasons.ts";
 import { shownBack } from "./secrets.ts";
 import type { PlayState } from "./schemas.ts";
 import type { ApprovalStep } from "./setup.ts";
@@ -53,6 +53,9 @@ export function approvalSteps(f: Factory, play: PlayState, gate: "A" | "B"): App
   }
   return steps;
 }
+
+/** What a step says, one line for each thing it lists: a line break in a plan's own words can't pass for a line of gw's. */
+export const stepLines = (step: ApprovalStep): string[] => step.lines.map(visible);
 
 type Given = ReturnType<ApprovalStep["gives"]>;
 /** What two steps give together: a yes to one reason never drops the yes to another. */
