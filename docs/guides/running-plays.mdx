@@ -1062,7 +1062,7 @@ Nothing is approved yet. Type approve on its own to approve; your ruling goes al
 
 ```txt
 $ gw approve acme/lookalikes-01 --gate A --comment '1: yes; 2: ask the client'
-gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). Answer it by its number or name, for example "2: as recommended". To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment "<what is wrong>".
+gw: Nothing was approved: "2: ask the client" doesn't say what you decide, so question 2 still needs your decision, and approving starts Build right away. Still open: 2. Mail EU contacts? (recommended: no). Answer it by its number or name, for example "2: as recommended". To approve, put your decision in: gw approve acme/lookalikes-01 --gate A --comment "1: yes; 2: <your ruling>" --expect 4bdb7d13…. To send it back: gw reject acme/lookalikes-01 --gate A --to plan --comment '<what is wrong>'.
 ```
 
 What is open is decided from the audience counts Clay gives at that moment. When a cut has become empty since you were shown the counts, the approval is refused once and shows it, so a comment written before that can't pass as your ruling on it.
@@ -1173,11 +1173,45 @@ gw reject acme/lookalikes-01 --gate A --comment 'Plan limit: cap 25 -> 10' --app
 
 - **Build** edits a draft workflow through `gw clay` with build permissions only. After Build, the engine validates the graph, enforces read-back after every node edit, compares the draft with the graph Gate A approved (plan.md's `## Graph` table), fails on an unrecorded structural difference or a contract `pathNode` the draft lacks, and records the exact snapshot under review (`snapshot.json`). A difference Build means to keep goes in `build.json` `planDeltas` with a reason, and Gate B shows it beside the graph.
 - **Verify** is an independent agent. It never sees the builder's reasoning; it reads the spec, the built graph and real run outputs, tests one row first, then as many as the measured cost says fit under the play's one credit limit (a held run waits for you to approve it), and scores holdouts only it can read. Each contract assertion gets a verdict: passed, step-tested, failed or unverified ([what each check was confirmed by](#what-each-check-was-confirmed-by)). Real records run first, and the rows Greenware invents run last. When the first step fails on every real record, none of them counts as tested, and Build is sent the error once.
+  It tests [a sample of the source](#a-sample-of-the-source), never all of it by default.
 - **Audit** reviews credits, simplicity, prompts, style and safety.
 
 A failed check sends the play back to Build with a fix list, up to `maxBuildLoops` (3) fix rounds: with 3, the failure after the third round stops the play (`manual`, "3 build loops without passing verify"). Each list is a file in `feedback/` named by time (`verify-<timestamp>.md`, `audit-<timestamp>.md`), and Build acts on the newest. Audit sends findings back only when a finding's severity is `blocker`, whatever the verdict says. After Audit passes, Clay validates the draft itself before you are asked anything: a draft it fails goes back to Build with Clay's reasons, as one of the same fix rounds. When Clay can't be read, the play stops `blocked` ("Clay unavailable: couldn't check the draft before Gate B"), and `gw retry` asks Clay again without running Audit again. A draft that passes goes to Gate B. The draft Verify and Audit saw keeps its test values: if the plan has a `golive.md`, Build builds every value it names with the tested value, and the engine fails a Build that already holds a go-live value. Go-live edits are Publish's to apply, after you approve Gate B. A function behind a client write switch (see [Functions that write to a system of record](/guides/onboarding#functions-that-write-to-a-system-of-record)) is tested in dry run only; turning its writes on is one of those `golive.md` edits, and its first bounded live run, a few named records after Publish, is yours.
 
 A stage reads the newest five files in `feedback/` (by modification time), and a `gw stop` comment is one of them. A file longer than 1,500 characters arrives as its head and tail with a note saying how much was cut, and every id and key in the whole file — `wfts_…` row ids, `wf_…` workflow ids, dotted requirement keys like `crm.customer.flag`, finding ids like `F1` — is listed again in an "Ids named in this person's words" block, so a long ruling's tail is not lost. A stop reason is shown separately as context for the resumed stage, not as a standing ruling: `gw retry` is your decision to carry on. If a stage cannot honour a ruling, for example because the id it names is no longer in the draft, it stops as `blocked` and says which ruling and why rather than deciding for you (`gw retry` resumes it after you re-rule).
+
+### A sample of the source
+
+A source can hold thousands of records, so Verify tests a sample. Greenware sizes it from the draft and the contract: `minRealRowsPerAssertion` records (3) for each way through the draft that a check sits on, one for each other way, and two for the edges of each rule. It tells Verify how many records the source holds, what the sample costs (the costliest run measured, or Clay's listed price before any run), and how much this round of tests may use.
+
+`gw clay` holds Verify to it:
+
+- **Credits.** The first round of tests may use half of what is left of `maxCreditsPerPlay`, so another round fits after a repair. The round after a repair may use the rest. So may a round you asked for, and one with no build loop left. A call over the share is refused with `budget_would_exceed`. A run whose cost Clay hasn't shown counts as an [assumed cost](/reference/security), and Gate B says how much of the total that is.
+- **Records.** One round tests at most twice the sample, and never fewer than 10. More is refused with `sample_full`. Rows you required with `--rows`, golden records and the rows Greenware writes don't count.
+
+Tests of a single step (`workflows nodes test`) are held only to `maxCreditsPerPlay`. With `--from-here`, such a test runs every later step too, so it is held to the round's credits like a whole run.
+
+Gate B says how many of how many were tested. Only records that Clay lists in the saved audience the workflow runs on count as tested from the source; others are named apart. When a limit ended the tests, the play still reaches Gate B, with what was proven, what wasn't, and the one command that goes on:
+
+```txt
+Tested on a sample: 12 of the 2,792 people in the source.
+Testing stopped at the credits this round of tests could use (240 of 260), with A4 not proven. To test
+it too and keep what is proven: gw test-more acme/lookalikes-01 --credits 100
+```
+
+[`gw test-more`](/reference/cli#gw-test-more) tests the same draft again. What is proven stays proven and its runs aren't paid for twice, and rows you required with `--rows` stay required until a report with them is accepted. A check whose test rows were deleted meanwhile is tested again. One that failed earlier is tested first, and until real records prove it, Gate B says so, also after a `gw retry` or a step test that passed: `A4 failed in an earlier test, and no test on real records has shown it working since.` Before it starts, it says what it may spend, and where:
+
+```txt
+These tests may spend up to 360 more credits in the Clay workspace "Acme" (ws_123).
+```
+
+When the source can't be counted, Gate B says that instead:
+
+| Gate B says | What it means |
+| --- | --- |
+| `Tested on 6 real records. How many the source holds isn't known: not every trigger runs on a saved audience.` | Only a saved audience can be counted |
+| `Tested on 6 real records. How many the source holds isn't known: Clay didn't give the number.` | The count failed when Verify started |
+| `Tested on 6 real records, none of them shown to be in the source, which holds 688 people.` | Verify picked records from outside the audience. `gw reject <play> --gate B --to verify --comment 'test records of the audience itself'` has it test others |
 
 ## Gate B
 
@@ -1218,6 +1252,37 @@ When a test row failed anywhere on this draft, the next line says so, on every o
 It stopped at "Rank": 1 of the 3 real records that were run failed there (no owner). Greenware couldn't read 2
 test runs on this draft, so it can't say how they ended.
 ```
+
+When no real record was tested at all, because every test was refused, the play first [goes back to Build once](/reference/troubleshooting#gate-b-greenware-runs-no-test-through-the-whole-draft) if Build can fix the cause. If it still can't be tested, Gate B says so in its opening, with the step and the reason.
+
+A step can be meant to stop: the plan says a failed lookup ends the run, so Verify feeds the step a failed lookup and declares that test. Greenware reads the run itself. It checks that the step stopped with the error Verify named, and that the words Verify quotes stand in the approved plan's own text about that step (its list item, section or table row), or in the contract's check of exactly that step. Whether the plan asks for this stop, Greenware can't judge: a label, an exception or a later paragraph can turn any line round. So Gate B asks you:
+
+```txt
+To check: "Find account" stopped in 1 test on made-up inputs. Does the plan ask for this stop? Verify says so,
+and Greenware can't judge that itself. The error it stopped with: "ValueError: the account lookup failed".
+Verify quotes plan.md line 63: gw show acme/la-01 has the whole section.
+
+The approved plan there, whole (plan.md, ">" is what Verify quotes):
+   1 | # Plan
+  60 | ## Build steps
+  61 | 1. Trigger: `Closed-won accounts`.
+  62 | 2. Tool: `Find account`. Looks the account up by domain.
+> 63 |    A failed lookup stops the run here, with the reason.
+  64 | 3. Code: `Score fit`. Adds up the points.
+The approved contract's checks of "Find account":
+  A4 | An account that can't be found stops the run
+The plan also names "Find account" or its number (2) on line 34 (Graph) and line 57 (Risks).
+41 other lines of plan.md aren't shown here and don't name this step; a rule for every step may stand there. The
+whole plan: plays/acme/la-01/plan.md
+```
+
+You see the plan's whole section, from its heading to the next one of the same or a higher level, word for word, with the headings above it and the text that opens them. Below it stand the contract's checks of the step, and every other line of the plan that names the step or its number ("node 2", "steps 1-3"), so you can look up a later change of mind. The last line says how many lines of the plan are none of these. Greenware can't find every line that takes the quoted one back: a rule for every step, or one that speaks of the step in other words, may stand there, so open the file when you aren't sure. `gw show` prints the section however long it is. Over 40 lines, the gates popup and the board say how many there are and send you to `gw show` before you approve.
+
+Read the section and the error side by side. If the plan asks for no such stop, or the error is something else, such as a crash in the step's code, the step has a fault: send it back with `gw reject <client>/<play> --gate B --to build --comment '<what is wrong>'`. The values of a link's query, a login before a host, and tokens in headers are left out of the error (`…`), and an error that still holds what looks like a secret isn't shown at all. The line then prints the command that shows the run.
+
+In the plan's text, only what looks like a secret by itself is left out: a known kind of key, or a longer run that mixes letters with digits. A plain word always stays, so a password that is one plain word stays too. The line then says so and names its place: `[… is what looks like a secret: read line 63 of plan.md]`.
+
+Such a stop doesn't count against the step. It never stands in for a test in which the step works, and a failure Verify didn't declare still counts.
 
 When you fix what stopped the records and have them tested again, the failures stay counted, and the line says which records passed since:
 

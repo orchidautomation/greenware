@@ -161,7 +161,7 @@ gw approve initech/lookalikes-csv --gate B --accept-unverified 'Accepted without
 The built workflow has a CSV trigger, a `[GREENWARE] suppress: customers` node and a `[GREENWARE] result` node. A company on the list, or one without a domain to look up, ends in `[GREENWARE] stopped by the opt-out list` instead.
 
 - `gw client suppression … --yes` saves only at a terminal. Run from a script or an agent, it's refused and nothing is saved.
-- `--accept-unverified` covers the test data a practice client doesn't have (A2), and a check that passed only on the sample file (A3).
+- `--accept-unverified` names what a practice client can't confirm: A2 has no past results to check against, and A3 passed only on test data that Greenware can't show is the client's own.
 - `--ack-no-standards` says you know this client has no standing rules yet (who counts as a customer, who never to contact), so nothing checked the workflow against any; Gate B refuses without it until you set some.
 
 To go back to your own factory, leave the practice folder and drop the two settings:

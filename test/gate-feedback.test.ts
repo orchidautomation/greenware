@@ -51,7 +51,7 @@ test("Gate A shows the holdout it has no data for; a reason given there and one 
   writeFileSync(report, raw);
   await popup("approve", "");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
-  await popup("approve", "Limited pilot with manual labels", "yes", "y");
+  await popup("approve", "Limited pilot with manual labels", "y");
   expect(loadApproval(t.f, ref, "B")).toBeNull();
   await popup("approve", "Limited pilot with manual labels", "yes", "no standards");
   expect(loadApproval(t.f, ref, "B")?.acceptUnverified).toBe("Limited pilot with manual labels");
@@ -67,7 +67,7 @@ test("reopening Gate A carries its gold waiver reason into the next gate and an 
   const returned = await advance(t.f, ref, { runner: scripted });
   expect(returned).toMatchObject({ stage: "gate_a", status: "gate" });
   expect(returned.statusMessage).toContain(`last reason: ${reason}`);
-  // It is shown back like any reason of theirs, and this is the yes to it.
+  // The words are the person's own, so using them again needs the same second yes (ORCHID-793).
   const reused = decideGate(t.f, ref, { gate: "A", decision: "approved", waiveGold: "", confirmed: [reason] });
   expect(reused.waiveGold).toBe(reason);
 }, 30_000);
