@@ -100,7 +100,7 @@ test("Gate B and ops.md show what test runs measured: data and action credits, h
   const line = `${m.perRun} credits (${m.data} data + ${m.action} action), the mean of ${m.runs} completed test runs`;
   const text = flat(gw("show", "acme/gates").out);
   expect(text).toContain(line);
-  expect(text).toContain(`about ${m.perMonth} credits a month at the plan's`);
+  expect(text).toContain(`${m.perMonth} credits a month at the plan's`);
 
   // A cap a person set below what was measured is said at Gate B; it doesn't stop the play or ask for --accept-failed.
   const contract = join(playDir(t.f, ref), "contract.json");
@@ -276,7 +276,7 @@ test("gate.warnings has every line Gate B marks, and each planned step the draft
   const differences = report!.planGraph!.differences;
   const dropped = differences.flatMap((d) => /has node "(.+?)", which the draft does not build/.exec(d)?.[1] ?? []);
   expect(dropped.length).toBeGreaterThan(0);
-  for (const name of dropped) expect(warnings.filter((w) => w.includes(`"${name}": `)), name).toHaveLength(1);
+  for (const name of dropped) expect(warnings.filter((w) => w.includes(`"${name}". Build says: `)), name).toHaveLength(1);
   // The other differences stand in the details, all of them and whole.
   for (const d of differences.filter((x) => !x.includes("does not build"))) expect(summary.map((l) => l.trim())).toContain(`Δ ${d}`);
   expect(warnings).toEqual(gateWarnings(block));

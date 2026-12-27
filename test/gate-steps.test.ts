@@ -65,11 +65,11 @@ async function gateB(at: { before?: Partial<Record<string, () => void>>; build?:
   return ref;
 }
 const lines = (ref: Play) => gateBLines(gateBReport(t.f, loadPlay(t.f, ref))).map((l) => l.text);
-/** What Gate B says about steps under "when you approve": from the first that changed, or their heading, to the saves that wait for go-live. */
+/** What Gate B says about steps under "when you approve": from the first that changed, or their heading, to the section after it. */
 const stepLines = (ref: Play) => {
   const all = lines(ref).map((l) => l.trim());
   const from = all.findIndex((l) => /^(?:Changed since it was tested|Not proven by a test|Writes to real records in Clay's own Audiences)/.test(l));
-  return from < 0 ? [] : all.slice(from, all.findIndex((l) => l.startsWith("Starts by ")));
+  return from < 0 ? [] : all.slice(from, all.findIndex((l, i) => i > from && /^[A-Z][A-Z ,]+$/.test(l)));
 };
 /** The same lines once a person opens the review, which reads the draft in Clay again. */
 const opened = (ref: Play) => {

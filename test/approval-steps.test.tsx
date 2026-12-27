@@ -122,7 +122,7 @@ async function popup(replies: string[]): Promise<string> {
 
 async function board() {
   setup?.renderer.destroy();
-  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 60 }));
+  const s = (setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 180, height: 110 }));
   const frame = async () => {
     for (let i = 0; i < 3; i++) await s.renderOnce();
     return flat(s.captureCharFrame());

@@ -102,7 +102,7 @@ async function popup(): Promise<string> {
 }
 /** The board after `a`, its play's pane without borders or spaces. */
 async function board(): Promise<string> {
-  const s = await testRender(() => <App factory={t!.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 230, height: 90 });
+  const s = await testRender(() => <App factory={t!.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 230, height: 130 });
   const draw = async () => {
     for (let i = 0; i < 3; i++) await s.renderOnce();
     return s.captureCharFrame();

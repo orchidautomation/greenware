@@ -208,7 +208,7 @@ describe("the Now panel shows what the play's state needs, then the action", () 
   });
 });
 
-test.each([30, 80])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
+test.each([30, 130])("the board renders within 100×%i: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away", async (height) => {
   t = tempFactory({ gold: true });
   const ref = await atGateA();
   setup = await testRender(() => <App factory={t.f} refreshMs={60_000} links={false} actions={{ kick: () => {}, retry: () => {}, quit: () => {} }} />, { width: 100, height });

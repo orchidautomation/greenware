@@ -11,30 +11,30 @@ exports[`the board renders within 100×30: the Now panel's state shows, nothing 
 │  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (     █│
 │  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)          █│
 │                                        ││DOES                                                   █│
-│                                        ││  Weekly net-new lookalike accounts from recent closed-█│
-│                                        ││  won, approved by AEs before outreach                 █│
-│                                        ││  Starts: Weekly schedule over the closed-won-last-45-  │
-│                                        ││  days segment. Results: Audiences: pending_ae_review;  │
-│                                        ││  Rep task to seed AE                                   │
+│                                        ││  You asked for: "lookalikes off last 45 days of        │
+│                                        ││  closed-won"                                           │
+│                                        ││  The plan starts by: audience_scheduled, weekly,       │
+│                                        ││  segment "Closed-won last 45d"                         │
+│                                        ││  Its steps: Find similar companies · Suppression check │
+│                                        ││  · Hard ICP filters · Code: fit score · Fit >= 70 ·    │
+│                                        ││  Find buyers by persona (max 3) · Code: review card ·  │
+│                                        ││  Audiences: pending_ae_review · Rep task: seed AE ·    │
+│                                        ││  Run output: held:pending_ae_review · Audiences:       │
+│                                        ││  rejected                                              │
 │                                        ││ONCE LIVE                                               │
-│                                        ││  The plan names no step that sends or writes outside   │
-│                                        ││  Clay                                                  │
 │                                        ││  Reaches your own team: Rep task to seed AE.           │
-│                                        ││  Greenware can't tell yet what these steps do, so Gate │
-│                                        ││  B shows it from the draft: find similar companies,    │
-│                                        ││  cap 25 per seed; suppression_check; find contacts by  │
-│                                        ││  persona, max 3                                        │
-│                                        ││  After Gate B, Publish changes 1 setting:              │
-│                                        ││    Greenware can't tell yet whether it can be undone,  │
-│                                        ││    and Gate B says: switches the run mode from "test"  │
-│                                        ││    to "live"                                           │
-│                                        ││WHO                                                     │
+│                                        ││  These 4 steps may send or write outside Clay. The     │
+│                                        ││  plan doesn't declare that they don't:                 │
+│                                        ││    ! Step 10: Use the company ledger: this play's own  │
+│                                        ││    [GREENWARE] la-01: Status=held:pending_ae_review (  │
+│                                        ││    the review audience filters on it), the shared [    │
+│                                        ││    GREENWARE] Play Status receipt and the run receipt. │
 ╰────────────────────────────────────────╯╰────────────────────────────────────────────────────────╯
  j/k · h/l tabs · a approve · x reject · r retry · n idea · 1 2 3 views · q quit                    
 "
 `;
 
-exports[`the board renders within 100×80: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
+exports[`the board renders within 100×130: the Now panel's state shows, nothing runs off, and its next line is whole or a scroll away 1`] = `
 " greenware · gw 0.21.0 · twin  ◐ 0 running  ? 0 questions  ⛨ 1 at a gate  ✗ 0 stopped  ✓ 0 done     
  1 Board  2 Inbox (0)  3 Gates (1)                                                                  
 ╭─ Plays ────────────────────────────────╮╭─ acme/la-01 ───────────────────────────────────────────╮
@@ -45,23 +45,40 @@ exports[`the board renders within 100×80: the Now panel's state shows, nothing 
 │  ✓✓✓✓✓⛨······ Gate A · 6 of 12         ││Simulated Clay: nothing reaches a real workspace (      │
 │  0m · at Gate A · review and decide    ││workspace ws_demo, not confirmed by a person)           │
 │                                        ││DOES                                                    │
-│                                        ││  Weekly net-new lookalike accounts from recent closed- │
-│                                        ││  won, approved by AEs before outreach                  │
-│                                        ││  Starts: Weekly schedule over the closed-won-last-45-  │
-│                                        ││  days segment. Results: Audiences: pending_ae_review;  │
-│                                        ││  Rep task to seed AE                                   │
+│                                        ││  You asked for: "lookalikes off last 45 days of closed-│
+│                                        ││  won"                                                  │
+│                                        ││  The plan starts by: audience_scheduled, weekly,       │
+│                                        ││  segment "Closed-won last 45d"                         │
+│                                        ││  Its steps: Find similar companies · Suppression check │
+│                                        ││  · Hard ICP filters · Code: fit score · Fit >= 70 ·    │
+│                                        ││  Find buyers by persona (max 3) · Code: review card ·  │
+│                                        ││  Audiences: pending_ae_review · Rep task: seed AE · Run│
+│                                        ││  output: held:pending_ae_review · Audiences: rejected  │
 │                                        ││ONCE LIVE                                               │
-│                                        ││  The plan names no step that sends or writes outside   │
-│                                        ││  Clay                                                  │
 │                                        ││  Reaches your own team: Rep task to seed AE.           │
-│                                        ││  Greenware can't tell yet what these steps do, so Gate │
-│                                        ││  B shows it from the draft: find similar companies, cap│
-│                                        ││  25 per seed; suppression_check; find contacts by      │
-│                                        ││  persona, max 3                                        │
+│                                        ││  These 4 steps may send or write outside Clay. The plan│
+│                                        ││  doesn't declare that they don't:                      │
+│                                        ││    ! Step 10: Use the company ledger: this play's own [│
+│                                        ││    GREENWARE] la-01: Status=held:pending_ae_review (the│
+│                                        ││    review audience filters on it), the shared [        │
+│                                        ││    GREENWARE] Play Status receipt and the run receipt. │
+│                                        ││    Keep the review card and AE assignment on the task, │
+│                                        ││    not in record fields. Tests write run outputs only. │
+│                                        ││    The twin fixture models mode, run id and processed- │
+│                                        ││    at as supplied run inputs; a live build must verify │
+│                                        ││    their bindings. It is of a type Greenware doesn't   │
+│                                        ││    know                                                │
+│                                        ││    ! Step 2: find similar companies, cap 25 per seed.  │
+│                                        ││    It names no Clay action                             │
+│                                        ││    ! Step 4: suppression_check. It calls a function,   │
+│                                        ││    and Greenware can't see all it does                 │
+│                                        ││    ! Step 8: find contacts by persona, max 3. It names │
+│                                        ││    no Clay action                                      │
 │                                        ││  After Gate B, Publish changes 1 setting:              │
-│                                        ││    Greenware can't tell yet whether it can be undone,  │
-│                                        ││    and Gate B says: switches the run mode from "test"  │
-│                                        ││    to "live"                                           │
+│                                        ││    ! Greenware can't tell whether this can be undone:  │
+│                                        ││    switches the run mode of "Play settings" from "test"│
+│                                        ││    to "live". What a step sends stays out, and the plan│
+│                                        ││    leaves open what some do                            │
 │                                        ││WHO                                                     │
 │                                        ││  ! Clay has 3 records in audseg_closedwon45d (source); │
 │                                        ││  the plan expected ~40 seeds                           │
@@ -101,12 +118,45 @@ exports[`the board renders within 100×80: the Now panel's state shows, nothing 
 │                                        ││    research --comment "Qn: <your answer>"              │
 │                                        ││  Approving creates 6 fields and 1 saved audience in the│
 │                                        ││  client's Clay workspace                               │
+│                                        ││MORE                                                    │
+│                                        ││  Only in the details: the plan's steps that act, or    │
+│                                        ││  that Greenware can't judge, in full; what approving   │
+│                                        ││  creates; every count read in Clay; what Research      │
+│                                        ││  inferred, and nobody confirmed; what changes at go-   │
+│                                        ││  live, as golive.md writes it; how Greenware first read│
+│                                        ││  your idea, before the plan; the goal, as spec.md      │
+│                                        ││  writes it; the planner's notes on cost (plan.md). To  │
+│                                        ││  read them: gw show acme/la-01 --details               │
 │                                        ││                                                        │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A --expect           │
 │                                        ││########################################################│
 │                                        ││########                                                │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
+│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

@@ -310,7 +310,7 @@ test("Gate B says how many records it reaches now, and a month costs what that m
   expect(b.sections.find((s) => s.id === "who")!.lines[0]).toEqual({ severity: "warn", text: 'It reaches 106 records now, in "New signups"; the plan expected ~5' });
   expect(b.sections.find((s) => s.id === "cost")!.lines.slice(0, 2)).toEqual([
     { severity: "info", text: "A run costs 14 credits (5 data + 9 action), the mean of 3 completed test runs" },
-    { severity: "warn", text: "A month: about 2,968 credits for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
+    { severity: "warn", text: "Monthly: about 2,968 credits for the 106 records it reaches now. The plan's own number, for about 5: 140 credits a month at the plan's 10 runs a month" },
   ]);
 });
 

@@ -189,7 +189,7 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
     /** The play and its client, what it does, the cost and what approving does. */
     const stays = () => {
       const now = p.shown().replace(/\s+/g, " ");
-      for (const text of ["Gate A · acme/p-01 · Acme", "Weekly net-new lookalike accounts", "About 40 credits a run", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
+      for (const text of ["Gate A · acme/p-01 · Acme", "You asked for: \"lookalikes", "About 40 credits a run", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
       return now;
     };
     await toApprove(p);
@@ -202,12 +202,13 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
       stays();
       if (++pages > 20) throw new Error("the top is never reached");
     }
-    expect(p.shown()).toContain("DOES"); // the review's first lines
+    const TOP = "Simulated Clay: nothing reaches a real workspace"; // the review's first lines
+    expect(p.shown()).toContain(TOP);
     expect(p.shown()).toMatch(/↓ \d+ below: Enter/);
     p.type("\r");
     await p.says("\u001b[2J");
     await p.says(PROMPT);
-    expect(stays()).not.toContain("DOES");
+    expect(stays()).not.toContain(TOP);
     p.type("d\r"); // the details, and back
     await p.says("\u001b[2J");
     await p.says(PROMPT);
@@ -233,7 +234,7 @@ test("gates: Gate B on a small screen keeps the cost and what gets published bes
   expect((await advance(t.f, ref, { runner: new ScriptedRunner("lookalikes") })).stage).toBe("gate_b");
   const p = popup("gates", 68, 19);
   await toApprove(p);
-  for (const text of ["Gate B · acme/p-01 · Acme", "All 4 checks passed", "A run costs ", "Switches the workflow from test to live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
+  for (const text of ["Gate B · acme/p-01 · Acme", "All 4 checks passed", "A run costs ", "Can't be undone once live: 1 change at go-live", " more lines above: u, then Enter"]) expect(p.shown().replace(/\s+/g, " ")).toContain(text);
   p.type("\u001b");
   expect(await p.ended()).toBe(0);
   expect(loadPlay(t.f, ref).stage).toBe("gate_b");
@@ -358,7 +359,7 @@ async function warnedAtGateB(): Promise<void> {
 /** What a person has to see beside a prompt that approves, in 40 columns and 12 rows. */
 const inSight = (p: ReturnType<typeof popup>, more: string[]) => {
   const flat = (x: string) => x.replace(/\s+/g, ""); // a word may be cut in two at the edge
-  for (const text of ["Gate B · acme/p-01 · Acme", "NOT PROVEN: 4 of 34 checks passed", "A run costs ", "Over a cost limit a person set: A99", "Switches the workflow from test", ...more]) expect(flat(p.shown())).toContain(flat(text));
+  for (const text of ["Gate B · acme/p-01 · Acme", "NOT PROVEN: 4 of 34 checks passed", "A run costs ", "Over a cost limit a person set: A99", "Can't be undone once live", ...more]) expect(flat(p.shown())).toContain(flat(text));
 };
 const CHOICES = ["as is", "[r]eject", "[c]ancel › "];
 

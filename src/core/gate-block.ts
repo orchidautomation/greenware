@@ -138,7 +138,7 @@ const unshown = (x: { missing?: string[] }): BlockLine[] => (x.missing ?? []).ma
 
 /** Points at everything that is only in the details, so nothing is there without a word here. */
 const more = (ref: string, details: GateSection[]): GateSection[] =>
-  (ref && details.length ? section("more", "MORE", [line(`gw show ${ref} --details adds: ${[...new Set(details.map((d) => stop(d.title).replace(/^(?=[A-Z][a-z])./, (c) => c.toLowerCase())))].join("; ")}`, "dim")]) : []);
+  (ref && details.length ? section("more", "MORE", [line(`Only in the details: ${[...new Set(details.map((d) => stop(d.title).replace(/^(?=[A-Z][a-z])./, (c) => c.toLowerCase())))].join("; ")}. To read them: gw show ${ref} --details`, "dim")]) : []);
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Gate A
@@ -588,8 +588,8 @@ function costAtB(x: GateBFacts): BlockLine[] {
   const known = (x.people ?? []).filter((p) => p.now !== null).reduce((n, p) => n + p.now!, 0);
   return [
     line(/^not /.test(run!) ? run!.replace(/^n/, "N") : `A run ${at} ${run}`),
-    ...(g && month ? [line(`A month: about ${number(Math.round(perMonth!))} credits for the ${records(g.now)} ${x.people!.some((p) => p.last) ? "last counted" : "it reaches now"}. The plan's own number, for about ${number(Math.round(g.planned))}: ${month.replace(/^about /, "")}`, far(g.now, String(g.planned)) && g.now > g.planned ? "warn" : "info")]
-      : month ? [line(`A month: ${month}${known ? `. Its audience holds ${records(known)}, and the plan gives no number to compare that with, so what a month costs at that size isn't known` : ""}`)] : []),
+    ...(g && month ? [line(`Monthly: about ${number(Math.round(perMonth!))} credits for the ${records(g.now)} ${x.people!.some((p) => p.last) ? "last counted" : "it reaches now"}. The plan's own number, for about ${number(Math.round(g.planned))}: ${month.replace(/^about /, "")}`, far(g.now, String(g.planned)) && g.now > g.planned ? "warn" : "info")]
+      : month ? [line(`Monthly: ${month}${known ? `. Its audience holds ${records(known)}, and the plan gives no number to compare that with, so what a month costs at that size isn't known` : ""}`)] : []),
     ...(x.cost.estimate ? [line(`Clay's estimate, which no test checked: ${x.cost.estimate}`)] : []),
     ...costAtLive(x.goLive.changes, x.measured && { total: x.measured.total, perMonth }),
     line(`Tests used ${x.cost.spent}`), ...(x.cost.others ? [line(`Not counted: ${x.cost.others}`)] : []),
