@@ -1752,7 +1752,7 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry`, which refuses until then. If you can't tell, leave it: the play waits and nothing is sent |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
-| `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |
+| `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was. One that was `blocked` at Publish is tried again at once |
 | `gw show` warns that a Clay call **started and never answered** | `gw` was killed mid-call, and Clay may have done the work and spent credits. Check it in Clay, then record what you found once: `gw client resolve-call <client> <call-id> "<happened or did-not-happen>"` (the warning prints the id and the command). The warning and the `gw doctor` note go away; the ledger keeps both lines. See [troubleshooting](/reference/troubleshooting#clay-call-started-and-never-answered-gw-show-gw-doctor) |
 
 ### When a play waits by itself
