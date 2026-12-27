@@ -8,9 +8,8 @@ import { isntOnCompany } from "../src/core/audience-roles.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { gateReviewLines } from "../src/core/review.ts";
 import { and, aud, company, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(120_000);
 const undo: Array<() => void> = [];
@@ -50,7 +49,7 @@ test("a map read from another workspace, or that doesn't say which, is no map: n
     expect(mapElsewhere(f, "acme")).toContain(why);
     prepareStageContext(f, loadPlay(f, ref));
     expect([existsSync(join(context, "audience-map.json")), existsSync(join(context, "audience-map.md"))]).toEqual([false, false]);
-    for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).filter((l) => l.text.includes(why) || l.text.includes("acme/p-live (published)")).map((l) => l.tone)).toEqual(["warn", "warn"]);
+    for (const gate of ["A", "B"] as const) expect(gateText(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).filter((l) => l.text.includes(why) || l.text.includes("acme/p-live (published)")).map((l) => l.tone)).toEqual(["warn", "warn"]);
     expect(mapElsewhere(f, "acme")).toContain("A plan still leaves out whoever it names itself");
   }
   const log = console.log;
@@ -100,7 +99,7 @@ test("a first reading goes on only from values at most 10 minutes old, shows whe
     return times(from);
   };
   const ref = createPlay(f, "acme", "write to people", { id: "p-01" });
-  const dates = () => [part.section(f, "acme")!.facts.find((x) => x.key === "read_at")!.says, ...(["A", "B"] as const).map((gate) => gateReviewLines(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).find((l) => l.text.includes("read from Clay on") || l.text.includes("Clay was read for it on"))!.text)];
+  const dates = () => [part.section(f, "acme")!.facts.find((x) => x.key === "read_at")!.says, ...(["A", "B"] as const).map((gate) => gateText(f, { ...loadPlay(f, ref), deliverable: "workflow" }, gate).find((l) => l.text.includes("read from Clay on") || l.text.includes("Clay was read for it on"))!.text)];
   expect(await goesOn(ago(11))).toBe(1);
   // From the future is no age at all.
   expect(await goesOn(ago(-60))).toBe(1);

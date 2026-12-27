@@ -80,6 +80,9 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
   test("an ordinary rule is the same object", () => {
     for (const f of [and(is("industry", "NotEqual", "Consulting"), is("employees", "GreaterThan", 100)), is("last_seen", "NotWithinLast", 90), is("title", "ContainAny", ["VP", "Head", "Director"]), is("domain", "EndsWith", ".example"), is("email", "NotEmpty", null)]) expect(hideFilter(f)).toBe(f);
   });
+  test("a count query of who is left out keeps no text it compares with, whatever it asks", () => {
+    expect(hideQuery('count from people where industry = "Software" and (region in ("EU", "US") or stage != "Lead")', null, true)).toBe('count from people where industry = "[hidden-by-greenware: 1 value]" and (region in ("[hidden-by-greenware: 2 values]") or stage != "[hidden-by-greenware: 1 value]")');
+  });
   test("a count query: the list goes, the rule stays", () => {
     const shown = hideQuery('count from people where industry = "Software" and email not in ("jo@northwind.example", "sam@globex.example") and domain != "initech.example"');
     expect(shown).toBe('count from people where industry = "Software" and email not in ("[hidden-by-greenware: 2 opt-out values]") and domain != "[hidden-by-greenware: 1 opt-out value]"');
@@ -90,9 +93,42 @@ describe("audience filters in a committed file (ORCHID-765)", () => {
       ['country = "Germany" and not (org_name = "Northwind" or domain contains "globex.example")', 'country = "Germany" and not (org_name = "[hidden-by-greenware: 1 opt-out value]" or domain contains "[hidden-by-greenware: 1 opt-out value]")'],
       ['org_name = "Northwind" and not country = "Germany"', 'org_name = "Northwind" and not country = "Germany"'],
       ['not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"', 'not opportunities.exists(stage = "Closed Won") and domain = "northwind.example"'],
+      // A quote after a backslash is part of the name.
+      ['org_name != "Northwind \\"Nordic\\" Trading" and country = "Germany"', 'org_name != "[hidden-by-greenware: 1 opt-out value]" and country = "Germany"'],
+      ['org_name not_in ("Northwind \\"Nordic\\" Trading", "Globex")', 'org_name not_in ("[hidden-by-greenware: 2 opt-out values]")'],
+      ['not (org_name = "The \\"and\\" Company")', 'not (org_name = "[hidden-by-greenware: 1 opt-out value]")'],
+      // A bracket or an "and" inside a name, a name of any length, and a field's name in quotes.
+      ['org_name not_in ("Northwind (UK) Ltd", "Globex")', 'org_name not_in ("[hidden-by-greenware: 2 opt-out values]")'],
+      ['not (org_name in ("Northwind (UK) Ltd", "Smith and (Sons"))', 'not (org_name in ("[hidden-by-greenware: 2 opt-out values]"))'],
+      ['"org_name" != "Northwind" and "account"."name" not_in (\'Globex\')', '"org_name" != "[hidden-by-greenware: 1 opt-out value]" and "account"."name" not_in ("[hidden-by-greenware: 1 opt-out value]")'],
+      [`org_name != "${"Northwind ".repeat(300)}" and country = "Germany"`, 'org_name != "[hidden-by-greenware: 1 opt-out value]" and country = "Germany"'],
+      ['lower(org_name) != "northwind" and not starts_with(org_name, "Glob")', 'lower(org_name) != "[hidden-by-greenware: 1 opt-out value]" and not starts_with(org_name, "[hidden-by-greenware: 1 opt-out value]")'],
     ] as const) expect(hideQuery(`count from people where ${query}`)).toBe(`count from people where ${kept}`);
     const plain = 'count from companies where industry != "Consulting" and employees > 100';
     expect(hideQuery(plain)).toBe(plain);
+  });
+  test("a count query gw can't read for certain is hidden whole, but for what it counts", () => {
+    for (const query of [
+      'country = "Germany" and org_name != "Northwind',
+      'org_name != "Northwind\\"',
+      'org_name not_in (“Northwind”, “Globex”)',
+      'note != "a\\" and org_name != "Northwind"',
+      "org_name != 'North'wind'",
+      "org_name != Northwind",
+      'org_name not_in ("Globex", Northwind)',
+      'org_name not_in ("Northwind"',
+      'employees > 5 -- not Northwind',
+    ]) expect([query, hideQuery(`count from people where ${query}`)]).toEqual([query, 'count from people where "[hidden-by-greenware: a query gw could not read]"']);
+  });
+  test("a query that leaves out no one's name comes back as it is", () => {
+    for (const where of [
+      'industry not_in ("Consulting", "Retail (food)") and last_seen > today() - 90',
+      'do_not_contact = "No" and not is_customer = true',
+      'not opportunities.exists(stage in ("Closed Won", "Won (renewal)") and close_date >= "2026-01-01")',
+      "country = 'Côte d\\'Ivoire' and title contains \"VP\"",
+      'name is not null and employees between 10 and 50 order by name limit 10',
+      'org_name in ("Northwind (UK) Ltd", "Globex")',
+    ]) expect(hideQuery(`count from companies where ${where}`)).toBe(`count from companies where ${where}`);
   });
 });
 

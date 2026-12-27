@@ -6,12 +6,12 @@ import { audienceMapWarnings, audiencesPart, loadAudienceMap, recheckAudienceMap
 import { type Factory, loadClient } from "../src/core/factory.ts";
 import { signRecord } from "../src/core/integrity.ts";
 import { planLeavesOut } from "../src/core/leaves-out.ts";
-import { gateReviewLines, playsWithoutOptOuts } from "../src/core/review.ts";
+import { playsWithoutOptOuts } from "../src/core/review.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
 import { readWorkspaceFacts, rereadAudiences } from "../src/core/workspace.ts";
 import { settledSays, standing } from "../src/core/audience-opt-outs.ts";
 import { and, aud, company, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 
@@ -97,8 +97,8 @@ describe("no reading of Clay lets anybody back in without saying so first", () =
     await recheckAudienceMap(f, "acme", {});
     expect(lines(f)[0]!.says).toStartWith("Never contact: 10 people you agreed to leave out no longer are");
     const state = { ...createPlay(f, "acme", "x", { id: "p-01" }), deliverable: "workflow" as const };
-    for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, state, gate).find((l) => l.text.startsWith("Audience map:"))).toMatchObject({ text: expect.stringContaining("10 people you agreed to leave out no longer are"), tone: "bad" });
-    expect(gateReviewLines(f, state, "A").some((l) => l.text.includes("left out as before"))).toBe(false);
+    for (const gate of ["A", "B"] as const) expect(gateText(f, state, gate).find((l) => l.text.startsWith("Audience map:"))).toMatchObject({ text: expect.stringContaining("10 people you agreed to leave out no longer are"), tone: "bad" });
+    expect(gateText(f, state, "A").some((l) => l.text.includes("left out as before"))).toBe(false);
     await recheckAudienceMap(f, "acme", {});
     expect(first(f)).toContain("10 people you agreed to leave out no longer are");
     accept(f);

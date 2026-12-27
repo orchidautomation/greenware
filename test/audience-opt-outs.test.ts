@@ -8,16 +8,14 @@ import { audienceMapCommand } from "../src/cli/audience-map.ts";
 import { audienceMapNotes, audienceMapWarnings, audiencesPart, fieldValues, loadAudienceMap, recheckAudienceMap } from "../src/core/audience-map.ts";
 import { covers, type FieldNames } from "../src/core/audience-roles.ts";
 import { type Factory, FactoryError, loadClient } from "../src/core/factory.ts";
-
 import { planLeavesOut } from "../src/core/leaves-out.ts";
-import { gateReviewLines, notLeftOutLines, playsWithoutOptOuts } from "../src/core/review.ts";
+import { notLeftOutLines, playsWithoutOptOuts } from "../src/core/review.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-
 import { saysOptOut } from "../src/core/opt-out-words.ts";
 import { asksHalf, audienceItem, fieldItem, itemKey, keptValues, namedForIt, optOutEntries, optOutLines, optOutNote, optOutWarnings, overHalf, settledSays, settleOptOuts, standing, unshownFields } from "../src/core/audience-opt-outs.ts";
 import type { OptOutItem, OptOuts, OptOutValue } from "../src/core/schemas.ts";
 import { and, aud, company, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 
@@ -982,7 +980,7 @@ describe("a value added after the answer", () => {
       const live = planned(f, "p-live", "document", true);
       const built = planned(f, "p-built", "build");
       const waiting = planned(f, "p-wait", "gate_a");
-      for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, waiting, gate).filter((l) => l.text === `Audience map: ${TODAY}`)).toEqual([{ text: `Audience map: ${TODAY}`, tone: "warn" }]);
+      for (const gate of ["A", "B"] as const) expect(gateText(f, waiting, gate).filter((l) => l.text === `Audience map: ${TODAY}`)).toEqual([{ text: `Audience map: ${TODAY}`, tone: "warn" }]);
       expect((await printed(f)).text).not.toContain("still sending");
       // The next reading finds the value: what doesn't leave it out is named before anybody has answered.
       clay.edit(dnc);
@@ -992,7 +990,7 @@ describe("a value added after the answer", () => {
       const { text } = await printed(f);
       expect(text).toContain("Published and still sending to people who opted out, because what was published doesn't leave them all out: acme/p-live.");
       expect(text).toContain("Past Gate A with a plan that doesn't leave out everyone who opted out: acme/p-built.");
-      const at = gateReviewLines(f, waiting, "A").map((l) => l.text).join("\n");
+      const at = gateText(f, waiting, "A").map((l) => l.text).join("\n");
       expect(at).toContain("doesn't leave them all out: acme/p-live.");
       expect(at).toContain("everyone who opted out: acme/p-built.");
       for (const play of [live, built]) expect(owes(f, play).map((l) => l.text).join(" ")).toContain("this plan doesn't leave out never contact: 14 people");
@@ -1081,7 +1079,7 @@ test("opt-outs agreed after a play was built are named at Gate B, and when they 
   const dir = playDir(f, play);
   writeFileSync(join(dir, "plan.md"), "# Plan\n\n## Audiences\n\n| Role | Audience |\n|---|---|\n");
   const state = { ...loadPlay(f, play), deliverable: "workflow" as const };
-  const at = (gate: "A" | "B") => gateReviewLines(f, state, gate).filter((l) => l.text.includes("doesn't leave out never contact"));
+  const at = (gate: "A" | "B") => gateText(f, state, gate).filter((l) => l.text.includes("doesn't leave out never contact"));
   accept(f);
   for (const gate of ["A", "B"] as const) {
     expect(at(gate)).toEqual([{ text: expect.stringContaining(`this plan doesn't leave out never contact: 4 people. To leave them out: gw reject acme/p-01 --gate ${gate} --to plan --comment "leave out never_contact"`), tone: "warn" }]);
@@ -1089,7 +1087,7 @@ test("opt-outs agreed after a play was built are named at Gate B, and when they 
   }
   expect(notLeftOutLines(f, { ...state, deliverable: "function" as never }, "B")).toEqual([]);
   // Both gates say how old what they say is, once; it is no warning.
-  for (const gate of ["A", "B"] as const) expect(gateReviewLines(f, state, gate).filter((l) => l.text.includes("Clay was read for it on"))).toEqual([{ text: expect.stringMatching(/^Audience map: Clay was read for it on \d{4}-\d\d-\d\d at \d\d:\d\d UTC$/), tone: "dim" }]);
+  for (const gate of ["A", "B"] as const) expect(gateText(f, state, gate).filter((l) => l.text.includes("Clay was read for it on"))).toEqual([{ text: expect.stringMatching(/^Audience map: Clay was read for it on \d{4}-\d\d-\d\d at \d\d:\d\d UTC$/), tone: "dim" }]);
 
   savePlay(f, state);
   const agree = (answer: string) => printed(f, { accept: true, expect: audiencesPart.section(f, "acme")!.hash, set: [`never_contact=${answer}`] });
@@ -1121,7 +1119,7 @@ test("a field that couldn't be read to its end is a quiet line where a plan is a
   expect(audienceMapWarnings(map(f))).toEqual([]);
   expect(audienceMapNotes(map(f)).join(" ")).toContain('Not all values of the field "Bio" could be read');
   const play = createPlay(f, "acme", "x", { id: "p-01" });
-  const said = gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map: Not all"));
+  const said = gateText(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map: Not all"));
   expect(said.map((l) => l.tone)).toEqual(["dim"]);
 });
 

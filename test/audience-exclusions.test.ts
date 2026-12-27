@@ -7,12 +7,11 @@ import { audienceMapMarkdown, audiencesPart as part, loadAudienceMap, recheckAud
 import { cutKeys, fieldTag, markOf, optOutName } from "../src/core/audience-roles.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { createPlay, loadPlay, playDir, savePlay } from "../src/core/play.ts";
-import { gateReviewLines } from "../src/core/review.ts";
 import type { AudienceMap } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { and, aud, company, deal, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
 import { page, runs } from "./exclusion-cases.ts";
-import { factoryAtGateA, tempFactory } from "./helpers.ts";
+import { factoryAtGateA, gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 
@@ -124,7 +123,7 @@ function gate(f: Factory, audiences: unknown[] = []): string[] {
   writeFileSync(join(playDir(f, ref), "prereqs.json"), JSON.stringify({ audiences }));
   const play = { ...loadPlay(f, ref), stage: "gate_a" as const, deliverable: "workflow" as const };
   savePlay(f, play);
-  return gateReviewLines(f, play, "A").map((l) => l.text).filter((x) => x.startsWith("Audience map:"));
+  return gateText(f, play, "A").map((l) => l.text).filter((x) => x.startsWith("Audience map:"));
 }
 
 describe("after the yes", () => {
@@ -268,7 +267,7 @@ describe("what a plan owes the map", () => {
     };
     const errors = () => validateStage("plan", dir, f.config);
     const owed = () => errors().filter((e) => e.includes("audience map"));
-    const shown = () => gateReviewLines(f, loadPlay(f, ref), "A").map((l) => l.text).filter((x) => /this plan|this play may/.test(x));
+    const shown = () => gateText(f, loadPlay(f, ref), "A").map((l) => l.text).filter((x) => /this plan|this play may/.test(x));
     return { f, setMap, edit, put, owed, errors, shown };
   }
   /** A suppression audience as a plan has to have it: in prereqs.json, and in a row of plan.md. */
@@ -403,7 +402,7 @@ describe("what Clay refuses, in any group", () => {
       x.fields.deals = [];
     });
     await recheckAudienceMap(f, "acme", {});
-    const lines = gateReviewLines(f, loadPlay(f, play), "B").filter((l) => l.text.startsWith("Audience map:"));
+    const lines = gateText(f, loadPlay(f, play), "B").filter((l) => l.text.startsWith("Audience map:"));
     expect(lines.slice(0, 2).map((l) => [l.tone, l.text])).toEqual([
       ["bad", expect.stringContaining('Audience map: Customers: 8 companies you agreed to leave out no longer are: the field "Active Customer" (8 companies) is no longer in Clay, so it leaves nobody out. ')],
       ["bad", expect.stringContaining("Audience map: Open deals: 3 companies you agreed to leave out no longer are: ")],

@@ -5,8 +5,9 @@ import { headline, termWidth, truncate, wrap, wrapHanging } from "../cli/format.
 import { cutShortLine, humanNext, statusCell } from "../cli/views.ts";
 import { playNow } from "../core/confirmed.ts";
 import { gateReplan } from "../core/gate-replan.ts";
+import { gateBNeeds } from "../core/owed.ts";
 import { isHeld } from "../core/hold.ts";
-import { nextStep } from "../core/next.ts";
+import { nextStep, publishNeeds } from "../core/next.ts";
 import { advance, inspectRun, PlayBusyError, recoverInterrupted, RunSupersededError } from "../core/engine.ts";
 import { existsSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -22,9 +23,11 @@ import { FactoryError } from "../core/fsutil.ts";
 import { askingNow, assumedAnswers, changeAssumed, loadQuestions, openQuestions, personAnswers } from "../core/questions.ts";
 import type { PlayState } from "../core/schemas.ts";
 import type { AgentStatus, Herdr } from "./cli.ts";
-import { creditEstimate, creditsShort, spentCredits } from "../core/credits.ts";
-import { pendingRulings } from "../core/gates.ts";
-import { gateReviewFiles, gateReviewLines } from "../core/review.ts";
+import { creditEstimate, spentCredits } from "../core/credits.ts";
+import { runCost } from "../core/run-cost.ts";
+import { gateBlock } from "../core/gate-block.ts";
+import { gateLines, gateRows } from "../cli/gate-view.ts";
+import { gateReviewFiles } from "../core/review.ts";
 import { buildFixableFindings, noBuildLoopLeft, stoppedOn } from "../core/checks.ts";
 import { hyperlink, playUrl } from "./chrome.ts";
 import { ChromeReporter } from "./reporter.ts";
@@ -48,7 +51,7 @@ export function creditsToken(estimated: number | null | undefined, atLeast = fal
   return estimated === null || estimated === undefined ? "?" : `${atLeast ? "≥" : ""}${Math.round(estimated * 10) / 10}`;
 }
 
-/** perRun: the engine's per-run cost for a gate message (`creditsShort`), e.g. "~18/run (7 data + 11 action)". */
+/** perRun: the engine's per-run cost for a gate message (`runCost`), e.g. "~18/run (7 data + 11 action)". */
 export function attentionFor(play: PlayState, openCount: number, perRun?: string): Attention {
   if (play.attention) return { state: "blocked", message: play.attention };
   switch (play.status) {
@@ -160,14 +163,17 @@ function localTime(ts: string): string {
 }
 
 /** What the person should know right now, in one or two sentences. `died`: why nobody runs a play that says it runs. */
-function nowLines(play: PlayState, open: number, maestro: boolean, died?: string): string[] {
+function nowLines(f: Factory, play: PlayState, open: number, maestro: boolean, died?: string): string[] {
   const title = stageDef(play.stage).title;
   if (died) return [cutShortLine(play), `Why: ${died}.`];
   switch (play.status) {
     case "running":
       return [`${title} is running.${play.attention ? "" : " Nothing needed from you."}`];
-    case "ready":
+    case "ready": {
+      const needs = publishNeeds(f, play);
+      if (needs) return [`${title} waits for you: ${headline(needs, 160)}.`];
       return [`${pendingWait(play) ? play.statusMessage : `${title} is next.`}${play.attention ? "" : " Nothing needed from you."}`];
+    }
     case "waiting_human":
       if (isHeld(play)) return [play.statusMessage ?? "Which client is it for?", "What it needs is in gw show."];
       if (play.stage === "plan") return [headline(play.statusMessage ?? "Plan is waiting for a suppression list.", 120)];
@@ -244,10 +250,10 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   // A gate its approval would refuse reads "replan needed", in red: there's nothing to review (ORCHID-565/569).
   const replan = gateReplan(f, play);
   const tone = replan || died || ["manual", "blocked"].includes(play.status) ? c.red : ["waiting_human", "gate"].includes(play.status) ? c.yellow : c.green;
-  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run)}`)}${c.reset}`);
+  top.push("", `${tone}${one(`${glyph} ${stageDef(play.stage).title} · ${statusCell(play, replan, run, gateBNeeds(f, play)?.short)}`)}${c.reset}`);
   const priced = creditEstimate(f, play);
   const { total: spent, assumed: unshown } = spentCredits(f, play);
-  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, priced?.total == null ? "cost per run not known yet" : `cost ${creditsShort(priced)}`, `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
+  const facts = [play.blueprint ? `blueprint ${play.blueprint}` : null, runCost(priced) ? `cost ${runCost(priced)}` : "cost per run not known yet", `${spent} credit${spent === 1 ? "" : "s"} spent${unshown ? ` (${unshown} assumed)` : ""}`].filter(Boolean).join(" · ");
   top.push(...wrapHanging(facts, width).map((l) => `${c.dim}${l}${c.reset}`));
 
   const questions = loadQuestions(f, play);
@@ -259,7 +265,7 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
   const assumedCount = `${plural(assumed.length, "assumed answer")} (${byAgent} by the agent, ${plural(assumed.length - byAgent, "default")})`;
   const change = changeAssumed(f, play);
   const now: string[] = ["", `${c.bold}Now${c.reset}`];
-  for (const l of nowLines(play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
+  for (const l of nowLines(f, play, open.length, maestro, died)) now.push(...wrap(l, width, "  "));
   // Whole: it may end with what to do.
   if (play.attention) now.push(...wrap(`! ${play.attention}`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`));
   const step = humanNext(play, nextStep(f, play));
@@ -318,13 +324,8 @@ export function renderPlay(f: Factory, play: PlayState, opts: { color?: boolean;
     const g = stageDef(play.stage).gate!;
     const tones = { heading: c.bold, dim: c.dim, good: c.green, bad: c.red, warn: c.yellow } as const;
     const r = ["", `${c.bold}Gate ${g}${c.reset} ${c.dim}${truncate(`review ${gateReviewFiles(f, play, g).join(", ")}`, width - 8)}${c.reset}`];
-    // A line is cut to the width here, so the plan's text about a declared stop is only named, never shown in part.
-    for (const l of gateReviewLines(f, play, g, null, { planLines: 0 })) r.push(`${l.tone ? tones[l.tone] : ""}${one(l.text, "  ")}${l.tone ? c.reset : ""}`);
-    const pending = g === "A" ? pendingRulings(f, play) : { needsRuling: null, blocked: [] as Array<{ key: string; need: string }> };
-    if (pending.needsRuling) r.push(`  ${c.yellow}The planner needs your ruling${c.reset} ${c.dim}(needs-ruling.md)${c.reset}`);
-    for (const b of pending.blocked) r.push(`  ${c.red}✗${c.reset} ${truncate(`${b.key}: ${b.need}`, width - 4)}`);
-    // Approving builds on the assumed answers: say how many, and how to change one, without listing them.
-    if (assumed.length && change) r.push(...wrap(`${assumedCount} · change one:`, width, "  ").map((l) => `${c.yellow}${l}${c.reset}`), `    ${change}`);
+    // The block's title is this section's.
+    for (const l of gateRows(gateLines(gateBlock(f, play, g)).slice(1), width - 2)) r.push(`${l.tone ? tones[l.tone] : ""}  ${l.text}${l.tone ? c.reset : ""}`);
     sections.push({ lines: r, more: `gw show ${ref}`, unit: "line" });
   }
   const activity: string[] = [];
@@ -457,7 +458,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
     mail?.read(maestroMessage(f, said, open));
     const priced = creditEstimate(f, play);
     // A gate or a question is still what the play needs first; the wait matters once the next stage could start.
-    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, priced ? creditsShort(priced) : undefined);
+    const own: Attention = driving && reloadWaits && play.status === "ready" ? { state: "blocked", message: reloadWaitsFor(reloadWaits.file) } : attentionFor(said, open, runCost(priced) ?? undefined);
     // Claude Code's sign-in and trust screens look idle to Herdr, and the maestro can't say anything before them.
     const att: Attention = mail?.held && mail.needsPerson && own.state !== "blocked" ? { state: "blocked", message: mail.held } : own;
     chrome?.tick(said, att, creditsToken(priced?.total, priced?.atLeast), n);

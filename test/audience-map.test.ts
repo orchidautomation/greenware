@@ -12,14 +12,13 @@ import { advance } from "../src/core/engine.ts";
 import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { prepareStageContext } from "../src/core/context.ts";
 import { createPlay, loadPlay, readEvents, savePlay } from "../src/core/play.ts";
-import { gateReviewLines } from "../src/core/review.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import type { AudienceRecipe } from "../src/core/schemas.ts";
 import { loadStandards, setStandard } from "../src/core/standards.ts";
 import { readSuppressionCsv, saveSuppressionList } from "../src/core/suppression.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { and, aud, company, deal, type FakeClay, fakeWorkspace, type FakeWorkspace, messyWorkspace, person, typedDeals } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 
@@ -502,7 +501,7 @@ describe("what isn't known", () => {
     expect(() => accept(f, { customers: "yes" })).toThrow("there is nothing to say yes to");
 
     const play = createPlay(f, "acme", "x", { id: "p-01" });
-    const shown = () => gateReviewLines(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:") && !l.text.includes("Clay was read for it on"));
+    const shown = () => gateText(f, { ...loadPlay(f, play), deliverable: "workflow" }, "A").filter((l) => l.text.startsWith("Audience map:") && !l.text.includes("Clay was read for it on"));
     expect(shown()).toEqual([
       { text: "Audience map: Opt-outs aren't settled: nobody has said yet which of the client's 1 saved audience and 8 fields say that somebody must not be contacted. Until then Greenware leaves out whoever is (nobody today) on the 2 that say so (gw client audience map acme)", tone: "warn" },
       { text: "Audience map: Who is already a customer isn't known: no saved audience, field or won deal says who is a customer: nobody is on the list where \"Active Customer\" is true (gw client audience map acme)", tone: "warn" },

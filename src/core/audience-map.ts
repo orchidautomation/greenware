@@ -1649,7 +1649,7 @@ const ownLines = (map: AudienceMap) => (map.optOuts ? map.entries.filter((e) => 
 function sectionOf(map: AudienceMap): SheetSection {
   const shown = shownBy(map);
   if (map.away) {
-    const gap = (key: string, says: string): SheetFact => ({ key, says, evidence: "audience-map.json counts its values and doesn't hold them", state: "gap", asOf: map.oldest ?? map.collectedAt });
+    const gap = (key: string, says: string): SheetFact => ({ key, says, evidence: unreadable(map) ? UNREADABLE : "audience-map.json counts its values and doesn't hold them", state: "gap", asOf: map.oldest ?? map.collectedAt });
     return { id: "audiences", title: "Audiences", hash: codeOf(shown), facts: [gap("never_contact", `${awaySays(map)}.`), ...map.entries.filter((e) => !neverKey(e.key)).map((e) => gap(e.key, `${e.title}: not known here either.`))] };
   }
   // The filters and records behind a line aren't in its words, so a page made of these covers them by their code.

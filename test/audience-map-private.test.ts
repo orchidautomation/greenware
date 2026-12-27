@@ -10,11 +10,12 @@ import { type Factory, loadClient, loadFactory } from "../src/core/factory.ts";
 import { ensureSigningKey } from "../src/core/integrity.ts";
 import { leavesOutKept, planLeavesOut, publishedApplies, savedNow } from "../src/core/leaves-out.ts";
 import { appendEvent, createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
-import { gateInShort, gateReviewLines, playsWithoutOptOuts } from "../src/core/review.ts";
+import { gateBlock } from "../src/core/gate-block.ts";
+import { playsWithoutOptOuts } from "../src/core/review.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { readWorkspaceFacts, refreshWorkspace } from "../src/core/workspace.ts";
 import { and, aud, company, deal, fakeWorkspace, type FakeWorkspace, messyWorkspace, person } from "./fake-workspace.ts";
-import { tempFactory } from "./helpers.ts";
+import { gateText, tempFactory } from "./helpers.ts";
 
 setDefaultTimeout(180_000);
 const undo: Array<() => void> = [];
@@ -107,7 +108,7 @@ function play(f: Factory, id = "p-01"): PlayRef {
   return ref;
 }
 const publish = (f: Factory, ref: PlayRef) => writeFileSync(join(playDir(f, ref), "published.json"), JSON.stringify({ ...leavesOutKept(f, ref), publishedAt: new Date().toISOString() }));
-const gate = (f: Factory, ref: PlayRef, g: "A" | "B") => gateReviewLines(f, { ...loadPlay(f, ref), stage: g === "A" ? "gate_a" : "gate_b" }, g).map((l) => l.text).filter((x) => x.startsWith("Audience map:")).join("\n");
+const gate = (f: Factory, ref: PlayRef, g: "A" | "B") => gateText(f, { ...loadPlay(f, ref), stage: g === "A" ? "gate_a" : "gate_b" }, g).map((l) => l.text).filter((x) => x.startsWith("Audience map:")).join("\n");
 async function page(f: Factory, refresh = false): Promise<string> {
   const said: string[] = [];
   const log = console.log;
@@ -201,6 +202,8 @@ test("a map gw can't read, or that an earlier version wrote, stops nothing: a pl
   for (const [text, why] of [[JSON.stringify({ ...shown, entries: none }), "written by another version"], ["<<<<<<< HEAD\n{}", "audience-map.json can't be read"], [JSON.stringify({ ...shown, entries: "x" }), "audience-map.json can't be read"]] as const) {
     writeFileSync(file, text);
     expect(loadAudienceMap(f, "acme")!.away).toContain(why);
+    // Of a file nobody can read, gw can't say what it holds either.
+    expect(part.section(f, "acme")!.facts[0]!.evidence).toBe(why.startsWith("written") ? "audience-map.json counts its values and doesn't hold them" : why);
     prepareStageContext(f, loadPlay(f, ref));
     for (const g of ["A", "B"] as const) expect(gate(f, ref, g)).toContain(why);
     expect(playsWithoutOptOuts(f, "acme").cantTell).toEqual(["acme/p-old (published)"]);
@@ -251,7 +254,7 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
       expect(said).toContain("nothing shows whom this play fails to leave out");
       expect(said).toContain("acme/p-live (published)");
     }
-    expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "gate" }, "B").warnings).toContain("who opted out can't be told here");
+    expect(gateBlock(f, { ...loadPlay(f, live), stage: "gate_b", status: "gate" }, "B").notLeftOut).toContain("who opted out can't be told here");
     const facts = part.section(f, "acme")!.facts;
     expect(facts.filter((x) => x.state !== "gap")).toEqual([]);
     const said = await page(f);
@@ -280,7 +283,7 @@ for (const [what, opted] of [["values that say who", agreed], ["a yes/no field a
         expect(gate(f, planned, g)).toContain("Opt-outs aren't settled");
         for (const x of unknown) expect(gate(f, planned, g)).toContain(x);
       }
-      expect(gateInShort(f, { ...loadPlay(f, live), stage: "gate_b", status: "gate" }, "B").warnings).toContain("who opted out isn't settled");
+      expect(gateBlock(f, { ...loadPlay(f, live), stage: "gate_b", status: "gate" }, "B").notLeftOut).toContain("who opted out isn't settled");
       expect(await page(f)).toContain("Greenware can't tell whether these plays leave out everyone who opted out");
     };
     await still();

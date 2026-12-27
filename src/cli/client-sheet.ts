@@ -1,5 +1,5 @@
 import { CopyError } from "../core/client-copy.ts";
-import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, openQuestions, pageShown, parseCorrections, previewSheet, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
+import { type ClientSheet, collectSheet, approveSheet, type AskedPage, buildSheet, inWords, notReadWhole, openQuestions, pageShown, parseCorrections, previewSheet, readAgainFirst, readCorrections, recordShown, saidStillThere, type SheetChange, type SheetRead, type SheetGap, type SheetOutcome, stillAnswers, UnansweredError, withoutNumbers } from "../core/client-sheet.ts";
 import type { ClientPart, SheetFact } from "../core/client-facts.ts";
 import { type Factory, FactoryError } from "../core/factory.ts";
 import { gateBStandardsProblem } from "../core/gates.ts";
@@ -314,6 +314,14 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   const page = a.page ?? (before.hash === a.expect ? before.sections : pageShown(f, client, a.expect));
   a = { ...a, corrections: page ? inWords(page, a.corrections) : a.corrections };
   const again = (sheet: ClientSheet, words: readonly string[], hash = sheet.hash) => yesCommand(sheet, words, a.vouched?.notASecret && words.length > 0, a.branch, hash);
+  const notKept = (dropped: readonly string[]) => (dropped.length ? wrap(`Not kept: ${dropped.map((x) => oneLine(x)).join("; ")}. ${page ? "The page doesn't ask that any more, or no longer has that answer" : "A number says something only on the page it was read on, and that one isn't known here"}. Answer it again on the page as it is now.`, width).map((l) => yellow(l)) : []);
+  if (readAgainFirst(f, client, a)) {
+    const sheet = await showSheet(f, client, { parts: a.parts });
+    const { kept, dropped } = stillAnswers(page, sheet, a.corrections);
+    const failed = notReadWhole(f, client, a.parts);
+    const why = `Nothing was approved yet: what gw had read of ${client} came from another Clay workspace, or from before gw noted which one. ${failed.length ? `It tried to read ${client} again, and couldn't read all of it (${failed.map((x) => `"${x}"`).join(", ")}): the page says what is missing. To try once more: gw client sheet ${client}. Or approve this page as it is:` : `It has read ${client} again. Approve this page instead:`}`;
+    return { outcome: { kind: "changed", sheet, changes: null, kept, dropped }, lines: [...wrap(why, width).map((l) => yellow(l)), "", ...pageLines(sheet, width), "", ...notKept(dropped), ...yesLines(f, sheet, kept, width, a)], next: again(sheet, kept) };
+  }
   /** Words that were refused, to fix: a number that is no answer of its question is a blank again. */
   const toFix = () => a.corrections.map((x) => { const { dropped } = stillAnswers(before.sections, before, [x]); return dropped.length ? withoutNumbers([x])[0]! : x; });
   const beside = () => { const lines = stillThereLines(saidStillThere(f, before, a.corrections, a), width); return lines.length ? `${lines.join("\n")}\n` : ""; };
@@ -367,8 +375,7 @@ export async function approve(f: Factory, client: string, a: { expect: string; c
   const [why, shown] = changes?.length
     ? [by ?? `Nothing was approved: ${client}'s sheet changed since you read it.`, sinceLines(sheet, changes, width)]
     : [changes ? `Nothing was approved: part of ${client}'s sheet can or can't be read since you saw it.` : `Nothing was approved: ${a.expect} isn't the code of ${client}'s sheet as it stands.`, pageLines(sheet, width)];
-  const lost = dropped.length ? wrap(`Not kept: ${dropped.map((x) => oneLine(x)).join("; ")}. ${page ? "The page doesn't ask that any more, or no longer has that answer" : "A number says something only on the page it was read on, and that one isn't known here"}. Answer it again on the page as it is now.`, width).map((l) => yellow(l)) : [];
-  return { outcome: { ...outcome, kept, dropped }, lines: [yellow(why), "", ...shown, "", ...lost, ...yesLines(f, sheet, kept, width, a)], next: again(sheet, kept) };
+  return { outcome: { ...outcome, kept, dropped }, lines: [yellow(why), "", ...shown, "", ...notKept(dropped), ...yesLines(f, sheet, kept, width, a)], next: again(sheet, kept) };
 }
 
 /** What setup says when it goes on without showing the page: that nobody approved it, or null when there is nothing to say. */
