@@ -962,7 +962,7 @@ export const Covered = z.object({
   settled: z.array(z.string()),
   accepts: z.array(AcceptedByYes),
   kept: z.array(z.object({ kind: z.enum(["gold", "todo", "table"]), key: z.string(), text: z.string() })),
-  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string() })),
+  audiences: z.array(z.object({ id: z.string(), saved: z.string(), reviewed: z.string(), reach: z.string().optional() })),
 });
 export type Covered = z.infer<typeof Covered>;
 
