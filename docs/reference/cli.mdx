@@ -38,7 +38,7 @@ Exit `3` comes from the commands that drive a play (`idea`, `run`, `answer`, `ap
 
 ## Output for scripts and agents
 
-`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client sheet`, `client approve`, `client audience list`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
+`--json` prints one line of JSON on stdout instead of text, on `status`, `show`, `questions`, `logs` (one event per line, JSONL, with long fields capped), `client status`, `client list`, `client sheet`, `client approve`, `client audience list`, `client audience map`, `models`, `version`, `wait`, `stop`, and on the commands that move a play: `{command, ref, ok, created?, from, to:{stage,status,message}, ran:[{stage,attempt,outcome}], detached?:{pid,log}, next}` (`gw run` without a play: `{command, results:[…], held:[…]}`). Progress goes to stderr. An error is `{"ok":false,"error":{"code","message"}}` on stdout with the same exit code; `code` is `usage`, `not_found`, `refused`, `play_busy` (with the `lease`), `timeout` (`gw wait`) or `internal`.
 
 Every play's JSON carries a structured `next` step: `{action, command, needsHuman, reason, review?, alternatives?, results?}`. `needsHuman: true` means only a person can take it: answering questions, a gate decision, a ruling. `command` is `null` when there's nothing to run, and at Gate B when there are two ways on and the choice is a person's: open to-dos to do first or go without, or another workflow to unpublish or keep. The `approve_gate` entries in `alternatives` are then the ways, each a whole command with what it leads to in `reason`. `results` has the `gw export` commands that fetch the play's results, at Gate B and once it is done, when it keeps them in a `[GREENWARE] result` node. The text output prints the same thing as `next: <reason> → <command>`; at a gate it says plainly that the decision is yours. An approval always names the review it is for (`--expect`), so only `gw show --json`, which prints that review, gives the `gw approve` command. At a gate, `next` in every other command's JSON is `gw show <client>/<play>`.
 
@@ -400,6 +400,213 @@ RECIPE                          AUDIENCE                                   COUNT
 audience.source.closed-won-45d  Closed-won last 45d (audseg_closedwon45d)  3      active  acme/lookalikes-01
 next: gw client audience forget acme <key>   # drop a recipe no play should reuse
 ```
+
+### gw client audience map
+
+```bash
+gw client audience map <id> [--refresh] [--details] [--json]
+gw client audience map <id> --accept --expect <code> [--set "<entry>=<answer>"]...
+gw client audience map <id> --values <field> [--json]
+```
+
+Shows the client's audience map: what each audience a play needs is for this client. Its entries are `customers`, `open_deals`, `recent_wins`, `lost_deals`, `fits_profile`, `never_contact` and `contacted_recently`, plus one for each cut an approved play ran on that is none of those. Who opted out comes first, people and companies on one list with one answer, `never_contact`. Each line says who that is, by its filter, and how many. `?` is a question only you can answer: lists disagree, the evidence is weak, or something changed since you agreed. `•` is Greenware's proposal: its filters say it plainly, so there is no question, but it still counts as unconfirmed until your `--accept`. `!` is not known, and `✓` you confirmed. The heading counts the questions, which come first. One `--accept` covers questions and proposals alike, never what is not known, and `--set` corrects any of them. The first run reads Clay and proposes the map. Later runs show what is saved. It never changes an audience in Clay.
+
+This command shows the values a filter compares with, so you can judge them. The files git takes hold none of them: [what the committed records leave out](/guides/factory-in-git). On a clone, every group is `!` until you read Clay there with `--refresh` and answer the map again.
+
+The page ends with when Clay was read for it. When some of it is older than the rest, it gives the date of the oldest part.
+
+| Flag | What it does |
+|---|---|
+| `--refresh` | reads Clay again, every count included. Your answers stay; anything that changed since is flagged |
+| `--details` | adds the ids, the dates counted, where each entry came from, what was compared, and each company on its own line |
+| `--values <field>` | instead of the map, reads one people or company field from Clay and lists every value it holds, with how many have it. A yes/no field has two: `yes`, and `no, or not filled in`. A value that looks like an opt-out is marked. Clay never gives the values of some kinds of field: a list, a related field, a source or a sync status. Name the field by its name or id as the map shows it. Used by itself, or with `--json` |
+| `--accept` | confirms the map you read, taking the recommended answer to each question. It names the plays waiting at Gate A that need planning again |
+| `--expect <code>` | with `--accept`, and required: the 12-character code of the map you read. Every command this prints has it. Greenware reads Clay again first; if anything you were shown reads differently, an audience or a field appeared, the same number is other people (compared up to 20,000 records), or somebody else answered since, it saves nothing, says what changed and prints the new command |
+| `--set "<entry>=<answer>"` | with `--accept`, corrects one entry. Repeatable |
+| `--json` | prints `{client, id, title, facts:[{key, says, evidence, state, asOf, words?, ask?}], hash, setAside:[{id, name, entityType, count, kind, why, confirmed}], unread, stillSending, pastGateA, refusedFilter, onlyTodaysValues, savedAudienceGone, cantTell}`. `stillSending` has the published plays that don't leave out everybody who opted out or that use a filter Clay refuses now, and `pastGateA` the approved ones that aren't published yet. `refusedFilter` names those of both whose filter Clay refuses now, and `onlyTodaysValues` the plays that leave everybody out today, but by the values a field had when they were planned. `savedAudienceGone` names, for each other group, the plays that left it out by a saved audience that is no longer in Clay. `cantTell` has the plays nobody can judge on this machine, because the values of the map or of what was published aren't here. Only a fact with an `ask` is a question; `words` is a code for the filter and the records behind the line. With no map and Clay unreadable it exits 1 |
+
+`recent_wins` counts new business apart from renewals and expansions, from the client's own deal types: lookalikes built on renewals find the wrong companies. When an audience mixes them, the new business alone is the recommended choice. When the deals have no type field, the entry says so. `lost_deals` leaves out customers, since a company that lost one deal may have signed another, unless you said the client has none.
+
+Reading a large workspace takes minutes, so the command says on stderr, from the start and at least every ten seconds, what it is reading and how far it is; `--json` stays one value on stdout. As each part is done it says what is kept and what is still missing:
+
+```txt
+Reading acme's Clay: its fields and saved audiences
+Reading acme's Clay: its fields and saved audiences (61 of 118 reads back, 31 s)
+Read and kept: acme's fields and saved audiences. Still missing: the values of 240 fields, and who the lists hold. No audience map is saved until all of it is read.
+Reading acme's Clay: the values of 240 fields (190 of 352 reads back, 62 s)
+```
+
+What an audience asks is only in the audience itself, so the first map opens each one once, and later readings open the ones that were edited and the ones your answers rest on. A first map also takes the counts Greenware read in the last day; `--refresh` counts again. At most two counts run at a time, because Clay fails several large ones at once, and a count that fails is shown as not counted, never as 0. Stop it whenever you like: a map is saved only when all of it was read, and the next first reading goes on from the values that were read at most 10 minutes before. Those are read once more before your `--accept` counts. A read that Clay breaks on is asked again by itself, and what still fails is named; the rest of the map stands.
+
+Clay counts a stored "no" and an empty yes/no field as one, so the map never says that a "no" is recorded: it says `is no, or not filled in`.
+
+`never_contact`, `customers`, `open_deals` and `contacted_recently` are who a play leaves out. Each is everyone on any of several lists and fields.
+
+For who opted out, Greenware's words only suggest. Every saved audience and every field Clay has is on the map by name, or named as one that couldn't be read. First comes what is left out until you answer: only what says that a person asked, or that nobody may contact them. That is a field like `Do Not Contact`, `Unsubscribed` or `Hard bounce`, a value like `Do Not Contact` in a `Lead Status`, or an audience whose filter asks for one of those, whatever way somebody gets onto it. The name of an audience never proves it, because "excluded" can mean that these people are out or that the others were taken out.
+
+Then come the lists and fields that only sound like it, under `Greenware can't tell whether these mean it`, each with its count, its share and its filter. Nobody is left out for one of these until you say `also <name>`, and a plain yes doesn't settle them: they stay on the map, and at Gate A of every play that contacts people, until you say `also <name>`, `without <name>`, or `without the rest` for all of them. An audience whose name says draft or test is there too. A list or field that holds over a tenth of the client's people or companies (and at least 100) always takes an answer by its own name: one that says it is left out until then, and `without the rest` doesn't cover one that Greenware can't tell of.
+
+```txt
+• Greenware can't tell whether these mean it. Nobody is left out for them until
+  you say "also <name>", and a plain yes leaves them open. If none of them does:
+  "without the rest", and "without <name>" for "Rough Draft - Partner
+  Exclusions", over a tenth each.
+    "Rough Draft - Partner Exclusions": 3,000 of 5,000 people (60%), where
+      "Partner" is no, or not filled in;
+    "Suppression - spring": 110 of 5,000 people (2%), where "Source" is "Fair".
+```
+
+Then comes the rest: people first, then companies, each in up to four parts. `Fields, with every value` has one field per line, with all its values when it has 25 or fewer. `Dates` are on one line. `Not shown, too many values` names each field with more than that and how many different values it has, fewest first, and the `--values` command that lists them. A field with a value of over 200 characters has its own `Not shown` line that says so. `Lists` are the saved audiences. A number in brackets is how many people or companies that is. Only Clay Audiences is read: Clay tables, deal fields and the unsubscribe list of the tool that sends aren't, and the map says so. A list, a related field, a source and a sync status are named too, because Clay never gives their values. If one does say who opted out, save an audience in Clay for it. One whose name looks like an opt-out stays at Gate A until you say `without <name>`; any other is on the map once and your yes ends it. Greenware reads up to 24,999 values of a field, which is the most Clay gives. A field with more says "not all read": no yes covers its other values, and Gate A has one line that says so and asks nothing. Company lists whose name only repeats their filter (`Germany - under 200`) are one count, and `--details` names them. A name that says something else, like `No Austria` for a list where the region is Austria, is always named. Above the `--accept` command the map says how many of these a yes settles as no opt-out, and that Greenware can miss one in the values you haven't seen. Until somebody answers, Gate A says that opt-outs aren't settled.
+
+The map says how many of the client's people that leaves out, and when it is more than half it asks whether some of it is no opt-out, like `Subscribed` in an `Unsubscribe Status`. That question has no recommended answer: a plain yes confirms the rest of the map and leaves it open, and the command prints the values and the answers that let go of a whole list or field. Which values are fine is yours to type: `also <field> except <value>, <value>`. Answering another entry doesn't answer it. When an answer of your own leaves out more than half, nothing is saved the first time, and the message ends with the command that confirms it. What Clay couldn't read isn't settled by any answer: a field that says who opted out leaves out everyone it is filled in for until then, and Gate A keeps naming it. Once it can be read you are asked about its values. Every other answer is still saved. `without <name>` lets go of one that couldn't be read; a field whose values nobody had seen is asked about when they can be read.
+
+One answer settles the whole list, by each audience's id, name and filter, and by each field's id, name and values, and the command says how many lists and fields that was. In a field you chose, every value means it except an empty one and the ones you marked as fine, so a value nobody has used yet is left out too, also by plays that are already published. Clay has no "is filled in" for a dropdown (select) field, so Greenware asks for whoever isn't blank and has none of the fine values, and first counts that against today's values one by one. If the two numbers differ, it asks for today's values only, and the map and both gates say: `For "Contact Preference" this leaves out only today's values. A value added later is contacted until the play is planned again.` How live Clay treats a blank in a dropdown hasn't been checked, and equal numbers prove nothing about it when no record is blank in that field at the time of your yes. If Clay counts a blank as a value, this leaves out too many people, not too few, and the map says so beside the field. After that Gate A names only what is new or changed: a new audience or field, a new name (also of a field a filter asks about), a changed filter, a list that grew by half, one that is gone, and a new value in a field that is left out. In a field you said isn't one, a new value that says it (`Opted out`) is named and left out until you answer, and one that only sounds like it is named and leaves nobody out. Any other new value is named when the map had shown you every value of that field: all these fields share one line that names every one of them, with the first three new values of each cut to 40 characters, and nobody is left out for it. In a field whose values were only counted, it isn't named. A list over a moving window ("in the last 30 days") can grow without a word, and shrink when people age out of it (see below). A new list or field that says it is left out until you answer; one that only sounds like it leaves nobody out and is asked about; anything else is only named. A saved audience with a very long filter, such as thousands of records picked by hand, is described in a few words (`a list of 1,250 records picked by hand`), named by its id and counted by it, and its filter is never copied into the map; `audience-map.md` stays short enough for an agent to read. Where Clay can't count several such lists together, the map says between which two numbers it lies. A saved audience that compares a field with a list of values under any operator but `ContainAny` is described as just that: Clay's help says what a list means only for `ContainAny`. A list whose filter changed is left out both ways, and one that was deleted by its old filter.
+
+No reading of Clay makes what you agreed smaller without saying so first. That is one rule for every group that leaves somebody out: `never_contact`, `customers`, `open_deals` and `contacted_recently`. After each reading Greenware checks that Clay still takes the filter of every field and list you agreed to, and of every play. A field that was renamed, changed its type or stopped giving values, and a list that was deleted, keep the filter you agreed to for as long as Clay takes it. One refused condition makes Clay refuse the whole filter, so what it no longer takes is dropped and the rest goes on working. A plan then owes only the rest, and one that still uses a refused filter fails its check, because it would leave nobody out. A group that lost somebody never shows `✓`. Then, or when fewer people are on an opt-out list, the first line of the map and of Gate A and Gate B is `10 people you agreed to leave out no longer are: …`, with the name of the group before it when it isn't opt-outs. It says which list or field that is, why, what to do, and which published or approved plays that concerns. It stays until you accept the map again:
+
+```txt
+? Never contact: 4 people you agreed to leave out no longer are: "Do not contact" (4 people) is refused by Clay now, because the field "Do Not Contact" it asks about is no longer in Clay, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". Accept the map again only if letting them go is right. …
+Clay refuses a filter that these plays leave people out by, so they leave nobody out by it: acme/lookalikes (past Gate A), acme/win-back (published).
+```
+
+```txt
+? Customers: 8 companies you agreed to leave out no longer are: the field "Active Customer" (8 companies) is no longer in Clay, so it leaves nobody out. To keep leaving them out, save an audience in Clay that holds them and answer "also <its name>". …
+```
+
+On an opt-out list over a moving window, some people leave because their date is too old, which is what the window is for. So when such a list holds fewer, Greenware counts it again without its date, and counts whoever has a date at all. If either number fell too, the line says so: `"Unsubscribed - last 365 days" holds 4 now, and held 14 when it was agreed, and fewer without its date as well: 4, and 14 then`. If it can't be counted that way, it says `couldn't check whether these only aged out`. A list that falls to nobody is always told. A date that was set back looks the same as one that aged, and the map says that Greenware can't tell those apart.
+
+Clay refusing one filter counts as a refusal only while Clay still answers a plain count. If Clay can't be read, nothing changes, and the map and both gates say that they couldn't check it.
+
+The command also names the published plays that don't leave out everybody who opted out, by what was published and not by a plan written since, and the plays past Gate A whose plan doesn't. It does so each time it shows the map, and Gate A of any play does when a reading found something new. When Clay couldn't count the people who opted out, Gate A says that too. Both gates say when Clay was read for the map.
+
+For the other three, lists are compared by how many each adds. After your yes, new companies on a list you agreed on are left out without asking; a new list, or one whose filter changed, is left out and becomes a question, and so does a list you let back in once it would let in more than you were told. People who share an email with somebody who opted out are counted and named, up to 500 opted-out people; Greenware can't leave those out by itself. When `customers`, `open_deals` or `contacted_recently` holds over 20% fewer than you agreed to, the map asks whether it is still right.
+
+Greenware compares how many are on a list, not who. When as many people leave a list as join it, nothing says so, and the map has a line that tells you that. Between the map you read and your `--accept`, it does compare who, on lists of up to 20,000 records.
+
+Clay links some people to no company. A condition on a company field never holds them, not "is empty" and not "isn't empty" either. So when a people list asks what somebody's company *isn't*, the map says how many people have no company and names the lists that miss them:
+
+```text
+• 3 people have no company in Clay. This list asks what somebody's company isn't, and never holds or counts somebody without one: "Not at a VIP".
+```
+
+If Clay can't count them, the line says that instead. Gate A shows it too.
+
+The map belongs to the Clay workspace it was read from. After you pin the client to another workspace, the old map isn't shown or used, and this command reads a new one.
+
+An answer in `--set` is one of these:
+
+- for `never_contact`: `yes` for what is shown as left out; `without <name>`; `also <name>`; `without the rest` for everything Greenware can't tell of, but the lists of over a tenth; `also <field> except <value>, <value>` when those values are fine, or `also <field> when <value>` when only those of today's values mean it (in a field with over 100 values, those alone count from then on); `only <name>`; or `none: <why nobody opted out>`. Of a yes/no field only the yes can say it: `except yes` is refused, because Clay counts a "no" and an empty field as one, and leaving out the "no" would leave out everybody it isn't filled in for. Put a value with a comma or a `;` in double quotes. The printed `(lets 30 back in)` and `(leaves out 40 of 40 people)` can stay in
+- for `customers`, `open_deals` and `contacted_recently`: `yes` for everyone on any of the lists, `without <list>` to let one back in, `also <audience or field>` to add one, or `only <list>`
+- join several with `;`. A name that holds a `;`, or that two share, is shown with its id: use that. When people and companies share an id too, it is `people:<id>` or `companies:<id>`
+- for any other entry: one of the options it lists, or a saved audience
+- for either: `none: <why the client has none>`, the only way to say there are none. `none of these` means you don't know, and stays a gap (not for `never_contact`)
+- a list is named by its exact id or exact name. A name two audiences share, one that differs in capitals, and a list of the wrong kind of record are refused, and nothing is saved
+- for a company it shows: `example.<record id>="target: <why>"` or `example.<record id>="leave out: <why>"`. This becomes a golden record of the standard it is about (`icp.company.default`, `customer.definition` or `reach.company.exclude`), so every later play is checked against it
+- for `set_aside`: the ids of audiences to bring back. One with an empty or unreadable filter can't be
+
+```txt
+acme's audience map: 3 questions, 1 not known
+
+? Never contact: until you answer, Greenware leaves out 7 of 40 people, because a
+  field or a filter says so: "Do not contact" and the field "Do Not Contact"
+  (the same 4 people, where "Do Not Contact" is true); the field "Abgemeldet"
+  (yes for 3 people). Only Clay Audiences was read: Clay tables, deal fields and
+  the unsubscribe list of the tool that sends weren't checked. A number in
+  brackets is how many people or companies that is.
+    Is that everyone who said no? Look through the names below too. To change
+    it: "without <name>", "also <name>", "also <field> except <value>, <value>".
+    never_contact: right as shown (recommended)
+• People, not left out unless you say so.
+    Dates: "Last Contacted" (40).
+    Not shown, too many values (how many each has): "Email" 40. --values
+      "<field>" lists them.
+      gw client audience map acme --values Email
+• Companies, not left out unless you say so.
+    Fields, with every value:
+      "Active Customer": yes (8)
+      "ICP Tier": "A" (16) and "C" (14)
+      "Region": "US" (15) and "EU" (15)
+      "Experiment Group": empty
+    Not shown, too many values (how many each has): "Company Name" 30. --values
+      "<field>" lists them.
+      gw client audience map acme --values "Company Name"
+    Lists: "Customers", "All customers", "Customers EU", "Current clients",
+      "Closed-won last 45d", "Fresh logos", "New logos last 90 days", "US
+      accounts won", "Autumn mailing", "Europe", "TEST customers", "Customers -
+      control", "Open deals (draft)", "Trial of one".
+? Customers: Greenware would leave out the 10 companies on any of these:
+  "Customers" (8, where "Active Customer" is true); "All customers" (10, where a
+  deal's "Is Won" is true). A won deal says that they bought, not that their
+  contract still runs: the 2 companies only "All customers" has may be former
+  customers.
+    The lists don't agree: only All customers has Example 9 and Example 10.
+    Leave out everyone on any of them?
+    customers: everyone on any of these (recommended) · without All customers
+    (lets 2 back in) · none of these
+? Recent wins: Greenware would use the 2 companies where a deal's "Is Won" is
+  true and its "Close Date" is in the last 30 days and its "Deal Type" is "New
+  Business".
+    Start from new business only? That is 2 of the 4 companies in "Fresh logos";
+    the rest renewed, expanded or have no known deal type. "New logos last 90
+    days" (a deal's "Is Won" is true and its "Close Date" is in the last 365
+    days) holds 1 more than "Fresh logos", like Example 10.
+    recent_wins: new business only (recommended) · Fresh logos · New logos last
+    90 days · none of these
+! Fits the profile: not known. The client's ideal customer profile isn't set,
+  and no saved audience filters on a fit score or tier.
+• Open deals: Greenware will leave out the 3 companies where a deal's "Is
+  Closed" is no, or not filled in.
+• Lost deals: Greenware will use the 4 companies where a deal's "Is Closed" is
+  true and its "Is Won" is no, or not filled in. Customers are left out: 1 of
+  these today.
+…
+A yes also says that the other 21 lists and fields aren't opt-outs. In 2 fields
+you haven't seen every value; --values "<field>" lists them. Greenware found no
+other opt-out it recognises there, and it can miss one. Later values there are
+named only if it recognises them.
+One yes takes every recommendation. To choose another:
+  gw client audience map acme --accept --expect 2cd371123b1a --set "customers=without All customers"
+--details adds ids, dates and what was compared.
+next: gw client audience map acme --accept --expect 2cd371123b1a
+```
+
+A yes to a map that has changed since you read it saves nothing:
+
+```txt
+Not saved: acme's audience map isn't the one you read. What changed:
+- You read: Contacted recently: Greenware will leave out the 10 people where "Last Contacted" is in the last 30 days.
+  Now: Contacted recently: Greenware will leave out the 12 people where "Last Contacted" is in the last 30 days.
+If it is right as it is now:
+  gw client audience map acme --accept --expect 1903b621c7e4
+```
+
+After a yes that settled opt-outs, the command says how much that was:
+
+```txt
+This also settled 93 opt-out lists and fields: 3 leave out 99 of 2,792 people (4%), and 90 aren't opt-outs. Not settled, because a plain yes doesn't answer it: "Suppression - spring".
+```
+
+Whenever it shows the map, the command names the published plays that don't leave out everybody who opted out, and the approved ones that aren't published yet. The published ones go on sending until you stop them in Clay:
+
+```txt
+Published and still sending to people who opted out, because what was published doesn't leave them all out: acme/win-back.
+Past Gate A with a plan that doesn't leave out everyone who opted out: acme/lookalikes. Gate B names whom, with the command that plans it again.
+```
+
+Two more lines can stand there. `Clay refuses a filter that these plays leave people out by, so they leave nobody out by it: …` names plays whose filter asks about something Clay no longer has. `Leaving out only the values a field had when they were planned, so whoever gets one added later is contacted: …` names plays that miss nobody today.
+
+`--values` lists one field:
+
+```txt
+$ gw client audience map acme --values "Lifecycle Stage"
+"Lifecycle Stage": 4 values. A number in brackets is how many companies have it.
+  "Prospect" (485)
+  "Customer" (106)
+  "Former Customer" (10)
+  "Do not contact" (3)  looks like an opt-out
+```
+
+When customers can't be established, the command lists the saved audiences you could name, with their ids. With none to list, it asks you to name a field or save an audience in Clay, then to read the map again. When nothing looks like an opt-out, a plain yes doesn't settle it: name what means it, or say `none: <why>`.
 
 ### gw client audience forget
 
@@ -905,7 +1112,7 @@ acme/lookalikes-01  ✓✓✓✓✓✓✓✓✓✓✓✓  done
 gw show <client>/<play> [--details] [--json]
 ```
 
-State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, the findings a `manual` Verify or Audit stopped on (with the ids `gw accept --fix` takes; one an earlier `--fix` left unruled is marked "raised on an earlier draft and still unruled", and `earlier: true` in `--json`), gate status and pending rulings, credits (`credits.spent` in `--json` counts against the cap, and `credits.assumed` is the part of it Clay hasn't shown; `credits.others`, `{runs, credits}`, is what runs no test call of the play started cost, which the cap leaves out and the text shows on a `not counted` line), and the next step. At a gate it prints the **gate hash** (`gate A hash <sha>`) and the gate's whole command, with every flag it asks for and the hash: the value to pass to `gw approve --expect` so the approval covers exactly the review you read. That is the last line, `next:`. When this gate can be settled more than one way, or approving isn't the next step, the other commands stand above it as `or:` and `approve with:`. The review comes first and alone: [what a person decides on](/guides/running-plays#how-to-read-a-gate), in one order, with `!` before each line to weigh before a yes, and a last line that names what is only in the details. `--details` adds the rest under it: the state, the idea and how it was read, each step and setting in full, every count, the checks that passed and the files. It changes nothing at a play that isn't at a gate, which always prints all of it. When the gate's approval would be refused on the artifacts alone (a play planned under an older `gw`, say), it says so first, lists every failing check and the `gw reject` command that replans it, and leaves out the approval command; `--json` carries it as `gate.replan` (`{checks, to, plannedUnder, command}`, null when the gate can be decided) and `next.replan: true`. At both gates it names each client decision the play was planned without, with the command that puts it in (`gate.decidedSincePlan` in `--json`: `{decisions:[{key, value?, was?, contractOnly?}], reject}`; no `value` when the decision is gone, `contractOnly` when only the contract may be without it), and at Gate B each audience of the plan that holds another number of records than at Gate A, or that Clay couldn't count again (`gate.audiences`: `[{role, name, expected, now, countedAt, atGateA, approvedAt, counted, moved, listed}]`, with `counted: false` when `now` is from before Gate B, `atGateA: null` when the approval of the plan doesn't say, and `listed: false` when the text only counts it). A file under `build/` or `evidence/` that no other play artifact names is listed in a note, so a stray file from an earlier attempt doesn't pass as working evidence. At a gate it prints the engine's own figures, never an agent's prose: at Gate A the planner's guess at the cost, when it gives one, and the one limit on metered test spend; at Gate B the measured credits per run (data and action), how many runs that rests on and [what a pass and a month cost once live](/guides/running-plays#the-three-costs), or "not measured" (`credits.live` in `--json`: `{run, pass, month}`, each `{average, most, atLeast}`, where a reason in `atLeast` means that `most` is only the least it can come to, or `{unknown}` with why; `credits.measured.perMonth` is that month's `most`, with `perMonthAtLeast: true` when it is only the least, and `gate.creditWarning` names each limit a person set that isn't known to be kept); at Gate A what sends or writes outside Clay, what changes at go-live, each guess with what it decides, and what approving creates in the workspace (fields, audiences, named records, table uses) from `prereqs.json`; at Gate B each assertion's verdict and evidence from `verification.json` and `contract.json`, the audit from `audit.json` with its findings numbered `F1…`, the findings a person accepted and the ones they had fixed, and a line for anything the agents' `verification.md` or `audit.md` says that those records don't. For a client that was never onboarded (a live factory), Gate A names what is missing. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). A stage that stopped with `blocked.json` says which kind (environment, permission or person to-do), the action a person takes, and any fact the engine observed itself (a runner exit code, a named prerequisite the signed `setup.json` still lacks). A blocked attempt stays listed after a retry. When the last attempt failed, its errors print in full. A Clay call of the play that started and never answered (`gw` killed, crashed or timed out mid-call) prints a warning that Clay may have done the work and spent credits, with the time, stage and command. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, stoppedOn:[{id, text, earlier?}], accepted, fixed, gate?:{id, approved, hash, creditWarning, needsRuling, blocked, review, block, decidedSincePlan, audiences?, summary, warnings, report?, replan}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, interruptedClayCalls:[{callId, ts, stage, args, class}], buildLoops, next}`. `gate.block` is the review as data, the same one every screen draws: `{gate, title, where, sections:[{id, title, severity, lines:[{text, severity, indent?, say?}]}], details, yes?, beside?}`, where `severity` is `bad`, `warn`, `good`, `info` or `dim`, `say` stands on a plain line that `gate.warnings` carries too, `details` holds the sections `--details` adds, `yes` is what a yes does in a few words, and `beside` is what stays next to a prompt: what is newer than the plan, and test runs that failed. `gate.warnings` is every line of it marked `!`, whole and in the screen's own order, with the heaviest first, and the plain lines that say what a yes covers unasked, which planned steps weren't built and why, what you typed at Gate A about them, and what is saved in Audiences; `gate.summary` is all its lines as text. At Gate A `next.gate` is the list as data, `{waits, asks:[{kind, text, decision?:{name, recommended}, flag?:{name, value}}], accepts:[{kind, what}]}`, and `next.command` has a placeholder for each consent, never the value: an agent fills one in only after the person has said yes to it. At Gate B the verdict's first line says [how many checks were confirmed on real records](/guides/running-plays#what-each-check-was-confirmed-by), with a warning straight after it when a test run on the draft failed or couldn't be read; in `--json`, `gate.report.confirmed` has the check ids by what confirmed them (`records`, `file`, `copied`, `assumed`, `made_events`, `graph`, `step_test`, `unread`, `failed`, `unverified`). `gate.writes` has one sentence for each step that writes or sends, ready to be read out (`{step, says}`, such as `Marks the company as awaiting AE review (Audiences: pending_ae_review)`): from the plan at Gate A, and from the built draft and what Clay showed of it at Gate B. A step that does two things has both in its sentence, and what Greenware can't judge follows as "It may do more: …". At Gate A a function that a step calls is listed when the plan says that it writes or sends, and a call to a web address unless the plan says it is a GET. A function or a routine has no plan, so at Gate A the list quotes the sentences of its spec's Goal and Scope that say it writes or sends; when there is none, the list is empty. At Gate B a workflow's step that stays off after publishing says so, and when Clay couldn't be read just now, each sentence says that this isn't known. `gate.report.planGraph.readOut` names every step that differs from the plan.
+State, the idea and how the agent read it, the blueprint, the folder, which artifacts exist, open questions, the findings a `manual` Verify or Audit stopped on (with the ids `gw accept --fix` takes; one an earlier `--fix` left unruled is marked "raised on an earlier draft and still unruled", and `earlier: true` in `--json`), gate status and pending rulings, credits (`credits.spent` in `--json` counts against the cap, and `credits.assumed` is the part of it Clay hasn't shown; `credits.others`, `{runs, credits}`, is what runs no test call of the play started cost, which the cap leaves out and the text shows on a `not counted` line), and the next step. At a gate it prints the **gate hash** (`gate A hash <sha>`) and the gate's whole command, with every flag it asks for and the hash: the value to pass to `gw approve --expect` so the approval covers exactly the review you read. That is the last line, `next:`. When this gate can be settled more than one way, or approving isn't the next step, the other commands stand above it as `or:` and `approve with:`. The review comes first and alone: [what a person decides on](/guides/running-plays#how-to-read-a-gate), in one order, with `!` before each line to weigh before a yes, and a last line that names what is only in the details. `--details` adds the rest under it: the state, the idea and how it was read, each step and setting in full, every count, the checks that passed and the files. It changes nothing at a play that isn't at a gate, which always prints all of it. When the gate's approval would be refused on the artifacts alone (a play planned under an older `gw`, say), it says so first, lists every failing check and the `gw reject` command that replans it, and leaves out the approval command; `--json` carries it as `gate.replan` (`{checks, to, plannedUnder, command}`, null when the gate can be decided) and `next.replan: true`. At both gates it names each client decision the play was planned without, with the command that puts it in (`gate.decidedSincePlan` in `--json`: `{decisions:[{key, value?, was?, contractOnly?}], reject}`; no `value` when the decision is gone, `contractOnly` when only the contract may be without it), and at Gate B each audience of the plan that holds another number of records than at Gate A, or that Clay couldn't count again (`gate.audiences`: `[{role, name, expected, now, countedAt, atGateA, approvedAt, counted, moved, listed}]`, with `counted: false` when `now` is from before Gate B, `atGateA: null` when the approval of the plan doesn't say, and `listed: false` when the text only counts it). A file under `build/` or `evidence/` that no other play artifact names is listed in a note, so a stray file from an earlier attempt doesn't pass as working evidence. At a gate it prints the engine's own figures, never an agent's prose: at Gate A the planner's guess at the cost, when it gives one, and the one limit on metered test spend; at Gate B the measured credits per run (data and action), how many runs that rests on and [what a pass and a month cost once live](/guides/running-plays#the-three-costs), or "not measured" (`credits.live` in `--json`: `{run, pass, month}`, each `{average, most, atLeast}`, where a reason in `atLeast` means that `most` is only the least it can come to, or `{unknown}` with why; `credits.measured.perMonth` is that month's `most`, with `perMonthAtLeast: true` when it is only the least, and `gate.creditWarning` names each limit a person set that isn't known to be kept); at Gate A what sends or writes outside Clay, what changes at go-live, each guess with what it decides, and what approving creates in the workspace (fields, audiences, named records, table uses) from `prereqs.json`; at Gate B each assertion's verdict and evidence from `verification.json` and `contract.json`, the audit from `audit.json` with its findings numbered `F1…`, the findings a person accepted and the ones they had fixed, and a line for anything the agents' `verification.md` or `audit.md` says that those records don't. For a client that was never onboarded (a live factory), Gate A names what is missing. For a `running` play it says which stage is running, since when and in which process, or that the run was interrupted (`gw retry` recovers it). A stage that stopped with `blocked.json` says which kind (environment, permission or person to-do), the action a person takes, and any fact the engine observed itself (a runner exit code, a named prerequisite the signed `setup.json` still lacks). A blocked attempt stays listed after a retry. When the last attempt failed, its errors print in full. A Clay call of the play that started and never answered (`gw` killed, crashed or timed out mid-call) prints a warning that Clay may have done the work and spent credits, with the time, stage and command. `--json`: `{ref, stage, stageTitle, status, statusMessage, idea, blueprint, dir, reading, artifacts, openQuestions, stoppedOn:[{id, text, earlier?}], accepted, fixed, gate?:{id, approved, hash, creditWarning, needsRuling, blocked, review, block, decidedSincePlan, audiences?, summary, warnings, report?, replan}, lastAttempt:{stage, attempt, outcome, errors, …}, run:{state, …}, credits, interruptedClayCalls:[{callId, ts, stage, args, class}], buildLoops, next}`. `gate.block` is the review as data, the same one every screen draws: `{gate, title, where, sections:[{id, title, severity, lines:[{text, severity, indent?, say?}]}], details, yes?, beside?, notLeftOut?}`, where `severity` is `bad`, `warn`, `good`, `info` or `dim`, `say` stands on a plain line that `gate.warnings` carries too, `details` holds the sections `--details` adds, `yes` is what a yes does in a few words, and `beside` is what stays next to a prompt: what is newer than the plan, and test runs that failed. `notLeftOut` is the same for whom the client's audience map says to leave out: people who no longer are, and that who opted out isn't settled or can't be told here. `gate.warnings` is every line of it marked `!`, whole and in the screen's own order, with the heaviest first, and the plain lines that say what a yes covers unasked, which planned steps weren't built and why, what you typed at Gate A about them, and what is saved in Audiences; `gate.summary` is all its lines as text. At Gate A `next.gate` is the list as data, `{waits, asks:[{kind, text, decision?:{name, recommended}, flag?:{name, value}}], accepts:[{kind, what}]}`, and `next.command` has a placeholder for each consent, never the value: an agent fills one in only after the person has said yes to it. At Gate B the verdict's first line says [how many checks were confirmed on real records](/guides/running-plays#what-each-check-was-confirmed-by), with a warning straight after it when a test run on the draft failed or couldn't be read; in `--json`, `gate.report.confirmed` has the check ids by what confirmed them (`records`, `file`, `copied`, `assumed`, `made_events`, `graph`, `step_test`, `unread`, `failed`, `unverified`). `gate.writes` has one sentence for each step that writes or sends, ready to be read out (`{step, says}`, such as `Marks the company as awaiting AE review (Audiences: pending_ae_review)`): from the plan at Gate A, and from the built draft and what Clay showed of it at Gate B. A step that does two things has both in its sentence, and what Greenware can't judge follows as "It may do more: …". At Gate A a function that a step calls is listed when the plan says that it writes or sends, and a call to a web address unless the plan says it is a GET. A function or a routine has no plan, so at Gate A the list quotes the sentences of its spec's Goal and Scope that say it writes or sends; when there is none, the list is empty. At Gate B a workflow's step that stays off after publishing says so, and when Clay couldn't be read just now, each sentence says that this isn't known. `gate.report.planGraph.readOut` names every step that differs from the plan.
 
 At Gate B, `WHEN YOU APPROVE, THIS GOES LIVE` names each step that [stays off after publishing](/guides/running-plays#steps-that-stay-off-after-publishing), with what holds it off and how to turn it on (`gate.report.draftSteps.off` in `--json`). For a published play it keeps [saying which steps are off](/reference/troubleshooting#gw-show-stays-off-on-a-published-play), as they were when it was published, and what Clay gave no answer about. In `--json` that is `liveNotes` (`{"lines": ["…"], "unsure": ["…"]}`: what stays off, and what Clay gave no answer about; with `"wrong": true` when [the run mode keeps off a step that writes or sends](/reference/troubleshooting#gw-show-this-workflow-is-live-but-not-all-of-it-runs)), left out when there is nothing to say.
 

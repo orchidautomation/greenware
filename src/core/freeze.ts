@@ -11,7 +11,8 @@ import type { SetupRecord, SnapshotRecord } from "./schemas.ts";
 import { keepFilter, keptAt, sameAsKept } from "./kept-filter.ts";
 import { printable } from "./printable.ts";
 import { changedSettings, recordTrigger } from "./trigger-record.ts";
-import { loadSetup } from "./setup.ts";
+import { fieldKey } from "./field-budget.ts";
+import { loadPrereqs, loadSetup } from "./setup.ts";
 import { readSnapshot, snapshotOf } from "./snapshot.ts";
 import { calledVersions, withOutputs } from "./list-reads.ts";
 import { leftSinceBuild } from "./play-reps.ts";
@@ -296,13 +297,14 @@ export function recordMissingAudienceFilters(f: Factory, ref: PlayRef): string |
   const missing = Object.entries(setup.audiences).filter(([key]) => setup.audienceFilters[key] === undefined);
   if (!missing.length) return null;
   const read = reader(f, ref, "build");
+  const leavesOut = new Set((loadPrereqs(playDir(f, ref))?.audiences ?? []).filter((a) => a.role === "suppression").flatMap((a) => [a.name, fieldKey(a.entityType, a.name)]));
   const audienceFilters = { ...setup.audienceFilters };
   const audienceFilterHashes = { ...setup.audienceFilterHashes };
   for (const [key, id] of missing) {
     const live = read(["audiences", "get", id]);
     const filter = (live.json as { filter?: unknown } | undefined)?.filter;
     if (live.exitCode !== 0 || !filter || typeof filter !== "object") return `Cannot read audience ${key} (${id}) to record its filter (audiences get exit ${live.exitCode})`;
-    const kept = keepFilter(f.root, filter);
+    const kept = keepFilter(f.root, filter, leavesOut.has(key));
     audienceFilters[key] = kept.shown;
     if (kept.hash) audienceFilterHashes[key] = kept.hash;
   }

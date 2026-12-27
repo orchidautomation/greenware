@@ -146,6 +146,7 @@ describe("what an older gw wrote in a play's files", () => {
       "clients/acme/workspace.json": JSON.stringify({ audiences: { companies: [{ id: "audseg_1", name: "Fit", filter: target }] } }),
       "plays/acme/p-01/audiences.json": JSON.stringify({ roles: [role(target)] }),
       "plays/acme/p-01/plan.md": `Leaves out ${Array.from({ length: 9 }, (_, i) => `no${i}@northwind.example`).join(", ")}.`,
+      "plays/acme/p-03/plan.md": '```\ncount from companies where not opportunities.exists(\n  account_name in (\n    "Northwind (UK) Ltd",\n    "Globex"\n  )\n)\n```\n',
       "plays/acme/p-01/prereqs.json": JSON.stringify({ audiences: [{ name: "Fit", filter: target }] }),
       "plays/acme/p-01/research.md": `# Research\n\n${renderAudienceResolution({ roles: [role(target)] }, "before")}\n`,
       ...Object.fromEntries(["spec.md", "contract.json", "golive.md"].map((name) => [`plays/acme/p-01/${name}`, JSON.stringify({ owners: Array.from({ length: 6 }, (_, i) => `ae${i}@acme.example`) })])),
