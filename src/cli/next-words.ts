@@ -37,6 +37,7 @@ const REASONS: readonly [RegExp, string][] = [
   [/: the user gives the value of each, and then Build/, ": give the value of each, and then Build"],
   [/Gate B is the user's decision \((.*?)\): show them the engine's verdicts/, "Gate B is your decision ($1): review the engine's verdicts"],
   [/; tell them (.*?) didn't stop the play because an earlier ruling of theirs covers (\S+) \(gw show has each with that ruling\), and ask whether it still holds/, "; $1 didn't stop the play because an earlier ruling of yours covers $2 (gw show has each with that ruling): check that it still holds"],
+  [/^only if the user says to publish without /, "only to publish without "],
   [/publishing requires the user's explicit --ack-no-standards/, "publishing requires your explicit --ack-no-standards"],
   [/; also tell them (.*?) stays published next to the new workflow \(Greenware can't unpublish\): they unpublish in Clay first, or keep it, which --ack-live records \(never on their behalf\)/, "; $1 stays published next to the new workflow (Greenware can't unpublish): unpublish it in Clay first, or keep it, which --ack-live records"],
   [/^revise the contract with their ruling/, "revise the contract with your ruling"],
