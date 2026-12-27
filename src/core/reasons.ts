@@ -324,9 +324,13 @@ const ASIDE_BETWEEN = " / ";
 /** The record of words a person typed at a gate and then approved past by typing approve: they changed nothing, and nobody has to wonder where they went. */
 export const setAside = (words: string): string => `${SET_ASIDE}${linesOf(words).join(ASIDE_BETWEEN)}`;
 export const isSetAside = (line: string): boolean => line.startsWith(SET_ASIDE);
-/** That line with some of its words left out, and `instead` in their place. */
-export function setAsideWithout(line: string, out: (words: string) => boolean, instead: string): string {
+/**
+ * That line with some of its words left out, and `instead` in their place. A slash in the words themselves looks like the
+ * end of them, so what follows goes too, up to the next words that `starts` says begin on their own.
+ */
+export function setAsideWithout(line: string, out: (words: string) => boolean, starts: (words: string) => boolean, instead: string): string {
   const all = line.slice(SET_ASIDE.length).split(ASIDE_BETWEEN);
-  const kept = all.filter((w) => !out(w));
+  let leaving = false;
+  const kept = all.filter((w) => !(leaving = out(w) || (leaving && !starts(w))));
   return kept.length === all.length ? line : `${SET_ASIDE}${[...kept, instead].join(ASIDE_BETWEEN)}`;
 }
