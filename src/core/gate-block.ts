@@ -210,7 +210,7 @@ function costAtA(c: GateAFacts["cost"], live: BlockLine[]): BlockLine[] {
     lines.push(line(`About ${plural(c.perRun, "credit").replace(/^\S+/, number(c.perRun))} a run and ${number(c.perMonth)} a month, by the plan. An estimate: Greenware won't stop the play if it costs more`));
     if (product !== null && Math.abs(product - c.perMonth) > Math.max(product, c.perMonth) * 0.2) lines.push(line(`The plan says ${number(c.perMonth)} credits a month, but ${number(c.perRun)} a run × ${number(Math.round(c.volume!))} runs is ${number(Math.round(product))}`, "warn"));
   } else if (c.cap !== null) lines.push(line(`No price yet: Verify measures what a run costs${c.volume === null ? "" : `, for ${number(Math.round(c.volume))} runs a month by the plan`}`));
-  if (c.cap !== null) lines.push(line(`Tests stop at ${number(c.cap)} metered credits for the whole play; the last run can go over, by more if rows run together`));
+  if (c.cap !== null) lines.push(line(`Tests try one row first and stop at ${number(c.cap)} metered credits for the whole play; the last run can go over, by more if rows run together`));
   return [...lines, ...live, ...c.signals.map((x) => line(x, "warn"))];
 }
 
@@ -280,6 +280,7 @@ function answersAtA(x: GateAFacts): BlockLine[] {
 function blockA(x: GateAFacts): GateBlock {
   const { groups: g } = x;
   const list = "problem" in x.list ? null : x.list;
+  const named = list?.risksSaid === "named";
   const asked = new Set([...(list?.asks ?? []).map((a) => a.flag?.value), ...(list?.waits ?? []).map((w) => w.key)]);
   const open = x.owed.filter((o) => !asked.has(o.key));
   const flagged = g.answers?.answers.filter((a) => a.some((l) => l.tone === "bad" || l.tone === "warn")) ?? [];
@@ -294,6 +295,7 @@ function blockA(x: GateAFacts): GateBlock {
     sections: [
       ...section("first", "READ THIS FIRST", [
         ...taken(g.lead), ...taken(g.replanned),
+        ...(named ? g.risks.map((r) => line(`The plan itself says: ${r}`, "warn")) : []),
         ...(g.unreadable ? [line(`requirements.json can't be read (${g.unreadable}): blocked requirements may be hidden, so your ruling is needed before approving`, "bad")] : []),
         ...taken(g.creates.problem),
       ]),
@@ -308,7 +310,7 @@ function blockA(x: GateAFacts): GateBlock {
       ...section("cost", "COST", costAtA(x.cost, costAtLive(x.goLive.changes, "not yet"))),
       ...section("risks", "COULD GO WRONG", [
         ...clashes(x.decisions, steps),
-        ...(list?.risksSaid === "none" ? [line(NAMES_NO_RISK)] : g.risks.map((r) => line(r, "warn"))),
+        ...(list?.risksSaid === "none" ? [line(NAMES_NO_RISK)] : named ? [] : g.risks.map((r) => line(r, "warn"))),
         ...flagged.flatMap((a) => taken(a, -1)),
         ...taken(g.queries), ...taken(g.meanings),
         ...(g.holdouts ? [line(g.holdouts, "warn")] : []),
@@ -544,7 +546,7 @@ function blockB(x: GateBFacts): GateBlock {
         ...(r.assertions.some((a) => a.kind || a.rowIds.length) ? r.assertions.map((a) => line(`${a.id}${a.kind ? ` [${a.kind}]` : ""}${a.rowIds.length ? ` [rows: ${a.rowIds.join(", ")}]` : ""}`, "dim")) : []),
       ]),
       ...section("live", "What goes live, setting by setting", [
-        ...(r.publishesSnapshotId ? [line(`Approving publishes snapshot ${r.publishesSnapshotId}${r.goLive?.edits.length ? " with golive.md's edits, which Publish applies" : ""}`)] : []),
+        ...(r.publishesSnapshotId ? [line(`Approving publishes snapshot ${r.publishesSnapshotId}${r.goLive?.edits.length ? " with golive.md's edits, which Publish applies" : ""}. Sequences that are still drafts are never launched`)] : []),
         ...(r.goLive ? taken(goLiveLines(r.goLive).map((text) => ({ text }))) : []),
         ...(r.draftSteps?.steps ?? []).filter((s) => s.audiences).map((s) => line(stepLine(r.draftSteps!, s))),
       ]),

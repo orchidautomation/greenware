@@ -13,7 +13,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, readEvents, setStatus } fr
 import { acceptAllDefaults, type AnswerRuling, answerQuestion, changeCommand, loadQuestions } from "../src/core/questions.ts";
 import { askedIn, openInSpec, personsWords } from "../src/core/open-decisions.ts";
 import { changesWho, classifyReply, isBareAcknowledgement, isYes, numberedBlank, oneLine, reasonInDoubt, rulingAnswers, unsettled } from "../src/core/reasons.ts";
-import { gateBLines, gateBReport, gateReviewLines, gateSummary, plainText } from "../src/core/review.ts";
+import { gateBLines, gateBReport, gateReviewLines, plainText } from "../src/core/review.ts";
 import type { PlayState } from "../src/core/schemas.ts";
 import { gatesPopup, inboxPopup } from "../src/herdr/interactive.ts";
 import { renderStagePrompt } from "../src/runner/prompt.ts";
@@ -829,7 +829,7 @@ test("review 4: a hostile field name or to-do stays on its own line at Gate A to
   const play = loadPlay(t.f, REF);
   const lines = gateReviewLines(t.f, play, "A").map((l) => l.text);
   expect(lines.join("\n")).toContain("[GREENWARE] Tier Audit (audit.json): pass");
-  for (const text of [...lines, gateSummary(t.f, play, "A")]) expect(text).not.toMatch(/[\p{Cc}\u202e]/u);
+  for (const text of [...lines(t.f, play, "A")]) expect(text).not.toMatch(/[\p{Cc}\u202e]/u);
 });
 
 test("review 6: hostile text in any field gw show and gw questions print stays on that field's own line", async () => {

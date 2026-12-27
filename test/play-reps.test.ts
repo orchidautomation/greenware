@@ -17,7 +17,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { scrubTerms } from "../src/core/promote.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { loadReps, readRep, REPS_NODE, repsPart, type RepsRecord, repsCode, repOf, saveReps } from "../src/core/reps.ts";
-import { gateReviewLines, gateSummary } from "../src/core/review.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { decideShown, tempFactory, type TempFactory } from "./helpers.ts";

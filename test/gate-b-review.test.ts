@@ -11,7 +11,7 @@ import { advance } from "../src/core/engine.ts";
 import { decideGate, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
 import { createPlay, loadPlay, playDir } from "../src/core/play.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
-import { gateReviewLines, gateSummary } from "../src/core/review.ts";
+import { gateReviewLines } from "../src/core/review.ts";
 import { snapshotOf } from "../src/core/snapshot.ts";
 import { gatesPopup } from "../src/herdr/interactive.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";

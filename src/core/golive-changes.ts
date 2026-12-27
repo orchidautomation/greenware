@@ -31,8 +31,8 @@ const plain = (v: unknown) => (unset(v) ? "none" : numberIn(v) !== null ? number
 export function goLiveChange(e: GoLiveEdit): GoLiveChange {
   const t = e.target;
   const path = e.path.map(words);
-  // `rules.0.condition.items.0.value` names nothing itself: the node does.
-  const key = [...path].reverse().find((k) => !/^(?:value|static value|static|\d+)$/.test(k)) ?? path.at(-1) ?? "";
+  // `rulesConditionalConfig.rules.0.condition.items.0.value` names nothing itself: the node does.
+  const key = [...path].reverse().find((k) => !/^(?:value|static|candidates|rules|items|condition|tools|\d+|.* config)$/.test(k)) ?? "value";
   const where = t.kind === "node" ? `"${t.name}"` : `the ${words(t.triggerType)} trigger${t.name ? ` "${t.name}"` : ""}`;
   const runMode = RUN_MODE.test(e.path.join(".")) || (t.kind === "node" && RUN_MODE.test(t.name));
   const [from, to] = [numberIn(e.from), numberIn(e.to)];
