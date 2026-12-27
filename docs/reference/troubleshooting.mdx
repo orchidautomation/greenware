@@ -2742,17 +2742,25 @@ The workflow, its triggers or an opt-out list changed between what `gw resume` s
 
 An opt-out list changed since a play that would start again went live, so starting it could contact someone who opted out. The line names the play, and `fix it:` is the command that starts its update. There is no override, and `--yes` doesn't skip it.
 
+`couldn't be read` means Clay didn't answer for a workflow that would run too. Try again in a minute.
+
+### "Opt-out lists not checked" (`gw resume`, `gw action`, `gw approve`)
+
+Greenware can't tell which opt-out list something uses that would start, that you are publishing, or that your draft calls. Everything it couldn't tell is named in one question. Look at each in Clay. If they are fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
+
+Your yes is remembered for the version that is live and the lists as they are saved now. You are asked again when somebody publishes another version, or when a list is saved again. When all it said is that the step for one list is gone, only saving that list asks again.
+
+- **`wasn't made by a play here`**, or a schedule that `names no workflow Greenware knows`: open that workflow and check the list in it.
+- **`Clay doesn't show the code of its step …`**: open the step in Clay and compare its code with `clients/<client>/suppression/<name>.py`. Steps named for a list come first; Greenware doesn't go by the name alone. Build records such a step also while you have no list saved, so you are told when you save one. Until then you are asked only about steps named for a list.
+- **`its code isn't the generated code`**: somebody wrote or edited that step by hand. Compare its list with the saved one.
+- **`the step for "…" is gone`** (or `is gone from its live version …`) and **`no record says which version of … it holds`**: the play's plan applies a list, or Build put it in, and a live version doesn't show it. Somebody may have removed, renamed or emptied that step in Clay and published it, so people on that list can be contacted. When two versions are live, because a trigger is pinned to an older one, each is checked by itself. A new version settles it: `gw idea <client> 'change <client>/<play>: rebuild it with the current opt-out lists'`.
+- **`which version of it is live couldn't be read`**: Clay didn't answer. Try again in a minute.
 - **`isn't as this factory signed it`**, **`not its own`**, **`is of the workflow …`** or **`is of the version …`**: the play's `snapshot.json` was edited or replaced. Restore it from git.
-- **`no record says which version of … it holds`**: an older Greenware built it. Update it with the command.
-- **`couldn't be read`**: Clay didn't answer for a workflow that would run too. Try again in a minute.
+- **`that may be …'s workflow, and nobody can tell`**: that play's publish record is damaged, and so is what else would say which workflow it runs. `gw doctor` names the file to restore. Then run the command again.
 
-### "Opt-out lists not checked" (`gw resume`, `gw action`)
+### "Paused by a person: … would run again" (`gw action`, `gw approve`, `gw clay audiences update`)
 
-Something that would start isn't a play here, or a schedule's instructions don't say which workflow they mean, so Greenware can't tell which opt-out list it uses. Look at it in Clay. If it is fine, run the command at your own terminal and answer `y`. No flag answers it, so a script or an agent can't: `A person says yes to this at a terminal` means there was none.
-
-### "Paused by a person: … would run again" (`gw action`, `gw clay audiences update`)
-
-What you are about to start or change also runs a play somebody stopped with `gw pause`, directly or through a workflow it calls. The question names that play. Answer `n` to leave it paused, and ask whoever paused it. To start the play itself again, use `gw resume <client>/<play>`. `may be paused` means its pause record is damaged: `gw pause <client>/<play>` stops it again and writes a new one.
+What you are about to start, change or publish also runs a play somebody stopped with `gw pause`, directly or through a workflow it calls. The question names that play. Answer `n` to leave it paused, and ask whoever paused it. To start the play itself again, use `gw resume <client>/<play>`. `may be paused` means its pause record is damaged: `gw pause <client>/<play>` stops it again and writes a new one. A yes at Gate B is to that one pause: if the play is resumed and paused again before Publish, Publish stops and you are asked again.
 
 ### "a new filter changes who live plays reach" or "Live plays and workflows this audience starts or feeds" (`gw clay audiences update`)
 
@@ -2765,6 +2773,115 @@ A test run executes the draft's steps for real, and an opt-out list was saved ag
 ### "still holds the old one … No action was performed" (`gw action`)
 
 The schedule, routine, function, signal or audience filter would run a play built with an opt-out list you have saved again since. Start the play that updates it with the command in the message. There is no override. "nobody can tell which opt-out lists would be used" means Clay couldn't be read: try again in a minute.
+
+### "its snapshot.json is …, not its own" or "… and its last Build made …"
+
+`snapshot.json` is the engine's signed record of the draft a play built: which workflow, which version, and which opt-out lists it holds. This one is signed, but it belongs to another play, another workflow or an earlier version, so nothing reads it: Gate B can't be approved, and Verify, Audit, Publish and Document stop before they start. The message names the file and the way back:
+
+- At Gate B: `gw reject <client>/<play> --gate B --comment 'build it again and record the draft'`.
+- At Publish: `gw reopen <client>/<play> --gate B --comment 'build it again and record the draft'`.
+- In Build, Verify or Audit: `gw retry <client>/<play> --from build`.
+- Once it is published: put the play's own file back from a backup or git history. Or make a new version with the `gw idea` command in the message.
+
+Build then records the draft again, and needs no other change to pass.
+
+### "uses whether the step … cleared somebody" (Build, Gate B)
+
+The step that holds an opt-out list only answers `clear`: yes for somebody it looked up and didn't find. The message says that no later step reads that answer, so the list would do nothing and people on it would go on like everyone else. Build is told how to act on it: a rule step whose only route onward is for `clear`, and whose default route leads to a step of its own and to nothing that contacts them, writes to Audiences or gives their data back. For a function or routine, that step has to be inside the group. If Build stops on it twice, run `gw retry <client>/<play>`, or reject with where people on the list should be left out.
+
+In a play an earlier Greenware built, the message reads `no later step uses what the step … finds`. Its list step has no `clear` yet. Run the command in the message: Build puts the current step in its place, with the rule step after it.
+
+### "nothing is pinned to the input" or "is pinned to a step that doesn't run before it" (Build)
+
+An opt-out list step looks people up by its `email` or `domain` input. With nothing there, or with a value that comes from a later step, it clears nobody, and the play would stop for everyone. Build pins that input to the trigger, or to an earlier step that has the email or domain; the message shows how. If Build stops on it twice, the workflow may not have the email yet at that point: reject to Plan, and ask for the list check after the step that finds it.
+
+### "can't see that the list looked up everyone it contacts" (Gate B)
+
+A step after the opt-out list contacts another address than the one the list looked up, or one Greenware can't follow to it. The line names both, or says what is in the way: an address made by code or an agent, an input that can name a CRM record, a profile or a phone number, a fixed address, or an agent or function that could contact anyone. `can't tell whether … contacts what is in its input` means only that: look at what the input is for. It is a warning. When the two are different, somebody who opted out with the second address is still contacted: reject with "check the address that is sent to, after the last step that finds it". Build then moves the list step, or adds one for the second address.
+
+### "for every function group member on the reviewed snapshot. No test ran" (Verify)
+
+A function is only done with Verify when a test run got to each of its steps. The message names the ones none got to. Add a test row that gets there, or take a step nobody needs out, then `gw retry <client>/<play> --from build`.
+
+A step only people an opt-out list stops get to isn't asked for, since ordinary rows don't get there. It is when the rule before it can send others there too, or when the step itself contacts them or gives them back: then the function does something for people the list stopped. Give Build the step to change: `gw reopen <client>/<play> --gate A --comment '<what the step should do>'`, or `gw retry <client>/<play> --from build`.
+
+### "this may do nothing for anybody" or "No test row got to the step of the opt-out list" (Gate B)
+
+No test row got past the opt-out list. Read the counts in the line above it. `no email` or `no domain` on every row means that the list step takes its address from a field the rows don't have: reject with the step that has it. When every row is on the list, the test rows are people who opted out: reject to Verify with rows that aren't. When no row got to the step, an earlier step ended every run.
+
+### "which doesn't give that, so it clears nobody" (Build), "an opt-out list step, reads … no earlier node gives that" (Plan)
+
+The opt-out list step takes its email or domain from a field that the step or trigger before it doesn't have, so it would look up nothing and stop everyone. The message names the field and the ones that exist. A search that returns a list of companies has no single `domain`: it needs a step after it that returns one. Plan and Build put this right by themselves. If either stops on it twice, reject with the step that has the email or domain, then `gw retry <client>/<play>`.
+
+### "holds the code an earlier gw wrote" (Build)
+
+A step has the opt-out list as an earlier Greenware wrote it. That code lets people on when it has nothing to look up. Greenware updates the code of your saved lists by itself, with the same entries, before Build runs, and Build copies it in. If Build stops on it twice, run `gw retry <client>/<play>`.
+
+### "the function doesn't give the answer back" (Build)
+
+The function's spec says `Opt-out list: suppression/<name> (the caller decides)`, so it only has to say who is cleared, who is on the list and who couldn't be checked. Its last step doesn't pass `clear` on, so no caller would ever hear it. Build adds it to the output. If the function should leave people out itself, reopen Gate A (`gw reopen <client>/<play> --gate A --comment '<why>'`) and have those words taken out of the line.
+
+### "a step that holds an opt-out list" or "a step that acts on an opt-out list" (Plan, Build, Gate B, Publish)
+
+A line in `golive.md` changes the step that holds an opt-out list, or the rule that sends people on it another way. What goes live could then leave out other people than what Verify tested, so it is refused; there is no override. Plan takes the line out by itself. Later, run the command in the message: `gw reopen <client>/<play> --gate A --comment 'take the edit to the opt-out list step out of golive.md'`. If the list check itself is wrong, reject to Build with what it should do.
+
+### "what would go live no longer leaves out the people it did when it was built" (Gate B, Publish)
+
+Greenware read the draft in Clay again, with the changes in `golive.md` applied, and a list that Gate B said it applies no longer stops everybody on it. Somebody changed a step in Clay, or `golive.md`, since Build. The message names the list and the step that can still run for them. Nothing was approved or published. Look at that step, then run the command in the message: `gw reject` at Gate B, or `gw reopen` at Publish. Build and Verify then run again.
+
+### "an earlier gw built this draft, and this one needs its opt-out list step to leave people out" (Gate B, Publish)
+
+Nothing changed in the draft. An earlier Greenware built it and didn't check that its opt-out list step does anything; the message says what is missing. Run the command it gives: `gw reject` at Gate B, or `gw reopen` at Publish. Build and Verify then run again, which may use credits, and Gate B asks you once more.
+
+### "Nothing is known to have changed. Try again" (Gate B, Publish)
+
+Clay didn't answer when Greenware read the draft again, so it can't tell whether the draft is still what was reviewed, or which opt-out lists it holds. Nothing was approved or published, and nothing has to be built again. Wait a minute and run the command in the message: `gw approve <client>/<play> --gate B`, or `gw retry <client>/<play>`.
+
+### "isn't the generated code of a saved list" (Build)
+
+A step holds an opt-out list that was written by hand, or is named for one and has other code, for example after you typed "never contact our three resellers" at Gate B. Nothing would keep such a step up to date, so Build stops. The message says what to do:
+
+- **The list is saved:** Build copies `clients/<client>/suppression/<name>.py` into the step unchanged. A step that is only named for the list, and applies none, can get another name instead.
+- **It isn't saved yet:** save it yourself, then run Build again. A list's name is lowercase letters, digits and dashes, so a step called "Reseller Partners" gets `reseller-partners`. The file is a CSV with the heading `domain` (companies) or `email` (people), and one of them on each line below it:
+
+```text
+domain
+first-reseller.example
+second-reseller.example
+```
+
+```bash
+gw client suppression acme resellers --csv resellers.csv
+gw retry acme/champions-02
+```
+
+### "no step of it holds it" or "holds other code than" (Build)
+
+The `## Scope` of a function or routine play's `spec.md` has a line `Opt-out list: suppression/<name>`, and the built function has no step that applies that list. Build adds one: a code step inside the function's group, named `[GREENWARE] suppress: <name>`, that holds `clients/<client>/suppression/<name>.py` unchanged. `holds other code than … as it is saved now` means the step is there with an earlier or edited list. That applies to a workflow play too, also for a step its plan doesn't name. `has no saved list by that name` means a person saves it first, with the command in the message, and then runs `gw retry <client>/<play>`. If the function isn't meant to apply that list, reopen Gate A (`gw reopen <client>/<play> --gate A --comment '<why>'`) and have the line taken out. Only a line like that counts: any other mention of suppression in the spec is read as text.
+
+### "reads like an opt-out list, and nothing reads it as one" (Spec, Gate A)
+
+A line of a function or routine play's `spec.md` starts like an opt-out list, and doesn't name one in the only form Greenware reads: `Opt-out list: suppression/<name>`, one line per list, in `## Scope`. Only the words `(the caller decides)` may follow it, for a function that just answers whether somebody is on the list. `Opt out list:`, `Opt-out list (email):` and a table row don't count. Spec is run again with this message. At Gate A, `gw approve` refuses it and prints the `gw reject` command that sends it back to Spec. Write `Opt-out list: none` when the function applies none. A reason can follow a full stop, a semicolon, a dash or in brackets: `Opt-out list: none; the workflow that calls it checks them`. `none, except …` isn't none, and fails too.
+
+### "is pending: don't approve it" (Publish)
+
+Clay holds a function for approval, and since it was submitted an opt-out list changed that it, or a play it calls, holds. Approving makes the function live as it was submitted, with the old list. Deny it in Clay, then make a new version with the `gw idea` command in the message.
+
+`check this too, which Greenware can't` in the same message names what nobody here can tell: look at that in Clay before you approve. `cannot read which opt-out lists this function holds` there means Clay didn't answer. That is no reason to deny it: a denied function is never submitted again. `gw retry <client>/<play>` reads it once more.
+
+### "is published and recorded, but not registered as the routine"
+
+Clay had already made the function when an opt-out list it holds, or one a workflow it calls holds, changed. The function is in `published.json`; the routine that would let people and services start it isn't registered. Make a new version with the `gw idea` command in the message. When the message says `Try again once Clay answers` instead, Clay only didn't show which lists the function holds: run `gw retry <client>/<play>`.
+
+### "it calls a workflow that would run on an old opt-out list" (Gate B, Publish)
+
+A step of this play's draft calls another play's workflow, directly or through one more, and that play still holds an opt-out list you have saved again since. Nothing was approved or published, and there is no override. Go in the order of the message: update the play on the old list with the `Fix it:` command and publish it, then each play `calls it, so it needs a new version too`, then send this one back to Build with the last command, so its step calls the new version.
+
+"couldn't read what this workflow calls" means Clay didn't answer: run the same command again in a minute.
+
+### "Nobody said yes to that at Gate B" (Publish)
+
+The draft calls a workflow Greenware can't check or a play that is paused, or holds a list nobody can tell the version of, and the Gate B approval doesn't name it: it was approved with an earlier Greenware, or something changed since: another version of what it calls, or a list saved again. Nothing was published. If it is a play paused since, and it should run, `gw resume` it and retry. Otherwise the command in the message reopens Gate B: the play goes through Build and Verify again, and then `gw approve` at your own terminal asks you the question.
 
 ### "unpublished; not confirmed that its live trigger can't start it" (`gw check`, `gw client suppression`)
 
@@ -2788,11 +2905,11 @@ The play's publish record and the build you approved name different workflows, s
 
 ### "its publish record can't be read", "names no live workflow", "is missing" or "is still to come" (`gw check`)
 
-The play published, so something of it may be running in Clay, but its `published.json` is damaged, missing, or dated in the future. Restore it from git. Until then, look at the workflow in Clay yourself.
+The play published, so something of it may be running in Clay, but its `published.json` is damaged, missing, or dated in the future. `gw doctor` names it too. Restore it from git. Until then, look at the workflow in Clay yourself.
 
 ### "contacting people on the new list" (`gw inbox`, `gw client suppression`)
 
-You saved an opt-out list again, and a live play was built with the earlier one. People on the new list can still be contacted by it. `gw pause <client>/<play>` stops it now; the item's `next:` starts the play that updates it. `may be contacting` means no record says which version it holds: treat it as an old one. See [When someone opts out](/guides/live-plays#when-someone-opts-out).
+You saved an opt-out list again, and a live play was built with the earlier one. People on the new list can still be contacted by it. `gw pause <client>/<play>` stops it now; the item's `next:` starts the play that updates it. `may be contacting` means nobody can tell which version it holds, or that it is a function, which contacts people through what calls it: treat it as an old one. If it says `its live steps haven't been read`, `gw check <client>` reads them. See [When someone opts out](/guides/live-plays#when-someone-opts-out).
 
 ### "can't be compared with what Gate B approved" (`gw check`)
 

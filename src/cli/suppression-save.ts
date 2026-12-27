@@ -1,6 +1,6 @@
 import type { ListRecheck } from "../core/engine.ts";
 import { stageDef } from "../core/pipeline.ts";
-import { updateListCommand } from "../core/live-lists.ts";
+import { rebuildListsCommand, updateListCommand } from "../core/live-lists.ts";
 import type { ListNow } from "../core/opt-outs.ts";
 import { visible } from "../core/reasons.ts";
 import { refString } from "../core/play.ts";
@@ -54,18 +54,20 @@ export function renderListSaved(client: string, saved: SavedList, rechecks: List
 export function liveListLines(name: string, old: readonly ListNow[], width: number, ask: boolean): string[] {
   const holds = old.filter((x) => x.lists.includes(name));
   const unknown = old.filter((x) => x.unknown.includes(name));
-  if (!holds.length && !unknown.length) return [];
+  const unsure = old.filter((x) => !holds.includes(x) && !unknown.includes(x) && x.unsure.length);
+  if (!holds.length && !unknown.length && !unsure.length) return [];
   const n = holds.length;
   const out: string[] = [""];
   if (n) out.push(...wrap(`${n} live play${n === 1 ? "" : "s"} still hold${n === 1 ? "s" : ""} the old "${name}" list. Saving it changed nothing in Clay.`, width));
   if (unknown.length) out.push(...wrap(`${unknown.map((x) => x.ref).join(", ")} use${unknown.length === 1 ? "s" : ""} "${name}" too, and no record says which version: treat ${unknown.length === 1 ? "it" : "them"} as holding an old one.`, width));
-  for (const x of [...holds, ...unknown]) {
-    const state = x.stopped ? green("stopped: Clay shows nothing that can start it now. Runs already under way may still send") : x.unpublished ? red(x.doubt!.startsWith("unpublished; ") ? visible(x.doubt!) : `unpublished; not confirmed that nothing can start it: ${visible(x.doubt!)}`) : x.sends ? red("contacting people on the new list") : yellow("sends nothing outside Clay");
+  for (const x of unsure) out.push(...wrap(`${x.ref} may hold "${name}" too: ${visible(x.unsure.join("; "))}. Treat it as holding an old one.`, width));
+  for (const x of [...holds, ...unknown, ...unsure]) {
+    const state = x.stopped ? green("stopped: Clay shows nothing that can start it now. Runs already under way may still send") : x.unpublished ? red(x.doubt!.startsWith("unpublished; ") ? visible(x.doubt!) : `unpublished; not confirmed that nothing can start it: ${visible(x.doubt!)}`) : x.sends ? red(x.live.kind === "function" ? "may be contacting people on the new list, through what calls it" : "contacting people on the new list") : yellow("sends nothing outside Clay");
     out.push(`  ${x.ref}  ${state}`);
     if (x.doubt && !x.stopped && !x.unpublished) out.push(...wrap(`Greenware can't say it is stopped: ${visible(x.doubt)}`, width - 4).map((l) => `    ${l}`));
     if (x.sends && !x.stopped && !ask) out.push(`    stop it now: gw pause ${x.ref}`);
     // Whole, so it can be copied: the terminal wraps it, never a line break inside its quotes.
-    out.push(`    update it: ${updateListCommand(x.live.play.client, x.ref, name)}`);
+    out.push(`    update it: ${unsure.includes(x) ? rebuildListsCommand(x.live.play.client, x.ref) : updateListCommand(x.live.play.client, x.ref, name)}`);
   }
   return out;
 }
@@ -77,4 +79,4 @@ export function lostListLines(client: string, name: string, lost: readonly { ref
 }
 
 /** The ones worth stopping at once: sending, unless Clay just showed that nothing can start it. */
-export const sendingNow = (name: string, old: readonly ListNow[]): ListNow[] => old.filter((x) => x.sends && !x.stopped && (x.lists.includes(name) || x.unknown.includes(name)));
+export const sendingNow = (name: string, old: readonly ListNow[]): ListNow[] => old.filter((x) => x.sends && !x.stopped && (x.lists.includes(name) || x.unknown.includes(name) || x.unsure.length > 0));
