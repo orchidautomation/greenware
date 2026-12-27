@@ -256,7 +256,7 @@ describe("a real record confirms only what it reached (ORCHID-782)", () => {
   }, 60_000);
 });
 
-const atGateB = (v: { play: PlayState }): PlayState => ({ ...v.play, stage: "gate_b", status: "gate" });
+const atGateB = (v: { f: TempFactory["f"]; play: PlayState }): PlayState => auditedPlay(v.f, { ...v.play, stage: "gate_b", status: "gate" });
 const reviewText = (v: { f: TempFactory["f"]; play: PlayState }) => gateReviewLines(v.f, atGateB(v), "B").map((l) => l.text).join("\n");
 const THREE = [{ cite: true }, { cite: true }, { cite: true }];
 
@@ -336,7 +336,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
     const play = atGateB(v);
     expect(gateReviewLines(v.f, play, "B").slice(0, 2)).toMatchObject([{ text: FIRST, tone: "heading" }, { text: WARNING, tone: "warn" }]);
     expect(gateSummary(v.f, play, "B")).toStartWith(`${FIRST} ${WARNING.slice(0, -1)}`);
-    expect(nextStep(v.f, savePlay(v.f, auditedPlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) }))).reason).toContain(`word for word: "${FIRST} ${WARNING.replaceAll('"', '\\"')}" Then `);
+    expect(nextStep(v.f, savePlay(v.f, { ...play, verifiedReportHash: reportHash(v.f, v.play) })).reason).toContain(`word for word: "${FIRST} ${WARNING.replaceAll('"', '\\"')}" Then `);
     // A message kept with the first line alone, or with neither, is shown with both.
     for (const statusMessage of [`Gate B: ${FIRST} · approve publishing wf_1`, "Gate B: approve publishing wf_1"]) {
       const old = { ...play, statusMessage };
@@ -417,7 +417,7 @@ describe("a test run that failed is said straight after the first line (ORCHID-7
   test("a quote in Clay's error stays part of the line to say word for word", async () => {
     const v = await verified({ failed: [0], error: 'no field "Owner" Then nothing', checks: reached });
     expect(v.errors).toBe("");
-    const { reason } = nextStep(v.f, savePlay(v.f, auditedPlay(v.f, { ...atGateB(v), verifiedReportHash: reportHash(v.f, v.play) })));
+    const { reason } = nextStep(v.f, savePlay(v.f, { ...atGateB(v), verifiedReportHash: reportHash(v.f, v.play) }));
     const quoted = /word for word: ("(?:[^"\\]|\\.)*") Then /.exec(reason)?.[1];
     const said = confirmedOpening(v.f, v.play).join(" ");
     expect(JSON.parse(quoted!)).toBe(said);

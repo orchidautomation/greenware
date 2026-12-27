@@ -14,14 +14,6 @@ import { refusalPrinted } from "../src/core/printed.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 
-/** A play a test puts at Gate B without running Audit: with a clean audit, and the record of it that Audit's pass leaves. */
-export function auditedPlay(f: Factory, play: PlayState): PlayState {
-  const dir = playDir(f, play);
-  const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n", "build.json": "{}" };
-  for (const [name, text] of Object.entries(made)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), text);
-  return { ...play, auditedFiles: auditedFiles(f, play) };
-}
-
 /** First line of a fake clay: answers `--version` like the pinned CLI, which clayx requires before any non-read call. */
 export const CLAY_VERSION_LINE = `[ "$1" = "--version" ] && { echo ${known.version}; exit 0; }`;
 
@@ -213,3 +205,11 @@ export function planRow(dir: string, name: string, gets: string, type = "tool"):
 
 /** The ledger mark of a run that began before the client's first call: every line is its own (src/core/ledger-mark.ts). */
 export const LEDGER_START = { bytes: 0, sha: new Bun.CryptoHasher("sha256").digest("hex") };
+
+/** A play a test puts at Gate B without running Audit: with a clean audit, and the record of it that Audit's pass leaves. */
+export function auditedPlay(f: Factory, play: PlayState): PlayState {
+  const dir = playDir(f, play);
+  const made = { "audit.json": JSON.stringify({ verdict: "pass", findings: [] }), "audit.md": "# Audit\n", "build.json": "{}" };
+  for (const [name, text] of Object.entries(made)) if (!existsSync(join(dir, name))) writeFileSync(join(dir, name), text);
+  return { ...play, auditedFiles: auditedFiles(f, play) };
+}
