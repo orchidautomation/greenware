@@ -559,7 +559,7 @@ test("a play that is to change a published one says at both gates that the first
   process.env.TEST_OWNER = RILEY;
   approve(`1: Riley Novak, ${EMAIL}, active`);
   await toGateB();
-  const gate = (ref: typeof REF, more: object = {}) => decideGate(t.f, ref, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true, ...more });
+  const gate = (ref: typeof REF, more: object = {}) => decideShown(t.f, ref, { gate: "B", decision: "approved", by: "dana", ackNoStandards: true, ...more });
   gate(REF);
   expect(await advance(t.f, REF, { runner: runner() })).toMatchObject({ stage: "document", status: "done" });
   const old = JSON.parse(readFileSync(join(dir(), "published.json"), "utf8")).workflowId as string;
