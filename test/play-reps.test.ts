@@ -462,7 +462,7 @@ test("real rows whose owner is on the list reach the handoff, and Gate B has not
   const runs = JSON.parse(readFileSync(join(dir(), "verification.json"), "utf8")).runs as { rowId: string; runId: string }[];
   const draft = read(["workflows", "graph", "get", snap.workflowId, "--mode", "full"]) as { nodes: { id?: string; nodeId?: string; name: string }[] };
   const rows = new Set(runs.map((r) => r.rowId));
-  const completed = (but: string[]) => new Map(draft.nodes.filter((n) => !but.includes(n.name) && n.name !== "Handoff" && n.name !== "Held: no rep").map((n) => [(n.id ?? n.nodeId)!, rows]));
+  const completed = (but: string[]) => new Map(draft.nodes.filter((n) => !but.includes(n.name) && !/^(?:Handoff$|Held: no rep$|Write to Audiences)/.test(n.name)).map((n) => [(n.id ?? n.nodeId)!, rows]));
   const note = (but: string[]) => noteHandoffs(t.f, built, snap.snapshotId, draft, new Map(runs.map((r) => [r.rowId, r.runId])), completed(but), read);
   await note([]);
   expect(nothingReachedARep(t.f, REF)).toBeNull();
