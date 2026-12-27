@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { addClient, cleanClientId, clayConfigHome, clientDir, type Factory, FactoryError, listClients, loadClient, normalizeDomain } from "../core/factory.ts";
 import { shortlistFunctions } from "../core/functions.ts";
+import { currentReading } from "../core/reading.ts";
 import { audiencesNote, refreshWorkspace } from "../core/workspace.ts";
 import { loginWorkspaces, onboardClient } from "../core/onboard.ts";
 import { approvalWords, approveWith, correctReading, decideGate, gateArtifacts, gateHash, gateReview, pendingRulings, ReadingConfirmed, type HeldWords, holdRulings, holdWords, joinWords, openDecisions, WordsRefused } from "../core/gates.ts";
-import { classifyReply, isBareAcknowledgement, linesOf, numberedBlank, oneLine, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
+import { classifyReply, isBareAcknowledgement, linesOf, oneLine, rejectNumberedBlank, rejectPlaceholder, WHAT_IS_WRONG, WordsError } from "../core/reasons.ts";
 import { approvalSteps, takeStep } from "../core/approval-steps.ts";
 import { gateReplan, replanByReject, replanLines, replanTo } from "../core/gate-replan.ts";
 import { clayTarget, gateReviewFiles, gateInShort, gateReviewLines, plainText } from "../core/review.ts";
@@ -153,7 +154,7 @@ const unsent = (words: string) => say(holdsSecret([words]) ? "Your words were no
 const readWords = (rejecting: boolean) => (words: string, vouched: Vouched) => {
   refuseSecrets(words, "This", vouched);
   rejectPlaceholder(words, "This", "your own words");
-  if (rejecting) rejectPlaceholder(numberedBlank(words), "This", "your own words");
+  if (rejecting) rejectNumberedBlank(words, "This", "your own words");
   rejectPlaceholderAnswers(words);
 };
 
@@ -331,7 +332,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
   try {
     for (const play of plays) {
       // The questions only make sense against the agent's reading of the idea, so show it and let the person fix it.
-      const reading = loadReading(f, play);
+      const reading = currentReading(f, play);
       const readingNow = () => JSON.stringify([loadReading(f, play), (loadQuestions(f, play)?.questions ?? []).filter((x) => x.question === READING_QUESTION).map((x) => x.answer)]);
       const readingShown = readingNow();
       if (reading) {
@@ -380,17 +381,25 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
         const line = await r.question("answer (enter = default, s = skip) › ");
         if (line === null) return 0; // input closed: leave the rest open
         const a = line.trim();
-        if (isSkip(a)) {
-          say(`Skipped ${q.id}: it stays open.`, dim);
-          continue;
-        }
         // The popup can sit open while the maestro, gw answer or another popup records answers and the play
         // moves on: answer only what is still open, so Enter never replaces someone's answer with the default.
         // Asked again each time words come back to the person, because that waits for them too.
+        const now = () => loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
+        const changed = (): string | null => {
+          const x = now();
+          if (!x) return `${q.id} isn't asked any more.`;
+          if (x.question !== q.question) return `${q.id} is another question now; left as it is.`;
+          return x.status === "open" ? null : `${q.id} was answered meanwhile (${oneLine(x.answer ?? x.status)}); left as it is.`;
+        };
+        const skipped = () => say(changed() ?? `Skipped ${q.id}: it stays open.`, dim);
+        if (isSkip(a)) {
+          skipped();
+          continue;
+        }
+        // Enter takes the default on screen, so one that changed is read first.
         const assertOpen = () => {
-          const now = loadQuestions(f, play)?.questions.find((x) => x.id === q.id);
-          if (now && now.question !== q.question) throw new Meanwhile(`${q.id} is another question now; left as it is.`);
-          if (now && now.status !== "open") throw new Meanwhile(`${q.id} was answered meanwhile (${oneLine(now.answer ?? now.status)}); left as it is.`);
+          const why = changed() ?? (now()?.default === q.default ? null : `${q.id}'s default changed while this popup was open, so nothing was recorded. Open the inbox again to read it.`);
+          if (why) throw new Meanwhile(why);
         };
         let last = a;
         try {
@@ -402,9 +411,7 @@ export async function inboxPopup(f: Factory, opts: { asker?: Asker; scope?: KeyS
           };
           const given = a ? await wordsTaken(r, `answer ${q.id} › `, a, save) : null;
           if (a && !given) {
-            last = "";
-            assertOpen();
-            say(`Skipped ${q.id}: it stays open.`, dim);
+            skipped();
             continue;
           }
           if (given) recordVouched(f, play, given.vouched, "This answer");

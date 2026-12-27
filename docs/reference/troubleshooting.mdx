@@ -2026,7 +2026,7 @@ A rejection, ruling, waiver or stop reason was only "ok", "yes", "lgtm" or an em
 
 ### "… must be real text, so nothing was recorded"
 
-A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank.
+A command `gw` printed was run with its `<…>` placeholder still in it, or its text was only `…`, with or without quotes around it (`“<why>”`). Nothing was recorded. Put your own words in place of the placeholder and run it again. "It holds only control characters" means that all it got was what a key such as Esc or an arrow types. The same goes for `Q1: <your answer>` or `D1: “<your ruling>”` in a comment, in any quotes. For an idea the line reads "… is a blank to fill in, not an idea". Only a `<…>` that starts with a word counts: `<50 people>` is taken as your own text. So is a merge tag inside a longer text in one pair of quotes: `"Greet leads with “<First name>”"`, or `"Email 2: <First name>, then the offer"`. Without the outer quotes the shell splits it at its spaces, and `gw` can't tell it from a blank. Behind a question's or decision's id a merge tag alone is taken for a blank as well: for an email schedule with a line such as `D1: <First name>`, add words after the tag (`D1: <First name>, then the offer`).
 
 ### "Q1 stays open" or "Q1 keeps its answer"
 
@@ -2535,6 +2535,14 @@ A play of this client is live, or may be, and its `state.json`, `prereqs.json` o
 
 No Gate B approval stands for this play, for example because you stopped it before `gw` had applied the approval. Nothing was published, and `gw retry` stops at the same place. Run the `gw reopen <client>/<play> --gate B` that `gw show` suggests: Build, Verify and Audit lead back to Gate B.
 
+### "Q1 was answered meanwhile" or "Q1's default changed while this popup was open" (the inbox popup)
+
+Somebody else, or an agent, answered or changed that question while the popup waited for you. Nothing you typed was recorded, and the popup shows your words so you can use them again. Open the inbox again to see the question as it is now, or run `gw questions <client>/<play>`.
+
+### "signed in to another Clay workspace while this question was open"
+
+`gw client login` asked which workspace is the client's, or whether to pin one, and the client's Clay login moved to another workspace before you answered. Nothing was pinned. Run `gw client login <client>` again and choose from the list it shows now. "No workspace was chosen" is the same after Ctrl-D, Esc or a closed window at the list: nothing was pinned.
+
 ### "--from … would undo an approved gate"
 
 `gw retry --from` can't go back past an approved gate. Run the command the message ends with: `gw reopen` for a stopped, blocked or manual play.
@@ -2550,7 +2558,7 @@ If the message says this play's go-live edits are already in the draft, the play
 One client's workflows publish one at a time, so that each sees what the last one put live. The play goes on by itself. After 10 minutes it stops as `blocked`, `another play of … has been publishing since …`, and names the process: once that one is done, or you have stopped it, run `gw retry <client>/<play>`. A process that died on this machine doesn't hold the others up. Another machine's can't be checked from here, so Publish asks you: `gave no sign since …` comes with the lock file to delete once you know that machine isn't publishing, and `next:` shows its whole name:
 
 ```txt
-next: another machine was publishing for acme and stopped answering: once the user knows it no longer runs, they delete .greenware/locks/acme--.publish.lock, then retry publishes → gw retry acme/lookalikes-02
+next: another machine was publishing for acme and stopped answering: once you know it no longer runs, delete .greenware/locks/acme--.publish.lock, then retry publishes → gw retry acme/lookalikes-02
 ```
 
 ### Publish failed: "the draft changed after Gate B"
