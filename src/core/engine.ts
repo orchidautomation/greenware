@@ -20,7 +20,7 @@ import { SLACK_ENV } from "./notice-channels.ts";
 import { buildsFunction, nextStage, pipelineFor, stageDef } from "./pipeline.ts";
 import { isHeld, movingFrom, refuseWhileMoving, stoppedWhileHeld, unfinishedMove } from "./hold.ts";
 import { appendEvent, assertNotRetired, createPlay, listPlays, loadPlay, type PlayRef, playDir, readEvents, recordCreated, refString, savePlay, setStatus } from "./play.ts";
-import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
+import { assumedAnswers, carryAnswersForward, changeCommand, changedPersonAnswers, clearRounds, lastRound, loadQuestions, newPersonAnswers, openQuestions, questionsAsked, questionsWaiting, restoreFollowUpRound, startFollowUpRound, syncQuestionsMd, refuseInStage } from "./questions.ts";
 import { z } from "zod";
 import { BlockedReport, Breakdown, type Outcome, type PlayEvent, type PlayState, QuestionsFile, type Ruling, SearchContract, SearchSize, SegmentContract, SegmentCount, type StageAttempt, type StageId, type Unruled, Verification } from "./schemas.ts";
 import { stampBriefs } from "./briefs.ts";
@@ -1777,6 +1777,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (play.stage === "document") stampBriefs(f, play);
   // After validation: the carried answers are the person's own, which the validator treats as the agent's to leave alone.
   if (priorAnswers) carryAnswersForward(f, play, priorAnswers);
+  if (play.stage === "clarify") questionsAsked(f, play);
   const outcome: Outcome = play.stage === "clarify" && openQuestions(loadQuestions(f, play)).length ? "needs_clarification" : "success";
   // A round counts from the write that records what it asked, so one killed right after it isn't asked again.
   play = finishAttempt(f, ref, run, key, outcome, [], result.sessionId, play.stage === "clarify" ? { clarifyRounds: play.clarifyRounds + 1 } : {});

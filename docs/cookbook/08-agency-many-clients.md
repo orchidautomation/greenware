@@ -35,7 +35,7 @@ What's shared: the tool itself (stage prompts, the 16 shipped blueprints, the pr
 ## Onboarding a client
 
 ```bash
-gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example
+gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example
 gw client login kestrel           # opens Clay sign-in in this client's own login, then pins its workspace
 gw client research kestrel        # reads the workspace (read-only) and researches the company
 gw client status kestrel          # what's left
@@ -49,7 +49,7 @@ Each client's Clay login lives in `clients/<id>/.clay/` by default (the CLI's `C
 **Unpinned clients can't start plays.** A play would stop at Build, so `gw idea` refuses up front:
 
 ```text
-$ gw idea kestrel "route inbound demo requests to the right AE" --id inbound-01 --no-run
+$ gw idea kestrel 'route inbound demo requests to the right AE' --id inbound-01 --no-run
 gw: Client kestrel has no Clay workspace pinned, so a play would stop at Build. Run gw client login kestrel (checklist: gw client status kestrel)
 ```
 
@@ -64,11 +64,11 @@ The same setup with two made-up clients, no Clay account and no cost. `--runner 
 ```bash
 gw init ~/agency-practice --runner scripted --clay twin
 cd ~/agency-practice
-gw client add kestrel --name "Kestrel HR" --domain kestrel-hr.example
+gw client add kestrel --name 'Kestrel HR' --domain kestrel-hr.example
 gw client login kestrel                 # simulated: pins a workspace without a sign-in
 gw client research kestrel
 gw client standards kestrel --accept
-gw client add orbitly --name "Orbitly" --domain orbitly.example
+gw client add orbitly --name 'Orbitly' --domain orbitly.example
 gw client login orbitly
 gw client list
 ```
@@ -109,9 +109,9 @@ In Herdr every client is its own workspace, `gw:<client>`, whose first tab, `boa
 Record these as decisions so no play has to ask:
 
 ```bash
-gw client decide kestrel alerts.slack.connection "<connection id>, Kestrel's own Slack tenant (checked)"
-gw client decide kestrel outreach.sequencer "none: AE rep tasks only"
-gw client decide kestrel budget.credits "2,000 credits per month across factory plays"
+gw client decide kestrel alerts.slack.connection '<connection id>, Kestrel'\''s own Slack tenant (checked)'
+gw client decide kestrel outreach.sequencer 'none: AE rep tasks only'
+gw client decide kestrel budget.credits '2,000 credits per month across factory plays'
 ```
 
 Check the Slack tenant before you record it: a connection in the client's workspace can sit on the agency's Slack, not the client's. `gw clay --client kestrel app-accounts list --filter type=slack` shows what's connected.

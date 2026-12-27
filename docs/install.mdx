@@ -104,13 +104,13 @@ export GW_TWIN_WORKSPACE=seeded           # the sample play reuses a saved audie
 gw init ~/twin-factory --runner scripted --clay twin
 cd ~/twin-factory
 gw client add acme --domain acme.com --workspace-id ws_demo
-gw idea acme "lookalikes off last 45 days of closed-won, routed to AEs" --id lookalikes-01
+gw idea acme 'lookalikes off last 45 days of closed-won, routed to AEs' --id lookalikes-01
 gw questions acme/lookalikes-01              # how the agent read the idea, and its questions
 gw answer acme/lookalikes-01 --defaults      # Research → Spec → Plan, stops at Gate A
 gw show acme/lookalikes-01                   # state, artifacts, what's next
-gw approve acme/lookalikes-01 --gate A --waive-gold "Twin demo has no holdouts"   # Build → Verify → Audit on the twin, stops at Gate B
+gw approve acme/lookalikes-01 --gate A --waive-gold 'Twin demo has no holdouts'   # Build → Verify → Audit on the twin, stops at Gate B
 gw show acme/lookalikes-01                   # the Gate B review: approving is refused until you have seen it
-gw approve acme/lookalikes-01 --gate B --accept-unverified "Twin demo has no holdouts" --ack-no-standards   # Publish → Document → done
+gw approve acme/lookalikes-01 --gate B --accept-unverified 'Twin demo has no holdouts' --ack-no-standards   # Publish → Document → done
 gw status                                    # the board
 ```
 
@@ -207,7 +207,7 @@ The same `replan needed (planned under <version>)` shows in `gw status`, `gw inb
 
 A play that has waited at Gate A since v0.20.1 can say `replan needed (planned under 0.20.1)`. Run the `gw reject … --gate A --to plan` command that `gw show <client>/<play>` prints. Greenware plans it again and brings it back to Gate A, where you approve the new plan.
 
-**Plays in flight from v0.9.0.** A workflow play specced before v0.10.0 has a contract with no `pathNode` on its assertions, which Verify now requires. Greenware checks for it before it runs any stage after Gate A, stops the play `blocked` with no credits spent, and names the fix: `gw reopen <client>/<play> --gate A --comment "<why>"` sends it back to Spec, then Plan, and Gate A asks you to approve again. A play still at Gate A is caught when you approve; reject it with `--to spec`.
+**Plays in flight from v0.9.0.** A workflow play specced before v0.10.0 has a contract with no `pathNode` on its assertions, which Verify now requires. Greenware checks for it before it runs any stage after Gate A, stops the play `blocked` with no credits spent, and names the fix: `gw reopen <client>/<play> --gate A --comment '<why>'` sends it back to Spec, then Plan, and Gate A asks you to approve again. A play still at Gate A is caught when you approve; reject it with `--to spec`.
 
 Upgrading Greenware doesn't start onboarding or run Clay's updater. It keeps your factory, clients and logins. If a client login later expires, use `gw doctor` to find it and `gw client login <id>` to renew it without setting up the factory again.
 
