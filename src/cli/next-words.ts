@@ -47,6 +47,8 @@ const REASONS: readonly [RegExp, string][] = [
   [/: the user reviews them again; reopening replans/, ": review them again; reopening replans"],
   [/, so the user restores it with the gw clay command in that message \(or reopens Gate A for a new cut\), then retries Publish/, ", so restore it with the gw clay command in that message (or reopen Gate A for a new cut), then retry Publish"],
   [/, so the user reopens Gate B: (.*?), and they approve again/, ", so reopen Gate B: $1, and you approve again"],
+  [/: the user reopens Gate B, and Build, Verify and Audit lead back to it/, ": reopen Gate B, and Build, Verify and Audit lead back to it"],
+  [/: once the user knows it no longer runs, they delete (.+?), then retry publishes/, ": once you know it no longer runs, delete $1, then retry publishes"],
   [/, and if it isn't there the user reopens Gate (\S+) and re-approves to send it/, ", and if it isn't there reopen Gate $1 and approve again to send it"],
   [/\. Only the user can do this: once they have, retry runs Build again/, ". Only you can do this: once you have, retry runs Build again"],
   [/\. Only the user can do this: once they have, they record it/, ". Only you can do this: once you have, record it"],

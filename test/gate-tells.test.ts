@@ -11,16 +11,18 @@ import { killedAt } from "./kill.ts";
 import { showJson } from "../src/cli/views.ts";
 import { RECORDS } from "../src/clay/twin-records.ts";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
+import { decidedSincePlan, sincePlanLines } from "../src/core/decided.ts";
 import { decide } from "../src/core/decisions.ts";
-import { advance } from "../src/core/engine.ts";
+import { advance, resetForRetry } from "../src/core/engine.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { approvalPath, decideGate, type GateDecision, gateReview, loadApproval, reviewGate } from "../src/core/gates.ts";
-import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
+import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { countAtGateB } from "../src/core/pick-up.ts";
 import { gateInShort, gateReviewLines } from "../src/core/review.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
+import type { Runner } from "../src/runner/types.ts";
 import { detailLines } from "../src/tui/model.ts";
-import { factoryAtGateA } from "./helpers.ts";
+import { factoryAtGateA, fakeClayBin, tempFactory } from "./helpers.ts";
 
 const runner = new ScriptedRunner("lookalikes");
 const ref: PlayRef = { client: "acme", id: "p-01" };
@@ -176,6 +178,76 @@ test("only what the plan was made without is named: a changed decision with what
   expect(lines()).toHaveLength(1);
 });
 
+test("a decision recorded again in the same words is no new one, a field mapping included", async () => {
+  const { f, cleanup } = await factoryAtGateA();
+  try {
+    const mapping = { key: "fields.icp_score", value: "none", note: "they don't score accounts", by: "sam" };
+    const play = loadPlay(f, ref);
+    decide(f, "acme", LEGAL);
+    decide(f, "acme", mapping);
+    // Both were made before the plan was written.
+    const plan = new Date(Date.now() + 5).toISOString();
+    savePlay(f, { ...play, attempts: play.attempts.map((a) => (a.stage === "plan" ? { ...a, startedAt: plan } : a)) });
+    await Bun.sleep(10);
+    for (const again of [LEGAL, mapping]) decide(f, "acme", { ...again, by: "kim" });
+    expect(decidedSincePlan(f, loadPlay(f, ref), "A").decisions).toEqual([]);
+    decide(f, "acme", { ...mapping, note: "they stopped scoring" });
+    decide(f, "acme", { ...LEGAL, value: "globex.example" });
+    expect(decidedSincePlan(f, loadPlay(f, ref), "A").decisions.map((d) => d.key)).toEqual([LEGAL.key, mapping.key]);
+  } finally {
+    cleanup();
+  }
+});
+
+for (const [what, answer] of [["its login expired", `"whoami ") echo '{"error":{"code":"auth_required","message":"login expired"}}' >&2; exit 3;;`], ["it gave no answer", `"audiences records") echo '{"error":{"code":"network_error","message":"connection reset"}}' >&2; exit 5;;`]] as const) {
+  test(`a decision made while Clay was away for a finished spec's checks (${what}) is named, however often they ran again`, async () => {
+    const saved = { bin: process.env.GW_CLAY_BIN, scenario: process.env.GW_SCENARIO };
+    process.env.GW_SCENARIO = "segment";
+    const { f, cleanup } = tempFactory();
+    try {
+      const segment = createPlay(f, "acme", "Save a segment of existing companies", { id: "segment-01" });
+      const scripted = new ScriptedRunner("segment");
+      const away = () => {
+        process.env.GW_CLAY_BIN = fakeClayBin(f.root, answer);
+        f.config.clay = "live";
+      };
+      let specs = 0;
+      const agent: Runner = {
+        name: "scripted",
+        async runStage(ctx) {
+          const r = await scripted.runStage(ctx);
+          if (ctx.stage === "spec" && ++specs === 1) away();
+          return r;
+        },
+      };
+      const again = () => (loadPlay(f, segment).status === "blocked" ? resetForRetry(f, segment) : null, advance(f, segment, { runner: agent }));
+      expect((await again()).stage).toBe("spec");
+      decide(f, "acme", LEGAL);
+      // Clay is still away the next time, and back the time after.
+      expect((await again()).stage).toBe("spec");
+      f.config.clay = "twin";
+      delete process.env.GW_CLAY_BIN;
+      const play = await again();
+      expect([play.stage, play.status, specs]).toEqual(["gate_a", "gate", 1]);
+      expect(gateReviewLines(f, play, "A").map((l) => l.text).join("\n")).toContain('NOT IN THIS PLAY: the client\'s decision contacts.do_not_contact: "northwind.example"');
+    } finally {
+      for (const [name, value] of [["GW_CLAY_BIN", saved.bin], ["GW_SCENARIO", saved.scenario]] as const) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+      cleanup();
+    }
+  }, 60_000);
+}
+
+test("an interrupted approval names a new decision once, by its key", async () => {
+  for (const gate of ["A", "B"] as const) {
+    const f = copy((await points)[gate]);
+    gateReview(f, ref, gate);
+    await killedAt(f, ref, `approvals/${gate}.json`, () => decideGate(f, ref, gate === "A" ? A : B));
+    decide(f, "acme", LEGAL);
+    const { statusMessage } = await advance(f, ref, { runner, maxSteps: 0 });
+    expect(statusMessage).toContain("Changed: the client decision contacts.do_not_contact.");
+  }
+}, 60_000);
+
 const MOVED = "source audience audseg_closedwon45d: 5,003 records now, 3 at Gate A (plan expected ~40 seeds)";
 const RECORD = "records in source audience audseg_closedwon45d";
 
@@ -190,6 +262,10 @@ test("Gate B shows an audience that grew since Gate A with both numbers, and an 
     expect(screen).toContain(MOVED);
     expect(detailLines(f, waiting, "Review").map((l) => l.text).join("\n")).toContain(MOVED);
     expect(gateInShort(f, waiting, "B").warnings).toContain(MOVED);
+    decide(f, "acme", LEGAL);
+    // What another screen prints, whole: the decision, how to get it in, then the audience.
+    expect(sincePlanLines(f, waiting, "B").map((l) => [l.tone, l.text.slice(0, 16)])).toEqual([["bad", "NOT IN THIS PLAY"], ["warn", "  Approving goes"], ["warn", "Counted again: s"]]);
+    expect(gateReviewLines(f, waiting, "B").slice(0, 3)).toEqual(sincePlanLines(f, waiting, "B"));
     expect(showJson(f, waiting).gate!.audiences).toEqual([{ role: "source", name: "audseg_closedwon45d", expected: "~40 seeds", now: "5,003 records", atGateA: "3 records", moved: true }]);
     // Uninterrupted, and killed before it was applied.
     const on = copy(f.root);

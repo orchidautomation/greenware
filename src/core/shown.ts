@@ -10,12 +10,14 @@ import { decidedNow } from "./decided.ts";
 import { type Factory, loadClient } from "./factory.ts";
 import { sha256 } from "./fsutil.ts";
 import { PLANNER_FILE } from "./gate-decisions.ts";
+import { gateAList } from "./gate-asks.ts";
 import { NEEDS_RULING, pendingRulings } from "./gates.ts";
 import { canonical } from "./integrity.ts";
 import { recordedAudiences } from "./live-audience.ts";
 import { overlapFacts, SHARED, UNKNOWN, UNKNOWN_BUT_LISTED } from "./overlap.ts";
 import { audienceNumbers, mostExpected, records } from "./plan-audiences.ts";
 import { playDir } from "./play.ts";
+import { loadReps } from "./reps.ts";
 import { gateReviewFiles, gateReviewLines } from "./review.ts";
 import type { PlayState } from "./schemas.ts";
 
@@ -48,8 +50,10 @@ export function shownAtGate(f: Factory, play: PlayState, gate: "A" | "B", printe
     ...Object.fromEntries(clientDecisions(f, play.client)),
     "the limits in factory.yaml, or the workspace": [f.config.clay, clayWorkspaceId ?? null, Object.entries(f.config).filter(([k]) => /^(?:max|min)[A-Z]/.test(k))],
     "the client's other plays": others.plays,
+    "what your yes to the plan covers": gate === "A" ? gateAList(f, play) : null,
+    "the client's rep list": loadReps(f, play.client).reps,
     "your rulings on findings": [play.accepted ?? null, play.fixed ?? null, play.unruled ?? null, play.replanned ?? null],
-    "its warnings, to-dos and costs": gateReviewLines(f, play, gate, { others: false }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),
+    "its warnings, to-dos and costs": gateReviewLines(f, play, gate, null, { others: false }).map((l) => l.text.replace(/(Audience in Clay: .*) · [^·]*$/, "$1")),
   };
   return { ...Object.fromEntries(Object.entries(parts).map(([name, value]) => [name, sha256([canonical(JSON.parse(JSON.stringify(value ?? null)))])])), ...(printed ?? numbersAtGate(f, play, gate, others.shared)) };
 }

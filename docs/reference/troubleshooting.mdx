@@ -2604,6 +2604,13 @@ itself.
 
 Another terminal, popup or agent answered that question or decided that play while your cursor was on it. Your key did nothing. Press `j` or `k` to pick another row.
 
+### "Q1 was answered meanwhile" or "Q1's default changed while this popup was open" (the inbox popup)
+
+Somebody else, or an agent, answered or changed that question while the popup waited for you. Nothing you typed was recorded, and the popup shows your words so you can use them again. Open the inbox again to see the question as it is now, or run `gw questions <client>/<play>`.
+
+### "signed in to another Clay workspace while this question was open"
+
+`gw client login` asked which workspace is the client's, or whether to pin one, and the client's Clay login moved to another workspace before you answered. Nothing was pinned. Run `gw client login <client>` again and choose from the list it shows now. "No workspace was chosen" is the same after Ctrl-D, Esc or a closed window at the list: nothing was pinned.
 ### "Greenware was stopped before it applied your approval, and it no longer applies"
 
 ```txt
@@ -2633,14 +2640,6 @@ A play of this client is live, or may be, and its `state.json`, `prereqs.json` o
 ### "Publish: Gate B was rejected; review and approve it"
 
 No Gate B approval stands for this play, for example because you stopped it before `gw` had applied the approval. Nothing was published, and `gw retry` stops at the same place. Run the `gw reopen <client>/<play> --gate B` that `gw show` suggests: Build, Verify and Audit lead back to Gate B.
-
-### "Q1 was answered meanwhile" or "Q1's default changed while this popup was open" (the inbox popup)
-
-Somebody else, or an agent, answered or changed that question while the popup waited for you. Nothing you typed was recorded, and the popup shows your words so you can use them again. Open the inbox again to see the question as it is now, or run `gw questions <client>/<play>`.
-
-### "signed in to another Clay workspace while this question was open"
-
-`gw client login` asked which workspace is the client's, or whether to pin one, and the client's Clay login moved to another workspace before you answered. Nothing was pinned. Run `gw client login <client>` again and choose from the list it shows now. "No workspace was chosen" is the same after Ctrl-D, Esc or a closed window at the list: nothing was pinned.
 
 ### "--from … would undo an approved gate"
 

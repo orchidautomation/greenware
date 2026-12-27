@@ -277,7 +277,7 @@ $ gw show acme/lookalikes-01
   Approving goes ahead without it. Only going back to Plan puts it in: gw reject acme/lookalikes-01 --gate B --to plan --comment "Follow the client's decision contacts.do_not_contact"
 ```
 
-A decision that replaced another one also says what the plan went by. One that was set back to what it said when the play was planned isn't listed. If you approve Gate A without `--expect` and without having opened its review, the answer names the decision and the commands that put it in the play.
+A decision that replaced another one also says what the plan went by. One that says what it said when the play was planned isn't listed, however often it was recorded since. If you approve Gate A without `--expect` and without having opened its review, the answer names the decision and the commands that put it in the play.
 
 ### One list and one command
 
@@ -363,7 +363,6 @@ When the plan itself says Build may stop, or that nothing may be sent or found, 
 A `--approve` ruling that approves a replan unseen covers neither: you review that plan at the gate.
 
 The gates popup and the board show the same list. There, `approve` is your yes to every line of it, after your rulings when a decision is open, so neither takes it before the end of the list has been on your screen: `↓` and PgDn scroll it on the board, and Enter shows the next part in the popup. A window too small to read it in takes no approval and names `gw show`. An agent gets the list as data and reads it to you. Its command has a placeholder for each yes, which it fills in only for what you agreed to.
-
 ### Other plays that could reach the same people
 
 Two plays built for one client can end up contacting the same people. So both gates list the client's other workflow plays that are unfinished, paused or live, the ones that overlap with this one first:
@@ -1586,21 +1585,6 @@ gw retry acme/lookalikes-01 --from build    # restart from an earlier agent stag
 
 A plain retry keeps the build loop count: a crash or a Clay error in the middle of the loops doesn't hand out a second budget. Only `--from <stage>` and `--fresh-budget` start a fresh one (`gw show` prints `build loops N/max`). A play that Verify or Audit stopped on for your ruling (a needs-a-human finding with no ruling yet) refuses a plain retry, since re-running the stage would drop the stop without anyone deciding it: rule with `gw accept` or `gw accept --fix`, or re-run on purpose with `--from`.
 
-### If gw stops partway
-
-A closed terminal or a reboot can stop `gw` after it saved your answer or decision and before the play moved on. Run the command `gw show` suggests; it finishes what was saved:
-
-```txt
-$ gw show acme/lookalikes-01
-next: Greenware was stopped before the decision on record moved the play: running it does that, and goes on. If anything approved has changed since, it waits at the gate again → gw run acme/lookalikes-01 --detach
-```
-
-- **Your answers at Clarify**: `gw run` goes on with them. They aren't asked again.
-- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. It does that only while the gate would show you what it showed you then: the files, the questions, the warnings, the limits in `factory.yaml`, the client's other plays, and the numbers of records, which are counted in Clay again: the plan's audiences, the audiences the triggers run on, and the records shared with other plays. Every client decision counts too: one added, changed or removed since your approval (`gw client decide`), such as a new do-not-contact list, asks you again, whatever it is about. If any of that changed, the play waits at the gate, says what changed and what you had said, and needs a new approval. A number that moved is shown with both values, such as `records in source audience audseg_closedwon45d: 40 records → 540 records`. A number that was `not known` when you approved and that Clay gives now is no change, with two exceptions: it shows that two plays share people and the gate hadn't listed them as overlapping, or it is more than the plan expected of its source audiences (or the plan names no most, such as `25 or more`). A decision that came after the play was planned comes with [the command that makes it count](#a-client-decision-made-after-you-read-the-review).
-- **When Clay stops answering meanwhile**: at Gate A your approval stands, and `gw run` tries again. At Gate B it ends, the message says Clay is unavailable, and you approve again once it is back.
-- **Stopping the play** (`gw stop`) ends an approval that wasn't applied yet. After `gw retry` the play waits at the gate again, and your words stay on record.
-- **A rejection or a reopening**: `gw show` suggests the same command again, with your words in it.
-
 ### After a reboot
 
 ```bash
@@ -1608,7 +1592,7 @@ gw resume            # go on with every play whose run died, one after another
 gw resume --detach   # the same, in the background
 ```
 
-One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
+One command for every client. It goes on with the plays whose run died without a person ending it: the machine went down, `gw` was killed, or its terminal closed. It also applies an approval or your last answer at Clarify when it was saved just before `gw` was cut off (see [If gw stops partway](#if-gw-stops-partway)). The next plain `gw run` does that too, along with every other ready play; `gw resume` runs only the ones that were cut off, and those whose [wait](#when-a-play-waits-by-itself) is over. It leaves the others alone and says why. Like `gw run`, it runs one play at a time, also with `--detach`, however many died. One that died more than 24 hours ago is left, with its `gw retry` command. A play whose `state.json` is damaged is named and not run, and the exit code is then `1`:
 
 ```text
 $ gw resume
@@ -1626,6 +1610,20 @@ left acme/tam-01 (Decompose): a person stopped it
 ```
 
 A play that runs on another computer sharing the factory is left while that computer's heartbeat is less than two minutes old. With a play named it is another command: `gw resume <client>/<play>` starts a live play again that you [paused](/guides/live-plays), so it is sending again. Without a name, `gw resume` never starts a paused live play, after a reboot either. Running `gw resume` again is harmless: a play that has moved on isn't picked up a second time. To have the machine do it by itself, see [Headless, cron and CI](/cookbook/headless-cron-and-ci).
+### If gw stops partway
+
+A closed terminal or a reboot can stop `gw` after it saved your answer or decision and before the play moved on. Run the command `gw show` suggests; it finishes what was saved. `gw resume` and a plain `gw run` do it too, except for a decision you made more than 24 hours ago: name that play, `gw run <client>/<play>`.
+
+```txt
+$ gw show acme/lookalikes-01
+next: Greenware was stopped before the decision on record moved the play: running it does that, and goes on. If anything approved has changed since, it waits at the gate again → gw run acme/lookalikes-01 --detach
+```
+
+- **Your answers at Clarify**: `gw run` goes on with them. They aren't asked again.
+- **An approval**: `gw run` applies it to exactly the files you approved, with every check of the gate made again. It does that only while the gate would show you what it showed you then: the files, the questions, the warnings, the limits in `factory.yaml`, the client's other plays, and the numbers of records, which are counted in Clay again: the plan's audiences, the audiences the triggers run on, and the records shared with other plays. Every client decision counts too: one added, changed or removed since your approval (`gw client decide`), such as a new do-not-contact list, asks you again, whatever it is about. If any of that changed, the play waits at the gate, says what changed and what you had said, and needs a new approval. A number that moved is shown with both values, such as `records in source audience audseg_closedwon45d: 40 records → 540 records`. A number that was `not known` when you approved and that Clay gives now is no change, with two exceptions: it shows that two plays share people and the gate hadn't listed them as overlapping, or it is more than the plan expected of its source audiences (or the plan names no most, such as `25 or more`). A decision that came after the play was planned comes with [the command that makes it count](#a-client-decision-made-after-you-read-the-review).
+- **When Clay stops answering meanwhile**: at Gate A your approval stands, and `gw run` tries again. At Gate B it ends, the message says Clay is unavailable, and you approve again once it is back.
+- **Stopping the play** (`gw stop`) ends an approval that wasn't applied yet. After `gw retry` the play waits at the gate again, and your words stay on record.
+- **A rejection or a reopening**: `gw show` suggests the same command again, with your words in it.
 
 ### Stop
 

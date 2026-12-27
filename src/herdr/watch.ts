@@ -441,8 +441,7 @@ export async function runWatch(f: Factory, ref: PlayRef, o: WatchOptions): Promi
       });
     }
     const goesOn = goesOnByItself(f, play); // a wait that is over, or a login that works again
-    const picksUp = play.status !== "ready" && goesOnUnasked(f, play); // an answer or decision a kill left unapplied
-    if (mayAdvance && driving && ((play.status === "ready" && !pendingWait(play)) || (goesOn && play.status !== "running") || picksUp) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
+    if (mayAdvance && driving && ((goesOnUnasked(f, play) && !pendingWait(play)) || (goesOn && play.status !== "running")) && !advancing && !tidying && !reloadFailed && !reloadWaits) {
       if (goesOn && pendingWait(play)) {
         // The wait may have lasted days: what the person set meanwhile holds for this try.
         try {

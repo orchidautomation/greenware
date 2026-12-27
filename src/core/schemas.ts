@@ -68,6 +68,8 @@ export const StageAttempt = z.object({
   stage: StageId,
   attempt: z.number().int().positive(),
   startedAt: z.string(),
+  /** When the attempt that wrote the files began, on one that only checked them again after Clay was away. */
+  wroteFrom: z.string().optional(),
   /** Where the ledger ended when it began. Older plays lack it. */
   ledger: LedgerMark.optional(),
   endedAt: z.string().optional(),

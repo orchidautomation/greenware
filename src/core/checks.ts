@@ -36,12 +36,12 @@ import { runSearch, searchGoesOn } from "./searches.ts";
 import { draftDrift, onlyCutDrift, needsFreezeRecord, readDraftFreeze, recordMissingAudienceFilters, sameDraft } from "./freeze.ts";
 import { buildTriggerNames, checkedPlanTriggers, goLiveBuildErrors, goLiveEdits, goLiveReplanMessage } from "./golive.ts";
 import { loadPrereqs, loadSetup } from "./setup.ts";
-import { describeSibling } from "./live-workflows.ts";
-import { liveBesides } from "./overlap.ts";
 import { type AppliedEdit, applyGoLive, goLiveJournal, readBackPublished, revertGoLive } from "./golive-publish.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { CUT_OFF, ALREADY_DECIDED, capReasons, draftAtFault, type DraftRefusal, draftNames, draftRefusal, NO_ACCESS, type Refused, reopenForDraft, settleSeenLive, UNCLEAR } from "./publish-refusal.ts";
 import { approvalDecision, HeldRequest, liveWaysOn, type MayLand, stillOut, WENT_LIVE } from "./live-version.ts";
+import { describeSibling } from "./live-workflows.ts";
+import { liveBesides } from "./overlap.ts";
 import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from "./credits.ts";
 import { keptSignals } from "./engine-signals.ts";
 import { firstLiveCheck, runModeAtPublish, runModeReopen } from "./gate-steps.ts";
@@ -635,7 +635,7 @@ const FunctionSubmission = z.object({ review: z.string(), approvedAt: z.string()
  * Publish again would not continue this, whatever failed, so the play never tries again by itself (wait-out.ts). `passing`:
  * what the publish itself failed on, when that passes with time, whatever Clay answered since.
  */
-type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; backToGateB?: true; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; final?: true; passing?: Passing | null };
+type PublishResult = { ok: true; versionNumber: number | null } | { ok: false; error: string; draft?: DraftRefusal; unclear?: string[]; waits?: NonNullable<PlayState["refusalWaits"]>; backToGateB?: true; final?: true; passing?: Passing | null };
 
 /**
  * Clay's own validation of the play's draft: what it finds wrong, [] when it passes. Throws ClayUnavailableError when
@@ -976,14 +976,15 @@ export function runPublish(f: Factory, play: PlayState): PublishResult {
   const { interrupted, inFlight } = readLedger(f, play.client);
   const unanswered = [...interrupted, ...inFlight].find((c) => c.play === refString(play) && c.stage === "publish" && c.mode === f.config.clay && c.args[0] === "workflows" && c.args[1] === "publish" && c.args[2] === snap.workflowId);
   if (unanswered) return { ok: false, final: true, error: `${CUT_OFF} ${snap.workflowId}. It isn't live, but Clay may hold that request for approval, so nothing is sent again. Look for it in Clay and approve or decline it, record what you found (${resolveCallCommand(play.client, unanswered.callId)}), then gw retry ${refString(play)}` };
-  const beside = liveBesides(f, play, snap.workflowId, approval);
-  if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
   // Gate B refuses this now, but a play an older gw took past it is only stopped here. Nothing was changed or sent.
   const runMode = runModeAtPublish(f, play);
   if (runMode) {
     if ("shut" in runMode) return { ok: false, final: true, error: `nothing was published. ${runMode.shut}. ${runModeReopen(play)}` };
     return { ok: false, error: `nothing was published. ${runMode.unread}. Clay didn't show the draft, so gw can't tell which steps those are. gw retry ${refString(play)} reads it again. If that keeps failing: ${runModeReopen(play).replace(/^H/, "h")}` };
   }
+  // Last of all, so it is as new as it can be: a play approved beside this one may have gone live since.
+  const beside = liveBesides(f, play, snap.workflowId, approval);
+  if (beside) return { ok: false, ...beside, ...(journal ? { error: `${beside.error}. Its go-live edits are already in the draft, so unpublish it in Clay and gw retry ${refString(play)}, or gw reopen ${refString(play)} --gate B to decide again`, backToGateB: undefined } : {}) };
   // Exactly the tested draft: no drift, and its latest snapshot is the one Gate B approved.
   const tested = (): string | null => {
     const drift = draftDrift(f, play, "publish", snap);

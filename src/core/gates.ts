@@ -1638,6 +1638,22 @@ function notShown(f: Factory, state: PlayState, d: GateDecision, given: Approval
 const takesRecommendations = (words: string | undefined): boolean => !words?.trim() || isGateYes(words, "A") || linesOf(words).every((l) => THE_REST.test(l) || YES_TO_ALL.test(l));
 
 /**
+ * An approval gw was stopped in the middle of applying is finished only on what it was given on: the files it is bound to,
+ * and all else the gate shows (shown.ts). Its own hash can't tell: it is of the list before setup and the client's reps
+ * were saved, and both can change that list.
+ */
+function refuseIfNotAsGiven(f: Factory, state: PlayState, a: Approval): void {
+  const now = gateHash(f, state, a.gate);
+  const shown = shownAtGate(f, state, a.gate);
+  const most = mostAtGate(f, state);
+  const files = a.shown ? changedParts(a.shown, shown, most) : [];
+  const count = howToCount(f, state, a.gate, changedDecisions(files));
+  if (now !== a.artifactHash) throw new FactoryError(`Gate ${a.gate} changed since you reviewed it. ${files.length ? `Changed: ${files.join(", ")}.` : "The approval doesn't say what it was given on, so what changed can't be named."}${count ? ` ${count}.` : ""} Review it again with gw show ${refString(state)}, then approve with the hash it prints (the approval was for ${a.artifactHash}, and it is ${now} now).`);
+  const changed = shownChanged(a.shown, shown, most);
+  if (changed) throw new FactoryError(`Gate ${a.gate}: ${changed}.${count ? ` ${count}.` : ""}`);
+}
+
+/**
  * Refuses an approval whose hash isn't the gate's as it is now: what the person read has changed. It says what changed,
  * and at Gate A shows the whole list as it is now with the command that approves that, so the next yes is to what they
  * just read. Nothing they typed about the old list is carried
@@ -1645,6 +1661,7 @@ const takesRecommendations = (words: string | undefined): boolean => !words?.tri
  * Without a hash only the client's decisions, and at Gate B the plan's audiences, are asked about here, against the last review shown on this visit.
  */
 function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
+  if (d.recorded) return refuseIfNotAsGiven(f, state, d.recorded);
   const read = reviewRead(f, state, d.gate, d.expectedArtifactHash);
   const expected = d.expectedArtifactHash ?? (read?.decided && read.hash);
   if (expected === undefined) return;
@@ -1681,17 +1698,6 @@ function refuseIfMoved(f: Factory, state: PlayState, d: GateDecision): void {
   const words = takesRecommendations(d.comment) ? undefined : "<your rulings on the list above>";
   const command = gateACommand(state, list!.asks, hash, words, d.waiveGold, d.vouched);
   throw new ListChanged(why, [`${why} ${again} Nothing was approved. This is what it needs now:`, ...askLines(list!).map((l) => l.text), ...eitherWay(state, false, command)].join("\n"), command);
-}
-
-/** Finishing an approval a kill cut short: the gate must still be, in all it shows, what the approval was given on. */
-function refuseIfNotAsApproved(f: Factory, state: PlayState, a: Approval, now: string): void {
-  const shown = shownAtGate(f, state, a.gate);
-  const most = mostAtGate(f, state);
-  const files = a.shown ? changedParts(a.shown, shown, most) : [];
-  const count = howToCount(f, state, a.gate, changedDecisions(files));
-  if (now !== a.artifactHash) throw new FactoryError(`Gate ${a.gate} changed since you reviewed it. ${files.length ? `Changed: ${files.join(", ")}.` : "The approval doesn't say what it was given on, so what changed can't be named."}${count ? ` ${count}.` : ""} Review it again with gw show ${refString(state)}, then approve with the hash it prints (the approval was for ${a.artifactHash}, and it is ${now} now).`);
-  const changed = shownChanged(a.shown, shown, most);
-  if (changed) throw new FactoryError(`Gate ${a.gate}: ${changed}.${count ? ` ${count}.` : ""}`);
 }
 
 /** Whether an approval of Gate B is about the steps of a draft too, which only Clay can show. */
@@ -1986,6 +1992,15 @@ export function decideGate(f: Factory, ref: PlayRef, d: GateDecision): Approval 
 
 const reportRulings = (rulings: AnswerRuling[], say: ((line: string) => void) | undefined) => rulings.forEach((r) => r.message.split("\n").forEach((line) => say?.(line)));
 
+/**
+ * No approval of a play with a file that can't be read, its client's ledger included: what was spent, and whether a call
+ * was cut short, must be on record. Asked before anything is read from Clay or created there.
+ */
+function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
+  const damage = playDamage(f, play);
+  if (damage) throw new FactoryError(`Gate ${gate}: nothing was approved, because ${refString(play)} is damaged (${damage.problem}). next: gw doctor`);
+}
+
 /** Puts a signed decision in the play's history, once: gw may have been stopped between recording it and saying so. */
 export function tellDecision(f: Factory, ref: PlayRef, a: Approval, said: { asIs?: boolean; to?: string; rows?: string[] } = {}): void {
   if (readEvents(f, ref).some((e) => e.type === "gate.decided" && e.ts >= a.at && e.data.gate === a.gate && e.data.decision === a.decision)) return;
@@ -1998,15 +2013,6 @@ export function tellVoided(f: Factory, ref: PlayRef, a: Approval | null): void {
   tellDecision(f, ref, { ...a, decision: "approved" });
   if (readEvents(f, ref).some((e) => (e.data.approvalVoided as { at?: string } | undefined)?.at === a.at)) return;
   appendEvent(f, ref, "note", { approvalVoided: { gate: a.gate, by: a.by, at: a.at, comment: a.comment, why: a.voided.why } }, a.gate === "A" ? "gate_a" : "gate_b");
-}
-
-/**
- * No approval of a play with a file that can't be read, its client's ledger included: what was spent, and whether a call
- * was cut short, must be on record. Asked before anything is read from Clay or created there.
- */
-function refuseDamaged(f: Factory, play: PlayState, gate: "A" | "B"): void {
-  const damage = playDamage(f, play);
-  if (damage) throw new FactoryError(`Gate ${gate}: nothing was approved, because ${refString(play)} is damaged (${damage.problem}). next: gw doctor`);
 }
 
 function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
@@ -2152,7 +2158,8 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   }
   // Who a client's reps are is saved on the client's own private list. From here on the approval says only that the list is used.
   const typed = d.comment;
-  const repsSaid = d.gate === "A" && read && state.deliverable === "workflow" ? repsRuling(f, state, read, d.comment, d.by ?? process.env.USER ?? "human", Array.isArray(d.asIs) ? d.asIs : [], (text, name) => answersFor(readerOf(state, pending, read!.open)(text), read!.open).includes(name)) : null;
+  // One being finished was signed after that, so its reps are on the list already.
+  const repsSaid = d.gate === "A" && !d.recorded && read && state.deliverable === "workflow" ? repsRuling(f, state, read, d.comment, d.by ?? process.env.USER ?? "human", Array.isArray(d.asIs) ? d.asIs : [], (text, name) => answersFor(readerOf(state, pending, read!.open)(text), read!.open).includes(name)) : null;
   if (repsSaid && read && repsSaid.comment !== d.comment) {
     d = { ...d, comment: repsSaid.comment };
     read = { ...sortWords(state, repsSaid.comment, pending, read.open, true), open: read.open, live: read.live };
@@ -2177,8 +2184,7 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // At Gate B the hash also covers what Clay showed of the steps: that is read again below, once nothing else is in the way.
   const coversSteps = listsSteps(f, state, d);
   // A decision is bound to what the reviewer read, and the live counts above can change that: before anything is written or created, refuse if it moved.
-  if (d.recorded) refuseIfNotAsApproved(f, state, d.recorded, artifactHash);
-  else if (d.decision === "approved" && !d.byRuling) refuseIfMoved(f, state, d);
+  if (d.decision === "approved" && !d.byRuling) refuseIfMoved(f, state, d);
   let fieldBudgetWaiver: Approval["fieldBudgetWaiver"];
   let fieldMapWaiver: Approval["fieldMapWaiver"];
   let tableConsent: Approval["tableConsent"];
@@ -2285,14 +2291,6 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
       );
     }
   }
-  /** Taken last, once setup has changed what the gate lists. Not worth refusing an approval for: without it, one cut short is asked again. */
-  const shownNow = () => {
-    try {
-      return shownAtGate(f, state, d.gate, printed);
-    } catch {
-      return undefined;
-    }
-  };
   let covers: CoveredReview | undefined;
   if (coversSteps) {
     // The draft can stand still while a function or an agent it calls changes: nobody approves a send they weren't
@@ -2334,6 +2332,14 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   // After the reading above, so it judges the draft as Clay shows it now.
   const shut = d.gate === "B" && d.decision === "approved" && state.deliverable === "workflow" ? runModeNeverOpens(f, state) : null;
   if (shut) throw new FactoryError(`Gate B: nothing was approved. ${shut}. Reject to Plan so it is rewritten: gw reject ${refString(ref)} --gate B --to plan${goOnWords(d.vouched?.typed)} --comment "${RUN_MODE_REPLAN}"`);
+  /** Taken last, once setup has changed what the gate lists. Not worth refusing an approval for: without it, one cut short is asked again. */
+  const shownNow = () => {
+    try {
+      return shownAtGate(f, state, d.gate, printed);
+    } catch {
+      return undefined;
+    }
+  };
   const recorded = () => Approval.parse({
     gate: d.gate,
     decision: d.decision,
@@ -2361,9 +2367,9 @@ function decideGateLocked(f: Factory, ref: PlayRef, d: GateDecision): Approval {
   let approval: Approval;
   try {
     if (d.decision === "approved") refuseDamaged(f, state, d.gate); // again: what is above can take minutes in Clay
-    approval = recorded();
-    // Before the approval, so Build never starts on a list without them. If the approval then fails, what the person said about their reps still holds.
+    // Before the approval, so Build never starts on a list without them, and so the approval says what the gate shows with them. If it then fails, what the person said about their reps still holds.
     repsSaid?.save().forEach((line) => d.report?.(line));
+    approval = recorded();
     writeSignedRecord(f, approvalPath(f, ref, d.gate), "approval", approval as unknown as Record<string, unknown>);
   } catch (e) {
     // The update and the decision land together or neither does.

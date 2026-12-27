@@ -57,14 +57,14 @@ export { inspectRun, PlayBusyError } from "./lease.ts";
 import { applyVerification, auditBlockers, auditFixLine, buildFixableFindings, clayDraftErrors, draftErrorsBeforeVerify, fieldMapErrors, fixableFindings, gateCreditWarning, noteCreditFindings, type HumanFinding, humanFindings, noBuildLoopLeft, postBuildChecks, postFunctionVerifyChecks, readAudit, runPublish, snapshotOf } from "./checks.ts";
 import { blockedRequirements, keysLeftBlockedWithoutRuling, loadRequirements, renderRequirementsFiles, requirementsSummary } from "./requirements.ts";
 import { personsWords } from "./open-decisions.ts";
-import { overlapNote, publishInTurn } from "./overlap.ts";
-import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
 import { previewAudienceChanges } from "./gate-asks.ts";
 import { riskErrors } from "./plan-risks.ts";
 import { isGateApproved, applyAutoApprove, pendingRulings, keptWaiver, missingGold, gateBCoverage, gateBStandards, gateApprovalProblem, loadApproval, ENGINE, replanByItself, voidGateB } from "./gates.ts";
 import { clayList, LOOP_FROM, writeList } from "./fix-list.ts";
 import { capReasons, changedSinceRefused, type DraftRefusal, GO_LIVE_REFUSED, refusedDraft, reopenForDraft, SAME_REFUSAL, sameReason } from "./publish-refusal.ts";
 import { leftByPublish, liveAfterRefusal, liveWaysOn } from "./live-version.ts";
+import { overlapNote, publishInTurn } from "./overlap.ts";
+import { asksAgain, answered as clarifyAnswered, countAtGateB, endUnapplied, pickUp, voidApproval } from "./pick-up.ts";
 import { writeAtomic } from "./fsutil.ts";
 import { engineSkew, staleEngineMessage } from "./engine-version.ts";
 import { VERSION } from "../version.ts";
@@ -838,9 +838,7 @@ function openFindings(f: Factory, play: PlayState, raised: HumanFinding[]): Huma
 }
 
 /** Clarify has asked: the play waits for the person's answers. */
-function waitForAnswers(f: Factory, play: PlayState): PlayState {
-  return setStatus(f, play, "waiting_human", questionsWaiting(f, play, loadQuestions(f, play)));
-}
+const waitForAnswers = (f: Factory, play: PlayState): PlayState => setStatus(f, play, "waiting_human", questionsWaiting(f, play, loadQuestions(f, play)));
 
 /** Stage-specific consequences of a valid stage result. */
 function afterSuccess(f: Factory, play: PlayState): PlayState {
@@ -1115,6 +1113,8 @@ function runSystemStage(f: Factory, ref: PlayRef, now: number): PlayState {
       const back = savePlay(f, { ...play, stage: "gate_b", status: "ready", statusMessage: r.error });
       voidApproval(f, play, "B", r.error);
       const opened = openGate(f, back);
+      // Clay may refuse the draft on the way there, and then the play is Build's.
+      if (opened.status !== "gate") return opened;
       return setStatus(f, opened, "gate", asksAgain(r.error, opened.statusMessage ?? "Gate B"));
     }
     // A refusal Clay gave stays on record until the play leaves with it: a read that fails in between answers nothing.
@@ -1360,8 +1360,6 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
   if (held) return held;
   if (play.goLive === "applying") play = leaveOldGoLivePass(f, play);
   const def = stageDef(play.stage, play.deliverable);
-  // A play that stopped on its way to Gate B goes through the same door again, Clay's validation included.
-  if (def.gate === "B") return moveOn(f, { ...play, stage: pipelineFor(play.deliverable)[pipelineFor(play.deliverable).findIndex((p) => p.id === play.stage) - 1]!.id });
   if (def.gate) return openGate(f, play);
   if (!def.implemented) return setStatus(f, play, "blocked", `${def.title} is not implemented yet`);
   // Everything after Gate A runs only on an engine-signed approval of the unchanged spec, contract and plan.
@@ -1441,7 +1439,7 @@ async function runStageHeld(f: Factory, ref: PlayRef, opts: RunStageOptions, run
     ...play,
     attempts: [
       ...play.attempts,
-      { stage: play.stage, attempt, startedAt: attemptStartedAt, ledger: from, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
+      { stage: play.stage, attempt, startedAt: attemptStartedAt, ...(recheck ? { wroteFrom: recheck.startedAt } : {}), ledger: from, errors: [], runner: runner.name, engine: VERSION, stamp: attemptStamp, runId: run.runId, owner: { pid: process.pid, host: hostName(), bootId: bootId(), ...(selfStart ? { start: selfStart } : {}) } },
     ],
     attemptSeq: totalAttempt,
     ...(play.stage === "build" && play.spend.buildTestPending ? { spend: { ...play.spend, buildTestPending: undefined } } : {}),

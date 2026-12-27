@@ -62,7 +62,7 @@ test("both gates name the client's other unfinished play on the same audience, a
   for (const [ref, other] of [[one, two], [two, one]] as const) {
     expect(review(f, ref, "A")).toContain(`acme/${other.id} (Gate A, gate): same source audience audseg_closedwon45d; same destination "Audiences: pending_ae_review", "Rep task to seed AE"; 3 records in both source audiences (Clay, `);
   }
-  decideGate(f, one, A);
+  decideShown(f, one, A);
   await advance(f, one, { runner });
   expect(loadPlay(f, one).stage).toBe("gate_b");
   expect(loadPlay(f, one).statusMessage).toContain("may reach the same people as acme/p-02 (3 records in both)");
@@ -71,7 +71,7 @@ test("both gates name the client's other unfinished play on the same audience, a
 
 test("approved at Gate B before either published, the second play stops before publishing and names the first", async () => {
   const f = await twoAtGateA();
-  for (const ref of [one, two]) decideGate(f, ref, A);
+  for (const ref of [one, two]) decideShown(f, ref, A);
   for (const ref of [one, two]) await advance(f, ref, { runner });
   for (const ref of [one, two]) decideShown(f, ref, B);
   await advance(f, one, { runner });
@@ -177,7 +177,7 @@ const rename = (f: Factory, id: string, name: string) => {
 
 test("a live workflow of another name on the same audience is named at Gate B and at Publish, and needs --ack-live", async () => {
   const f = await twoAtGateA();
-  for (const ref of [one, two]) decideGate(f, ref, A);
+  for (const ref of [one, two]) decideShown(f, ref, A);
   for (const ref of [one, two]) await advance(f, ref, { runner });
   decideShown(f, one, B);
   decideShown(f, two, B);
@@ -199,7 +199,7 @@ test("a live workflow of another name on the same audience is named at Gate B an
 
 test("a live play with a damaged state.json or prereqs.json is named as not compared, and needs --ack-live at Gate B and at Publish", async () => {
   const f = await twoAtGateA();
-  for (const ref of [one, two]) decideGate(f, ref, A);
+  for (const ref of [one, two]) decideShown(f, ref, A);
   for (const ref of [one, two]) await advance(f, ref, { runner });
   decideShown(f, one, B);
   await advance(f, one, { runner });
@@ -304,7 +304,7 @@ test("a live play with a damaged state.json or prereqs.json is named as not comp
 test("an interrupted approval is finished only while its source audience and the records in both are the numbers it was given on", async () => {
   const f = await twoAtGateA();
   const more = () => RECORDS.companies.push({ ...RECORDS.companies[0]!, id: 199 });
-  const atB = async () => (decideGate(f, one, A), advance(f, one, { runner }));
+  const atB = async () => (decideShown(f, one, A), advance(f, one, { runner }));
   for (const [gate, words] of [["A", A], ["B", B]] as const) {
     const waiting = gate === "A" ? loadPlay(f, one) : await atB();
     expect(waiting.status).toBe("gate");

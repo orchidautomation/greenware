@@ -13,7 +13,8 @@ import { Prereqs } from "../src/core/schemas.ts";
 import { validateStage } from "../src/core/validate.ts";
 import { ScriptedRunner } from "../src/runner/scripted.ts";
 import { withClientFields } from "./field-facts.ts";
-import { type TempFactory, tempFactory } from "./helpers.ts";
+import { consentAsks } from "../src/core/gate-asks.ts";
+import { cutShort, type TempFactory, tempFactory } from "./helpers.ts";
 
 // ORCHID-286: Plan refuses a duplicate of a mapped field, and Gate A binds the map.
 let t: TempFactory;
@@ -159,4 +160,14 @@ test("a client without a map hashes exactly as before: an empty fields.yaml adds
   expect(mapped).not.toBe(without);
   decide(t.f, "acme", { key: "fields.tier", value: "f_tier", by: "alex" });
   expect(gateHash(t.f, ref, "A")).toBe(mapped);
+});
+
+test("an approval with --waive-field-map that gw was killed in is finished with it", async () => {
+  const ref = await gateA({ tier: "f_tier" });
+  addField(ref, { name: "[GREENWARE] Account Tier" }, [{ field: "[GREENWARE] Account Tier", concept: "tier", reason: "AEs must not overwrite the CRM tier with a play's guess" }]);
+  const token = consentAsks(t.f, loadPlay(t.f, ref)).find((a) => a.kind === "field_map")!.flag!.value;
+  const { play, given, resumed } = await cutShort(t.f, ref, () => decideGate(t.f, ref, { gate: "A", decision: "approved", waiveFieldMap: token }));
+  expect(given.fieldMapWaiver?.token).toBe(token);
+  expect(resumed).toEqual(given);
+  expect(play).toMatchObject({ stage: "build", status: "ready" });
 });

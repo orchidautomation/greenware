@@ -7,6 +7,7 @@ import { type Decision, currentDecisions, decisionLog, HOLDOUTS_KEY } from "./de
 import type { Factory } from "./factory.ts";
 import { describeEntry, loadFieldMap } from "./fields.ts";
 import { stageDef } from "./pipeline.ts";
+import { movedAudienceLines } from "./plan-audiences.ts";
 import { changeCommand } from "./questions.ts";
 import { oneLine } from "./reasons.ts";
 import type { ReviewLine } from "./review.ts";
@@ -41,8 +42,14 @@ export function decidedChanges(then: Record<string, string>, now: Record<string,
   return decidedKeys(then, now).map((k) => (now[k] === undefined ? `${k} is gone (it said ${said(then[k]!)})` : then[k] === undefined ? `${k} is new: ${said(now[k])}` : `${k} said ${said(then[k], now[k])} and says ${said(now[k], then[k])} now`)).join("; ");
 }
 
-/** When the play's plan (or its contract, where it has no plan) was last written, and every later stage works from it. */
-const plannedAt = (play: PlayState): string => play.attempts.filter((a) => a.stage === (play.deliverable === "workflow" ? "plan" : "spec")).at(-1)?.startedAt ?? play.createdAt;
+/**
+ * From when a decision came too late for the play's plan (or its contract, where it has no plan), which every later
+ * stage works from: when the attempt that wrote it began. One that only checked the files again read no decision.
+ */
+function plannedAt(play: PlayState): string {
+  const wrote = play.attempts.filter((a) => a.stage === (play.deliverable === "workflow" ? "plan" : "spec")).at(-1);
+  return wrote?.wroteFrom ?? wrote?.startedAt ?? play.createdAt;
+}
 
 /** A client decision that came after the play was planned: what it says, and what it said when the plan was made, where it said anything. */
 export interface LateDecision { key: string; value: string; was?: string }
@@ -83,6 +90,13 @@ export function decidedSinceLines(f: Factory, play: PlayState, gate: "A" | "B"):
     { text: `  Approving goes ahead without ${decisions.length === 1 ? "it" : "them"}. Only going back to ${backTo(play, gate)} puts ${decisions.length === 1 ? "it" : "them"} in: ${reject}`, tone: "warn" },
   ];
 }
+
+/**
+ * All a gate says of what is newer than the plan, finished lines with their tone, for any screen to print whole and
+ * first: the client's decisions the play was made without and, at Gate B, the plan's audiences that hold another number
+ * than at Gate A. None of it is in `shownAtGate`'s "warnings", which has the decisions and the numbers by name.
+ */
+export const sincePlanLines = (f: Factory, play: PlayState, gate: "A" | "B"): ReviewLine[] => [...decidedSinceLines(f, play, gate), ...(gate === "B" ? movedAudienceLines(f, play) : [])];
 
 /**
  * What makes decisions count that came after the play was planned: another yes only says the person has seen them. ""

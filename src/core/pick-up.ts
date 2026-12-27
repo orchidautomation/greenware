@@ -23,6 +23,7 @@ import { quoteArg } from "./reasons.ts";
 import { Approval, type PlayState } from "./schemas.ts";
 import { shownBack } from "./secrets.ts";
 import { pendingBuildTodos } from "./setup.ts";
+import { MAX_DEAD_MS } from "./wait-out.ts";
 
 /** Who a record says decided when it was gw itself: its own words are never suggested to the person as theirs. */
 const GW = "greenware";
@@ -102,8 +103,17 @@ const AGAIN = " · It waits at the gate again · ";
 export const asksAgain = (why: string, own: string): string => `${why}${AGAIN}${own}`;
 const ownLine = (message: string): string => message.split(AGAIN).at(-1)!.split(` · ${UNAVAILABLE}`)[0]!;
 
+/**
+ * The same for a run that names no play. A decision left more than a day ago isn't applied by itself, as a run that died
+ * then isn't started again (wait-out.ts): `gw run <play>` still does it.
+ */
+export function goesOnInTime(f: Factory, play: PlayState, now = Date.now()): boolean {
+  if (!goesOn(f, play)) return false;
+  const left = halfMoved(play) ? lastDecision(f, play) : play.status === "gate" ? decidedHere(f, play) : null;
+  return !left || now - Date.parse(left.at) <= MAX_DEAD_MS;
+}
 /** Whether a driver that runs by itself should try: not over and over while Clay is away. `gw run` tries again. */
-export const goesOnUnasked = (f: Factory, play: PlayState): boolean => goesOn(f, play) && !play.statusMessage?.includes(UNAVAILABLE);
+export const goesOnUnasked = (f: Factory, play: PlayState): boolean => goesOnInTime(f, play) && !play.statusMessage?.includes(UNAVAILABLE);
 
 /** A person's free read of Clay. One Clay didn't answer is thrown: it is not a number that moved. */
 const reader = (f: Factory, play: PlayState) => (args: string[]): ClayCallResult => {
@@ -150,6 +160,8 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
     tellVoided(f, play, decidedHere(f, play));
     return play;
   }
+  /** What they accepted by approving is on record as that, never as words or a flag of theirs. */
+  const byYes = (kind: string) => a.acceptedByYes?.some((x) => x.kind === kind);
   const pending = play.deliverable === "workflow" && a.gate === "A" ? pendingBuildTodos(f, play).map((x) => x.key) : null;
   const asked = unansweredCalls();
   try {
@@ -158,7 +170,8 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
       gate: a.gate,
       decision: "approved",
       recorded: a,
-      expectedArtifactHash: a.reviewHash ?? a.review?.hash ?? a.artifactHash,
+      // Gate B: the review of the draft's steps they read, held against what Clay shows now. Without steps, the files alone.
+      expectedArtifactHash: a.gate === "A" ? a.reviewHash : a.review?.hash ?? a.artifactHash,
       updateAudiences: a.updatedAudiences,
       by: a.by,
       comment: a.comment,
@@ -166,7 +179,7 @@ export function pickUp(f: Factory, play: PlayState): PlayState {
       waiveGold: a.waiveGold,
       acceptUnverified: a.acceptUnverified,
       acceptFailed: a.acceptFailed,
-      waiveFieldBudget: a.fieldBudgetWaiver?.token,
+      waiveFieldBudget: byYes("field_budget") ? undefined : a.fieldBudgetWaiver?.token,
       waiveFieldMap: a.fieldMapWaiver?.token,
       allowTables: a.tableConsent?.uses,
       ackLive: a.acknowledgedLive?.map((x) => x.id),

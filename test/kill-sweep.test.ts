@@ -13,7 +13,7 @@ import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { advance, resetForRetry, stopPlay } from "../src/core/engine.ts";
 import { decide } from "../src/core/decisions.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
-import { approvalPath, decideGate, gateReview, isGateApproved, loadApproval, NEEDS_RULING, reopenGate } from "../src/core/gates.ts";
+import { approvalPath, decideGate, gateReview, isGateApproved, loadApproval, NEEDS_RULING, reopenGate, reviewGate } from "../src/core/gates.ts";
 import { inspectRun } from "../src/core/lease.ts";
 import { nextStep } from "../src/core/next.ts";
 import { goesOn } from "../src/core/pick-up.ts";
@@ -65,7 +65,7 @@ const points = (async () => {
   await until((p) => p.stage === "audit");
   keep("audit");
   await until((p) => p.stage === "gate_b" && p.status === "gate");
-  gateReview(t.f, ref, "B");
+  reviewGate(t.f, ref, "B"); // the person reads it before anything is approved
   keep("gateB");
   decideShown(t.f, ref, B);
   keep("publish");

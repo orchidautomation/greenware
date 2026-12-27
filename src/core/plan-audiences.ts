@@ -47,12 +47,11 @@ export function planAudiencesSinceGateA(f: Factory, play: PlayState): PlanAudien
 const plan = (x: PlanAudience): string => (x.expected ? ` (plan expected ${x.expected})` : "");
 export const movedText = (x: PlanAudience): string => `${x.role} audience ${x.name}: ${x.now} now, ${x.atGateA === null ? "and the approval of the plan doesn't say how many at Gate A" : `${x.atGateA.replace(/^([\d,]+) records?$/, "$1")} at Gate A`}${plan(x)}`;
 
-/** Gate B: every plan audience with its number. One that moved stands among the warnings, and the rest close the review. */
-export function planAudienceLines(f: Factory, play: PlayState): { moved: ReviewLine[]; same: ReviewLine[] } {
-  const all = planAudiencesSinceGateA(f, play);
-  const same = all.filter((x) => !x.moved);
-  return {
-    moved: all.filter((x) => x.moved).map((x) => ({ text: `Counted again: ${movedText(x)}`, tone: "warn" })),
-    same: same.length ? [{ text: `Counted again, and as at Gate A: ${same.map((x) => `${x.role} audience ${x.name}: ${x.now}${plan(x)}`).join("; ")}`, tone: "dim" }] : [],
-  };
+/** Gate B: the plan's audiences that moved since Gate A, each with both numbers. */
+export const movedAudienceLines = (f: Factory, play: PlayState): ReviewLine[] => planAudiencesSinceGateA(f, play).filter((x) => x.moved).map((x) => ({ text: `Counted again: ${movedText(x)}`, tone: "warn" }));
+
+/** Gate B: the ones that didn't, on one line, so that every number the approval records was printed. */
+export function heldAudienceLines(f: Factory, play: PlayState): ReviewLine[] {
+  const same = planAudiencesSinceGateA(f, play).filter((x) => !x.moved);
+  return same.length ? [{ text: `Counted again, and as at Gate A: ${same.map((x) => `${x.role} audience ${x.name}: ${x.now}${plan(x)}`).join("; ")}`, tone: "dim" }] : [];
 }
