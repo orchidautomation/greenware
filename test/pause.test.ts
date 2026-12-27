@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,6 +18,7 @@ import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/co
 import { checkClient } from "../src/core/check.ts";
 import { runPublish } from "../src/core/checks.ts";
 import { listInbox } from "../src/core/inbox.ts";
+import { pausedStep } from "../src/core/next.ts";
 import { acceptAllDefaults } from "../src/core/questions.ts";
 import { saveSuppressionList, suppressionListHash } from "../src/core/suppression.ts";
 import { approveShown, type TempFactory, tempFactory } from "./helpers.ts";
@@ -216,6 +217,67 @@ test("a trigger Clay won't pause means not proven, with where to stop it; the re
   expect(out).toContain("next: gw pause acme/lookalikes");
   clearFaults(f.root);
   expect((await pausePlay(f, ref)).proven).toBe(true);
+});
+
+describe("a pause or a resume that didn't get through: no view says that nothing starts the play", () => {
+  const refuse = (id: string) => injectFault(f.root, { command: "workflows triggers update", match: id, kind: "error", exitCode: 2, code: "validation_error", message: "no", times: 5 });
+  const both = () => [status(trigger), status("trg_two")];
+  const views = () => [["show", "acme/lookalikes"], ["status"], ["inbox"]].map((view) => {
+    const r = Bun.spawnSync(["bun", join(import.meta.dir, "../src/cli/main.ts"), ...view], { cwd: f.root, env: { ...process.env, HOME: f.root, GW_HOME: f.root, GW_RUNNER: "scripted", GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1", COLUMNS: "200" } });
+    return `${r.stdout}${r.stderr}`.replace(/\s+/g, " ");
+  });
+  const states: Record<string, () => Promise<void>> = {
+    "resume started one trigger, and Clay refused the other": async () => {
+      await pausePlay(f, ref);
+      refuse("trg_two");
+      expect(await resumePlay(f, ref, await previewResume(f, ref))).toMatchObject({ finished: false, started: [{ id: trigger }] });
+      expect(both()).toEqual(["live", "paused"]);
+    },
+    "resume sent both, and Clay didn't show them after": async () => {
+      await pausePlay(f, ref);
+      const preview = await previewResume(f, ref);
+      injectFault(f.root, { command: "workflows triggers list", match: "--scope live", kind: "error", exitCode: 1, code: "internal", message: "try later", skip: 2, times: 9 });
+      expect(await resumePlay(f, ref, preview)).toMatchObject({ finished: false, started: [] });
+      expect(both()).toEqual(["live", "live"]);
+    },
+    "pause stopped one trigger, and Clay refused the other": async () => {
+      refuse("trg_two");
+      expect((await pausePlay(f, ref)).proven).toBe(false);
+      expect(both()).toEqual(["paused", "live"]);
+    },
+  };
+  const HALF = "a pause or resume of it didn't finish, so part of it may be running: gw check acme says what runs";
+  const published = (at: string) => {
+    const path = join(playDir(f, ref), "published.json");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), publishedAt: at }));
+  };
+  beforeEach(() => editPublished(f, wf, (g) => g.triggers.push({ id: "trg_two", nodeId: "tn_2", triggerType: "webhook", status: "live", settings: {} })));
+
+  for (const [what, make] of Object.entries(states)) test(what, async () => {
+    await make();
+    clearFaults(f.root);
+    expect(provenPause(f, ref)).toBeNull();
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "check", command: "gw check acme", reason: `published, and ${HALF}`, alternatives: [{ command: "gw resume acme/lookalikes" }, { command: "gw pause acme/lookalikes" }] });
+    // The check it names does say what runs.
+    const live = both().flatMap((x, i) => (x === "live" ? [[trigger, "trg_two"][i]!] : []));
+    const item = checkClient(f, "acme").plays.find((x) => x.play === "acme/lookalikes")!.items[0]!;
+    for (const id of live) expect(item.detail).toContain(id);
+    // As it was before that check, and paused on the way to being published, which the inbox names.
+    published(new Date(Date.now() + 60_000).toISOString());
+    expect(listInbox(f)).toContainEqual(expect.objectContaining({ kind: "drift", play: "acme/lookalikes", title: `published, and ${HALF}` }));
+    for (const out of views()) {
+      expect(out).toContain("part of it may be running");
+      expect(out).not.toMatch(/nothing starts it|still paused/);
+    }
+  }, 60_000);
+
+  test("one that did get through says that nothing starts it", async () => {
+    expect((await pausePlay(f, ref)).proven).toBe(true);
+    expect(both()).toEqual(["paused", "paused"]);
+    published(new Date(Date.now() + 60_000).toISOString());
+    expect(pausedStep(f, loadPlay(f, ref))).toMatchObject({ action: "resume", reason: expect.stringContaining("nothing starts it") });
+    for (const out of views()) expect(out).toContain("nothing starts it");
+  }, 60_000);
 });
 
 test("Clay's yes is not proof: a pause that reads back live is reported", async () => {

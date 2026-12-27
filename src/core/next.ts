@@ -39,7 +39,7 @@ import { MADE_EVENTS_STOP } from "./made-events.ts";
 import { WENT_LIVE } from "./live-version.ts";
 import { CANT_TELL, conversionOnRecord, MADE_BEFORE } from "./conversion.ts";
 import { checkedItems } from "./check.ts";
-import { type PauseRecord, standingPause } from "./pause-record.ts";
+import { isStopped, partOfIt, type PauseRecord, standingPause } from "./pause-record.ts";
 import { CANT_FINISH, DELETED, NEVER_SHOWN, NOTHING_DONE, NOT_APPROVED, buildAgain, endPlay, leftOf, newPlay, pauseCommand } from "./way-on.ts";
 import { readLedger } from "./ledger.ts";
 import { ALREADY_DECIDED, GO_LIVE_REFUSED, CUT_OFF, MAY_LAND, NO_ACCESS, reopenForDraft, SAME_REFUSAL, UNCLEAR, UNDECIDED } from "./publish-refusal.ts";
@@ -81,6 +81,8 @@ export type NextAction =
   | "stop"
   /** Stop what runs now that nobody approved, before anything else is decided about it. */
   | "pause"
+  /** See what runs in Clay: a pause or a resume of a finished play didn't get through. */
+  | "check"
   | "answer"
   | "supply_list"
   | "rule"
@@ -241,15 +243,21 @@ function pausedOnOther(play: PlayState, was: PauseRecord): string {
   return !now || !then || then === now.snapshotId ? "" : `. When gw paused it, another version was live in Clay (snapshot ${then}); the approved one is snapshot ${now.snapshotId}, and gw resume lists what differs`;
 }
 
-/** The step of a finished play that gw pause still has stopped: it is live, and nothing runs until a person says so. */
+/** The step of a finished play that gw pause still has stopped, or that a pause or resume left half-way: it is live, and what runs is a person's to say. */
 export function pausedStep(f: Factory, play: PlayState): Next | null {
   if (play.status !== "done") return null;
   const ref = refString(play);
   try {
     const was = standingPause(f, play);
+    if (was && !isStopped(was)) {
+      const ways: Next[] = [
+        { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: "when all of it should run: it starts what is still paused" },
+        { action: "pause", command: pauseCommand(play), needsHuman: true, reason: "when none of it should run" },
+      ];
+      return { action: "check", command: `gw check ${play.client}`, needsHuman: true, reason: `published, and ${partOfIt(play.client)}`, alternatives: ways };
+    }
     // The last gw check found it running all the same, which the inbox says.
     if (was && checkedItems(f, play.client).some((x) => x.key === `drift:${ref}:unpaused`)) return null;
-    if (was?.resuming) return { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: "published, and a gw resume of it didn't finish: the same command goes on with it" };
     return was && { action: "resume", command: `gw resume ${ref}`, needsHuman: true, reason: `published, and still paused by gw's record (${was.by}, ${was.pausedAt.slice(0, 10)}): nothing starts it until the user resumes it${pausedOnOther(play, was)}` };
   } catch (e) {
     return { action: "pause", command: pauseCommand(play), needsHuman: true, reason: `published, and whether it is still paused can't be told: ${cut((e as Error).message, 300)}` };

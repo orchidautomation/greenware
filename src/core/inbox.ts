@@ -153,7 +153,9 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
     case "done": {
       // Whoever pauses a finished play knows it. One paused on its way there was still being put right.
       const paused = pausedStep(f, play);
-      return paused?.action === "resume" && pausedBeforePublished(f, play) ? [{ ...base, key: `off:${ref}:paused`, kind: "off", title: "published, and still paused: nothing starts it until you resume it", facts: "paused", stopped: true, next }] : [];
+      if (!paused || !pausedBeforePublished(f, play)) return [];
+      if (paused.action === "check") return [{ ...base, key: `drift:${ref}:half-paused`, kind: "drift", title: paused.reason, facts: "half-paused", next }];
+      return paused.action === "resume" ? [{ ...base, key: `off:${ref}:paused`, kind: "off", title: "published, and still paused: nothing starts it until you resume it", facts: "paused", stopped: true, next }] : [];
     }
     default:
       return [];

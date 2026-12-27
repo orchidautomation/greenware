@@ -3601,6 +3601,15 @@ Greenware says this only of the triggers that the pause stopped. When Publish fi
 
 When the play was paused while another version was live, `gw show` names both: "When gw paused it, another version was live in Clay (snapshot …); the approved one is snapshot …". `gw resume` starts the approved one, and lists what differs before it asks.
 
+### "a pause or resume of it didn't finish, so part of it may be running"
+
+```text
+acme/lookalikes-01  published, and a pause or resume of it didn't finish, so part of it may be running: gw check acme says what runs
+  next: gw check acme
+```
+
+A `gw pause` couldn't prove that everything stopped, or a `gw resume` started only part of the play or couldn't read back what it started. Greenware then doesn't say that nothing starts it. `gw check <client>` reads what runs in Clay now. When all of it should run, `gw resume <client>/<play>` starts what is still paused. When none of it should, `gw pause <client>/<play>` stops the rest and names what it can't. In `ops.md` the line starts with "Paused in part".
+
 ### "somebody edited the draft in Clay … while gw checked the go-live edits"
 
 Greenware names the draft's snapshot before it checks the draft, and again right before it publishes. Another snapshot came in between, so nothing was published. `gw retry` checks the draft again: it publishes when the edit left the content as approved, and otherwise says what changed and how to reopen Gate B.

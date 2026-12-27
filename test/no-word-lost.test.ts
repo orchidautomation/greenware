@@ -185,6 +185,7 @@ describe("words after a lone #", () => {
       retry: "gw retry acme/p-01",
       resume: "gw retry acme/p-01",
       pause: "gw pause acme/p-01",
+      check: "gw check acme",
       reword: 'gw idea acme "<new ask>"',
       logs: "gw logs acme/p-01",
       login: "gw client login acme",

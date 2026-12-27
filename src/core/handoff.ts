@@ -54,7 +54,7 @@ export function writeNativeOps(f: Factory, play: PlayState): void {
     lines = [
       `- Published function: ${out.functionName} (${out.functionId})`,
       ...(routine ? [`- Routine: ${out.routineName} (${out.routineId}), registered from that function`] : []),
-      `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). That source workflow was not published.`,
+      `- Converted from the tested group ${out.functionGroupId} of workflow ${out.sourceWorkflowId} (snapshot ${out.testedSnapshotId}). Greenware didn't publish that source workflow.`,
       `- Measured credits per run: ${measuredLine(f, play)}`,
       `- ${approved}`,
       "",

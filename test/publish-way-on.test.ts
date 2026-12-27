@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { writeSignedRecord } from "../src/core/artifacts.ts";
 import { checkCachePath, loadCheck } from "../src/core/check.ts";
+import { clearFaults, injectFault } from "../src/clay/twin-faults.ts";
 import { reopenGate } from "../src/core/gates.ts";
 import { type Factory, loadFactory } from "../src/core/factory.ts";
 import { listInbox } from "../src/core/inbox.ts";
@@ -84,6 +85,36 @@ test("a play that is done while gw pause still has it stopped says so, and how t
   await resumePlay(w.f, w.ref, await previewResume(w.f, w.ref));
   expect(loadPause(w.f, w.ref)).toBeNull();
   expect(nextStep(w.f, w.play).action).toBe("none");
+}, 120_000);
+
+test("ops.md of a play whose pause wasn't proven says that part of it may be running", async () => {
+  const w = new World(await approved("workflow"), "workflow");
+  await publishing(w, (_n, call, run) => {
+    if (call.startsWith(PUBLISH)) w.schedule();
+    return run();
+  });
+  injectFault(w.f.root, { command: "schedules list", kind: "error", exitCode: 1, code: "internal", message: "try later", times: 9 });
+  expect((await pausePlay(w.f, w.ref)).proven).toBe(false);
+  clearFaults(w.f.root);
+  w.state((s) => void delete s.workflows[w.wf].triggers[0].settings.scheduleConfig, true);
+  w.publish();
+  await retry(w);
+  expect({ status: w.play.status, published: w.published() }).toEqual({ status: "done", published: true });
+  const ops = readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8");
+  expect(ops).toContain("- **Paused in part:** a pause or resume of it didn't finish, so part of it may be running: `gw check acme` says what runs.");
+  expect(ops).not.toContain("nothing starts it");
+}, 120_000);
+
+test("ops.md of a function says that Greenware didn't publish its source workflow, not that nobody did", async () => {
+  const w = new World(await approved("function"), "function");
+  // Somebody publishes the source themselves before gw converts it.
+  w.publish();
+  await w.run();
+  expect(w.play.status).toBe("done");
+  expect(w.state((s) => s.workflows[w.wf].publishedSnapshotId)).toBeTruthy();
+  const ops = readFileSync(join(playDir(w.f, w.ref), "ops.md"), "utf8");
+  expect(ops).toContain("Greenware didn't publish that source workflow.");
+  expect(ops).not.toContain("was not published");
 }, 120_000);
 
 test("a play paused while a version somebody else published was live: gw show names both versions, and only then", async () => {

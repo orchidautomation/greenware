@@ -58,7 +58,7 @@ import { adviseOnCredits, costCapWarnings, measuredLine, withoutCostCaps } from 
 import { keptSignals } from "./engine-signals.ts";
 import { type AtPublish, firstLiveCheck, liveNotes, neverOnAtPublish, neverOnReopen, offUnseen } from "./gate-steps.ts";
 import { writeNativeOps } from "./handoff.ts";
-import { dropPause, pausePath, standingPause } from "./pause-record.ts";
+import { dropPause, isStopped, partOfIt, pausePath, type PauseRecord, standingPause } from "./pause-record.ts";
 import { recordFunctionContracts } from "./function-records.ts";
 
 /**
@@ -1021,11 +1021,12 @@ function notPaused(f: Factory, play: PlayState, readAt: string): void {
 
 /** ops.md's line for a play that is recorded while gw pause has it stopped: nothing runs until a person resumes it. */
 function pausedLine(f: Factory, play: PlayState): string {
-  let paused = false;
+  let was: PauseRecord | null = null;
   try {
-    paused = standingPause(f, play) !== null;
+    was = standingPause(f, play);
   } catch {} // Whether it is can't be told, which gw show says.
-  return paused ? `- **Paused:** gw pause stopped it before this was recorded, and nothing starts it until you run \`gw resume ${refString(play)}\`. \`gw show ${refString(play)}\` says whether it is still paused.\n` : "";
+  if (was && !isStopped(was)) return `- **Paused in part:** ${partOfIt(play.client).replace(/gw check \S+/, "`$&`")}.\n`;
+  return was ? `- **Paused:** gw pause stopped it before this was recorded, and nothing starts it until you run \`gw resume ${refString(play)}\`. \`gw show ${refString(play)}\` says whether it is still paused.\n` : "";
 }
 
 /** ops.md lines for workflows a person kept live at Gate B: this publish added a workflow, it replaced none. */

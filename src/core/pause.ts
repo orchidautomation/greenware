@@ -14,7 +14,7 @@ import { pauseTarget, type PauseTarget } from "./live-plays.ts";
 import { type Caller, callersOf, clean, count, type FoundSchedule, otherStarts, pages, publishedVersion, reachedFrom, readMap, Reads, readSchedules, readStarts, reason, savedSchedule, scheduleOwners, startName, strings, type Touched, workflowUrl } from "./live-starts.ts";
 import { graphChanges, readLiveState, readSnapshotGraph, readTriggers, snapshotGraph, stateChanges } from "./live-state.ts";
 import { type Block, type ListCheck, ListGuard, listRisk, type Unchecked, type WouldRun } from "./live-lists.ts";
-import { loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
+import { isStopped, loadPause, type LiveState, otherPauses, pausePath, type PauseRecord, type SavedSchedule, savePause, setPauseAside, type Start } from "./pause-record.ts";
 import { loadPlay, type PlayRef, refString } from "./play.ts";
 import { shellArg } from "./printable.ts";
 import { refuseInStage } from "./questions.ts";
@@ -470,13 +470,13 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
   const retired = loadPlay(f, ref).status === "retired" && map.whole && !map.live.some((w) => w.id === record.workflowId);
   // A pause whose record can't be used still holds what leads to its workflow; it says nothing about any other start.
   const others = otherPauses(f, ref).map((o) => {
-    if (o.record) return { ref: o.ref, ids: new Set(o.record.starts.map((x) => x.id)), workflowId: o.record.workflowId as string | null, problem: null };
+    if (o.record) return { ref: o.ref, ids: new Set(o.record.starts.map((x) => x.id)), workflowId: o.record.workflowId as string | null, problem: null, half: !isStopped(o.record) };
     let workflowId: string | null = null;
     try {
       const target = pauseTarget(f, loadPlay(f, o.ref));
       if (typeof target !== "string") workflowId = target.workflowId;
     } catch {}
-    return { ref: o.ref, ids: new Set<string>(), workflowId, problem: o.problem ?? null };
+    return { ref: o.ref, ids: new Set<string>(), workflowId, problem: o.problem ?? null, half: false };
   });
   const starts: Start[] = [];
   const left: ResumePreview["left"] = [];
@@ -499,7 +499,7 @@ export async function previewResume(f: Factory, ref: PlayRef): Promise<ResumePre
       starts.push(x);
       held.set(refString(shared.ref), { ref: refString(shared.ref), why: `${startName(x)} ${shared.workflowId ? "starts" : "may start"} it too, and ${shared.problem}`, next: `gw pause ${refString(shared.ref)}` });
     }
-    else if (shared) left.push({ start: x, why: `it also starts ${refString(shared.ref)}, which is still paused; gw resume ${refString(shared.ref)} starts it`, keptFor: shared.ref });
+    else if (shared) left.push({ start: x, why: `it also starts ${refString(shared.ref)}, ${shared.half ? "of which a pause or resume didn't finish" : "which is still paused"}; gw resume ${refString(shared.ref)} starts it`, keptFor: shared.ref });
     else if (retired && x.kind === "trigger" && x.own) left.push({ start: x, why: "the play is retired and unpublished, so its own trigger stays paused" });
     else {
       starts.push(x);

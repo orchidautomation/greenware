@@ -171,11 +171,20 @@ export function otherPauses(f: Factory, ref: PlayRef): Array<{ ref: PlayRef; rec
   });
 }
 
+/**
+ * What a view may say of a pause record. Only gw pause proves that nothing starts the play, and a resume ends that proof
+ * before it sends anything. Without it, some of what starts the play may be live: a pause Clay refused part of, or a resume
+ * that started part or couldn't read it back.
+ */
+export const isStopped = (rec: PauseRecord): boolean => rec.proven && !rec.resuming;
+/** What is said of one that isn't. */
+export const partOfIt = (client: string): string => `a pause or resume of it didn't finish, so part of it may be running: gw check ${client} says what runs`;
+
 /** Whether gw pause stopped this play and proved it, for views that must not raise a paused play as a problem. */
 export function provenPause(f: Factory, ref: PlayRef): PauseRecord | null {
   try {
     const rec = standingPause(f, ref);
-    return rec?.proven && !rec.resuming ? rec : null;
+    return rec && isStopped(rec) ? rec : null;
   } catch {
     return null;
   }
