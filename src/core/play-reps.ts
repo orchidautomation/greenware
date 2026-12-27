@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { clayxReads } from "../clay/clayx.ts";
-import { draftRoutes, routeTests } from "./draft-reach.ts";
+import { codeReads, draftRoutes, fixedInputOf, routeTests, rulesInOrder } from "./draft-reach.ts";
 import { loadClient, type Factory, FactoryError } from "./factory.ts";
 import { writeArtifact } from "./artifacts.ts";
 import { writeAtomic } from "./fsutil.ts";
@@ -9,13 +9,15 @@ import { canonical } from "./integrity.ts";
 import { type BuiltNode, builtNodes, holdsEveryRow, oneLineOf, openTodos, rawPrereqs } from "./open-settings.ts";
 import { type GraphEdge, nodeKind, pathTriggers, planGraph, resolvePathNode } from "./plan-graph.ts";
 import { appendEvent, listPlays, type PlayRef, playDir, readEvents, refString } from "./play.ts";
-import { isSetAside, linesOf, setAsideWithout } from "./reasons.ts";
+import { goLiveEdits } from "./golive.ts";
+import { withGoLive } from "./made-guard.ts";
+import { isSetAside, linesOf, oneLine, quoteArg, setAsideWithout } from "./reasons.ts";
 import {
   checkReps, codeHash, currentRepsHash, dealsOf, handsTo, heldReps, loadReps, ownerKey, proposalsHash, proposedReps, readRep, readsAs, REP_FORM, repLine, repOf, type RepSaid, repWords, type RepsRecord, type RepsSaved, REPS_DIR,
   FIND_NODE, isWho, repsPart, ensureReps, saveReps, saysInFull, trustsList, unknownOwners, WHO_CODE, WHO_CODE_NO_CRM, WHO_NODE, WHO_OUTPUTS,
 } from "./reps.ts";
 import type { PlayState } from "./schemas.ts";
-import { asksForSomeone, handsOver, planSendErrors, repSteps } from "./send-to.ts";
+import { asksForSomeone, handsOver, planSendErrors, repSteps, shutForSomeone } from "./send-to.ts";
 import { loadPrereqs, personTodos } from "./setup.ts";
 import { snapshotOf } from "./snapshot.ts";
 
@@ -438,9 +440,10 @@ type Way = { got: true } | { live: string } | { stopped: string };
 
 /**
  * How far a row got from WHO_NODE to a step that hands it over. A test ends at the live-run gate, wherever that is, so
- * a row that got to it is as good as handed over, unless something from there on looks at the row too.
+ * a row that got to it is as good as handed over, unless something from there on looks at the row too. `live` is the
+ * draft with golive.md's edits, or null when those can't be read.
  */
-function wayTo(graph: unknown, from: string, hand: string, done: (id: string) => boolean): Way {
+function wayTo(graph: unknown, live: unknown, from: string, hand: string, done: (id: string) => boolean): Way {
   if (done(hand)) return { got: true };
   const routes = draftRoutes(graph) ?? [];
   const nodes = builtNodes(graph);
@@ -452,14 +455,36 @@ function wayTo(graph: unknown, from: string, hand: string, done: (id: string) =>
   const next = (at: string) => routes.filter((e) => e.from === at && later.has(e.to) && before.has(e.to)).map((e) => e.to);
   const last = [...later].filter((id) => before.has(id) && done(id) && !next(id).some(done)).at(-1) ?? from;
   if (!tests(last)) return { stopped: name(next(last)[0]) };
-  /** What a route asks of the row, besides that somebody gets it. */
-  const asks = (at: string, to: string) => routeTests(graph, at, to).map((e) => { const known = asksForSomeone(graph, at, e, from); return { ...e, row: e.row.filter((x) => !known.includes(x)) }; });
-  const held = next(last).flatMap((to) => asks(last, to).filter((e) => e.shut || (!e.read && e.fixed.length > 0)).map((e) => ({ to, asked: e.row.length > 0 })));
+  /** What a route asks of the row, besides that somebody gets it. Nobody can tell what code asks, except the check knowledge 07 prints. */
+  const asks = (at: string, to: string) => routeTests(graph, at, to).map((e) => {
+    const known = asksForSomeone(graph, at, e, from);
+    const reads = e.read ? null : codeReads(graph, at);
+    return { ...e, row: e.row.filter((x) => !known.includes(x) && (!reads || reads.includes(x))), open: !e.read && !known.length };
+  });
+  /**
+   * Another rule of the same gate that may take the row elsewhere once live. Nobody has seen which rule live Clay
+   * follows when two are true, so the order only settles that a row which took an earlier one is stopped there.
+   */
+  const rivals = (at: string, to: string, rule: string | undefined) => {
+    const rules = rulesInOrder(graph, at);
+    const mine = rule === undefined ? rules.length : rules.findIndex((x) => x.id === rule);
+    const once = live ? rulesInOrder(live, at) : [];
+    return rules.flatMap((x, i) => {
+      const same = x.to.length > 0 && x.to.every((y) => y === to);
+      return x.id === rule || same || once.some((y) => y.id === x.id && y.shut) || shutForSomeone(graph, at, x.id, from) ? [] : [{ earlier: i < mine, to: x.to }];
+    });
+  };
+  // Code that reads a value golive.md changes is a live-run gate too. One it leaves alone decides the same in a test.
+  const switched = codeReads(graph, last).filter((x) => { const [was, will] = [graph, live].map((g) => fixedInputOf(g, last, x)); return was !== undefined && (!live || was !== will); });
+  const held = next(last).flatMap((to) => asks(last, to).filter((e) => e.shut || (!e.read && switched.length > 0)).map((e) => ({ to, rivals: rivals(last, to, e.rule), asked: e.row.length > 0 })));
   if (!held.length) return { stopped: name(last) };
-  if (held.every((e) => e.asked)) return { live: name(last) };
+  const took = held.flatMap((e) => e.rivals).find((x) => x.earlier && x.to.some((y) => done(y) && !before.has(y)));
+  if (took) return { stopped: name(took.to.find(done)) };
+  const sure = held.filter((e) => !e.asked && !e.rivals.length);
+  if (!sure.length) return { live: name(last) };
   // Whatever comes after the gate has never run: a condition there that looks at the row may still stop it.
-  const rest = held.filter((e) => !e.asked).flatMap((e) => [...reach(e.to, next)]);
-  const unknown = rest.find((id) => id !== hand && tests(id) && next(id).some((to) => asks(id, to).some((e) => e.row.length > 0 || (!e.read && !e.fixed.length))));
+  const rest = sure.flatMap((e) => [...reach(e.to, next)]);
+  const unknown = rest.find((id) => id !== hand && tests(id) && next(id).some((to) => asks(id, to).some((e) => e.row.length > 0 || e.open || rivals(id, to, e.rule).length > 0)));
   return unknown ? { live: name(unknown) } : { got: true };
 }
 
@@ -479,6 +504,8 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
   const stopped: Record<string, number> = {};
   const unsure: Record<string, number> = {};
   const hands = handsOver(graph);
+  const edits = goLiveEdits(f, play);
+  const live = typeof edits === "string" ? null : withGoLive(graph, edits);
   const sends = new Map((snapshotOf(f, play)?.sends ?? []).map((x) => [x.id, x]));
   const add = (all: Record<string, number>, key: string) => { all[key] = (all[key] ?? 0) + 1; };
   let at = 0;
@@ -491,19 +518,27 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
       return typeof x?.send_to === "string" && typeof x.reason === "string" ? { to: x.send_to, reason: x.reason, id } : null;
     });
     const may = said.flatMap((x) => (x?.to ? [x] : []));
-    const ways = may.flatMap((x) => hands.filter((h) => h.from.includes(x.id)).map((h) => ({ to: x.to, hand: h, way: wayTo(graph, x.id, h.id, done) })));
+    const ways = may.flatMap((x) => hands.filter((h) => h.from.includes(x.id)).map((h) => ({ to: x.to, hand: h, way: wayTo(graph, live, x.id, h.id, done) })));
     const there = ways.filter((x) => "got" in x.way);
     const got = new Set(there.filter((x) => sends.get(x.hand.id) && !sends.get(x.hand.id)!.blind).map((x) => x.to));
-    const live = ways.flatMap((x) => ("live" in x.way ? [x.way.live] : []))[0];
+    const onlyLive = ways.flatMap((x) => ("live" in x.way ? [x.way.live] : []))[0];
     if (got.size) got.forEach((id) => add(to, id));
-    else if (there.length) add(unsure, `Greenware can't tell whether "${there[0]!.hand.name}" sends to the rep`);
-    else if (live) add(unsure, `only a live run shows whether they pass "${live}"`);
+    else if (there.length) add(unsure, (sends.get(there[0]!.hand.id)?.blind === "who" ? NO_VIEW : NO_FIELD).says(there[0]!.hand.name));
+    else if (onlyLive) add(unsure, ONLY_LIVE.says(onlyLive));
     else if (may.length) add(stopped, ways.flatMap((x) => ("stopped" in x.way ? [x.way.stopped] : []))[0] ?? "a step Greenware can't tell");
     else if (!said.length) add(held, EARLIER[0]);
     else add(held, said.includes(null) ? UNKNOWN[0] : REASONS.find(([, re]) => re.test(said[0]!.reason))?.[0] ?? UNKNOWN[0]);
   }
   appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure } }, "verify");
 }
+
+/** Why Greenware can't tell who gets a tested row, and what the plan has to change for Gate B to say it. */
+interface Unsure { says: (step: string) => string; is: RegExp; ask: (step: string) => string }
+const ONLY_LIVE: Unsure = { says: (x) => `only a live run shows whether they pass "${x}"`, is: /^only a live run shows whether they pass "(.*)"$/, ask: (x) => `ask what "${x}" asks of the row in a step before the live-run check, and let that check ask only for the live run` };
+const NO_FIELD: Unsure = { says: (x) => `Greenware can't tell whether "${x}" sends to the rep`, is: /^Greenware can't tell whether "(.*)" sends to the rep$/, ask: (x) => `name the field of "${x}" that holds who gets it, under Who gets it` };
+const NO_VIEW: Unsure = { says: (x) => `Greenware can't see who "${x}" sends to`, is: /^Greenware can't see who "(.*)" sends to$/, ask: (x) => `hand the work to the rep in a step of its own that sends it, not inside "${x}"` };
+/** The words for Plan that settle every one of these. */
+const settling = (whys: readonly string[]): string => whys.flatMap((why) => [ONLY_LIVE, NO_FIELD, NO_VIEW].flatMap((x) => { const step = x.is.exec(why)?.[1]; return step === undefined ? [] : [x.ask(step)]; })).join("; ");
 
 /** What Gate B says of who the tested rows go to: `short` for one line, and a tone when somebody has to look. Null when the play hands nothing to a rep. */
 export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: string | null; tone?: "bad" | "warn" } | null {
@@ -516,11 +551,13 @@ export function whoGotRows(f: Factory, ref: PlayRef): { text: string; short: str
   const name = (id: string) => { const rep = typeof list === "string" ? undefined : repOf(list.reps, id); return rep?.name ? `${rep.name} (owner ${id})` : `owner ${id}`; };
   const held = [...WHYS].flatMap(([key, text]) => (rows.held[key] ? [`${rows.held[key]}: ${text}`] : [])).concat(Object.entries(rows.stopped).map(([step, n]) => `${n}: stopped by a later step, "${step}"`), Object.entries(rows.unsure).map(([why, n]) => `${n}: ${why}`)).join("; ");
   const again = (comment: string) => `gw reject ${refString(ref)} --gate B --to verify --comment "${comment}"`;
+  // Another test of the same draft would end at the same place, so only the plan can settle it.
+  const ask = settling(Object.keys(rows.unsure));
+  const settle = ask ? `. To settle it, change the plan: gw reject ${refString(ref)} --gate B --to plan --comment ${quoteArg(oneLine(ask))}` : "";
   const people = Object.entries(rows.to);
-  if (people.length) return { short: null, ...(Object.keys(rows.unsure).length ? { tone: "warn" as const } : {}), text: `Who gets the ${listed(rows.tested, "real row")} tested: ${people.map(([id, n]) => `${n} to ${name(id)}`).join(", ")}${held ? `. The others: ${held}. The rep list is in gw client reps ${ref.client}` : ""}` };
+  if (people.length) return { short: null, ...(Object.keys(rows.unsure).length ? { tone: "warn" as const } : {}), text: `Who gets the ${listed(rows.tested, "real row")} tested: ${people.map(([id, n]) => `${n} to ${name(id)}`).join(", ")}${held ? `. The others: ${held}. The rep list is in gw client reps ${ref.client}${settle}` : ""}` };
   if (rows.held[UNKNOWN[0]]) return { tone: "bad", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held}). To test and read them again: ${again("run the rows again: Clay didn't show who gets them")}` };
-  // Another test of the same draft would end at the same place.
-  if (Object.keys(rows.unsure).length) return { tone: "warn", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held})` };
+  if (Object.keys(rows.unsure).length) return { tone: "warn", short: "not known who gets the tested rows", text: `Greenware can't tell who gets the ${listed(rows.tested, "real row")} tested (${held})${settle}` };
   return { tone: "bad", short: "nothing would be handed off", text: `Nobody gets any of the ${listed(rows.tested, "real row")} tested${held ? ` (${held})` : ""}, so no check shows that a rep gets anything. ${Object.keys(rows.stopped).length ? `To test rows that get as far as the rep: ${again("run rows that pass every step before the rep gets them")}` : `To test rows whose owner is on the rep list: ${again("run rows whose owner is on the rep list")}`}` };
 }
 

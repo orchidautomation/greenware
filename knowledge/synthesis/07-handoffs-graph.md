@@ -71,7 +71,7 @@ It also leaves out who may get the work. Wherever the graph below hands somethin
 | Salesforce record | `object_fields\|OwnerId` | `$.send_to` | the record goes to whoever connected Salesforce [CRM] |
 | HubSpot task | `fields\|hubspot_owner_id` | `$.send_to` | a task that belongs to nobody [CRM] |
 | Slack message | `recipient`, with `recipientType` fixed at `email` | `$.send_to_email` | not known: nobody has seen what live Clay does |
-| Email, with whatever action the client has | the address field | `$.send_to_email` | not known: no email action is recorded |
+| Email, with whatever action the client has | the address field, which the plan names (`rep, in to`) | `$.send_to_email` | not known: no email action is recorded |
 
 So **Anyone to get it?** always stands on the only way in, for Slack as for a CRM. Build refuses a `rep` step without it.
 
@@ -81,7 +81,7 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 - **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
 - **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.
 - **Every other step** keeps its own recipient: a digest is `fixed: <channel>`, an email to the prospect is `the prospect`, a webhook or a CRM field is `a system: <name>`. The gates show what it really uses, and say so when that is the record's owner and nobody checked it.
-- **A tool whose recipient field isn't in the table above** is shown with every field and a warning, because Greenware can't tell which one says who gets it. For a rep, prefer Slack or the CRM.
+- **A tool whose recipient field isn't in the table above** needs the plan to name the field, as the action calls it: `rep, in to`, `the prospect, in to`, `a system: hooks.example, in url`. Build then checks that field, and the gates show it alone. Without it the step is shown with every field and a warning, and no tested row counts for the rep. A fixed value is never shown in full, because it may be a key: only an email address, a channel or user id, or a web address cut to its host.
 - **A Clay rep task** goes to a Clay user, whom the list doesn't hold: `a Clay user`, or `fixed: <person>` for one of them.
 - **Outreach**: `owner_id` of `outreach-create-task` takes Outreach's own number for a user, which the list doesn't hold. Hand it to the rep in Slack or the CRM, or name one user: `fixed: <number>`.
 - **A called function** that sends takes `send_to` or `send_to_email` as an input and sends to that alone. It never looks the owner up again.

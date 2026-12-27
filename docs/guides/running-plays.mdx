@@ -242,12 +242,15 @@ Both gates list each step that sends or writes outside Clay once the play is liv
 Once live, this acts outside Clay:
   Handoff → rep, as the client's rep list says, or nobody
   Tell the team → fixed: C0SALES
+  Email the rep → rep (in `to`), as the client's rep list says, or nobody
   Create the lead → a system: Salesforce, owner: whoever connected Salesforce
   Call them → a Clay user, not checked against your rep list
-  Suppression check, Find buyers → nobody, says the plan. Greenware can't tell whether they only read.
+  Suppression check, Find buyers → nobody: the plan says these only read or save in Clay; Build refuses any it can see sending.
 ```
 
-The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: each of its steps gets that warning.
+The plan says it, and Build holds the workflow to it. A step marked `rep` can only send to whom [the client's rep list](/cookbook/route-to-reps#the-clients-rep-list) names, a `fixed` one only to that value, and a step the plan doesn't list can't send at all. Greenware knows which field says who gets it for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names the field, as in `rep (in to)` above, and Build checks that field.
+
+For the rest, Gate B shows what the built step really uses and warns about what Greenware [didn't check](/reference/troubleshooting#once-live-this-acts-outside-clay-says-greenware-didnt-check-it). A play planned by an older Greenware isn't blocked: each of its steps gets that warning.
 
 ### What only you can supply
 
@@ -1298,12 +1301,12 @@ At Gate A, in a 100 × 30 pane. The details scroll; the last lines, with the nex
 │                                        ││Once live, this acts outside Clay:                     █│
 │                                        ││  Rep task: seed AE → a Clay user, not checked against █│
 │                                        ││your rep list                                          █│
-│                                        ││  Find similar companies, Suppression check, Find      ▀│
+│                                        ││  Find similar companies, Suppression check, Find       │
 │                                        ││buyers by persona (max 3), Audiences:                   │
-│                                        ││pending_ae_review, Audiences: rejected → nobody, says   │
-│                                        ││the plan. Greenware can't tell whether they only read.  │
+│                                        ││pending_ae_review, Audiences: rejected → nobody: the    │
+│                                        ││plan says these only read or save in Clay; Build        │
+│                                        ││refuses any it can see sending.                         │
 │                                        ││Approving Gate A creates, in the client's Clay          │
-│                                        ││workspace (prereqs.json):                               │
 │                                        ││Press a to approve (you type approve to confirm), x to  │
 │                                        ││reject with a comment.                                  │
 │                                        ││next: gw approve acme/la-01 --gate A                    │

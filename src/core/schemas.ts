@@ -394,6 +394,8 @@ export const DraftSend = z.object({
   owner: z.literal(true).optional(),
   /** It makes a Salesforce record without one. */
   noOwner: z.literal(true).optional(),
+  /** Where the plan names the field: the step's other fields that hold an address or the record's owner. */
+  also: z.array(z.string()).optional(),
   /** A Clay rep task, which goes to a Clay user. */
   task: z.literal(true).optional(),
   /** What Greenware can't tell: who the step writes to at all, which field says it, or whether it is the Clay user the plan names. */

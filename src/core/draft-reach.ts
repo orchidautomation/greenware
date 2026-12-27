@@ -639,6 +639,33 @@ export function routeTests(graph: unknown, from: string, to: string): RouteTest[
   });
 }
 
+/** The value a draft fixes on a step's input, by the step's id; undefined when a row gives it. */
+export function fixedInputOf(graph: unknown, nodeId: string, input: string): unknown {
+  const draft = wayThrough(graph, null, NOTHING_FIXED)?.draft;
+  const node = draft?.byId.get(nodeId);
+  const value = node && fixedInput(node, input, draft!);
+  return value instanceof AtMost ? value.held : value;
+}
+
+/** The rules of a conditional in their order, with the steps each leads to and whether the draft's fixed values keep it false. None for one written in code. */
+export function rulesInOrder(graph: unknown, gateId: string): { id: string; to: string[]; shut: boolean }[] {
+  const way = wayThrough(graph, null, NOTHING_FIXED);
+  const gate = way?.draft.byId.get(gateId);
+  return gate ? rulesOf(gate).map((x) => ({ id: str(x.id), to: (way!.routes ?? []).filter((e) => e.from === gateId && !e.isDefault && e.rule === x.id).map((e) => e.to), shut: settled(x.condition, (input) => fixedInput(gate, input, way!.draft)) === false })) : [];
+}
+
+/** What the code of a conditional reads: its inputs, without those it never asks for when that can be told. */
+export function codeReads(graph: unknown, gateId: string): string[] {
+  const gate = wayThrough(graph, null, NOTHING_FIXED)?.draft.byId.get(gateId);
+  const inputs = gate && isRecord(gate.inputSchema) && isRecord(gate.inputSchema.properties) ? Object.keys(gate.inputSchema.properties) : [];
+  const code = gate ? str(gate.code) : "";
+  const ASKS = /\bcontext\.get_input\(\s*(["'])(\w+)\1/g;
+  // Any other use of `context` than asking for one input by name, or taking a route, could read them all.
+  const plain = /^\s*(?:#[^\n]*\n\s*)*def handler\(context\):/.test(code) && !/\bcontext\b/.test(code.replace("handler(context)", "").replace(ASKS, "").replace(/\bcontext\.transition_to\(/g, ""));
+  const asked = new Set([...code.matchAll(ASKS)].map((m) => m[2]!));
+  return plain ? inputs.filter((x) => asked.has(x)) : inputs;
+}
+
 /** The checks every way to a step goes through, which hold nothing off as the draft stands. */
 export function checksBefore(graph: unknown, id: string): Check[] {
   const way = wayThrough(graph, null, NOTHING_FIXED);

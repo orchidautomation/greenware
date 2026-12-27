@@ -1764,8 +1764,15 @@ A row counts for a rep when it got as far as the step that sends, or the check t
 When Greenware "can't tell", the line says why:
 
 - `Clay didn't show what the step decided`: Clay didn't answer when Greenware read the test runs. Use the command shown to test and read them again.
-- `only a live run shows whether they pass "Fit?"`: that step looks at the row, and it stands behind the check that keeps tests from sending, or is that check. Another test ends at the same place. To see it in a test, reject to Plan and ask for that step before the live-run check.
-- `Greenware can't tell whether "Email the rep" sends to the rep`: the tool's own field for who gets it isn't known. Read the step's line under "Once live, this acts outside Clay".
+- `only a live run shows whether they pass "Fit?"`: that step looks at the row, and it stands behind the check that keeps tests from sending, or is that check. Another test ends at the same place. A live-run check with a second rule that looks at the row counts too, because nobody has seen which rule Clay follows when two are true.
+- `Greenware can't tell whether "Email the rep" sends to the rep`: neither Greenware nor the plan knows which of the tool's fields says who gets it.
+- `Greenware can't see who "Notify by table" sends to`: a function or an agent sends it, and Clay doesn't show to whom.
+
+Only a new plan settles the last three, so the line ends with the command that asks for it:
+
+```txt
+Greenware can't tell who gets the 3 real rows tested (3: only a live run shows whether they pass "Fit?"). To settle it, change the plan: gw reject acme/p-01 --gate B --to plan --comment 'ask what "Fit?" asks of the row in a step before the live-run check, and let that check ask only for the live run'
+```
 
 ### "This factory has no rep list for …"
 
@@ -1786,7 +1793,8 @@ Once live, this acts outside Clay:
   Handoff → rep, `recipient` = `send_to_email`.
   Set coverage → a system: Salesforce, `Coverage__c` = the record's owner (`$.owner_id` of "Account owner"). Not checked against your rep list.
   Notify by table → a system: the notify table, `domain` = `$.domain` of "the trigger". Greenware can't see who it writes to.
-  Email the prospect → the prospect, `to` = `$.email` of "Find buyers", `subject` = Hello. Greenware can't tell which field says who gets it.
+  Email the prospect → the prospect, `to` = `$.email` of "Find buyers", `subject` = a fixed value, not shown. Greenware can't tell which field says who gets it.
+  Email the rep → rep, `to` = `send_to_email`. It also holds `cc` = ops@acme.example: check whether they get it too.
   Call them → a Clay user, not checked against your rep list, `assigneeId` = `$.user` of "Pick a caller".
   Create the task → `OwnerId` = the record's owner (`$.owner_id` of "Account owner"). The plan doesn't say who gets it, and Greenware didn't check it.
 ```
@@ -1797,22 +1805,25 @@ Both gates list each step that sends or writes outside Clay. Gate A shows what t
 |---|---|
 | `Not checked against your rep list` | The step uses the record's owner, who may have left. That is fine for a field that only records something. If somebody gets work from it, reject to Plan and ask for `rep` |
 | `Greenware can't see who it writes to` | A table function or an agent decides by itself. Open it in Clay and look |
-| `Greenware can't tell which field says who gets it` | Greenware knows that field only for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the line shows every field: check that the right one holds the right person |
+| `Greenware can't tell which field says who gets it` | Greenware knows that field only for Slack, Salesforce, HubSpot, Outreach and Smartlead. For any other tool the plan names it (`rep, in to`), and this one didn't. Check that the right field holds the right person, or reject to Plan and ask for the field |
+| `It also holds …: check whether they get it too` | Another field of the step holds an address or the record's owner, such as a `cc` or a sender. If they shouldn't get it, reject to Build |
+| `a fixed value, not shown` | It may be a password or key, so neither the gate nor the play's files repeat it. Greenware shows only email addresses, channel and user ids, and a web address up to its host. Open the step in Clay to read it |
 | `a Clay user, not checked against your rep list` | A Clay rep task goes to a Clay user, and the rep list holds CRM owners. Check who that is in Clay |
 | `Greenware can't tell whether that is the person the plan names` | The plan names a person, and Clay knows them by an ID. Look the ID up in Clay |
 | `As built, it sends nothing outside Clay` | The plan says that somebody gets something from this step, and the step sends nothing. If they should, reject to Build |
 | `The plan doesn't say who gets it` | The play was planned before plans said so, or it is a function. Nothing is blocked. Read each line, or reject to Plan for a plan that says it |
 | `owner: whoever connected Salesforce` | The new record belongs to that person until somebody changes it |
-| `nobody, says the plan. Greenware can't tell whether it only reads` | Clay doesn't show what the step does. Check that it sends nothing |
+| `nobody, says the plan, … Greenware can't tell whether it only reads` | The step holds somebody's address or the record's owner, and Clay doesn't show what it does with it. Check that it sends nothing |
+| `nobody: the plan says these only read or save in Clay` | Nothing to do. Build refuses a step it can see sending. At Gate B, `unchecked` marks one whose inside Clay doesn't show, such as a table function |
 
 ### Plan is `flawed`: "doesn't say who gets what this step sends or writes outside Clay"
 
 ```txt
-plan.md "## Graph" doesn't say who gets what this step sends or writes outside Clay. The table's header is `| Node | Type | Goes to | Who gets it |`. Write in the last cell `rep`, `the prospect`, `a system: <name>`, `fixed: <channel or person>`, `a Clay user` for a rep task, or `nobody` when it only reads or saves in Clay:
+plan.md "## Graph" doesn't say who gets what this step sends or writes outside Clay. The table's header is `| Node | Type | Goes to | Who gets it |`. Write in the last cell `rep`, `the prospect`, `a system: <name>`, `fixed: <channel or person>`, `a Clay user` for a rep task, or `nobody` when it only reads or saves in Clay. For a tool that isn't Slack, Salesforce, HubSpot, Outreach or Smartlead, add the field that holds it: `rep, in to`. Every step another step leads to needs a row; where nothing follows, "Goes to" is `End` or `—`:
 | Create the task | tool | — | <who gets it> |
 ```
 
-Every tool, agent and called workflow in a new plan has to say it. So does a step that others lead to but that has no row or no type of its own. Plan retries once with the rows to add. `goes to a rep with no "[GREENWARE] who gets this" step before it` means that the plan marks a `rep` and lacks [the steps that decide who the rep is](/cookbook/route-to-reps#where-the-list-goes-in).
+Every tool, agent and called workflow in a new plan has to say it. So does a loop, map, repeat or fork, for everything in it, and any step whose type says more than its kind, such as `conditional: email the big ones`. So does a step that others lead to but that has no row or no type of its own. Plan retries once with the rows to add. `goes to a rep with no "[GREENWARE] who gets this" step before it` means that the plan marks a `rep` and lacks [the steps that decide who the rep is](/cookbook/route-to-reps#where-the-list-goes-in).
 
 ### Build is `flawed`: "takes … from …. Pin … to $.send_to"
 
@@ -1834,8 +1845,13 @@ The plan says that a rep gets this step's work, and only Greenware's own step ma
 | `isn't a Clay rep task` | The plan says a Clay user gets it, and only a rep task goes to one |
 | `sends to …, and the plan says fixed: …` | The step has to send to exactly the value the plan names |
 | `holds what the plan names in no field` | The same, for a tool whose recipient field Greenware doesn't know |
+| `has no field …, where the plan says who gets it is` | The plan names a field the action doesn't have. Fill in the right one, or change the plan |
+| `leaves … empty` | The field the plan names holds nothing |
+| `takes who gets it in …, and the plan says in …` | Greenware knows this tool's field, and the plan names another |
+| `always sends to …, whatever the row` | A message to the prospect takes their own address from the row |
 | `the plan's "Who gets it" column doesn't say who gets it` | Build added a step that sends. Take it out, or reopen Gate A so the plan names it |
 | `the plan says nobody gets anything from it` | The step sends or writes outside Clay after all. Same as above |
+| `To change the plan, a person runs: gw reopen …` | The end of any message whose cause may be the plan. When Build stops, `gw show` offers the same command, with `gw retry` for when the plan is right |
 | `doesn't hold the code Greenware wrote` | The step was changed. Only a person changes who gets what, with `gw client reps` |
 | `doesn't get the CRM's own answer` | Pin its input `crm` to the whole output (`$`) of the CRM lookup |
 

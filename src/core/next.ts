@@ -8,6 +8,7 @@ import { gateBCoverage, gateBStandards, hasPendingRulings, keptTables, keptTodos
 import { assertionsWithoutPathNode, goLiveNeedsReplan } from "./upgrade.ts";
 import { gateReplan, replanSummary } from "./gate-replan.ts";
 import { newPlanCommand } from "./made-guard.ts";
+import { sendReplan } from "./send-to.ts";
 import { reportHash } from "./verify-evidence.ts";
 import { gateReviewFiles } from "./review.ts";
 import { heldStep, isHeld, unfinishedMove } from "./hold.ts";
@@ -550,6 +551,18 @@ function stepFor(f: Factory, play: PlayState, run?: RunInspection): Next {
       // A Gate B rejection with no build loop left stops here: only a fresh budget (--from) lets Build go on.
       if (play.status === "manual" && /no build loop left/.test(msg)) {
         return { action: "retry", command: `gw retry ${ref} --from ${play.stage}`, needsHuman: true, reason: `${cut(msg, 200)}; starting a fresh loop budget is the user's call` };
+      }
+      // Build was told twice that the plan and a send disagree: only a person can change the plan.
+      const replan = play.status === "manual" && play.stage === "build" ? sendReplan(ref, play.attempts.at(-1)?.errors ?? []) : null;
+      if (replan) {
+        return {
+          action: "reopen",
+          command: replan,
+          needsHuman: true,
+          reason: `${title} couldn't do what the plan says of who gets what (${firstError(play)}). If the plan is wrong: the user reopens Gate A so Plan changes it, then approves again. If it is right, retry`,
+          review: existing(f, play, ["plan.md"]),
+          alternatives: [{ action: "retry", command: `gw retry ${ref}`, needsHuman: false, reason: "when the plan is right: Build tries again" }, { action: "logs", command: `gw logs ${ref} --json`, needsHuman: false, reason: "every attempt's errors" }],
+        };
       }
       if (play.status === "manual" && play.attempts.at(-1)?.outcome === "flawed") {
         // The agent was shown these errors and still couldn't clear them, so a bare retry repeats the same run.

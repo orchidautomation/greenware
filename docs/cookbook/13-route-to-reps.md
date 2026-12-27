@@ -139,6 +139,8 @@ Once live, this acts outside Clay:
 
 A step marked `rep` takes its recipient straight from step 3, and runs only behind the check in step 4. Build refuses anything else there: the owner on the record, a value a step in between passes on, or a function that picks the person itself.
 
+For an email or any other tool Greenware has no record of, the plan also names the field: `rep, in to`. Build then checks that field and Gate B shows it, without a warning.
+
 The other steps are shown, not judged. After Build, Gate B adds what each one really uses, and a warning when that is the record's owner:
 
 ```txt

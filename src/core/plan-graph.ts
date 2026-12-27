@@ -60,7 +60,7 @@ function isDivider(cells: string[]): boolean {
 }
 
 /**
- * The `Goes to` cell as node names: `A, B`, `pass → A, default → B` or `—` for a terminal node. A listed node whose
+ * The `Goes to` cell as node names: `A, B`, `pass → A, default → B`, or `—` or `End` where nothing follows. A listed node whose
  * own name holds a comma or semicolon is lifted out whole before the cell is split (ORCHID-604).
  */
 function edgeTargets(cell: string, listed: readonly string[]): string[] {
@@ -75,7 +75,7 @@ function edgeTargets(cell: string, listed: readonly string[]): string[] {
     .map((s) => s.trim())
     .filter((s) => s && !/^(none|n\/a|—|-)$/i.test(s))
     .map((s) => plain(s.replace(/^[^→]*→\s*/, "")).replace(/\u0000(\d+)\u0000/g, (_, i) => held[Number(i)]!))
-    .filter(Boolean);
+    .filter((s) => s && !(/^end$/i.test(s) && !listed.some((n) => norm(n) === "end")));
 }
 
 /** The node table under `## Graph` (`| Node | Type | Goes to |`), or null when the plan has none. */

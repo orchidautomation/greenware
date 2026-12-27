@@ -13,8 +13,9 @@ export interface Extra { name: string; gets: string; spec: string; type?: string
  * and Build, with them in. `extra` adds steps behind the live-run gate, `big` a check in front of it that stops every
  * row, `between` puts
  * something between that gate and the message, or into the gate itself. `slack: false` leaves the two Slack steps out, and `noRep` those and the steps that say who the rep is.
+ * `task: false` leaves the sample's own Clay rep task out, and `swaps` changes the text of the scenario's files.
  */
-export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep, between }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone" } = {}): string {
+export function handoffPlay({ extra = [], big = false, noRep = false, slack = !noRep, between, task = true, swaps = [] }: { extra?: Extra[]; big?: boolean; noRep?: boolean; slack?: boolean; between?: "code" | "check" | "row" | "someone"; task?: boolean; swaps?: readonly (readonly [file: string, from: string, to: string])[] } = {}): string {
   const dir = mkdtempSync(join(tmpdir(), "gw-reps-"));
   const from = join(PACKAGE_ROOT, "fixtures", "scripted", "lookalikes");
   const edit = (path: string, ...swaps: [string, string][]) => {
@@ -74,5 +75,10 @@ const terminals:`],
     ['"held:pending_ae_review", { sourceNode: ppl }]', '"held:pending_ae_review", { sourceNode: live, isDefaultRoute: true }]'],
     ["...terminals,", "...made.filter((x) => own.has(x.name)),\n...terminals,"],
     ["planDeltas: [", `planDeltas: [\n{ kind: "edge-added", from: "Find buyers by persona (max 3)", to: "Account owner", reason: "the review card is left out, so the buyers go straight to the owner" },`]);
+  if (!task) {
+    edit("plan/plan.md", [`${row("Rep task: seed AE", "rep task", "—", "a Clay user")}\n`, ""], ["| Rep task: seed AE, Run output", "| Run output"]);
+    edit("build/script.ts", ['{ kind: "node-dropped", node: "Rep task: seed AE", reason: "deferred to the approval re-entry workflow (agreed at Gate A)" },', ""]);
+  }
+  for (const [file, a, b] of swaps) edit(file, [a, b]);
   return dir;
 }

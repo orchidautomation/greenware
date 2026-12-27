@@ -290,6 +290,7 @@ export function postBuildChecks(f: Factory, play: PlayState, attemptStartedAt: s
     graph: steps, facts: draftFacts(f, play, (args) => answerOf(checkRead(f, play, "build", args))), says: play.deliverable === "workflow" ? planned(dir) : null,
     settings: play.deliverable === "workflow" ? playSettings(f, play).map((x) => x.name) : [],
     onList: onRepList(f, play.client),
+    ref: refString(play),
   });
   wrong.push(...sendErrors);
 
