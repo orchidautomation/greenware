@@ -81,7 +81,7 @@ test("before a run is measured, the board shows Clay's estimate with both kinds 
   expect(showJson(t.f, play).credits).toMatchObject({ measured: null, data: 7, action: 11, estimated: 18, atLeast: false });
   let text = flat(gw("show", "acme/gates").out);
   expect(text).toContain("Clay's estimate, which no test checked: ~18/run (7 data + 11 action)");
-  expect(text).toContain("Not measured (no whole test run of this draft has completed)");
+  expect(text).toContain("One scheduled pass: not known, because no whole test run of this draft has completed");
   expect(gateCreditWarning(t.f, play, "B")).toBeNull();
 
   setSnapshotEstimate(ref, { data: 7, action: 11, hasFanOut: true });
@@ -136,7 +136,7 @@ test("Gate A shows the plan's cost and what approving creates (GREE-17 #12), and
   expect(nextStep(t.f, loadPlay(t.f, ref)).review).toContain("golive.md");
   const text = flat(gw("show", "acme/gates", "--details").out);
   expect(text).toContain("Approving Gate A creates");
-  expect(text).toContain("500 metered credits for the whole play");
+  expect(text).toContain("up to 500 metered credits for all of this play's tests");
 });
 
 test("Gate B is rendered from verification.json, contract.json and audit.json, and prose that disagrees is flagged (GREE-14 #13)", async () => {

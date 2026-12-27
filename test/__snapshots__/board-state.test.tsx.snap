@@ -73,12 +73,15 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  counted YYYY-MM-DD hh:mm UTC; the plan expected ~40   │
 │                                        ││  seeds                                                 │
 │                                        ││COST                                                    │
-│                                        ││  About 40 credits a run and 1,300 a month, by the plan.│
-│                                        ││  An estimate: Greenware won't stop the play if it costs│
-│                                        ││  more                                                  │
-│                                        ││  Tests try one row first and stop at 500 metered       │
-│                                        ││  credits for the whole play; the last run can go over, │
-│                                        ││  by more if rows run together                          │
+│                                        ││  Testing, once: up to 500 metered credits for all of   │
+│                                        ││  this play's tests. Tests try one row first; the last  │
+│                                        ││  run can go over, by more if rows run together         │
+│                                        ││  One scheduled pass: about 299 credits: the plan's 1,  │
+│                                        ││  300 a month, every week                               │
+│                                        ││  A month, once it is on: about 1,300 credits a month   │
+│                                        ││  and 40 a run, by the plan. An estimate: Greenware     │
+│                                        ││  won't stop the play if it costs more. A run: one run  │
+│                                        ││  per member per scheduled pass                         │
 │                                        ││COULD GO WRONG                                          │
 │                                        ││  The plan names no risk that Build stops, or that      │
 │                                        ││  nothing is sent or found.                             │
@@ -117,9 +120,6 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││  your idea, before the plan; the goal, as spec.md      │
 │                                        ││  writes it; the planner's notes on cost (plan.md). To  │
 │                                        ││  read them: gw show acme/la-01 --details               │
-│                                        ││                                                        │
-│                                        ││                                                        │
-│                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │
 │                                        ││                                                        │

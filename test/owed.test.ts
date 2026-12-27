@@ -250,6 +250,7 @@ test("the section in ops.md and the README is replaced, never repeated, and leav
 });
 
 test("a to-do that turns the play on says that nothing runs before the start date its trigger holds (ORCHID-799)", async () => {
+  t = tempFactory();
   const ref = await atGateB([{ key: "play.start", what: "Set the start date in Clay", neededBy: "launch" }, channel]);
   const said = () => owedTodos(t.f, ref).filter((x) => ["play.start", "slack.channel"].includes(x.key)).map((x) => x.without);
   const starts = (startDate: string) => signSnapshot(t.f, ref, (s) => Object.values(s.triggerSettings!).forEach((x) => (x.scheduleConfig = { recurrenceType: "simple", value: { periodUnit: "weekly", startDate, timezone: "UTC" } })));

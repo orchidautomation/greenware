@@ -189,7 +189,7 @@ for (const [cols, rows] of [[68, 19], [80, 24], [102, 28]] as const) {
     /** The play and its client, what it does, the cost and what approving does. */
     const stays = () => {
       const now = p.shown().replace(/\s+/g, " ");
-      for (const text of ["Gate A · acme/p-01 · Acme", "You asked for: \"lookalikes", "About 40 credits a run", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
+      for (const text of ["Gate A · acme/p-01 · Acme", "You asked for: \"lookalikes", "One scheduled pass: about 299 credits", "Approving creates 6 fields and 1 saved audience", "type approve"]) expect(now).toContain(text);
       return now;
     };
     await toApprove(p);
