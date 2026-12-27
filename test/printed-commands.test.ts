@@ -8,7 +8,7 @@ import { ClayTwin } from "../src/clay/twin.ts";
 import { advance } from "../src/core/engine.ts";
 import { clayConfigHome, loadClient } from "../src/core/factory.ts";
 import { createPlay, loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
-import { gateHash } from "../src/core/gates.ts";
+import { openReview } from "../src/core/gates.ts";
 import { acceptAllDefaults, loadQuestions, questionsPrint } from "../src/core/questions.ts";
 import { loadSetup } from "../src/core/setup.ts";
 import { saveSuppressionList } from "../src/core/suppression.ts";
@@ -54,8 +54,8 @@ function flagsOf(line: string): TypedFlag[] {
   const [command, , ...argv] = paste(line, "printf '%s\\n'").out.trimEnd().split("\n");
   return sorted(parseArgs(command!, SPECS[command!]!, argv).typed);
 }
-/** The hash of the plan as it is, which a printed Gate A approval is bound to: a plan that changes before it is pasted is refused. */
-const asItIs = (ref: PlayRef): TypedFlag => ["expect", gateHash(t.f, ref, "A")];
+/** The hash of the plan and the saved opt-out lists as they are, which a printed Gate A approval is bound to: a plan that changes before it is pasted is refused. */
+const asItIs = (ref: PlayRef): TypedFlag => ["expect", openReview(t.f, ref, "A").hash];
 const sorted = (flags: readonly TypedFlag[]) => [...flags].sort((a, b) => a.join(" ").localeCompare(b.join(" ")));
 const flagNames = (spec: CommandSpec) => [...(spec.boolean ?? []), ...(spec.value ?? []), ...(spec.int ?? []), ...(spec.repeatable ?? [])];
 /** The message of a refusal, on stderr or in its JSON. */
