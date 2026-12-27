@@ -135,6 +135,7 @@ async function driveOn(f: Factory, ref: PlayRef, signal: AbortSignal, o: RunHere
     signal,
     clock,
     runner: o.runner,
+    say: (line) => (o.say ?? console.error)(`${refString(ref)}: ${line}`),
     onEvent: (type, data) => {
       if (type === "agent.tool") console.error(`  · ${String(data.name)} ${JSON.stringify(data.input ?? {}).slice(0, 100)}`);
     },
