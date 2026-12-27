@@ -67,7 +67,7 @@ function whereOwners(r: RepsRecord, clientId: string): string {
   const open = openChoice(r);
   if (open) return `Which field holds a record's owner isn't settled: ${choiceSays(clientId, open)}. The person chooses. Plan with the one the idea names, or else the likeliest, and give it in \`ownerFrom\`: Gate A shows it beside their choice.`;
   const from = ownersFrom(r);
-  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.${from.on === "companies" ? ` Under a people trigger the person's own fields are in \`fields\`, and \`accounts\` has their companies: each only Clay's own record ID (\`id\`, a number, and no owner ID), sometimes a name, never an owner or a domain. Look each company up in Audiences by that record ID, and read ${from.field} there. A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in \`owner_id\` (type \`array\`): one owner among them gets the person, and different ones hold them. Never take the first company, never decide or hand over once for each, and hold a person when one of their companies couldn't be read.` : ""}`;
+  if (from) return `${whyFrom(clientId, r)}. Read a record's owner there${from.on === "companies" ? ": find the record's company and read it from that, never from a deal" : ""}, unless the idea names another field.${from.on === "companies" ? ` Under a people trigger the person's own fields are in \`fields\`, and \`accounts\` has their companies: each only Clay's own record ID (\`id\`, a number, and no owner ID), sometimes a name, never an owner or a domain. Look each company up in Audiences by that record ID, and read ${from.field} there. A person can have several companies. Read the owner of each one, and give steps 1 and 3 all of them as one list in \`owner_id\` (type \`array\`): one owner among them gets the person, and different ones hold them. Never take the first company, never decide or hand over once for each, and give an empty text for a company that has no owner, but nothing at all (null) for one that couldn't be read, so the person is held: a Repeat leaves out the lookups that failed, so compare how many companies there are with how many came back.` : ""}`;
   return "Read the record's owner from a field this workspace has: `gw clay audiences fields list --entity-type deals`, and where no deal field holds the owner's ID, the same for `companies`.";
 }
 
@@ -855,6 +855,7 @@ export function repsGateLines(f: Factory, play: PlayState, shown = repsShown(f, 
     ...(open ? [`${choiceSays(play.client, open)}. Until somebody chooses, owners who aren't on the rep list aren't asked about, and what they own is held. Choose: gw client reps ${play.client}`] : unread === null ? [] : [`Greenware couldn't read who owns ${play.client}'s deals while planning (${unread || "Clay gave no answer"}), so an owner who isn't on the rep list wasn't asked about, and what they own would be held. Read them again: gw client reps ${play.client} --refresh`]),
     ...planFromLines(f, play, r),
     ...[playOwnersLine(f, play, r, unknown.length > 0)].filter((x) => x !== null),
+    ...(peopleByCompany(f, play) ? [`This play hands over people. One whose companies have different owners is held when Clay lists all those companies. ${NOT_PROVEN}`] : []),
     ...large.map(({ rep, o, to }) => (to ? `${repName(to)} gets everything owner ${rep.ownerId} has, because ${rep.by} said so: ${dealsOf(o)}` : `Held: owner ${rep.ownerId} ${rep.status === "left" ? "left" : "isn't a person"} (${dealsOf(o)})`)),
     ...shown.filter((x) => x.kind === "saves").map((x) => x.text),
     ...[namelessLine(r)].filter((x) => x !== null),
@@ -934,9 +935,10 @@ export function repsGraphErrors(f: Factory, play: PlayRef, graph: unknown, start
     const lookup = nodes.find((x) => x.id === pin?.sourceNodeId);
     if (!lookup || pin?.sourcePath !== "$" || actionsOf(lookup).length !== 1 || !USER_LOOKUPS.has(actionsOf(lookup)[0]!)) errors.push(`"${n.name}" doesn't get the CRM's own answer: pin its input crm to the whole output ($) of the step that looks look_up of "${FIND_NODE}" up (Salesforce: SELECT Id, IsActive FROM User WHERE Id = '{{look_up}}'; HubSpot: hubspot-find-owner), with nothing in between`);
   }
-  if (ownerFieldsOf(f, play).some((x) => x.on === "companies") && handsOverPeople(f, play)) errors.push(...onePerPerson(graph, nodes, who));
+  const people = peopleByCompany(f, play);
+  if (people) errors.push(...onePerPerson(graph, nodes, who));
   errors.push(...recordIdsAsOwners(nodes, [...who, ...nodes.filter((x) => x.name === FIND_NODE)]));
-  for (const { node, path } of firstCompanies(nodes, [...who, ...nodes.filter((x) => x.name === FIND_NODE)])) errors.push(`"${node}" takes one of a person's companies (${path}), and the row would go to whoever owns the one Clay happens to list there. Read the owner of every company in \`accounts\`, and pin owner_id of "${WHO_NODE}" and "${FIND_NODE}" to all of them as one list: they hold a person whose companies have different owners`);
+  for (const { node, path } of firstCompanies(nodes, [...who, ...nodes.filter((x) => x.name === FIND_NODE)], people)) errors.push(`"${node}" takes one of a person's companies (${path}), and the row would go to whoever owns the one Clay happens to list there. Read the owner of every company in \`accounts\`, and pin owner_id of "${WHO_NODE}" and "${FIND_NODE}" to all of them as one list: they hold a person whose companies have different owners`);
   if (hashes.size > 1) errors.push(`the steps named "${WHO_NODE}" and "${FIND_NODE}" hold different versions of the client's rep list. Copy ${where} into each`);
   for (const n of nodes) {
     // The settings step holds what a person answered to a to-do, as Greenware wrote it.
@@ -979,15 +981,41 @@ function recordIdsAsOwners(nodes: readonly BuiltNode[], to: readonly BuiltNode[]
     return paths.length && !looked ? [`"${n.name}" gets its owner_id from ${paths[0]} of the trigger, and no step on the way looks a company up. \`accounts\` holds Clay's own record IDs of the person's companies, and no owner. Look each company up in Audiences by that ID, and pin owner_id to the owners read there, as one list`] : [];
   });
 }
-/** The steps that take one of a person's companies on the way to the \`owner_id\` of these. What a step's code picks can't be seen. */
-function firstCompanies(nodes: readonly BuiltNode[], to: readonly BuiltNode[]): { node: string; path: string }[] {
+/** What takes one out of a list in Python: a place in it, its first few, or one popped. */
+const ONE_OF = String.raw`\s*(?:\[\s*(?:-?\d+|:\s*1)\s*\]|\.pop\()`;
+/** The code of a step that picks one company out of the list it gets, where that can be seen: one named `accounts`, or an input that holds a list. Code that first makes sure there is only one is left alone. */
+function oneInCode(n: BuiltNode): string | null {
+  if (nodeKind(n.type) !== "code" || typeof n.raw.code !== "string") return null;
+  const code = n.raw.code.replace(/^\s*#.*$/gm, "");
+  const lists = Object.entries((n.raw.inputSchema as { properties?: Record<string, Pin | null> } | undefined)?.properties ?? {}).flatMap(([name, x]) => (x?.type === "array" || (typeof x?.sourcePath === "string" && ALL_COMPANIES.test(x.sourcePath)) ? [name] : []));
+  const key = `["'](?:${[...new Set(["accounts", ...lists])].map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})["']`;
+  // The list as it is read, also with something in its place when there is none.
+  const given = String.raw`(?:\w+|\))(?:(?:\.get_input|\.get)\(\s*${key}[^()\n]*\)|\[\s*${key}\s*\])`;
+  const read = String.raw`(?:${given}|\(\s*${given}\s*or\b[^()\n]*\))`;
+  const names = [...code.matchAll(new RegExp(String.raw`^\s*(\w+)\s*=[^=\n]*?${read}(?:\s*or\b[^\n]*)?\s*$`, "gm"))].map((m) => m[1]!).filter((x) => !new RegExp(String.raw`len\(\s*${x}\s*\)\s*==\s*1\b`).test(code));
+  const list = [read, ...names.map((x) => String.raw`(?<![\w.])${x}`)].join("|");
+  return new RegExp(String.raw`(?:${list})${ONE_OF}|\bnext\(\s*iter\(\s*(?:${list})`).exec(code)?.[0].trim() ?? null;
+}
+/** Why a step that runs once gives one company at most, whatever it looks for, or null where nobody can tell. */
+function looksUpOne(n: BuiltNode): string | null {
+  if (n.raw.listMode === true) return null;
+  if (n.raw.agentType === "account") return "an agent that reads one account";
+  const lookup = (Array.isArray(n.raw.tools) ? n.raw.tools : []).find((x) => (x as { actionKey?: unknown } | null)?.actionKey === "lookup-audiences-record") as { inputMappingConfig?: Record<string, { value?: unknown } | null> } | undefined;
+  return lookup?.inputMappingConfig?.entity_type?.value === "companies" ? "one lookup, which finds one company" : null;
+}
+/** The steps that take one of a person's companies on the way to the `owner_id` of these. `people`: whether the play hands over people, so that one company may not be all. */
+function firstCompanies(nodes: readonly BuiltNode[], to: readonly BuiltNode[], people: boolean): { node: string; path: string }[] {
   const seen = new Set<string>();
   const out = new Map<string, { node: string; path: string }>();
   const walk = (n: BuiltNode, all: readonly Pin[]): void => {
     for (const { sourceNodeId, sourcePath } of all) {
       if (typeof sourcePath === "string" && ONE_COMPANY.test(sourcePath)) out.set(n.id, { node: n.name, path: sourcePath });
       const from = nodes.find((x) => x.id === sourceNodeId);
-      if (from && !seen.has(from.id)) { seen.add(from.id); walk(from, pinsOf(from)); }
+      if (!from || seen.has(from.id)) continue;
+      seen.add(from.id);
+      const one = people ? (oneInCode(from) ?? looksUpOne(from)) : null;
+      if (one) out.set(from.id, { node: from.name, path: one });
+      walk(from, pinsOf(from));
     }
   };
   for (const n of to) walk(n, pinsOf(n, "owner_id"));
@@ -1038,6 +1066,7 @@ export function ownerUnseenLine(f: Factory, play: PlayState): string | null {
 const REASONS: readonly [string, RegExp, string][] = [
   ["no_owner", /ha(?:s|ve) no owner$/, "the record has no owner"],
   ["none_read", /^held: no owner was read for this person: /, "no owner was read: the person has no company in Clay, or one couldn't be read"],
+  ["one_unread", /^held: the owner of one of this person's companies couldn't be read$/, "the owner of one of the person's companies couldn't be read"],
   ["not_an_id", /, which isn't an owner ID$/, "the step got something that isn't an owner ID, such as Clay's own ID of a company"],
   ["several_owners", /^held: this person's companies have different owners: /, "the person's companies have different owners"],
   ["not_listed", /isn't on the client's rep list$/, "the owner isn't on the rep list"],
@@ -1144,7 +1173,7 @@ export async function noteHandoffs(f: Factory, play: PlayState, snapshotId: stri
     else if (!said.length) add(held, EARLIER[0]);
     else add(held, said.includes(null) ? UNKNOWN[0] : REASONS.find(([, re]) => re.test(said[0]!.reason))?.[0] ?? UNKNOWN[0]);
   }
-  const companies = ownerFieldsOf(f, play).some((x) => x.on === "companies") && handsOverPeople(f, play) ? await companiesGiven(f, play, graph, runs, byNode) : undefined;
+  const companies = peopleByCompany(f, play) ? await companiesGiven(f, play, graph, runs, byNode) : undefined;
   appendEvent(f, play, "note", { repRows: { snapshotId, tested: runs.size, to, held, stopped, unsure, ...(companies ? { companies } : {}) } }, "verify");
 }
 
@@ -1181,17 +1210,20 @@ function companiesSeen(f: Factory, ref: PlayRef): { says: string; proven: boolea
   const each = Object.entries(counted).map(([k, x]) => `${people(x)} ${k === "0" ? "no company" : k === "1" ? "1 company" : `${k} companies`}${x > 1 && k !== "0" ? " each" : ""}`);
   return { says: [...(each.length ? [`Clay gave ${and(each)}`] : []), ...(unseen ? [`Greenware couldn't see how many companies Clay gave ${people(unseen)}`] : [])].join(". "), proven: Object.keys(counted).some((k) => Number(k) > 1) };
 }
-const NOT_ALL = "Nobody has seen yet that Clay gives a run all companies of a person who has several, so one whose companies have different owners could go to the owner of the only company Clay gave";
+/** What nobody has seen on real Clay. Both gates say it. */
+const NOT_PROVEN = "Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them";
+/** Whether the play hands over people, and finds who gets them by their companies. */
+const peopleByCompany = (f: Factory, play: PlayRef): boolean => ownerFieldsOf(f, play).some((x) => x.on === "companies") && handsOverPeople(f, play);
 /** What Gate B says of it. */
 export function companiesGivenLine(f: Factory, play: PlayState): { text: string; tone?: "warn" } | null {
-  const seen = play.deliverable === "workflow" ? companiesSeen(f, play) : null;
-  if (!seen) return null;
-  return seen.proven ? { text: seen.says } : { tone: "warn", text: `${seen.says}. ${NOT_ALL}. To find out, test a person who you know has two companies in Clay: gw reject ${refString(play)} --gate B --to verify --comment ${quoteArg("test a person who has two companies in Clay")}` };
+  if (play.deliverable !== "workflow" || !usesReps(f, play) || !peopleByCompany(f, play)) return null;
+  const seen = companiesSeen(f, play);
+  return seen?.proven ? { text: seen.says } : { tone: "warn", text: `${seen ? `${seen.says}. ` : ""}${NOT_PROVEN}. To find out, test a person who you know has two companies in Clay: gw reject ${refString(play)} --gate B --to verify --comment ${quoteArg("test a person who has two companies in Clay")}` };
 }
 /** ops.md's part on trying that by hand, or "" when a test showed it. */
 export function twoCompaniesCheck(f: Factory, play: PlayState): string {
   const seen = companiesSeen(f, play);
-  return !seen || seen.proven ? "" : `\n## Check a person with two companies\n\n${NOT_ALL}. Look at a run of a person who you know has two companies in Clay: \`accounts\` in the trigger's output must list both. If it lists one, pause the trigger, and hand over from an audience of companies instead.\n`;
+  return !seen || seen.proven ? "" : `\n## Check a person with two companies\n\n${NOT_PROVEN}. Look at a run of a person who you know has two companies in Clay: \`accounts\` in the trigger's output must list both. If it lists one, pause the trigger, and hand over from an audience of companies instead.\n`;
 }
 /** Who the tested rows of the draft on show went to, as Verify last noted it. */
 interface RepRows { snapshotId?: unknown; tested: number; to: Record<string, number>; held: Record<string, number>; stopped: Record<string, number>; unsure: Record<string, number>; companies?: Record<string, number> }

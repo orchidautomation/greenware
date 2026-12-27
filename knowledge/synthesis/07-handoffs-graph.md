@@ -77,7 +77,7 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 
 - **HubSpot**: the lookup is `hubspot-find-owner` with `ownerId` bound to `{{look_up}}`.
 - **No CRM in the workflow**: leave out the first two steps, put `<who-no-crm.py>` in **who gets this**, and give it no `crm`.
-- **People** can have several companies in Clay, each with its own owner. Under a people trigger the person's own fields are in `$.fields`, and `$.accounts` lists companies as `[{ "id": 123456789 }]`, in some runs with a `name`: Clay's own record ID, never the CRM's, and no owner and no domain. Look every one up in Audiences by that record ID (Repeat the lookup over `accounts`), read the owner field there, bring them together in one code step, `Owner`, that gives `owner_ids` (`"array"`), and pin `owner_id` of both steps to it: `{ "type": "array", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_ids" }`. One owner among them gets the person, blanks don't count, and different owners hold the person. When one of the companies couldn't be read, give an empty list, so the person is held. It isn't proven that Clay lists all of a person's companies in `accounts`, so test someone who is known to have two. The step holds whatever isn't an owner ID, and says what it got. Build refuses `accounts` itself or its IDs as the owner, `accounts[0]`, a single owner, a **who gets this** for each company, and one that repeats.
+- **People** can have several companies in Clay, each with its own owner. Under a people trigger the person's own fields are in `$.fields`, and `$.accounts` lists companies as `[{ "id": 123456789 }]`, in some runs with a `name`: Clay's own record ID, never the CRM's, and no owner and no domain. Look every one up in Audiences by that record ID (Repeat the lookup over `accounts`), read the owner field there, bring them together in one code step, `Owner`, that gives `owner_ids` (`"array"`), and pin `owner_id` of both steps to it: `{ "type": "array", "sourceNodeId": "<Owner>", "sourcePath": "$.owner_ids" }`. One owner among them gets the person, and different owners hold them. A company without an owner is an empty text and doesn't count; one that couldn't be read is `None` and holds the person, because it may be anybody's. The two steps are below. It isn't proven that Clay lists all of a person's companies in `accounts`, so test someone who is known to have two. The step holds whatever isn't an owner ID, and says what it got. Build refuses `accounts` itself or its IDs as the owner, `accounts[0]` in a pin or in code, one lookup that runs once (by the person's domain, say), a single owner, a **who gets this** for each company, and one that repeats.
 - **Two answers from one step**: `send_to` and `send_to_email` are the same person, filled or empty together.
 - **A conditional in code mode** works too, with exactly this code and `"transitionId": "someone"` on the way out: `if context.get_input("send_to"):` then `context.transition_to("Live run?", "someone")`.
 - **Refused in a `rep` step**: the owner on the record, a whole record, `took_over_from`, and an ID that a code step, merge or lookup passes on. Naming the rep in a message's text is fine.
@@ -86,6 +86,43 @@ So **Anyone to get it?** always stands on the only way in, for Slack as for a CR
 - **A Clay rep task** goes to a Clay user, whom the list doesn't hold: `a Clay user`, or `fixed: <person>` for one of them.
 - **Outreach**: `owner_id` of `outreach-create-task` takes Outreach's own number for a user, which the list doesn't hold. Hand it to the rep in Slack or the CRM, or name one user: `fixed: <number>`.
 - **A called function** that sends takes `send_to` or `send_to_email` as an input and sends to that alone. It never looks the owner up again.
+
+### The owners of a person's companies
+
+The field here is `sfdc_owner_id`; use the one the plan names. A Repeat leaves out the lookups that failed, so `Owner` compares how many companies there are with how many came back. `result.records` is where Clay's guide reads a lookup's answer [assumed for a Repeat]: if it is elsewhere, every person is held and nobody is sent wrongly, so look at a tested run.
+
+```json
+[
+  { "name": "Read each company", "nodeType": "tool", "listMode": true, "listFailureMode": "ignore_errors",
+    "listEntriesRef": { "sourceNodeId": "<trigger>", "path": "$.accounts" },
+    "tools": [{ "toolType": "clay_action", "actionPackageId": "<package>", "actionKey": "lookup-audiences-record",
+      "inputMappingConfig": { "entity_type": { "type": "static", "value": "companies" }, "id": { "type": "item", "path": "$.id" } } }],
+    "incomingEdges": [{ "sourceNode": "<trigger>" }] },
+  { "name": "Owner", "nodeType": "code", "code": "<owner.py>", "outputSchema": { "owner_ids": "array" },
+    "inputSchema": { "type": "object", "properties": {
+      "accounts": { "type": "array", "sourceNodeId": "<trigger>", "sourcePath": "$.accounts" },
+      "read": { "type": "array", "sourceNodeId": "<Read each company>", "sourcePath": "$.results" } } },
+    "incomingEdges": [{ "sourceNode": "<Read each company>" }] }
+]
+```
+
+```python
+def handler(context):
+    accounts = context.get_input("accounts") or []
+    read = context.get_input("read") or []
+    owners = []
+    for found in read:
+        # None: this company couldn't be read, so the person is held. "": it was, and it has no owner.
+        owner = None
+        result = found.get("result") if isinstance(found, dict) else None
+        records = result.get("records") if isinstance(result, dict) else None
+        for record in records if isinstance(records, list) and len(records) == 1 else []:
+            fields = record.get("fields") or {}
+            if "sfdc_owner_id" in fields:
+                owner = fields["sfdc_owner_id"] or ""
+        owners.append(owner)
+    return {"owner_ids": owners + [None] * (len(accounts) - len(read))}
+```
 
 Copy the shared code as it is. Change the subject, the queries' extra filters and the client's country endings. For HubSpot, keep the shape: clean the domain, look up, compare, check the owner, look for people before a new record, look for the open task, write, check the send. The section "The graph" is also in the cookbook page `route-to-reps`, and the two must stay the same. It leaves out the steps above: in a play that hands work to the client's reps, the owners it finds go into **who to look up** and **who gets this**, and its tasks and leads bind `{{send_to}}` where it says `{{owner}}` or `{{new_owner}}`.
 

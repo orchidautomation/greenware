@@ -118,9 +118,10 @@ Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`: one owner has 
 | Not on the list | Held, with the owner ID |
 | Blank | Held: "this record has no owner" |
 | A person with several companies, all of one owner | That owner gets them. A company without an owner doesn't count |
+| A person with a company whose owner couldn't be read | Held: "the owner of one of this person's companies couldn't be read" |
 | A person with several companies of different owners | Held: "this person's companies have different owners" |
 | A person whose companies have no owner | Held: "this person's companies have no owner" |
-| A person with no company in Clay, or with one the workflow couldn't read | Held: "no owner was read for this person: no company in Clay, or one that couldn't be read" |
+| A person with no company in Clay, or when nothing could be read | Held: "no owner was read for this person: no company in Clay, or one that couldn't be read" |
 | Something that isn't an owner ID, such as a company as the trigger gives it, or Clay's own number for a company | Held: "this step got a value, which isn't an owner ID" |
 | On the list as active, but the CRM says they are inactive | Held, when the workflow uses Salesforce or HubSpot. The list is only what someone said once, so the workflow asks the CRM too |
 
@@ -143,27 +144,38 @@ When the owners come from companies, a client can have a hundred of them. The pl
 Gate A also names the audiences it counted, the day, and what nobody gets:
 
 ```text
-8 records in "[GREENWARE] everybody" have 2 account owners (counted 2026-12-27). 1 has no owner: it is held. 1 person has no company in Clay, so nobody owns them: held. 2 are people whose companies have different owners: they are held, because nobody says which owner counts.
-Held: owner 005SIM000000002AAA isn't a person (1 record in this play; 1 company, 1 with a won deal and 1 with an open one)
+8 records in "[GREENWARE] everybody" have 2 account owners (counted 2026-12-27). 1 has no owner: it is held. 1 person has no company in Clay, so nobody owns them: held. 2 are people whose companies have different owners: they are held when Clay gives the workflow all their companies, because nobody says which owner counts. By the rep list as it is, Riley Novak gets 2, and 6 are held.
+This play hands over people. One whose companies have different owners is held when Clay lists all those companies. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them
+Held: owner 005SIM000000002AAA isn't a person (2 records in this play; 1 company, 1 with a won deal and 1 with an open one)
 ```
 
-In Clay a person can belong to several companies. The workflow collects the owners of all of them and decides once: the person goes to one rep, or is held. Build refuses a draft that takes the first company, gives the step one owner, or decides once for each company.
+Gate A says how many each rep gets also when every owner is on the list already and there is nothing to answer.
 
-A trigger on an audience of people gives the person's own fields, and in `accounts` only Clay's own record ID of each company (sometimes its name): no owner and no domain. So the workflow looks each company up in Audiences by that ID and reads the owner there. Build refuses a draft that takes `accounts` itself for the owner.
+#### When the records are people
 
-An audience of people can also ask something of the company, such as its country. Clay judges that and the owner on the same company, so Gate A counts only the companies that meet it, and says so. If the person has another company with a different owner, the run holds them.
+In Clay a person can belong to several companies. The workflow collects the owners of all of them and decides once: the person goes to one rep, or is held. Build refuses a draft that takes one company, in a setting or in code (`accounts[0]`), or by a single lookup of the person's domain. It also refuses one that gives the step one owner, or decides once for each company. Your own audience of people counts too, when only the plan's `source` row names it. When Clay doesn't say what an audience holds, Build checks as if it held people.
 
-Nobody has seen yet whether Clay puts **all** companies of a person into `accounts`. If it gave only one, a person whose companies have different owners could go to one of those owners. So Gate B says how many companies Clay gave with each tested person, and warns until one of them had two:
+A trigger on an audience of people gives the person's own fields, and in `accounts` only Clay's own record ID of each company (sometimes its name): no owner and no domain. So the workflow looks each company up in Audiences by that ID and reads the owner there. Build refuses a draft that takes `accounts` itself for the owner. A company whose owner couldn't be read holds the person: it may be anybody's.
+
+Nobody has seen yet whether Clay puts **all** companies of a person into `accounts`. If it gives only one, that company's owner gets the person, and nothing shows it. Both gates say so. Gate B also says how many companies Clay gave with each tested person, and warns until one of them had two:
 
 ```text
-Clay gave 2 tested people 1 company each. Nobody has seen yet that Clay gives a run all companies of a person who has several, so one whose companies have different owners could go to the owner of the only company Clay gave. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
+Clay gave 2 tested people 1 company each. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
 ```
 
 After Publish the same check stands in `ops.md`, under "Check a person with two companies".
 
+An audience of people can also ask something of the company, such as its country. Clay judges that and the owner on the same company, and the workflow goes by all of them. So Greenware gives no numbers then:
+
+```text
+Greenware can't tell how many records each rep gets ("[GREENWARE] at a US company" picks people by something of their company, and Clay would count only the owner of that company). The owners of all of a person's companies count, not only of the one this audience matched
+```
+
+Two limits. A play over companies that finds people later, and reaches the same person through two companies, isn't checked: each company's owner could get them. And Build refuses two "who gets this" steps on separate branches of a play over people, also when each person takes only one branch.
+
 With more than two owners in the question, answer for the ones you know, each with its owner ID (`1: 005SIM000000002AAA = Sam Idris, sam@acme.example, active`), and the others stay held. `1: not a person` means every owner asked about, and is read back to you first.
 
-What a later record's owner has is held until they are on the list. When Greenware can't tell whose records the play has, because the plan doesn't say, an audience is empty, Clay can't count, or a record matches nobody on Clay's complete list, it says why and asks about all of them. An owner Clay lists only since the count is named as not counted. One question names at most 20 owners: the others stay held until you add them with `gw client reps`.
+What a later record's owner has is held until they are on the list. When Greenware can't tell whose records the play has, because the plan doesn't say, an audience is empty, Clay can't count, there are too many owners to count, an audience of people asks something of their company, or a record matches nobody on Clay's complete list, it says why and asks about all of them. An owner Clay lists only since the count is named as not counted. One question names at most 20 owners: the others stay held until you add them with `gw client reps`.
 
 When the list hands work to nobody yet, the gate starts with that, and with the two ways forward:
 

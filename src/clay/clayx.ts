@@ -3197,6 +3197,11 @@ function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: numb
   const bin = clayBin();
   const timeoutMs = o.timeoutMs ?? commandTimeoutMs(args);
   return new Promise((finish) => {
+    const start = () => spawn(bin, args, { cwd: callDir(o), env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(o.factory, o.client) } });
+    const failed = (e: Error) => ({ exitCode: 5, stdout: "", stderr: errorEnvelope("spawn_failed", `${bin}: ${e.message}`) });
+    let child: ReturnType<typeof start>;
+    // Some failures to start are thrown, not emitted: arguments that are too long (E2BIG) are one.
+    try { child = start(); } catch (e) { return finish(failed(e as Error)); }
     let settled = false;
     const done = (r: { exitCode: number; stdout: string; stderr: string }) => {
       if (settled) return;
@@ -3204,7 +3209,6 @@ function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: numb
       clearTimeout(timer);
       finish(r);
     };
-    const child = spawn(bin, args, { cwd: callDir(o), env: { ...process.env, CLAY_CONFIG_HOME: clayConfigHome(o.factory, o.client) } });
     let stdout = "";
     let stderr = "";
     // Answer at the limit even if a grandchild still holds the pipes open (close would wait for it).
@@ -3216,7 +3220,7 @@ function execAsync(args: string[], o: ClayCallOptions): Promise<{ exitCode: numb
     }, timeoutMs);
     child.stdout.on("data", (d) => (stdout += d));
     child.stderr.on("data", (d) => (stderr += d));
-    child.on("error", (e) => done({ exitCode: 5, stdout: "", stderr: errorEnvelope("spawn_failed", `${bin}: ${e.message}`) }));
+    child.on("error", (e) => done(failed(e)));
     child.on("close", (code) => done({ exitCode: code ?? 1, stdout, stderr }));
   });
 }

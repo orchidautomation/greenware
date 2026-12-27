@@ -2814,7 +2814,9 @@ Somebody chose another field, or Clay's fields changed, after you approved the p
 Greenware can't tell which account owners this play's records have (the plan doesn't say which audiences hold them), so it asks about all of them
 ```
 
-Nothing is wrong with the client's list. The brackets say why: the plan names no audience in `repRecords`, an audience is empty today or none of its records has an owner, Clay gives no filter for one, its counts failed or don't add up, its people have no company in Clay, or a record matches no owner on Clay's list, which should have all of them. Answer for the owners you know, or put them on the list with `gw client reps <client>`; the others stay held. When the records do come from an audience, `gw reject <client>/<play> --gate A --comment 'Name the audience whose records go to their owners'` has the plan name it.
+Nothing is wrong with the client's list. The brackets say why: the plan names no audience in `repRecords`, an audience is empty today or none of its records has an owner, Clay gives no filter for one, its counts failed or don't add up, its people have no company in Clay, there are too many owners to count in one question to Clay, or a record matches no owner on Clay's list, which should have all of them. Answer for the owners you know, or put them on the list with `gw client reps <client>`; the others stay held. When the records do come from an audience, `gw reject <client>/<play> --gate A --comment 'Name the audience whose records go to their owners'` has the plan name it.
+
+An audience of people that asks something of their company gives no numbers either: `picks people by something of their company, and Clay would count only the owner of that company`. The workflow goes by the owners of all of a person's companies, so any count would be wrong. With everybody on the list already, the line reads `Greenware can't tell how many records each rep gets`.
 
 `prereqs.json: repRecords names "…", which is no audience of this plan` is for the planner, which tries again.
 
@@ -2824,21 +2826,23 @@ One owner has at least half of the client's companies. Greenware holds them unti
 
 ### "is given one owner, and this play hands over people"
 
-Build stops a draft that could give one person to the wrong rep, or to two. A person can have several companies in Clay, each with its own owner. The workflow has to read all of them and decide once: the same owner everywhere gets the person, different owners hold them (`this person's companies have different owners`). `takes one of a person's companies`, `both decide who gets the same person` and `repeats, so it decides once for each company` mean the same. Build gets the message and tries again; you have nothing to do unless the play stops there.
+Build stops a draft that could give one person to the wrong rep, or to two. A person can have several companies in Clay, each with its own owner. The workflow has to read all of them and decide once: the same owner everywhere gets the person, different owners hold them (`this person's companies have different owners`). `takes one of a person's companies` (its brackets say where: a setting, a line of code, or a lookup that runs once), `both decide who gets the same person` and `repeats, so it decides once for each company` mean the same. Build gets the message and tries again; you have nothing to do unless the play stops there.
 
 `gets its owner_id from $.accounts of the trigger, and no step on the way looks a company up` is Build's too. Under a trigger on people, `accounts` holds only Clay's own record IDs of the person's companies, and no owner. The draft has to look each company up in Audiences by that ID.
 
-### "Nobody has seen yet that Clay gives a run all companies of a person who has several"
+### "Not proven: Clay may give the workflow only one of a person's companies"
 
 ```txt
-Clay gave 2 tested people 1 company each. Nobody has seen yet that Clay gives a run all companies of a person who has several, so one whose companies have different owners could go to the owner of the only company Clay gave. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
+Clay gave 2 tested people 1 company each. Not proven: Clay may give the workflow only one of a person's companies. Then that company's owner gets them. To find out, test a person who you know has two companies in Clay: gw reject acme/p-01 --gate B --to verify --comment "test a person who has two companies in Clay"
 ```
 
-Gate B says this for a play that hands over people, until a tested person came with two companies. Find someone in Clay who has two, and run the command: Verify tests them, and the line then says how many companies Clay gave. If Clay gives only one of them, don't publish: hand over from an audience of companies instead. See [people with several companies](/cookbook/route-to-reps#if-you-skip-it-gate-a-asks).
+Both gates say this for a play that hands over people, and Gate B until a tested person came with two companies. If Clay gives only one of somebody's two companies, that company's owner gets them, though the other one may be someone else's. Find a person in Clay who has two, and run the command: Verify tests them, and the line then says how many companies Clay gave. If Clay gives only one of them, don't publish: hand over from an audience of companies instead. See [when the records are people](/cookbook/route-to-reps#when-the-records-are-people).
 
 ### "this step got …, which isn't an owner ID"
 
 A tested or live row was held because the step that decides who gets it was given something else than an owner ID: a whole company, or Clay's own number for one. Nothing was sent. The draft reads the owner from the wrong place: `gw reject <client>/<play> --gate B --to build --comment 'Look each company up in Audiences by its record ID and read the owner there'`.
+
+`the owner of one of this person's companies couldn't be read` holds a person on purpose: that company may be somebody else's. Look at the run's lookup step, and run the row again.
 
 `no owner was read for this person: no company in Clay, or one that couldn't be read` is right for a person who has no company. If they have one, look at the run's lookup step.
 

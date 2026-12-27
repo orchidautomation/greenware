@@ -295,11 +295,15 @@ def _key(value):
     return key[:15] if key.startswith("005") and key.isalnum() and len(key) == 18 else key
 
 def _owners(value):
-    """Every owner in it, once: a person's companies can have several. A company without one adds nobody."""
+    """Every owner in it, once: a person's companies can have several. A company without one (an empty text) adds nobody."""
     if isinstance(value, (list, tuple)):
         return sorted({key for x in value for key in _owners(x)})
     key = _key(value)
     return [key] if key else []
+
+def _unread(value):
+    """Whether the owner of a company in the list couldn't be read. Nothing at all (None, or an empty list) says that; a company that has no owner is an empty text."""
+    return isinstance(value, (list, tuple)) and any(x is None or (isinstance(x, (list, tuple)) and (not x or _unread(x))) for x in value)
 
 def _is_id(key):
     """Whether it can be an owner's ID. Clay's own ID of a company is a number, which no owner has where the list has none, and a record is no ID at all."""
@@ -333,9 +337,12 @@ def handler(context):
     given = _get(context, "owner_id")
     owners = _owners(given)
     odd = [x for x in owners if not _is_id(x)]
-    key = owners[0] if len(owners) == 1 and not odd else ""
+    unread = _unread(given)
+    key = owners[0] if len(owners) == 1 and not odd and not unread else ""
     if odd:
         nobody = "held: this step got " + (odd[0] if odd[0].isalnum() and len(odd[0]) <= 18 else "a value") + ", which isn't an owner ID"
+    elif unread and len(owners) < 2:
+        nobody = "held: the owner of one of this person's companies couldn't be read"
     elif owners:
         nobody = "held: owner " + key + " isn't on the client's rep list" if key else "held: this person's companies have different owners: " + ", ".join(owners)
     elif isinstance(given, (list, tuple)):
