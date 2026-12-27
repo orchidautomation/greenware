@@ -214,7 +214,7 @@ A line in a `.gitignore`, for example `/audit.md` and `/audit.json` in `plays/ac
   | fix lists in `feedback/`, `setup.json`, `questions-round-1.json` | Nothing: the file stays here with the one it was made from |
 
   When you add the line only after the lessons, answers or recipes were written, those files stay here too.
-- **What people type is saved as typed.** The idea, answers to questions, and comments at gates, rulings and stops are part of the play's record, whatever `.gitignore` says. Ignoring `idea.md` or `questions.json` doesn't keep those words out of git, so don't type there what git mustn't have.
+- **What people type is saved as typed.** The idea, answers to questions, and comments at gates, rulings and stops are part of the play's record, whatever `.gitignore` says. Ignoring `idea.md` doesn't keep the idea out of git, and `spec.md` and `plan.md` repeat answers. Don't type there what git mustn't have.
 - **What an agent writes is saved unless you name its file.** A stage's agent reads the whole play folder. `plan.md` can say what an ignored `research.md` says, and `deliverables/README.md` can say what an ignored `audit.md` says. Name those files too if they must stay here.
 - **A file GitHub already has stays there, as it was.** `gw` never takes a file off GitHub because of `.gitignore`. It names it once:
 
