@@ -120,9 +120,9 @@ export async function audienceMapCommand(f: Factory, clientId: string, a: Audien
   if (open) console.log(nextCommand(acceptCommand(clientId, section.hash)));
   else if (gap && others.length && !opted) console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=<audience id>"`));
   else if (opted) {
-    say("Name each one that means it, or say that none does:");
+    say('Answer "also <name>" for each one that means it, several with a ";" between, or say that none does:');
     console.log(dim(`  gw client audience map ${clientId} --accept --expect ${section.hash} --set "never_contact=none: <why nobody opted out>"`));
-    console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "never_contact=also <name>"`));
+    console.log(nextCommand(`gw client audience map ${clientId} --accept --expect ${section.hash} --set "never_contact=<your answer>"`));
   } else if (gap) {
     say(`If something in Clay says it, name the field, or save an audience and read the map again. Only if there really are none:`);
     console.log(dim(`  gw client audience map ${clientId} --accept --expect ${section.hash} --set "${gap.key}=none: <why they have none>"`));

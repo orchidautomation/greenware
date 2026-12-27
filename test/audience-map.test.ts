@@ -572,14 +572,14 @@ test("what isn't known ends in a command with the real ids to choose from, and a
     return out;
   };
   // Nothing looked like an opt-out list, so the yes didn't settle it and it comes first.
-  expect((await screen()).at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "never_contact=also <name>"`);
+  expect((await screen()).at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "never_contact=<your answer>"`);
   accept(f, { never_contact: "also Asked to be left alone" });
   const out = await screen();
   expect(out.join(" ")).toContain("Saved audiences to choose from: audseg_key (Key accounts)");
   expect(out.at(-1)).toBe(`next: gw client audience map acme --accept --expect ${hash(f)} --set "customers=<audience id>"`);
   accept(f, { customers: "audseg_key" });
   expect(map(f).choices).toBeUndefined();
-  expect(() => parseCommand("client", ["audience", "map", "acme", "--accept", "--set", "never_contact=<audience id>"], () => new UsageError("no")).refuseBlanks()).toThrow("must be real text");
+  expect(() => parseCommand("client", ["audience", "map", "acme", "--accept", "--set", "never_contact=<your answer>"], () => new UsageError("no")).refuseBlanks()).toThrow("must be real text");
 });
 
 test("gw client audience map: short, the questions first, and the plays that need planning again", async () => {
