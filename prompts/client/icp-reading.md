@@ -17,6 +17,10 @@ An example is no limit. "Strong fits include music companies, revenue teams and 
 - gw takes a limit only from a sentence it understands whole. When one item of a list has no name in `clay-names.json`, or says something no size, country or industry can, none of that sentence is a limit, and a person is asked about all of it. That is the right outcome: never leave an item out, or stretch a name over it, to get the rest through.
 - Quote every item of a list by itself, the ones without a name too, as a `target` with `about`. Never quote the words that make it an example ("include", "such as", "like", "e.g.", "especially") as part of a target.
 
+gw makes one filter of all your targets, so they have to describe one group of companies. "Retail companies and companies in the US", or a list of segments that each have their own industry, country or size, is more than one. Quote what each says all the same, and never leave one out to make the rest fit: gw sees that a kind comes back, or that "and" joins two kinds, and asks the person about all of it.
+
+A US state is no country. Quote it as a `target` with `about: ["countries"]` and no `countries`, "Georgia" too unless the client's words say it is the country.
+
 Before you write a target, read its whole line, the headings and bullets above it, the lines nested under it and the lines after it:
 - Account for every "no" and every word or sign of doubt with a `never` that quotes it, even one that rules out no market ("They have no in-house IT team"). A target is refused while one near it isn't accounted for.
 - When a "no" stands apart from what it is about ("We don't sell to these.", "Avoid" at the head of a column, 👎), quote the "no" and give the `industries`, `countries` or `size` it means. Those are never targets.

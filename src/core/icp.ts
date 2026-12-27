@@ -5,16 +5,16 @@ import { type ClayCallOptions, type ClayCallResult, clayx, clayxReads } from "..
 import {
   add, type Band, clear, type Company, extend, ICP_LIMITS, judge, type Judged, type Measure, measures, type Part, PARTS, placed, QUARTERS, shareRange, sum, suspects, type Tally, tallyOf, without, zero,
 } from "./icp-evidence.ts";
-import { type ClientPart, MADE_FROM, madeFrom, PICKED, type ReadBack, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, MADE_FROM, madeFrom, pickedIn, type ReadBack, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientDir, type Factory, FactoryError, loadClient, normalizeDomain } from "./factory.ts";
 import { collectFieldMeanings, isRecordType, meaningsRead, newBusiness, RECORD_TYPES } from "./field-meanings.ts";
 import { isMapped, loadFieldMap } from "./fields.ts";
 import { gateBStandardsProblem } from "./gates.ts";
 import { nowIso, readFile, sha256, writeJson } from "./fsutil.ts";
-import { bare, barsIn, covers, denies, type Doubt, doubtfulSign, exclusionsIn, isMarket, kept, leaveOut, Masked, parsedBlocks, parseStated, rulesOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
+import { bare, barsIn, blocksAlone, covers, denies, type Doubt, doubtfulSign, exclusionsIn, isMarket, kept, leaveOut, Masked, parseStated, rulesOut, type Bars, type Settled, type Stated, unreadWords } from "./icp-read.ts";
 import { AgentReading, linesAlone, ReadLine, readTogether } from "./icp-reading.ts";
 import {
-  andList, countryKey, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey,
+  andList, countryKey, countryName, GEORGIA, type Cut, type CutField, type CutFields, crmLabel, hasLimit, isNumeric, type Labels, limitWords, orList, overlaps, parseSize, type Rule, ruleCut, ruleSentence, type SizeRange, sizeWords, storedSize, targetWords, valueKey,
 } from "./icp-rule.ts";
 import { canonical } from "./integrity.ts";
 import { listPlays, playDir, refString } from "./play.ts";
@@ -44,7 +44,7 @@ export { ICP_LIMITS } from "./icp-evidence.ts";
 
 export const ICP_STANDARD = "icp.company.default";
 const READING_FILE = "icp.proposed.json";
-const APPROVED_FILE = "icp.json";
+export const APPROVED_FILE = "icp.json";
 const AGENT_FILE = "icp-reading.proposed.json";
 
 /** LinkedIn's size bands, which most CRMs and providers use. */
@@ -401,7 +401,8 @@ const AgentFile = AgentReading.extend({
 });
 type AgentFile = z.infer<typeof AgentFile>;
 const agentReading = (f: Factory, clientId: string): AgentFile | null => load(f, clientId, AGENT_FILE, AgentFile);
-const icpIn = (path: string): string => (existsSync(path) ? markdownSection(readFile(path), "## ICP") : "");
+export const ICP_HEADING = "## ICP";
+const icpIn = (path: string): string => (existsSync(path) ? markdownSection(readFile(path), ICP_HEADING) : "");
 const icpHash = (path: string): string => sha256([icpIn(path)]);
 export const IN_CONTEXT = "CLAUDE.md";
 /** Keeps the agent's reading of a client's stated profile, for `gw client icp` to check and show. */
@@ -552,7 +553,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
     if (unsafe) lasting.push(`${count(unsafe, "value")} of ${field.name} ${unsafe === 1 ? "was" : "were"} left out as no plain name: too long, or with quotes, control characters or an address in it`);
     fields[p] = { id: field.id, name: field.name, dataType: field.dataType, ...(values ? { values: safe.map((v) => v.value) } : {}) };
     // Values come most common first, so a person reads the spelling the client uses most.
-    if (p !== "size") for (const v of safe) labels[p === "countries" ? countryKey(v.value) : valueKey(v.value)] ??= crmLabel(v.value)!;
+    if (p !== "size") for (const v of safe) labels[p === "countries" ? countryKey(v.value) : valueKey(v.value)] ??= p === "countries" ? countryName(crmLabel(v.value)!) : crmLabel(v.value)!;
   }
 
   // Which deals are new business: the sheet's answer, read first when nobody has.
@@ -665,7 +666,7 @@ async function collect(f: Factory, client: ClientConfig): Promise<string[]> {
   const parsed: Stated | null = !text ? null : last ? { rule: last.rule, unread: {}, doubt: [] } : (both ?? parseStated(text.text, known));
   const settled: Settled[] = last?.settled ?? both?.settled ?? [];
   // What was approved is compared with nothing: a person did that.
-  const lines = both?.lines ?? (text && !last ? linesAlone(parsedBlocks(text.text, known).blocks, known) : []);
+  const lines = both?.lines ?? (text && !last ? linesAlone(blocksAlone(text.text, known).blocks, known) : []);
   const agents = lines.filter((l) => l.by === "agent");
   const doubted = parsed?.doubt ?? [];
   const stated: Rule = parsed ? { ...parsed.rule, also: [...parsed.rule.also] } : { size: null, countries: null, industries: null, also: [] };
@@ -1064,7 +1065,7 @@ function whichOf(r: Reading): Which | null {
   if (!part) return null;
   const known = knownWins(r, part);
   const of = known === null ? `${num(r.counted.companies.won)} past wins` : `${num(known)} past wins with ${WHAT[part].named}`;
-  return { part, asks: `Which ${{ industries: "industries", countries: "countries", size: "company sizes" }[part]} does the client sell to?`, choices: top(part).map((g) => ({ says: `${g.label} (${num(g.won)} of ${of})`, value: g.label })) };
+  return { part, asks: `Which ${{ industries: "industries", countries: "countries", size: "company sizes" }[part]} does the client sell to?`, choices: top(part).map((g) => ({ ...g, label: part === "countries" ? countryName(g.label) : g.label })).map((g) => ({ says: `${g.label} (${num(g.won)} of ${of})`, value: g.label })) };
 }
 /** What was typed, with an answer to the question as the correction it stands for. */
 function answersOf(v: View, given: Record<string, string>): Record<string, string> {
@@ -1074,9 +1075,12 @@ function answersOf(v: View, given: Record<string, string>): Record<string, strin
   const { [part]: _, ...rest } = given;
   const option = v.options.find((o) => typed === optionText(o));
   if (option) return { ...rest, rule: option.choice };
-  const picked = typed.split(PICKED).map((x) => v.which!.choices.find((c) => c.says === x)?.value);
-  if (picked.length > 1 && v.options.some((o) => typed.split(PICKED).includes(optionText(o)))) throw new FactoryError(`Not saved: "${short(v.options.find((o) => typed.split(PICKED).includes(optionText(o)))!.label)}" is an answer by itself. Pick it alone, or pick only ${part === "size" ? "sizes" : part}.`);
-  return picked.every((x) => x !== undefined) ? { ...rest, [part]: picked.join(", ") } : given;
+  const own = v.options.map(optionText);
+  const picked = pickedIn(typed, [...own, ...v.which!.choices.map((c) => c.says)]);
+  if (!picked) return given;
+  const alone = v.options.find((_, i) => picked.includes(own[i]!));
+  if (alone) throw new FactoryError(`Not saved: "${short(alone.label)}" is an answer by itself. Pick it alone, or pick only ${part === "size" ? "sizes" : part}.`);
+  return { ...rest, [part]: picked.map((x) => v.which!.choices.find((c) => c.says === x)!.value).join(", ") };
 }
 
 /** What a plain yes saves while the profile is a question. */
@@ -1318,7 +1322,7 @@ function shownOf(f: Factory, client: ClientConfig, v: View): Omit<IcpDecision, "
     targets: v.options.length || v.unknown?.saved ? null : targetWords(v.rule ?? r.stated?.rule ?? { size: null, countries: null, industries: null, also: [] }, { ...v.approved?.labels, ...r.labels }),
     // Beside the question, only what stands behind the option to keep it.
     lines: v.open ? (r.stated?.lines ?? []).filter((l) => !v.which || (v.options.length > 1 && !background.includes(kept(bare(l.line))) && !background.includes(l.line))) : [],
-    question: v.open && r.stated?.doubt.length && !v.which ? { lines: r.stated.doubt, asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: answerCommand(client.id, r) } : null,
+    question: v.open && r.stated?.doubt.length && !v.which ? { lines: r.stated.doubt, asks: ["Which of these are targets, and which never?", ...statesIn(r.stated.doubt.flatMap((d) => d.lines))].join(" "), fill: '"any" where there is no limit, "none" where nothing is ruled out', command: answerCommand(client.id, r) } : null,
     across: acrossIn(rules.length ? rules : r.stated ? [r.stated.rule] : []),
     never: v.open && r.stated?.doubt.length && !v.which ? `${words.some((w) => saysNo(w, v.settled)) ? `${neverWords(words, v.how, r, v.settled)}; ` : ""}not settled for the lines below` : neverWords(words, v.how, r, v.settled, v.open),
     words,
@@ -1468,6 +1472,7 @@ function correctedValues(reading: Reading, p: "countries" | "industries", text: 
   // "Hospital and Health Care" is one industry: the longest name Clay knows at each place is the one meant.
   const [key, pieces] = [p === "countries" ? countryKey : valueKey, text.split(/(,|\bor\b|\band\b)/i)];
   const keys: string[] = [];
+  if (p === "countries" && pieces.some(isGeorgia)) throw new FactoryError(`Not saved: "${GEORGIA}": the US state or the country? For the country, say "${countryName(GEORGIA)}". gw doesn't filter on a US state: for that, name the country plays may search, and the state stays in the client's words.`);
   for (let i = 0; i < pieces.length; i += 2) {
     let end = pieces.length;
     const name = () => pieces.slice(i, end).join("").trim();
@@ -1495,6 +1500,14 @@ function assertCurrent(f: Factory, client: ClientConfig, v: View, preview = fals
   const says = (x: { text: string; how: string } | null) => `"${short(shownRule([x?.text, x?.how].filter(Boolean).join(" ") || "nothing"))}"`;
   throw new FactoryError(`Not saved: the profile stated for ${client.id} changed since you read it.\nYou read: ${says(r.stated)}\nNow ${now.source} says: ${says(now)}\nRead it again: gw client icp ${client.id} --refresh`);
 }
+/** What to ask about a US state in the client's words: no filter by country holds one. */
+function statesIn(lines: readonly string[]): string[] {
+  const states = [...new Set(lines.flatMap((x) => new Masked(x, []).items.filter((i) => i.state).map((i) => i.raw)))];
+  const both = states.some(isGeorgia);
+  return [...(both ? [`"${GEORGIA}": the US state or the country? For the country, answer "${countryName(GEORGIA)}".`] : []),
+    ...(states.length ? [`${both ? "A US state" : orList(states.map((x) => `"${x}"`))} is no country, so gw keeps it in the client's words and doesn't filter on it: answer with the country plays may search, or "any".`] : [])];
+}
+const isGeorgia = (x: string): boolean => x.trim().toLowerCase() === GEORGIA.toLowerCase();
 const short = (x: string) => (x.length > 300 ? `${x.slice(0, 300)}…` : x).replace(/\s+/g, " ");
 
 /** Lines of each side a refusal prints: enough to see what moved. */

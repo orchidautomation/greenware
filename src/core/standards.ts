@@ -274,6 +274,18 @@ export function acceptProposedStandards(f: Factory, clientId: string, by?: strin
   });
 }
 
+/** Whether research's proposal for `key` waits to be accepted. A file nobody can read has none. */
+export function isProposed(f: Factory, clientId: string, key: string): boolean {
+  const file = "standards.proposed.json";
+  const p = join(clientDir(f, clientId), file);
+  try {
+    return existsSync(p) && parseClientJson(readFile(p), ProposedStandards, clientId, file).standards.some((s) => s.key === key);
+  } catch (e) {
+    if (e instanceof ClientFileError) return false;
+    throw e;
+  }
+}
+
 /** A person said it themselves, so research's guess at `key` waits for nobody any more. A file nobody can read stays for them. */
 export function retireProposal(f: Factory, clientId: string, key: string): void {
   const p = join(clientDir(f, clientId), "standards.proposed.json");

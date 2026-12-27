@@ -8,6 +8,8 @@ import { clayConfigHome, clientDir, type Factory, loadClient } from "./factory.t
 import { RECIPES_FILE, writeRecipesContext } from "./audience-recipes.ts";
 import { MEANINGS_FILE, meaningsSnapshot } from "./field-meanings.ts";
 import { writeJson } from "./fsutil.ts";
+import { APPROVED_FILE, ICP_HEADING, ICP_STANDARD, notKnown } from "./icp.ts";
+import { answersMarkdown, readAnswers } from "./requirements.ts";
 import { goldIndex } from "./gold.ts";
 import { playDir } from "./play.ts";
 import { AUDIENCES_FILE, wholeTargets } from "./audience-resolution.ts";
@@ -69,6 +71,28 @@ function writeClientFacts(f: Factory, play: PlayState, client: string): void {
 }
 
 /**
+ * While a person's "not known yet" is the customer profile, a play's copy holds no other one (ORCHID-745): not the one
+ * approved before, not what an earlier play answered, not the standard it was, and not the section it was stated in.
+ * What is ruled out all the same is in the standard. The client's own files are left alone.
+ */
+function withoutOldProfile(f: Factory, clientId: string, client: string): void {
+  if (!notKnown(f, clientId)) return;
+  const others = (file: string) => readFileSync(join(client, file), "utf8").split("\n").filter((l) => !l.includes(`"${ICP_STANDARD}"`)).join("\n");
+  rmSync(join(client, APPROVED_FILE), { force: true });
+  for (const file of ["answers.jsonl", "standards-history.jsonl"]) if (existsSync(join(client, file))) writeFileSync(join(client, file), others(file));
+  if (existsSync(join(client, "answers.md"))) {
+    const { answers, skipped } = readAnswers(f, clientId);
+    writeFileSync(join(client, "answers.md"), answersMarkdown(answers.filter((a) => a.key !== ICP_STANDARD), skipped));
+  }
+  const context = join(client, "CLAUDE.md");
+  if (!existsSync(context)) return;
+  const lines = readFileSync(context, "utf8").split("\n");
+  const at = lines.findIndex((l) => l.trim() === ICP_HEADING);
+  const next = lines.findIndex((l, i) => i > at && /^## /.test(l));
+  if (at >= 0) writeFileSync(context, [...lines.slice(0, at + 1), "", `Not known yet: the \`${ICP_STANDARD}\` standard says what that means for a play.`, "", ...(next < 0 ? [] : lines.slice(next))].join("\n"));
+}
+
+/**
  * Snapshot everything a stage may read into the play folder (.greenware/context/).
  * Plays become hermetic and auditable (the context each stage saw is on disk), interactive agents
  * need no extra directories (one folder-trust prompt, ever), and holdout data stays out of reach.
@@ -98,6 +122,7 @@ export function prepareStageContext(f: Factory, play: PlayState, opts: { include
     mkdirSync(join(root, "research"), { recursive: true });
     writeJson(join(root, "research", AUDIENCES_FILE), whole);
   }
+  withoutOldProfile(f, play.client, dirs.client);
   writeFileSync(join(dirs.client, "workspace-rules.md"), workspaceRulesMarkdown(facts, play.client));
   writeClientFacts(f, play, dirs.client);
   cpSync(KNOWLEDGE_DIR, dirs.knowledge, { recursive: true });

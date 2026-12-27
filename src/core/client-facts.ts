@@ -22,6 +22,15 @@ export type FactState = "confirmed" | "proposed" | "gap";
 
 /** Between the answers a person picked by their numbers, each in its own words. */
 export const PICKED = "; ";
+/** The answers a text picked from a question's own, or null when it is none of them. One of them can hold a "; " itself. */
+export function pickedIn(said: string, options: readonly string[]): string[] | null {
+  if (options.includes(said)) return [said];
+  for (const o of options) {
+    const rest = said.startsWith(o + PICKED) ? pickedIn(said.slice(o.length + PICKED.length), options) : null;
+    if (rest) return [o, ...rest];
+  }
+  return null;
+}
 
 export interface SheetFact {
   /** Stable within its section, so a correction can name it. */

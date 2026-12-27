@@ -3160,13 +3160,23 @@ Nothing is wrong. A correction is shown before it is saved. Copy the command und
 
 ### `gw client icp`: "Which of these are targets, and which never?"
 
-Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌, or a list of sizes and markets with something in it that no company in Clay is named after. gw can't tell which of the markets are wanted, or whether they are all of them, so it targets none and recommends nothing. A plain yes approves `not known yet`. Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
+Those lines are more than a bare list of markets and sizes: "We are based in Canada and sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, a ❌, a list of sizes and markets with something in it that no company in Clay is named after, or more than one group of companies: "Retail companies and companies in the US". gw can't tell which of the markets are wanted, or whether they are all of them, so it targets none and recommends nothing. A plain yes approves `not known yet`. Read the client's lines and answer with the command under the question, with `any` where there is no limit and `none` where nothing is ruled out:
 
 ```bash
 gw client icp acme --set size=20-200 --set countries="United States" --set industries=Construction --set never="residential-only shops"
 ```
 
-It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, then run `gw client icp <id> --refresh`.
+It saves nothing yet. It shows the profile that makes, and `Neither a target nor ruled out, though the client's lines name …` lists the markets your answer leaves out. To avoid the question next time, state the profile under plain headings (`## Target`, `## Never`) with one market or size in each bullet and no other words, all industries together, then all countries, then the size. Then run `gw client icp <id> --refresh`. A client that sells to two different groups has no one filter for both: answer with limits wide enough for both, or approve `not known yet` and name the group in each play.
+
+### `gw client icp`: "the US state or the country?"
+
+"Georgia" is both, and gw never picks one. For the country, answer `the country Georgia`:
+
+```bash
+gw client icp acme --set countries="the country Georgia" --set industries=Retail --set size=any --set never=none
+```
+
+gw filters companies by country, size and industry, so it can't hold a play to a US state. For the state, or any other one the profile names ("Texas"), answer with the country plays may search. The state stays in the rule in the client's own words, and each play still reads it.
 
 ### "Which industries does the client sell to?"
 
@@ -3190,7 +3200,7 @@ Nothing says yet which of the client's deals are new business, so every won deal
 
 ### `gw client standards`: "icp.company.default stays as it was"
 
-The client has a customer profile in force that nobody has read beside its wins yet. `--accept` adopted the other standards and dropped research's own version of this one. Run `gw client icp <id>` to check the one in force, or to change it.
+The client has a customer profile in force that nobody has read beside its wins yet. `--accept` adopted the other standards. When the line says `and research's version of it is dropped`, research had proposed one too, and it is gone. Run `gw client icp <id>` to check the one in force, or to change it.
 
 ### "… is an answer by itself"
 

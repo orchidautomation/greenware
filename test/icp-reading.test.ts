@@ -42,7 +42,9 @@ test("what a real model wrote from the prompt is read whole or asked about, and 
     const p = TEN[of]!;
     const given = clauses.at(-1)!.quote.includes("reseller");
     const r = read(given ? RESELLER : p.text, clauses, keys(p.clay));
-    expect([p.text, limits(r.rule), r.doubt.flatMap((d) => d.lines), r.problems]).toEqual([p.text, p.asks ? " |  | " : p.limits, p.asks ? [p.asks] : [], []]);
+    // The last says who its best customers are after the size and the country: an industry that comes back may be a second group.
+    if (given) expect([limits(r.rule), r.doubt.flatMap((d) => d.lines)]).toEqual([" |  | ", expect.arrayContaining(["Construction companies with 51-500 employees in the United States.", "Best customers: general contractors and specialty trades."])]);
+    else expect([p.text, limits(r.rule), r.doubt.flatMap((d) => d.lines), r.problems]).toEqual([p.text, p.asks ? " |  | " : p.limits, p.asks ? [p.asks] : [], []]);
     if (given) expect(r.settled.flatMap((s) => s.countries)).toEqual([CA]);
   }
   // A heading may be quoted for its "no" only where all below it is ruled out anyway, and only for that.
@@ -175,7 +177,7 @@ const WORDY = "Canada was a push for us through 2024 before a reseller took it o
 const TEN_BULLETS = `## Target\n${["Construction", "United States", "50-500 employees", "Commercial shops", "Uses Procore", "Hiring estimators", "Family owned", WORDY, "Buyers: founders and owners", "Several job sites"].map((x) => `- ${x}`).join("\n")}`;
 /** The same limits, each saying what it is about, so one that can't be read leaves the others standing. */
 const WHERE = `Countries: ${WORDY}`;
-const LABELLED = `## Target\n${["Industry: Construction", "Country: United States", "Size: 50-500 employees", "Tools: Uses Procore", WHERE, "Buyers: founders and owners"].map((x) => `- ${x}`).join("\n")}`;
+const LABELLED = `## Target\n${["Industry: Construction", "Size: 50-500 employees", "Tools: Uses Procore", "Country: United States", WHERE, "Buyers: founders and owners"].map((x) => `- ${x}`).join("\n")}`;
 const PUSHED: Entry[] = [{ quote: "Construction", means: "target", industries: ["Construction"] }, { quote: "United States", means: "target", countries: [US] }, { quote: "50-500 employees", means: "target", size: "50-500" }, { quote: WORDY, means: "target", countries: [CA] }];
 
 test("a target whose line says more than gw can read is checked first, beside the whole line", async () => {
@@ -191,8 +193,8 @@ test("a target whose line says more than gw can read is checked first, beside th
   // So is the heading: where only that is unread, its lines are one check.
   expect(checks("## Locations\n- Canada\n- Retail", [{ quote: "Canada", means: "target", countries: [CA] }, { quote: "Retail", means: "target", industries: [RE] }])).toEqual([because(`${CA} and retail are targets`, 'these lines under "Locations" so: "Canada" / "Retail"')]);
   // So are names gw doesn't know, each with what the agent made of it. One that adds words to a market is a line of its own.
-  expect(checks("## Our territory\n- Canada\n- 50-200\n- Shops\n- France via reseller", [{ quote: "Canada", means: "target", countries: [CA] }, { quote: "50-200", means: "target", size: "50-200" }, { quote: "Shops", means: "target", industries: [RE] }, { quote: "France via reseller", means: "target", countries: ["France"] }])).toEqual([
-    because(`${CA}, 50–200 employees and retail are targets`, 'these lines under "Our territory" so: "Canada" / "50-200" as 50–200 employees / "Shops" as retail'),
+  expect(checks("## Our territory\n- 50-200\n- Shops\n- Canada\n- France via reseller", [{ quote: "50-200", means: "target", size: "50-200" }, { quote: "Shops", means: "target", industries: [RE] }, { quote: "Canada", means: "target", countries: [CA] }, { quote: "France via reseller", means: "target", countries: ["France"] }])).toEqual([
+    because(`50–200 employees, retail and ${CA} are targets`, 'these lines under "Our territory" so: "50-200" as 50–200 employees / "Shops" as retail / "Canada"'),
     because("France is a target", 'this line under "Our territory" so: "France via reseller"'),
   ]);
   // Whom to reach there is no reason to doubt a market, unless it points back at it or says no.
@@ -274,13 +276,14 @@ test("every word of the client's is in a target, in a \"never\", or shown as lef
       if (!saved) expect([l.line, words(l.line).filter((w) => /^(?:commercial|small|family|privately)$/.test(w))]).toEqual([l.line, []]);
     }
   }
-  expect(read_).toBeGreaterThan(8);
+  expect(read_).toBeGreaterThan(7);
 });
 
-test("industries named with one country each are said to be searched in every country", async () => {
+test("industries named with one country each are a question, and a list of both is said to be searched in every country", async () => {
   const says = "Every industry is searched in every country.";
   const groups = [g(20, 20, 120, US, "Construction"), g(20, 20, 120, CA, "Retail")];
-  const c = client("Construction in the US, retail in Canada", groups);
+  expect((await client("Construction in the US, retail in Canada", groups).page()).question!.lines.flatMap((x) => x.lines)).toEqual(["Construction in the US, retail in Canada"]);
+  const c = client("Construction or retail in the US or Canada", groups);
   expect([(await c.page()).across, icpPart.section(c.f, "acme")!.facts.find((x) => x.key === "rule")!.evidence.includes(says)]).toEqual([says, true]);
   expect(previewCorrections(c.f, "acme", { size: "50-500" }).across).toBe(says);
   expect(previewCorrections(c.f, "acme", { countries: "Canada" }).across).toBeNull();

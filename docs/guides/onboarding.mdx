@@ -592,6 +592,15 @@ Code can't read free text safely: a "no" can stand anywhere near the market it m
 
 "US only" and "Only US companies with 200 to 2,000 employees" are read too, as long as no other line names the same thing.
 
+The whole profile has to be one group of companies, because plays get one filter. Keep the industries together, the countries together and one size: `Retail, Software in the US, 50-500 employees` is read, and so are the same limits under labels. When a kind comes back later, or "and", "or" or "both" stands between two kinds, gw asks about the whole profile:
+
+```txt
+Which of these are targets, and which never?
+  Retail companies and companies in the US
+```
+
+Plays that searched for retail companies in the US would miss most of that client's customers. A profile that names a US state is a question too, because gw filters by country: it asks whether "Georgia" is the state or the country.
+
 An example is not a limit. "Strong fits include music companies, revenue teams and firms that run events" says who some of the customers are, and nothing about who is out. A list with one item gw can't read says nothing either: with "retail, software and field teams", nobody can tell whom plays should skip. So a limit is taken only from a sentence that is understood whole, and gw asks about the others in full, one question for all of them.
 
 What stands under a heading like `Never`, `Exclude` or `Not a fit` is all ruled out. Any other block ("We sell to retail companies", "Canada is a stretch", "We avoid retail", `Canada: none`, ❌) is in doubt as a whole. So is one under a heading that could be about the client itself, such as `Company` or `Staff`: write `Target companies` instead. gw targets nothing in it, recommends nothing, and shows the client's lines in full with one question:
@@ -632,7 +641,7 @@ Read those lines first: an agent can take "Canada was a push for us before a res
 
 One yes approves them all, and gw doesn't ask again. To change something, correct the part it sets (`--set industries="Construction, Consumer Services"`). A change the deals suggest is shown beside them and never marked `(recommended)`, because the counts rest on a reading only the agent could make: you pick one of the two options.
 
-`Every industry is searched in every country.` is said when the profile names more than one of each. "Construction in the US, retail in Canada" becomes one filter, so plays also look for retail in the US.
+`Every industry is searched in every country.` is said when the profile names more than one of each. "Construction or retail in the US or Canada" becomes one filter, so plays look for both in both. "Construction in the US, retail in Canada" is two groups, so gw asks.
 
 gw checks the agent's reading before you see it. Each quote has to be in one line word for word, and each name has to be one Clay's companies hold (or a real country). A target is refused while a "no" or a word of doubt in its line, its heading or the lines around it isn't accounted for. The agent gets one more try; what still doesn't hold becomes the question above.
 

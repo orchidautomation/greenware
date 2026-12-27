@@ -189,7 +189,8 @@ export const TEN: Profile[] = [
     text: "Accounting firms and law firms in the US with 20 to 500 employees. Exclude agencies and solo practitioners.",
     clay: ["Accounting", "Law Practice", "Marketing and Advertising"],
     clauses: [target("Accounting firms and law firms", { industries: ["Accounting", "Law Practice"] }), target("in the US", { countries: ["United States"] }), target("with 20 to 500 employees", { size: "20 to 500 employees" }), never("Exclude agencies and solo practitioners.", { about: ["industries", "size"] })],
-    limits: "20-500 | United States | accounting,law practice", never: [],
+    // "Firms" said twice: the country may be only the law firms'.
+    limits: " |  | ", never: [], asks: "Accounting firms and law firms in the US with 20 to 500 employees.",
   },
 ];
 

@@ -742,15 +742,15 @@ test("lines in doubt are one question, answered in one command, and never saved 
   expect(after.checks.join("\n")).not.toContain("couldn't tell");
 });
 
-test("a doubtful block beside limits that are plain still stops the page, and asks only what is ruled out", async () => {
+test("a doubtful block beside limits that are plain makes the whole profile one question", async () => {
   const { f } = client("smaller", "## Target\n- Field services, 200-2,000 employees, United States\n\n## Graveyard\n- Family shops");
   await collect(f);
   const d = icpDecision(f, "acme")!;
-  // The plain limits are read, and the widening these wins suggest waits for the answer.
-  expect([d.targets, d.options, d.notKnown!.by, d.question]).toEqual(["200–2,000 employees; United States; Field Services", [], null, { lines: [{ heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set never="<what is ruled out>"' }]);
+  // "Graveyard" may be a second group of companies, so the limits above it are asked about with it.
+  expect([d.targets, d.options, d.notKnown!.by, d.question]).toEqual(["any size; any country; any industry", [], null, { lines: [{ heading: "Target", lines: ["- Field services, 200-2,000 employees, United States"], words: ["Target: Field services, 200-2,000 employees, United States"] }, { heading: "Graveyard", lines: ["- Family shops"], words: ["Graveyard: Family shops"] }], asks: "Which of these are targets, and which never?", fill: '"any" where there is no limit, "none" where nothing is ruled out', command: 'gw client icp acme --set size="<a range>" --set countries="<names>" --set industries="<names>" --set never="<what is ruled out>"' }]);
   expect(() => yes(f, { rule: "stated" })).toThrow("Which are targets, and which never?");
-  yes(f, { never: "Family shops" });
-  expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: ["Graveyard: Family shops", "exclude Family shops"] });
+  yes(f, { size: "200-2,000", countries: "United States", industries: "Field Services", never: "Family shops" });
+  expect(approvedProfile(f, "acme")!.rule).toMatchObject({ size: { min: 200, max: 2000 }, also: expect.arrayContaining(["Graveyard: Family shops", "exclude Family shops"]) });
 });
 
 test("a market it also wins in is named with a command that adds it, and never recommended, while an exclusion can't be matched", async () => {

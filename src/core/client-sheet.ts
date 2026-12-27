@@ -2,7 +2,7 @@ import { type Dirent, existsSync, readdirSync, readFileSync, rmSync, statSync } 
 import { join } from "node:path";
 import { z } from "zod";
 import { clearOldCopies, onCopy } from "./client-copy.ts";
-import { type ClientPart, factsHash, MADE_FROM, PICKED, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
+import { type ClientPart, factsHash, MADE_FROM, PICKED, pickedIn, reworded, type SheetFact, type SheetSection } from "./client-facts.ts";
 import { clientParts } from "./client-parts.ts";
 import { dropProposed, loadProposed } from "./client-rules.ts";
 import { clayText } from "./client-text.ts";
@@ -367,7 +367,10 @@ export function stillAnswers(was: AskedPage | null, now: ClientSheet, typed: rea
     if (!m) return true;
     const said = m[2]!.trim();
     const [before, is] = [was ? askAt(was, m[1]!) : undefined, askAt(now.sections, m[1]!)];
-    const has = (ask: NonNullable<typeof before>) => (ask.several ? said.split(PICKED) : [said]).every((x) => ask.options.some((o) => o.trim() === x));
+    const has = (ask: NonNullable<typeof before>) => {
+      const options = ask.options.map((o) => o.trim());
+      return ask.several ? pickedIn(said, options) !== null : options.includes(said);
+    };
     if (before && has(before)) return !!is && (is.counted || before.question === is.question) && before.words === is.words && has(is);
     if (NUMBER.test(said) || (before?.several && SEVERAL.test(said))) return !!was && !before && !is;
     return !before || before.recommended !== undefined || (before.question === is?.question && before.options.join("\n") === is.options.join("\n"));
