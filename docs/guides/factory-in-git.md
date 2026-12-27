@@ -203,15 +203,18 @@ clay.call   {"args":["workflows","nodes","update","wf_1","wfn_2","--input","[hid
 - **Audience filters keep their rule, not who they leave out.** A saved filter that lists opt-outs is written as `domain NotEqual "[hidden-by-greenware: 1 opt-out value, 3f9c…]"` in `workspace.json`, `audience-recipes.json`, `audiences.md` and a play's `setup.json`, `audiences.json`, `research.md` and log. The filter as Clay has it stays in `.greenware/filters/` and `.greenware/workspace/`, which git ignores, and that is what `gw` compares. On another machine, `gw` reads it from Clay again (`gw client refresh <id>`), or you copy `.greenware/filters/` with the secret. Spec and Plan don't start while a value they need is missing.
 - **`snapshot.json` keeps each trigger's settings without keys, private addresses, emails and phone numbers**, and beside them hashes made with the factory's secret. A hidden value that changes after Build still stops Gate B and Publish.
 - **Your own words stay as you wrote them:** ideas, answers and gate comments are the audit trail, names and addresses included. `gw` refuses them when they hold a key.
-- **The plan names people, so keep the repository private.** `plan.md` and `prereqs.json` hold the exact filters you approve at Gate A, with every person and company they reach or leave out, on every machine. A count there could let through someone who opted out. At Gate A, `gw show` lists them by audience, each marked as reached or left out:
+- **The plan names people, so keep the repository private.** `plan.md` and `prereqs.json` hold the exact filters you approve at Gate A, with every person and company in them, on every machine. A count there could let through someone who opted out. `spec.md`, `contract.json` and `golive.md` are approved too, and can name people such as record owners. At Gate A, `gw show` prints each audience's filter whole, in words:
 
   ```text
-      [GREENWARE] Fit (source), reached: jo@acme.example
       [GREENWARE] Fit (source), left out: stop@globex.example, globex.example
+      [GREENWARE] Fit (source): country is "United States"
+      [GREENWARE] Renewals (source): owner_email is not "jo@acme.example" or country is "Canada"
       [GREENWARE] Said no (suppression), left out: never@initech.example
   ```
 
-  `gw doctor` names the files that can name people: these two, and a `setup.json`, `workspace.json`, `audiences.json` or `research.md` an older `gw` wrote. That is a note, not a failure, and git should keep them.
+  It says "left out" or "reached" only where that is certain: in a plain list of conditions that all have to hold. Anything else is printed as the filter says it, for you to judge. Recipes and saved audiences the plan reuses are listed the same way.
+
+  `gw doctor` names the files that can name people: these five, and a `setup.json`, `workspace.json`, `audiences.json` or `research.md` an older `gw` wrote. That is a note, not a failure, and git should keep them.
 - **Read before you commit:** documents a stage writes for people (`research.md`, `spec.md`, `verification.md`) can name a person or an example company, as can a prompt in `build/graph.json`, and `clients/<id>/research/deals-profile.json` lists deal owners as Clay stores them.
 
 An older `gw` logged more. When git tracks such a log, `gw doctor` says so, and `gw doctor --fix` takes the private data out of the file and keeps every event. Then commit it.

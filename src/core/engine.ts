@@ -1083,7 +1083,10 @@ async function valuesLeftOut(f: Factory, play: PlayState): Promise<string | null
     if (missing) return `${missing}. Copy plays/${ref}/.greenware/${TARGETS_FILE} and .greenware/secret from the machine that ran Research, then gw retry ${ref}. Or run Research again here: gw retry ${ref} --from research`;
     await ensureWorkspaceFacts(f, play.client);
     const lost = lostRecipes(f, play.client);
-    if (lost) return `${lost}. Read them from Clay: gw client refresh ${play.client}, then gw retry ${ref}`;
+    if (lost) {
+      const forget = lost.keys.map((key) => `gw client audience forget ${play.client} ${key}`).join(", then ");
+      return `${lost.why}. ${lost.live ? `Read them from Clay: gw client refresh ${play.client}, then gw retry ${ref}. If that doesn't bring them back, drop the recipe` : `Clay can't give them either: ${play.client}'s workspace has no Audiences now. Copy .greenware/filters/ from the machine that recorded it, or drop the recipe`}: ${forget}, then gw retry ${ref}`;
+    }
   }
   const marked = play.stage === "build" ? markedPlanErrors(dir).map((e) => e.split(" ")[0]) : [];
   return marked.length ? `${marked.join(", ")} ${marked.length === 1 ? "holds" : "hold"} "[hidden-by-greenware: …]" where Build needs the value itself. Plan again: gw reopen ${ref} --gate A --comment "<the values the marks stand for>"` : null;

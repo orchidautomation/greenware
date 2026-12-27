@@ -118,6 +118,7 @@ describe("what an older gw wrote in a play's files", () => {
       "plays/acme/p-01/plan.md": `Leaves out ${Array.from({ length: 9 }, (_, i) => `no${i}@northwind.example`).join(", ")}.`,
       "plays/acme/p-01/prereqs.json": JSON.stringify({ audiences: [{ name: "Fit", filter: target }] }),
       "plays/acme/p-01/research.md": `# Research\n\n${renderAudienceResolution({ roles: [role(target)] }, "before")}\n`,
+      ...Object.fromEntries(["spec.md", "contract.json", "golive.md"].map((name) => [`plays/acme/p-01/${name}`, JSON.stringify({ owners: Array.from({ length: 6 }, (_, i) => `ae${i}@acme.example`) })])),
       "plays/acme/p-01/setup.json": JSON.stringify({ audienceFilters: { Fit: target }, mac: "x" }),
     };
     for (const [path, text] of Object.entries(NAMED)) {

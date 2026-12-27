@@ -26,9 +26,6 @@ const words = (v: unknown): string => (typeof v === "string" ? v.replace(/([a-z]
 const valuesOf = (value: unknown): string[] =>
   (Array.isArray(value) ? value : [value]).filter((v): v is string => typeof v === "string" && v.trim().length > 0).flatMap((v) => (/[,;\n]/.test(v) ? v.split(/[,;\n]/).map((x) => x.trim()).filter(Boolean) : [v.trim()]));
 
-/** Whether a condition is on who someone is (`company_name`, `domain`), not on what they are like (`company_size`). */
-const saysWho = (values: string[], field: string) => /(?:^|[^a-z])(?:name|email|domain|website|url|linkedin|phone|company|account|contact|person)s?(?: id| address| number)?$/i.test(field.trim()) || values.some((v) => isPerson(v) || ADDRESS.test(v));
-
 function conditionOf(n: Record<string, unknown>): { negated: boolean; field: string } {
   const operator = [n.operator, n.op].find((o): o is string => typeof o === "string") ?? "";
   return { negated: LEAVES_OUT.test(operator) && !NOT_VALUES.test(operator), field: [n.key, n.field, n.fieldName, n.column, n.dataPath].map(words).join(" ") };
@@ -64,28 +61,6 @@ export function hideFilter<T>(filter: T, root: string | null = null): T {
     return Object.entries(next).every(([k, v]) => v === n[k]) ? node : next;
   };
   return visit(hideClay(filter), false) as T;
-}
-
-/** The people and companies a filter names, by whether a record they are on passes it. A negated group turns that around. */
-export function namedIn(filter: unknown): { reached: string[]; leftOut: string[] } {
-  const named = { reached: new Set<string>(), leftOut: new Set<string>() };
-  const visit = (node: unknown, out: boolean): void => {
-    if (Array.isArray(node)) return node.forEach((x) => visit(x, out));
-    const add = (values: string[], left: boolean) => values.forEach((v) => named[left ? "leftOut" : "reached"].add(v));
-    if (typeof node === "string" && isPerson(node)) return add([node], out);
-    if (!node || typeof node !== "object") return;
-    const n = node as Record<string, unknown>;
-    const { negated, field } = conditionOf(n);
-    const turned = out !== negated;
-    for (const [k, v] of Object.entries(n)) {
-      if ((k !== "value" && k !== "values") || (v && typeof v === "object" && !Array.isArray(v))) visit(v, turned);
-      else if (saysWho(valuesOf(v), field)) add(valuesOf(v), turned);
-    }
-  };
-  // `field:Owner email=jo@acme.example`, the short form of one condition.
-  const short = typeof filter === "string" ? /^field:([^=]+)=(.*)$/s.exec(filter) : null;
-  visit(short ? { key: short[1], operator: "Equal", value: short[2] } : filter, false);
-  return { reached: [...named.reached], leftOut: [...named.leftOut] };
 }
 
 /** The same for a DSL count query: `email not in ("…", "…")`, `domain != "…"`. */

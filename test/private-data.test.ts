@@ -295,11 +295,11 @@ describe("a factory that is already in git", () => {
     expect(note.ok).toBeNull();
     expect(note.detail).toContain("plays/acme/p-01/deliverables/people.csv (client data)");
     expect(note.detail).toContain("plays/acme/p-01/out.json (people's contacts)");
-    expect(note.detail).not.toContain("spec.md");
+    expect(note.detail).toContain("a file can name people or companies a play reaches or leaves out, so this repository has to be private: plays/acme/p-01/spec.md"); // the approved spec stays in git
     git("commit", "-qm", "x");
     expect(Bun.spawnSync(["bash", "-c", note.fix!.replaceAll("commit -m", "-c user.name=t -c user.email=t@example.com commit -m")]).exitCode).toBe(0);
     expect(existsSync(join(t.f.root, "plays/acme/p-01/deliverables/people.csv"))).toBe(true);
-    expect(ignoreLinesCheck(t.f)).toBeNull();
+    expect(ignoreLinesCheck(t.f)!.detail).toBe("a file can name people or companies a play reaches or leaves out, so this repository has to be private: plays/acme/p-01/spec.md");
     expect(git("rev-list", "--count", "HEAD").stdout.toString().trim()).toBe("2"); // a new commit; the old one is as it was
   });
 

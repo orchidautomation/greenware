@@ -53,6 +53,13 @@ export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, ...gone
   ["code: a fallback in Python", { code: `api_key = os.getenv("K") or "${KEY}"` }, KEY],
   ["code: a value in brackets", { code: `api_key = ("${KEY}")` }, KEY],
   ["code: a value in three quotes", { code: `api_key = """${KEY}"""\nauth_token = '''\n${SHORT}\n'''` }, KEY, SHORT],
+  ["code: headers with names that aren't quoted", { code: `fetch(u, { headers: { Authorization: "Bearer ${KEY}", XAcme: "Winter-horses", Accept: "application/json" } })` }, KEY, "Winter-horses"],
+  ["code: headers as a list", { code: `const headers = [{ name: "X-Acme-Thing", value: "Winter-horses" }, { name: "X-Domain", value: d }];\nconst more = { headers: [["X-Acme-Other", "autumn-leaves"]] };` }, "Winter-horses", "autumn-leaves"],
+  ["a list of headers with a reference in it", column({ name: "headers", formulaText: `[{"name": "X-Acme-Thing", "value": "Winter-horses"}, {"name": "X-Domain", "value": {{f_1}}}, {{f_2}}]` }), "Winter-horses"],
+  ["a list of header pairs with a reference in it", column({ name: "headers", formulaText: `[["X-Acme-Thing", "Winter-horses"], {{f_2}}]` }), "Winter-horses"],
+  ["a column called Request headers", { field: { id: "f_0t1a2b3c4d5e6f", name: "Request headers", type: "formula", typeSettings: { formulaText: `{"X-Acme-Thing": "Winter-horses", "X-Domain": {{f_1}}}` } } }, "Winter-horses"],
+  ["a generated value under a name nobody would look at", { config: { zone: KEY }, fields: [{ name: "Notes", value: KEY }], note: `Use ${KEY} here`, code: `run("${KEY}")` }, KEY],
+  ["a generated value in small letters and one in hex", { a: "k3j9x7q2m5v8b1n4c6z0p2w9", b: "9f8b2c3d4e5f60718293a4b5c6d7e8f9" }, "k3j9x7q2m5v8", "9f8b2c3d4e5f"],
   ["code: a header of its own", { code: `fetch(u, { headers: { "X-Acme-Thing": "${SHORT}", "X-Domain": \`${"$"}{d}\` } });\nheaders["X-Acme-Other"] = "Winter-horses";\nreq.headers.set("X-Acme-Third", "${KEY}")` }, SHORT, "Winter-horses", KEY],
   ["appid in a URL", { url: "https://api.example.com/weather?q=Oslo&appid=9f8b2c3d4e5f60718293a4b5c6d7e8f9" }, "9f8b2c3d4e5f"],
   ["a password field", { settings: { password: "correct horse battery staple" } }, "horse battery"],
@@ -82,6 +89,35 @@ export const ALWAYS_HIDDEN: ReadonlyArray<[what: string, value: unknown, ...gone
   ["a key by its shape, anywhere", { anything: `see sk-ant-${"a1".repeat(12)}` }, "a1a1a1"],
   ["a private key", { note: `-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBg\n-----END PRIVATE KEY-----` }, "MIIEvQIBADANBg"],
   ["a key as a name", { [`sk-ant-${"b2".repeat(12)}`]: 1 }, "b2b2b2"],
+];
+
+/** Names a credential goes by: each hides whatever stands under it, a plain word too, in every shape below. */
+export const SECRET_NAMES: readonly string[] = [
+  "Apollo Key", "HubSpot key", "apollo_key", "hubspotKey", "API key - HubSpot", "API key for Serper", "Client secret (Salesforce)", "Password for portal", "apiKeyHubspot", "api_key_us", "apiKeyV2",
+  "APOLLO KEY", "apollokey", "HUBSPOT_KEY", "Key for Apollo", "Key - Apollo", "Key (HubSpot)", "key_apollo", "Salesforce token (prod)", "Slack Bot Token EU", "PAT", "GitHub PAT", "github_pat", "OpenAI Key 2", "password_sales", "api.key", "Consumer key", "The access token we use",
+];
+/** Names that only sound like one. */
+export const OTHER_NAMES: readonly string[] = [
+  "Password reset date", "Token count", "Key accounts", "HubSpot key contacts", "Apollo key takeaways", "Key Salesforce accounts", "API key status", "API key required", "accessTokenExpiresAt", "Max tokens", "Sort key", "Keyword", "Pat", "Company secretary", "Password manager", "Key account manager",
+];
+const isWord = (name: string) => /^[A-Za-z_]\w*$/.test(name);
+/** Every shape a named value comes in. Null where a name can't be written that way. */
+export const SHAPES: ReadonlyArray<[shape: string, make: (name: string, value: string) => unknown]> = [
+  ["a formula column", (name, v) => ({ id: "f_0t1a2b3c4d5e6f", name, type: "formula", typeSettings: { formulaText: JSON.stringify(v), formulaType: "text" } })],
+  ["a column that calls something", (name, v) => ({ id: "f_0t1a2b3c4d5e6f", name, type: "action", settings: { actionKey: "http-api-v2", formulaText: JSON.stringify(v), inputsBinding: [] } })],
+  ["an input, as text", (name, v) => column({ name, formulaText: JSON.stringify(v) })],
+  ["an input, as a map", (name, v) => column({ name, formulaMap: { value: JSON.stringify(v) } })],
+  ["an input with a fallback", (name, v) => column({ name, formulaText: `{{f_1}} || ${JSON.stringify(v)}` })],
+  ["an input inside a map", (name, v) => column({ name: "body", formulaMap: { [name]: JSON.stringify(v) } })],
+  ["a type and a value, by name", (name, v) => ({ inputs: { [name]: { type: "static", value: v } } })],
+  ["a type and a value, in a list", (name, v) => ({ inputs: [{ name, type: "static", value: v }] })],
+  ["a map", (name, v) => ({ inputs: { [name]: v } })],
+  ["JSON in a text", (name, v) => ({ body: JSON.stringify({ [name]: v }) })],
+  ["JSON with a reference in it", (name, v) => ({ body: `{${JSON.stringify(name)}: ${JSON.stringify(v)}, "domain": {{f_1}}}` })],
+  ["code: a dict", (name, v) => ({ code: `payload = {${JSON.stringify(name)}: ${JSON.stringify(v)}}\nreturn payload` })],
+  ["code: by index", (name, v) => ({ code: `payload[${JSON.stringify(name)}] = ${JSON.stringify(v)}` })],
+  ["code: a variable", (name, v) => (isWord(name) ? { code: `${name} = ${JSON.stringify(v)}\nreturn 1` } : null)],
+  ["code: an object", (name, v) => (isWord(name) ? { code: `const o = { ${name}: ${JSON.stringify(v)}, n: 1 };` } : null)],
 ];
 
 /** Values that come through exactly as Clay or a person wrote them. */
@@ -125,6 +161,9 @@ export const NEVER_HIDDEN: ReadonlyArray<[what: string, value: unknown]> = [
   ["a filter on a field, under query", { query: { key: "industry", operator: "Equal", value: "Software" } }],
   ["an open header in code", { code: 'fetch(u, { headers: { "Content-Type": "application/json", Accept: "application/json" } })' }],
   ["code with a type and a fallback", { code: 'const label: string = "Tier one";\nconst name = row.name ?? "Unknown company";' }],
+  ["ids of other services", { spreadsheetId: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms", sheet: [{ name: "Spreadsheet ID", value: "1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms" }], member: "urn:li:fsd_profile:ACoAAA1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7", ids: ["9f8b2c3d4e5f60718293a4b5c6d7e8f9"] }],
+  ["edges between steps", { edge: "reactflow__edge-wfn_0t1a2b3c4d5e6f7g-wfn_0t9z8y7x6w5v4u3t", ref: "6f1c2b3a-4d5e-4f60-8a7b-9c0d1e2f3a4b" }],
+  ["names, slugs, files and pictures", { a: "acme-2026-q4-tier1-list-v2-final", b: "getCompanyDomainFromUrl2026", c: "clients/acme/research/9f8b2c3d4e5f60718293a4b5c6d7e8f9.json", d: "https://media.example.com/image/D4E03AQ9f8b2c3d4e5f60718293/logo.png", e: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk" }],
   ["people a step works on", { email: "jo@acme.example.com", phone: "+1 415 555 0132" }],
 ];
 

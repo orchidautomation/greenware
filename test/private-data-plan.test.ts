@@ -4,9 +4,11 @@ import { join } from "node:path";
 import { AUDIENCES_FILE, TARGETS_FILE } from "../src/core/audience-resolution.ts";
 import { lostRecipes, recipesPath, saveRecipes } from "../src/core/audience-recipes.ts";
 import { advance } from "../src/core/engine.ts";
+import { clientDir } from "../src/core/factory.ts";
 import { decideGate, gateHash, isGateApproved } from "../src/core/gates.ts";
 import { signRecord } from "../src/core/integrity.ts";
-import { hideFilter, namedIn } from "../src/core/kept-filter.ts";
+import { audienceLines } from "../src/core/filter-words.ts";
+import { hideFilter } from "../src/core/kept-filter.ts";
 import { loadPlay, type PlayRef, playDir, savePlay } from "../src/core/play.ts";
 import { gateReviewLines } from "../src/core/review.ts";
 import { markedPlanErrors } from "../src/core/validate.ts";
@@ -28,6 +30,8 @@ const group = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "And
 const audience = (name: string, role: string | undefined, filter: unknown) => ({ entityType: "people", name: `[GREENWARE] ${name}`, description: "x", role, query: `count from people where country = "United States" and ${OUT.map((who) => `email != "${who}"`).join(" and ")}`, filter });
 const path = (name: string) => join(playDir(t.f, ref), name);
 const read = (name: string) => readFileSync(path(name), "utf8");
+type Recipe = Parameters<typeof saveRecipes>[2][number];
+const recipe = (o: Partial<Recipe> & Record<string, unknown>) => ({ key: "audience.source.fit", name: "Fit", audienceId: "audseg_1", entityType: "people", filter: {}, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "x", play: "acme/p-00", at: "2026-12-01", status: "active", ...o }) as Recipe;
 /** The approved play's plan with these audiences too. */
 const withAudiences = (...audiences: unknown[]) => {
   const prereqs = JSON.parse(read("prereqs.json")) as { audiences: unknown[] };
@@ -52,35 +56,55 @@ test("plan.md and prereqs.json keep every person, through Gate A and Build, with
   expect(seen.join("\n")).not.toContain(MARK);
 });
 
-describe("gw show says who each audience reaches and leaves out", () => {
+describe("gw show says what each audience's filter says, and what follows only where that is certain", () => {
   const lines = () => gateReviewLines(t.f, loadPlay(t.f, ref), "A").map((l) => l.text.trim());
+  const us = leaf("country", "Equal", "United States");
+  const [a, b] = ["a@x.example", "b@x.example"];
+  const not = (who: string) => leaf("email", "NotEqual", who);
+  const or = (...items: unknown[]) => ({ type: "GroupOp", combinationMode: "Or", items });
 
-  test("by audience and by its role, whole", async () => {
+  const CASES: ReadonlyArray<[what: string, role: string | undefined, filter: unknown, said: string[]]> = [
+    ["a plain list that leaves people out", "source", group(us, not(a), leaf("email", "NotContain", [b, "c@x.example"])), [`Fit, left out: ${a}, ${b}, c@x.example`, 'Fit: country is "United States"']],
+    ["only who it leaves out", "source", group(not(a)), [`Fit, left out: ${a}`, "Fit: every other record"]],
+    ["only whom it reaches", "source", group(leaf("email", "Equal", a)), [`Fit, reached: ${a}`]],
+    ["a suppression list that is one person", "suppression", group(leaf("email", "Equal", a)), [`Fit, left out: ${a}`]],
+    ["either of two, which lets everyone through", "source", or(not(a), not(b)), [`Fit: email is not "${a}" or email is not "${b}"`]],
+    ["an or inside an and", "source", group(us, or(not(a), us)), [`Fit: country is "United States" and (email is not "${a}" or country is "United States")`]],
+    ["a suppression list with another condition", "suppression", group(leaf("country", "Equal", "Canada"), leaf("email", "Equal", a)), [`Fit: country is "Canada" and email is "${a}"`]],
+    ["a suppression list that passes someone over", "suppression", group(not(a)), [`Fit: email is not "${a}"`]],
+    ["someone who also has to be somewhere", "source", group(us, leaf("email", "Equal", a)), [`Fit: country is "United States" and email is "${a}"`]],
+    ["an owner, who is on many records", "source", group(leaf("owner_email", "NotEqual", a), leaf("Account owner", "NotEqual", "Jo Smith")), [`Fit: owner_email is not "${a}" and Account owner is not "Jo Smith"`]],
+    ["a part of a name", "source", group(leaf("domain", "NotContain", "acme")), ['Fit: domain does not contain "acme"']],
+    ["a company in a field of the client's", "source", group(leaf("f_0abc123", "NotEqual", "Globex")), ['Fit: Parent company [f_0abc123] is not "Globex"']],
+    ["a record by number", "source", group(leaf("id", "NotEqual", 48151623)), ["Fit: id is not 48151623", "Fit: gw can't say who record 48151623 is; look in Clay"]],
+    ["a group with a property of its own", "source", { ...group(not(a)), negated: true }, [`Fit: ${JSON.stringify({ ...group(not(a)), negated: true })}`]],
+    ["a condition with one", "source", group({ ...leaf("email", "NotEqual", a), caseSensitive: true }), [`Fit: ${JSON.stringify({ ...leaf("email", "NotEqual", a), caseSensitive: true })}`]],
+    ["a collection", "source", group({ type: "ColOp", dataPath: ["activities", "meeting"], operator: "NoItems", condition: group(leaf("title", "Contain", "demo")) }), ['Fit: activities.meeting has none where (title contains "demo")']],
+    ["a window", "source", group({ ...leaf("last_seen", "WithinLast", 45), timeUnit: "day" }), ["Fit: last_seen is within the last 45 days"]],
+    ["no role", undefined, group(not(a)), [`Fit: email is not "${a}"`]],
+    ["held", "held", group(leaf("email", "Equal", a)), [`Fit: email is "${a}"`]],
+    ["the short form", "output", "field:Owner email=jo@acme.example", ['Fit: Owner email is "jo@acme.example"']],
+    ["every record", "source", group(), ["Fit: every record"]],
+    ["values this machine doesn't have", "source", group(leaf("email", "NotContain", [MARK])), [`Fit: email does not contain ${JSON.stringify(MARK)}`, "Fit: gw can't name the values shown as [hidden-by-greenware: …], because they aren't on this machine"]],
+  ];
+  for (const [what, role, filter, said] of CASES) test(what, () => expect(audienceLines("Fit", role, filter, (id) => (id === "f_0abc123" ? "Parent company" : undefined))).toEqual(said));
+
+  test("whole at the gate: the plan's audiences, a recipe it reuses, and a saved audience it cites", async () => {
     t = await factoryAtGateA();
     const many = Array.from({ length: 40 }, (_, i) => `person${i}@northwind.example`);
-    withAudiences(
-      audience("fit", "source", group(leaf("industry", "Equal", "Software"), leaf("company_size", "NotEqual", "1-10"), leaf("email", "Equal", "jo@acme.example"), leaf("email", "NotContain", OUT), leaf("company_name", "NotEqual", "Globex"))),
-      audience("said no", "suppression", group(leaf("email", "Contain", many))),
-      { ...audience("no role", undefined, group(leaf("domain", "Equal", "initech.example"))), key: "audience.suppression.no-role" },
-      audience("waiting", "held", group(leaf("email", "Equal", "wait@acme.example"))),
-    );
+    const recipeCut = group(leaf("company_name", "NotEqual", "Globex"));
+    withAudiences(audience("fit", "source", group(us, leaf("email", "NotContain", many))));
+    saveRecipes(t.f, "acme", [recipe({ key: "audience.source.closed-won-45d", audienceId: "audseg_closedwon45d", filter: group() }), recipe({ key: "audience.suppression.no", audienceId: "audseg_no1234", name: "Said no", role: "suppression", filter: group(leaf("domain", "Equal", "initech.example")) }), recipe({ key: "audience.source.fit", audienceId: "audseg_fit1234", filter: recipeCut })]);
+    const plan = read("plan.md");
+    const row = (role: string, id: string, why: string) => `| ${role} | Saved ${id} | audience.${role}.x | existing ${id} | 10 | ${why} |`;
+    const at = plan.indexOf("\n", plan.search(/^\|\s*-/m)) + 1;
+    writeFileSync(path("plan.md"), `${plan.slice(0, at)}${row("suppression", "audseg_no1234", "recipe no")}\n${row("source", "audseg_fit1234", "recipe fit")}\n${row("source", "audseg_gone999", "x")}\n${plan.slice(at)}`);
     const said = lines();
-    expect(said).toContain("[GREENWARE] fit (source), reached: jo@acme.example");
-    expect(said).toContain(`[GREENWARE] fit (source), left out: ${OUT.join(", ")}, Globex`);
-    expect(said).toContain(`[GREENWARE] said no (suppression), left out: ${many.join(", ")}`);
-    expect(said).toContain("[GREENWARE] no role (suppression), left out: initech.example");
-    expect(said).toContain("[GREENWARE] waiting (held), held, not reached: wait@acme.example");
-    expect(said.filter((l) => /, (?:reached|left out|held, not reached|not held|not left out by it): /.test(l))).toHaveLength(5);
-  });
-
-  test("a negated group turns its conditions around, twice is back", () => {
-    const not = (...items: unknown[]) => ({ type: "GroupOp", operator: "Not", items });
-    expect(namedIn(not(leaf("email", "Equal", "a@x.example")))).toEqual({ reached: [], leftOut: ["a@x.example"] });
-    expect(namedIn(not(leaf("email", "NotEqual", "a@x.example")))).toEqual({ reached: ["a@x.example"], leftOut: [] });
-    expect(namedIn(not(not(leaf("domain", "Equal", "x.example"))))).toEqual({ reached: ["x.example"], leftOut: [] });
-    expect(namedIn(leaf("domain", "NotEqual", "x.example, y.example"))).toEqual({ reached: [], leftOut: ["x.example", "y.example"] });
-    expect(namedIn("field:Owner email=jo@acme.example")).toEqual({ reached: ["jo@acme.example"], leftOut: [] });
-    expect(namedIn("field:Status=held:pending_ae_review")).toEqual({ reached: [], leftOut: [] });
+    expect(said).toContain(`[GREENWARE] fit (source), left out: ${many.join(", ")}`);
+    expect(said).toContain('[GREENWARE] fit (source): country is "United States"');
+    expect(said).toContain("Said no, recipe audience.suppression.no (suppression), left out: initech.example");
+    expect(said).toContain("Fit, recipe audience.source.fit (source), left out: Globex");
+    expect(said).toContain("saved audience audseg_gone999 (source): gw can't read whom it names here; run gw client refresh acme, or look in Clay");
   });
 });
 
@@ -146,10 +170,24 @@ describe("a placeholder where a value belongs stops the play", () => {
 
   test("a recipe that counts opt-outs this machine can't name stops Plan until Clay is read again", async () => {
     t = await factoryAtGateA();
-    saveRecipes(t.f, "acme", [{ key: "audience.source.fit", name: "Fit", audienceId: "audseg_gone1234", entityType: "people", filter: CUT, dsl: null, countAt: null, countOn: null, role: "source", standards: [], functions: [], why: "x", play: "acme/p-00", at: "2026-12-01", status: "active" }]);
+    saveRecipes(t.f, "acme", [recipe({ audienceId: "audseg_gone1234", filter: CUT })]);
     expect(readFileSync(recipesPath(t.f, "acme"), "utf8")).not.toContain(OUT[0]!);
     expect(lostRecipes(t.f, "acme")).toBeNull();
     rmSync(join(t.f.root, ".greenware", "filters"), { recursive: true });
-    expect(await blockedAt("plan")).toContain("gw client refresh acme");
+    expect(await blockedAt("plan")).toContain("gw client refresh acme, then gw retry acme/p-01. If that doesn't bring them back, drop the recipe: gw client audience forget acme audience.source.fit, then gw retry acme/p-01");
+
+    // The workspace has no Audiences any more: a refresh never brings the names, and forgetting the recipe does end it.
+    const file = join(clientDir(t.f, "acme"), "workspace.json");
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), audiencesAvailable: false, audiencesUnavailable: "not on this plan", audiences: {} }));
+    const said = await blockedAt("plan");
+    expect(said).toContain("acme's workspace has no Audiences now");
+    expect(said).not.toContain("gw client refresh");
+    const forget = /gw (client audience forget \S+ [^,\s]+)/.exec(said!)![1]!;
+    const run = Bun.spawnSync([process.execPath, join(import.meta.dir, "../src/cli/main.ts"), ...forget.split(" ")], { env: { ...process.env, GW_HOME: t.f.root, GW_CLAY: "twin", GW_NO_UPDATE_CHECK: "1" } });
+    expect([run.exitCode, run.stderr.toString()]).toEqual([0, ""]);
+    at("plan");
+    let ran = false;
+    await advance(t.f, ref, { runner: watching(() => (ran = true)) });
+    expect(ran).toBe(true);
   });
 });
