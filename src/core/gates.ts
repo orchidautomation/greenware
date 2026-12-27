@@ -27,7 +27,7 @@ import { withPlayLease } from "./lease.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
-import { validateStage } from "./validate.ts";
+import { listedPlanAgain, validateStage } from "./validate.ts";
 import { loadStandards, standardApplies, standardsIn } from "./standards.ts";
 import { writeNativeOps } from "./handoff.ts";
 import { saveSegment } from "./segments.ts";
@@ -1187,7 +1187,9 @@ export function gateAArtifactProblem(f: Factory, ref: PlayRef, state: PlayState)
   const { spec: specErrors, plan: planErrors } = gateAStageErrors(dir, f.config, refString(ref), state.deliverable);
   const errors = [...specErrors, ...planErrors];
   if (!errors.length) return null;
-  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; "), checks: errors, to: specErrors.length ? "spec" : "plan" };
+  // The checks are read by agents too; the command is a person's, so it is said here.
+  const again = workflow ? listedPlanAgain(dir, `gw reject ${refString(ref)} --gate A --to ${specErrors.length ? "spec" : "plan"}`) : "";
+  return { message: `Cannot approve the ${workflow ? "plan" : "function contract"}: ` + errors.join("; ") + again, checks: errors, to: specErrors.length ? "spec" : "plan" };
 }
 
 /**
