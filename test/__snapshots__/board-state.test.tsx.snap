@@ -62,9 +62,9 @@ exports[`the board renders within 100×130: the Now panel's state shows, nothing
 │                                        ││    "test" to "live". Tasks your team already got stay  │
 │                                        ││WHO                                                     │
 │                                        ││  Once live, this acts outside Clay:                    │
-│                                        ││    ! Rep task: seed AE → a Clay user, not checked      │
-│                                        ││    against your rep list. Check in Clay who that is:   │
-│                                        ││    the confirmed list holds CRM owners.                │
+│                                        ││    ! Rep task: seed AE → a Clay user, who may change   │
+│                                        ││    with each record. Your rep list isn't used, so it   │
+│                                        ││    can go to someone who left.                         │
 │                                        ││    Find similar companies, Suppression check, Find     │
 │                                        ││    buyers by persona (max 3), Audiences:               │
 │                                        ││    pending_ae_review, Audiences: rejected → nobody: the│

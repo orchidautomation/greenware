@@ -836,8 +836,13 @@ function routesOf(nodes: readonly Raw[], summary: unknown): Route[] | null {
 export const draftRoutes = (graph: unknown): Route[] | null =>
   isRecord(graph) && Array.isArray(graph.nodes) && graph.nodes.every(isRecord) ? routesOf(graph.nodes as Raw[], isRecord(graph.summary) ? graph.summary.edges ?? [] : []) : null;
 
-/** The fixed value a step's field holds, through a merge that holds it too, or undefined when nothing settles it. */
-export function fixedField(graph: unknown, node: Raw, field: string): unknown {
+/**
+ * The fixed value a step's field holds, through a merge that holds it too, or undefined when nothing settles it. A rep
+ * task whose settings leave the user to its input says so under the input's own name (`assignee`): that is no value.
+ */
+export function fixedField(graph: unknown, step: Raw, field: string): unknown {
+  const { assignee, ...task } = isRecord(step.repTask) ? step.repTask : {};
+  const node = isRecord(assignee) && assignee.type === "input" ? { ...step, repTask: task } : step;
   const nodes = isRecord(graph) && Array.isArray(graph.nodes) ? (graph.nodes as unknown[]).filter(isRecord) : [];
   const value = fixedInput(node, field, { byId: new Map(nodes.map((n) => [idOf(n), n])), triggers: new Set(nodes.filter((n) => n.nodeType === "trigger").map(idOf)), given: NOTHING_FIXED });
   return value instanceof AtMost ? value.held : value;
