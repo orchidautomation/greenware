@@ -1176,7 +1176,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         const { silentMessage, stopCommand, watchSilent } = await import("../core/silent.ts");
         const found = await watchSilent(f, refs, sayWatching);
         for (const x of found) console.error(`gw: ${refString(x.ref)}: ${silentMessage(x)}`);
-        return found.map((x) => ({ ref: refString(x.ref), lease: { ...x.lease, pid: knownPid(x.lease.pid) }, message: silentMessage(x), next: x.lease.unread ? null : stopCommand(x.ref) }));
+        return found.map((x) => ({ ref: refString(x.ref), lease: { ...x.lease, pid: knownPid(x.lease.pid) }, message: silentMessage(x), next: stopCommand(x) }));
       };
       const sayHeld = () => {
         if (io.json) return;

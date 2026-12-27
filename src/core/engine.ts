@@ -97,7 +97,7 @@ import { gateBAudienceNote, recordDocumentAudiences } from "./live-audience.ts";
 import { checkSegmentCount } from "./segments.ts";
 import { cutLine, previewCuts } from "./cuts.ts";
 import { sizeSearch } from "./searches.ts";
-import { afterDeath, clayTrouble, type Clock, goOnAfterLogin, loginWait, passingOf, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
+import { afterDeath, blockedIfOpen, clayTrouble, type Clock, goOnAfterLogin, lookedAt, lookFirst, loginWait, passingOf, refuseWhileOpen, settled, systemClock, tryNow, unknownWrite, pendingWait, waitOrStop, workBegan } from "./wait-out.ts";
 import { markLedger } from "./ledger-mark.ts";
 import { clayPassing, type Passing } from "./passing.ts";
 import { awaitingRuling, carryRulings, confirmFixes, currentRulings, withRulings } from "./rulings.ts";
@@ -1819,7 +1819,8 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   assertNotRetired(play, "be retried");
   refuseWhileMoving(f, play);
   const recovered = play.status === "running";
-  play = recoverIfRunning(f, play, inspected);
+  play = blockedIfOpen(f, recoverIfRunning(f, play, inspected));
+  refuseWhileOpen(f, play, !from && !opts.freshBudget && !opts.clearRows);
   // A recovered run resumes where it was killed; the interrupted attempt stays on record and costs no retry.
   if (play.died) play = savePlay(f, { ...play, died: undefined }); // a person says go: a run that dies again is counted afresh
   if (recovered && !from && !opts.freshBudget) return play;
@@ -1831,7 +1832,7 @@ function resetHeld(f: Factory, ref: PlayRef, from: StageId | undefined, inspecte
   // Signed in again: the stage goes on from the attempts and finished files it has, as it does by itself.
   if (loginWait(play) && !from && !opts.freshBudget && !opts.clearRows) return goOnAfterLogin(f, play, true);
   // A play that was held for a person to say whose it is goes back to that: only gw run <client>/<play> starts it.
-  if (play.status === "stopped" && (!from || stoppedWhileHeld(f, play))) {
+  if (play.status === "stopped" && !lookedAt(f, play) && (!from || stoppedWhileHeld(f, play))) {
     const back = resumeStopped(f, play);
     return opts.freshBudget ? savePlay(f, { ...back, buildLoops: 0 }) : back;
   }
@@ -1944,7 +1945,7 @@ export async function advance(f: Factory, ref: PlayRef, opts: RunStageOptions & 
     if (opts.mayGoOn && !opts.mayGoOn(found)) return found;
     const away = opts.mayGoOn ? await stillAway(f, found, opts) : null;
     if (away) return away;
-    let play = carryOnIfDead(f, found, inspected);
+    let play = blockedIfOpen(f, carryOnIfDead(f, found, inspected));
     if (opts.mayGoOn && loginWait(play)) play = goOnAfterLogin(f, play, false);
     play = pickUp(f, play);
     if (play.status === "gate" && play.stage === "gate_a" && play.autoApprove) {
@@ -1994,7 +1995,7 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     const lease = inspected.lease!;
     if (!d.force) throw new PlayBusyError(ref, lease, `stop it when the stage finishes, or force it: gw stop ${refString(ref)} --force --comment "<why>"`);
     if (!onThisHost(lease)) {
-      throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat)");
+      throw new PlayBusyError(ref, lease, "it runs on another host, so it can't be killed from here; stop it there, or wait for its lease to go stale (2 min without a heartbeat, longer during a long Clay call)");
     }
     const doubt = leaseDoubt(lease);
     forceEnd(f, before, lease, d.killGraceMs ?? KILL_GRACE_MS);
@@ -2029,7 +2030,11 @@ export function stopPlay(f: Factory, ref: PlayRef, d: { comment: string; by?: st
     }
     if (play.status === "done" || play.status === "stopped") throw new FactoryError(`${refString(play)} is already ${play.status}.`);
     if (unsignalled) d.unsignalled?.(unsignalled);
-    const stopped = recordStop(f, play, by, d.comment.trim(), unsignalled);
+    // What the run left open in Clay is said now, and gw retry and gw reopen hold to it: the run would start over, and send it again.
+    play = blockedIfOpen(f, play);
+    const open = lookFirst(f, play);
+    let stopped = recordStop(f, play, by, d.comment.trim(), unsignalled);
+    if (open) stopped = setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${open.why}`);
     // Whoever takes the play off the board has to know when a version of it runs on, or may start to.
     const left = leftByPublish(f, play);
     if (left) return setStatus(f, stopped, "stopped", `${stopped.statusMessage} · ${left.what}. ${left.todo ?? "It keeps running until somebody unpublishes it in Clay"}`);

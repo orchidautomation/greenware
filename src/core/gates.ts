@@ -33,6 +33,7 @@ import { playDamage } from "./inbox.ts";
 import { ledgerNotes } from "./ledger-notes.ts";
 import { keepSpent, lostLines } from "./spent-record.ts";
 import { withPlayLease } from "./lease.ts";
+import { refuseWhileOpen } from "./wait-out.ts";
 import { checkOwedTodos, owedTodos } from "./owed.ts";
 import { applySetup, FieldBudgetError, goLiveProblem, ListChanged, loadPrereqs, loadSetup, pendingBuildTodos, type PersonTodo, personTodos, SETUP_REPAIR, setupProblem } from "./setup.ts";
 import { recordRecipes } from "./audience-recipes.ts";
@@ -804,7 +805,8 @@ function approvingDoes(state: PlayState, gate: "A" | "B"): string {
 export class WordsRefused extends FactoryError {
   constructor(
     readonly why: string,
-    commands: string,
+    /** What a person can run. Where one sends the plan back it is its own value: these texts hold names and words gw didn't write, so none is ever looked for in them. */
+    readonly commands: string | { go: string; back: string },
     readonly words: string,
     /** Whether the person can approve with these words on record: not while a decision they don't answer is open. */
     readonly canStand: boolean,
@@ -813,7 +815,7 @@ export class WordsRefused extends FactoryError {
     /** A reason, or an answer in the person's own words, that the approval can't do without: it can't be set aside. */
     readonly isReason = false,
   ) {
-    super(`${why} ${commands}`);
+    super(`${why} ${typeof commands === "string" ? commands : [commands.go, commands.back].filter(Boolean).join(" ")}`);
   }
 }
 
@@ -1413,7 +1415,7 @@ function wordsWithout(f: Factory, state: PlayState, words: string): { without: s
  */
 function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string, without: string[], flags: ApprovalFlags): WordsRefused {
   const ids = withoutGold(f, state);
-  const commands = e.message.slice(e.why.length + 1);
+  const { commands } = e;
   if (without.length) return new WordsRefused(e.why, commands, typed, e.canStand, { ...e.parts, settled: [...without, ...e.parts.settled], means: [goldMeans(ids), ...e.parts.means] }, e.isReason);
   if (!ids.length || flags.waiveGold || holdoutsDecision(f, state.client)) return e;
   const parts = { ...e.parts, noGold: true };
@@ -1427,10 +1429,9 @@ function besideGold(f: Factory, state: PlayState, e: WordsRefused, typed: string
   const comment = [...e.parts.settled, ...open.map((d) => `${d.name}: ${d.follow ? "as recommended" : "<your ruling>"}`)].join("\n");
   const go = approveCommand(state, "A", { ...withMissingConsents(f, state, "A", flags).flags, waiveGold: reason ?? NO_REASON }, comment || undefined, flags.asIs === true);
   const goesAhead = `${reason ? "If your words say why there are no past results to check the play against, this goes ahead without them" : "If you have no past results to check the play against, this goes ahead without them, with your reason filled in"}: ${go}`;
-  if (saysToGoOn(said)) return new WordsRefused(why, `${commands} ${goesAhead}`, e.words, e.canStand, parts, e.isReason);
-  const back = /(?:^| )(To send it back(?: with your words)?: gw reject [\s\S]*)$/.exec(commands);
-  const rest = back ? commands.slice(0, back.index) : commands;
-  return new WordsRefused(why, `${rest ? `${rest} ` : ""}${goesAhead}. ${back?.[1] ?? `To send it back: ${rejectCommand(state, "A", e.words, flags)}.`}`, e.words, e.canStand, parts, e.isReason);
+  const { go: rest, back } = typeof commands === "string" ? { go: commands, back: "" } : commands;
+  const order = saysToGoOn(said) ? { go: [rest, back].filter(Boolean).join(" "), back: goesAhead } : { go: `${rest} ${goesAhead}.`, back: back || `To send it back: ${rejectCommand(state, "A", e.words, flags)}.` };
+  return new WordsRefused(why, order, e.words, e.canStand, parts, e.isReason);
 }
 
 const NO_PAST_RESULTS = "We have no past results";
@@ -1449,7 +1450,7 @@ function refuseNoGoldReason(f: Factory, state: PlayState, d: GateDecision, flags
   const ids = withoutGold(f, state);
   throw new WordsRefused(
     `Nothing was approved: --waive-gold "${oneLine(reason)}" ${not === "question" ? "asks something" : "says no, or to wait"}, and approving ${approvingDoes(state, "A")}. ${ids.length ? aboutGold(ids) : ""}${all.also}`.trim(),
-    `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: NO_REASON }, d.comment, d.asIs === true)}. To send it back: ${rejectCommand(state, "A", "", flags)}.`,
+    { go: `To go ahead without them: ${approveCommand(state, "A", { ...all.flags, waiveGold: NO_REASON }, d.comment, d.asIs === true)}.`, back: `To send it back: ${rejectCommand(state, "A", "", flags)}.` },
     reason,
     true,
     undefined,
@@ -1553,7 +1554,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const others = sorted.rest.filter((l) => !sorted.unsettled.some((u) => u.line === l) && !sorted.twice.includes(l));
     return new WordsRefused(
       `Nothing was approved${elsewhere ? `. ${elsewhere} ` : ": "}${what ? `${what}, so ` : ""}${what || !elsewhere ? names.join(" and ") : names.join(" and ").replace(/^question/, "Question")} still need${names.length === 1 ? "s" : ""} your decision, and approving ${approvingDoes(state, gate)}.${still}`,
-      `To approve, put your decision in: ${approveCommand(state, gate, flags, finish([...sorted.rulings, ...others]), flags.asIs === true)}. To send it back: ${rejectCommand(state, gate, "", flags)}.`,
+      { go: `To approve, put your decision in: ${approveCommand(state, gate, flags, finish([...sorted.rulings, ...others]), flags.asIs === true)}.`, back: `To send it back: ${rejectCommand(state, gate, "", flags)}.` },
       words,
       false,
       { ...settled, left: sorted.rest },
@@ -1578,7 +1579,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     const filled = missing.length > asks.length;
     return new WordsRefused(
       `Nothing was approved: ${problem}, and approving ${approvingDoes(state, gate)}.${still}`,
-      `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""} To send it back with your words: ${rejectCommand(state, gate, typed, flags)}.`,
+      { go: `To approve, ${whole ? "with your words as the answer to it" : `${own.length ? "keeping your rulings" : filled ? "" : "put your decision in"}${filled ? `${own.length ? " and " : ""}taking the recommendation where you gave no ruling` : ""}`}: ${approveCommand(state, gate, flags, whole ? whole[0] : finish(own), meant.length > 0 || flags.asIs === true)}.${beside.length || (unplaced.length && !whole) ? ` It leaves out "${(whole ? beside : other).join("; ")}".` : ""}`, back: `To send it back with your words: ${rejectCommand(state, gate, typed, flags)}.` },
       typed,
       canStand,
       { ...settled, left: sorted.refused },
@@ -1620,7 +1621,7 @@ function wordsRefused(f: Factory, state: PlayState, gate: "A" | "B", words: stri
     : "with your words on record and every open decision answered";
   return new WordsRefused(
     why,
-    `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest])))}. To send it back with your words: ${vague}${rejectCommand(state, gate, words, flags)}.`,
+    { go: `To approve exactly what the gate shows, ${what}: ${approveCommand(state, gate, flags, inFull(canStand ? words : finish([...withAsIs.rulings, ...withAsIs.rest])))}.`, back: `To send it back with your words: ${vague}${rejectCommand(state, gate, words, flags)}.` },
     words,
     canStand,
     { ...settled, left: sorted.refused },
@@ -1758,7 +1759,7 @@ function refuseReasonInDoubt(f: Factory, state: PlayState, d: GateDecision, flag
   const all = withMissingConsents(f, state, d.gate, flags);
   throw new WordsRefused(
     `Nothing was approved: ${flag} "${oneLine(reason)}" could mean a wait, a limit or a no, and approving ${approvingDoes(state, d.gate)}.${all.also}`,
-    `To approve exactly what the gate shows, with that reason on record: ${approveCommand(state, d.gate, all.flags, d.comment)}. To send it back with your words: ${rejectCommand(state, d.gate, reason, flags)}.`,
+    { go: `To approve exactly what the gate shows, with that reason on record: ${approveCommand(state, d.gate, all.flags, d.comment)}.`, back: `To send it back with your words: ${rejectCommand(state, d.gate, reason, flags)}.` },
     reason,
     true,
     undefined,
@@ -2743,6 +2744,7 @@ function reopenGateLocked(f: Factory, ref: PlayRef, d: ReopenDecision): void {
     throw new FactoryError(`${ref.client}/${ref.id} hasn't passed Gate ${d.gate} yet: it's ${whereNow(state)}. ${instead()}`);
   }
   if (!d.comment.trim()) throw new FactoryError("Reopening a gate needs a comment: the rulings the planner must apply.");
+  refuseWhileOpen(f, state);
   requireSubstance(d.comment, "A reopen comment");
   requireSpecific(d.comment, sayWhatIsWrong("reopen", ref, d.gate, d.vouched?.typed));
   const priorGateAApproval = d.gate === "A" ? loadApproval(f, ref, "A") : null;

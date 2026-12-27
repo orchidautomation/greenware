@@ -1400,7 +1400,7 @@ Nothing was published, and the earlier approval no longer counts. Decide again: 
 | `blocked`: "Clay holds the publish for approval" | Greenware ended between Clay's question and its own yes. Approve or decline it in Clay, then `gw retry` |
 | `blocked`: "Greenware was cut off while it asked Clay to publish" | The workflow isn't live, but Clay may hold the request for approval. Approve or decline it in Clay, record it with the command it names, then `gw retry` |
 | `blocked`: "Greenware can't tell which Clay calls it made" | The client's `ledger.jsonl` was replaced or cut short during the stage. Look in Clay for what the stage left there, then `gw retry` |
-| `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry` |
+| `blocked`: "may or may not have reached Clay" | A Clay call has no known result, so nothing was sent again. Look in Clay, record what you found with the command it names (if it names one), then `gw retry`, which refuses until then |
 | `damaged · <file>: <reason>` | One of the play's files, or its client's, can't be read. The other plays are fine. `gw doctor` says which file and how to put it back ([details](/reference/troubleshooting#a-play-or-a-client-is-damaged)) |
 | `gate`, and the next step is `gw client login <client>` | The client's Clay login expired. Sign in first, then approve |
 | `stopped` | A person stopped it with `gw stop`: `gw retry` resumes it where it was |

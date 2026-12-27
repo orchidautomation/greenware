@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Factory } from "./factory.ts";
 import { writeAtomic } from "./fsutil.ts";
-import { HEARTBEAT_MS, holderName, type LeaseInfo, leaseExpiry, leasePath, looksSilent, onThisHost, readLease, silentPath, unreadLease, unsure } from "./lease.ts";
+import { HEARTBEAT_MS, holderName, hostName, type LeaseInfo, leaseExpiry, leasePath, looksSilent, onThisHost, readLease, silentPath, unreadLease, unsure } from "./lease.ts";
 import { playDir, type PlayRef, refString } from "./play.ts";
 
 export interface SilentRun {
@@ -31,9 +31,14 @@ const sameBeat = (a: LeaseInfo, b: LeaseInfo) => a.runId === b.runId && a.pid ==
 /** One that expired is nobody's: the next run takes it over. One that can't be read is never taken over, so it is never that. */
 const held = (l: LeaseInfo) => Boolean(l.unread) || !leaseExpiry(l);
 
+/** What this process found itself: it counts even where the note beside the lease can't be written. */
+const found = new Map<string, LeaseInfo>();
+
 /** Whether this heartbeat was watched and didn't move. */
 export function knownSilent(f: Factory, ref: PlayRef, lease: LeaseInfo): boolean {
   if (!looksSilent(lease)) return false;
+  const own = found.get(leasePath(f, ref));
+  if (own && sameBeat(own, lease)) return true;
   try {
     return sameBeat(JSON.parse(readFileSync(silentPath(leasePath(f, ref)), "utf8")) as LeaseInfo, lease);
   } catch {
@@ -58,12 +63,12 @@ export function silentCandidates(f: Factory, client?: string): PlayRef[] {
  * computer sleeping in between doesn't use it up. `onWatch` is told once, before the wait.
  */
 export async function watchSilent(f: Factory, refs: readonly PlayRef[], onWatch: (x: SilentRun[], ms: number) => void = () => {}): Promise<SilentRun[]> {
-  const found = refs.flatMap((ref) => {
+  const suspects = refs.flatMap((ref) => {
     const lease = current(f, ref);
     return lease && held(lease) && looksSilent(lease) ? [{ ref, lease }] : [];
   });
-  const known = found.filter((x) => knownSilent(f, x.ref, x.lease));
-  let watched = found.filter((x) => !known.includes(x));
+  const known = suspects.filter((x) => knownSilent(f, x.ref, x.lease));
+  let watched = suspects.filter((x) => !known.includes(x));
   if (!watched.length) return known;
   const ms = lookMs();
   onWatch(watched, ms);
@@ -76,22 +81,33 @@ export async function watchSilent(f: Factory, refs: readonly PlayRef[], onWatch:
     await Bun.sleep(step);
     watched = watched.filter(still);
   }
-  for (const x of watched) writeAtomic(silentPath(leasePath(f, x.ref)), `${JSON.stringify({ runId: x.lease.runId, pid: x.lease.pid, heartbeatAt: x.lease.heartbeatAt })}\n`);
+  for (const x of watched) {
+    const path = leasePath(f, x.ref);
+    found.set(path, x.lease);
+    try {
+      writeAtomic(silentPath(path), `${JSON.stringify({ runId: x.lease.runId, pid: x.lease.pid, heartbeatAt: x.lease.heartbeatAt })}\n`);
+    } catch {
+      /* a full disk, or a folder this user can't write: the next command watches again, and this one still says it */
+    }
+  }
   return [...known, ...watched];
 }
 
-export const stopCommand = (ref: PlayRef): string => `gw stop ${refString(ref)} --force --comment "<why>"`;
+const stopHere = (ref: PlayRef): string => `gw stop ${refString(ref)} --force --comment "<why>"`;
+/** What ends it from this computer: null when only the computer it is on can, and when nobody can tell which process it is. */
+export const stopCommand = ({ ref, lease }: SilentRun): string | null => (lease.unread || !onThisHost(lease) ? null : stopHere(ref));
 
 /** What is wrong, in a few words: who has the play, and since when it says nothing. */
 export function silentTitle(lease: LeaseInfo, now = Date.now()): string {
   const ahead = Date.parse(lease.heartbeatAt) > now;
-  return `${holderName(lease)} has it and no longer answers: its last sign of life ${ahead ? `is dated ${lease.heartbeatAt}, ahead of this computer's clock` : `was at ${lease.heartbeatAt}`}`;
+  return `${holderName(lease)} has it and no longer answers${lease.unread || onThisHost(lease) ? "" : `, and can only be stopped on ${lease.host}`}: its last sign of life ${ahead ? `is dated ${lease.heartbeatAt}, ahead of this computer's clock` : `was at ${lease.heartbeatAt}`}`;
 }
 
 /** The same with what a person does about it. */
 export function silentMessage({ ref, lease }: SilentRun): string {
   const title = `${silentTitle(lease)}${unsure(lease)}`;
-  if (lease.unread) return `${title}. Make that file readable and run this again. If no gw runs the play, remove the file instead`;
-  const stop = `${stopCommand(ref)}, then gw retry ${refString(ref)}`;
-  return `${title}. Nothing goes on while it has the play. ${onThisHost(lease) ? `To end it and go on: ${stop}` : `To end it and go on, on ${lease.host}: ${stop}`}`;
+  if (lease.unread) return `${title}. Make that file readable and run this again. If no gw runs the play, a person has to look at that file first: the troubleshooting page says how`;
+  const here = onThisHost(lease);
+  const look = `It may still be working: a computer that slept during a Clay call looks the same. Look first${here ? "" : `, on ${lease.host}`}: ps -o stat,etime,args -p ${lease.pid} (T is suspended)`;
+  return `${title}. Nothing else goes on while it has the play. ${look}. If it does nothing, end it${here ? "" : ` there: this can't be done from ${hostName()}. On ${lease.host}`}: ${stopHere(ref)}. That says whether a call to Clay has to be looked at before you go on`;
 }

@@ -427,10 +427,16 @@ function parseLease(text: string): LeaseInfo | null {
   return null;
 }
 
+/** For how long after its last heartbeat a lease's process said it may be quiet, on its own clock; null when it didn't say (an older gw). */
+function saidQuiet(lease: LeaseInfo): number | null {
+  const ms = Date.parse(lease.quietUntil ?? "") - Date.parse(lease.heartbeatAt);
+  return Number.isFinite(ms) ? Math.min(ms, LONGEST_QUIET_MS) : null;
+}
+
 /** Why a lease no longer protects a run (null while it does). Never says a fresh other-host lease is dead. */
 export function leaseExpiry(lease: LeaseInfo, now = Date.now(), ps = true): string | null {
   const beat = Date.parse(lease.heartbeatAt);
-  const silent = !Number.isFinite(beat) || now - beat > STALE_MS;
+  const silent = !Number.isFinite(beat) || now - beat > Math.max(STALE_MS, saidQuiet(lease) ?? 0);
   // On this host the pid is the truth, but only once we know the pid is the same process: a lease from an earlier
   // boot, or one whose pid now belongs to another process, protects nothing.
   if (onThisHost(lease)) {
@@ -465,10 +471,10 @@ export function looksSilent(lease: LeaseInfo, now = Date.now()): boolean {
   if (lease.clearing) return false;
   const beat = Date.parse(lease.heartbeatAt);
   if (!Number.isFinite(beat)) return true;
-  const said = Date.parse(lease.quietUntil ?? "") - beat;
-  const quiet = Number.isFinite(said) ? Math.min(said, LONGEST_QUIET_MS) : LONGEST_QUIET_MS;
+  const said = saidQuiet(lease);
+  const quiet = said ?? LONGEST_QUIET_MS;
   // The clock was set back: how long ago that heartbeat was can't be told, so one before a long call says nothing.
-  if (beat > now + CLOCK_SLACK_MS) return !Number.isFinite(said) || quiet <= STALE_MS;
+  if (beat > now + CLOCK_SLACK_MS) return said === null || quiet <= STALE_MS;
   return now - beat > Math.max(STALE_MS, quiet);
 }
 
@@ -618,7 +624,13 @@ function removeLease(path: string, lease: LeaseInfo): boolean {
     const now = readLeaseFile(path);
     return now && leaseKey(now);
   });
-  if (gone) rmSync(silentPath(path), { force: true });
+  if (gone) {
+    try {
+      rmSync(silentPath(path), { force: true });
+    } catch {
+      /* a note about a heartbeat that is gone says nothing */
+    }
+  }
   return gone;
 }
 

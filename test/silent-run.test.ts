@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { listInbox } from "../src/core/inbox.ts";
-import { acquireLease, HEARTBEAT_MS, hostName, inspectRun, leasePath, type LeaseInfo, looksSilent, readLease, refreshHeld, silentPath, STALE_MS } from "../src/core/lease.ts";
+import { acquireLease, HEARTBEAT_MS, hostName, inspectRun, leaseExpiry, leasePath, type LeaseInfo, looksSilent, readLease, refreshHeld, silentPath, STALE_MS } from "../src/core/lease.ts";
 import { createPlay, loadPlay, playDir, type PlayRef, savePlay } from "../src/core/play.ts";
 import type { PlayWait } from "../src/core/schemas.ts";
 import { watchSilent } from "../src/core/silent.ts";
@@ -110,7 +110,8 @@ for (const [when, at] of [["over 2 minutes old", -5 * MIN], ["in the future", 60
     expect([run.code, run.out]).toEqual([3, ""]);
     expect(run.err).toContain(`Checking whether pid ${pid} on ${hostName()} still answers`);
     expect(run.err).toContain(`gw: acme/p1: pid ${pid} on ${hostName()} has it and no longer answers`);
-    expect(run.err).toContain('To end it and go on: gw stop acme/p1 --force --comment "<why>", then gw retry acme/p1');
+    expect(run.err).toContain(`It may still be working: a computer that slept during a Clay call looks the same. Look first: ps -o stat,etime,args -p ${pid}`);
+    expect(run.err).toContain('If it does nothing, end it: gw stop acme/p1 --force --comment "<why>"');
     // Known now, for as long as that heartbeat stands: no second wait.
     const again = gw("run", "--json");
     expect(again.code).toBe(3);
@@ -183,4 +184,46 @@ test("gw resume: a play whose background process is gone gets another one, and w
   const second = gw("resume");
   expect(second.out).toContain("left acme/p1 (Decompose): goes on by itself: Waiting until 14:05");
   expect(loadPlay(t.f, P).wait!.by).toEqual(w.by);
+});
+
+test("a play on another computer: gw says the stop has to run there, and offers none for here", async () => {
+  t = tempFactory();
+  newPlay();
+  const lease = acquireLease(t.f, P, "r1");
+  if ("busy" in lease) throw new Error("busy");
+  savePlay(t.f, { ...loadPlay(t.f, P), status: "running" });
+  const at = iso(Date.now() + 60 * MIN); // its clock was changed: an old heartbeat would be taken over instead
+  setLease({ host: "studio", heartbeatAt: at, quietUntil: at });
+  const run = gw("run", "--json");
+  expect(run.code).toBe(3);
+  expect(run.err).toContain("can only be stopped on studio");
+  expect(run.err).toContain(`Look first, on studio: ps -o stat,etime,args -p ${process.pid}`);
+  expect(run.err).toContain(`end it there: this can't be done from ${hostName()}. On studio: gw stop acme/p1 --force`);
+  expect(JSON.parse(run.out).notAnswering).toMatchObject([{ next: null }]);
+  const [item] = listInbox(t.f);
+  expect(item!.title).toContain("can only be stopped on studio");
+  expect(item!.next).toBeUndefined();
+});
+
+test("another computer in one long Clay call keeps its play for as long as it said, and no longer", () => {
+  const now = Date.now();
+  const lease = (beat: number, quiet?: number): LeaseInfo => ({ pid: 1, host: "studio", runId: "r", startedAt: iso(now - 60 * MIN), heartbeatAt: iso(now + beat), ...(quiet === undefined ? {} : { quietUntil: iso(now + beat + quiet) }) });
+  expect(leaseExpiry(lease(-9 * MIN, 10.5 * MIN), now)).toBeNull();
+  expect(leaseExpiry(lease(-10.6 * MIN, 10.5 * MIN), now)).toContain("no heartbeat");
+  expect(leaseExpiry(lease(-3 * MIN, 0), now)).toContain("no heartbeat");
+  expect(leaseExpiry(lease(-3 * MIN), now)).toContain("no heartbeat"); // an older gw doesn't say
+  expect(leaseExpiry(lease(-12 * MIN, 600 * MIN), now)).toContain("no heartbeat"); // never longer than a call can take
+});
+
+test("a note that can't be written doesn't fail the command: gw run and gw inbox still name the play", async () => {
+  t = tempFactory();
+  await suspended();
+  setLease({ heartbeatAt: iso(Date.now() - 5 * MIN), quietUntil: iso(Date.now() - 5 * MIN) });
+  mkdirSync(silentPath(leasePath(t.f, P))); // a folder where the note goes
+  const run = gw("run", "--json");
+  expect(run.code).toBe(3);
+  expect(JSON.parse(run.out)).toMatchObject({ results: [], notAnswering: [{ ref: "acme/p1" }] });
+  const inbox = gw("inbox", "--json");
+  expect(inbox.code).toBe(0);
+  expect(JSON.parse(inbox.out)).toMatchObject([{ key: "stopped:acme/p1:silent" }]);
 });

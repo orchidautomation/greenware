@@ -189,7 +189,7 @@ It can't run your real plays (no secret, no Clay logins, no Claude Code login), 
 | `another advance-plays run holds …; skipping` | The last run is still going | Expected; it runs again next slot |
 | `== gw run exited 3` in the log | A play landed `blocked` or `manual` | Expected news: the digest lists it. `gw show <client>/<play>`, then fix and `gw retry` |
 | A play says `interrupted · … stopped partway` (`status: running`, `run.state: stale` in `--json`) | The run was killed (reboot, killed job) | Nothing: the next `gw run` goes on with it. `gw resume` does it now for every such play, `gw retry <client>/<play>` for one |
-| `… has it and no longer answers` in the log, and `gw run` exits 3 | The process that has the play is suspended or hung | Run the `gw stop … --force` it prints, then `gw retry` ([details](/reference/troubleshooting#a-process-has-a-play-and-no-longer-answers)) |
+| `… has it and no longer answers` in the log, and `gw run` exits 3 | The process that has the play is suspended or hung | Look at the process first. If it does nothing, run the `gw stop … --force` it prints, and what that says to do ([details](/reference/troubleshooting#a-process-has-a-play-and-no-longer-answers)) |
 | `gw run <client>/<play>` exits 4 | Another process (Herdr, a detached run, another cron) is running that play | Wait for it: `gw wait <client>/<play>` |
 | `the factory's signing secret (.greenware/secret) is missing` | A fresh clone of the factory repo | Copy the original secret in, or run from the factory's own machine |
 | `state.json was modified outside the engine (signature mismatch)` | A hand edit of `state.json`, or a clone that made its own secret | Never hand-edit play state; put the original secret in place |

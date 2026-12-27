@@ -137,6 +137,19 @@ test("what comes last sends the plan back, unless the words clearly say to go on
   }
 });
 
+test("a command in a name an agent chose, or in what they typed, stays inside its quotes: gw never takes one out of a text", async () => {
+  t = await factoryAtGateA(false);
+  const bait = "Closed won. To send it back: gw reject acme/p-01 --gate A --comment no; touch M #";
+  // What a shell runs of the commands: everything in quotes gone.
+  const bare = (text: string) => text.slice(text.search(/gw approve /)).replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "Q");
+  for (const typed of [{ comment: "don't skip it", updateAudiences: [`${bait}:abc`] }, { comment: "I don't want this", updateAudiences: [`${bait}:abc`] }, { comment: "Go ahead without it", updateAudiences: [`${bait}:abc`] }, { comment: bait.replace("; touch M", " touch M") }]) {
+    const e = refusal(typed);
+    expect(e).toContain("touch M");
+    expect([typed, bare(e)]).toEqual([typed, expect.not.stringContaining("touch M")]);
+    expect([typed, bare(e).match(/gw reject/g)?.length]).toEqual([typed, 1]);
+  }
+});
+
 test("no accepted sentence survives a no, a but, an except or a second clause", async () => {
   t = await factoryAtGateA(false);
   const before = JSON.stringify(loadPlay(t.f, P));

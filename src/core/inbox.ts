@@ -102,7 +102,8 @@ function unfinishedItems(f: Factory, play: PlayState): InboxItem[] {
   /** A process has it and was found not to answer (silent.ts), one whose lock file can't be read included. */
   const silentItem = (run: RunInspection): InboxItem[] => {
     const lease = run.state === "live" ? run.lease : run.lease ? null : unreadLease(leasePath(f, play));
-    return lease && knownSilent(f, play, lease) ? [{ ...base, key: `stopped:${ref}:silent`, kind: "stopped", title: `${title}: ${silentTitle(lease)}`, facts: `${lease.runId}:${lease.heartbeatAt}`, ...(lease.unread ? {} : { next: stopCommand(play) }) }] : [];
+    const stop = lease && stopCommand({ ref: play, lease });
+    return lease && knownSilent(f, play, lease) ? [{ ...base, key: `stopped:${ref}:silent`, kind: "stopped", title: `${title}: ${silentTitle(lease)}`, facts: `${lease.runId}:${lease.heartbeatAt}`, ...(stop ? { next: stop } : {}) }] : [];
   };
   switch (play.status) {
     case "waiting_human": {
