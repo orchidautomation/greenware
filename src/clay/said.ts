@@ -14,6 +14,7 @@ import { canonical, keyedHash } from "../core/integrity.ts";
 import { isPublishCall, type LedgerCall, ledgerPath, type LedgerResolution, type LedgerStart, readLedger, type SentCall } from "../core/ledger.ts";
 import { type PlayRef, refString } from "../core/play.ts";
 import type { PlayState } from "../core/schemas.ts";
+import { notOurs } from "./answers.ts";
 import { classify } from "./classes.ts";
 import { canBeMadeBy, confirmable, type Found, likeliest } from "./made-by.ts";
 import type { FactoryResource, ResourceKind } from "./resources.ts";
@@ -85,13 +86,14 @@ function leftBehind(c: Sending): string[] {
 const rowForm = (r: Record<string, unknown>): string =>
   r.recordId !== undefined ? canonical(["record", String(r.recordId)]) : canonical(["inputs", r.inputs ?? {}]);
 
-/** The workflows and audiences a call names anywhere: in its words, its input, or a file it sends. */
-function idsNamed(c: Sending): string[] {
+/** What a call names anywhere, in its words, its input, or a file it sends: workflows, audiences, and anything of the registry (`known`). */
+function idsNamed(c: Sending, known: string[]): string[] {
   const texts = [c.stdin ?? "", ...c.parts.flatMap((x) => {
     const value = "word" in x ? x.word : (x.value ?? "");
     return "flag" in x && c.isFile(x.flag) && existsSync(value) ? [readFileSync(value, "utf8")] : [value];
   })];
-  return [...new Set(texts.flatMap((t) => t.match(/(?<![A-Za-z0-9])(?:wf|audseg|aud)_[A-Za-z0-9_-]+/g) ?? []))];
+  const whole = (t: string, id: string) => t.split(id).some((after, i, all) => i > 0 && !/^[\w-]/.test(after) && !/[A-Za-z0-9]$/.test(all[i - 1]!));
+  return [...new Set([...texts.flatMap((t) => t.match(/(?<![A-Za-z0-9])(?:wf|audseg|aud)_[A-Za-z0-9_-]+/g) ?? []), ...known.filter((id) => id && texts.some((t) => whole(t, id)))])];
 }
 const usesHash = (root: string, callId: string, id: string): string | null => keyedHash(root, `${callId}\nnames ${id}`);
 /** Whether a call named this id. Null when that can't be told: it held something the ledger leaves out, and no hashes of this factory's secret. */
@@ -102,12 +104,12 @@ export function namesId(root: string, c: LedgerCall | LedgerStart, id: string): 
 }
 
 /** For a call's started line: hashes to know the same call again by, and to find in Clay what it leaves. Nothing without the factory's secret. */
-export function sentCall(root: string, callId: string, c: Sending): { sent?: SentCall } {
+export function sentCall(root: string, callId: string, c: Sending, known: string[] = []): { sent?: SentCall } {
   const key = keyName(root);
   if (!key) return {};
   const hash = (what: string) => keyedHash(root, `${callId}\n${what}`)!;
   const left = leftBehind(c).map(hash);
-  return { sent: { key, call: hash(changeOf(c.path, c.parts, c.stdin, c.isFile)), ids: idsNamed(c).map((id) => usesHash(root, callId, id)!), ...(left.length ? { left } : {}) } };
+  return { sent: { key, call: hash(changeOf(c.path, c.parts, c.stdin, c.isFile)), ids: idsNamed(c, known).map((id) => usesHash(root, callId, id)!), ...(left.length ? { left } : {}) } };
 }
 
 const HIDDEN = /\[hidden-by-greenware[:\]]|\[test rows\]/;
@@ -209,7 +211,7 @@ export const unreadWords = (s: Extract<Shown, { state: "unread" }>): string => (
 export type Shown =
   /** `own`: Clay's answer to the call itself named it. */
   | { state: "seen"; ids: string[]; found?: Found; own?: true }
-  /** `older`: of that name, but there before the call, so not what it made. */
+  /** `older`: of that name, but there before the call, or a person said that it isn't the play's. */
   | { state: "none"; older?: Found[] }
   /** Several, or one that Greenware may not take for it by itself. */
   | { state: "several"; ids: string[]; found?: Found[] }
@@ -256,6 +258,7 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
     // One that this very call made and gw registered, just before it was cut off.
     if (own.length === 1 && rows.some((r) => r.id === own[0]!.id)) return { state: "seen", ids: [own[0]!.id], own: true };
     const others = new Set(clay.owned.filter((r) => r.kind === kind && !r.pending && r.fromCall !== c.callId).map((r) => r.id));
+    const refused = notOurs(f, c.play!.split("/")[0]!, { kind, name, play: c.play, call: c.callId }).ids;
     const { use, note } = c.resolution;
     const noted = use ? [use] : notedIds(note, kind === "workflow" ? ["wf"] : ["aud", "audseg"]);
     const found: Found[] = [];
@@ -266,12 +269,13 @@ export function lookFor(f: Factory, c: SaidCall, clay: ClayReads): Shown {
       const j = canBeMadeBy({ kind, row: r, since: sentAt(c), until: endedBy(c), read: clay.json });
       if ("unread" in j) return unread(clay, j.unread);
       if (others.has(r.id)) j.found.why = "another play's";
+      else if (refused.has(r.id)) j.found.why = "said not ours";
       else if (isNoted && (use ? named(r) === false : !named(r)) && (!j.found.why || confirmable(j.found.why))) j.found.why = "another name";
       // The person confirmed this very id, so only what they alone can tell stops counting.
       else if (use && confirmable(j.found.why)) j.found.why = undefined;
       found.push(j.found);
     }
-    const could = found.filter((x) => x.why !== "older");
+    const could = found.filter((x) => x.why !== "older" && (x.why !== "said not ours" || noted.includes(x.id)));
     if (!could.length) return { state: "none", ...(found.length ? { older: found } : {}) };
     const picked = noted.length ? found.filter((x) => noted.includes(x.id)) : likeliest(could);
     if (picked.length === 1 && !picked[0]!.why) return { state: "seen", ids: [picked[0]!.id], found: picked[0]! };
