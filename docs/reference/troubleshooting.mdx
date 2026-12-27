@@ -2302,6 +2302,18 @@ Then gw retry acme/news-lookalikes-01.
 
 The `greenware` Claude Code plugin denied a write to an engine file (see [the Claude Code guide](/guides/claude-code#engine-files-are-off-limits)). Nothing was changed. Use the command it names. Reading the file, copying it elsewhere and running `gw` are still allowed.
 
+### "If you have none, say so: type "We have no past results""
+
+```txt
+gw: Nothing was approved: "We can't share this" isn't a plain yes, and approving starts Build right away. A yes here also covers this:
+Approving also accepts:
+  no gold data: A2: provide gold/closed_won.csv …. Verify can't prove it, and Gate B asks you for a reason
+This plan would check itself against a list of past results (A2), and none is on file. If you have none, say so: type "We have no past results". …
+If your words say why there are no past results to check the play against, this goes ahead without them: gw approve acme/lookalikes-01 --gate A --waive-gold "We can't share this" --expect 4bdb7d13…
+```
+
+The plan would check itself against past results, and the client has none on file. Greenware takes a plain "We have no past results" at its word. Other wording could be about something else, or an objection to the plan, so it approves nothing. In the popup or on the board, type that sentence, or `approve` on its own. In a terminal, run the last command: it keeps your words as the reason. If you meant something else, send the plan back with the `gw reject` command in the message.
+
 ### "Gate A needs gold data"
 
 ```txt

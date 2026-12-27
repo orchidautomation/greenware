@@ -18,7 +18,7 @@ import { printable } from "../core/printable.ts";
 import { oneLine } from "../core/reasons.ts";
 import { stoppedOn } from "../core/checks.ts";
 import { nowIso } from "../core/fsutil.ts";
-import { inspectRun, knownPid } from "../core/lease.ts";
+import { holderName, inspectRun, knownPid } from "../core/lease.ts";
 import { heldFor, heldLine, heldPlay, heldPlays, inOnePass, isHeld, releaseHold, settleLines, unfinishedMove } from "../core/hold.ts";
 import { boundTo, nextStep } from "../core/next.ts";
 import { onboardClient, pinWorkspace } from "../core/onboard.ts";
@@ -1192,8 +1192,19 @@ async function main(argv: string[], io: Io): Promise<number> {
       if (detach) throw new UsageError("--detach needs a play: gw run <client>/<play> --detach (gw run without one runs every ready play here)");
       // Also what goes on by itself (a wait that is over, a login that works again, a run whose process died, wait-out.ts),
       // and what a kill left half-way at a gate or at Clarify (pick-up.ts).
-      const ready = listPlays(f).filter((x) => sound(x) && (goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x))));
-      if (!ready.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
+      const plays = listPlays(f).filter(sound);
+      const ready = plays.filter((x) => goesOnByItself(f, x) || (!pendingWait(x) && goesOnInTime(f, x)));
+      /** The plays another gw has in hand: said, and no failure, so a scheduled gw run beside others ends well. Not in `results`, which is what this run did. */
+      const alreadyRunning: { ref: string; lease: Omit<PlayBusyError["lease"], "pid"> & { pid: number | null } }[] = [];
+      const leave = (x: PlayRef, lease: PlayBusyError["lease"]) => {
+        if (!io.json) io.print(`${refString(x)} is already being run by ${holderName(lease)}, so this gw run leaves it alone.`);
+        alreadyRunning.push({ ref: refString(x), lease: { ...lease, pid: knownPid(lease.pid) } });
+      };
+      for (const x of plays.filter((p) => p.status === "running" && !ready.includes(p) && !isHeld(p))) {
+        const run = inspectRun(f, x);
+        if (run.state === "live" && run.lease) leave(x, run.lease);
+      }
+      if (!ready.length && !alreadyRunning.length && !held.length && !damaged.length && !io.json) io.print("No ready plays.");
       // Every ready play runs, whatever the others do; the exit code is the worst of them.
       const results: Record<string, unknown>[] = missed("ready");
       let code = results.length ? 3 : 0;
@@ -1207,7 +1218,6 @@ async function main(argv: string[], io: Io): Promise<number> {
       for (const x of ready) {
         const t0 = nowIso();
         // Nobody told gw to start this one: it goes on only if it still would once this process holds it.
-        const unasked = pendingWait(x) !== undefined || x.status !== "ready";
         try {
           // The other plays don't sit its waits out: one is left to the background below.
           const play = await runHere(f, x, { onWait: "return", ...(pendingWait(x) !== undefined || x.status === "running" ? { mayGoOn: stillGoesOn(f) } : {}) });
@@ -1217,7 +1227,10 @@ async function main(argv: string[], io: Io): Promise<number> {
           code = worse(code, r.code);
         } catch (e) {
           // Another process took it up first: nothing is wrong.
-          if (e instanceof PlayBusyError && unasked) continue;
+          if (e instanceof PlayBusyError) {
+            leave(x, e.lease);
+            continue;
+          }
           failed(x, e);
         }
       }
@@ -1231,7 +1244,7 @@ async function main(argv: string[], io: Io): Promise<number> {
         }
       }
       sayHeld();
-      if (io.json) io.emit({ command: "run", results, held, ...(damaged.length ? { damaged } : {}) });
+      if (io.json) io.emit({ command: "run", results, held, ...(alreadyRunning.length ? { alreadyRunning } : {}), ...(damaged.length ? { damaged } : {}) });
       return code;
     }
     case "wait": {
