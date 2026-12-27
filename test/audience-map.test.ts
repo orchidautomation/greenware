@@ -467,7 +467,7 @@ describe("keeping it true", () => {
     clay.edit((w) => { w.down = true; });
     await recheckAudienceMap(f, "acme");
     expect(entry(f, "customers")).toMatchObject({ state: "confirmed", flag: { kind: "unread", says: "it couldn't be read just now (Clay can't be reached just now)" } });
-    expect(audienceMapWarnings(map(f))).toContain("Never contact: it couldn't be read just now (Clay can't be reached just now)");
+    expect(audienceMapWarnings(map(f))).toContain("Never contact: couldn't check it just now (Clay can't be reached just now), so it stands as it was");
     expect(await part.collect(f, loadClient(f, "acme"))).toEqual(["Clay can't be reached just now"]);
     clay.edit((w) => { w.down = false; });
     await part.collect(f, loadClient(f, "acme"));
