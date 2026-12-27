@@ -340,7 +340,7 @@ async function runsHidden<T>(step: Pick<ListStep, "code">, stage: string, run: (
 }
 /** No test may run a step that sends, or that may (test-guard.ts), so Verify's rows run on one in its place that does nothing. */
 async function withoutSending<T>(run: () => Promise<T>): Promise<T> {
-  const sends = (n: TwinNode) => (n.id === "nd_fit" && n.nodeType !== "code") || (n.id === "nd_odd" && JSON.stringify(n.tools ?? []).includes("add-lead-to-campaign"));
+  const sends = (n: TwinNode) => (n.id === "nd_fit" && !["code", "conditional"].includes(n.nodeType)) || (n.id === "nd_odd" && JSON.stringify(n.tools ?? []).includes("add-lead-to-campaign"));
   const was = new Map<string, TwinNode>();
   editTwin(f, (s) => {
     for (const w of Object.values(s.workflows)) w.nodes = w.nodes.map((n) => (sends(n) ? (was.set(n.id, n), { id: n.id, name: n.name, nodeType: "code", inputSchema: {}, outputSchema: {}, code: "def handler(context):\n    return {}\n", incomingEdges: n.incomingEdges }) : n));
