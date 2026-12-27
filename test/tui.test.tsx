@@ -73,6 +73,11 @@ test("the board renders plays × stages, and approving a gate with `a` advances 
   // One key never approves: the confirm step shows what is being approved and waits for the word.
   await untilRendered(s, () => s.captureCharFrame().includes("Type approve to confirm"));
   expect(loadPlay(t.f, p).stage).toBe("gate_a");
+  // The review is longer than this screen: it is read to its end before the word counts.
+  for (let i = 0; i < 5; i++) {
+    s.mockInput.pressKey("\x1b[6~");
+    await s.renderOnce();
+  }
   await s.mockInput.typeText("approve");
   await s.renderOnce();
   s.mockInput.pressEnter();
