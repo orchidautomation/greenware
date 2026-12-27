@@ -60,6 +60,54 @@ describe("typing a correction and then no saves nothing", () => {
   });
 });
 
+describe("in setup, a correction gw can't show the result of yet", () => {
+  const loose = () => { mkdirSync(file("signin"), { recursive: true }); writeFileSync(file("signin/token"), "a login"); const was = readFileSync(file("client.yaml"), "utf8"); writeFileSync(file("client.yaml"), `${was.replace(/^clayConfigHome:.*\n/m, "")}clayConfigHome: .\n`); return () => writeFileSync(file("client.yaml"), was); };
+  const review = async (answers: Array<string | null | (() => string)>) => {
+    const said: string[] = [];
+    const asked: string[] = [];
+    const done = await reviewSheet(t.f, "acme", async (q) => { asked.push(q); const x = answers.shift() ?? null; return typeof x === "function" ? x() : x; }, (l) => said.push(l));
+    return { done, asked, said: said.join(" ").replace(/\s+/g, " ") };
+  };
+  const rule = () => loadStandards(t.f, "acme").find((s) => s.key === "persona.default")!.rule;
+  beforeEach(async () => { setStandard(t.f, "acme", { key: "persona.default", rule: "VP Sales" }); await collectSheet(t.f, "acme"); });
+
+  test("is kept, and Enter approves nothing while it waits", async () => {
+    loose();
+    const { done, asked, said } = await review(["persona.default=CFO", "", "", "n"]);
+    expect(done).toBe(false);
+    expect(asked.slice(1)).toEqual(Array(3).fill("Press Enter to try it again, type drop to leave it out, or fix a line › "));
+    expect(said).toContain("Kept, but nothing can be approved yet: gw can't show what 1 correction would save. clients/acme/client.yaml keeps the client's Clay login among its other files");
+    expect(said).toContain("persona.default=CFO");
+    expect(said.replaceAll(" \\", "")).toContain('--correct "persona.default=CFO"');
+    expect([existsSync(file("sheet-approvals.jsonl")), rule()]).toEqual([false, "VP Sales"]);
+  });
+  test("is tried again on Enter, and saved once it can be shown", async () => {
+    const fix = loose();
+    const { done, said } = await review(["persona.default=CFO", () => { fix(); return ""; }, ""]);
+    expect(said).toContain("On Enter this will be saved");
+    expect([done, rule()]).toEqual([true, "CFO"]);
+  });
+  test("is left out only when the person says so, and typing the line again replaces it", async () => {
+    loose();
+    const { done, said } = await review(["persona.default=CFO", "persona.default=COO", "drop", ""]);
+    expect(said).toContain("Left out: persona.default=COO ");
+    expect([done, rule()]).toEqual([true, "VP Sales"]);
+  });
+  test("a line that is wrong is refused, not kept, and so is a password before anything repeats it", async () => {
+    loose();
+    const { said } = await review(["nonsense", `persona.default=Use the password: Hunter2-goodbye`, "n"]);
+    expect(said).toContain("a correction names a line of the sheet");
+    expect(said).not.toContain("Kept, but");
+    expect(said.slice(said.lastIndexOf("Not taken"))).not.toContain("Hunter2");
+  });
+  test("an Enter right after a refused line asks once more before it approves the page without it", async () => {
+    const first = await review(["persona.default=<what is right>", "", null]);
+    expect(first.said).toContain("What you typed last wasn't taken");
+    expect([first.done, existsSync(file("sheet-approvals.jsonl"))]).toEqual([false, false]);
+    expect((await review(["persona.default=<what is right>", "", ""])).done).toBe(true);
+  });
+});
+
 test("the copy holds what links point to, and never a login, a link to nothing or a folder inside itself", () => {
   mkdirSync(join(elsewhere, "lists"));
   writeFileSync(join(elsewhere, "lists", "one.csv"), "a.example");

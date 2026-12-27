@@ -140,8 +140,8 @@ describe("approving", () => {
     const parts = [icp(), broken, unreadable];
     await collectSheet(t.f, "acme", { parts });
     const sheet = buildSheet(t.f, "acme", parts);
-    expect(sheet.gaps).toEqual([{ id: "audiences", title: "What its audiences mean", why: "Clay timed out" }, { id: "reps", title: "Its reps", why: "reps.json line 3 isn't JSON" }]);
-    expect(sheetLines(sheet, 80).join("\n")).toContain("Not known\n  What its audiences mean: Clay timed out");
+    expect(sheet.gaps).toEqual([{ id: "audiences", title: "What its audiences mean", why: "couldn't read it: Clay timed out" }, { id: "reps", title: "Its reps", why: "reps.json line 3 isn't JSON" }]);
+    expect(sheetLines(sheet, 80).join("\n")).toContain("Not known\n  What its audiences mean: couldn't read it: Clay timed out");
     expect(approveSheet(t.f, "acme", { parts, expect: sheet.hash })).toMatchObject({ kind: "approved" });
     expect(broken.accepted).toEqual([]);
   });
@@ -346,6 +346,17 @@ describe("gw client sheet, approve and refresh", () => {
     const again = gw("client", "refresh", "acme");
     expect(again.out).toContain("Nothing changed on the client's sheet since dana approved it");
     expect(again.out).not.toContain("next:");
+
+    // A count against a line that was approved without it is printed, though the line reads the same.
+    writeFileSync(join(clientDir(t.f, "acme"), "fields.yaml"), "fields:\n  customer:\n    entityType: companies\n    id: audf_customer\n    name: Active Customer\n    dataType: boolean\n");
+    const mapped = /--expect (\w+)/.exec(gw("client", "sheet", "acme").out)![1]!;
+    expect(gw("client", "approve", "acme", "--expect", mapped).code).toBe(0);
+    const log = join(clientDir(t.f, "acme"), "sheet-approvals.jsonl");
+    writeFileSync(log, readFileSync(log, "utf8").replace(/,"against":\[[^\]]*\]/g, ""));
+    const grown = gw("client", "refresh", "acme").out;
+    expect(grown).not.toContain("Nothing changed");
+    expect(grown).toContain("  fields.customer_value\n    was: nothing\n    now: off for 2 of 2 companies with a closed-won deal\n");
+    expect(grown).toMatch(/next: gw client approve acme --expect \w+\n/);
 
     const json = JSON.parse(gw("client", "sheet", "acme", "--json").out);
     expect(json).toMatchObject({ client: "acme", approved: { by: "dana", current: true }, next: null, approve: `gw client approve acme --expect ${json.hash}` });

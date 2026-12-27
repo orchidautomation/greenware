@@ -241,6 +241,10 @@ export async function runStart(deps: StartDeps = {}): Promise<number> {
       const { reviewSheet } = await import("./client-sheet.ts");
       log("");
       if (!(await reviewSheet(f, cid, (q) => r.question(`  ${q}`), log))) return finish(log, `gw client sheet ${cid}`, cid);
+    } else {
+      const { unapprovedLine } = await import("./client-sheet.ts");
+      const line = unapprovedLine(f, cid);
+      if (line) log(dim(`  · ${line}`));
     }
     const readiness = clientReadiness(f, cid);
     if (!readiness.ready) {

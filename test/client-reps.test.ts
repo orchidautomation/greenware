@@ -232,11 +232,11 @@ test("the sheet: a yes confirms the proposals, a correction replaces one, and a 
 test("the sheet: the recommended answer records nobody as gone, so the next play asks again", async () => {
   await repsPart.collect(t.f, loadClient(t.f, "acme"));
   const ask = repsPart.section(t.f, "acme")!.facts.find((x) => x.key === RILEY)!.ask!;
-  repsPart.accept(t.f, "acme", { [RILEY]: ask.recommended }, "dana");
+  repsPart.accept(t.f, "acme", { [RILEY]: ask.recommended! }, "dana");
   expect(reps()).toEqual([]);
   expect(unknownOwners(loadReps(t.f, "acme")).map((o) => o.ownerId)).toContain(RILEY);
   say([RILEY, "Riley Novak, riley@acme.example"], [SAM, "left"]);
-  repsPart.accept(t.f, "acme", { [SAM]: repsPart.section(t.f, "acme")!.facts.find((x) => x.key === SAM)!.ask!.recommended }, "dana");
+  repsPart.accept(t.f, "acme", { [SAM]: repsPart.section(t.f, "acme")!.facts.find((x) => x.key === SAM)!.ask!.recommended! }, "dana");
   expect(reps().map((r) => [r.ownerId, r.status])).toEqual([[RILEY, "active"], [SAM, "left"]]);
 });
 

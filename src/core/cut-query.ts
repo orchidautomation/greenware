@@ -14,14 +14,16 @@ export type Condition =
   | { kind: "exists"; entity: Scope; of: Condition | null }
   | Test;
 
-/** One comparison of a field. */
-export type Test =
-  /** `as`: how the query writes it, when that isn't what was read (`opted_out = true` as the value "true"). */
+/** One comparison of a field. `said`: how the query writes one that also holds a "not" (`industry is not null`), which is a `not` around the test here. */
+export type Test = { said?: string } & (
+  /** `as`: how the query writes it, when that isn't a text compared (`dnc = 1`, or `opted_out = true` read as the value "true"). */
   | { kind: "in"; path: string; values: string[]; as?: string }
   | { kind: "null"; path: string }
-  | { kind: "flag"; path: string; on: boolean }
+  /** `bare`: the query has the name alone, with nothing to compare it with. */
+  | { kind: "flag"; path: string; on: boolean; bare?: boolean }
   /** Something this reader doesn't know, with the fields it mentions. */
-  | { kind: "unsure"; paths: string[]; text: string };
+  | { kind: "unsure"; paths: string[]; text: string }
+);
 
 /** Whose fields a bare name is: one of the client's records, `other` (a signal), or null when the text doesn't say. */
 export type Scope = FieldEntity | "other" | null;
@@ -107,6 +109,8 @@ export function readCut(query: string): Cut | null {
     return of.length === 1 ? of[0]! : { kind, of };
   };
   const literal = (): string | null => (all[i]?.kind === "text" || all[i]?.kind === "number" ? all[i++]!.text : null);
+  /** A number as the query writes it, without the quotes a text has. */
+  const numbers = (from: number, text: string): { as?: string } => (all.slice(from, i).some((t) => t.kind === "number") ? { as: text } : {});
   const list = (): string[] | null => {
     if (all[i]?.kind !== "(") return null;
     i++;
@@ -120,16 +124,17 @@ export function readCut(query: string): Cut | null {
     }
   };
   /** `path = …` and its kin, or null for anything else. */
-  const test = (path: string): Condition | null => {
-    if (ends()) return { kind: "flag", path, on: true };
+  const test = (path: string, start: number): Condition | null => {
+    if (ends()) return { kind: "flag", path, on: true, bare: true };
     let not = false;
-    const wrap = (c: Condition): Condition => (not ? { kind: "not", of: c } : c);
+    const wrap = (c: Test): Condition => (not ? { kind: "not", of: { ...c, said: query.slice(all[start]!.at, all[i]?.at ?? query.length).replace(/\s+/g, " ").trim() } } : c);
     if (is(i, "not") || is(i, "in")) {
       if (is(i, "not")) { not = true; i++; }
       if (!is(i, "in")) return null;
       i++;
+      const at = i;
       const values = list();
-      return values && wrap({ kind: "in", path, values });
+      return values && wrap({ kind: "in", path, values, ...numbers(at, `${path} in (${values.join(", ")})`) });
     }
     if (is(i, "is")) {
       i++;
@@ -138,8 +143,9 @@ export function readCut(query: string): Cut | null {
     else return null;
     if (is(i, "null")) { i++; return wrap({ kind: "null", path }); }
     if (is(i, "true") || is(i, "false")) return wrap({ kind: "flag", path, on: is(i++, "true") });
+    const at = i;
     const value = literal();
-    return value === null ? null : wrap({ kind: "in", path, values: [value] });
+    return value === null ? null : wrap({ kind: "in", path, values: [value], ...numbers(at, `${path} = ${value}`) });
   };
   const one = (): Condition => {
     const start = i;
@@ -161,7 +167,7 @@ export function readCut(query: string): Cut | null {
             if (all[i]?.kind === ")") { i++; if (ends()) return { kind: "exists", entity: entityOf(base), of }; }
           }
         } else {
-          const c = test(t.text);
+          const c = test(t.text, start);
           if (c && ends()) return c;
         }
       }
@@ -252,6 +258,30 @@ export function testsThrough(c: Condition, entity: Scope, negated = false): Arra
 
 /** The conditions that must all hold: `a and (b and c)` is three. */
 export const conjuncts = (c: Condition): Condition[] => (c.kind === "and" ? c.of.flatMap(conjuncts) : [c]);
+
+/** What a condition asks, whatever the order it is written in. */
+function gist(c: Condition): string {
+  switch (c.kind) {
+    case "and":
+    case "or": return JSON.stringify([c.kind, ...new Set(c.of.map(gist))].sort());
+    case "not": return JSON.stringify(["not", gist(c.of)]);
+    case "exists": return JSON.stringify(["exists", c.entity, c.of && gist(c.of)]);
+    case "in": return JSON.stringify(["in", c.path, ...[...new Set(c.values)].sort()]);
+    case "unsure": return JSON.stringify(["unsure", c.text.replace(/\s+/g, " ")]);
+    default: return JSON.stringify([c.kind, c.path, c.kind === "flag" && c.on]);
+  }
+}
+
+/** The same condition with each `exists` that is written twice about one record made one object, so that it is read as one condition. */
+export function shared(c: Condition, seen = new Map<string, Condition>()): Condition {
+  if (c.kind === "and" || c.kind === "or") return { kind: c.kind, of: c.of.map((x) => shared(x, seen)) };
+  if (c.kind === "not") return { kind: "not", of: shared(c.of, seen) };
+  if (c.kind !== "exists") return c;
+  const key = gist(c);
+  const one = seen.get(key) ?? { ...c, of: c.of && shared(c.of) };
+  seen.set(key, one);
+  return one;
+}
 
 /** Every `exists` in a condition, however deep. */
 export function existsIn(c: Condition | null): Array<Extract<Condition, { kind: "exists" }>> {

@@ -58,13 +58,16 @@ export function clearOldCopies(f: Factory): void {
   }
 }
 
+/** The client's folder can't be copied, so what a yes would save can't be shown. It says nothing about the words a person typed. */
+export class CopyError extends FactoryError {}
+
 /** Runs `work` on a copy of the client, which is gone afterwards. `parts`: folders of this machine's notes under `.greenware` that it reads. */
 export function onCopy<T>(f: Factory, clientId: string, parts: readonly string[], work: (copy: Factory) => T): T {
   clearOldCopies(f);
   const from = realpathSync(clientDir(f, clientId));
   const home = clayConfigHome(f, loadClient(f, clientId));
   const login = real(home) ?? home;
-  if (within(from, login)) throw new FactoryError(`clients/${clientId}/client.yaml keeps the client's Clay login among its other files (clayConfigHome), so gw can't work on a copy of them. Give the login a folder of its own, such as .clay, and sign in again.`);
+  if (within(from, login)) throw new CopyError(`clients/${clientId}/client.yaml keeps the client's Clay login among its other files (clayConfigHome), so gw can't work on a copy of them. Give the login a folder of its own, such as .clay, and sign in again.`);
   const scratch = join(f.root, ".greenware");
   mkdirSync(scratch, { recursive: true });
   const root = realpathSync(mkdtempSync(join(scratch, `preview-${process.pid}-`)));

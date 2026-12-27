@@ -8,6 +8,14 @@ import type { ClientConfig } from "./schemas.ts";
  * client's folder, so a fact has one home and the sheet only shows it.
  */
 
+/** One count that speaks against a line. `what` names it from one reading to the next, and `count` is how many records it is about. */
+export interface Against {
+  what: string;
+  count: number;
+  /** `off for 12 of 40 companies with a closed-won deal` */
+  says: string;
+}
+
 /** `confirmed`: a person said yes. `proposed`: a guess with evidence. `gap`: it couldn't be read, and counts as nothing. */
 export type FactState = "confirmed" | "proposed" | "gap";
 
@@ -32,6 +40,8 @@ export interface SheetFact {
    * client leaves out, or that a person has to act on.
    */
   detail?: boolean;
+  /** What gw counted that speaks against the line, as the evidence has it too. The page shows it whatever the line's standing. */
+  against?: Against[];
   /** The rest of a list the line shortens: every value a field holds, with its count. `--all` shows it, and the page's code covers it. */
   rest?: string;
   /**
@@ -39,8 +49,11 @@ export interface SheetFact {
    * words, so the page's code covers them and a change to them is a change.
    */
   words?: string;
-  /** The one question it needs, when the evidence disagrees with what was stated. `words`: as above, for an option that isn't shown word for word. */
-  ask?: { question: string; options: string[]; recommended: string; words?: string };
+  /**
+   * The one question it needs, when the evidence disagrees with what was stated. Without `recommended`, nothing is
+   * approved until a person has picked an option. `words`: as above, for an option that isn't shown word for word.
+   */
+  ask?: { question: string; options: string[]; recommended?: string; words?: string };
 }
 
 /**
@@ -103,6 +116,10 @@ export interface ClientPart {
    * approved on the old counts.
    */
   rereads?: readonly string[];
+  /** More of them, by what was typed: the keys whose correction makes counts of this page out of date (which stages are won, for a customer field). */
+  rereadsFor?(shown: SheetSection, corrections: Record<string, string>): string[];
+  /** Whether what was read no longer covers what the client's files name (another field mapped since), so the page reads it again first. */
+  stale?(f: Factory, clientId: string): boolean;
   /** Standards this part writes itself (`icp.company.default`). The rules never adopt or show research's proposal for one. */
   standards?: readonly string[];
   /** The part checks what was approved itself: the page passes back the `hash` of the section it showed, as `corrections.expect`. */
