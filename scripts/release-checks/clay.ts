@@ -153,6 +153,9 @@ export class Clay {
   known: string[] = [];
   workspace = "";
   timeout = 60_000;
+  /** How often whoami is asked again after a network error, a timeout or a rate limit, and after how long. */
+  retries = 2;
+  pause = 1_000;
   /** Things Clay never listed, which the person looked for in Clay and didn't see. */
   looked = 0;
   /** How many commands were sent for a check, answered or not. */
@@ -179,9 +182,14 @@ export class Clay {
     return { exitCode: r.exitCode, error: { code: /^[\w.-]{1,60}$/.test(String(e?.code)) ? String(e!.code) : "no_code", message: String(e?.message ?? (r.stderr.trim() || "no message")), ...(e?.details === undefined ? {} : { details: e.details }) } };
   }
 
-  /** The workspace this login opens now. */
+  /** The workspace this login opens now. One lost answer doesn't end the part: it only reads, so it is asked again, twice at most. */
   whoami(): { id: string; name: string; role: string; words: string[] } {
-    const a = this.send(["whoami"]);
+    let a = this.send(["whoami"]);
+    for (let again = 0; again < this.retries && [4, 5, 81].includes(a.exitCode); again++) {
+      const { retryAfter } = obj(a.error?.details);
+      Bun.sleepSync(typeof retryAfter === "number" ? Math.min(Math.max(retryAfter * 1_000, this.pause), 30_000) : this.pause);
+      a = this.send(["whoami"]);
+    }
     const j = a.json as { user?: { name?: string; email?: string; role?: string }; workspace?: { id?: string; name?: string } } | undefined;
     if (a.exitCode !== 0 || !j?.workspace?.id) throw new StopPart(`Clay didn't say which workspace this login opens (${said(a)}). ${next(a)}`);
     const words = [j.user?.name, j.user?.email, ...(j.user?.name ?? "").split(/\s+/), j.workspace.name, String(j.workspace.id)];
@@ -200,7 +208,7 @@ export class Clay {
     this.beforeSend();
     const a = this.send(args);
     if (!o.quiet) {
-      const answer = kept(a, [...this.known, ...(o.hide ?? [])], { ...o, screen: true });
+      const answer = kept(a, this.known, { ...o, screen: true });
       ran.push({ command: saved(args), exitCode: a.exitCode, answer: kept(a, this.known, o) });
       this.io.say(`    exit ${a.exitCode}  ${answer.length > 300 ? `${answer.slice(0, 300)} …` : answer}`);
     }

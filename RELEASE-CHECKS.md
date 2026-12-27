@@ -71,7 +71,7 @@ bun scripts/release-checks.ts c --client release-test
 4. It sometimes waits a minute, until Clay's charge for a run is final.
 5. **The clean-up needs a last `yes`.** It removes only what the script made.
 
-**You'll see** `✓ C9 pass` at the end: every workflow it made is deleted. Clay keeps two things out of sight that start nothing: the test audience, archived, and the approval requests, all decided or denied.
+**You'll see** `✓ C9 pass` at the end: every workflow it made is deleted. Clay keeps two things out of sight that start nothing: the test audience, archived, and the approval requests this script knows of, all decided or denied.
 
 ## 5. Hand over the results
 
@@ -79,10 +79,11 @@ bun scripts/release-checks.ts c --client release-test
 bun scripts/release-checks.ts show
 ```
 
-**You'll see** every check as pass, fail or "couldn't tell". "Couldn't tell" isn't a pass: it says why, and what to do next.
+**You'll see** every check as pass, fail or "couldn't tell". "Couldn't tell" isn't a pass: it says why, and what to do next. Under B12 is what live Clay does with a dropdown.
 **If it says results are from another commit,** run those steps again.
 
 Give `.agent-artifacts/release-checks/results.json` to an agent. Names, emails, ids, keys, row data and Clay's own sentences are left out of it.
+**Hand over that file, not the screen:** the screen shows field ids and the workspace's name.
 
 ## If something goes wrong
 

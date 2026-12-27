@@ -62,7 +62,7 @@ export const CHECKS_C = {
     otherwise: "Make simulated Clay hand the item on the same way (repeated in src/clay/twin-runs.ts), and have plans filter failed items out in the step after the Repeat.",
   },
   cleanup: {
-    id: "C9", title: "Everything this script made is gone", settles: "No workflow of Part C is left in the workspace, its audience is archived, and nobody can approve one of its requests any more",
+    id: "C9", title: "Everything this script made is gone", settles: "No workflow of Part C is left in the workspace, its audience is archived, and nobody can approve a request this script knows of any more",
     otherwise: "Run Part C again and say yes to the clean-up, or delete by hand what it names.",
     now: true,
   },
@@ -1002,5 +1002,5 @@ export async function removeMade(clay: Clay, ran: Ran[], wait: Waits): Promise<O
   const old = left.filter(settledAge);
   if (old.length) return { verdict: "couldn't tell", why: `${old.map((t) => `Clay never listed the ${t.kind} "${t.name}". If you see it in Clay, ${t.kind === "audience" ? "archive" : "delete"} it.`).join(" ")} Then run Part C again and type gone when it asks.` };
   if (left.length) return { verdict: "couldn't tell", why: `Everything Clay confirmed is gone, but Clay never said whether it made ${left.length} more, and a look for ${left.length === 1 ? "it" : "them"} settled nothing. Run Part C again in ten minutes: it looks again first.` };
-  return { verdict: "pass", why: `Every workflow this script made is deleted. Clay keeps two things out of sight: the audience, archived, and the approval requests, all decided or denied, so they start nothing.${clay.looked ? ` For ${clay.looked} of them, which Clay never listed, that is what you saw in Clay.` : ""}` };
+  return { verdict: "pass", why: `Every workflow this script made is deleted. Clay keeps two things out of sight: the audience, archived, and the approval requests this script knows of, all decided or denied, so they start nothing.${clay.looked ? ` For ${clay.looked} of them, which Clay never listed, that is what you saw in Clay.` : ""}` };
 }

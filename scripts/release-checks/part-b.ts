@@ -358,7 +358,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     // The client's own fields first: those are blank more often than Clay's.
     const some = (type: string) => fields.filter((f) => f.type === type).sort((a, b) => Number(b.own) - Number(a.own)).slice(0, MOST);
     const looked = [...some("boolean"), ...some("text"), ...some("select")];
-    if (!looked.length) return { verdict: "couldn't tell", why: "People and companies have no yes/no, text or select field here. Try another client." };
+    if (!looked.length) return { verdict: "couldn't tell", answer: "On a dropdown: not answered.", why: "People and companies have no yes/no, text or select field here. Try another client." };
     const count = (entity: string, where = "") => ["audiences", "records", "search-count", "--query", `count from ${entity}${where && ` where ${where}`}`];
 
     // Which fields to use. These counts choose them and settle nothing: a person's answers come after them.
@@ -366,7 +366,9 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
     const total = Object.fromEntries(entities.map((e, i) => [e, counted(need(first[i]!, `count the ${e}`))]));
     const no = refusedBy(first);
     const sized = looked.map((f, i) => ({ ...f, blank: counted(first[entities.length + i]) }));
-    const best = (type: string) => sized.filter((f) => f.type === type && f.blank >= ENOUGH && f.blank < total[f.entity]!);
+    // Where exactly half is blank, a count can't say which half it is: those come last.
+    const half = (f: { entity: string; blank: number }) => Number(f.blank * 2 === total[f.entity]);
+    const best = (type: string) => sized.filter((f) => f.type === type && f.blank >= ENOUGH && f.blank < total[f.entity]!).sort((a, b) => (type === "boolean" ? 0 : half(a) - half(b)));
     const flags = best("boolean");
     const text = best("text")[0];
     // What Clay refuses on a select field shows on any of them; what it does with a blank only on one with blanks.
@@ -389,7 +391,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       return { select: selects[i]!, values, held: held.slice(0, MOST), whole: obj(values.json).truncated === false && held.length === own.length && held.length > 0 && held.length <= MOST };
     });
     // One whose every value can be counted, so that they add up to its filled records.
-    const { select, values, held: [held, ...others] = [], whole = false } = listed.find((l) => l.whole) ?? listed.find((l) => l.held.length) ?? listed[0] ?? {};
+    const { select, values, held: [held, ...others] = [], whole = false } = listed.find((l) => l.whole && !half(l.select)) ?? listed.find((l) => l.whole) ?? listed.find((l) => l.held.length) ?? listed[0] ?? {};
     const valueless = !!values && values.exitCode !== 0 && values.exitCode !== 2;
     if (valueless) open.push(`the select field, because Clay didn't list its values (${said(values)})`);
     if (!select) open.push("on a select field, NotEqual null; NotEqual <value> alone; the two together, as #355 asks: not answered, because people and companies have no select field (try another client)");
@@ -445,6 +447,10 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
 
     const wrong: string[] = [];
     const pattern: string[] = [];
+    // The dropdown's own answers: what #355 can't use or simulated Clay does otherwise, the rest, and all of them in a few words.
+    const bad: string[] = [];
+    const good: string[] = [];
+    const short: string[] = [];
     let compared = 0;
     const lost = (b: Batch): string | null => {
       const last = b.answers.at(-1)!;
@@ -459,6 +465,7 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
       return n[0]! < ENOUGH ? few : null;
     };
     const ODD = "its counts don't add up";
+    const EITHER = "as many records are blank as it counted, so which ones it counted is unknown (try another client)";
     const compare = (type: "boolean" | "text", live: Record<string, boolean>) => {
       const kind = type === "boolean" ? "yes/no" : "text";
       compared++;
@@ -496,7 +503,9 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
         const why = stuck(b, ['!= "x"']);
         clay.io.say(`  Text field: ${shows(every)} ${b.field.entity}, != "x" ${shows(n[2])}, is empty ${shows(blank)}`);
         const live = why ? null : withBlanks(n[2]!, every - blank, blank);
-        if (live !== null) compare("text", { '!= "x"': live, "is empty": true });
+        // Left out, or the only ones counted: with half of them blank both look the same.
+        if (live === false && n[2] === blank) open.push(`the text field, because ${EITHER}`);
+        else if (live !== null) compare("text", { '!= "x"': live, "is empty": true });
         else open.push(why ?? `the text field, because ${ODD}`);
       } else {
         const gone = lost(b);
@@ -523,53 +532,78 @@ export async function partB(rec: Recorder, clay: Clay, balance: Balance, gw: (ar
         const unanswered = new Map<string, string[]>();
         const leave = (what: string, why: string) => void unanswered.set(why, [...(unanswered.get(why) ?? []), what]);
 
-        const meets = (op: "Equal" | "NotEqual", at: number, count: number, meant: Who) => {
-          const a = b.answers[at]!;
-          if (a.exitCode !== 0) return void pattern.push(`${op} null: Clay refuses it (${said(a)}).`);
-          const why = base ?? unsettled(b, [at]);
-          const who = why ? null : whoOf(count, every, blank, meant);
-          if (!who) return leave(`${op} null`, why ?? ODD);
-          compared++;
-          pattern.push(`${op} null: Clay accepts it ${who === meant ? `and counts only ${who}${op === "NotEqual" ? ", so it leaves out the blanks" : ""}` : who === "everyone" ? `but ignores it: it counts everyone${op === "NotEqual" ? ", so it keeps the blanks" : ""}` : "but counts nobody, filled or blank"}.`);
-          const simulated = simulatedNull(op, meant);
-          if (who !== simulated) wrong.push(`${op} null on a select field: live Clay counts ${who}, simulated Clay ${simulated ?? "something else"}`);
-        };
-        meets("Equal", 6, isNull, "the blank ones");
-        meets("NotEqual", 7, notNull, "the filled ones");
-
-        let alone: boolean | null = null;
-        if (refuses.includes("NotEqual") && !unsure) pattern.push(`NotEqual <value> alone: Clay refuses it (${said(c[1]!)}).`);
-        else {
-          const why = unsure ? "Clay refused a filter and gave no value it surely takes" : refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [3]);
-          alone = why ? null : withBlanks(not, every - blank - equal, blank);
-          if (alone === null) leave("NotEqual <value> alone", why ?? ODD);
-          else {
-            compared++;
-            pattern.push(`NotEqual <value> alone: Clay ${alone ? "keeps" : "leaves out"} the blanks.`);
-            const simulated = simulatedFilterCounts("NotEqual", "x");
-            if (alone !== simulated) wrong.push(`NotEqual on a select field: live Clay ${alone ? "counts" : "leaves out"} the blank records, simulated Clay ${simulated ? "counts them" : "leaves them out"}`);
+        // #355's own form first: it is what the check is for. Anything but the filled ones with another value isn't what #355 needs.
+        const pair = "NotEqual null and NotEqual <value>, the two together, as #355 asks";
+        const asked = b.answers[8]!;
+        if (asked.exitCode !== 0 && !(unsure && refuses.includes("NotEqual"))) {
+          bad.push(`${pair}: Clay refuses it (${said(asked)}), and #355 needs it`);
+          short.push("the two together, as #355 asks, are REFUSED");
+        } else {
+          const why = asked.exitCode !== 0 ? "Clay refused a filter and gave no value it surely takes" : refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [8]);
+          const rest = every - blank - equal;
+          // With one value that everybody filled has, "nobody" is also what the right answer looks like.
+          const doubt = why ?? (rest === 0 && both === 0 ? "every filled record has the same value (try another client)" : both === rest && rest === blank ? EITHER : null);
+          if (doubt) leave("the two together, as #355 asks", doubt);
+          else if (both === rest) {
+            good.push(`${pair}: Clay counts only those with another value, so it leaves out the blanks`);
+            short.push("the two together, as #355 asks, leave out the blanks");
+          } else {
+            const counts = both === rest + blank ? "those with another value and the blanks" : both === 0 ? "nobody" : both === every ? "everyone" : "something else";
+            bad.push(`${pair}: Clay counts ${counts}, and #355 needs only those with another value`);
+            short.push(`the two together, as #355 asks, count ${counts}`);
           }
         }
 
-        // The two together, as #355 sends them.
-        const pair = "the two together, as #355 asks";
-        const asked = b.answers[8]!;
-        if (asked.exitCode !== 0) pattern.push(`NotEqual null and NotEqual <value>, ${pair}: Clay refuses it (${said(asked)}).`);
-        else {
-          const why = refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [8]);
-          const rest = every - blank - equal;
-          // With one value that everybody filled has, "nobody" is also what the right answer looks like.
-          const says = why ? null : both === rest && rest > 0 ? "counts only those with another value, so it leaves out the blanks" : both === rest + blank ? "counts those with another value and the blanks" : both === 0 && rest > 0 ? "counts nobody" : null;
-          if (says) pattern.push(`NotEqual null and NotEqual <value>, ${pair}: Clay ${says}.`);
-          else leave(pair, why ?? (rest === 0 ? "every filled record has the same value (try another client)" : ODD));
+        const meets = (op: "Equal" | "NotEqual", at: number, count: number, meant: Who) => {
+          const a = b.answers[at]!;
+          if (a.exitCode !== 0) {
+            if (op === "NotEqual") bad.push(`${op} null: Clay refuses it (${said(a)}), and #355 needs it`);
+            else good.push(`${op} null: Clay refuses it (${said(a)})`);
+            return void short.push(`${op} null is REFUSED`);
+          }
+          const why = base ?? unsettled(b, [at]);
+          const who = why ? null : whoOf(count, every, blank, meant);
+          if (!who || (who === meant && blank * 2 === every)) return leave(`${op} null`, why ?? (who ? EITHER : ODD));
+          compared++;
+          short.push(`${op} null counts ${who === meant ? "only " : ""}${who}`);
+          const says = `${op} null: Clay accepts it ${who === meant ? `and counts only ${who}${op === "NotEqual" ? ", so it leaves out the blanks" : ""}` : who === "everyone" ? `but ignores it: it counts everyone${op === "NotEqual" ? ", so it keeps the blanks" : ""}` : "but counts nobody, filled or blank"}`;
+          const simulated = simulatedNull(op, meant);
+          if (who === simulated) good.push(says);
+          else bad.push(`${says}. Simulated Clay counts ${simulated ?? "something else"}`);
+        };
+        meets("NotEqual", 7, notNull, "the filled ones");
+        meets("Equal", 6, isNull, "the blank ones");
+
+        if (refuses.includes("NotEqual") && !unsure) {
+          bad.push(`NotEqual <value> alone: Clay refuses it (${said(c[1]!)}), and #355 needs it`);
+          short.push("NotEqual <value> alone is REFUSED");
+        } else {
+          const why = unsure ? "Clay refused a filter and gave no value it surely takes" : refuses.includes("Equal") ? "Clay refused Equal" : base ?? unsettled(b, [3]);
+          const alone = why ? null : withBlanks(not, every - blank - equal, blank);
+          if (alone === null || (!alone && not === blank)) leave("NotEqual <value> alone", why ?? (alone === null ? ODD : EITHER));
+          else {
+            compared++;
+            short.push(`NotEqual <value> alone ${alone ? "keeps" : "leaves out"} the blanks`);
+            const says = `NotEqual <value> alone: Clay ${alone ? "keeps" : "leaves out"} the blanks`;
+            const simulated = simulatedFilterCounts("NotEqual", "x");
+            if (alone === simulated) good.push(says);
+            else bad.push(`${says}. Simulated Clay ${simulated ? "keeps" : "leaves out"} them`);
+          }
         }
-        for (const [why, what] of unanswered) open.push(`on a select field, ${what.join("; ")}: not answered, because ${why}`);
+        for (const [why, what] of unanswered) {
+          open.push(`on a select field, ${what.join("; ")}: not answered, because ${why}`);
+          short.push(`not answered: ${what.join(", ")}`);
+        }
       }
     }
-    const seen = pattern.length ? ` ${pattern.join(" ")}` : "";
-    if (wrong.length) return { verdict: "fail", why: `Live and simulated Clay differ on ${wrong.join("; and on ")}.${open.length ? ` Not compared: ${open.join("; ")}.` : ""}${seen}` };
-    if (open.length) return { verdict: "couldn't tell", why: `${compared ? "What was compared agrees, but not everything was" : "Nothing was compared"}: ${open.join("; ")}.${seen} To run it again: bun scripts/release-checks.ts b --client <client> --only B12` };
-    return { verdict: "pass", why: `Live and simulated Clay agree on which filters count a blank field.${seen}` };
+    // What live Clay does comes first, and the dropdown before the rest: #355 waits for it.
+    const dropdown = (says: string[], intro = "On a dropdown (select field)") => (says.length ? `${intro}: ${says.join(". ")}. ` : "");
+    const seen = `${dropdown(good, bad.length ? "The rest of the dropdown" : undefined)}${pattern.join(" ")}`;
+    const left = open.length ? `${compared || wrong.length || bad.length ? "Not everything was compared" : "Nothing was compared"}: ${open.join("; ")}. ` : "";
+    const answer = `On a dropdown: ${short.length ? short.join("; ") : "not answered"}.${wrong.length ? ` Elsewhere simulated Clay differs from live Clay: ${wrong.map((w) => w.split(":")[0]).join("; ")}.` : ""}`;
+    if (bad.length || wrong.length) return { verdict: "fail", answer, why: `${dropdown(bad)}${wrong.length ? `Live and simulated Clay differ on ${wrong.join("; and on ")}. ` : ""}${left}${seen}`.trim() };
+    if (open.length) return { verdict: "couldn't tell", answer, why: `${left}${seen}${seen ? " " : ""}To run it again: bun scripts/release-checks.ts b --client <client> --only B12` };
+    return { verdict: "pass", answer, why: `${dropdown(good)}Each filter that #355 and #359 use counts a blank in live Clay as it does in simulated Clay. ${pattern.join(" ")}` };
   });
 }
 

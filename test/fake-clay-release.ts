@@ -12,11 +12,12 @@
 //   blanks: which filters count a record whose field is blank, where that isn't what simulated Clay does: { "= true", "= false", "!= true", "!=" }
 //   flags: the yes/no fields of companies and how many are blank          refuses: parts of queries it doesn't take, with | between     moving: a record is added at each count
 //   select: a select field, with up to three at one value and the rest at another: { blank, refuses: operators it doesn't take, noValues, skips: NotEqual leaves blanks out, odd: NotEmpty counts all, noCount: an operator answered without one,
-//     values: how many it has (2), notNull and isNull: what NotEqual null and Equal null do, "refused", "everyone" or "nobody", pair: "refused" when two conditions come at once }
-//     Without it there is one with 5 blanks; null for none
+//     values: how many it has (2), notNull and isNull: what NotEqual null and Equal null do, "refused", "everyone" or "nobody", pair: "refused" or "odd" when two conditions come at once }
+//     first: its first value. Without it there is one with 6 blanks; null for none
 //   tier: how many companies have no tier                                  listFails: list-values fails with this exit
 //   change: { at, add, toNo, toOther, times }: just before a read with that word (the first ones, or so many), so many records are added, or go from yes to no, or to another select value
 //   blanksLeftOut: `not in` doesn't count a record whose field is blank
+//   whoami: { exit, times, after }: whoami fails so often with this exit, once there were so many calls
 //   noSalesforce: none is connected
 //   countCost: what one count by a query takes off the balance               balanceIs: the balance it answers with, whatever was spent
 //   topUp: credits that come in with the first query                         killed: the command with this word kills the script that sent it
@@ -37,6 +38,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+if (process.argv[2] === "--version" && process.env.FAKE_CLAY_SLOW) Bun.sleepSync(Number(process.env.FAKE_CLAY_SLOW));
 if (process.argv[2] === "--version") (console.log("1.39.0"), process.exit(0));
 const path = join(process.env.CLAY_CONFIG_HOME!, "fake.json");
 const s = JSON.parse(readFileSync(path, "utf8"));
@@ -96,9 +98,10 @@ const setStatus = (t: any, status: string) => {
 };
 const remove = (w: any) => (s.workflows = s.workflows.filter((x: any) => x !== w), { ok: true });
 
-if (s.is.select === undefined) s.is.select = { blank: 5 };
+if (s.is.select === undefined) s.is.select = { blank: 6 };
 const two = args.slice(0, 2).join(" ");
 const three = args.slice(0, 3).join(" ");
+if (args[0] === "whoami" && s.is.whoami && s.calls.length > s.is.whoami.after && (s.whoFails = (s.whoFails ?? 0) + 1) <= s.is.whoami.times) fail(s.is.whoami.exit, "unavailable", "try later", s.is.whoami.exit === 4 ? { retryAfter: 1 } : undefined);
 if (args[0] === "whoami" && s.is.loginEnds && (typeof s.is.loginEnds === "number" ? s.calls.length > s.is.loginEnds : s.calls.some((c: string[]) => c.join(" ").includes(s.is.loginEnds)))) fail(3, "auth_invalid", "This login is over");
 if (args[0] === "whoami") ok({ user: { id: "7", name: "Robin Quill", email: "robin@client.example", role: s.is.role ?? "workspace-admin" }, workspace: { id: s.is.moveAfter && s.calls.length > s.is.moveAfter ? "ws_other1" : s.workspace, name: "Kestrel Freight" } });
 if (s.is.killed && args.join(" ").includes(s.is.killed)) process.kill(process.ppid, "SIGKILL");
@@ -219,7 +222,7 @@ if (two === "audiences records" || three === "audiences fields list-values") {
     for (const [k, to] of [["add", "added"], ["toNo", "toNo"], ["toOther", "toOther"]]) s[to!] = (s[to!] ?? 0) + (by[k!] ?? 0);
   }
 }
-const selectValue = (i: number) => (i ? `Ptarmigan stage ${i}` : "Ptarmigan deal");
+const selectValue = (i: number) => (i ? `Ptarmigan stage ${i}` : (s.is.select.first ?? "Ptarmigan deal"));
 if (three === "audiences fields list-values") {
   if (s.is.listFails) fail(s.is.listFails, "unavailable", "try later");
   if (s.is.select.noValues) fail(2, "validation_error", "unsupported field");
@@ -256,8 +259,9 @@ if (three === "audiences records search-count") {
   if (flag("--filter")?.includes("kestrel_stage")) {
     const { blank, refuses = [], skips, odd, noCount, notNull, isNull } = s.is.select;
     const items = JSON.parse(flag("--filter")!).items as { operator: string; value?: string | null }[];
-    if (items.some((x) => x.value === null && { NotEqual: notNull, Equal: isNull }[x.operator] === "refused") || (items.length > 1 && s.is.select.pair === "refused")) fail(2, "validation_error", "Use Ptarmigan deal or another value");
+    if (items.some((x) => x.value === null && { NotEqual: notNull, Equal: isNull }[x.operator] === "refused") || (items.length > 1 && s.is.select.pair === "refused")) fail(2, "validation_error", `Use ${selectValue(0)} or another value`);
     if (noCount === op) ok({ count: null });
+    if (items.length > 1 && s.is.select.pair === "odd") ok({ count: 9 });
     if (refuses.includes(op)) fail(2, "validation_error", "Ptarmigan can't use that operator");
     const all = 10 + (s.added ?? 0);
     const holds = (held: string | null, x: (typeof items)[number]): boolean => {

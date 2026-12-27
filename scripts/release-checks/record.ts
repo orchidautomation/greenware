@@ -17,6 +17,8 @@ export interface Ran {
 export interface Outcome {
   verdict: Verdict;
   why: string;
+  /** What Clay does, in a few words, where a mark alone says too little: the summary and `show` print it. */
+  answer?: string;
 }
 
 export interface Result extends Outcome {
@@ -221,9 +223,11 @@ const MOST_KEPT = 1_800;
 const cut = (s: string) => (s.length > MOST_KEPT ? `${s.slice(0, MOST_KEPT)} … cut` : s);
 
 /** Clay's answer as it is kept, or as it is shown: Clay's own sentences are for the screen, because they can name anything. */
-export function kept(a: { json?: unknown; error?: { code: string; message: string; details?: unknown } }, known: readonly string[], o: { rows?: boolean; screen?: boolean } = {}): string {
+export function kept(a: { json?: unknown; error?: { code: string; message: string; details?: unknown } }, known: readonly string[], o: { rows?: boolean; screen?: boolean; hide?: readonly string[] } = {}): string {
   if (a.error) {
-    const { code, message, details } = a.error;
+    const { code, details } = a.error;
+    // Of any length, unlike the known words: these are values a refusal may repeat.
+    const message = [...(o.hide ?? [])].filter((v) => v.trim()).sort((x, y) => y.length - x.length).reduce((m, v) => m.replace(new RegExp(`(?<![\\p{L}\\p{N}])${escaped(v.trim())}(?![\\p{L}\\p{N}])`, "giu"), "<value>"), a.error.message);
     return cut(JSON.stringify({ error: { code, message: o.screen ? scrub(unquoted(message), known).slice(0, 400) : "<on the screen only>", ...(details === undefined ? {} : { details: shape(details, o) }) } }));
   }
   return a.json === undefined ? "(no JSON)" : cut(JSON.stringify(shape(a.json, o)));
@@ -360,7 +364,7 @@ export class Recorder {
   private result(c: Check, o: Outcome & { ran: Ran[]; seconds: number }): Result {
     const clean = (s: string) => scrub(s, this.known);
     return {
-      id: c.id, title: c.title, verdict: o.verdict, why: clean(o.why), settles: c.settles, otherwise: c.otherwise, commit: this.commit, ...(this.workspace ? { workspace: this.workspace } : {}),
+      id: c.id, title: c.title, verdict: o.verdict, ...(o.answer ? { answer: clean(o.answer) } : {}), why: clean(o.why), settles: c.settles, otherwise: c.otherwise, commit: this.commit, ...(this.workspace ? { workspace: this.workspace } : {}),
       at: new Date().toISOString(), seconds: o.seconds, ran: o.ran.map((r) => ({ command: clean(r.command), exitCode: r.exitCode, answer: clean(r.answer) })),
     };
   }

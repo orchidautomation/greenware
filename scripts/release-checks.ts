@@ -11,7 +11,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "nod
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Factory, loadClient, loadFactory, stateDir } from "../src/core/factory.ts";
-import { clayVersion } from "../src/cli/claycli.ts";
+import { runClay } from "../src/cli/claycli.ts";
 import { Balance } from "./release-checks/balance.ts";
 import { type Answer, Clay, Made, quote } from "./release-checks/clay.ts";
 import { Credits } from "./release-checks/credits.ts";
@@ -73,6 +73,8 @@ export interface Setting {
   /** Where the list of made things and what they cost are kept: outside the checkout, which may be deleted. */
   keep: string;
   waits?: Waits;
+  /** How long the Clay CLI may take to start. */
+  starts?: number;
 }
 
 /** What an interrupt has to put away: the folder and the processes of Part A. */
@@ -114,12 +116,16 @@ function commands(): (command: string) => boolean {
  * Opens a client's Clay login: reads which workspace it is, shows it, and goes on only when the person types the
  * client's name. A login that opens another workspace than the client's own is refused.
  */
-async function openClient(part: "b" | "c", f: Factory, clientId: string, made: Made, rec: Recorder, io: Io): Promise<{ clay: Clay; balance: Answer; role: string }> {
+async function openClient(part: "b" | "c", f: Factory, clientId: string, made: Made, rec: Recorder, io: Io, starts = 20_000): Promise<{ clay: Clay; balance: Answer; role: string }> {
   const client = loadClient(f, clientId);
   const clay = new Clay(f, client, part, made, io);
   rec.known = clay.known = [client.id, client.name, client.domain ?? ""];
   if (clay.simulated) io.say("SIMULATED CLAY: a rehearsal. Nothing here reaches Clay, and its results are kept apart.");
-  else if (!clayVersion()) throw new StopPart("Greenware's Clay CLI isn't installed here. Run: gw update");
+  else {
+    const v = runClay(["--version"], { timeout: starts });
+    if ((v.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT") throw new StopPart(`Greenware's Clay CLI didn't answer in ${starts / 1000} seconds. This computer may be busy: wait a little, then run this again.`);
+    if (v.status !== 0) throw new StopPart("Greenware's Clay CLI isn't installed here, or doesn't start. Run: gw update");
+  }
   if (!client.clayWorkspaceId) throw new StopPart(`${client.id} has no pinned workspace. Run: gw client login ${client.id}`);
   await clay.agree([["whoami"], ["credits", "balance"]], `First, which workspace this login opens${part === "b" ? ". Both are read again at the end, also after a stop, to see whether anything was spent" : ""}:`);
   const who = clay.whoami();
@@ -185,7 +191,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
     const simulated = f.config.clay === "twin";
     const rec = new Recorder(simulated ? join(s.out, "rehearsal.json") : results, simulated ? "simulated" : "live", commit, io);
     const made = new Made(join(s.keep, simulated ? "made-rehearsal.json" : "made.json"));
-    const { clay, balance, role } = await openClient(o.part, f, o.client!, made, rec, io);
+    const { clay, balance, role } = await openClient(o.part, f, o.client!, made, rec, io, s.starts);
     rec.workspace = workspaceCode(s.keep, clay.workspace);
     if (o.part === "b") {
       const has = commands();
@@ -194,6 +200,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
       // Also when it stops halfway, or on Ctrl-C: then without a long wait.
       putAway = () => {
         clay.timeout = 20_000;
+        clay.retries = 1;
         compared.close();
       };
       await partB(rec, clay, compared, (args) => gwHere(args, { cwd: f.root, env: { ...(process.env as Record<string, string>), GW_HOME: f.root } }), has, {
@@ -221,7 +228,7 @@ export async function main(argv: string[], s: Setting): Promise<number> {
 }
 
 function end(rec: Recorder, io: Io): number {
-  io.say(`\n${rec.done.map((r) => `${mark(r.verdict)} ${r.id}  ${r.verdict.padEnd(13)} ${r.title}${rec.kept.has(r.id) ? `  (from ${when(r)})` : ""}`).join("\n")}\n\nResults: ${rec.path}`);
+  io.say(`\n${rec.done.map((r) => `${mark(r.verdict)} ${r.id}  ${r.verdict.padEnd(13)} ${r.title}${rec.kept.has(r.id) ? `  (from ${when(r)})` : ""}${r.answer ? `\n      ${r.answer}` : ""}`).join("\n")}\n\nResults: ${rec.path}`);
   return exitCode(rec.done) || (rec.failed ? 3 : 0);
 }
 
@@ -233,7 +240,7 @@ function show(path: string, io: Io): number {
   const old = results.filter((r) => r.commit !== head);
   for (const c of all) {
     const r = results.find((x) => x.id === c.id);
-    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r ? `  (${when(r)}${r.commit !== head ? `, on ${r.commit || "an unknown commit"}` : ""})` : ""}`);
+    io.say(`${r ? mark(r.verdict) : "·"} ${c.id.padEnd(4)}${(r?.verdict ?? "not run").padEnd(14)}${c.title}${r ? `  (${when(r)}${r.commit !== head ? `, on ${r.commit || "an unknown commit"}` : ""})` : ""}${r?.answer ? `\n      ${r.answer}` : ""}`);
   }
   if (old.length) io.say(`\n${old.length} of these results ${old.length === 1 ? "is" : "are"} from another commit than ${head}, the one you have now. Run those parts again.`);
   // Part C has a client of its own, so only within one part two workspaces are a mix-up.
