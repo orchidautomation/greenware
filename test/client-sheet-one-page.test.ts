@@ -20,13 +20,14 @@ import { fakeCrm, type Scenario } from "./icp-clay.ts";
 
 setDefaultTimeout(60_000);
 const RILEY = "005SIM000000001AAA";
-const bin = process.env.GW_CLAY_BIN;
+const env = { GW_CLAY_BIN: process.env.GW_CLAY_BIN, GW_TWIN_WORKSPACE: process.env.GW_TWIN_WORKSPACE };
 let t: TempFactory;
 let log = "";
 beforeEach(() => { t = tempFactory(); });
 afterEach(() => {
   t.cleanup();
-  if (bin === undefined) delete process.env.GW_CLAY_BIN; else process.env.GW_CLAY_BIN = bin;
+  // Every file of a run shares one process: another's workspace is put back, not removed.
+  for (const [key, was] of Object.entries(env)) if (was === undefined) delete process.env[key]; else process.env[key] = was;
 });
 
 /** A live client whose Clay answers only with the login in the client's own folder, as the real CLI does. */
@@ -113,7 +114,6 @@ describe("the ideal customer profile", () => {
 
 describe("the reps", () => {
   beforeEach(() => { process.env.GW_TWIN_WORKSPACE = "empty"; riley(); });
-  afterEach(() => { delete process.env.GW_TWIN_WORKSPACE; });
 
   test("are a section, and words that leave something open are read back first", () => {
     expect(fact(`reps.${RILEY}`)!.says).toContain("Riley Novak");
@@ -236,7 +236,6 @@ describe("a stated profile gw can't make a filter from", () => {
     propose();
     await collectSheet(t.f, "acme");
   });
-  afterEach(() => { delete process.env.GW_TWIN_WORKSPACE; });
 
   test("is on the page as the rule plays follow, and the one yes adopts it", () => {
     expect(fact("icp.rule")!.state).toBe("gap");
