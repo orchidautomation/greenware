@@ -918,8 +918,8 @@ export function repsInForce(f: Factory, clientId: string): Array<{ key: string; 
   });
 }
 
-/** Whether Clay names one person for an owner, with a work email, so a yes can confirm them. */
-const proposes = (o: FoundOwner): boolean => !!o.name && !!o.email && !doubtOf(o).length;
+/** Whether Clay doesn't say who an owner is: no name and work email a yes could confirm, and no people to choose from. */
+const nameless = (o: FoundOwner): boolean => !(o.name && o.email) && !doubtOf(o).length;
 
 /**
  * The owners nobody can be named for, on one line of the client page however many they are. The page asks about none of
@@ -928,10 +928,9 @@ const proposes = (o: FoundOwner): boolean => !!o.name && !!o.email && !doubtOf(o
 function unnamedLine(clientId: string, owners: readonly FoundOwner[], found: NonNullable<Found>): SheetFact[] {
   const n = owners.length;
   if (!n) return [];
-  const unsure = owners.filter((o) => doubtOf(o).length).length;
   return [{
     key: "unnamed", state: "proposed", settled: true, asOf: found.at,
-    says: `${n === 1 ? "1 owner has" : `${n.toLocaleString("en-US")} owners have`} no name yet${unsure ? ` (for ${unsure === n ? (n === 1 ? "them" : "all of them") : unsure}, Clay names several people, or somebody who isn't active)` : ""}. What ${n === 1 ? "this owner has" : "these owners have"} stays held until somebody names them. Nothing waits for that until a play sends work to ${n === 1 ? "them" : "one of them"}: its Gate A asks then. To name them now: gw client reps ${clientId}`,
+    says: `${n === 1 ? "1 owner has" : `${n.toLocaleString("en-US")} owners have`} no name yet. What ${n === 1 ? "this owner has" : "these owners have"} stays held until somebody names them. Nothing waits for that until a play sends work to ${n === 1 ? "them" : "one of them"}: its Gate A asks then. To name them now: gw client reps ${clientId}`,
     evidence: `${owners.slice(0, 5).map((o) => `${o.ownerId} (${dealsOf(o)})`).join(", ")}${n > 5 ? `, and ${n - 5} more` : ""}`,
   }];
 }
@@ -960,8 +959,17 @@ function section(f: Factory, clientId: string): SheetSection | null {
       return { key, says: line, evidence, state: "confirmed", asOf: rep.at,
         ...(noneLeft.some((x) => x.rep === rep) ? { ask: { question: `Who takes over from ${repName(rep)}?`, options: [HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "left, Riley Novak takes over", meanwhile: "held" } } : {}) };
     }),
-    ...unknown.filter(proposes).map((o): SheetFact => ({ key: keys.get(o.ownerId)!, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at, ...(o.active ? {} : { stillThere: `${o.name} (${o.ownerId})` }) })),
-    ...unnamedLine(clientId, unknown.filter((o) => !proposes(o)), r.found!),
+    ...unknown.filter((o) => !nameless(o)).map((o): SheetFact => {
+      const key = keys.get(o.ownerId)!;
+      const doubt = doubtOf(o);
+      if (doubt.length) {
+        const why = doubt.length > 1 ? `Clay names ${doubt.length} people` : "Clay has them as not active";
+        return { key, says: `${o.ownerId} isn't on the list, and ${why}: ${doubt.map(personOf).sort().join("; ")}. What they own is held`, evidence: `Clay says: ${candidatesLine(doubt)}; ${dealsOf(o)} in all`, state: "gap", asOf: r.found!.at,
+          ask: { question: `Who is owner ${o.ownerId}? ${why}: ${candidatesLine(doubt)}. What they own stays held until somebody chooses. Pick one, or write ${REP_FORM}`, options: [...pickOf(o.ownerId, doubt), HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: ANSWER_FORM, meanwhile: "held", counted: true } };
+      }
+      return { key, says: proposalLine(o), evidence: `${o.from}; ${dealsOf(o)}`, state: "proposed", asOf: r.found!.at, ...(o.active ? {} : { stillThere: `${o.name} (${o.ownerId})` }) };
+    }),
+    ...unnamedLine(clientId, unknown.filter(nameless), r.found!),
     ...(r.found && (r.found.source || chosenHere(r)) ? [{ key: "owners-from", says: whyFrom(clientId, r)!, evidence: "Which field each of Clay's records names its owner in", state: "proposed" as const, settled: true, asOf: r.found.at }] : []),
   ];
   // Counts and dates move on their own; what a person approves is who each owner is.

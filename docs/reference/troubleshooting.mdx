@@ -2564,17 +2564,43 @@ Nothing was approved: acme's rep list hands work to nobody yet. Fill it in with 
 Nothing was approved: question 1 doesn't offer "hold-their-accounts" now, because acme's rep list changed. gw show acme/reps-01 shows what it offers.
 ```
 
-### "reads the deal field `owner_id`, and … deals in Clay have no such field"
+### "asks Clay for the deal field `owner_id`, and … deals had no such field"
 
 ```txt
-plan.md reads the deal field `owner_id`, and acme's deals in Clay have no such field. A record's owner is its company's: the company field `sfdc_owner_id` ("Salesforce Owner ID")
+prereqs.json asks Clay for the deal field `owner_id`, and acme's deals had no such field when they were read on 2026-12-27. A record's owner is in the company field sfdc_owner_id ("Salesforce Owner ID"). If the field is new: gw client reps acme --refresh
 ```
 
-This client's deals don't say who owns them, and the plan or a built step filters on a deal owner. It would find nobody, so every row would be held. The stage is told and tries again. At Gate A the line ends with the `gw reject` command that sends the plan back.
+This client's owners are on the companies, and the plan or a built step asks deals for an owner. It would find nobody, so every row would be held. The stage is told and tries again. Greenware reads the client's fields once more before it refuses a plan for this.
 
-### "Who owns …'s accounts: neither deals nor companies have a field for the owner's ID"
+### "… fields that could hold who owns …'s records, and only a person can say which one does"
 
-Clay holds no owner for this client, so nobody can be proposed. Sync the owner's ID from the CRM to a company or deal field in Clay, then run `gw client reps <client> --refresh`. `more than one company field could hold the owner's ID` means that Greenware doesn't choose between them: add each rep with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
+A deal field may be about whoever works the deal, or two fields are named as the owner's ID. Greenware recommends none of them. Choose once per client with the command `gw client reps <client>` prints: `gw client reps <client> --owner-from deals:<field ID>`, or `companies:<field ID>`. Until then nobody new is read, Gate A doesn't ask about owners who aren't on the rep list, and what they own is held.
+
+`Clay no longer has the deal field …, which dana chose` means that the field is gone from Clay. The owners read before stay on the list. Choose another field the same way.
+
+### "Who owns …'s accounts: no field of its deals or companies in Clay is named like an owner"
+
+If a field holds the owner's CRM ID under another name, name it: `gw client reps <client> --owner-from companies:<field ID>`. If none does, sync the owner's ID from the CRM to a company or deal field in Clay, then run `gw client reps <client> --refresh`.
+
+### "has something in … that isn't an owner ID"
+
+The field holds names or other text on some records. The rep list goes by CRM owner ID, so a play holds those records. If another field has the ID, choose it with `--owner-from`.
+
+### "…'s owners come from … now, and your yes at Gate A was to …"
+
+```txt
+acme's owners come from the company field audf_owner ("Account Owner") now, and your yes at Gate A was to the company field sfdc_owner_id ("Salesforce Owner ID"). Nothing was built, because a draft on the earlier field could give records to the wrong owner. To plan with the new one: gw reopen acme/p-01 --gate A --comment "Read a record's owner from the company field audf_owner"
+```
+
+Somebody chose another field, or Clay's fields changed, after you approved the plan. Run the command: Plan runs again with the new field, and Gate A asks you once more. At Gate B the same line stands first, with the `gw reject` command. If the new field is wrong, choose the earlier one again with `gw client reps <client> --owner-from …` and `gw retry` the play.
+
+`The plan reads a record's owner from …, and the owners on …'s rep list come from another field` at Gate A means that the two never matched. An owner of the plan's field who isn't on the list gets nothing. The line has the command that changes the plan. When the plan asks the CRM for the owner (`Account.OwnerId`), the line only says that Greenware can't tell whether both name the same people.
+
+`Greenware can't tell from the draft that it reads a record's owner from …` at Gate B refuses nothing: no step names the field, for example because a function reads it. Look at who gets the tested rows.
+
+### "The page has no line "reps.…" to correct"
+
+The client page has one line for all owners Clay has no name for, so there is nothing to correct for one of them. Say who they are with `gw client reps <client> --rep '<owner ID> = <name>, <work email>, active'`.
 
 ### "Clay gave no name for … owners"
 

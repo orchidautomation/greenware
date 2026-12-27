@@ -758,8 +758,13 @@ function planFromLines(f: Factory, play: PlayState, r: RepsRecord): string[] {
   const says = planFrom(playDir(f, play));
   const change = `gw reject ${refString(play)} --gate A --comment ${quoteArg(`Read a record's owner from the ${from.on === "deals" ? "deal" : "company"} field ${from.field}`)}`;
   if (!says) return [`The plan doesn't say which field it reads a record's owner from, so Greenware can't tell whether it is that one. Build is told to use it. To have the plan say it: ${change}`];
-  const other = says.filter((x) => !sameField(x, from));
-  return other.length ? [`The plan reads a record's owner from ${and(other.map(fromWords))}, and the owners on ${play.client}'s rep list come from another field. An owner who isn't on the list gets nothing. To plan with the list's field: ${change}`] : [];
+  const other = says.filter((x) => x.on !== "crm" && !sameField(x, from));
+  const crm = says.filter((x) => x.on === "crm");
+  return [
+    ...(other.length ? [`The plan reads a record's owner from ${and(other.map(fromWords))}, and the owners on ${play.client}'s rep list come from another field. An owner who isn't on the list gets nothing. To plan with the list's field: ${change}`] : []),
+    // The CRM's own owner may well be the one Clay has a copy of. Nothing here shows it, and either plan is a good one.
+    ...(crm.length ? [`The plan asks the CRM for a record's owner (${and(crm.map((x) => x.field))}). Greenware can't tell whether that is always who ${fieldWords(from)} has: a row whose owner isn't on ${play.client}'s rep list is held`] : []),
+  ];
 }
 
 /** Which field says who owns a record, and why that one: what a yes at Gate A covers. Null where nobody knows yet. */

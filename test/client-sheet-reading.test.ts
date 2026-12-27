@@ -115,18 +115,23 @@ test("40 reps: setup stops at each screenful, asks first, and says beside the pr
 /** An owner the deals name one way and Clay's user link another. */
 const disputed = (n: number, won = 9, second = "Pat Osei"): FoundOwner => owner(n, { won, open: 1, says: [{ name: "Riley Novak", email: "riley@acme.example", won, open: 0 }, { name: second, email: "pat@acme.example", won: 0, open: 1 }] });
 
-test("an owner Clay names two ways: the page picks nobody and asks nothing, a yes holds the work, and naming them there says where that goes", async () => {
+test("an owner Clay names two ways: the page shows both and recommends neither, and one Enter holds the work", async () => {
   found([disputed(1), known(2)]);
-  const { approved, log } = await setup([...Array(9)].map(() => ""));
-  expect(flat(log)).toContain("1 owner has no name yet (for them, Clay names several people, or somebody who isn't active). What this owner has stays held until somebody names them.");
-  expect(flat(log)).not.toMatch(/Riley Novak, riley@|question/);
+  const { approved, log, asked } = await setup([...Array(9)].map(() => ""));
+  const page = flat(log);
+  expect(page).toContain("Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal)");
+  expect(page).toContain("1. Riley Novak, riley@acme.example, active 2. Pat Osei, pat@acme.example, active 3. hold for now (recommended)");
+  expect(page).toContain('To pick another: --correct "reps.own1=<number>". In your own words, for example: --correct "reps.own1=Riley Novak, riley@acme.example, active"');
+  expect(flat(asked.at(-1)!.since)).toContain("1 question still open. What 1 owner owns stays held until you say who that is.");
   expect(approved).toBe(true);
   expect(loadReps(t.f, "acme").reps.map((r) => r.ownerId)).toEqual(["own2"]);
-  // More deals change nothing on the page; an owner more does.
+  // More deals make no other question, though another rep changed too; another person on it does.
   const since = async (...owners: FoundOwner[]) => { found(owners); return (await refreshSheet(t.f, "acme", reps())).changes!.map((c) => c.key); };
-  expect(await since(disputed(1, 12), known(2))).toEqual([]);
   expect(await since(disputed(1, 12), known(2), owner(3))).toEqual(["reps.unnamed"]);
-  expect(() => yes("reps.own1=Sam Idris, pat@acme.example, active")).toThrow('The page has no line "reps.own1" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps acme');
+  expect(await since(disputed(1, 9, "Sam Idris"), known(2))).toEqual(["reps.own1"]);
+  // The number of a person picks them, in full.
+  expect(yes("reps.own1=2").kind).toBe("approved");
+  expect(loadReps(t.f, "acme").reps.find((r) => r.ownerId === "own1")).toMatchObject({ name: "Sam Idris", email: "pat@acme.example", status: "active" });
 });
 
 test("sixty owners without a name are one line of the page: no question, no gap, and nobody recorded as anything", async () => {
@@ -141,6 +146,7 @@ test("sixty owners without a name are one line of the page: no question, no gap,
   expect(flat(log)).not.toMatch(/questions? (?:first|still open)|[1-9]\d* gap/);
   expect(approved).toBe(true);
   expect(loadReps(t.f, "acme").reps).toEqual([]);
+  expect(() => yes("reps.own1=Sam Idris, sam@acme.example, active")).toThrow('The page has no line "reps.own1" to correct, so nothing was saved. Who an owner is goes on the rep list: gw client reps acme');
   // The page that was approved keeps no word about each of them either.
   expect(readdirSync(clientDir(t.f, "acme"), { recursive: true }).filter((x) => !String(x).startsWith("reps") && statSync(join(clientDir(t.f, "acme"), String(x))).isFile() && /hold for now/.test(readFileSync(join(clientDir(t.f, "acme"), String(x)), "utf8")))).toEqual([]);
 });

@@ -50,20 +50,46 @@ Where the deals hold their owner's name and email, or Clay's own users are linke
 
 #### When the deals don't say who owns them
 
-Some workspaces have no owner on their deals: they hold only Clay's own deal fields. Greenware then reads the owner from the companies, when exactly one company field holds it, such as `Salesforce Owner ID`:
+Some workspaces have no owner on their deals: they hold only Clay's own deal fields. Greenware then reads the owner from the companies, when one company field is named as the owner's ID, such as `Salesforce Owner ID`:
 
 ```text
 OWNER ID            NAME  WORK EMAIL  NOW   OWNS                                                   CONFIRMED
 005SIM000000002AAA  ?     ?           held  1 company, 1 with a won deal and 1 with an open one    no
 005SIM000000001AAA  ?     ?           held  3 companies, 1 with a won deal and 0 with an open one  no
 
-acme's deals in Clay have no owner, so the owners come from the company field Salesforce Owner ID (sfdc_owner_id), read 2026-12-27. The counts are companies, not deals. 3 companies have no owner: a play holds those, with that reason.
+acme's deals in Clay have no owner field, so the owners come from the company field sfdc_owner_id ("Salesforce Owner ID"), read 2026-12-27. The counts are companies, not deals. 3 companies have no owner: a play holds those, with that reason.
 ```
 
 - The numbers are companies. Clay counts them, so Greenware reads no company itself, and the reads are free.
 - Companies with a won or an open deal are counted for the 100 owners with the most companies. The others show only how many companies they own.
 - Clay gives at most 1,000 owners here. With more, the page says that the list isn't complete, and what the others own is held.
-- A play for this client takes each record's owner from its company, and Gate A names the field. A plan or a built step that filters on a deal owner these deals don't have is sent back.
+- Greenware says that deals have no owner field only when all their fields are Clay's own. With other fields it says `None of the 17 fields of acme's deals in Clay is named like an owner`, and Gate A has the command that names one, in case a field holds the owner under another name.
+
+#### When only you can say which field holds the owner
+
+A deal field such as `Assigned Rep` may hold the owner, or somebody else. Greenware doesn't guess then. It names every field that could hold the owner, on deals and on companies, and recommends none:
+
+```text
+! Clay has 2 fields that could hold who owns acme's records, and only a person can say which one does: on deals audf_9 ("Assigned Rep"); on companies sfdc_owner_id ("Salesforce Owner ID"). Choose it once for this client, and every play goes by it.
+
+Choose the field once, and every play of this client goes by it. One of:
+  gw client reps acme --owner-from "deals:audf_9"   # "Assigned Rep", on deals
+  gw client reps acme --owner-from "companies:sfdc_owner_id"   # "Salesforce Owner ID", on companies
+```
+
+You choose once per client, here or on the client page. The same command changes the choice later. The field has to hold the owner's CRM ID: a record with a name in it is held, and `gw client reps` says how many there are.
+
+#### What a yes to the plan covers
+
+A play that hands work to reps says in its plan which field it reads a record's owner from (`ownerFrom` in `prereqs.json`). Gate A shows where the client's owners come from. When the plan reads another field, it says so, with the command that has the plan changed.
+
+Your yes covers that field. When the client's owners come from another one afterwards:
+
+- **Before you approve:** the approval you copied is refused, and names both fields.
+- **At Build:** the play stops before anything is built, with one command that plans again with the new field.
+- **At Gate B:** it is the first line, with the same kind of command.
+
+A query or a filter that asks deals for an owner field they don't have is sent back, at Plan and at Build. Greenware reads only queries and filters for that, never a sentence, a comment or a prompt. When no step of the draft names the field, Gate B says that it can't tell, and the play goes on.
 
 Try it on simulated Clay with `GW_TWIN_WORKSPACE=company-owners`.
 
@@ -81,7 +107,7 @@ A workflow that uses no CRM, such as one that only posts to Slack, can't ask. It
 
 ### If you skip it, Gate A asks
 
-A play that hands work to reps asks at Gate A about every owner who isn't on the list, each with their won and open deals:
+The client page asks nothing about owners who have no name: it has one line for all of them. A play that hands work to reps asks at Gate A about every owner who isn't on the list, each with their won and open deals:
 
 ```text
 1. Who are these deal owners? Write a name, a work email and "active", or "left" and who takes over, in this order with " | " between them. 005SIM000000106AAA (26 won, 15 open), 005SIM000000103AAA (17 won, 8 open)

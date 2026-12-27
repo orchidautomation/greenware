@@ -132,6 +132,11 @@ test("words are never taken for a query: a plan's sentence, a comment in a step 
   const shown = gate("A");
   expect(repsPlanErrors(t.f, REF)).toEqual([]);
   expect(shown).not.toMatch(/no such field|can't tell|come from another field/);
+  // The CRM's own owner is another good plan: said, with no command against it.
+  const prereqs = join(dir(), "prereqs.json");
+  writeFileSync(prereqs, JSON.stringify({ ...JSON.parse(readFileSync(prereqs, "utf8")), ownerFrom: [{ on: "crm", field: "Account.OwnerId" }] }));
+  expect(gate("A")).toContain(`The plan asks the CRM for a record's owner (Account.OwnerId). Greenware can't tell whether that is always who the company field sfdc_owner_id ("Salesforce Owner ID") has: a row whose owner isn't on acme's rep list is held`);
+  expect(gate("A")).not.toContain("Read a record's owner from the company field");
   type(confirmBoth);
   expect(fieldErrors(
     { id: "a", name: "Find the owner", nodeType: "code", code: '# The won deals are from opportunities where is_won = true.\ndef handler(context):\n    return {"owner_id": context.get_input("sfdc_owner_id")}\n' },
@@ -167,15 +172,15 @@ const printed = (text: string, after: string) => /gw (?:reject|reopen) .*? --com
 
 test("a yes to Gate A covers the field owners come from, and one that changed since asks again, both ways", () => {
   type(confirmBoth);
-  const seen = gateReview(t.f, REF, "A").hash;
+  const seen = gateReview(t.f, REF, "A")!.hash;
   movedTo("audf_owner", "Account Owner");
-  const other = gateReview(t.f, REF, "A").hash;
+  const other = gateReview(t.f, REF, "A")!.hash;
   expect(other).not.toBe(seen);
   const yes = (hash: string) => () => decideGate(t.f, REF, { gate: "A", decision: "approved", by: "dana", expectedArtifactHash: hash });
   expect(yes(seen)).toThrow(`A record's owner comes from the company field audf_owner ("Account Owner") now, and came from the company field sfdc_owner_id ("Salesforce Owner ID") when you reviewed it.`);
   expect(gate("A")).toContain("The plan reads a record's owner from the company field sfdc_owner_id, and the owners on acme's rep list come from another field.");
   movedTo("sfdc_owner_id", "Salesforce Owner ID");
-  expect(gateReview(t.f, REF, "A").hash).toBe(seen);
+  expect(gateReview(t.f, REF, "A")!.hash).toBe(seen);
   expect(yes(other)).toThrow(`A record's owner comes from the company field sfdc_owner_id ("Salesforce Owner ID") now, and came from the company field audf_owner`);
 });
 

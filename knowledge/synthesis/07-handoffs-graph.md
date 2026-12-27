@@ -2,7 +2,7 @@
 
 The graph behind the table in `07-handoffs.md`. A test runs these queries and this code on simulated Clay for every row of that table. No live Salesforce was used, so prove the output paths on accounts known to be in the CRM before go-live (07, rule 7). It leaves out the live-run check that goes before each write (07, rule 8). Add it, and send the step before the write there instead: a code step's `transition_to` names its target, so change that name too.
 
-It also leaves out who may get the work. Wherever the graph below hands something to a rep, put the steps of the next section in between: bring the owners of its three ways (`owner` of the account, `owner` of the lead, `new_owner`) together in one merge step, `owner_id`, and split again after **Anyone to get it?**. In `owned`, return an inactive owner's ID instead of a hold, because the list may name who takes over. **Find the rep** and **Rep active?** are then not needed.
+It also leaves out who may get the work. Wherever the graph below hands something to a rep, put the steps of the next section in between: bring the owners of its three ways (`owner` of the account, `owner` of the lead, `new_owner`) together in one merge step, `owner_id`, and split again after **Anyone to get it?**. In `owned`, return an inactive owner's ID instead of a hold, because the list may name who takes over. **Find the rep** and **Rep active?** are then not needed. Say in `prereqs.json` where each of those owners comes from, which Greenware compares with the client's rep list: here `"ownerFrom": [{ "on": "crm", "field": "Account.OwnerId" }, { "on": "crm", "field": "Lead.OwnerId" }]`.
 
 ## The steps every handoff goes through
 

@@ -296,21 +296,22 @@ const OWN = { f_own: "Opportunity Owner ID", f_name: "Opportunity Owner Name", f
 const deal = (name: string, email: string, own = RILEY) => ({ f_own: own, f_name: name, f_mail: email });
 const nine = Array.from({ length: 9 }, () => deal("Riley Novak", "riley@acme.example"));
 
-test("deals that disagree on who an owner is name each person and their deals, and pick nobody", async () => {
+test("deals that disagree on who an owner is make a question with each person and their deals, and pick nobody", async () => {
   const { record, facts, shown } = await read({ fields: OWN, won: nine, open: [deal("Pat Osei", "pat@acme.example")] });
   expect(proposedReps(record)).toEqual([]);
   const both = "Riley Novak, riley@acme.example (9 won deals); Pat Osei, pat@acme.example (1 open deal)";
-  expect(facts).toMatchObject([{ key: "unnamed", settled: true, says: expect.stringContaining("1 owner has no name yet (for them, Clay names several people, or somebody who isn't active)") }]);
+  expect(facts).toMatchObject([{ key: RILEY, state: "gap", ask: { options: ["Riley Novak, riley@acme.example, active", "Pat Osei, pat@acme.example, active", HOLD_FOR_NOW], recommended: HOLD_FOR_NOW, form: "Riley Novak, riley@acme.example, active" } }]);
+  expect(facts[0]!.ask!.question).toContain(`Who is owner ${RILEY}? Clay names 2 people: ${both}. What they own stays held until somebody chooses.`);
   expect(shown).toContain(`! Clay names 2 people for owner ${RILEY}: ${both}. What they own is held until you say who it is.`);
   expect(shown).not.toContain("--accept");
-  // A yes to the page holds the owner and picks nobody.
-  for (const yes of [{}, { [RILEY]: HOLD_FOR_NOW }] as Record<string, string>[]) {
+  // One Enter, with the recommended answer or none, holds the owner and picks nobody.
+  for (const yes of [{}, { [RILEY]: facts[0]!.ask!.recommended! }] as Record<string, string>[]) {
     repsPart.accept(t.f, "acme", yes, "dana");
     expect(reps()).toEqual([]);
     expect(whoCode(reps(), false)).not.toContain(RILEY.slice(0, 15));
   }
   // Picking one saves them, and the deals that say otherwise don't ask again.
-  repsPart.accept(t.f, "acme", { [RILEY]: "Riley Novak, riley@acme.example, active" }, "dana");
+  repsPart.accept(t.f, "acme", { [RILEY]: facts[0]!.ask!.options[0]! }, "dana");
   expect(reps()).toMatchObject([{ name: "Riley Novak", email: "riley@acme.example", status: "active" }]);
   const again = await read({ fields: OWN, won: nine, open: [deal("Pat Osei", "pat@acme.example")] });
   expect([changedReps(again.record), again.facts[0]!.state, again.facts[0]!.ask]).toEqual([[], "confirmed", undefined]);
@@ -326,7 +327,7 @@ test("only the fields about the owner whose ID is used are read, and Clay's user
   // The deals agree with each other, and Clay's link is somebody else.
   const against = await read({ fields: OWN, won: nine, users: [sam] });
   expect(proposedReps(against.record)).toEqual([]);
-  expect(against.shown).toContain("Riley Novak, riley@acme.example (9 won deals); Sam Idris, sam@acme.example (Clay's user link)");
+  expect(against.facts[0]!.ask!.question).toContain("Riley Novak, riley@acme.example (9 won deals); Sam Idris, sam@acme.example (Clay's user link)");
   // All of it agrees.
   const agree = await read({ fields: OWN, won: nine, users: [{ ...sam, name: "Riley  novak", email: "Riley@acme.example" }] });
   expect(agree.facts).toMatchObject([{ says: `${RILEY} is Riley Novak, riley@acme.example, active`, evidence: "the deals themselves and Clay's users; 9 won and 0 open deals", state: "proposed" }]);
@@ -346,9 +347,8 @@ test("which name and email fields belong to the owner ID", async () => {
 
 test("two Clay users linked to one owner are both shown, and a number linked in another tool isn't the CRM's", async () => {
   const users = [{ name: "Riley Novak", email: "riley@acme.example", status: "active", owner: RILEY }, { name: "Sam Idris", email: "sam@acme.example", status: "active", owner: RILEY }];
-  const { facts, shown } = await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: RILEY }], users });
-  expect(facts.map((x) => x.key)).toEqual(["unnamed"]);
-  expect(shown).toContain("Riley Novak, riley@acme.example (Clay's user link); Sam Idris, sam@acme.example (Clay's user link)");
+  const { facts } = await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: RILEY }], users });
+  expect(facts[0]).toMatchObject({ state: "gap", ask: { question: expect.stringContaining("Riley Novak, riley@acme.example (Clay's user link); Sam Idris, sam@acme.example (Clay's user link)"), recommended: HOLD_FOR_NOW } });
   const number = async (source: string) => (await read({ fields: { f_own: "Owner ID" }, won: [{ f_own: "9001" }], users: [{ ...users[0]!, owner: "9001", source }] })).facts[0]!.key;
   expect([await number("hubspot"), await number(""), await number("outreach")]).toEqual(["9001", "9001", "unnamed"]);
 });
@@ -360,10 +360,9 @@ test("nobody is called active unless Clay has them so", async () => {
     expect(facts[0]).toMatchObject({ says: `${RILEY} is Riley Novak, riley@acme.example, not known whether they still work there`, state: "proposed" });
     expect(shown).toContain(`* Not known whether they still work there: Riley Novak (${RILEY}). If one left, say so with --rep instead of --accept.`);
   }
-  const { record, facts, shown } = await read({ fields: OWN, won: nine, users: [link("deactivated")] });
+  const { record, facts } = await read({ fields: OWN, won: nine, users: [link("deactivated")] });
   expect(proposedReps(record)).toEqual([]);
-  expect(facts.map((x) => x.key)).toEqual(["unnamed"]);
-  expect(shown).toContain("not active: Riley Novak, riley@acme.example (9 won deals; Clay's user link, not active in Clay)");
+  expect(facts[0]).toMatchObject({ state: "gap", ask: { question: expect.stringContaining("Clay has them as not active: Riley Novak, riley@acme.example (9 won deals; Clay's user link, not active in Clay)"), recommended: HOLD_FOR_NOW } });
 });
 
 test("the mark for somebody who may have left is on their row at any width, and never on one Clay has as active", async () => {
