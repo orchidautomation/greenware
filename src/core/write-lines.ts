@@ -86,15 +86,18 @@ function builtWrites(f: Factory, play: PlayState, opened?: DraftSteps): WriteSai
   const nodes = new Map(list(graph.nodes).map((n) => [str(n.id), n]));
   // Only what the draft itself shows is judged here. What a function or an agent does was read in Clay for the review.
   const own = stepsNow(graph, { switches: [], readOnly: [], client: play.client, play: play.id, twin: f.config.clay === "twin", read: () => undefined });
-  const out = own.flatMap(({ id, name, writes }): (WriteSaid & { id: string })[] => {
+  const out = own.flatMap(({ id, name, writes }): { id: string; step: string; does: string }[] => {
     const known = writes.filter(isKnown);
     if (!known.length) return [];
     const does = known.every((w) => STAYS_IN_CLAY.has(w.kind)) ? savedBy(nodes.get(id)!, names) : and([...new Set(known.filter((w) => !STAYS_IN_CLAY.has(w.kind)).map((w) => outward(w.why)))]);
-    return [{ id, ...said(name, does) }];
+    return [{ id, step: name, does }];
   });
   const told = new Set(out.map((x) => x.id));
-  const others = (opened ?? draftSteps(f, play)).steps.filter((s) => s.why && !s.gone && !told.has(s.id));
-  return [...out.map(({ id: _, ...x }) => x), ...others.map((s) => said(s.name, outward(s.why!)))];
+  const seen = opened ?? draftSteps(f, play);
+  const others = seen.steps.filter((s) => s.why && !s.gone && !told.has(s.id)).map((s) => ({ id: s.id, step: s.name, does: outward(s.why!) }));
+  // Read out as it stands, "Creates a task for the rep" would promise what a step that stays off never does.
+  const off = new Set((seen.off ?? []).filter((s) => !s.inside).map((s) => s.id));
+  return [...out, ...others].map(({ id, step, does }) => said(step, off.has(id) ? `${does}, but not after publishing: this step stays off` : does));
 }
 
 /** draft-reach.ts's words for what a step does, as a sentence of its own, without what to do about it. */

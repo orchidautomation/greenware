@@ -1,6 +1,6 @@
 /** What each step writes, as a sentence to read out, and the steps that differ from the plan, by name (ORCHID-764). */
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { cpSync, rmSync } from "node:fs";
+import { cpSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { advance } from "../src/core/engine.ts";
 import { decideGate } from "../src/core/gates.ts";
@@ -37,6 +37,13 @@ test("each step that writes gets one sentence at both gates, with what happens t
   expect(writes[1]!.says).toStartWith("Marks the company as awaiting AE review, and saves ");
   expect(writes[1]!.says).toEndWith("on it (Write to Audiences: held:pending_ae_review)");
   expect(showJson(t.f, play).gate!.writes).toEqual(writes);
+  // One that stays off once live isn't promised, whether the draft's settings or Clay said what it does.
+  const off = (id: string, name: string) => ({ id, name, why: "`handoff` is false" });
+  const held = (JSON.parse(readFileSync(join(playDir(t.f, REF), "build", "graph.json"), "utf8")) as { nodes: { id: string; name: string }[] }).nodes.find((n) => n.name === writes[1]!.step)!;
+  const shut = writesSaid(t.f, play, "B", { steps: [{ id: "n9", name: "Tell the AE", why: "sends a message", off: true }], off: [off(held.id, held.name), off("n9", "Tell the AE")], unknownRuns: 0 });
+  expect(shut[0]).toEqual(writes[0]!);
+  expect(shut[1]!.says).toEndWith("on it, but not after publishing: this step stays off (Write to Audiences: held:pending_ae_review)");
+  expect(shut[2]!.says).toBe("Sends a message, but not after publishing: this step stays off (Tell the AE)");
   // Every step the draft doesn't have, or has besides the plan, is named in what gw gives to read out.
   const { differences, readOut } = gateBReport(t.f, play).planGraph!;
   const named = differences.flatMap((d) => /node "(.+?)"/.exec(d)?.[1] ?? []);
